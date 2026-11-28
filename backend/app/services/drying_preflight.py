@@ -10,6 +10,14 @@ from backend.app.services.printer_manager import (
     first_drying_blocking_reason,
     supports_drying,
 )
+from backend.app.utils.direct_rack import HT_DRYER_TEMP_RANGE, ZMULTI_A_DRY_TEMP_RANGE, dryable_zone
+from backend.app.utils.tray_ids import AmsType, fallback_ams_type, unit_type
+
+#: Bambu Studio's drying length, every AMS type (``AMS_DRY_MIN_HOUR`` / ``AMS_DRY_MAX_HOUR``,
+#: ``AMSDryControl.cpp:43-44``).
+AMS_DRY_MIN_HOURS = 1
+AMS_DRY_MAX_HOURS = 72
+NO_DRYER_DETAIL = "This AMS has no dryer"
 
 SCREEN_ONLY_DETAIL = "This printer only supports AMS drying from its own screen"
 UNSUPPORTED_DETAIL = "Drying not supported for this printer model or firmware version"
@@ -43,7 +51,21 @@ def refusal_code(model: str | None, firmware: str | None, *, require_firmware: b
     return None
 
 
+def _type_ceiling(ams_type: AmsType, unit: dict | None) -> int | None:
+    """A rack AMS's ceiling by its type (BS ``DevDryer::GetTempRange``): AMS 3H 85, the P3C "ht" module 75."""
+    if ams_type == AmsType.ZMULTI_A:
+        return ZMULTI_A_DRY_TEMP_RANGE[1]
+    if ams_type == AmsType.ZMULTI_B:
+        return HT_DRYER_TEMP_RANGE[1]
+    if ams_type == AmsType.N3S and unit is None:
+        return AMS_DRY_MAX_TEMP["n3s"]
+    return None
+
+
 def max_temp_for_unit(unit: dict | None) -> int:
+    typed = unit_type(unit) if unit is not None else None
+    if typed is not None and (ceiling := _type_ceiling(typed[1], unit)) is not None:
+        return ceiling
     module_type = str((unit or {}).get("module_type") or "").lower()
     return AMS_DRY_MAX_TEMP.get(module_type, AMS_DRY_MAX_TEMP_FALLBACK)
 
@@ -51,12 +73,31 @@ def max_temp_for_unit(unit: dict | None) -> int:
 def max_temp_for(unit: dict | None, ams_id: int) -> int:
     """The unit's ceiling; when the unit is not reported, the one its id implies.
 
-    AMS-HT units are numbered from 128 — an offline AMS-HT must not be held to
-    the AMS 2 Pro's 65 °C. The real unit is checked again before a run starts.
+    An offline AMS-HT must not be held to the AMS 2 Pro's 65 °C, nor a rack
+    AMS to it: the unit's type, told from its id, decides. The real unit is
+    checked again before a run starts.
     """
     if unit is not None:
         return max_temp_for_unit(unit)
-    return AMS_DRY_MAX_TEMP["n3s"] if ams_id >= 128 else AMS_DRY_MAX_TEMP_FALLBACK
+    ceiling = _type_ceiling(fallback_ams_type(ams_id), None)
+    return ceiling if ceiling is not None else AMS_DRY_MAX_TEMP_FALLBACK
+
+
+def has_dryer(unit: dict | None) -> bool:
+    """Whether a unit can dry by its kind: a rack AMS only with its dryer — an AMS 3H's two-slot zone, an
+    AMS 3P's P3C "ht" module. Every other unit is judged by the model's support, as before."""
+    typed = unit_type(unit) if unit is not None else None
+    if typed is None:
+        return True
+    if typed[1] == AmsType.ZMULTI_A:
+        return dryable_zone(unit) is not None
+    if typed[1] == AmsType.ZMULTI_B:
+        return bool(unit.get("ht_dryer"))
+    return True
+
+
+def duration_in_range(hours: int) -> bool:
+    return AMS_DRY_MIN_HOURS <= hours <= AMS_DRY_MAX_HOURS
 
 
 def blocker_code(unit: dict | None) -> str | None:

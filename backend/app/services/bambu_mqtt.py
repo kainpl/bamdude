@@ -267,6 +267,9 @@ PRINT_OP_AUTO_RECOVERY = 0
 # printer_manager.ACTIVE_PRINT_STATES / print_scheduler._ACTIVE_PRINT_STATES /
 # background_dispatch._ACTIVE_PRINT_STATES.
 _ACTIVE_PRINT_STATES = frozenset({"PREPARE", "SLICING", "RUNNING", "PAUSE"})
+# ``upgrade_state.status`` values of a firmware upgrade in progress (BS ``is_in_upgrading``;
+# the same set the AMS firmware switch refuses on, ``routes/ams_settings``).
+UPGRADING_STATUSES = frozenset({"DOWNLOADING", "FLASHING", "UPGRADE_REQUEST", "PRE_FLASH_START", "PRE_FLASH_SUCCESS"})
 
 
 # ── paho's outgoing retry queue: the only two places we touch it ─────────────
@@ -458,6 +461,14 @@ def _fts_int(value: object, previous: int) -> int:
         return int(value)
     except (TypeError, ValueError):
         return previous
+
+
+def find_raw_ams_unit(raw_data: dict | None, ams_id: int) -> dict | None:
+    """The unit dict of ``ams_id`` in a status payload (``raw_data["ams"]``), else None."""
+    for unit in (raw_data or {}).get("ams") or []:
+        if isinstance(unit, dict) and as_int(unit.get("id")) == ams_id:
+            return unit
+    return None
 
 
 def change_filament_wire_ids(tray_id: int) -> tuple[int, int, int]:
@@ -2155,6 +2166,23 @@ class PrinterState:
     # 255 is also "nothing loaded"; only the toolhead's ``snow`` tells them apart
     # (0xFF00 the input, low byte 0xFF nothing), so only that parse writes this.
     direct_rack_input_loaded: bool = False
+    # A direct rack's filament change as Studio reads it (``BuilderFilamentChangeStatus``,
+    # ``utils/direct_rack.FilamentChange``): ``device.extruder.state`` bit 19 (a change is
+    # running, with the new protocol), the toolhead's ``info[].stat`` bits 0-7 (its step:
+    # 0x04 pull by hand, 0x05 push by hand ...), ``ams.csl`` / ``ams.cs`` (the trays it
+    # changes, ``(ams_id << 8) | slot`` → global ids) and ``ams.stat`` bits 0-3 (1:
+    # abnormal — Studio offers Retry). Each is read only when its frame carries it.
+    filament_change_busy: bool = False
+    filament_change_step: int | None = None
+    filament_change_slots: list = field(default_factory=list)
+    ams_task_abnormal: bool = False
+    # ``device.nozzle.state`` bits 13-20 (``GetReadingNozzleIdFlag``): the nozzle id the rack is
+    # reading, 0xFF every one; and ``holder.job`` (1 / 3 taking a hotend, 2 placing one).
+    rack_reading_flag: int | None = None
+    rack_holder_job: int | None = None
+    # P3C: the optional "ht" drying module's ``print.device.ht`` (BS62 ``DevHtDryerModule``),
+    # merged field by field; None while none was reported. It dries AMS 3P slots 1 and 3.
+    ht_dryer: dict | None = None
     # Timestamp of last AMS data update (for RFID refresh detection)
     last_ams_update: float = 0.0
     # Printable objects for skip object functionality: {identify_id: object_name}
@@ -5051,6 +5079,7 @@ class BambuMQTTClient:
         if self.direct_rack:
             # One toolhead: its ``snow`` names the tray now, as Studio reads it.
             self._snow_in_frame = self._store_direct_rack_snow(info, print_data)
+            self._store_filament_change(extruder, print_data.get("ams"))
             return
         # ``has_h2d_extruder_info`` in ``_update_state``: two nozzles or it is not this data.
         if isinstance(info, list) and len(info) >= 2:
@@ -5114,6 +5143,57 @@ class BambuMQTTClient:
             self._observe_journal_tray(tray, _packet_layer(print_data))
         return frozenset({0})
 
+    def _store_filament_change(self, extruder: dict, ams_block: object) -> None:
+        """A direct rack's running filament change, as Studio reads it (``utils/direct_rack.FilamentChange``).
+
+        ``device.extruder.state`` bit 19 = a change is running, bits 15-18 its
+        extruder (``DevExtderSystem`` ``ParseV2_0``; Studio believes it only with
+        the new protocol); that extruder's ``info[].stat`` bits 0-7 = its step.
+        ``ams.csl`` (or ``ams.cs``) = the trays it changes; ``ams.stat`` bits
+        0-3 = the AMS task status, 1 abnormal (``DevFilaSystem``).
+        """
+        state_value = as_int(extruder.get("state"))
+        if state_value is not None:
+            self.state.filament_change_busy = bool((state_value >> 19) & 1)
+            loading = (state_value >> 15) & 0xF
+            info = extruder.get("info")
+            if isinstance(info, list):
+                entry = next(
+                    (e for e in info if isinstance(e, dict) and as_int(e.get("id")) in (loading, None)),
+                    None,
+                )
+                stat = as_int(entry.get("stat")) if isinstance(entry, dict) else None
+                if stat is not None:
+                    step = stat & 0xFF
+                    self.state.filament_change_step = step if step else None
+        if not isinstance(ams_block, dict):
+            return
+        key = "csl" if "csl" in ams_block else ("cs" if "cs" in ams_block else None)
+        if key is not None and isinstance(ams_block.get(key), list):
+            layout = self.tray_layout()
+            trays: list[int] = []
+            for encoded in ams_block[key]:
+                tray = layout.decode_wire_slot(encoded)
+                if tray is not None:
+                    trays.append(tray)
+            self.state.filament_change_slots = trays
+        if "stat" in ams_block and (ams_stat := as_int(ams_block.get("stat"))) is not None:
+            self.state.ams_task_abnormal = (ams_stat & 0xF) == 1
+
+    def filament_change(self):
+        """This printer's running filament change (``utils/direct_rack.FilamentChange``) — a direct rack only."""
+        from backend.app.utils.direct_rack import FilamentChange
+
+        if not self.direct_rack:
+            return FilamentChange()
+        active = self.state.filament_change_busy and self.state.enable_np
+        return FilamentChange(
+            active=active,
+            slots=frozenset(self.state.filament_change_slots) if active else frozenset(),
+            abnormal=active and self.state.ams_task_abnormal,
+            step=self.state.filament_change_step if active else None,
+        )
+
     def _store_rack_holder_facts(self, device: dict) -> None:
         """A direct rack's ``holder.stat`` / ``holder.info2`` and the ``device.nozzle`` masks ``exist`` / ``hc``.
 
@@ -5127,8 +5207,15 @@ class BambuMQTTClient:
                 self.state.rack_holder_status = stat
             if "info2" in holder and (info2 := as_int(holder.get("info2"))) is not None:
                 self.state.rack_holder_info2 = info2
+            if "job" in holder and (job := as_int(holder.get("job"))) is not None:
+                self.state.rack_holder_job = job
+        ht = device.get("ht")
+        if isinstance(ht, dict):
+            self.state.ht_dryer = {**(self.state.ht_dryer or {}), **ht}
         nozzle = device.get("nozzle")
         if isinstance(nozzle, dict):
+            if "state" in nozzle and (nozzle_state := as_int(nozzle.get("state"))) is not None:
+                self.state.rack_reading_flag = (nozzle_state >> 13) & 0xFF
             if "exist" in nozzle and (exist := as_int(nozzle.get("exist"))) is not None:
                 self.state.nozzle_exist_mask = exist
             if "hc" in nozzle and (hc := as_int(nozzle.get("hc"))) is not None:
@@ -5148,6 +5235,10 @@ class BambuMQTTClient:
             holder_info2=self.state.rack_holder_info2,
             rack_type=self.state.direct_rack_type,
             units=[uid for uid, _ in layout.units],
+            reading_flag=self.state.rack_reading_flag,
+            holder_job=self.state.rack_holder_job,
+            job_src=self.state.nozzle_rack_src_id,
+            job_tar=self.state.nozzle_rack_tar_id,
         )
 
     def _normalize_a2l_am_units(self, ams_list) -> None:
@@ -5915,6 +6006,14 @@ class BambuMQTTClient:
                     ]
                 else:
                     ams_unit["dry_sf_reason"] = []
+            # A rack AMS dries in a zone (AMS 3H) or through the P3C "ht" module: its
+            # dryer's fields become the unit's, so the cycle detector, the blockers
+            # and the badge below read it as any unit (``direct_rack.lift_rack_drying``).
+            _typed = unit_type(ams_unit)
+            if _typed is not None and is_zmulti(_typed[1]):
+                from backend.app.utils.direct_rack import lift_rack_drying
+
+                lift_rack_drying(ams_unit, _typed[1], self.state.ht_dryer)
 
         # A command's echo is not the printer's status: only a status frame
         # may say a countdown is - or is no longer - parked.
@@ -10765,6 +10864,33 @@ class BambuMQTTClient:
                 )
             )
 
+    @staticmethod
+    def _drying_cooling_temp(unit: dict | None, ams_type: AmsType, filament: str) -> int:
+        """BS's ``cooling_temp``: the softening temperature of the drying filament's preset for this AMS type.
+
+        Studio takes the preset of the tray the operator picked; here the tray of
+        the unit's dryer (its zone on a rack AMS) whose type is the one being
+        dried, else any of its trays; without a preset, Bambu PLA Basic's
+        (``filament_dev_params``).
+        """
+        from backend.app.services import filament_dev_params
+
+        filament_id = None
+        slots = (unit or {}).get("dry_zone_slots")
+        wanted = (filament or "").strip().upper()
+        candidates = [
+            t
+            for t in (unit or {}).get("tray") or []
+            if isinstance(t, dict) and (not slots or as_int(t.get("id")) in slots) and t.get("tray_info_idx")
+        ]
+        for tray in candidates:
+            if wanted and str(tray.get("tray_type") or "").strip().upper() == wanted:
+                filament_id = str(tray["tray_info_idx"])
+                break
+        if filament_id is None and candidates:
+            filament_id = str(candidates[0]["tray_info_idx"])
+        return filament_dev_params.softening(filament_id, ams_type)
+
     def send_drying_command(
         self, ams_id: int, temp: int, duration: int, mode: int = 1, filament: str = "", rotate_tray: bool = False
     ):
@@ -10777,11 +10903,27 @@ class BambuMQTTClient:
             mode: 1=start, 0=stop
             filament: Filament type string (e.g. "PLA", "PETG")
             rotate_tray: Whether to rotate the spool during drying for even heat
+
+        ``cooling_temp`` is Bambu Studio's (``AMSDryControl::start_sending_drying_command``):
+        the softening temperature of the chosen filament's preset for this AMS type
+        (``services/filament_dev_params``; without a preset Bambu PLA Basic's). A
+        rack AMS's dryer adds its own fields (``direct_rack.drying_fields``): an
+        AMS 3H's zone on start, the P3C module's ``is_ht``; neither rotates a spool.
         """
-        if self._refuse_slot_command("drying", ams_id):
+        from backend.app.utils.direct_rack import drying_fields
+
+        layout = self.tray_layout()
+        if layout.direct_rack and not layout.accepts_slot(ams_id, 0):
+            logger.info("[%s] drying for AMS %s not sent: no such unit", self.serial_number, ams_id)
             return False
         if not self._client:
             return False
+        ams_type = layout.ams_type(ams_id)
+        unit = find_raw_ams_unit(self.state.raw_data, ams_id)
+        rack_fields = drying_fields(ams_type, unit, start=mode == 1)
+        if is_zmulti(ams_type):
+            # Neither rack AMS retracts by itself, so neither rotates a spool (``AMSDryControl.cpp:1242-1245``).
+            rotate_tray = False
         self._sequence_id += 1
         # A2L AMS-Lite: normalised id 6 → physical 16 on the wire (the Lite does
         # not actually support drying, but keep the translation consistent). The
@@ -10793,14 +10935,16 @@ class BambuMQTTClient:
                 "sequence_id": str(self._sequence_id),
                 "command": "ams_filament_drying",
                 "ams_id": wire_ams_id,
+                **({"zone_id": rack_fields["zone_id"]} if "zone_id" in rack_fields else {}),
                 "temp": temp,
-                "cooling_temp": 20 if mode == 1 else 0,
+                "cooling_temp": self._drying_cooling_temp(unit, ams_type, filament) if mode == 1 else 0,
                 "duration": duration,
                 "humidity": 0,
                 "mode": mode,
                 "rotate_tray": rotate_tray,
                 "filament": filament,
                 "close_power_conflict": False,
+                **({"is_ht": rack_fields["is_ht"]} if "is_ht" in rack_fields else {}),
             }
         }
         # Log the full wire JSON at INFO so support bundles capture exactly
@@ -12704,7 +12848,83 @@ class BambuMQTTClient:
         """
         return self.send_gcode("M84")
 
-    def ams_load_filament(self, tray_id: int, extruder_id: int | None = None) -> bool:
+    def busy_on_other_job(self) -> bool:
+        """BS ``DevicePageDeviceStateResolver::IsBusy``: printing, calibrating, an extrusion calibration or upgrading."""
+        if self.state.state in _ACTIVE_PRINT_STATES:
+            return True
+        if self.state.extrusion_cali_status == "running":
+            return True
+        return self.state.firmware_upgrade_status in UPGRADING_STATUSES
+
+    def _tray_mid_temp(self, tray: int | None) -> int:
+        """The middle of a tray's ``nozzle_temp_min`` / ``nozzle_temp_max``, -1 when unknown (BS ``nozzle_temp_of``)."""
+        if tray is None:
+            return -1
+        telemetry = getattr(self.state, "feed_telemetry", None)
+        if telemetry is None:
+            return -1
+        layout = self.tray_layout()
+        entry: object = None
+        if layout.is_external(tray):
+            entry = telemetry.external.get(tray)
+        else:
+            unit, slot = layout.slot_key(tray)
+            for candidate in (telemetry.units.get(unit) or {}).get("tray", []) or []:
+                if as_int(candidate.get("id")) == slot:
+                    entry = candidate
+                    break
+        if not isinstance(entry, dict):
+            return -1
+        low, high = as_int(entry.get("nozzle_temp_min")), as_int(entry.get("nozzle_temp_max"))
+        if not low or not high:
+            return -1
+        return (low + high) // 2
+
+    def direct_rack_source_now(self) -> int | None:
+        """The tray a direct rack's toolhead holds now, or None — 255 only when its ``snow`` named the input."""
+        tray = self.state.tray_now
+        if not isinstance(tray, int):
+            return None
+        return tray if self.tray_layout().is_journal_tray(tray) else None
+
+    def _rack_change_filament(self, tray: int, *, load: bool, temper_check: bool = True) -> bool:
+        """Publish a direct rack's ``ams_change_filament`` as Bambu Studio builds it (``direct_rack.change_filament_fields``).
+
+        ``extruder_id`` 0; ``tar_temp`` the middle of the tray's range, ``curr_temp``
+        that of the tray on the toolhead (-1 unknown). A load confirmed past the
+        chamber check (BS62 ``check_chamber_soft_temp``) carries ``temper_check: false``.
+        """
+        from backend.app.utils.direct_rack import change_filament_fields
+
+        layout = self.tray_layout()
+        fields = change_filament_fields(tray, layout, load=load)
+        if fields is None or not layout.accepts_slot(*layout.slot_key(tray)):
+            logger.info(
+                "[%s] %s of tray %s not sent: no such slot", self.serial_number, "load" if load else "unload", tray
+            )
+            return False
+        if not self._client or not self.state.connected:
+            logger.warning("[%s] Cannot change filament: not connected", self.serial_number)
+            return False
+        self._sequence_id += 1
+        command = {
+            "print": {
+                "command": "ams_change_filament",
+                "sequence_id": str(self._sequence_id),
+                "curr_temp": self._tray_mid_temp(self.direct_rack_source_now()),
+                "tar_temp": self._tray_mid_temp(tray),
+                **fields,
+                "extruder_id": 0,
+            }
+        }
+        if load and not temper_check:
+            command["print"]["temper_check"] = False
+        command_json = json.dumps(command)
+        logger.info("[%s] Publishing ams_change_filament (direct rack): %s", self.serial_number, command_json)
+        self._client.publish(self.topic_publish, command_json, qos=1)
+        return True
+
+    def ams_load_filament(self, tray_id: int, extruder_id: int | None = None, *, temper_check: bool = True) -> bool:
         """Load filament from a specific AMS tray.
 
         Args:
@@ -12720,11 +12940,17 @@ class BambuMQTTClient:
                 wiring; with one every AMS sits on a switch inlet and a command
                 naming no hotend is dropped (upstream 9500c046).
 
+            temper_check: False only on a direct rack, after the operator confirmed a
+                load into a warm chamber (BS62 ``check_chamber_soft_temp``).
+
+        A direct rack (H3C, P3C) takes Bambu Studio's own shape, the tray deciding
+        the PrintTool (``_rack_change_filament``); ``extruder_id`` is not asked there.
+
         Returns:
             True if command was sent, False otherwise
         """
-        if self._refuse_tray_command("load", tray_id):
-            return False
+        if self.direct_rack:
+            return self._rack_change_filament(tray_id, load=True, temper_check=temper_check)
         if not self._client or not self.state.connected:
             logger.warning("[%s] Cannot load filament: not connected", self.serial_number)
             return False
@@ -12800,12 +13026,20 @@ class BambuMQTTClient:
                 whole printer, so with both hotends loaded it names only one of
                 them (upstream 9500c046). Omitted: the printer-wide unload.
 
+        A direct rack (H3C, P3C) unloads the tray named — without one, the tray
+        the toolhead holds (upstream's door; Studio has none) — in Bambu Studio's
+        shape, ``slot_id 255 - k`` (``_rack_change_filament``).
+
         Returns:
             True if command was sent, False when not connected or when no
             hotend holds the named slot.
         """
-        if self._refuse_tray_command("unload", tray_id if tray_id is not None else self.state.tray_now):
-            return False
+        if self.direct_rack:
+            source = tray_id if tray_id is not None else self.direct_rack_source_now()
+            if source is None:
+                logger.info("[%s] Unload skipped: the toolhead holds nothing", self.serial_number)
+                return False
+            return self._rack_change_filament(source, load=False)
         if not self._client or not self.state.connected:
             logger.warning("[%s] Cannot unload filament: not connected", self.serial_number)
             return False
@@ -12879,7 +13113,9 @@ class BambuMQTTClient:
         """Control AMS operations.
 
         Args:
-            action: "resume", "reset", or "pause"
+            action: "resume", "reset", "pause" or "abort" — Bambu Studio's Retry
+                and Stop of a filament change are ``resume`` and ``abort``
+                (``AFH/PageFilament.cpp:457-474``).
 
         Returns:
             True if command was sent, False otherwise
@@ -12888,7 +13124,7 @@ class BambuMQTTClient:
             logger.warning("[%s] Cannot control AMS: not connected", self.serial_number)
             return False
 
-        if action not in ("resume", "reset", "pause"):
+        if action not in ("resume", "reset", "pause", "abort"):
             logger.warning("[%s] Invalid AMS action: %s", self.serial_number, action)
             return False
 
@@ -12946,11 +13182,20 @@ class BambuMQTTClient:
         return "rfid"
 
     def _publish_rfid_get(self, ams_id: int, tray_id: int) -> str:
-        """Publish ``ams_get_rfid`` as BambuStudio builds it; return its sequence id."""
+        """Publish ``ams_get_rfid`` as BambuStudio builds it; return its sequence id.
+
+        A direct rack's slot is addressed as Studio's ``command_ams_refresh_rfid2``
+        does (``direct_rack.rfid_read_target``): a rack AMS slot as is, an input of
+        a TPU285 hotend through that hotend's rack slot with ``mode 1``.
+        """
+        from backend.app.utils.direct_rack import rfid_read_target
+
         # A2L AMS-Lite: physical unit 16 + local slot (matches ams_mapping2).
-        wire_ams_id, wire_slot_id = ams_id, tray_id
+        wire_ams_id, wire_slot_id, mode = ams_id, tray_id, 0
         if (_a2l := a2l_lite_wire_ids(ams_id, tray_id)) is not None:
             wire_ams_id, wire_slot_id, _ = _a2l
+        elif (rack_target := rfid_read_target(self.rack_state(), self.tray_layout(), ams_id, tray_id)) is not None:
+            wire_ams_id, wire_slot_id, mode = rack_target
         self._sequence_id += 1
         seq = str(self._sequence_id)
         # Registered before the publish, so a fast answer cannot arrive first.
@@ -12961,8 +13206,9 @@ class BambuMQTTClient:
                 "sequence_id": seq,
                 "ams_id": wire_ams_id,
                 "slot_id": wire_slot_id,
-                # BambuStudio always sends it (``command_ams_refresh_rfid2``); 0 = this slot's own tag.
-                "mode": 0,
+                # BambuStudio always sends it (``command_ams_refresh_rfid2``): 0 = this slot's own
+                # tag, 1 = the TPU tag of a direct rack's input, read through its rack slot.
+                "mode": mode,
             }
         }
         self._client.publish(self.topic_publish, json.dumps(command), qos=1)
@@ -13047,26 +13293,50 @@ class BambuMQTTClient:
         Returns:
             Tuple of (success, message)
         """
-        if self._refuse_slot_command("RFID refresh", ams_id, tray_id):
-            return False, direct_rack_gate.UNSUPPORTED_MESSAGE
+        if self._refuse_slot_outside_rack("RFID refresh", ams_id, tray_id):
+            return False, "This printer has no such slot"
         self._rfid_attempts.pop((ams_id, tray_id), None)
         if not self._client or not self.state.connected:
             logger.warning("[%s] Cannot refresh AMS tray: not connected", self.serial_number)
             return False, "Printer not connected"
 
         # Check if filament is currently loaded (tray_now != 255)
-        # RFID refresh requires the AMS to move filament, which can't happen if one is loaded
-        refusal = self._rfid_refresh_refusal()
+        # RFID refresh requires the AMS to move filament, which can't happen if one is loaded.
+        # Not on a direct rack: each hotend holds its own filament, and Studio reads a rack
+        # slot without that rule (``direct_rack.slot_actions`` decides there).
+        refusal = None if self.direct_rack else self._rfid_refresh_refusal()
         if refusal is not None:
             return False, refusal
 
-        command = self._rfid_first_command(ams_id, tray_id)
+        command = "rfid" if self.direct_rack else self._rfid_first_command(ams_id, tray_id)
         seq = (
             self._publish_rfid_gcode(ams_id, tray_id) if command == "gcode" else self._publish_rfid_get(ams_id, tray_id)
         )
         self._rfid_attempts[(ams_id, tray_id)] = (command, seq)
 
         return True, f"Refreshing AMS {ams_id} tray {tray_id}"
+
+    def ams_read_all_rfid(self, ams_id: int) -> bool:
+        """P3C "Read all": ``ams_get_slots_rfid {ams_id, mode 1}`` for an AMS 3P (BS62 ``AFH/PageFilament.cpp:349-362``)."""
+        from backend.app.utils.tray_ids import AmsType
+
+        if self.tray_layout().ams_type(ams_id) != AmsType.ZMULTI_B:
+            logger.info("[%s] Read all not sent: AMS %s is not an AMS 3P", self.serial_number, ams_id)
+            return False
+        if not self._client or not self.state.connected:
+            return False
+        self._sequence_id += 1
+        command = {
+            "print": {
+                "command": "ams_get_slots_rfid",
+                "sequence_id": str(self._sequence_id),
+                "ams_id": ams_id,
+                "mode": 1,
+            }
+        }
+        self._client.publish(self.topic_publish, json.dumps(command), qos=1)
+        logger.info("[%s] RFID read all: AMS %s", self.serial_number, ams_id)
+        return True
 
     async def await_rfid_refresh(self, ams_id: int, tray_id: int, timeout: float = 3.0) -> tuple[bool, str]:
         """The printer's verdict on the re-read :meth:`ams_refresh_tray` just sent.

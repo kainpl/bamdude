@@ -6,6 +6,7 @@ import re
 import time
 import zipfile
 import zlib
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -121,6 +122,7 @@ from backend.app.services.printer_manager import (
     FILA_CTYPE_MULTI,  # noqa: F401
     FILA_CTYPE_SINGLE,  # noqa: F401
     _airduct_fans,
+    _direct_rack_status_fields,
     _tray_colours,  # noqa: F401
     _tray_remain_g,  # noqa: F401
     ams_units_for,
@@ -1935,6 +1937,7 @@ async def _build_printer_status(
         direct_rack=layout.direct_rack,
         rack_size=layout.rack_size,
         direct_rack_input_loaded=layout.main_input_loaded,
+        **_direct_rack_status_fields(printer.id, layout),
         ams_status_main=state.ams_status_main,
         ams_status_sub=state.ams_status_sub,
         mc_print_sub_stage=state.mc_print_sub_stage,
@@ -3227,7 +3230,7 @@ async def start_drying(
     printer = result.scalar_one_or_none()
     if not printer:
         raise HTTPException(404, "Printer not found")
-    _refuse_direct_rack_slot(printer_id, printer.model, ams_id)
+    _refuse_slot_outside_layout(printer_id, ams_id, 0)
 
     # Server-side guard: reject if this model/firmware doesn't support drying
     live_state = printer_manager.get_status(printer_id)
@@ -3252,12 +3255,17 @@ async def start_drying(
     # The unit's ``module_type`` comes from the module name the printer reports
     # (see ``_AMS_MODULE_PREFIXES``): "n3f" / "n3s" / "ams".
     target_ams = find_ams_unit(live_state.raw_data if live_state else None, ams_id)
+    # A rack AMS dries only through its dryer: an AMS 3H's two-slot zone, an AMS 3P's
+    # P3C "ht" module (``drying_preflight.has_dryer``; 45-85 / 45-75 °C, BS ``DevDryer``).
+    if not drying_preflight.has_dryer(target_ams):
+        raise HTTPException(409, "This AMS has no dryer")
 
     max_temp = drying_preflight.max_temp_for_unit(target_ams)
     if temp < drying_preflight.AMS_DRY_MIN_TEMP or temp > max_temp:
         raise HTTPException(400, f"Temperature must be 45-{max_temp}°C for this AMS unit")
-    if duration < 1 or duration > 24:
-        raise HTTPException(400, "Duration must be 1-24 hours")
+    # Bambu Studio's 1-72 hours on every AMS type (``AMS_DRY_MIN_HOUR`` / ``AMS_DRY_MAX_HOUR``).
+    if not drying_preflight.duration_in_range(duration):
+        raise HTTPException(400, "Duration must be 1-72 hours")
 
     # Inspect the live AMS unit: surface blocking dry_sf_reasons (otherwise the
     # firmware silently ignores the command — #971) and backfill an empty
@@ -3294,7 +3302,7 @@ async def stop_drying(
     printer = result.scalar_one_or_none()
     if not printer:
         raise HTTPException(404, "Printer not found")
-    _refuse_direct_rack_slot(printer_id, printer.model, ams_id)
+    _refuse_slot_outside_layout(printer_id, ams_id, 0)
 
     # Screen-only models ignore stop just as they ignore start — a cycle running on a
     # P1S was started at the printer and has to be ended there too (#2533).
@@ -5289,7 +5297,7 @@ async def refresh_ams_slot(
     client = printer_manager.get_client(printer_id)
     if not client:
         raise HTTPException(400, "Printer not connected")
-    _refuse_direct_rack_slot(printer_id, printer.model, ams_id, slot_id)
+    _refuse_direct_rack_action(client, ams_id, slot_id, "read")
 
     success, message = client.ams_refresh_tray(ams_id, slot_id)
     if not success:
@@ -5329,6 +5337,29 @@ def _refuse_direct_rack_slot(printer_id: int, model: str | None, ams_id: int, tr
         raise direct_rack_gate.refusal()
 
 
+def _refuse_direct_rack_action(client, ams_id: int, tray_id: int, action: str) -> None:
+    """A direct rack (H3C, P3C): refuse a load / unload / RFID read the slot cannot take now.
+
+    The verdict is ``services/direct_rack_actions`` — Bambu Studio's per-tray
+    rule, the same one the printer status carries — answered as
+    ``{"error": code, "message": Studio's sentence}``. A slot the rack does not
+    reach is 422. Every other printer passes through untouched.
+    """
+    from backend.app.services import direct_rack_actions
+
+    layout = client.tray_layout()
+    if not layout.direct_rack:
+        return
+    if not layout.accepts_slot(ams_id, tray_id):
+        raise direct_rack_actions.refusal("no_slot", 422)
+    verdict = direct_rack_actions.actions_of(client).get(layout.global_tray_id(ams_id, tray_id))
+    if verdict is None:
+        raise direct_rack_actions.refusal("no_slot", 422)
+    code = {"load": verdict.load_refusal, "unload": verdict.unload_refusal, "read": verdict.read_refusal}[action]
+    if code is not None:
+        raise direct_rack_actions.refusal(code)
+
+
 def _refuse_slot_outside_layout(printer_id: int, ams_id: int, tray_id: int) -> None:
     """422 for a slot a direct rack does not have (a P3C's input 247), as the assignment doors answer."""
     layout = tray_layout_of(printer_id, printer_manager)
@@ -5365,6 +5396,13 @@ async def ams_load_filament(
             "which sends the field only with a switch fitted."
         ),
     ),
+    confirm_hot_chamber: bool = Query(
+        False,
+        description=(
+            "A direct rack (H3C, P3C): load although the chamber is near the filament's softening "
+            'temperature — Bambu Studio\'s "Continue loading", sent with temper_check false.'
+        ),
+    ),
     _=RequirePermission(Permission.PRINTERS_CONTROL),
     db: AsyncSession = Depends(get_db),
 ):
@@ -5382,9 +5420,12 @@ async def ams_load_filament(
     caller meets them: a switch not yet set up (``DevFilaSwitch::IsReady``), a
     switch whose presence is not yet confirmed after a reconnect, and a load
     that names no hotend.
+
+    A direct rack (H3C, P3C) loads as Bambu Studio does there
+    (``_load_on_direct_rack``): the tray decides the PrintTool, no hotend is named.
     """
-    if direct_rack_gate.tray_command_refused(tray_layout_of(printer_id, printer_manager), tray_id):
-        raise direct_rack_gate.refusal()
+    if tray_layout_of(printer_id, printer_manager).direct_rack:
+        return await _load_on_direct_rack(printer_id, tray_id, extruder_id, confirm_hot_chamber, db)
     if not _is_valid_load_tray_id(tray_id):
         raise HTTPException(400, _LOAD_TRAY_ID_ERROR)
 
@@ -5424,6 +5465,78 @@ async def ams_load_filament(
     return {"success": True, "tray_id": tray_id}
 
 
+async def _connected_client(printer_id: int, db: AsyncSession):
+    """The printer's live client after a fresh-connection check (the load / unload doors' preamble)."""
+    result = await db.execute(select(Printer).where(Printer.id == printer_id))
+    printer = result.scalar_one_or_none()
+    if not printer:
+        raise HTTPException(404, "Printer not found")
+    if not await printer_manager.ensure_fresh_connection_for_printer(printer):
+        raise HTTPException(500, "Can`t re-connect printer MQTT")
+    client = printer_manager.get_client(printer_id)
+    if not client or not client.state.connected:
+        raise HTTPException(400, "Printer not connected")
+    return client
+
+
+async def _load_on_direct_rack(
+    printer_id: int, tray_id: int, extruder_id: int | None, confirm_hot_chamber: bool, db: AsyncSession
+):
+    """A direct rack's load — Bambu Studio's ``AFH/PageFilament.cpp`` / ``ConnectedSlots`` path.
+
+    The slot's verdict (``direct_rack_actions``) first; then BS62's chamber
+    check (``check_chamber_soft_temp``): with the chamber at or above the
+    filament's vitrification temperature − 5 (43 for a filament without its
+    preset) the load is refused until the operator confirms, and the confirmed
+    command carries ``temper_check: false``. No Filament Track Switch exists on
+    a direct rack, and no hotend is named — the tray decides the PrintTool.
+    """
+    from backend.app.services import filament_dev_params
+
+    if extruder_id not in (None, 0):
+        raise HTTPException(422, "A direct rack names no hotend in a load: the slot decides the PrintTool")
+    client = await _connected_client(printer_id, db)
+    layout = client.tray_layout()
+    ams_id, slot = layout.slot_key(tray_id)
+    _refuse_direct_rack_action(client, ams_id, slot, "load")
+    if not confirm_hot_chamber:
+        chamber = client.state.temperatures.get("chamber")
+        limit = filament_dev_params.chamber_limit(_tray_filament_id(client, tray_id))
+        if isinstance(chamber, (int, float)) and int(chamber) >= limit:
+            raise HTTPException(
+                409,
+                {
+                    "error": "chamber_too_hot_for_load",
+                    "message": (
+                        f"The chamber temperature is too high, which may cause the filament to soften. "
+                        f"Please wait until the chamber temperature drops below {limit}℃. "
+                        f"You may open the front door or enable fans to cool down."
+                    ),
+                    "limit": limit,
+                },
+            )
+    if not client.ams_load_filament(tray_id, temper_check=not confirm_hot_chamber):
+        raise HTTPException(400, "Failed to send load command")
+    return {"success": True, "tray_id": tray_id}
+
+
+def _tray_filament_id(client, tray_id: int) -> str | None:
+    """The filament id (``tray_info_idx``) a tray reports, from the live feed telemetry."""
+    telemetry = getattr(client.state, "feed_telemetry", None)
+    if telemetry is None:
+        return None
+    layout = client.tray_layout()
+    if layout.is_external(tray_id):
+        tray = telemetry.external.get(tray_id) or {}
+    else:
+        unit, slot = layout.slot_key(tray_id)
+        tray = next(
+            (t for t in (telemetry.units.get(unit) or {}).get("tray", []) or [] if str(t.get("id")) == str(slot)),
+            {},
+        )
+    return str(tray.get("tray_info_idx") or "") or None
+
+
 @router.post("/{printer_id}/ams/unload")
 async def ams_unload_filament(
     printer_id: int,
@@ -5446,12 +5559,18 @@ async def ams_unload_filament(
     Nozzle temperature is derived from `state.temperatures` with a PLA-safe
     fallback when the nozzle is cold.
     """
-    unload_layout = tray_layout_of(printer_id, printer_manager)
-    if unload_layout.direct_rack:
-        live = printer_manager.get_status(printer_id)
-        source = tray_id if tray_id is not None else getattr(live, "tray_now", None)
-        if direct_rack_gate.tray_command_refused(unload_layout, source):
-            raise direct_rack_gate.refusal()
+    if tray_layout_of(printer_id, printer_manager).direct_rack:
+        # A direct rack (H3C, P3C): the slot named, or without one the slot the toolhead
+        # holds (upstream's door — Studio has none), unloaded in Studio's shape.
+        client = await _connected_client(printer_id, db)
+        layout = client.tray_layout()
+        source = tray_id if tray_id is not None else client.direct_rack_source_now()
+        if source is None:
+            raise HTTPException(409, "No hotend is loaded from that slot")
+        _refuse_direct_rack_action(client, *layout.slot_key(source), "unload")
+        if not client.ams_unload_filament(source):
+            raise HTTPException(400, "Failed to send unload command")
+        return {"success": True}
     if tray_id is not None and not _is_valid_load_tray_id(tray_id):
         raise HTTPException(400, _LOAD_TRAY_ID_ERROR)
 
@@ -5477,6 +5596,65 @@ async def ams_unload_filament(
             raise HTTPException(409, "No hotend is loaded from that slot")
         raise HTTPException(400, "Failed to send unload command")
 
+    return {"success": True}
+
+
+@router.post("/{printer_id}/ams/{ams_id}/read-all")
+async def read_all_ams_rfid(
+    printer_id: int,
+    ams_id: int,
+    _=RequirePermission(Permission.PRINTERS_AMS_RFID),
+    db: AsyncSession = Depends(get_db),
+):
+    """P3C "Read all": every AMS 3P slot's tag (``ams_get_slots_rfid {ams_id, mode 1}``, BS62).
+
+    Studio offers it only on a type-B rack and refuses it only while upgrading
+    (BS62 ``AFH/PageFilament.cpp:349-362``: "Cannot read all while upgrading").
+    """
+    from backend.app.services.bambu_mqtt import UPGRADING_STATUSES
+    from backend.app.utils.tray_ids import AmsType
+
+    client = await _connected_client(printer_id, db)
+    if client.tray_layout().ams_type(ams_id) != AmsType.ZMULTI_B:
+        raise HTTPException(422, "Read all is offered only for an AMS 3P")
+    if client.state.firmware_upgrade_status in UPGRADING_STATUSES:
+        raise HTTPException(409, "Cannot read all while upgrading")
+    if not client.ams_read_all_rfid(ams_id):
+        raise HTTPException(400, "Failed to send the read command")
+    return {"success": True}
+
+
+@router.post("/{printer_id}/ams/filament-change/{action}")
+async def control_filament_change(
+    printer_id: int,
+    action: Literal["retry", "stop"],
+    _=RequirePermission(Permission.PRINTERS_CONTROL),
+    db: AsyncSession = Depends(get_db),
+):
+    """Retry or stop a direct rack's running filament change — Bambu Studio's two buttons.
+
+    Retry is ``ams_control resume`` and only while the change is abnormal;
+    Stop is ``ams_control abort`` and refused while printing or calibrating
+    (``AFH/PageFilament.cpp:457-474``, ``BuilderFilamentChangeStatus.cpp``).
+    """
+    client = await _connected_client(printer_id, db)
+    if not client.tray_layout().direct_rack:
+        raise HTTPException(422, "Retry and stop of a filament change are for H3C and P3C printers")
+    change = client.filament_change()
+    if not change.active:
+        raise HTTPException(409, "No filament change is running")
+    if action == "retry":
+        if not change.abnormal:
+            raise HTTPException(409, "The filament change can be retried only after it stopped with an error")
+        sent = client.ams_control("resume")
+    else:
+        if client.busy_on_other_job() and client.state.state in ("RUNNING", "PAUSE", "PREPARE", "SLICING"):
+            raise HTTPException(409, "Cannot stop filament change while printing or calibrating")
+        if client.state.extrusion_cali_status == "running":
+            raise HTTPException(409, "Cannot stop filament change while printing or calibrating")
+        sent = client.ams_control("abort")
+    if not sent:
+        raise HTTPException(400, "Failed to send the command")
     return {"success": True}
 
 

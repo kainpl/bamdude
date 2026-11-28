@@ -144,6 +144,8 @@ class FeedTelemetry:
     left_tpu_firmware: bool | None = None
     #: The printer's tray numbering the last frame was read with (``utils/tray_ids``).
     layout: TrayLayout = NO_LAYOUT
+    #: ``ams.tray_reading_bits`` — whose RFID is being read, by ``tray_ids.tray_flag_bit``; None never seen.
+    tray_reading_bits: int | None = None
 
     def observe(self, payload: dict, model: str | None, layout: TrayLayout | None = None) -> None:
         layout = as_layout(layout)
@@ -177,6 +179,12 @@ class FeedTelemetry:
             envelope = ams if isinstance(ams, dict) else {"ams": ams}
             units = envelope.get("ams")
             bits = envelope.get("ams_exist_bits")
+            if "tray_reading_bits" in envelope:
+                from backend.app.utils.tray_ids import parse_mask
+
+                reading = parse_mask(envelope.get("tray_reading_bits"))
+                if reading is not None:
+                    self.tray_reading_bits = reading
             if bits is not None:
                 try:
                     mask = int(bits, 16) if isinstance(bits, str) else int(bits)
@@ -541,6 +549,10 @@ def _rack_of(state, layout: TrayLayout) -> RackState:
         holder_info2=_int_or_none(getattr(state, "rack_holder_info2", None)),
         rack_type=_int_or_none(getattr(state, "direct_rack_type", None)),
         units=[uid for uid, _ in layout.units],
+        reading_flag=_int_or_none(getattr(state, "rack_reading_flag", None)),
+        holder_job=_int_or_none(getattr(state, "rack_holder_job", None)),
+        job_src=_int_or_none(getattr(state, "nozzle_rack_src_id", None)),
+        job_tar=_int_or_none(getattr(state, "nozzle_rack_tar_id", None)),
     )
 
 

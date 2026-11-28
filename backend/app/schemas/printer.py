@@ -790,6 +790,11 @@ class PrinterStatus(BaseModel):
     # A direct rack: ``tray_now`` 255 is PrintTool 1's input, not "nothing" — the
     # toolhead's ``snow`` said so (utils/tray_ids.TrayLayout.main_input_loaded).
     direct_rack_input_loaded: bool = False
+    # A direct rack: each tray's load / unload / RFID verdict
+    # (``services/direct_rack_actions`` — Bambu Studio's per-tray rule, the routes
+    # refuse by it) and the running filament change with its hand-step prompt.
+    rack_slot_actions: list[dict] = []
+    filament_change: dict | None = None
     # Runout / filament-replacement guidance (upstream #2587). Populated only while
     # the print is PAUSED. Both are global tray IDs (utils/tray_ids) so the
     # frontend can highlight them with the same logic it uses for tray_now:
