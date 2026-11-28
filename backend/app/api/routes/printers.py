@@ -70,7 +70,6 @@ from backend.app.schemas.timelapse import TimelapseStorage
 from backend.app.services import (
     ams_advertised_overlay,
     archive_parts,
-    direct_rack_gate,
     drying_preflight,
     print_mapping_projection,
     scheduled_drying,
@@ -3538,9 +3537,8 @@ async def configure_ams_slot(
     if not client:
         raise HTTPException(status_code=400, detail="Printer not connected")
     # A rack AMS slot / a direct rack's input (H3C, P3C) takes its filament setting
-    # in Studio's form (N01 stage B); its K-profile waits for stage C (below).
+    # and its K-profile in Studio's form (N01 stages B and C; the client builds both).
     _refuse_slot_outside_layout(printer_id, ams_id, tray_id)
-    rack_slot = direct_rack_gate.is_rack_slot(tray_layout_of(printer_id, printer_manager), ams_id, tray_id)
 
     # ONE identity path (spec A §5.2): the family catalog builds the payload.
     # ``tray_info_idx`` (when given) is a family id straight from the picker;
@@ -3626,10 +3624,7 @@ async def configure_ams_slot(
     # Method 1: Select existing calibration profile by cali_idx
     # Do NOT include setting_id - BambuStudio never sends it in extrusion_cali_sel,
     # and including it causes the firmware to mislink the profile on X1C/P1S.
-    if rack_slot:
-        # Keyed by ``nozzle_pos`` on a direct rack (Studio): N01 stage C. Not sent, and said so.
-        warnings.append("k_profile_not_sent")
-    elif not client.extrusion_cali_sel(
+    if not client.extrusion_cali_sel(
         ams_id=ams_id,
         tray_id=tray_id,
         cali_idx=cali_idx,
@@ -3644,15 +3639,20 @@ async def configure_ams_slot(
     # the existing profile's metadata (extruder_id, nozzle_id, name, setting_id),
     # corrupting it - e.g., overwriting a High Flow extruder 1 profile with
     # hardcoded extruder_id=0 and nozzle_id=HS00.
-    if k_value > 0 and cali_idx < 0 and not rack_slot:
-        # Calculate global tray ID for extrusion_cali_set
-        if ams_id <= 3:
-            global_tray_id = ams_id * 4 + tray_id
-        elif ams_id >= 128 and ams_id <= 135:
-            global_tray_id = (ams_id - 128) * 4 + tray_id
-        else:
-            global_tray_id = tray_id
+    if k_value > 0 and cali_idx < 0:
+        # The slot's global tray as the printer numbers it (``utils/tray_ids``) — the hand
+        # formula here sent an AMS-HT's tray as 0, AMS A slot 1. The nozzle the slot feeds
+        # names the row (its flow and extruder; a direct rack's hotend by ``nozzle_pos``).
+        from backend.app.services.calibration_constants import NozzleVolumeType, generate_nozzle_id
+        from backend.app.utils.slot_nozzle import slot_nozzle as _slot_nozzle
 
+        layout = client.tray_layout()
+        global_tray_id = layout.global_tray_id(ams_id, tray_id)
+        fed = _slot_nozzle(client.state, ams_id, tray_id)
+        try:
+            direct_nozzle_id = generate_nozzle_id(NozzleVolumeType(fed.flow_or_standard), float(nozzle_diameter))
+        except ValueError:
+            direct_nozzle_id = None
         if not client.extrusion_cali_set(
             tray_id=global_tray_id,
             k_value=k_value,
@@ -3662,6 +3662,10 @@ async def configure_ams_slot(
             setting_id=kprofile_setting_id or "",
             name=tray_sub_brands or "",
             cali_idx=cali_idx,
+            nozzle_id=direct_nozzle_id,
+            extruder_id=fed.extruder_or_default,
+            nozzle_pos=fed.nozzle_pos,
+            nozzle_sn=fed.serial,
         ):
             warnings = [w for w in warnings if w != "k_profile_not_sent"] + ["k_value_not_sent"]
 
@@ -4712,6 +4716,13 @@ async def set_temperature(
     part: str = Query(..., description="Which heater: nozzle | bed | chamber"),
     target: int = Query(..., ge=0, description="Target °C. 0 turns the heater off."),
     extruder_index: int = Query(0, ge=0, le=1, description="Nozzle only: 0 = main, 1 = deputy"),
+    confirm_heating_switch: bool = Query(
+        False,
+        description=(
+            "Chamber on a direct rack (H3C): the operator confirmed that a target at or above the "
+            "switch threshold turns the air duct to heating (Bambu Studio's confirmation)."
+        ),
+    ),
     _=RequirePermission(Permission.PRINTERS_CONTROL),
     db: AsyncSession = Depends(get_db),
 ):
@@ -4747,6 +4758,32 @@ async def set_temperature(
         # A sensor is not a heater: X1C and P2S report a chamber temperature they
         # cannot change.
         raise HTTPException(409, "This printer has no controllable chamber heater")
+
+    if part == "chamber" and client.tray_layout().direct_rack and client.state.airduct_modes:
+        # Bambu Studio's two chamber rules on a printer whose air duct it reads
+        # (``StatusPanel::on_set_chamber_temp``, ``StatusPanel.cpp:5670-5716``): no
+        # change while printing in cooling mode, and a target at or above the
+        # switch threshold outside heating mode is confirmed first — the printer
+        # then turns the duct to heating itself. BamDude never sends ``set_airduct``
+        # here (owner, 2026-11-28: as Studio).
+        printing = client.state.state in ("RUNNING", "PAUSE", "PREPARE", "SLICING")
+        if printing and client.state.airduct_mode == 0:
+            raise HTTPException(409, "Chamber temperature cannot be changed in cooling mode while printing.")
+        from backend.app.utils.printer_configs import get_device_support_flags
+
+        threshold = int(get_device_support_flags(printer.model).get("support_chamber_temp_switch_heating") or 40)
+        if target >= threshold and client.state.airduct_mode != 1 and not confirm_heating_switch:
+            raise HTTPException(
+                409,
+                {
+                    "error": "chamber_switches_to_heating",
+                    "message": (
+                        f"If the chamber temperature exceeds {threshold}℃, the system will automatically "
+                        f"switch to heating mode. Please confirm whether to switch."
+                    ),
+                    "threshold": threshold,
+                },
+            )
 
     if part == "nozzle":
         if extruder_index == 1 and not client._is_dual_nozzle:
@@ -5325,16 +5362,6 @@ async def refresh_ams_slot(
 _LOAD_TRAY_ID_ERROR = (
     "tray_id must be 0..15 (AMS slot), 24..27 (A2L AMS-Lite), 128..135 (AMS-HT), 254 (external / Ext-L), or 255 (Ext-R)"
 )
-
-
-def _refuse_direct_rack_slot(printer_id: int, model: str | None, ams_id: int, tray_id: int | None = None) -> None:
-    """409 ``direct_rack_unsupported`` for a command on a rack AMS slot or a direct rack's external input.
-
-    ``services/direct_rack_gate``: such commands arrive with N01 stage C; the
-    client refuses them too, this names the reason to the caller.
-    """
-    if direct_rack_gate.slot_command_refused(tray_layout_of(printer_id, printer_manager, model), ams_id, tray_id):
-        raise direct_rack_gate.refusal()
 
 
 def _refuse_direct_rack_action(client, ams_id: int, tray_id: int, action: str) -> None:

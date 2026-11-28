@@ -507,6 +507,16 @@ class CalibrationService:
             raise CalibModeNotImplementedError(
                 f"Calibration builder not registered for '{cali_mode.value}': {exc}"
             ) from exc
+        # A direct rack (H3C, P3C): the calibration is pinned to the hotend its tray
+        # leads to (Studio's ``init_multi_extruder_params_for_cali``) — the tray still
+        # decides the PrintTool, and the hotend's spec was checked at the start.
+        pinned = filaments_payload[0] if filaments_payload else {}
+        if pinned.get("nozzle_pos") is not None:
+            from backend.app.services.calib_3mf_writer import pin_direct_rack_nozzle
+
+            bake_bytes = pin_direct_rack_nozzle(
+                bake_bytes, addr=int(pinned["nozzle_pos"]) - 0x10, volume_type=nozzle_volume_type
+            )
 
         from backend.app.services.slicer_api import (
             SlicerApiError,
@@ -735,19 +745,16 @@ class CalibrationService:
                 f"mode can dispatch to the printer."
             )
 
-        # A direct-connected rack (H3C, P3C): the automatic calibration publishes
-        # over MQTT outside the dispatcher, keyed by ``nozzle_pos`` in Studio — it
-        # waits for N01 stage C. The manual one is a print and goes through the
-        # dispatcher, but its row is exempt from routing and its archive has no
-        # nozzle diameter: the hotend each tray leads to is asked here, before a
-        # session exists, and again at dispatch (``filament_preflight``).
+        # A direct-connected rack (H3C, P3C): a calibration — the automatic flow
+        # one over MQTT, the manual ones as prints — runs on the hotend each tray
+        # leads to; that hotend's spec is asked here, before a session exists, and
+        # a print's again at dispatch (``filament_preflight``). The hotend is kept
+        # on the session (``nozzle_pos`` / ``nozzle_sn``) for the save.
         from backend.app.services import direct_rack_gate
         from backend.app.services.printer_manager import tray_layout_of
 
         rack_layout = tray_layout_of(printer_id, printer_manager)
         if rack_layout.direct_rack:
-            if method == CaliMethod.AUTO and direct_rack_gate.auto_calibration_refused(rack_layout):
-                raise direct_rack_gate.DirectRackUnsupported()
             from backend.app.services.filament_routing import calibration_hotend_refusal
 
             rack_snapshot = printer_manager.get_feed_snapshot(printer_id)
@@ -797,6 +804,9 @@ class CalibrationService:
                 # recorded result matches what physically printed (BS-faithful;
                 # see CalibrationWizardSavePage.cpp:1668).
                 "flow_rate": f.flow_rate,
+                # A direct rack: the hotend the tray leads to (BS ``nozzle_pos_id`` /
+                # ``nozzle_sn`` of the rack row), re-resolved by serial at the save.
+                **_rack_hotend_of(client, rack_layout, f.ams_id, f.slot_id),
             }
             for f in filaments
         ]
@@ -901,15 +911,6 @@ class CalibrationService:
     ) -> ManualResultOut:
         s = (await db.execute(select(CalibrationSession).where(CalibrationSession.id == session_id))).scalar_one()
         cm = CaliMode(s.cali_mode)
-
-        # A direct rack (H3C, P3C) prints its manual calibration but saves no
-        # result until N01 stage C (Studio keys it by ``nozzle_pos`` / the hotend's
-        # serial): every step that would save is refused by name. Flow Rate's
-        # coarse pick that starts the fine pass is a print, not a save.
-        if _session_on_direct_rack(s) and not (cm == CaliMode.FLOW_RATE and s.stage == 1 and not skip_fine):
-            from backend.app.services import direct_rack_gate
-
-            raise direct_rack_gate.DirectRackUnsupported()
 
         # PA / Flow saves happen at the "awaiting_user_input" step. Tower
         # sessions land at "saved" (on-complete handler), and the operator
@@ -1115,6 +1116,9 @@ class CalibrationService:
         # so each row lands in the right column (pa_k_value vs flow_ratio).
         is_flow = CaliMode(s.cali_mode) == CaliMode.FLOW_RATE
         results_by_tray = {r.tray_id: r for r in client.state.extrusion_cali_results}
+        # Each result is saved under ITS filament and tray: ``save_result`` used to read
+        # the session's first filament for every row of a multi-filament run.
+        session_filaments = json.loads(s.filaments_json or "[]")
         saved: list[FilamentCalibration] = []
         for edit in edits:
             if not edit.get("save", True):
@@ -1122,6 +1126,7 @@ class CalibrationService:
             base = results_by_tray.get(edit["tray_id"])
             if base is None:
                 continue
+            filament = next((f for f in session_filaments if f.get("tray_id") == base.tray_id), None)
             # edit.get(...) returns the value even when it's None — fall back
             # to base.* explicitly so user-omitted fields don't blow up float().
             if is_flow:
@@ -1137,6 +1142,7 @@ class CalibrationService:
                         source="auto",
                         name=name,
                     ),
+                    filament=filament,
                 )
             else:
                 k_raw = edit.get("k_value")
@@ -1154,6 +1160,7 @@ class CalibrationService:
                         source="auto",
                         name=name,
                     ),
+                    filament=filament,
                 )
             saved.append(row)
         return saved
@@ -1164,24 +1171,33 @@ class CalibrationService:
         db: AsyncSession,
         session: CalibrationSession,
         payload: ResultPayload,
+        filament: dict | None = None,
     ) -> FilamentCalibration:
         """Persist a calibration result row, push to printer history, auto-bind.
 
         Side effects:
           1. UPDATE existing is_active rows for the combo → False (preserves history).
           2. INSERT new row with is_active=True.
-          3. MQTT extrusion_cali_set → printer-side 16-slot history.
-          4. MQTT extrusion_cali_sel → bind to AMS slot (so subsequent prints use it).
+          3. A pressure-advance result only: MQTT extrusion_cali_set → the printer's
+             K table, in Studio's ``command_set_pa_calibration`` shape — the
+             calibrated nozzle's ``nozzle_id`` and extruder, ``n_coef`` "0.0" for a
+             manual result and the result's own value for an automatic one, a
+             direct rack's hotend by ``nozzle_pos`` / ``nozzle_sn``.
+          4. MQTT extrusion_cali_sel → bind to the slot (its slot within the unit —
+             the global tray there selected another slot on AMS 2-4).
           5. session.status='saved'.
 
-        Never on a direct rack (H3C, P3C) until N01 stage C — the floor under
-        ``submit_manual_result``'s own refusal.
-        """
-        if _session_on_direct_rack(session):
-            from backend.app.services import direct_rack_gate
+        A flow-rate result is kept here only: Studio stores it in the filament
+        preset (``FlowRateWizard::on_cali_save`` → ``save_preset``) and sends the
+        printer nothing — pushing it as a K value wrote a 0.98 into the K table
+        and selected it on the slot.
 
-            raise direct_rack_gate.DirectRackUnsupported()
-        fil = json.loads(session.filaments_json)[0]
+        ``filament`` is the session filament the result is for (an automatic run
+        names each row's tray); the first one when not given.
+        """
+        fil = filament or json.loads(session.filaments_json)[0]
+        client = printer_manager.get_client(session.printer_id)
+        rack_pos, rack_sn = _resolved_rack_hotend(client, fil)
 
         # Flip existing active rows to false (preserves history). Scope is
         # per-printer (m063) — calibrations don't share across instances.
@@ -1225,17 +1241,16 @@ class CalibrationService:
             cali_idx=payload.cali_idx,
             name=payload.name or f"{fil['filament_id']} cali",
             nozzle_id=generate_nozzle_id(NozzleVolumeType(session.nozzle_volume_type), session.nozzle_diameter),
+            nozzle_pos=rack_pos,
+            nozzle_sn=rack_sn,
             calibrated_by_user_id=session.user_id,
         )
         db.add(new_row)
         await db.commit()
         await db.refresh(new_row)
 
-        # MQTT push to printer history + auto-bind. BS uses the same
-        # extrusion_cali_set verb for both PA and flow ratio — firmware
-        # routes by session context. Push whichever value we computed.
-        push_value = payload.pa_k_value if payload.pa_k_value is not None else payload.flow_ratio
-        client = printer_manager.get_client(session.printer_id)
+        # MQTT push to the printer's K table + auto-bind — a pressure-advance result only.
+        push_value = payload.pa_k_value
         slot_selected = False
         if client and client.state.connected and push_value is not None:
             client.extrusion_cali_set(
@@ -1247,6 +1262,11 @@ class CalibrationService:
                 setting_id=fil.get("setting_id") or "",
                 name=payload.name,
                 cali_idx=new_row.cali_idx if new_row.cali_idx is not None else -1,
+                nozzle_id=new_row.nozzle_id,
+                extruder_id=int(fil.get("extruder_id", session.extruder_id) or 0),
+                n_coef=(payload.pa_n_coef or 0.0) if payload.source == "auto" else "0.0",
+                nozzle_pos=rack_pos,
+                nozzle_sn=rack_sn,
             )
 
             # Q3 fix: MANUAL path doesn't ship cali_idx — printer auto-assigns
@@ -1261,6 +1281,10 @@ class CalibrationService:
                     # its index is unknown, so it cannot be selected on the slot.
                     entries = await client.get_kprofiles(str(session.nozzle_diameter))
                     for kp in entries or []:
+                        # On a direct rack the row of THIS hotend: the same name and K
+                        # measured on another PrintTool is another row.
+                        if rack_pos is not None and getattr(kp, "nozzle_pos", -1) not in (-1, rack_pos):
+                            continue
                         if (
                             kp.filament_id == fil["filament_id"]
                             and kp.name == new_row.name
@@ -1273,14 +1297,17 @@ class CalibrationService:
                     logger.warning("save_result: cali_idx round-trip failed: %s", e)
 
             if new_row.cali_idx is not None:
-                client.extrusion_cali_sel(
-                    ams_id=fil["ams_id"],
-                    tray_id=fil["tray_id"],
-                    cali_idx=new_row.cali_idx,
-                    filament_id=fil["filament_id"],
-                    nozzle_diameter=str(session.nozzle_diameter),
+                # The slot within its unit (``extrusion_cali_sel``'s ``tray_id``), not the global tray.
+                slot_selected = (
+                    client.extrusion_cali_sel(
+                        ams_id=fil["ams_id"],
+                        tray_id=fil.get("slot_id", fil["tray_id"]),
+                        cali_idx=new_row.cali_idx,
+                        filament_id=fil["filament_id"],
+                        nozzle_diameter=str(session.nozzle_diameter),
+                    )
+                    is not False
                 )
-                slot_selected = True
             else:
                 # Saved, but NOT selected on the slot: the slot stays on its old
                 # K until the table is read and something binds it. Said, not
@@ -1328,11 +1355,34 @@ class CalibrationService:
         await broadcast_calibration_event(printer_id=s.printer_id, event="cancelled", payload={"session_id": s.id})
 
 
-def _session_on_direct_rack(session: CalibrationSession) -> bool:
-    """Whether the session's printer is a direct-connected rack (H3C, P3C) — live layout, else its model."""
-    from backend.app.services.printer_manager import tray_layout_of
+def _rack_hotend_of(client, layout, ams_id: int, slot_id: int) -> dict:
+    """``{nozzle_pos, nozzle_sn}`` of the hotend a direct rack's tray leads to; ``{}`` elsewhere."""
+    if client is None or not layout.direct_rack:
+        return {}
+    from backend.app.utils.slot_nozzle import slot_nozzle
 
-    return tray_layout_of(session.printer_id, printer_manager).direct_rack
+    fed = slot_nozzle(client.state, ams_id, slot_id)
+    if fed.nozzle_pos is None:
+        return {}
+    return {"nozzle_pos": fed.nozzle_pos, "nozzle_sn": fed.serial}
+
+
+def _resolved_rack_hotend(client, fil: dict) -> tuple[int | None, str | None]:
+    """The session hotend's ``nozzle_pos`` now — re-resolved by its serial, as Studio does (``CW:26-45``).
+
+    A hotend moved to another dock since the start is found by its serial; one
+    no longer on the rack keeps the stored position. ``(None, None)`` when the
+    session named no rack hotend.
+    """
+    pos = fil.get("nozzle_pos")
+    sn = fil.get("nozzle_sn") or None
+    if pos is None:
+        return None, None
+    if sn and client is not None:
+        for hotend in client.rack_state().hotends:
+            if hotend.serial == sn:
+                return hotend.nozzle_pos, sn
+    return int(pos), sn
 
 
 async def reconcile_session_status(db: AsyncSession, session: CalibrationSession) -> bool:
@@ -1379,7 +1429,8 @@ async def reconcile_session_status(db: AsyncSession, session: CalibrationSession
             # after the hook finishes we have queue_item=gone +
             # archive.status='completed'. Both paths need to terminate
             # the session — pick whichever transitions first.
-            on_rack = _session_on_direct_rack(session)
+            # A direct rack (H3C, P3C) saves its result like any printer since N01
+            # stage C; a session it already ended ``printed`` (stage B) stays so.
 
             def _classify(state: str | None) -> str | None:
                 if state in {"cancelled", "aborted"}:
@@ -1387,10 +1438,6 @@ async def reconcile_session_status(db: AsyncSession, session: CalibrationSession
                 if state == "failed":
                     return "failed"
                 if state == "completed":
-                    if on_rack and not (session.cali_mode == CaliMode.FLOW_RATE.value and session.stage == 1):
-                        # A direct rack saves no result yet: printed, the value is
-                        # read off the plate and entered on the printer (N01 stage B).
-                        return "printed"
                     return "saved" if is_tower_mode(session.cali_mode) else "awaiting_user_input"
                 return None
 
@@ -1487,6 +1534,8 @@ _NOZZLE_PREFIX_TO_VOL_TYPE = {
     "HU": "tpu_high_flow",
     "HB": "e3d_high_flow",
     "HY": "hybrid",
+    # A direct rack's TPU285 hotend (BS ``nvtTPU285``, letter T).
+    "HT": "tpu285",
 }
 
 
@@ -1691,13 +1740,18 @@ async def apply_active_calibration_to_slot(
         return False, cache_row
 
     try:
-        client.extrusion_cali_sel(
+        sent = client.extrusion_cali_sel(
             ams_id=ams_id,
             tray_id=slot_id,
             cali_idx=int(live_match.slot_id),
             filament_id=cache_row.filament_id,
             nozzle_diameter=str(nozzle_diameter),
         )
+        # A select the client did not publish (not connected, a slot the printer does
+        # not have) bound nothing: answering "fired" made ``main.on_ams_change`` log
+        # "Re-applied K-profile (drift detected)" on every AMS change without end.
+        if sent is False:
+            return False, cache_row
         # Hand the live cali_idx to any pending assignment read-back so the
         # verification can flag "filament loaded but K-profile not applied"
         # (upstream #2582). No-op when nothing is pending for this slot.
@@ -1825,6 +1879,9 @@ async def sync_printer_kprofiles_to_cache(
             kp_slot_id = int(getattr(kp, "slot_id", -1))
         except (TypeError, ValueError):
             kp_slot_id = None
+        raw_pos = getattr(kp, "nozzle_pos", -1)
+        kp_nozzle_pos = raw_pos if isinstance(raw_pos, int) and raw_pos >= 0 else None
+        kp_nozzle_sn = (getattr(kp, "nozzle_sn", "") or None) if kp_nozzle_pos is not None else None
 
         # Match by combo only: (printer, filament_id, nozzle_dia, vol_type,
         # extruder). ``name`` and ``pa_k_value`` are NOT part of the key —
@@ -1866,6 +1923,8 @@ async def sync_printer_kprofiles_to_cache(
                     cali_idx=kp_slot_id,
                     name=kp_name,
                     nozzle_id=kp_nozzle_id,
+                    nozzle_pos=kp_nozzle_pos,
+                    nozzle_sn=kp_nozzle_sn,
                     calibrated_by_user_id=default_user_id,
                 )
             )
@@ -1873,6 +1932,10 @@ async def sync_printer_kprofiles_to_cache(
         else:
             stale_ids.discard(existing.id)
             row_touched = False
+            # A direct rack: which hotend measured the row the printer holds now (provenance).
+            if (existing.nozzle_pos, existing.nozzle_sn) != (kp_nozzle_pos, kp_nozzle_sn):
+                existing.nozzle_pos, existing.nozzle_sn = kp_nozzle_pos, kp_nozzle_sn
+                row_touched = True
             # ``name`` and ``pa_k_value`` are no longer part of the match
             # key, so mirror them from the printer the same way as the
             # other live-derived fields. Operator edit in Profiles UI
@@ -1909,7 +1972,10 @@ async def sync_printer_kprofiles_to_cache(
     # ``live`` either, which keeps the rule this prune was written with: an
     # empty read is ambiguous between "zero profiles" and "not received", and
     # not worth wiping the cache on.
-    stale_ids = {row_id for row_id in stale_ids if _nozzle_key(cached_diameters[row_id]) in read_diameters}
+    # A direct rack reads its table whole (``supports_full_pa_calib_table``): once
+    # that answer is held, a row missing from it is gone whatever its diameter.
+    if not getattr(client.state, "kprofiles_complete", False):
+        stale_ids = {row_id for row_id in stale_ids if _nozzle_key(cached_diameters[row_id]) in read_diameters}
 
     # Hard prune. Whatever's left in ``stale_ids`` is a cache row the
     # printer no longer carries — delete it and everything keyed to it.

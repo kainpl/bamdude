@@ -25,7 +25,6 @@ from uuid import uuid4
 
 import paho.mqtt.client as mqtt
 
-from backend.app.services import direct_rack_gate
 from backend.app.services.hms_actions import HMSAction, get_actions_for_error_code
 from backend.app.services.printer_feed_snapshot import FeedTelemetry, snapshot_from_state
 from backend.app.utils.ams_drying import ACTIVE_DRY_STATUSES, DRY_COUNTDOWN_STALL_SECONDS
@@ -45,6 +44,7 @@ from backend.app.utils.tray_ids import (
     A2L_LITE_NORMALIZED_AMS_ID,
     A2L_LITE_PHYSICAL_AMS_ID,
     AMS_HT_FIRST_ID,
+    EXTERNAL_AMS_ID,
     EXTERNAL_DEPUTY_ID,
     EXTERNAL_MAIN_ID,
     AmsType,
@@ -58,6 +58,7 @@ from backend.app.utils.tray_ids import (
     global_tray_id,
     is_ams_ht_id,
     is_zmulti,
+    legacy_tray_index,
     local_slot,
     normalize_am_unit_id,
     regular_slot_key,
@@ -463,6 +464,14 @@ def _fts_int(value: object, previous: int) -> int:
         return previous
 
 
+def _nozzle_pos_fields(nozzle_pos: object, nozzle_sn: object) -> dict:
+    """``nozzle_pos`` / ``nozzle_sn`` of a K-profile write, as Studio adds them: only for a known hotend (``>= 0``)."""
+    pos = as_int(nozzle_pos)
+    if pos is None or pos < 0:
+        return {}
+    return {"nozzle_pos": pos, "nozzle_sn": str(nozzle_sn or "")}
+
+
 def find_raw_ams_unit(raw_data: dict | None, ams_id: int) -> dict | None:
     """The unit dict of ``ams_id`` in a status payload (``raw_data["ams"]``), else None."""
     for unit in (raw_data or {}).get("ams") or []:
@@ -486,11 +495,12 @@ def change_filament_wire_ids(tray_id: int) -> tuple[int, int, int]:
     ``extrusion_cali`` ``tray_id`` that ``a2l_lite_wire_ids`` also returns is a
     different value and is not decided here.
     """
-    if 128 <= tray_id <= 135:
+    if is_ams_ht_id(tray_id):
         return tray_id, 0, tray_id
-    if (a2l := a2l_lite_wire_ids(tray_id // 4, tray_id)) is not None:
+    ams_id, slot = regular_slot_key(tray_id)
+    if (a2l := a2l_lite_wire_ids(ams_id, tray_id)) is not None:
         return a2l[0], a2l[1], a2l[0]
-    return tray_id // 4, tray_id % 4, tray_id
+    return ams_id, slot, tray_id
 
 
 def a2l_lite_wire_ids(ams_id: int, tray_id: int) -> tuple[int, int, int] | None:
@@ -1547,6 +1557,10 @@ class KProfileReadError(Exception):
     """
 
 
+#: A K-profile waiter's "nozzle" for a direct rack's whole-table read — no diameter matches it.
+FULL_KPROFILE_TABLE = "*"
+
+
 @dataclass
 class KProfile:
     """Pressure advance (K) calibration profile from printer."""
@@ -1562,6 +1576,11 @@ class KProfile:
     ams_id: int = 0
     tray_id: int = -1
     setting_id: str | None = None
+    #: Which hotend measured it (BS ``PACalibResult::nozzle_pos_id`` / ``nozzle_sn``): a direct
+    #: rack's ``0x10 + addr`` (0 / 1 normalised to the mounted hotend's), -1 / "" when not reported.
+    #: Provenance only — Studio selects a slot's K by filament, diameter and flow.
+    nozzle_pos: int = -1
+    nozzle_sn: str = ""
 
 
 # Mirror BS DevNozzleSystem.cpp:609-647 — canonical names from PrintConfig.hpp:303-319.
@@ -1695,6 +1714,7 @@ class ExtrusionCaliResult:
     k_value: float = 0.0
     n_coef: float = 0.0
     confidence: int = -1
+    #: BS reads the key ``nozzle_pos`` (``DevCalib.cpp:223``); 0 / 1 normalised on a direct rack.
     nozzle_pos_id: int = -1
     nozzle_sn: str = ""
 
@@ -1716,6 +1736,8 @@ class PACalibHistoryEntry:
     extruder_id: int = 0
     k_value: float = 0.0
     n_coef: float = 0.0
+    nozzle_pos: int = -1
+    nozzle_sn: str = ""
 
 
 @dataclass
@@ -1853,6 +1875,9 @@ class PrinterState:
     # the modal can still show and un-hide them — see services/hms_mute.
     hms_muted: list = field(default_factory=list)  # List of HMSError
     kprofiles: list = field(default_factory=list)  # List of KProfile
+    # A direct rack: ``kprofiles`` holds the printer's whole table — a whole-table read
+    # was answered on this connection — so a row missing from it is gone (the cache prune).
+    kprofiles_complete: bool = False
     # BS ``DevStorage::SdcardState`` — four states, not a bool:
     #   0 NO_SDCARD · 1 HAS_SDCARD_NORMAL · 2 HAS_SDCARD_ABNORMAL · 3 HAS_SDCARD_READONLY
     # New-protocol printers report it in ``aux`` bits 12-13; legacy ones send a
@@ -2087,6 +2112,10 @@ class PrinterState:
     extrusion_cali_session_id: str | None = None
     # idle | running | completed | failed — drives wizard step transitions
     extrusion_cali_status: str = "idle"
+    # Which automatic calibration runs: "pa" (``extrusion_cali``) or "flow"
+    # (``flowrate_cali``), and its nozzle — what its result is asked for with.
+    extrusion_cali_kind: str | None = None
+    extrusion_cali_nozzle: str | None = None
     # 16-slot PA history pulled from `print.command=extrusion_cali_get`.
     # Refreshed on demand from the History modal; consumed read-only.
     extrusion_cali_history: list = field(default_factory=list)
@@ -3138,20 +3167,6 @@ class BambuMQTTClient:
             return False
         return seq == 0 or STUDIO_SEQ_START <= seq < STUDIO_SEQ_END
 
-    def _refuse_slot_command(self, what: str, ams_id: int, tray_id: int | None = None) -> bool:
-        """Whether a command for a rack AMS slot / a direct rack's external input is refused (``direct_rack_gate``)."""
-        if not direct_rack_gate.slot_command_refused(self.tray_layout(), ams_id, tray_id):
-            return False
-        logger.info(
-            "[%s] %s for AMS %s slot %s not sent: %s",
-            self.serial_number,
-            what,
-            ams_id,
-            tray_id,
-            direct_rack_gate.UNSUPPORTED_MESSAGE,
-        )
-        return True
-
     def _refuse_slot_outside_rack(self, what: str, ams_id: int, tray_id: int) -> bool:
         """A direct rack: a slot its layout does not have (P3C input 247, an AMS 3P slot 7) is not sent.
 
@@ -3162,15 +3177,6 @@ class BambuMQTTClient:
         if not layout.direct_rack or layout.accepts_slot(ams_id, tray_id):
             return False
         logger.info("[%s] %s for AMS %s slot %s not sent: no such slot", self.serial_number, what, ams_id, tray_id)
-        return True
-
-    def _refuse_tray_command(self, what: str, tray: int | None) -> bool:
-        """The same for a command that names its target by global tray id."""
-        if not direct_rack_gate.tray_command_refused(self.tray_layout(), tray):
-            return False
-        logger.info(
-            "[%s] %s for tray %s not sent: %s", self.serial_number, what, tray, direct_rack_gate.UNSUPPORTED_MESSAGE
-        )
         return True
 
     def tray_layout(self) -> TrayLayout:
@@ -4323,6 +4329,8 @@ class BambuMQTTClient:
             cali_query_reply = print_data.get("command") in (
                 "extrusion_cali_get",
                 "extrusion_cali_get_result",
+                # Studio's flow-rate result carries ``nozzle_diameter`` the same way.
+                "flowrate_get_result",
             )
 
             if "command" in print_data and print_data.get("command") == "extrusion_cali_get":
@@ -4335,6 +4343,9 @@ class BambuMQTTClient:
 
             if "command" in print_data and print_data.get("command") == "extrusion_cali_get_result":
                 self._handle_extrusion_cali_get_result(print_data)
+
+            if "command" in print_data and print_data.get("command") == "flowrate_get_result":
+                self._handle_flowrate_get_result(print_data)
 
             if not cali_query_reply:
                 self._update_state(print_data)
@@ -6712,6 +6723,9 @@ class BambuMQTTClient:
             gcode_file = data.get("gcode_file") or self.state.gcode_file or ""
             if stage_val == 1 and self.state.extrusion_cali_status == "running" and "auto_cali" in str(gcode_file):
                 self.state.extrusion_cali_status = "completed"
+                # Studio asks for the result when the run ends (``emit_get_PA_calib_results`` /
+                # ``emit_get_flow_ratio_calib_results``); the answer fills ``extrusion_cali_results``.
+                self._query_auto_cali_result()
 
         from backend.app.services.print_observation import PrintObservation, run_id
 
@@ -11040,6 +11054,8 @@ class BambuMQTTClient:
                         extruder_id=int(f.get("extruder_id", 0)),
                         k_value=float(f.get("k_value", 0.0) or 0.0),
                         n_coef=float(f.get("n_coef", 0.0) or 0.0),
+                        nozzle_pos=self._entry_nozzle_pos(f),
+                        nozzle_sn=str(f.get("nozzle_sn", "") or ""),
                     )
                 )
             except (ValueError, TypeError):
@@ -11081,7 +11097,7 @@ class BambuMQTTClient:
                         k_value=float(f.get("k_value", 0.0) or 0.0),
                         n_coef=float(f.get("n_coef", 0.0) or 0.0),
                         confidence=int(f.get("confidence", -1)),
-                        nozzle_pos_id=int(f.get("nozzle_pos_id", -1)),
+                        nozzle_pos_id=self._entry_nozzle_pos(f),
                         nozzle_sn=str(f.get("nozzle_sn", "") or ""),
                     )
                 )
@@ -11089,6 +11105,48 @@ class BambuMQTTClient:
                 pass
         self.state.extrusion_cali_results = results
         self.state.extrusion_cali_status = "completed"
+
+    def _mounted_hotend_addr(self) -> int | None:
+        """A direct rack: the dock of the hotend on the toolhead (its nozzle entry ``id 0`` names its ``addr_id``)."""
+        for entry in self.state.nozzle_rack or []:
+            if isinstance(entry, dict) and as_int(entry.get("id")) == 0:
+                return as_int(entry.get("addr_id"))
+        return None
+
+    def _entry_nozzle_pos(self, entry: dict) -> int:
+        """A calibration row's ``nozzle_pos`` (BS's key; ``nozzle_pos_id`` read as a fallback), -1 when absent.
+
+        On a direct rack (``support_nozzle_pos_to_nozzle_addr``, N10 / N11) a row
+        of position 0 / 1 — the extruder — is the hotend mounted there and is
+        rewritten to ``0x10 | addr`` (BS ``normalize_nozzle_pos_to_addr``,
+        ``DevCalib.cpp:233-243``).
+        """
+        raw = as_int(entry.get("nozzle_pos", entry.get("nozzle_pos_id")))
+        if raw is None:
+            return -1
+        if raw in (0, 1) and self.direct_rack:
+            addr = self._mounted_hotend_addr()
+            if addr is not None:
+                return 0x10 | addr
+        return raw
+
+    def _parse_kprofile_entry(self, entry: dict, envelope: dict, default_idx: int) -> KProfile:
+        """One row of an ``extrusion_cali_get`` answer."""
+        return KProfile(
+            slot_id=entry.get("cali_idx", default_idx),
+            extruder_id=int(entry.get("extruder_id", 0)),
+            nozzle_id=str(entry.get("nozzle_id", "")),
+            nozzle_diameter=self._entry_nozzle_diameter(entry, envelope),
+            filament_id=str(entry.get("filament_id", "")),
+            name=str(entry.get("name", "")),
+            k_value=str(entry.get("k_value", "0.000000")),
+            n_coef=str(entry.get("n_coef", "0.000000")),
+            ams_id=int(entry.get("ams_id", 0)),
+            tray_id=int(entry.get("tray_id", -1)),
+            setting_id=entry.get("setting_id"),
+            nozzle_pos=self._entry_nozzle_pos(entry),
+            nozzle_sn=str(entry.get("nozzle_sn", "") or ""),
+        )
 
     @staticmethod
     def _kprofiles_digest(profiles: list[KProfile]) -> str:
@@ -11108,6 +11166,8 @@ class BambuMQTTClient:
                 p.k_value,
                 p.n_coef,
                 p.setting_id or "",
+                p.nozzle_pos,
+                p.nozzle_sn,
             )
             for p in profiles
         )
@@ -11139,28 +11199,36 @@ class BambuMQTTClient:
         except (TypeError, ValueError):
             return str(value)
 
-    def _file_by_nozzle(self, buckets: dict[str, list], items: list, response_nozzle, diameter_of) -> bool:
+    def _file_by_nozzle(
+        self, buckets: dict[str, list], items: list, response_nozzle, diameter_of, *, full: bool = False
+    ) -> bool:
         """File one response's items under the diameter it describes.
 
         The envelope's diameter names the table, so that bucket is replaced
         wholesale — an empty answer empties it — and every other bucket is left
         alone. Without an envelope diameter the items name their own buckets; an
         answer that names neither is not attributable and changes nothing.
-        Returns whether anything was filed.
+        ``full`` — the answer to a direct rack's whole-table read (Studio's
+        ``supports_full_pa_calib_table``) — replaces every bucket: a diameter
+        it does not name holds nothing any more. Returns whether anything was filed.
         """
         fresh: dict[str, list] = {}
         key = self._nozzle_key(response_nozzle)
-        if key is not None:
+        if key is not None and not full:
             fresh[key] = list(items)
         else:
             for item in items:
                 fresh.setdefault(self._nozzle_key(diameter_of(item)) or "", []).append(item)
+        if full:
+            buckets.clear()
+            buckets.update(fresh)
+            return True
         if not fresh:
             return False
         buckets.update(fresh)
         return True
 
-    def _store_kprofiles(self, profiles: list[KProfile], response_nozzle) -> None:
+    def _store_kprofiles(self, profiles: list[KProfile], response_nozzle, *, full: bool = False) -> None:
         """File a calibration table under its nozzle and publish the union.
 
         ``state.kprofiles`` stays a flat list because that is what its readers
@@ -11170,8 +11238,12 @@ class BambuMQTTClient:
         computed over the union, so an empty answer for a nozzle that holds
         nothing — the backup's 0.8 probe — is not a change.
         """
-        if not self._file_by_nozzle(self._kprofiles_by_nozzle, profiles, response_nozzle, lambda p: p.nozzle_diameter):
+        if not self._file_by_nozzle(
+            self._kprofiles_by_nozzle, profiles, response_nozzle, lambda p: p.nozzle_diameter, full=full
+        ):
             return
+        if full:
+            self.state.kprofiles_complete = True
         self.state.kprofiles = [
             kp for nozzle in sorted(self._kprofiles_by_nozzle) for kp in self._kprofiles_by_nozzle[nozzle]
         ]
@@ -11220,22 +11292,7 @@ class BambuMQTTClient:
             for f in filaments:
                 if isinstance(f, dict):
                     try:
-                        cali_idx = f.get("cali_idx", 0)
-                        profiles.append(
-                            KProfile(
-                                slot_id=cali_idx,
-                                extruder_id=int(f.get("extruder_id", 0)),
-                                nozzle_id=str(f.get("nozzle_id", "")),
-                                nozzle_diameter=self._entry_nozzle_diameter(f, data),
-                                filament_id=str(f.get("filament_id", "")),
-                                name=str(f.get("name", "")),
-                                k_value=str(f.get("k_value", "0.000000")),
-                                n_coef=str(f.get("n_coef", "0.000000")),
-                                ams_id=int(f.get("ams_id", 0)),
-                                tray_id=int(f.get("tray_id", -1)),
-                                setting_id=f.get("setting_id"),
-                            )
-                        )
+                        profiles.append(self._parse_kprofile_entry(f, data, 0))
                     except (ValueError, TypeError):
                         pass  # Skip malformed K-profile entries; remaining profiles still usable
             self._store_kprofiles(profiles, response_nozzle)
@@ -11255,26 +11312,13 @@ class BambuMQTTClient:
             if isinstance(f, dict):
                 try:
                     # cali_idx is the actual slot/calibration index from the printer
-                    cali_idx = f.get("cali_idx", i)
-                    profiles.append(
-                        KProfile(
-                            slot_id=cali_idx,
-                            extruder_id=int(f.get("extruder_id", 0)),
-                            nozzle_id=str(f.get("nozzle_id", "")),
-                            nozzle_diameter=self._entry_nozzle_diameter(f, data),
-                            filament_id=str(f.get("filament_id", "")),
-                            name=str(f.get("name", "")),
-                            k_value=str(f.get("k_value", "0.000000")),
-                            n_coef=str(f.get("n_coef", "0.000000")),
-                            ams_id=int(f.get("ams_id", 0)),
-                            tray_id=int(f.get("tray_id", -1)),
-                            setting_id=f.get("setting_id"),
-                        )
-                    )
+                    profiles.append(self._parse_kprofile_entry(f, data, i))
                 except (ValueError, TypeError) as e:
                     logger.warning("Failed to parse K-profile: %s", e)
 
-        self._store_kprofiles(profiles, response_nozzle)
+        # The answer to a direct rack's whole-table read replaces every diameter's table.
+        full = self._kprofile_waiters.get(waiter_key, (None, None, None))[1] == FULL_KPROFILE_TABLE
+        self._store_kprofiles(profiles, response_nozzle, full=full)
 
         # Deliver to the waiter this frame was correlated to, and only that one.
         # It gets THIS response's table, not the union: the caller asked about
@@ -11326,20 +11370,28 @@ class BambuMQTTClient:
             logger.warning("[%s] No running event loop", self.serial_number)
             raise KProfileReadError("no running event loop") from None
 
+        # A direct rack (H3C, P3C) reads its table whole, as Studio does
+        # (``supports_full_pa_calib_table``: ``{filament_id: ""}``, no diameter); the
+        # answer replaces every diameter's table and the caller gets its own diameter's rows.
+        full_table = self.direct_rack
         for attempt in range(max_retries):
             # One waiter per request, keyed by the sequence_id we are about to
             # send. Registered BEFORE publishing so a fast reply cannot arrive
             # before there is anything to deliver it to.
             self._sequence_id += 1
             seq_id = str(self._sequence_id)
-            self._kprofile_waiters[seq_id] = (asyncio.Event(), nozzle_diameter, None)
+            self._kprofile_waiters[seq_id] = (
+                asyncio.Event(),
+                FULL_KPROFILE_TABLE if full_table else nozzle_diameter,
+                None,
+            )
 
             # Send the command with nozzle_diameter filter
             command = {
                 "print": {
                     "command": "extrusion_cali_get",
                     "filament_id": "",
-                    "nozzle_diameter": nozzle_diameter,
+                    **({} if full_table else {"nozzle_diameter": nozzle_diameter}),
                     "sequence_id": seq_id,
                 }
             }
@@ -11355,6 +11407,9 @@ class BambuMQTTClient:
                 event = self._kprofile_waiters[seq_id][0]
                 await asyncio.wait_for(event.wait(), timeout=timeout)
                 profiles = self._kprofile_waiters[seq_id][2] or []
+                if full_table:
+                    wanted = self._nozzle_key(nozzle_diameter)
+                    profiles = [p for p in profiles if self._nozzle_key(p.nozzle_diameter) == wanted]
                 logger.info(
                     f"[{self.serial_number}] Got {len(profiles)} K-profiles for nozzle={nozzle_diameter} on attempt {attempt + 1}"
                 )
@@ -11385,8 +11440,14 @@ class BambuMQTTClient:
         setting_id: str | None = None,
         slot_id: int = 0,
         cali_idx: int | None = None,
+        nozzle_pos: int | None = None,
+        nozzle_sn: str | None = None,
     ) -> str | None:
         """Set/update a K-profile on the printer.
+
+        ``nozzle_pos`` / ``nozzle_sn`` — the hotend of a direct rack the row is for
+        (``0x10 + addr``) — ride along when given, as Studio's
+        ``command_set_pa_calibration`` sends them (``nozzle_pos_id >= 0``).
 
         Args:
             filament_id: Bambu filament identifier
@@ -11447,6 +11508,7 @@ class BambuMQTTClient:
             # 0 succeeds, and cali_idx:-1 is accepted either way, so this one
             # field was the whole cause.
             "tray_id": 0,
+            **_nozzle_pos_fields(nozzle_pos, nozzle_sn),
         }
 
         seq = str(self._sequence_id)
@@ -11521,6 +11583,8 @@ class BambuMQTTClient:
                     "nozzle_id": p.get("nozzle_id", f"HS00-{nozzle_diameter}"),
                     "setting_id": setting_id if setting_id else "",
                     "tray_id": 0,  # not -1 — see set_kprofile
+                    # A direct rack's hotend, when the row names one (git restore, Settings).
+                    **_nozzle_pos_fields(p.get("nozzle_pos"), p.get("nozzle_sn")),
                 }
             )
 
@@ -11548,6 +11612,8 @@ class BambuMQTTClient:
         nozzle_id: str,
         nozzle_diameter: str = "0.4",
         extruder_id: int = 0,
+        nozzle_pos: int | None = None,
+        nozzle_sn: str | None = None,
     ) -> str | None:
         """Delete a K-profile from the printer.
 
@@ -11560,9 +11626,9 @@ class BambuMQTTClient:
         leaked ``setting_id`` into the non-dual branch; both were empirical
         guesses that diverged from upstream.
 
-        (BS also appends ``nozzle_pos`` / ``nozzle_sn`` when an H2D nozzle
-        rack is present — BamDude doesn't wire the nozzle-rack feature
-        anywhere yet, so those are intentionally omitted.)
+        BS also appends ``nozzle_pos`` / ``nozzle_sn`` when the row names a
+        hotend (``nozzle_pos_id >= 0``, ``DeviceManager.cpp:2154-2170``) — a
+        direct rack's row does; they are sent when given.
 
         Args:
             cali_idx: The calibration index (slot_id) of the profile to delete
@@ -11590,6 +11656,7 @@ class BambuMQTTClient:
                 "nozzle_id": nozzle_id,
                 "filament_id": filament_id,
                 "cali_idx": cali_idx,
+                **_nozzle_pos_fields(nozzle_pos, nozzle_sn),
                 "nozzle_diameter": nozzle_diameter,
             }
         }
@@ -13146,7 +13213,8 @@ class BambuMQTTClient:
         if tray_now == 254:
             loaded_tray = "external spool"
         elif tray_now >= 0 and tray_now < 128:
-            loaded_tray = f"AMS {tray_now // 4 + 1} slot {tray_now % 4 + 1}"
+            unit, slot = regular_slot_key(tray_now)
+            loaded_tray = f"AMS {unit + 1} slot {slot + 1}"
         else:
             loaded_tray = f"tray {tray_now}"
         logger.warning("[%s] Cannot refresh AMS tray: filament loaded from %s", self.serial_number, loaded_tray)
@@ -13217,7 +13285,7 @@ class BambuMQTTClient:
 
     def _publish_rfid_gcode(self, ams_id: int, tray_id: int) -> str:
         """Publish the legacy re-read gcode exactly as BambuStudio writes it; return its sequence id."""
-        tray_index = ams_id * 4 + tray_id
+        tray_index = legacy_tray_index(ams_id, tray_id)
         seq = str(self._sequence_id + 1)
         event, result = threading.Event(), {"success": False, "reason": ""}
         self.register_ack_listener(seq, event, result)
@@ -13800,7 +13868,7 @@ class BambuMQTTClient:
         Returns:
             True if command was sent, False otherwise
         """
-        if self._refuse_slot_command("extrusion_cali_sel", ams_id, tray_id):
+        if self._refuse_slot_outside_rack("extrusion_cali_sel", ams_id, tray_id):
             return False
         if not self._client or not self.state.connected:
             logger.warning("[%s] Cannot set calibration: not connected", self.serial_number)
@@ -13809,15 +13877,29 @@ class BambuMQTTClient:
         # Calculate mqtt IDs based on AMS type.
         # IMPORTANT: extrusion_cali_sel uses GLOBAL tray_id (unlike ams_filament_setting
         # which uses LOCAL).  BambuStudio confirms: tray_id = ams_id * 4 + slot.
-        if ams_id == 255:
+        layout = self.tray_layout()
+        if layout.direct_rack and (ams_id == EXTERNAL_AMS_ID or is_zmulti(layout.ams_type(ams_id))):
+            # A direct rack's slot (Studio ``AMSMaterialsSetting``, ``AMS:2364-2404``): the
+            # global tray (rack slot k → 28 + k / 37 + k, input v → v), its unit and slot
+            # (an input: slot 0), no ``nozzle_pos``; the diameter is the toolhead hotend's
+            # (``GetNozzleDiameter(0)``), as Studio sends it.
+            global_tray = layout.global_tray_id(ams_id, tray_id)
+            if layout.is_external(global_tray):
+                mqtt_ams_id, mqtt_tray_id, slot_id = global_tray, global_tray, 0
+            else:
+                mqtt_ams_id, mqtt_tray_id, slot_id = ams_id, global_tray, tray_id
+            toolhead = self.state.nozzles[0].nozzle_diameter if self.state.nozzles else None
+            if toolhead:
+                nozzle_diameter = str(toolhead)
+        elif ams_id == 255:
             # External spool: extrusion_cali_sel uses GLOBAL tray_id (unlike
             # ams_filament_setting which uses LOCAL tray_id=0).
             vt_tray = self.state.raw_data.get("vt_tray", []) if self.state.raw_data else []
             if len(vt_tray) > 1:
                 # Dual external slots (H2D): each ext slot is its own virtual AMS unit
                 # Confirmed from BambuStudio logs: ext-R sends ams_id=255, tray_id=255
-                mqtt_ams_id = 254 + tray_id
-                mqtt_tray_id = 254 + tray_id
+                mqtt_ams_id = external_tray_id(tray_id)
+                mqtt_tray_id = external_tray_id(tray_id)
             else:
                 # Single-external (X1C / P1S / A1 / A1 mini / P1P):
                 # VIRTUAL_TRAY_MAIN_ID per BambuStudio DevDefs.h.
@@ -13836,9 +13918,9 @@ class BambuMQTTClient:
             mqtt_ams_id, slot_id, mqtt_tray_id = _a2l
         elif ams_id <= 3:
             mqtt_ams_id = ams_id
-            mqtt_tray_id = ams_id * 4 + tray_id
+            mqtt_tray_id = legacy_tray_index(ams_id, tray_id)
             slot_id = tray_id
-        elif ams_id >= 128 and ams_id <= 135:
+        elif is_ams_ht_id(ams_id):
             mqtt_ams_id = ams_id
             mqtt_tray_id = tray_id
             slot_id = 0
@@ -13878,13 +13960,20 @@ class BambuMQTTClient:
         setting_id: str = "",
         name: str = "",
         cali_idx: int = -1,
+        *,
+        nozzle_id: str | None = None,
+        extruder_id: int = 0,
+        n_coef: float | str | None = None,
+        nozzle_pos: int | None = None,
+        nozzle_sn: str | None = None,
     ) -> bool:
         """Directly set K value (pressure advance) for a tray.
 
-        Uses the filaments array format required by current firmware.
+        Uses the filaments array format required by current firmware — Studio's
+        ``command_set_pa_calibration`` (``DeviceManager.cpp:2113-2152``).
 
         Args:
-            tray_id: Global tray ID (ams_id * 4 + slot)
+            tray_id: Global tray ID (``utils/tray_ids``)
             k_value: Pressure advance K value (e.g., 0.020)
             nozzle_diameter: Nozzle diameter string (e.g., "0.4")
             nozzle_temp: Nozzle temperature for calibration reference
@@ -13892,37 +13981,67 @@ class BambuMQTTClient:
             setting_id: Setting ID (e.g., "GFSA02_07")
             name: Profile display name
             cali_idx: Calibration index (-1 for new)
+            nozzle_id: The calibrated nozzle's id, ``H<flow>00-<d>`` (Studio's
+                ``_generate_nozzle_id``: a High Flow nozzle is ``HH``, a TPU285 one
+                ``HT``); a Standard one when not given.
+            extruder_id: The calibrated extruder.
+            n_coef: Studio sends "0.0" for a manual result and the result's own
+                value for an automatic one; not given (the slot's direct K value,
+                which has no Studio twin on a versioned firmware) keeps 1.4.
+            nozzle_pos / nozzle_sn: A direct rack's hotend (``0x10 + addr``), sent
+                when known (``nozzle_pos_id >= 0``).
+
+        On a direct rack the row also names its unit and slot (BS62 fills them,
+        ``CalibrationWizardSavePage.cpp:1053-1061``): a rack slot ``{32 | 33, k}``,
+        an input ``{v, 0}``. Elsewhere they stay 0 / 0, as BS70 sends them.
 
         Returns:
             True if command was sent, False otherwise
         """
-        if self._refuse_tray_command("extrusion_cali_set", tray_id):
+        layout = self.tray_layout()
+        if layout.direct_rack and not layout.accepts_slot(*layout.slot_key(tray_id)):
+            logger.info("[%s] extrusion_cali_set for tray %s not sent: no such slot", self.serial_number, tray_id)
             return False
         if not self._client or not self.state.connected:
             logger.warning("[%s] Cannot set K value: not connected", self.serial_number)
             return False
 
-        nozzle_id = f"HS00-{nozzle_diameter}"
+        nozzle_id = nozzle_id or f"HS00-{nozzle_diameter}"
 
         # A2L AMS-Lite: a normalised global tray (24-27) must go out as the
         # physical global (extrapolated 64-67; see a2l_lite_wire_ids). ams_id
         # stays 0 (hardcoded, as for every other unit here).
         wire_tray_id = tray_id
-        if 0 <= tray_id <= 253 and (_a2l := a2l_lite_wire_ids(tray_id // 4, tray_id)) is not None:
+        if 0 <= tray_id <= 253 and (_a2l := a2l_lite_wire_ids(regular_slot_key(tray_id)[0], tray_id)) is not None:
             wire_tray_id = _a2l[2]
+        wire_ams_id, wire_slot_id = 0, 0
+        if layout.direct_rack:
+            if layout.is_external(tray_id):
+                wire_ams_id, wire_slot_id = tray_id, 0
+            else:
+                wire_ams_id, wire_slot_id = layout.slot_key(tray_id)
+
+        if n_coef is None:
+            n_coef_text = "1.400000"
+        elif isinstance(n_coef, str):
+            n_coef_text = n_coef
+        else:
+            n_coef_text = f"{float(n_coef):.6f}"
 
         filament_entry = {
-            "ams_id": 0,
+            "ams_id": wire_ams_id,
             "cali_idx": cali_idx,
-            "extruder_id": 0,
+            "extruder_id": extruder_id,
             "filament_id": filament_id,
             "k_value": f"{k_value:.6f}",
-            "n_coef": "1.400000",
+            "n_coef": n_coef_text,
             "name": name,
             "nozzle_diameter": nozzle_diameter,
             "nozzle_id": nozzle_id,
             "setting_id": setting_id,
             "tray_id": wire_tray_id,
+            **({"slot_id": wire_slot_id} if layout.direct_rack else {}),
+            **_nozzle_pos_fields(nozzle_pos, nozzle_sn),
         }
 
         command = {
@@ -13954,12 +14073,6 @@ class BambuMQTTClient:
         cali_mode: 0=auto (X1 lidar), 1=manual. ``filaments`` is the
         full BS payload (one dict per tray, see CalibrationService).
         """
-        if self.direct_rack:
-            # A filament calibration is a print: none to a direct rack yet (direct_rack_gate).
-            logger.info(
-                "[%s] extrusion_cali_start not sent: %s", self.serial_number, direct_rack_gate.UNSUPPORTED_MESSAGE
-            )
-            return False, None
         if not self._client or not self.state.connected:
             return False, None
         self._sequence_id += 1
@@ -13976,6 +14089,9 @@ class BambuMQTTClient:
         self._client.publish(self.topic_publish, json.dumps(payload), qos=1)
         self.state.extrusion_cali_session_id = seq
         self.state.extrusion_cali_status = "running"
+        self.state.extrusion_cali_kind = "pa"
+        self.state.extrusion_cali_nozzle = str(nozzle_diameter)
+        self.state.extrusion_cali_results = []
         return True, seq
 
     def flow_rate_cali_start(
@@ -13984,31 +14100,110 @@ class BambuMQTTClient:
         nozzle_diameter: float,
         filaments: list[dict],
     ) -> tuple[bool, str | None]:
-        """Start flow rate calibration (X1 auto). Same ``extrusion_cali``
-        verb but with ``flow_rate`` populated in each filament dict.
+        """Start the automatic flow-rate calibration — Bambu Studio's ``flowrate_cali``.
+
+        ``command_start_flow_ratio_calibration`` (``DeviceManager.cpp:2235-2279``):
+        the first filament's ``tray_id`` on top, and per filament ``tray_id``,
+        ``bed_temp``, ``filament_id``, ``setting_id``, ``nozzle_temp``,
+        ``def_flow_ratio`` (the filament's current flow ratio, a string),
+        ``max_volumetric_speed``, ``extruder_id``, ``ams_id``, ``slot_id``. It used
+        to go out as ``extrusion_cali`` — the pressure-advance verb — on every
+        printer. The result is read back with ``flowrate_get_result``.
         """
-        if self.direct_rack:
-            # A filament calibration is a print: none to a direct rack yet (direct_rack_gate).
-            logger.info(
-                "[%s] flow_rate_cali_start not sent: %s", self.serial_number, direct_rack_gate.UNSUPPORTED_MESSAGE
-            )
-            return False, None
-        if not self._client or not self.state.connected:
+        if not self._client or not self.state.connected or not filaments:
             return False, None
         self._sequence_id += 1
         seq = str(self._sequence_id)
+        entries = [
+            {
+                "tray_id": f.get("tray_id"),
+                "bed_temp": f.get("bed_temp"),
+                "filament_id": f.get("filament_id", ""),
+                "setting_id": f.get("setting_id", ""),
+                "nozzle_temp": f.get("nozzle_temp"),
+                "def_flow_ratio": f"{float(f.get('flow_rate', f.get('def_flow_ratio', 0.98)) or 0.98):.6f}",
+                "max_volumetric_speed": str(f.get("max_volumetric_speed", "")),
+                "extruder_id": f.get("extruder_id", 0),
+                "ams_id": f.get("ams_id"),
+                "slot_id": f.get("slot_id"),
+            }
+            for f in filaments
+        ]
         payload = {
             "print": {
-                "command": "extrusion_cali",
+                "command": "flowrate_cali",
                 "sequence_id": seq,
+                "tray_id": entries[0]["tray_id"],
                 "nozzle_diameter": str(nozzle_diameter),
-                "filaments": filaments,
+                "filaments": entries,
             }
         }
         self._client.publish(self.topic_publish, json.dumps(payload), qos=1)
         self.state.extrusion_cali_session_id = seq
         self.state.extrusion_cali_status = "running"
+        self.state.extrusion_cali_kind = "flow"
+        self.state.extrusion_cali_nozzle = str(nozzle_diameter)
+        self.state.extrusion_cali_results = []
         return True, seq
+
+    def flow_rate_query_result(self, *, nozzle_diameter: str) -> bool:
+        """``flowrate_get_result {nozzle_diameter}`` (``DeviceManager.cpp:2281-2288``); the reply fills the results."""
+        if not self._client or not self.state.connected:
+            return False
+        self._sequence_id += 1
+        command = {
+            "print": {
+                "command": "flowrate_get_result",
+                "sequence_id": str(self._sequence_id),
+                "nozzle_diameter": nozzle_diameter,
+            }
+        }
+        self._client.publish(self.topic_publish, json.dumps(command), qos=1)
+        return True
+
+    def _query_auto_cali_result(self) -> None:
+        """Ask for the result of the automatic calibration that just ended, as Studio does."""
+        nozzle = self.state.extrusion_cali_nozzle or ""
+        try:
+            if self.state.extrusion_cali_kind == "flow":
+                self.flow_rate_query_result(nozzle_diameter=nozzle)
+            elif self.state.extrusion_cali_kind == "pa":
+                # A direct rack asks every diameter (BS ``nozzle_diameter: ""``).
+                self.extrusion_cali_query_result(nozzle_diameter="" if self.direct_rack else nozzle)
+        except Exception as e:  # noqa: BLE001 — never into the status push that ended the run
+            logger.warning("[%s] could not ask for the calibration result: %s", self.serial_number, e)
+
+    def _handle_flowrate_get_result(self, data: dict) -> None:
+        """The automatic flow calibration's results (BS ``FlowrateGetResultParse``).
+
+        Each row is ``{tray_id, nozzle_diameter, filament_id, setting_id,
+        flow_ratio, confidence}``; the flow ratio rides in ``k_value``, where the
+        save path reads a flow session's value.
+        """
+        filaments = data.get("filaments", [])
+        if not isinstance(filaments, list):
+            return
+        results: list = []
+        for f in filaments:
+            if not isinstance(f, dict):
+                continue
+            try:
+                results.append(
+                    ExtrusionCaliResult(
+                        tray_id=int(f.get("tray_id", 0)),
+                        ams_id=int(f.get("ams_id", 0) or 0),
+                        slot_id=int(f.get("slot_id", 0) or 0),
+                        nozzle_diameter=float(f.get("nozzle_diameter") or self.state.extrusion_cali_nozzle or 0.4),
+                        filament_id=str(f.get("filament_id", "")),
+                        setting_id=str(f.get("setting_id", "") or ""),
+                        k_value=float(f.get("flow_ratio", 0.0) or 0.0),
+                        confidence=int(f.get("confidence", 0)),
+                    )
+                )
+            except (ValueError, TypeError):
+                pass
+        self.state.extrusion_cali_results = results
+        self.state.extrusion_cali_status = "completed"
 
     def extrusion_cali_query_history(
         self,

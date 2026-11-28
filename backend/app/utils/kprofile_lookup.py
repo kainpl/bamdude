@@ -40,6 +40,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from backend.app.utils.slot_nozzle import slot_extruder, slot_nozzle
+from backend.app.utils.tray_ids import state_is_direct_rack
 
 
 def slot_profile_filament_ids(state, cali_idx: int | None, ams_id: int, tray_id: int) -> set[str]:
@@ -112,6 +113,21 @@ def build_slot_k_resolver(state) -> Callable[[int | None, int, int], float | Non
 
     extruders_filed = {extruder for extruder, _ in table}
     installed = {_diameter(n.nozzle_diameter) for n in (getattr(state, "nozzles", None) or []) if n.nozzle_diameter}
+    # A direct rack (H3C, P3C): one extruder, nine hotends. Studio offers a slot the
+    # rows of its hotend's diameter and flow (``AMSMaterialsSetting::update_pa_profile_items``),
+    # so a slot's index is looked up among those rows only.
+    on_rack = state_is_direct_rack(state)
+    rack_rows: dict[int, list[tuple[str, str, float]]] = {}
+    if on_rack:
+        from backend.app.utils.direct_rack import hotend_flow
+
+        for kp in getattr(state, "kprofiles", None) or []:
+            try:
+                rack_rows.setdefault(int(kp.slot_id), []).append(
+                    (_diameter(kp.nozzle_diameter), hotend_flow(str(kp.nozzle_id or "")[:4]), float(kp.k_value))
+                )
+            except (TypeError, ValueError):
+                continue
 
     def _agreed(candidates: list[tuple[str, float]]) -> float | None:
         """The one K these candidates describe, or None if they disagree.
@@ -132,6 +148,15 @@ def build_slot_k_resolver(state) -> Callable[[int | None, int, int], float | Non
             return None
         if idx is None:
             return None
+        if on_rack:
+            nozzle = slot_nozzle(state, ams_id, tray_id)
+            want = _diameter(nozzle.diameter)
+            rows = [
+                (diameter, k)
+                for diameter, flow, k in rack_rows.get(idx, [])
+                if diameter == want and (not nozzle.flow or not flow or flow == nozzle.flow)
+            ]
+            return _agreed(rows) if rows else None
         extruder = slot_extruder(state, ams_id, tray_id)
         if extruder is not None:
             by_nozzle = table.get((extruder, idx))

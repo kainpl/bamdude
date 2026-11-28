@@ -44,6 +44,14 @@ def _rack_hotend(state, addr: int) -> dict | None:
     return None
 
 
+def _bound_hotend_addr(state, ams_id: int) -> int | None:
+    """The dock of the rack hotend whose ``bind_ams`` lists unit ``ams_id``, else None."""
+    for entry in getattr(state, "nozzle_rack", None) or []:
+        if isinstance(entry, dict) and ams_id in (entry.get("bind_ams") or []) and entry.get("addr_id") is not None:
+            return entry.get("addr_id")
+    return None
+
+
 def slot_extruder(state, ams_id: int, tray_id: int) -> int | None:
     """The extruder an AMS slot feeds, or None when the printer does not say.
 
@@ -87,6 +95,15 @@ class SlotNozzle:
     # / "e3d_high_flow"), or None when the printer reports its nozzle by
     # material name only (X1C / P1 / A1 send "hardened_steel", no flow class).
     flow: str | None
+    # A direct rack: the dock of the hotend the slot feeds (PrintTool ``addr + 1``)
+    # and that hotend's serial — a K-profile's ``nozzle_pos`` / ``nozzle_sn``.
+    addr: int | None = None
+    serial: str = ""
+
+    @property
+    def nozzle_pos(self) -> int | None:
+        """``0x10 + addr`` of a direct rack's hotend (BS ``GetNozzlePosId``), else None."""
+        return None if self.addr is None else 0x10 + self.addr
 
     @property
     def extruder_or_default(self) -> int:
@@ -116,11 +133,15 @@ def slot_nozzle(state, ams_id: int, tray_id: int) -> SlotNozzle:
     nozzle, for the diameter and the flow alike — both describe one nozzle.
 
     On a direct-connected rack a rack AMS slot ``k`` feeds PrintTool ``k`` and
-    an external input ``v`` PrintTool ``255 - v``: that hotend's own diameter.
-    Any other slot there (a bound sub-AMS) feeds a PrintTool only the binding
-    names (N01 stage B/C): unknown — the default, never the mounted hotend's.
+    an external input ``v`` PrintTool ``255 - v``; a tray of a sub-AMS the
+    hotend whose ``bind_ams`` lists its unit (BS ``s_resolve_mapped_nozzle_addr_id``).
+    That hotend's own diameter and flow — a TPU285 / High Flow hotend's K is
+    filed under its flow — its dock and serial. A slot no hotend reaches is
+    unknown: the default, never the mounted hotend's.
     """
     if _on_direct_rack(state):
+        from backend.app.utils.direct_rack import hotend_flow
+
         addr: int | None = None
         pair = None
         if ams_id == EXTERNAL_AMS_ID:
@@ -133,9 +154,21 @@ def slot_nozzle(state, ams_id: int, tray_id: int) -> SlotNozzle:
                     break
             if pair is not None and is_zmulti(pair[1]):
                 addr = tray_id
+            else:
+                addr = _bound_hotend_addr(state, ams_id)
         hotend = _rack_hotend(state, addr) if addr is not None else None
-        diameter = str((hotend or {}).get("diameter") or "") or "0.4"
-        return SlotNozzle(extruder=None, diameter=diameter, flow=None)
+        if hotend is None:
+            return SlotNozzle(extruder=None, diameter="0.4", flow=None)
+        diameter = str(hotend.get("diameter") or "") or "0.4"
+        flow = hotend_flow(str(hotend.get("type") or "")) or None
+        serial = str(hotend.get("serial_number") or "")
+        return SlotNozzle(
+            extruder=None,
+            diameter=diameter,
+            flow=flow,
+            addr=addr,
+            serial="" if serial in ("N/A", "n/a") else serial,
+        )
     extruder = slot_extruder(state, ams_id, tray_id)
     nozzles = list(getattr(state, "nozzles", None) or [])
     nozzle = None

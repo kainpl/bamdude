@@ -34,6 +34,7 @@ from backend.app.utils.tray_ids import (
     as_int,
     bit_is_set,
     external_for_print_tool,
+    legacy_tray_index,
     parse_mask,
     split_wire_slot,
 )
@@ -107,6 +108,8 @@ class RackHotend:
     #: The filament the hotend itself reports (``fila_id`` / ``color_m``), "" when none.
     own_filament_id: str = ""
     own_filament_color: str = ""
+    #: The hotend on the toolhead (its nozzle entry is ``id 0``), not in its dock.
+    mounted: bool = False
 
     @property
     def print_tool(self) -> int:
@@ -363,6 +366,7 @@ def build_rack_state(
                 serial=_serial_of(entry),
                 own_filament_id=str(entry.get("filament_id") or entry.get("fila_id") or ""),
                 own_filament_color=str(entry.get("filament_color") or entry.get("color_m") or ""),
+                mounted=full_id == 0,
             )
         )
     return RackState(
@@ -827,7 +831,7 @@ def change_filament_fields(tray: int, layout: TrayLayout, *, load: bool) -> dict
     if layout.rack_slot(tray) is not None:
         return {"ams_id": unit, "target": unit if load else 255, "slot_id": slot if load else 255 - slot}
     if load:
-        return {"ams_id": unit, "target": unit * 4 + slot if unit < 16 else unit, "slot_id": slot}
+        return {"ams_id": unit, "target": legacy_tray_index(unit, slot) if unit < 16 else unit, "slot_id": slot}
     return {"ams_id": unit, "target": 255, "slot_id": 255 - slot}
 
 

@@ -52,9 +52,6 @@ ACTIONABLE_REASONS = frozenset(
         "previous_print_failed",
         # The printer's queue is halted (paused/error after a failed or cancelled print): only Resume helps.
         "queue_halted",
-        # A direct-connected rack (H3C, P3C) refusing a command it does not take yet
-        # (automatic calibration): only another printer helps.
-        "direct_rack_unsupported",
         # A direct rack (H3C, P3C): Bambu Studio's blocking statuses, each needing a person
         # (a hotend installed, a tool put back, the docks calibrated, a hand to feed or
         # unload a PrintTool, a re-slice, a job re-created).

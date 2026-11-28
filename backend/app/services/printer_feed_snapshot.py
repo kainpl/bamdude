@@ -90,6 +90,10 @@ class PrinterFeedSnapshot:
     rack: RackState = NO_RACK
     #: How this printer numbers its trays (labels, externals, rack slots).
     layout: TrayLayout = NO_LAYOUT
+    #: A direct rack's send-dialog facts (Bambu Studio's warnings, ``filament_routing.rack_notices``):
+    #: the front door and the chamber temperature now. Advisory only — not in the revision.
+    door_open: bool | None = None
+    chamber_temp: float | None = None
 
     @property
     def marker(self) -> tuple[int, str]:
@@ -530,7 +534,15 @@ def snapshot_from_state(
         backup_membership=membership,
         rack=rack,
         layout=layout,
+        door_open=getattr(state, "door_open", None) if layout.direct_rack else None,
+        chamber_temp=_chamber_temp(state) if layout.direct_rack else None,
     )
+
+
+def _chamber_temp(state) -> float | None:
+    temperatures = getattr(state, "temperatures", None)
+    value = temperatures.get("chamber") if isinstance(temperatures, dict) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _rack_of(state, layout: TrayLayout) -> RackState:

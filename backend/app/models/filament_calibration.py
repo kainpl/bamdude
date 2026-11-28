@@ -65,6 +65,13 @@ class FilamentCalibration(Base):
     # source of truth. Nullable since older firmwares can omit it.
     nozzle_id: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
+    # A direct rack (H3C, P3C): the hotend that measured the row — ``nozzle_pos``
+    # ``0x10 + addr`` (the dock) and ``nozzle_sn`` its serial (m277). Provenance
+    # only: Studio selects a slot's K by filament, diameter and flow, so neither
+    # is part of the combo or of ``ux_filament_cali_active``. NULL elsewhere.
+    nozzle_pos: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    nozzle_sn: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
     # Provenance: who calibrated. Manual wizard saves stamp the calling user;
     # printer-side cache rows (``source="printer_sync"``) stamp the first
     # admin as a placeholder. ``printer_id`` already encodes "where" since

@@ -342,10 +342,16 @@ def supports_airduct(model: str | None) -> bool:
     heating before energising the chamber (cooling mode vents it and fights the heater).
 
     ⚠️ Stays a model list on purpose: **the mirrored configs do not answer this
-    one.** Only N6 (X2D) and N7 (P2S) carry a ``fan`` block; the H2 family has
-    none at all, yet those machines do have the duct. See
+    one.** N6 (X2D), N7 (P2S), N10 (H3C) and N11 (P3C) carry a ``fan`` block;
+    the H2 family has none at all, yet those machines do have the duct. See
     ``inv-per-model-capability-from-mirrored-config`` — a hardcoded set is
     legitimate where the data is silent, provided it says so.
+
+    H3C and P3C are deliberately absent although they have the duct: there the
+    print's own start G-code switches it (``M145 P1`` / ``M145 P0``) and Bambu
+    Studio never sends ``set_airduct`` — the preheat sends ``set_ctt`` only and
+    the printer turns to heating at its switch threshold (N01 stage C, owner
+    2026-11-28: as Studio).
     """
     return _norm_model(model) in CHAMBER_AIRDUCT_MODELS
 

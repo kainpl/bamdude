@@ -73,7 +73,7 @@ from backend.app.schemas.spool_usage import (
     SpoolUsageSpoolRef,
     SpoolUsageTotals,
 )
-from backend.app.services import direct_rack_gate, forecast_engine, inventory_service, spool_usage_service
+from backend.app.services import forecast_engine, inventory_service, spool_usage_service
 from backend.app.services.ams_slot_presence import firmware_says_empty, spool_present
 from backend.app.services.filament_needs import Needs
 from backend.app.services.location_service import (
@@ -262,14 +262,13 @@ async def apply_spool_to_slot_via_mqtt(
     fallback when the spool's slicer_filament can't be resolved. Adapted from
     upstream Bambuddy `b42aaca5` (#1247).
     """
-    from backend.app.services.printer_manager import printer_manager, tray_layout_of
+    from backend.app.services.printer_manager import printer_manager
 
     client = printer_manager.get_client(printer_id)
     if client is None:
         return False
     # A rack AMS slot / a direct rack's external input (H3C, P3C) is configured in
-    # Studio's form like any slot (N01 stage B); only its K-profile waits (stage C).
-    rack_slot = direct_rack_gate.is_rack_slot(tray_layout_of(printer_id, printer_manager), ams_id, tray_id)
+    # Studio's form like any slot, its K-profile included (N01 stages B and C).
 
     state = printer_manager.get_status(printer_id)
 
@@ -332,16 +331,7 @@ async def apply_spool_to_slot_via_mqtt(
     from backend.app.services.calibration_service import apply_active_calibration_to_slot
 
     # Bind the family from the authorized plan before compatibility masking.
-    if rack_slot:
-        logger.info(
-            "Spool %d on printer %d AMS%d-T%d: K-profile not bound: %s",
-            spool.id,
-            printer_id,
-            ams_id,
-            tray_id,
-            direct_rack_gate.UNSUPPORTED_MESSAGE,
-        )
-    elif plan.tray_info_idx and kprofile_allowed(projection):
+    if plan.tray_info_idx and kprofile_allowed(projection):
         await apply_active_calibration_to_slot(
             db=db,
             printer_id=printer_id,

@@ -31,7 +31,6 @@
   "printer_off_missing_filament": "Printer is switched off, and what it holds cannot run this job, so it is not switched on.",
   "model_unavailable": "Printer model is unknown.",
   "model_mismatch": "The sliced printer model does not match.",
-  "direct_rack_unsupported": "Loading, unloading, RFID, drying, K-profiles and automatic calibration on H3C and P3C printers are not supported yet.",
   "nozzle_state_unavailable": "Waiting for nozzle state.",
   "nozzle_mismatch": "Nozzle size or physical binding does not match.",
   "color_unavailable": "The required color cannot be verified.",
@@ -110,6 +109,10 @@
   "notice": {
     "manual_feed": "{source} is not fed automatically: load PrintTool {print_tool} before printing, or the print will pause for the filament.",
     "feed_blocked": "PrintTool {print_tool} holds filament it cannot unload automatically: pull it out by hand before printing {source}.",
-    "shared_print_tool": "{sources} are both selected for PrintTool {print_tool}. One of them cannot unload automatically, so the filament will have to be changed by hand."
+    "shared_print_tool": "{sources} are both selected for PrintTool {print_tool}. One of them cannot unload automatically, so the filament will have to be changed by hand.",
+    "rack_feed_suspect": "Filament in slots {print_tools} may not have been properly loaded to the PrintTool.",
+    "tpu_slip_on_tool_change": "TPU in slot {print_tool} may slip out during PrintTool change. Move it to another slot and retry.",
+    "high_temp_door_open": "[ {filaments} ] requires printing in a high-temperature environment. Reminder to close the door if not already closed.",
+    "unknown_filament_may_soften": "The filament on {source} is unknown and may soften. Please set filament."
   }
 }

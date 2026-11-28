@@ -2622,6 +2622,10 @@ class GitRestoreService:
                         # Only consulted for the generated-setting_id
                         # fallback; cali_idx above takes precedence.
                         "slot_id": 0,
+                        # A direct rack's row names the hotend that measured it
+                        # (Studio sends ``nozzle_pos`` / ``nozzle_sn`` when known).
+                        "nozzle_pos": p.get("nozzle_pos"),
+                        "nozzle_sn": p.get("nozzle_sn"),
                     }
 
                     # Same precedence as setting_id, and set only when known.

@@ -341,17 +341,22 @@ def _rack_source_fits(
     return None
 
 
-def rack_notices(plan_assignments: dict[int, FeedSource], snapshot: PrinterFeedSnapshot) -> tuple[dict, ...]:
+def rack_notices(
+    plan_assignments: dict[int, FeedSource], snapshot: PrinterFeedSnapshot, requirements=None
+) -> tuple[dict, ...]:
     """What a direct-rack plan's operator should know (Bambu Studio's warnings that the plan keeps).
 
     ``manual_feed``: a pinned tray the printer will not feed by itself (or one a
     loaded hotend blocks) — the print will pause for a hand. ``shared_print_tool``:
     two different sources on one PrintTool where one cannot unload itself — the
     print will stop for a manual change (the owner's decision: as Studio, send).
+    The send dialog's other warnings (N01 stage C, ``rack_send_notices``) — all
+    warnings in Studio, never refusals (``PrePrintChecker.hpp:163-186``).
     """
     notices: list[dict] = []
     if not snapshot.direct_rack:
         return tuple(notices)
+    notices.extend(rack_send_notices(plan_assignments, snapshot, requirements))
     layout = snapshot.layout
     by_tool: dict[int, dict[int, FeedSource]] = {}
     for sid, source in sorted(plan_assignments.items()):
@@ -376,6 +381,102 @@ def rack_notices(plan_assignments: dict[int, FeedSource], snapshot: PrinterFeedS
                 }
             )
     return tuple(notices)
+
+
+#: Studio's "may soften" floor for a filament without its preset (``SelectMachine.cpp``,
+#: the send dialog's chamber checks): 43 °C, warned within 5 °C.
+_UNKNOWN_SOFTENING = 43
+_SOFTENING_MARGIN = 5
+_HIGH_TEMP_CHAMBER = 40
+
+
+def rack_send_notices(plan_assignments: dict[int, FeedSource], snapshot: PrinterFeedSnapshot, requirements) -> list:
+    """Bambu Studio's send-dialog warnings on a direct rack (BS70 ``SelectMachine.cpp:4904-4997``, 7987-8267).
+
+    * ``rack_feed_suspect`` — a hotend in the rack (Studio skips the one on the
+      toolhead) feeding a mapped filament reports a suspect engagement
+      (``stat`` bits 6-8 == 1); with the model's ``nozzle_feed_suspect_wiki``.
+    * ``tpu_slip_on_tool_change`` — the model's ``tpu_slip_on_toolchange_nozzle``
+      (N10 6, N11 4), at least two project filaments, and a mapped tray on that
+      PrintTool whose filament (else the sliced one) is a TPU.
+    * ``high_temp_door_open`` — the front door open and a mapped filament whose
+      chamber temperature is 40 °C or more.
+    * ``unknown_filament_may_soften`` — the toolhead hotend holds a filament the
+      printer does not know, with the chamber within 5 °C of 43 °C.
+
+    Studio's low-temperature-residue check needs the plater's filament-change
+    sequence, which a sliced file does not carry; for a print from a file Studio
+    does not run it, and neither is it run here.
+    """
+    from backend.app.utils.printer_configs import get_device_support_flags
+
+    out: list[dict] = []
+    layout = snapshot.layout
+    rack = snapshot.rack
+    used = {
+        int(f.get("slot_id")): f
+        for f in (getattr(requirements, "used_filaments", None) or ())
+        if isinstance(f, dict) and f.get("slot_id") is not None
+    }
+    flags = get_device_support_flags(snapshot.model)
+
+    suspects = sorted(
+        {
+            source.rack_addr + 1
+            for source in plan_assignments.values()
+            if source.rack_addr is not None
+            and (hotend := rack.hotend(source.rack_addr)) is not None
+            and hotend.feed_suspect
+            and not hotend.mounted
+        }
+    )
+    if suspects:
+        out.append(
+            {
+                "code": "rack_feed_suspect",
+                "print_tools": ", ".join(str(n) for n in suspects),
+                "wiki": flags.get("nozzle_feed_suspect_wiki") or None,
+            }
+        )
+
+    slip_tool = flags.get("tpu_slip_on_toolchange_nozzle")
+    count = getattr(requirements, "filament_count", None) or len(used)
+    if isinstance(slip_tool, int) and slip_tool > 0 and count >= 2:
+        for sid, source in sorted(plan_assignments.items()):
+            if source.rack_addr is None or source.rack_addr + 1 != slip_tool:
+                continue
+            material = source.material or str((used.get(sid) or {}).get("type") or "")
+            if "TPU" in material.upper():
+                out.append({"code": "tpu_slip_on_tool_change", "print_tool": slip_tool})
+                break
+
+    if snapshot.door_open:
+        chamber = getattr(requirements, "chamber_temperatures", None) or ()
+        hot = []
+        for sid in sorted(plan_assignments):
+            temp = chamber[sid - 1] if 0 < sid <= len(chamber) else None
+            if isinstance(temp, int) and temp >= _HIGH_TEMP_CHAMBER:
+                hot.append(str((used.get(sid) or {}).get("type") or plan_assignments[sid].material or sid))
+        if hot:
+            out.append({"code": "high_temp_door_open", "filaments": ", ".join(dict.fromkeys(hot))})
+
+    mounted = next((h for h in rack.hotends if h.mounted), None)
+    if (
+        mounted is not None
+        and mounted.inlet_loaded
+        and mounted.slot_now is not None
+        and snapshot.chamber_temp is not None
+        and _UNKNOWN_SOFTENING - snapshot.chamber_temp <= _SOFTENING_MARGIN
+    ):
+        held = next((s for s in snapshot.sources if s.id == mounted.slot_now), None)
+        if held is None or not held.material:
+            out.append(
+                {
+                    "code": "unknown_filament_may_soften",
+                    "source": layout.rack_label(mounted.slot_now) or str(mounted.slot_now),
+                }
+            )
+    return out
 
 
 def calibration_hotend_refusal(
@@ -739,7 +840,7 @@ def resolve_filament_routing(
     if best is None:
         return RoutingResult("incompatible", "distinct_sources_required", slots=tuple(order))
     identity = requirements.source_identity
-    notices = rack_notices(best, snapshot)
+    notices = rack_notices(best, snapshot, requirements)
     return RoutingResult(
         "compatible",
         notices=notices,
