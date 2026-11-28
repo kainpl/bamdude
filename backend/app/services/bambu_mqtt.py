@@ -464,6 +464,14 @@ def _fts_int(value: object, previous: int) -> int:
         return previous
 
 
+def _rack_reaches(layout: TrayLayout, tray: int) -> bool:
+    """Whether a direct rack has tray ``tray``: an input of its PrintTools, or a slot of a unit it lists."""
+    if layout.is_external(tray):
+        return layout.external_in_rack(tray)
+    unit, slot = layout.slot_key(tray)
+    return any(uid == unit for uid, _ in layout.units) and layout.accepts_slot(unit, slot)
+
+
 def _nozzle_pos_fields(nozzle_pos: object, nozzle_sn: object) -> dict:
     """``nozzle_pos`` / ``nozzle_sn`` of a K-profile write, as Studio adds them: only for a known hotend (``>= 0``)."""
     pos = as_int(nozzle_pos)
@@ -3186,12 +3194,13 @@ class BambuMQTTClient:
     @property
     def direct_rack(self) -> bool:
         """Whether this printer has a direct-connected nozzle rack (H3C, P3C): one toolhead, never "two nozzles"."""
-        rack_type = self.state.direct_rack_type
-        if rack_type is not None:
+        rack_type = getattr(self.state, "direct_rack_type", None)
+        if isinstance(rack_type, int) and not isinstance(rack_type, bool):
             return rack_type > 0
         from backend.app.utils.tray_ids import model_is_direct_rack
 
-        return model_is_direct_rack(self.model)
+        # A bare client a test builds may carry no model: no model is no rack.
+        return model_is_direct_rack(getattr(self, "model", None))
 
     def _ams_types(self) -> dict[int, AmsType]:
         """``{unit id: AmsType}`` of the units this printer reports."""
@@ -12965,7 +12974,7 @@ class BambuMQTTClient:
 
         layout = self.tray_layout()
         fields = change_filament_fields(tray, layout, load=load)
-        if fields is None or not layout.accepts_slot(*layout.slot_key(tray)):
+        if fields is None or not _rack_reaches(layout, tray):
             logger.info(
                 "[%s] %s of tray %s not sent: no such slot", self.serial_number, "load" if load else "unload", tray
             )

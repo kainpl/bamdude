@@ -65,6 +65,9 @@ class KProfilesResponse(BaseModel):
     # on the printer schema would make a Pydantic model reach into
     # ``printer_manager``. False when the printer has not spoken yet.
     supports_flow_type: bool = False
+    # A direct rack (H3C / P3C): its PrintTools, Studio's history tabs "All, 1..N"
+    # (``DevNozzleRack::GetTotalRackNozzleCount`` — the printer's inputs); 0 elsewhere.
+    print_tool_count: int = 0
 
 
 class KProfileDelete(BaseModel):

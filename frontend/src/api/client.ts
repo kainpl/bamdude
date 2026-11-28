@@ -1192,7 +1192,33 @@ export interface AMSUnit {
   ams_type?: number | null;
   slot_count?: number;       // slots the unit reported (a rack AMS: one per PrintTool)
   is_rack_ams?: boolean;     // AMS 3H / AMS 3P
-  drying_zones?: AMSDryingZone[]; // rack AMS only — shown, not acted on
+  drying_zones?: AMSDryingZone[]; // rack AMS only
+  /** A rack AMS with its dryer — an AMS 3H's two-slot zone, an AMS 3P's P3C "ht" module. */
+  rack_dryer?: boolean;
+}
+
+/** One tray's slot commands on a direct rack (`services/direct_rack_actions`): what it takes now, and why not. */
+export interface RackSlotAction {
+  tray: number;
+  print_tool: number | null;
+  can_load: boolean;
+  can_unload: boolean;
+  can_read: boolean;
+  load_refusal: string | null;
+  unload_refusal: string | null;
+  read_refusal: string | null;
+}
+
+/** A direct rack's running filament change (Bambu Studio's `BuilderFilamentChangeStatus`). */
+export interface FilamentChangeStatus {
+  trays: number[];
+  tray: number | null;
+  step: number | null;
+  /** The hand step it waits for: pull_slot / pull_hotend / push_hotend / push_slot. */
+  prompt: string | null;
+  prompt_number: number | null;
+  can_retry: boolean;
+  can_stop: boolean;
 }
 
 /** One drying zone of a rack AMS (Studio's DevAmsZone). */
@@ -1608,6 +1634,13 @@ export interface PrinterStatus {
   rack_size?: number;
   /** A direct rack: tray_now 255 is PrintTool 1's input (the toolhead's snow said so), not "nothing". */
   direct_rack_input_loaded?: boolean;
+  /**
+   * A direct rack: each tray's load / unload / RFID verdict (Bambu Studio's per-tray
+   * rule, `services/direct_rack_actions`) — the backend refuses by the same answer.
+   */
+  rack_slot_actions?: RackSlotAction[];
+  /** A direct rack's running filament change: its trays, the hand step it waits for, its two buttons. */
+  filament_change?: FilamentChangeStatus | null;
   // Runout / filament-replacement guidance. Populated only while PAUSED.
   // Global tray IDs (ams_id*4+slot, 128-135 = AMS-HT, 254 = external), matching
   // the same numbering as tray_now so the AMS graphic can highlight them.
@@ -8262,6 +8295,9 @@ export interface KProfile {
   ams_id: number;
   tray_id: number;
   setting_id: string | null;
+  /** A direct rack: the hotend that measured the row (0x10 + dock), -1 elsewhere — provenance only. */
+  nozzle_pos?: number;
+  nozzle_sn?: string;
 }
 
 export interface KProfileCreate {
@@ -8285,6 +8321,8 @@ export interface KProfileDelete {
   nozzle_diameter: string;  // e.g., "0.4"
   filament_id: string;  // Bambu filament identifier
   setting_id?: string | null;  // Setting ID (for X1C series)
+  nozzle_pos?: number | null;  // A direct rack's row: its hotend, as Studio sends it
+  nozzle_sn?: string | null;
 }
 
 export interface KProfilesResponse {
@@ -8298,6 +8336,8 @@ export interface KProfilesResponse {
   // plus live MQTT flags. Not the nozzle count: P1S and X1C are single-nozzle
   // and this is false for them, while P2S is single-nozzle and it is true.
   supports_flow_type?: boolean;
+  // A direct rack (H3C / P3C): its PrintTools — Studio's history tabs "All, 1..N"; 0 elsewhere.
+  print_tool_count?: number;
 }
 
 export interface KProfileNotesResponse {
@@ -11536,9 +11576,12 @@ export const api = {
     part: 'nozzle' | 'bed' | 'chamber',
     target: number,
     extruderIndex = 0,
+    // H3C: the operator confirmed Studio's "switches to heating" question (409 chamber_switches_to_heating).
+    confirmHeatingSwitch = false,
   ) =>
     request<{ success: boolean; part: string; target: number; limits: number[] }>(
-      `/printers/${printerId}/temperature?part=${part}&target=${target}&extruder_index=${extruderIndex}`,
+      `/printers/${printerId}/temperature?part=${part}&target=${target}&extruder_index=${extruderIndex}` +
+        (confirmHeatingSwitch ? '&confirm_heating_switch=true' : ''),
       { method: 'POST' },
     ),
 
@@ -11705,12 +11748,21 @@ export const api = {
   // extruderId (0 = right, 1 = left) names the hotend to feed — only on a
   // printer with a Filament Track Switch, where the backend requires it for an
   // AMS slot and refuses it everywhere else, as BambuStudio sends it (9500c046).
-  amsLoadFilament: (printerId: number, trayId: number, extruderId?: number) =>
+  // confirmHotChamber — a direct rack: load although the chamber is near the filament's softening
+  // temperature (Studio's "Continue loading" after 409 chamber_too_hot_for_load).
+  amsLoadFilament: (printerId: number, trayId: number, extruderId?: number, confirmHotChamber = false) =>
     request<{ success: boolean; tray_id: number }>(
       `/printers/${printerId}/ams/load?tray_id=${trayId}` +
-        (extruderId !== undefined ? `&extruder_id=${extruderId}` : ''),
+        (extruderId !== undefined ? `&extruder_id=${extruderId}` : '') +
+        (confirmHotChamber ? '&confirm_hot_chamber=true' : ''),
       { method: 'POST' }
     ),
+  // P3C "Read all": every AMS 3P slot's tag.
+  readAllAmsRfid: (printerId: number, amsId: number) =>
+    request<{ success: boolean }>(`/printers/${printerId}/ams/${amsId}/read-all`, { method: 'POST' }),
+  // A direct rack's running filament change: Retry (only after an error) or Stop.
+  controlFilamentChange: (printerId: number, action: 'retry' | 'stop') =>
+    request<{ success: boolean }>(`/printers/${printerId}/ams/filament-change/${action}`, { method: 'POST' }),
   // trayId names the slot to unload — what tells a dual-nozzle printer which
   // hotend to act on. Omitted: whatever the printer-wide tray_now names.
   amsUnloadFilament: (printerId: number, trayId?: number) =>

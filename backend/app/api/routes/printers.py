@@ -3646,7 +3646,7 @@ async def configure_ams_slot(
         from backend.app.services.calibration_constants import NozzleVolumeType, generate_nozzle_id
         from backend.app.utils.slot_nozzle import slot_nozzle as _slot_nozzle
 
-        layout = client.tray_layout()
+        layout = tray_layout_of(printer_id, printer_manager)
         global_tray_id = layout.global_tray_id(ams_id, tray_id)
         fed = _slot_nozzle(client.state, ams_id, tray_id)
         try:
@@ -4759,7 +4759,12 @@ async def set_temperature(
         # cannot change.
         raise HTTPException(409, "This printer has no controllable chamber heater")
 
-    if part == "chamber" and client.tray_layout().direct_rack and client.state.airduct_modes:
+    if (
+        part == "chamber"
+        and tray_layout_of(printer_id, printer_manager).direct_rack
+        and isinstance(client.state.airduct_modes, dict)
+        and client.state.airduct_modes
+    ):
         # Bambu Studio's two chamber rules on a printer whose air duct it reads
         # (``StatusPanel::on_set_chamber_temp``, ``StatusPanel.cpp:5670-5716``): no
         # change while printing in cooling mode, and a target at or above the
@@ -5373,8 +5378,9 @@ def _refuse_direct_rack_action(client, ams_id: int, tray_id: int, action: str) -
     reach is 422. Every other printer passes through untouched.
     """
     from backend.app.services import direct_rack_actions
+    from backend.app.utils.tray_ids import as_layout
 
-    layout = client.tray_layout()
+    layout = as_layout(client.tray_layout())
     if not layout.direct_rack:
         return
     if not layout.accepts_slot(ams_id, tray_id):

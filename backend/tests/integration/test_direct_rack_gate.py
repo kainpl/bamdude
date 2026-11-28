@@ -1,11 +1,12 @@
-"""What a direct-connected rack (H3C, P3C) is sent, and what it is not yet (N01 stages A, B).
+"""What a direct-connected rack (H3C, P3C) is sent (N01 stages A, B, C).
 
 * Stage B: a print goes through the one dispatch layer, and the slot setting
   (``ams_filament_setting``, its reset) goes out in Bambu Studio's form — an
   assignment on a rack slot configures it like any slot.
-* Still refused until stage C, by name: loading and unloading, an RFID re-read,
-  drying, the K-profile of a slot and the automatic calibration. A manual
-  calibration prints, once the hotend its tray leads to matches the session.
+* Stage C: loading and unloading, an RFID re-read, drying, the K-profile of a
+  slot and the automatic flow calibration go out in Bambu Studio's rack form;
+  nothing is refused by the gate any more. A calibration still starts only
+  when the hotend its tray leads to matches the session.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -49,19 +50,17 @@ X1C = TrayLayout(units=((0, AmsType.AMS),))
 
 
 def test_the_gate():
-    assert direct_rack_gate.slot_command_refused(H3C, 32, 5)
-    assert direct_rack_gate.slot_command_refused(H3C, 255, 4)
     assert direct_rack_gate.is_rack_slot(H3C, 32, 5)
-    assert not direct_rack_gate.slot_command_refused(H3C, 0, 1)  # a bound regular AMS is not a rack slot
-    assert not direct_rack_gate.slot_command_refused(X1C, 255, 0)
-    assert direct_rack_gate.tray_command_refused(H3C, 34)
-    assert direct_rack_gate.tray_command_refused(H3C, 254)
-    assert not direct_rack_gate.tray_command_refused(X1C, 254)
-    assert direct_rack_gate.auto_calibration_refused(P3C) and not direct_rack_gate.auto_calibration_refused(X1C)
+    assert direct_rack_gate.is_rack_slot(H3C, 255, 4)
+    assert direct_rack_gate.is_rack_slot(P3C, 33, 0)
+    assert not direct_rack_gate.is_rack_slot(H3C, 0, 1)  # a bound regular AMS is not a rack slot
+    assert not direct_rack_gate.is_rack_slot(X1C, 255, 0)
     # A stand-in (a mocked manager's answer) is no layout, never "a rack".
-    assert not direct_rack_gate.auto_calibration_refused(MagicMock())
-    # Stage B: printing is no longer the gate's.
-    assert not hasattr(direct_rack_gate, "print_refused")
+    assert not direct_rack_gate.is_rack_slot(MagicMock(), 255, 0)
+    # Stages B and C: nothing is refused by the gate any more.
+    for gone in ("print_refused", "slot_command_refused", "tray_command_refused", "auto_calibration_refused"):
+        assert not hasattr(direct_rack_gate, gone), gone
+    assert not hasattr(direct_rack_gate, "DirectRackUnsupported")
 
 
 def _client(model: str, units: list[dict]) -> BambuMQTTClient:
@@ -90,12 +89,62 @@ def test_the_slot_setting_writer(model, units, ams_id, tray_id, sent):
     assert client._client.publish.called is sent
 
 
-def test_load_and_drying_writers_refuse_on_a_rack():
-    client = _client("H3C", [{"id": "32", "info": "240842026", "tray": []}])
-    assert client.ams_load_filament(34) is False
-    assert client.ams_load_filament(254) is False
-    assert client.send_drying_command(32, 55, 4) is False
-    assert client.ams_refresh_tray(32, 3) == (False, direct_rack_gate.UNSUPPORTED_MESSAGE)
+def _sent(client) -> dict:
+    import json
+
+    return json.loads(client._client.publish.call_args[0][1])["print"]
+
+
+def test_slot_writers_send_studio_s_rack_form():
+    """Load / unload (``slot_id 255 - k``), RFID and drying (zone on start only) as Bambu Studio sends them."""
+    zone = {"zone_id": 0, "zone_slots": [5, 7], "info": "0"}
+    client = _client(
+        "H3C",
+        [{"id": "32", "info": "240842026", "tray": [], "zone_info": [zone, {"zone_id": 1, "zone_slots": [0, 1, 2]}]}],
+    )
+    assert client.ams_load_filament(34) is True
+    assert {k: _sent(client)[k] for k in ("command", "ams_id", "target", "slot_id", "extruder_id")} == {
+        "command": "ams_change_filament",
+        "ams_id": 32,
+        "target": 32,
+        "slot_id": 6,
+        "extruder_id": 0,
+    }
+    assert client.ams_load_filament(254) is True
+    assert {k: _sent(client)[k] for k in ("ams_id", "target", "slot_id")} == {
+        "ams_id": 254,
+        "target": 254,
+        "slot_id": 0,
+    }
+    assert client.ams_unload_filament(34) is True
+    assert {k: _sent(client)[k] for k in ("ams_id", "target", "slot_id")} == {
+        "ams_id": 32,
+        "target": 255,
+        "slot_id": 249,
+    }
+    assert client.ams_unload_filament(250) is True
+    assert {k: _sent(client)[k] for k in ("ams_id", "target", "slot_id")} == {
+        "ams_id": 250,
+        "target": 255,
+        "slot_id": 255,
+    }
+    ok, _ = client.ams_refresh_tray(32, 3)
+    assert ok and {k: _sent(client)[k] for k in ("command", "ams_id", "slot_id", "mode")} == {
+        "command": "ams_get_rfid",
+        "ams_id": 32,
+        "slot_id": 3,
+        "mode": 0,
+    }
+    assert client.send_drying_command(32, 55, 4) is True
+    start = _sent(client)
+    assert (start["zone_id"], start["rotate_tray"]) == (0, False)
+    assert client.send_drying_command(32, 0, 0, mode=0) is True
+    assert "zone_id" not in _sent(client)
+
+
+def test_a_slot_the_rack_does_not_have_is_not_loaded():
+    client = _client("P3C", [{"id": "33", "info": "7", "tray": []}])
+    assert client.ams_load_filament(37 + 7) is False  # an AMS 3P has seven slots
     assert not client._client.publish.called
 
 
@@ -136,9 +185,6 @@ async def test_assignment_on_a_rack_configures_the_slot(
     assert response.status_code == 200, response.text
     assert response.json()["pending_config"] is (not published)
     assert mqtt.ams_set_filament_setting.called is published
-    if layout.direct_rack:
-        # The K-profile of a rack slot waits for stage C (keyed by nozzle_pos in Studio).
-        assert not mqtt.extrusion_cali_sel.called
 
 
 @pytest.mark.asyncio
@@ -163,64 +209,64 @@ async def test_assignment_beyond_a_p3c_rack_is_refused(async_client: AsyncClient
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "cali", [("auto_pa_line", "extrusion_cali_start"), ("flow_rate", "flow_rate_cali_start")], ids=["pa", "flow"]
-)
-async def test_filament_calibration_is_refused_on_a_rack_before_a_session(db_session, printer_factory, cali):
-    from sqlalchemy import select
+async def test_automatic_flow_calibration_starts_on_a_rack(db_session, printer_factory):
+    """Stage C: the automatic flow calibration opens on a rack, as Studio's ``flowrate_cali``, and the
+    session keeps the hotend its tray leads to (``nozzle_pos`` 0x10 + addr, ``nozzle_sn``) for the save."""
+    import copy
+    import json
 
-    from backend.app.models.calibration_session import CalibrationSession
     from backend.app.services.calibration_constants import CaliMethod, CaliMode
     from backend.app.services.calibration_mode_registry import ModeState
     from backend.app.services.calibration_service import CalibFilamentInput, CalibrationService
+    from backend.app.services.printer_feed_snapshot import snapshot_from_state
+    from backend.tests.unit.test_h3c_p3c_telemetry import H3C_FRAME
 
-    mode, writer = cali
+    h3c = BambuMQTTClient(ip_address="192.0.2.12", serial_number="H3CFLOW", access_code="x", model="H3C")
+    h3c._process_message({"print": copy.deepcopy(H3C_FRAME)})
+    h3c.state.connected = True
+    h3c._client = MagicMock()
     printer = await printer_factory(model="H3C")
-    client = MagicMock()
-    client.state.connected = True
     with (
         patch("backend.app.services.calibration_service.printer_manager") as pm,
         patch("backend.app.services.calibration_service.get_mode_state", return_value=ModeState.PRODUCTION),
     ):
-        pm.get_client.return_value = client
-        pm.tray_layout.return_value = H3C
-        with pytest.raises(direct_rack_gate.DirectRackUnsupported):
-            await CalibrationService().start_calibration(
-                db=db_session,
-                printer_id=printer.id,
-                cali_mode=CaliMode(mode),
-                method=CaliMethod.AUTO,
-                nozzle_diameter=0.4,
-                nozzle_volume_type="standard",
-                extruder_id=0,
-                filaments=[
-                    CalibFilamentInput(
-                        ams_id=32,
-                        slot_id=5,
-                        tray_id=33,
-                        filament_id="GFG00",
-                        filament_setting_id="GFG00_60@BBL",
-                        bed_temp=60,
-                        nozzle_temp=220,
-                        max_volumetric_speed=12.0,
-                    )
-                ],
-                user_id=None,
-            )
-    assert not getattr(client, writer).called
-    sessions = (await db_session.execute(select(CalibrationSession))).scalars().all()
-    assert sessions == []  # nothing left to block the next start
+        pm.get_client.return_value = h3c
+        pm.tray_layout.return_value = h3c.tray_layout()
+        pm.get_feed_snapshot.return_value = snapshot_from_state(printer.id, "H3C", h3c.state)
+        session = await CalibrationService().start_calibration(
+            db=db_session,
+            printer_id=printer.id,
+            cali_mode=CaliMode.FLOW_RATE,
+            method=CaliMethod.AUTO,
+            nozzle_diameter=0.4,
+            nozzle_volume_type="standard",
+            extruder_id=0,
+            filaments=[
+                CalibFilamentInput(
+                    ams_id=32,
+                    slot_id=1,
+                    tray_id=29,
+                    filament_id="GFL99",
+                    filament_setting_id="GFSL99",
+                    bed_temp=60,
+                    nozzle_temp=220,
+                    max_volumetric_speed=12.0,
+                )
+            ],
+            user_id=None,
+        )
+    sent = json.loads(h3c._client.publish.call_args[0][1])["print"]
+    assert sent["command"] == "flowrate_cali"
+    assert sent["filaments"][0]["ams_id"] == 32 and sent["filaments"][0]["slot_id"] == 1
+    [fil] = json.loads(session.filaments_json)
+    assert fil["nozzle_pos"] == 0x10 + 1
 
 
-def test_calibration_writers_refuse_on_a_rack_as_the_floor():
+def test_calibration_writers_publish_on_a_rack():
     client = _client("H3C", [{"id": "32", "info": "240842026", "tray": []}])
-    filaments = [{"tray_id": 133, "ams_id": 32, "slot_id": 5, "filament_id": "GFG00"}]
-    assert client.extrusion_cali_start(nozzle_diameter=0.4, cali_mode=0, filaments=filaments) == (False, None)
-    assert client.flow_rate_cali_start(nozzle_diameter=0.4, filaments=filaments) == (False, None)
-    assert not client._client.publish.called
-    x1c = _client("X1C", [{"id": "0", "info": "1001", "tray": []}])
-    ok, _ = x1c.extrusion_cali_start(nozzle_diameter=0.4, cali_mode=0, filaments=[{"tray_id": 0, "ams_id": 0}])
-    assert ok and x1c._client.publish.called
+    filaments = [{"tray_id": 33, "ams_id": 32, "slot_id": 5, "filament_id": "GFG00"}]
+    ok, _ = client.flow_rate_cali_start(nozzle_diameter=0.4, filaments=filaments)
+    assert ok and _sent(client)["command"] == "flowrate_cali"
 
 
 @pytest.mark.asyncio

@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Repeat } from 'lucide-react';
 import { api, type DryingSchedule, type DryingScheduleInput } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
+import { dryingCeiling } from '../utils/trayIds';
 import {
   DRYING_SCHEDULES_KEY,
   SCHEDULED_DRYINGS_KEY,
@@ -39,7 +40,7 @@ export function DryingScheduleModal({
   // The list the caller already holds, from the cache: only its zone is read here.
   const { data: schedules } = useQuery({ queryKey: DRYING_SCHEDULES_KEY, queryFn: () => api.listDryingSchedules() });
   const serverTz = schedules?.server_timezone;
-  const ceiling = maxTemp ?? (rule.ams_id >= 128 ? 85 : 65);
+  const ceiling = maxTemp ?? dryingCeiling(rule.ams_id);
   const [startTime, setStartTime] = useState(rule.start_time);
   const [weekdays, setWeekdays] = useState(rule.weekdays);
   const [latest, setLatest] = useState(rule.latest_start ?? '');
@@ -155,7 +156,7 @@ export function DryingScheduleModal({
           <NumberInput
             id="drying-rule-duration"
             min={1}
-            max={24}
+            max={72}
             value={duration}
             onChange={(v) => setDuration(v)}
             fallback={1}

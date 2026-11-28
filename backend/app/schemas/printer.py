@@ -535,6 +535,8 @@ class AMSUnit(BaseModel):
     slot_count: int = 0  # slots the unit reported (a rack AMS has one per PrintTool)
     is_rack_ams: bool = False  # AMS 3H / AMS 3P
     drying_zones: list[AMSDryingZone] = []  # rack AMS only
+    # A rack AMS with its dryer: an AMS 3H's two-slot zone, an AMS 3P's P3C "ht" module.
+    rack_dryer: bool = False
 
 
 class NozzleInfoResponse(BaseModel):

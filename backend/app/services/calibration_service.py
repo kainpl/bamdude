@@ -1974,7 +1974,7 @@ async def sync_printer_kprofiles_to_cache(
     # not worth wiping the cache on.
     # A direct rack reads its table whole (``supports_full_pa_calib_table``): once
     # that answer is held, a row missing from it is gone whatever its diameter.
-    if not getattr(client.state, "kprofiles_complete", False):
+    if getattr(client.state, "kprofiles_complete", False) is not True:
         stale_ids = {row_id for row_id in stale_ids if _nozzle_key(cached_diameters[row_id]) in read_diameters}
 
     # Hard prune. Whatever's left in ``stale_ids`` is a cache row the

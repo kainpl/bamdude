@@ -24,7 +24,7 @@ from backend.app.schemas.kprofile import (
     KProfileNoteResponse,
     KProfilesResponse,
 )
-from backend.app.services.printer_manager import printer_manager
+from backend.app.services.printer_manager import printer_manager, tray_layout_of
 from backend.app.utils.printer_configs import supports_nozzle_flow_type
 
 logger = logging.getLogger(__name__)
@@ -259,7 +259,14 @@ async def get_kprofiles(
             printer.model,
             live_flow_type_supported=client.state.enable_np or client.state.has_extra_flow_type,
         ),
+        print_tool_count=_print_tool_count(printer_id),
     )
+
+
+def _print_tool_count(printer_id: int) -> int:
+    """A direct rack's PrintTools (Studio's history tabs), 0 for every other printer."""
+    layout = tray_layout_of(printer_id, printer_manager)
+    return layout.rack_size if layout.direct_rack else 0
 
 
 @router.post("/", response_model=dict)

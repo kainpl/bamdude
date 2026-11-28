@@ -1,0 +1,61 @@
+/**
+ * The automatic-calibration review names a direct rack's row as Bambu Studio does (N01 C).
+ *
+ * `CalibrationWizardSavePage.cpp`: on a rack a result is "<PrintTool> | <diameter> mm <flow>"
+ * — the hotend that measured it — not an AMS unit number (32 / 33 would read "AMS 33").
+ * Every other printer keeps "AMS n Slot m".
+ */
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { CalibrationAutoSavePage } from '../../components/calibration/CalibrationAutoSavePage';
+import { api, type CalibrationSessionOut, type ExtrusionCaliResultOut } from '../../api/client';
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (k: string, o?: Record<string, unknown>) =>
+      k === 'filamentCali.autoSave.rackHotend' ? `${o?.tool} | ${o?.diameter} mm ${o?.flow}` : k,
+  }),
+}));
+
+function result(over: Partial<ExtrusionCaliResultOut>): ExtrusionCaliResultOut {
+  return {
+    tray_id: 0,
+    ams_id: 0,
+    slot_id: 0,
+    extruder_id: 0,
+    nozzle_diameter: 0.4,
+    nozzle_volume_type: 'standard',
+    filament_id: 'GFA00',
+    setting_id: '',
+    k_value: 0.98,
+    n_coef: 0,
+    confidence: 0,
+    nozzle_pos_id: -1,
+    nozzle_sn: '',
+    ...over,
+  };
+}
+
+describe('CalibrationAutoSavePage', () => {
+  it('names a rack row by its PrintTool and hotend, and an AMS row by its slot', async () => {
+    vi.spyOn(api, 'getCalibrationAutoResults').mockResolvedValue([
+      result({ tray_id: 30, ams_id: 32, slot_id: 2, nozzle_pos_id: 0x12, nozzle_volume_type: 'high_flow' }),
+      result({ tray_id: 1, ams_id: 0, slot_id: 1 }),
+    ]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CalibrationAutoSavePage
+          session={{ printer_id: 1, cali_mode: 'flow_rate' } as unknown as CalibrationSessionOut}
+          onSubmit={vi.fn()}
+          isSubmitting={false}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('3 | 0.4 mm filamentCali.autoSave.flow.high_flow · GFA00')).toBeInTheDocument();
+    expect(screen.getByText('AMS 1 Slot 2 · GFA00')).toBeInTheDocument();
+    expect(screen.queryByText(/AMS 33/)).not.toBeInTheDocument();
+  });
+});

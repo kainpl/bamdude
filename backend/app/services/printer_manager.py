@@ -38,6 +38,7 @@ from backend.app.utils.printer_storage import storage_capability_for
 from backend.app.utils.temperature_limits import limits_for
 from backend.app.utils.timelapse import capability_for as timelapse_capability_for
 from backend.app.utils.tray_ids import (
+    AmsType,
     TrayLayout,
     external_slot_index,
     global_tray_id,
@@ -2864,6 +2865,14 @@ def ams_units_for(
                 slot_count=len(trays),
                 is_rack_ams=is_rack_ams,
                 drying_zones=zones,
+                # As ``drying_preflight.has_dryer``: an AMS 3H by its zone, an AMS 3P by the module.
+                rack_dryer=(
+                    any(z.can_dry for z in zones)
+                    if ams_type == int(AmsType.ZMULTI_A)
+                    else bool(ams_data.get("ht_dryer"))
+                    if ams_type == int(AmsType.ZMULTI_B)
+                    else False
+                ),
             )
         )
         if is_rack_ams and units[-1].temp is None and zones:
@@ -3046,6 +3055,7 @@ def printer_state_to_dict(
     # replaced during MQTT updates and the map is briefly missing from it.
     ams_extruder_map = state.ams_extruder_map or raw_data.get("ams_extruder_map", {})
     layout = TrayLayout.from_state(state, model)
+    rack_status = _direct_rack_status_fields(printer_id, layout)
 
     # Filter out chamber temp for models that don't have a real sensor
     # P1P, P1S, A1, A1Mini report meaningless chamber_temper values
@@ -3158,7 +3168,8 @@ def printer_state_to_dict(
         "direct_rack_input_loaded": layout.main_input_loaded,
         # A direct rack: each tray's load / unload / RFID verdict and the running
         # filament change (``services/direct_rack_actions`` — the routes refuse by it).
-        **_direct_rack_status_fields(printer_id, layout),
+        "rack_slot_actions": rack_status["rack_slot_actions"],
+        "filament_change": rack_status["filament_change"],
         # AMS Filament Backup (auto_switch_filament): True/False/None (#1766)
         "ams_auto_switch_filament": state.ams_auto_switch_filament,
         # Firmware-reported backup groups (``filam_bak``); None is distinct

@@ -19,7 +19,7 @@ from backend.app.utils.direct_rack import (
     TrayFacts,
     slot_actions,
 )
-from backend.app.utils.tray_ids import TrayLayout, as_int, bit_is_set, parse_mask, tray_flag_bit
+from backend.app.utils.tray_ids import TrayLayout, as_int, as_layout, bit_is_set, parse_mask, tray_flag_bit
 
 #: ``ams[].info`` bit 33: the printer reads a TPU285 hotend's input through its rack slot
 #: (BS ``DevFilaSystem::IsSupportReadExternalRFID_TPU``, ``DevFilaSystem.cpp:443-461``).
@@ -70,7 +70,7 @@ def actions_of(client) -> dict[int, SlotActions]:
     """``{global tray: SlotActions}`` for a client's direct rack; ``{}`` for every other printer."""
     if client is None:
         return {}
-    layout = client.tray_layout()
+    layout = as_layout(client.tray_layout())
     if not layout.direct_rack:
         return {}
     rack = client.rack_state()
@@ -97,7 +97,7 @@ def filament_change_payload(client) -> dict | None:
 
     if client is None:
         return None
-    layout = client.tray_layout()
+    layout = as_layout(client.tray_layout())
     if not layout.direct_rack:
         return None
     change = client.filament_change()
