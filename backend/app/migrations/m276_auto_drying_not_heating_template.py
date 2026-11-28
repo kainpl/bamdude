@@ -19,7 +19,7 @@ from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
 
-version = 275
+version = 276
 name = "auto_drying_not_heating_template"
 
 _EVENT = "ams_drying_not_heating"
@@ -51,4 +51,4 @@ async def seed(session_factory):
             {"e": _EVENT, "n": data["name"], "t": data["title_template"], "b": data["body_template"], "d": True},
         )
         await db.commit()
-        logger.info("m275: seeded the %s notification template (%s)", _EVENT, lang or "en")
+        logger.info("m276: seeded the %s notification template (%s)", _EVENT, lang or "en")

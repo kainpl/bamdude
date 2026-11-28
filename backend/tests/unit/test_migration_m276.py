@@ -1,4 +1,4 @@
-"""m275 seeds the not-heating auto-drying template for databases that predate it (C08, upstream #3478)."""
+"""m276 seeds the not-heating auto-drying template for databases that predate it (C08, upstream #3478)."""
 
 import json
 from pathlib import Path
@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from backend.app.migrations import m275_auto_drying_not_heating_template as migration
+from backend.app.migrations import m276_auto_drying_not_heating_template as migration
 from backend.app.models.notification_template import DEFAULT_TEMPLATES
 
 _EVENT = "ams_drying_not_heating"
