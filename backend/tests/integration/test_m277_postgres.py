@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from backend.app.migrations import m277_kprofile_rack_hotend as m277
+from backend.app.migrations import helpers, m277_kprofile_rack_hotend as m277
 from backend.tests.integration.test_postgres_scenarios import (
     _async_url,
     _pg_url,
@@ -31,7 +31,9 @@ async def engine():
     await eng.dispose()
 
 
-async def test_m277_on_postgres(engine):
+async def test_m277_on_postgres(engine, monkeypatch):
+    # The helpers ask settings for the dialect; this engine is PostgreSQL whatever DATABASE_URL says.
+    monkeypatch.setattr(helpers, "is_postgres", lambda: True)
     async with engine.begin() as conn:
         await conn.execute(
             text(
