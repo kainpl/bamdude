@@ -18,6 +18,9 @@ from backend.app.services.external_camera import format_mjpeg_frame
 from backend.tests.unit.live_media_harness import media_runtime, request as make_request, serve  # noqa: F401
 
 _JPEG = b"\xff\xd8viewer-liveness\xff\xd9"
+# Every wait below is for something that does happen — a first frame, a closed stream, a finished
+# cleanup — so the bound only names a hang; 1-2 s raced a loaded CI runner (red once, 2026-11-30).
+_EVENTUALLY = 15
 WALL = "wallTile_0123456"
 OVERLAY = "obsOverlay-98765"
 
@@ -53,14 +56,14 @@ async def _open(printer_id: int, viewer_id: str | None):
         viewer_id=viewer_id,
     )
     task, chunks, disconnect = serve(response, request)
-    assert _JPEG in (await asyncio.wait_for(chunks.get(), timeout=1))["body"]
+    assert _JPEG in (await asyncio.wait_for(chunks.get(), timeout=_EVENTUALLY))["body"]
     return task, disconnect
 
 
 async def _close(printer_id: int, *viewers):
     for task, disconnect in viewers:
         disconnect.set()
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, _EVENTUALLY)
     await camera_routes.shutdown_broadcaster(f"printer-{printer_id}")
     camera_routes._active_worker_streams.pop(printer_id, None)
     camera_routes._release_printer_frame_state(printer_id)
@@ -93,7 +96,7 @@ async def test_a_viewer_the_server_retired_is_detached_while_the_other_keeps_the
         assert len(handles) == 2
         # The server ends ONE of them — whichever; the registry says which id that was.
         handles[0].retire()
-        await asyncio.wait_for(asyncio.gather(*media_runtime.cleanups, return_exceptions=True), 2)
+        await asyncio.wait_for(asyncio.gather(*media_runtime.cleanups, return_exceptions=True), _EVENTUALLY)
         gone, kept = (
             (WALL, OVERLAY) if camera_viewers.attached(f"printer-{printer_id}", WALL) is False else (OVERLAY, WALL)
         )
