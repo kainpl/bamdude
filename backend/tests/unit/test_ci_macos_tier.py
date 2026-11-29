@@ -25,7 +25,8 @@ def _ci() -> dict:
 def _decide(tmp_path, event: str, asked: str = "") -> str:
     script = tmp_path / "decide.sh"
     script.write_bytes(_ci()["jobs"]["macos-tier"]["steps"][0]["run"].encode("utf-8"))
-    output = tmp_path / "out"
+    # A file of its own per decision: the step appends to $GITHUB_OUTPUT, as the runner's own file.
+    output = tmp_path / f"out-{event}-{asked or 'none'}"
     # A gh that cannot read anything comes first: a PR's file list unreadable must mean full.
     fake = tmp_path / "bin"
     fake.mkdir(exist_ok=True)
