@@ -82,8 +82,9 @@ async def test_f01_f19_f22_all_surfaces_use_the_same_file_pair(live, db_session,
     ):
         assert (payload["layer_num"], payload["total_layers"], payload["total_layers_source"]) == (14, 693, "file")
     assert usage["slots"][0]["consumed_g"] == 140
-    monkeypatch.setattr(metrics, "get_prometheus_settings", AsyncMock(return_value=(True, "")))
-    response = await metrics.get_metrics(db=db_session, authorization=None)
+    # The exporter answers only with a token configured and presented (an empty one is a 503 since 2a7d24a12).
+    monkeypatch.setattr(metrics, "get_prometheus_settings", AsyncMock(return_value=(True, "scrape-token")))
+    response = await metrics.get_metrics(db=db_session, authorization="Bearer scrape-token")
     text = response.body.decode()
     assert any(line.startswith("bamdude_print_layer_total{") and line.endswith(" 693") for line in text.splitlines())
     assert c.state.total_layers == 0

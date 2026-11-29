@@ -102,17 +102,46 @@ async def test_staging_failure_rolls_back_rows_and_marker_and_retries(db_session
         assert await cr.CredentialRolloutRuntime()._attempt() is False
 
 
+@pytest.fixture
+async def file_db_session(tmp_path, monkeypatch):
+    """A file-backed SQLite database, for a test whose deadline may cancel a query mid-flight.
+
+    The shared harness database lives in memory over one connection (``StaticPool``): a query cancelled by a
+    timeout invalidates that connection and the whole database with it, so the next read finds "no such table"
+    (about one module run in four, 2026-11-29). On a file, as in production, the invalidated connection is opened
+    again and the rows stay.
+    """
+    from sqlalchemy import event
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    from backend.app.core.credential_config import initialize_credential_config_anchor
+    from backend.app.core.database import Base, configure_sqlite_connection, import_all_models
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'rollout.db').as_posix()}")
+    event.listen(engine.sync_engine, "connect", configure_sqlite_connection)
+    import_all_models()
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+        await initialize_credential_config_anchor(conn)
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database, "async_session", factory)
+    async with factory() as session:
+        yield session
+    await engine.dispose()
+
+
 @pytest.mark.asyncio
-async def test_missing_template_readiness_is_bounded_pending_and_does_not_change_facts(db_session):
-    _, episode = await seed(db_session)
+async def test_missing_template_readiness_is_bounded_pending_and_does_not_change_facts(file_db_session):
+    db = file_db_session
+    _, episode = await seed(db)
     episode_id = episode.id
     ns.begin_internal_template_reconcile()
     runtime = cr.CredentialRolloutRuntime(attempt_seconds=0.3, readiness_seconds=0.04)
     start = asyncio.get_running_loop().time()
     assert await runtime._attempt() is True
     assert asyncio.get_running_loop().time() - start < 0.3
-    db_session.expire_all()
-    assert (await db_session.get(CredentialRolloutEpisode, episode_id)).delivered_at is None
+    db.expire_all()
+    assert (await db.get(CredentialRolloutEpisode, episode_id)).delivered_at is None
     ns.complete_internal_template_reconcile()
 
 
