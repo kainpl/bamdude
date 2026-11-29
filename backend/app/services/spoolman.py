@@ -11,6 +11,7 @@ from typing import Literal
 
 import httpx
 
+from backend.app.services import spoolman_binding_fence
 from backend.app.services.color_catalog_lookup import (
     CatalogColor,
     best_product_line_match,
@@ -18,6 +19,15 @@ from backend.app.services.color_catalog_lookup import (
     tray_product_line,
 )
 from backend.app.utils.color_utils import color_match_key, spoolman_color_hex
+from backend.app.utils.tray_ids import (
+    AmsType,
+    ams_type_of,
+    external_label,
+    external_tray_id,
+    is_zmulti,
+    unit_letter,
+    unit_name,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +152,23 @@ class AMSTray:
 
 class SpoolmanNotFoundError(Exception):
     """Raised when a spool ID does not exist in Spoolman (HTTP 404)."""
+
+
+def says_spool_not_found(response: httpx.Response) -> bool:
+    """Whether a 404 is Spoolman's OWN "no such item", not a proxy's.
+
+    Spoolman answers a missing item with 404 and a JSON object whose ``message`` names
+    it (``api/v1/router.py``, the ``ItemNotFoundError`` handler: ``{"message": "No spool
+    with ID 12 found."}``). A reverse proxy in front of a restarting container answers
+    404 too ("404 page not found"), and so does an unknown route (``{"detail": ...}``);
+    neither says the spool is gone. A binding is removed on a "gone" (spec
+    ``spoolman-binding-identity`` §3), so only the first kind may say it.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and isinstance(body.get("message"), str)
 
 
 class SpoolmanUnavailableError(Exception):
@@ -596,7 +623,12 @@ class SpoolmanClient:
         json_body: dict | None = None,
         operation: str,
     ) -> httpx.Response:
-        """Perform a spool-scoped HTTP request, translating 404 and errors to named exceptions."""
+        """Perform a spool-scoped HTTP request, translating 404 and errors to named exceptions.
+
+        Only Spoolman's own "no such spool" is :class:`SpoolmanNotFoundError`; any other
+        404 — a reverse proxy while the container restarts — is Spoolman not answering
+        (:func:`says_spool_not_found`).
+        """
         try:
             client = await self._get_client()
             response = await client.request(
@@ -605,10 +637,18 @@ class SpoolmanClient:
                 json=json_body,
             )
             if response.status_code == 404:
-                raise SpoolmanNotFoundError(f"Spool {spool_id} not found in Spoolman")
+                if says_spool_not_found(response):
+                    raise SpoolmanNotFoundError(f"Spool {spool_id} not found in Spoolman")
+                logger.warning(
+                    "A 404 for %s spool %s did not come from Spoolman's API (body %r): treated as unreachable",
+                    operation,
+                    spool_id,
+                    response.text[:120],
+                )
+                raise SpoolmanUnavailableError(f"Spoolman did not answer {operation} for spool {spool_id}")
             response.raise_for_status()
             return response
-        except SpoolmanNotFoundError:
+        except (SpoolmanNotFoundError, SpoolmanUnavailableError):
             raise
         except httpx.HTTPStatusError as e:
             if 400 <= e.response.status_code < 500:
@@ -872,6 +912,11 @@ class SpoolmanClient:
         elif spool_weight is not None:
             data["spool_weight"] = spool_weight
 
+        if extra is not None and "tag" in extra:
+            # A write of ``extra.tag`` may move how a charge resolves this spool (C047 S23).
+            with spoolman_binding_fence.mutating(spool_id):
+                response = await self._request_spool("PATCH", spool_id, json_body=data, operation="update")
+            return response.json()
         response = await self._request_spool("PATCH", spool_id, json_body=data, operation="update")
         return response.json()
 
@@ -1002,7 +1047,9 @@ class SpoolmanClient:
                 json={"use_weight": used_weight},
             )
             if response.status_code == 404:
-                raise SpoolmanNotFoundError(f"Spool {spool_id} not found in Spoolman")
+                if says_spool_not_found(response):
+                    raise SpoolmanNotFoundError(f"Spool {spool_id} not found in Spoolman")
+                raise SpoolmanUnavailableError(f"Spoolman did not answer the use of spool {spool_id}")
             if 400 <= response.status_code < 500:
                 raise SpoolmanClientError(
                     f"Spoolman rejected use_spool for spool {spool_id} (HTTP {response.status_code})",
@@ -1097,7 +1144,8 @@ class SpoolmanClient:
         body: dict = {"uid": uid}
         if tag_format:
             body["format"] = tag_format
-        response = await self._tag_request("POST", f"/spool/{spool_id}/tag", json=body)
+        with spoolman_binding_fence.mutating(spool_id):  # C047 S23: a tag mutation
+            response = await self._tag_request("POST", f"/spool/{spool_id}/tag", json=body)
         if response.status_code == 400:
             raise SpoolmanClientError(f"Spoolman refused tag {uid!r}", 400, response.text[:500])
         if response.status_code != 409:
@@ -1119,10 +1167,11 @@ class SpoolmanClient:
 
     async def unlink_native_tag(self, spool_id: int, uid: str) -> None:
         """Remove a native tag from a spool; a tag the spool does not hold is not an error."""
-        try:
-            await self._tag_request("DELETE", f"/spool/{spool_id}/tag/{uid}")
-        except SpoolmanNotFoundError:
-            pass
+        with spoolman_binding_fence.mutating(spool_id):  # C047 S23: a tag mutation
+            try:
+                await self._tag_request("DELETE", f"/spool/{spool_id}/tag/{uid}")
+            except SpoolmanNotFoundError:
+                pass
 
     async def unlink_all_native_tags(self, spool: dict) -> None:
         """Remove every native tag a spool carries. A spool without any costs no request."""
@@ -1542,16 +1591,20 @@ class SpoolmanClient:
 
     def convert_ams_slot_to_location(self, ams_id: int, tray_id: int) -> str:
         """Return a human-readable location string (e.g. "AMS A1") for the given AMS slot."""
-        if ams_id >= 254:
+        if ams_id in (254, 255):
+            # A direct rack's PrintTool inputs (stored index 2..8) are named as Studio does.
+            if 2 <= tray_id <= 8:
+                return f"External Spool {external_label(external_tray_id(tray_id))}"
             return "External Spool"
 
-        if 128 <= ams_id <= 135:
+        kind = ams_type_of(ams_id)
+        if kind == AmsType.N3S:
             # AMS-HT units use IDs 128-135
-            ht_letter = chr(ord("A") + (ams_id - 128))
-            return f"AMS-HT {ht_letter}{tray_id + 1}"
+            return f"AMS-HT {unit_letter(ams_id)}{tray_id + 1}"
+        if is_zmulti(kind):
+            return f"{unit_name(ams_id, kind)} {tray_id + 1}"
 
-        ams_letter = chr(ord("A") + ams_id)
-        return f"AMS {ams_letter}{tray_id + 1}"
+        return f"AMS {unit_letter(ams_id)}{tray_id + 1}"
 
     def is_bambu_lab_spool(self, tray_uuid: str, tag_uid: str = "", tray_info_idx: str = "") -> bool:
         """Return True if tray_uuid or tag_uid identifies a Bambu Lab spool; tray_info_idx is ignored."""
@@ -1584,6 +1637,35 @@ class SpoolmanClient:
         return (remain_percent / 100.0) * spool_weight
 
     async def sync_ams_tray(
+        self,
+        tray: AMSTray,
+        printer_name: str,
+        disable_weight_sync: bool = False,
+        cached_spools: list[dict] | None = None,
+        inventory_remaining: float | None = None,
+        spoolman_spool_id_hint: int | None = None,
+        auto_add_unknown_rfid: bool = True,
+        db=None,
+    ) -> dict | None:
+        """One tray inside a tag operation (C047 S32): the caller's (a manual sync, held to its commit), else its own.
+
+        A spool number the sync proves is taken into the operation BEFORE any tag
+        mutation of it; a spool it creates, right after the POST. A number being
+        deleted raises ``SpoolBeingDeleted`` (``created`` set after a confirmed POST).
+        """
+        with spoolman_binding_fence.ensure_operation():
+            return await self._sync_ams_tray(
+                tray,
+                printer_name,
+                disable_weight_sync=disable_weight_sync,
+                cached_spools=cached_spools,
+                inventory_remaining=inventory_remaining,
+                spoolman_spool_id_hint=spoolman_spool_id_hint,
+                auto_add_unknown_rfid=auto_add_unknown_rfid,
+                db=db,
+            )
+
+    async def _sync_ams_tray(
         self,
         tray: AMSTray,
         printer_name: str,
@@ -1652,6 +1734,7 @@ class SpoolmanClient:
             reel_uids = [tray.tray_uuid if tray.tray_uuid != zero_uuid else "", chip_uid]
             if existing:
                 logger.info("Updating existing spool %s for tag %s...", existing["id"], spool_tag[:16])
+                spoolman_binding_fence.current_operation().add(existing["id"])
                 await self.add_native_tags(existing, reel_uids, tag_format)
                 # Only a Bambu roll's tray names its own filament (as upstream):
                 # under any other tag the preset is what the slot was last told.
@@ -1720,6 +1803,9 @@ class SpoolmanClient:
 
             import json
 
+            # The create's own boundary (C047 acceptance A02): a delete of the number Spoolman
+            # returns, admitted after this ticket — running or finished by then — refuses it.
+            post_ticket = spoolman_binding_fence.ticket()
             created = await self.create_spool(
                 filament_id=filament_id,
                 remaining_weight=remaining,
@@ -1740,6 +1826,7 @@ class SpoolmanClient:
             )
             # extra.tag stays written beside the native tags: an older Spoolman
             # reads nothing else, and a downgrade loses nothing.
+            spoolman_binding_fence.current_operation().add(created["id"], created=True, issued=post_ticket)
             await self.add_native_tags(created, reel_uids, tag_format)
             return created
 

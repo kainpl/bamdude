@@ -50,8 +50,13 @@ class InboxChannel:
 INBOX_CHANNEL = InboxChannel()
 
 
-async def recipients(db: AsyncSession, event_type: str, unless_subscribed_to: str | None = None) -> list[int]:
+async def recipients(
+    db: AsyncSession, event_type: str, unless_subscribed_to: str | None = None, printer_id: int | None = None
+) -> list[int]:
     """Active users whose subscription (NULL = defaults) contains ``event_type``; columns read by name.
+
+    ``printer_id`` — the event's printer: a person whose groups limit them to other printers does
+    not hear of it (N62 §5.5, ``core/printer_scope.users_outside``).
 
     ``unless_subscribed_to`` leaves out the users who also subscribe to that
     other event — for a message that stands in for it (a "reorder" copy of a
@@ -68,13 +73,17 @@ async def recipients(db: AsyncSession, event_type: str, unless_subscribed_to: st
     """
     with db.no_autoflush:
         rows = (await db.execute(select(User.id, User.is_active, User.inbox_events))).all()
-    return [
-        r.id
-        for r in rows
-        if r.is_active
-        and wants_inbox_event(r.inbox_events, event_type)
-        and not (unless_subscribed_to and wants_inbox_event(r.inbox_events, unless_subscribed_to))
-    ]
+        wanted = [
+            r.id
+            for r in rows
+            if r.is_active
+            and wants_inbox_event(r.inbox_events, event_type)
+            and not (unless_subscribed_to and wants_inbox_event(r.inbox_events, unless_subscribed_to))
+        ]
+        from backend.app.core.printer_scope import users_outside
+
+        outside = await users_outside(db, wanted, printer_id)
+    return [uid for uid in wanted if uid not in outside]
 
 
 async def has_subscriber(db: AsyncSession, event_type: str) -> bool:
@@ -128,9 +137,20 @@ class StagedInboxBatch:
 
 
 async def stage_admin_event(
-    db: AsyncSession, *, event_type: str, episode_id: str, title: str, message: str, extra_data: dict | None = None
+    db: AsyncSession,
+    *,
+    event_type: str,
+    episode_id: str,
+    title: str,
+    message: str,
+    extra_data: dict | None = None,
+    mandatory: bool = False,
 ) -> StagedInboxBatch:
     """Stage an internal admin notice in the caller's episode transaction.
+
+    ``mandatory`` reaches every active administrator whatever their inbox subscriptions —
+    for a notice about something the system itself changed (OctoEverywhere turned off by
+    a restore).
 
     Caller locks its durable episode FIRST (SQLite writer / PG FOR UPDATE),
     then this operation locks accounts in the shared lifetime order. No commit,
@@ -171,8 +191,7 @@ async def stage_admin_event(
         if u.account_identity == identities[u.id]
         and u.is_active
         and u.is_admin
-        and u.has_permission("notifications:inbox")
-        and wants_inbox_event(u.inbox_events, event_type)
+        and (mandatory or (u.has_permission("notifications:inbox") and wants_inbox_event(u.inbox_events, event_type)))
     ]
     keys = {u.id: f"{event_type}:{episode_id}:{u.account_identity}" for u in eligible}
     with db.no_autoflush:
@@ -256,7 +275,7 @@ async def deliver(
     level its sender chose (spec external-app-messages-spec); who receives it is still the catalog's.
     """
     meta = event_meta(event_type)
-    user_ids = await recipients(db, event_type, unless_subscribed_to)
+    user_ids = await recipients(db, event_type, unless_subscribed_to, printer_id)
     if not user_ids:
         return []
 

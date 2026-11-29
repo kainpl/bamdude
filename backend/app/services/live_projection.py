@@ -101,6 +101,15 @@ STATUS_FIELDS = frozenset(
         "tray_now",
         "expected_tray",
         "previous_tray",
+        # A direct-connected nozzle rack and its size: the shape of the card, no names.
+        "direct_rack",
+        "rack_size",
+        # Whether tray_now 255 is PrintTool 1's input (the toolhead's snow) — no names.
+        "direct_rack_input_loaded",
+        # A direct rack's per-tray slot verdicts and its running filament change:
+        # tray numbers, refusal codes and a step code — no names.
+        "rack_slot_actions",
+        "filament_change",
         "ams_auto_switch_filament",
         "ams_backup_groups",
         "ams_extruder_map",

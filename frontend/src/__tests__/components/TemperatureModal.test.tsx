@@ -24,7 +24,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TemperatureModal } from '../../components/TemperatureModal';
-import { api, type PrinterStatus } from '../../api/client';
+import { api, ApiError, type PrinterStatus } from '../../api/client';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k }),
@@ -144,6 +144,29 @@ describe('TemperatureModal', () => {
     fireEvent.click(screen.getAllByLabelText('printers.temperatureControl.increase')[1]);
 
     await waitFor(() => expect(setTemperature).toHaveBeenCalledWith(1, 'nozzle', 205, 1));
+  });
+
+  it('asks before an H3C chamber target switches the printer to heating, then sends it confirmed', async () => {
+    /* Bambu Studio's question (N01 C): at the switch threshold outside heating mode the
+       server refuses with a code; the dialog shows the server's sentence, and only the
+       operator's confirmation resends the same target. */
+    setTemperature.mockRejectedValueOnce(
+      new ApiError('The chamber switches to heating.', 409, 'chamber_switches_to_heating'),
+    );
+    show({ temperatures: { nozzle: 30, bed: 25, chamber: 28, chamber_target: 0 } }, { supportsChamberHeater: true });
+
+    const input = screen.getAllByRole('spinbutton')[2];
+    fireEvent.change(input, { target: { value: '45' } });
+    fireEvent.blur(input);
+
+    const ask = await screen.findByTestId('chamber-heating-switch');
+    expect(ask).toHaveTextContent('The chamber switches to heating.');
+    expect(setTemperature).toHaveBeenCalledWith(1, 'chamber', 45, 0);
+
+    fireEvent.click(screen.getByText('printers.temperatureControl.confirmHeatingSwitch'));
+
+    await waitFor(() => expect(setTemperature).toHaveBeenLastCalledWith(1, 'chamber', 45, 0, true));
+    expect(screen.queryByTestId('chamber-heating-switch')).not.toBeInTheDocument();
   });
 
   it('shows no controls at all without the permission', () => {

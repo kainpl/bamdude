@@ -1,5 +1,6 @@
 """Maintenance tracking API routes."""
 
+import json
 import logging
 import math
 from datetime import datetime, timezone
@@ -10,10 +11,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from backend.app.core.api_key_scope import key_printer_scope
-from backend.app.core.auth import RequirePermission
+from backend.app.core.auth import RequirePermission, acting_user
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.core.printer_scope import allows, request_printer_scope, where_strict
 from backend.app.models.maintenance import MaintenanceHistory, MaintenanceType, PrinterMaintenance
 from backend.app.models.printer import Printer
 from backend.app.models.user import User
@@ -29,9 +30,10 @@ from backend.app.schemas.maintenance import (
     PrinterMaintenanceUpdate,
 )
 from backend.app.schemas.printer_location import PrinterLocationOut
+from backend.app.services.content_delete_rows import delete_maintenance_history, detach_maintenance_history
 from backend.app.services.notification_service import notification_service
 from backend.app.utils.http import build_content_disposition
-from backend.app.utils.printer_models import get_rod_type
+from backend.app.utils.printer_models import get_rod_type, normalize_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +119,281 @@ DEFAULT_MAINTENANCE_TYPES = [
     },
 ]
 
+# H3C tasks (upstream ``c8fb2c7ea``, from Bambu's H3C and AMS 3H maintenance guides). Those give
+# an interval only for the air filter (1440 h of printing); the others follow Bambu's H2C table,
+# and the AMS 3H ones, which have none published, use conservative defaults. Every interval is
+# editable per printer.
+H3C_MAINTENANCE_TYPES = [
+    {
+        "type_code": "h3c_lubricate_xy_rails",
+        "name": "Lubricate X/Y Rails (H3C)",
+        "description": "Wipe old oil and dust off the X and Y guide rails, put a drop of lubricant oil along each (oil only, no grease), then run Vibration Compensation",
+        "default_interval_hours": 30.0,
+        "interval_type": "days",
+        "icon": "Droplet",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/lubricate-x-y-z-axis",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_grease_z_screws",
+        "name": "Grease Z Screws (H3C)",
+        "description": "Wipe and lightly grease all three Z lead screws, wipe and oil the Z linear rods, then run Vibration Compensation",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Droplet",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/lubricate-x-y-z-axis",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_oil_idler_pulleys",
+        "name": "Oil XY Idler Pulleys (H3C)",
+        "description": "Wipe the 12 XY idler pulleys and oil their bearings; sooner if the toolhead gets noisy",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Cog",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/idle-gear",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_grease_toolhead",
+        "name": "Grease Toolhead (H3C)",
+        "description": "Take off the toolhead front-left cover, grease the pitch change cam and the ToolLock pin, and turn both motors with the release socket to spread it",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Wrench",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/periodic-maintenance",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_oil_swaptek_rack",
+        "name": "Oil SwapTek Rack (H3C)",
+        "description": "Wipe both ends of the SwapTek rack hanger, add a drop of lubricating oil to each bearing and push the hanger up and down",
+        "default_interval_hours": 30.0,
+        "interval_type": "days",
+        "icon": "Layers",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/periodic-maintenance",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_clean_hotends",
+        "name": "Clean Hotends (H3C)",
+        "description": "Fetch each hotend, heat it above the filament's softening point and wipe it with the nozzle cleaning sponge",
+        "default_interval_hours": 100.0,
+        "interval_type": "hours",
+        "icon": "Flame",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/periodic-maintenance",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_clean_extruder_wheel",
+        "name": "Clean Extruder Wheel (H3C)",
+        "description": "Check the toolhead extruder wheel for filament debris and brush it clean",
+        "default_interval_hours": 7.0,
+        "interval_type": "days",
+        "icon": "CircleDot",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/troubleshooting/extruder-cleaning-guide",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_clean_cameras",
+        "name": "Clean Cameras (H3C)",
+        "description": "Wipe the live view, toolhead and BirdsEye camera lenses with a cleaning wipe",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Target",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/periodic-maintenance",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_clean_fans",
+        "name": "Clean Fans (H3C)",
+        "description": "Brush the dust off the part cooling, hotend cooling and chamber cooling fans",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Fan",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/periodic-maintenance",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_replace_air_filter",
+        "name": "Replace Air Filter (H3C)",
+        "description": "Bambu rates the filter for 1440 hours of printing (about 60 days)",
+        "default_interval_hours": 1440.0,
+        "interval_type": "hours",
+        "icon": "Filter",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/replace-air-filter",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_check_filament_tubes",
+        "name": "Check Filament Tubes (H3C)",
+        "description": "Look for tubes bent out of shape behind the purge wiper and for worn AMS 3H tubes; straighten or replace them",
+        "default_interval_hours": 500.0,
+        "interval_type": "hours",
+        "icon": "Cable",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/periodic-maintenance",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "ams3h_check_desiccant",
+        "name": "AMS 3H: Check Desiccant",
+        "description": "Check the desiccant on the drying chamber cover; dry or replace it when it is spent",
+        "default_interval_hours": 30.0,
+        "interval_type": "days",
+        "icon": "Wind",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/ams_3h",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "ams3h_inlets_gears",
+        "name": "AMS 3H: Inlets & Gears",
+        "description": "Clear filament debris from the inlet funnels, grease the loading gears and the air inlet/outlet flap gears",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Box",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/ams_3h",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "ams3h_clean_dryer_fans",
+        "name": "AMS 3H: Clean Dryer Fans",
+        "description": "Unload all filament, lift the AMS 3H off and brush the dust off the heating unit fans",
+        "default_interval_hours": 180.0,
+        "interval_type": "days",
+        "icon": "Thermometer",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/ams_3h",
+        "printer_models": '["H3C"]',
+    },
+]
+
+# P3C tasks: the sections of Bambu's "P3C Regular Cleaning and Maintenance" page (the owner
+# pasted it, 2026-11-29 — the wiki refuses automated reads). It states one interval, the filter's
+# 1440 h; the rest take the interval of the H3C task of the same component, as upstream did for
+# the H3C. The page has no AMS 3P section, so there are no AMS 3P tasks (N01 stage D §8.2).
+P3C_MAINTENANCE_TYPES = [
+    {
+        "type_code": "p3c_xyz_axes",
+        "name": "Clean & Lubricate XYZ Axes (P3C)",
+        "description": "The printer checks the XYZ axes and prompts when they need cleaning and lubrication; then follow the XYZ Axis Lubrication Guide",
+        "default_interval_hours": 30.0,
+        "interval_type": "days",
+        "icon": "Droplet",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_grease_toolhead",
+        "name": "Grease Toolhead (P3C)",
+        "description": "Grease the FlexFeed cam and the ToolLock gear and locking pin, and turn both with the release socket to spread it",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Wrench",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_clean_extruder_wheel",
+        "name": "Clean Extruder Wheel (P3C)",
+        "description": "Check the extruder wheel for filament debris and brush it clean",
+        "default_interval_hours": 7.0,
+        "interval_type": "days",
+        "icon": "CircleDot",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_clean_hotends",
+        "name": "Clean Hotends (P3C)",
+        "description": "Fetch each hotend, heat it above the filament's softening point and wipe it with the nozzle cleaning sponge",
+        "default_interval_hours": 100.0,
+        "interval_type": "hours",
+        "icon": "Flame",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_oil_swaptek_rack",
+        "name": "Oil SwapTek Rack (P3C)",
+        "description": "Wipe both ends of the rack, add a drop of lubricant oil to each bearing and push the rack up and down",
+        "default_interval_hours": 30.0,
+        "interval_type": "days",
+        "icon": "Layers",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_clean_cameras",
+        "name": "Clean Cameras (P3C)",
+        "description": "Wipe the Live View and (optional) BirdsEye camera lenses with a cleaning wipe",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Target",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_clean_fans",
+        "name": "Clean Fans (P3C)",
+        "description": "Brush the dust off the rear Adaptive Airflow, part cooling and hotend cooling fans",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Fan",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_replace_air_filter",
+        "name": "Replace Air Filter (P3C)",
+        "description": "Bambu rates the filter for 1440 hours of printing (about 60 days)",
+        "default_interval_hours": 1440.0,
+        "interval_type": "hours",
+        "icon": "Filter",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/replace-air-filter",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_check_filament_tubes",
+        "name": "Check Filament Tubes (P3C)",
+        "description": "Look for tubes bent out of shape behind the purge wiper; straighten or replace them",
+        "default_interval_hours": 500.0,
+        "interval_type": "hours",
+        "icon": "Cable",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+]
+
+# A model's own system types (short model name): seeded and listed only while a printer of that
+# model exists, so every other install sees just the defaults above (upstream).
+MODEL_MAINTENANCE_TYPES: dict[str, list[dict]] = {"H3C": H3C_MAINTENANCE_TYPES, "P3C": P3C_MAINTENANCE_TYPES}
+_MODEL_ONLY_CODES: dict[str, str] = {t["type_code"]: m for m, types in MODEL_MAINTENANCE_TYPES.items() for t in types}
+
+# Generic system types a model's own tasks replace there. H3C: upstream's four. P3C also every
+# rod-type task: its rod type is unknown, and its own XYZ task covers the axes.
+_ROD_TYPE_CODES = (
+    "clean_carbon_rods",
+    "lubricate_steel_rods",
+    "clean_steel_rods",
+    "lubricate_linear_rails",
+    "clean_linear_rails",
+)
+_REPLACED_ON_MODELS: dict[str, frozenset[str]] = {
+    **{code: frozenset({"P3C"}) for code in _ROD_TYPE_CODES},
+    "lubricate_linear_rails": frozenset({"H3C", "P3C"}),
+    "clean_linear_rails": frozenset({"H3C", "P3C"}),
+    "clean_nozzle": frozenset({"H3C", "P3C"}),
+    "check_ptfe_tube": frozenset({"H3C", "P3C"}),
+}
+
+
+def _short_model(printer_model: str | None) -> str:
+    """Any spelling of a model as one key: "N10", "Bambu Lab H3C" or "H3C" -> "H3C"; "A1 Mini" -> "A1MINI"."""
+    if not printer_model:
+        return ""
+    short = normalize_model_name(printer_model.strip()) or printer_model
+    return short.strip().upper().replace(" ", "").replace("-", "")
+
+
 # System types that only apply to printers with a specific rod/rail type.
 # Keyed by type_code. Types not listed here apply to all printers.
 _ROD_TYPE_REQUIREMENTS: dict[str, str] = {
@@ -132,6 +409,12 @@ def _should_apply_to_printer(type_code: str | None, printer_model: str | None) -
     """Check if a system maintenance type should apply to a given printer model."""
     if not type_code:
         return True
+    model = _short_model(printer_model)
+    only_on = _MODEL_ONLY_CODES.get(type_code)
+    if only_on is not None:
+        return model == only_on
+    if model in _REPLACED_ON_MODELS.get(type_code, frozenset()):
+        return False
     rod_requirement = _ROD_TYPE_REQUIREMENTS.get(type_code)
     if rod_requirement is None:
         return True  # Not model-specific, applies to all
@@ -145,19 +428,32 @@ def _should_apply_to_printer(type_code: str | None, printer_model: str | None) -
 
 
 def _scope_printers(query, request):
-    scope = key_printer_scope(request)
+    scope = request_printer_scope(request)
     return query if scope is None else query.where(Printer.id.in_(scope))
 
 
 def _scope_history(query, request):
-    scope = key_printer_scope(request)
-    if scope is None:
-        return query
-    return query.where(
-        MaintenanceHistory.printer_maintenance_id.in_(
-            select(PrinterMaintenance.id).where(PrinterMaintenance.printer_id.in_(scope))
-        )
-    )
+    # N09: the entry's own printer. An entry of a deleted printer (printer_id NULL) is seen
+    # only without a printer scope (where_strict), as upstream.
+    clause = where_strict(request_printer_scope(request), MaintenanceHistory.printer_id)
+    return query if clause is None else query.where(clause)
+
+
+def _history_entry(h: MaintenanceHistory) -> dict:
+    """One entry as the History tab lists it: the names as they were at the reset."""
+    return {
+        "id": h.id,
+        "printer_maintenance_id": h.printer_maintenance_id,
+        "printer_id": h.printer_id,
+        "performed_at": h.performed_at.isoformat() if h.performed_at else None,
+        "hours_at_maintenance": h.hours_at_maintenance,
+        "notes": h.notes,
+        "printer_name": h.printer_name or None,
+        "maintenance_type_name": h.maintenance_type_name or None,
+        "performed_by_user_id": h.performed_by_user_id,
+        "performed_by_chat_id": h.performed_by_chat_id,
+        "performed_by_name": h.performed_by_name,
+    }
 
 
 async def get_printer_total_hours(db: AsyncSession, printer_id: int) -> float:
@@ -181,22 +477,61 @@ async def get_printer_total_hours(db: AsyncSession, printer_id: int) -> float:
     return runtime_hours + offset
 
 
+async def _printer_models_present(db: AsyncSession) -> set[str]:
+    """The short model names of the printers this install has."""
+    models = (await db.execute(select(Printer.model).distinct())).scalars().all()
+    return {_short_model(m) for m in models if m}
+
+
+def _hidden_model_type(maint_type: MaintenanceType, models_present: set[str]) -> bool:
+    """A model's own system type while no printer of that model exists."""
+    model = _MODEL_ONLY_CODES.get(maint_type.type_code or "")
+    return bool(maint_type.is_system) and model is not None and model not in models_present
+
+
+async def _localized_type_texts(db: AsyncSession) -> dict[str, dict]:
+    """``maintenance_types_{lang}.json`` of the system language: a type seeded at runtime (a model's
+    tasks when its first printer is added) is named in it at once, not at the next startup."""
+    from backend.app.api.routes.settings import get_setting
+    from backend.app.services.locale_updater import DATA_DIR
+
+    lang = await get_setting(db, "language") or "en"
+    path = DATA_DIR / f"maintenance_types_{lang}.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
 async def ensure_default_types(db: AsyncSession) -> None:
-    """Ensure default maintenance types exist. Never deletes - only adds missing ones."""
+    """Ensure default maintenance types exist. Never deletes - only adds missing ones.
+
+    A model's own types (``MODEL_MAINTENANCE_TYPES``) are added only while a printer of that model
+    exists (upstream). Each new row takes its interval type and wiki link from its definition, and
+    its name and description in the system language.
+    """
     result = await db.execute(select(MaintenanceType).where(MaintenanceType.is_system.is_(True)))
     existing = result.scalars().all()
     existing_codes = {t.type_code for t in existing if t.type_code}
 
+    models_present = await _printer_models_present(db)
+    wanted = DEFAULT_MAINTENANCE_TYPES + [
+        type_def for model, types in MODEL_MAINTENANCE_TYPES.items() if model in models_present for type_def in types
+    ]
+    missing = [type_def for type_def in wanted if type_def["type_code"] not in existing_codes]
+    texts = await _localized_type_texts(db) if missing else {}
+
     added = False
-    for type_def in DEFAULT_MAINTENANCE_TYPES:
-        if type_def["type_code"] in existing_codes:
-            continue
+    for type_def in missing:
+        local = texts.get(type_def["type_code"]) or {}
         new_type = MaintenanceType(
             type_code=type_def["type_code"],
-            name=type_def["name"],
-            description=type_def["description"],
+            name=local.get("name") or type_def["name"],
+            description=local.get("description") or type_def["description"],
             default_interval_hours=type_def["default_interval_hours"],
+            interval_type=type_def.get("interval_type", "hours"),
             icon=type_def["icon"],
+            wiki_url=type_def.get("wiki_url"),
             printer_models=type_def.get("printer_models", '["*"]'),
             is_system=True,
         )
@@ -222,7 +557,8 @@ async def get_maintenance_types(
         .where(MaintenanceType.is_deleted.is_(False))
         .order_by(MaintenanceType.is_system.desc(), MaintenanceType.name)
     )
-    return result.scalars().all()
+    models_present = await _printer_models_present(db)
+    return [t for t in result.scalars().all() if not _hidden_model_type(t, models_present)]
 
 
 @router.post("/types", response_model=MaintenanceTypeResponse)
@@ -298,6 +634,13 @@ async def delete_maintenance_type(
         await db.commit()
         return {"status": "deleted"}
 
+    # The items go with the type (ORM cascade); their history stays (N09).
+    item_ids = (
+        (await db.execute(select(PrinterMaintenance.id).where(PrinterMaintenance.maintenance_type_id == type_id)))
+        .scalars()
+        .all()
+    )
+    await detach_maintenance_history(db, item_ids)
     await db.delete(maint_type)
     await db.commit()
     return {"status": "deleted"}
@@ -460,7 +803,8 @@ def _maintenance_overview(printer, total_hours, all_types, existing_items, now):
             except (ValueError, TypeError):
                 type_models = ["*"]
             if "*" not in type_models:
-                if printer.model and printer.model not in type_models:
+                # One spelling for both sides ("N10" / "Bambu Lab H3C" / "H3C", "A1 Mini").
+                if printer.model and _short_model(printer.model) not in {_short_model(m) for m in type_models}:
                     continue
 
             item_id = 0  # Virtual system default; summary is a read, never an assignment.
@@ -471,14 +815,23 @@ def _maintenance_overview(printer, total_hours, all_types, existing_items, now):
             last_performed_hours = 0.0
             last_performed_at = None
 
+        # A model's own task never performed counts from when the printer was added, not from
+        # "never" — or a new H3C opens with every calendar task overdue. A clock only: the
+        # answer's last_performed_at stays empty, no performance is claimed and nothing is
+        # written (the overview is a read; acceptance A1-02). Hours-based ones start at hour 0,
+        # as upstream (stage D §12).
+        clock_start = last_performed_at
+        if clock_start is None and (maint_type.type_code or "") in _MODEL_ONLY_CODES:
+            clock_start = getattr(printer, "created_at", None)
+
         # Calculate status based on interval type
         if interval_type == "days":
             # Time-based: calculate days since last performed
-            if last_performed_at:
+            if clock_start:
                 # DB stores naive datetimes; treat as UTC for comparison
-                if last_performed_at.tzinfo is None:
-                    last_performed_at = last_performed_at.replace(tzinfo=timezone.utc)
-                days_since = (now - last_performed_at).total_seconds() / 86400.0
+                if clock_start.tzinfo is None:
+                    clock_start = clock_start.replace(tzinfo=timezone.utc)
+                days_since = (now - clock_start).total_seconds() / 86400.0
             else:
                 # Never performed - consider it due
                 days_since = interval + 1
@@ -684,6 +1037,7 @@ async def remove_maintenance_item(
     if item.maintenance_type.is_system:
         raise HTTPException(status_code=400, detail="Cannot remove system maintenance types")
 
+    await detach_maintenance_history(db, [item.id])  # the history stays (N09)
     await db.delete(item)
     await db.commit()
 
@@ -694,6 +1048,7 @@ async def remove_maintenance_item(
 async def perform_maintenance(
     item_id: int,
     data: PerformMaintenanceRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = RequirePermission(Permission.MAINTENANCE_UPDATE),
 ):
@@ -714,12 +1069,20 @@ async def perform_maintenance(
     # Get current hours
     current_hours = await get_printer_total_hours(db, item.printer_id)
 
-    # Create history entry
+    # An API key's reset is its owner's (N09, upstream 8afcb3fbd); no credential is nobody.
+    performer = await acting_user(request, db, current_user)
+
+    # Create history entry, with the names as they are now: they outlive the printer, the
+    # task and the user (N09).
     history = MaintenanceHistory(
         printer_maintenance_id=item.id,
+        printer_id=item.printer_id,
+        printer_name=printer.name or "",
+        maintenance_type_name=item.maintenance_type.name or "",
         hours_at_maintenance=current_hours,
         notes=data.notes,
-        performed_by_user_id=current_user.id if current_user else None,
+        performed_by_user_id=performer.id if performer else None,
+        performed_by_name=performer.username if performer else None,
     )
     db.add(history)
 
@@ -776,34 +1139,27 @@ async def perform_maintenance(
 async def export_maintenance_history(
     request: Request,
     printer_id: int | None = Query(default=None),
+    format: str = Query(default="xlsx", pattern="^(xlsx|csv)$"),
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.MAINTENANCE_READ),
 ):
-    """Export maintenance history as Excel (.xlsx), optionally filtered by printer."""
+    """Export maintenance history as Excel (.xlsx) or CSV, optionally filtered by printer."""
     import io
     from datetime import datetime as dt
 
     from fastapi.responses import StreamingResponse
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
-    from sqlalchemy.orm import selectinload
 
-    query = (
-        select(MaintenanceHistory)
-        .options(
-            selectinload(MaintenanceHistory.performed_by_user),
-            selectinload(MaintenanceHistory.performed_by_chat),
-            selectinload(MaintenanceHistory.printer_maintenance).selectinload(PrinterMaintenance.maintenance_type),
-            selectinload(MaintenanceHistory.printer_maintenance).selectinload(PrinterMaintenance.printer),
-        )
-        .order_by(MaintenanceHistory.performed_at.desc())
-    )
+    query = select(MaintenanceHistory).order_by(MaintenanceHistory.performed_at.desc())
     if printer_id is not None:
-        query = query.join(
-            PrinterMaintenance, MaintenanceHistory.printer_maintenance_id == PrinterMaintenance.id
-        ).where(PrinterMaintenance.printer_id == printer_id)
+        query = query.where(MaintenanceHistory.printer_id == printer_id)
     result = await db.execute(_scope_history(query, request))
     items = result.scalars().all()
+
+    headers = ["Date", "Printer", "Type", "Hours", "Performed by", "Notes"]
+    if format == "csv":
+        return _history_csv(items, headers, f"maintenance_history_{dt.now().strftime('%Y%m%d')}.csv")
 
     wb = Workbook()
     ws = wb.active
@@ -813,32 +1169,17 @@ async def export_maintenance_history(
     header_font = Font(bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="00AE42", end_color="00AE42", fill_type="solid")
 
-    headers = ["Date", "Printer", "Type", "Hours", "Performed by", "Notes"]
     for col_idx, header in enumerate(headers, 1):
         cell = ws.cell(row=1, column=col_idx, value=header)
         cell.font = header_font
         cell.fill = header_fill
 
     for row_idx, h in enumerate(items, 2):
-        printer_name = (
-            h.printer_maintenance.printer.name if h.printer_maintenance and h.printer_maintenance.printer else ""
-        )
-        type_name = (
-            h.printer_maintenance.maintenance_type.name
-            if h.printer_maintenance and h.printer_maintenance.maintenance_type
-            else ""
-        )
-        performed_by = (
-            h.performed_by_user.username
-            if h.performed_by_user
-            else (h.performed_by_chat.label if h.performed_by_chat else "")
-        )
-
         ws.cell(row=row_idx, column=1, value=h.performed_at)
-        ws.cell(row=row_idx, column=2, value=printer_name)
-        ws.cell(row=row_idx, column=3, value=type_name)
+        ws.cell(row=row_idx, column=2, value=h.printer_name or "")
+        ws.cell(row=row_idx, column=3, value=h.maintenance_type_name or "")
         ws.cell(row=row_idx, column=4, value=round(h.hours_at_maintenance, 1))
-        ws.cell(row=row_idx, column=5, value=performed_by)
+        ws.cell(row=row_idx, column=5, value=h.performed_by_name or "")
         ws.cell(row=row_idx, column=6, value=h.notes or "")
 
     # Auto-width columns
@@ -875,67 +1216,30 @@ async def get_all_maintenance_history(
     _: User | None = RequirePermission(Permission.MAINTENANCE_READ),
 ):
     """Get all maintenance history, optionally filtered by printer."""
-    from backend.app.models.user import User as UserModel
-
     # Count with optional printer filter
     count_query = select(func.count()).select_from(MaintenanceHistory)
     if printer_id is not None:
-        count_query = count_query.join(PrinterMaintenance).where(PrinterMaintenance.printer_id == printer_id)
+        count_query = count_query.where(MaintenanceHistory.printer_id == printer_id)
     count_result = await db.execute(_scope_history(count_query, request))
     total = count_result.scalar() or 0
 
-    # Build order clause
-    if sort_by == "user":
-        order_col = UserModel.username
-        query = select(MaintenanceHistory).outerjoin(UserModel, MaintenanceHistory.performed_by_user_id == UserModel.id)
-    else:
-        order_col = MaintenanceHistory.performed_at
-        query = select(MaintenanceHistory)
-
+    # The names kept at the reset (N09): a user's later rename or deletion changes nothing.
+    order_col = MaintenanceHistory.performed_by_name if sort_by == "user" else MaintenanceHistory.performed_at
     order = order_col.asc() if sort_dir == "asc" else order_col.desc()
-
-    # Apply printer filter
+    query = select(MaintenanceHistory)
     if printer_id is not None:
-        if sort_by != "user":  # user sort already has a join
-            query = query.join(PrinterMaintenance, MaintenanceHistory.printer_maintenance_id == PrinterMaintenance.id)
-        else:
-            query = query.join(PrinterMaintenance, MaintenanceHistory.printer_maintenance_id == PrinterMaintenance.id)
-        query = query.where(PrinterMaintenance.printer_id == printer_id)
+        query = query.where(MaintenanceHistory.printer_id == printer_id)
 
     result = await db.execute(
         _scope_history(query, request)
-        .options(
-            selectinload(MaintenanceHistory.performed_by_user),
-            selectinload(MaintenanceHistory.performed_by_chat),
-            selectinload(MaintenanceHistory.printer_maintenance).selectinload(PrinterMaintenance.maintenance_type),
-            selectinload(MaintenanceHistory.printer_maintenance).selectinload(PrinterMaintenance.printer),
-        )
-        .order_by(order)
+        .order_by(order, MaintenanceHistory.id.desc())
         .offset((page - 1) * per_page)
         .limit(per_page)
     )
     items = result.scalars().all()
 
     return {
-        "items": [
-            {
-                "id": h.id,
-                "performed_at": h.performed_at.isoformat() if h.performed_at else None,
-                "hours_at_maintenance": h.hours_at_maintenance,
-                "notes": h.notes,
-                "printer_name": h.printer_maintenance.printer.name
-                if h.printer_maintenance and h.printer_maintenance.printer
-                else None,
-                "maintenance_type_name": h.printer_maintenance.maintenance_type.name
-                if h.printer_maintenance and h.printer_maintenance.maintenance_type
-                else None,
-                "performed_by_user_id": h.performed_by_user_id,
-                "performed_by_username": h.performed_by_user.username if h.performed_by_user else None,
-                "performed_by_chat_id": h.performed_by_chat_id,
-                "performed_by_chat_label": h.performed_by_chat.label if h.performed_by_chat else None,
-            }
-            for h in items
-        ],
+        "items": [_history_entry(h) for h in items],
         "total": total,
         "page": page,
         "per_page": per_page,
@@ -950,33 +1254,86 @@ async def get_maintenance_history(
     _: User | None = RequirePermission(Permission.MAINTENANCE_READ),
 ):
     """Get maintenance history for a specific item."""
-    from sqlalchemy.orm import selectinload
-
     result = await db.execute(
         select(MaintenanceHistory)
-        .options(
-            selectinload(MaintenanceHistory.performed_by_user),
-            selectinload(MaintenanceHistory.performed_by_chat),
-        )
         .where(MaintenanceHistory.printer_maintenance_id == item_id)
         .order_by(MaintenanceHistory.performed_at.desc())
     )
-    items = result.scalars().all()
+    return [MaintenanceHistoryResponse.model_validate(h) for h in result.scalars().all()]
 
-    return [
-        MaintenanceHistoryResponse(
-            id=h.id,
-            printer_maintenance_id=h.printer_maintenance_id,
-            performed_at=h.performed_at,
-            hours_at_maintenance=h.hours_at_maintenance,
-            notes=h.notes,
-            performed_by_user_id=h.performed_by_user_id,
-            performed_by_username=h.performed_by_user.username if h.performed_by_user else None,
-            performed_by_chat_id=h.performed_by_chat_id,
-            performed_by_chat_label=h.performed_by_chat.label if h.performed_by_chat else None,
+
+@router.delete("/history")
+async def clear_maintenance_history(
+    request: Request,
+    older_than_days: int = Query(ge=1, le=36500),
+    printer_id: int | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.MAINTENANCE_DELETE),
+):
+    """Delete history entries older than N days, of one printer or of all in reach (N09).
+
+    The tasks stay as they are: their last reset is untouched.
+    """
+    from datetime import timedelta
+
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=older_than_days)
+    conditions = [MaintenanceHistory.performed_at < cutoff]
+    if printer_id is not None:
+        conditions.append(MaintenanceHistory.printer_id == printer_id)
+    clause = where_strict(request_printer_scope(request), MaintenanceHistory.printer_id)
+    if clause is not None:
+        conditions.append(clause)
+    deleted = await delete_maintenance_history(db, *conditions)
+    await db.commit()
+    return {"deleted": deleted}
+
+
+@router.delete("/history/{entry_id}")
+async def delete_maintenance_history_entry(
+    entry_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.MAINTENANCE_DELETE),
+):
+    """Delete one history entry (N09). An entry of a deleted printer only without a printer scope."""
+    entry = await db.get(MaintenanceHistory, entry_id)
+    scope = request_printer_scope(request)
+    if entry is None or (scope is not None and (entry.printer_id is None or not allows(scope, entry.printer_id))):
+        raise HTTPException(status_code=404, detail="Maintenance history entry not found")
+    deleted = await delete_maintenance_history(db, MaintenanceHistory.id == entry_id)
+    await db.commit()
+    return {"deleted": deleted}
+
+
+def _history_csv(items, headers: list[str], filename: str):
+    """The CSV export (N09): the xlsx's columns, formula-like cells as text, and a BOM so
+    Excel reads the file as UTF-8 (Ukrainian names otherwise open garbled)."""
+    import csv
+    import io
+
+    from fastapi.responses import Response
+
+    from backend.app.utils.spreadsheet import csv_literal
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(headers)
+    for h in items:
+        writer.writerow(
+            [
+                h.performed_at.isoformat(sep=" ", timespec="seconds") if h.performed_at else "",
+                csv_literal(h.printer_name or ""),
+                csv_literal(h.maintenance_type_name or ""),
+                round(h.hours_at_maintenance, 1),
+                csv_literal(h.performed_by_name or ""),
+                csv_literal(h.notes or ""),
+            ]
         )
-        for h in items
-    ]
+    return Response(
+        content="\ufeff" + buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": build_content_disposition(filename)},
+    )
 
 
 @router.get("/summary")

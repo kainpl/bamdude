@@ -16,6 +16,7 @@ import asyncio
 import logging
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from contextlib import asynccontextmanager, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
@@ -181,6 +182,7 @@ async def place_pending_block(
     new_items: list[PrintQueueItem],
     *,
     enqueue_position: str = "end",
+    after_item_ids: Collection[int] = (),
 ) -> None:
     """Assign one new pending block at the end or before existing pending work.
 
@@ -188,6 +190,12 @@ async def place_pending_block(
     row to make its block deterministic; ``end`` preserves legacy positions
     and only assigns positions to the new rows. Terminal and printing rows are
     never read or moved.
+
+    ``after_item_ids`` (``next`` only) names rows an earlier block of the same run
+    created: the new block goes right behind the last of them that is still
+    pending in this queue, so a run of several files keeps the order it was
+    chosen in (N03, upstream #3471). None of them pending here — started, gone,
+    another queue's — and the block goes before all pending work, as before.
     """
     if enqueue_position not in {"end", "next"}:
         raise ValueError(f"Unsupported enqueue position: {enqueue_position}")
@@ -205,8 +213,11 @@ async def place_pending_block(
             item.position = next_position + offset
         return
 
-    ordered = [*new_items, *existing]
-    for position, item in enumerate(ordered):
+    anchors = set(after_item_ids)
+    cut = max((index for index, item in enumerate(existing) if item.id in anchors), default=-1) + 1
+    ordered = [*existing[:cut], *new_items, *existing[cut:]]
+    # From 1, as ``end`` numbers since 42634ea27: position 0 is the direct-print claim's slot.
+    for position, item in enumerate(ordered, start=1):
         item.position = position
 
 
@@ -377,24 +388,29 @@ async def _bump_block_to_top_unlocked(db: AsyncSession, queue_id: int, block_ids
     """Move the block to the very top (lowest positions) of the queue.
 
     Preserves intra-block order.  Returns how many items shifted.
+
+    ⚠️ Flushes, never commits: the caller owns the transaction. A Repeat (``plate_hold._rearm`` under the
+    plate answer) and a deferred claim (``filament_deferred``) bump inside their own transaction and commit
+    it with everything else; a commit here split it and released the lane guard they held.
     """
     if not block_ids:
         return 0
     pending = await _pending_items_in_queue(db, queue_id)
-    id_to_item = {it.id: it for it in pending}
-    block_items = [id_to_item[i] for i in block_ids if i in id_to_item]
+    wanted = set(block_ids)
+    # In the queue's own order (position, then id), so a tie cannot reorder the block.
+    block_items = [it for it in pending if it.id in wanted]
     if not block_items:
         return 0
-    non_block = [it for it in pending if it.id not in {b.id for b in block_items}]
-    block_items.sort(key=lambda it: it.position)
+    non_block = [it for it in pending if it.id not in wanted]
 
-    # Already at top?
-    if block_items[0].position == 0 and all(block_items[i].position == i for i in range(len(block_items))):
+    # Already at top? Asked of the ORDER, never of the position values, as for the bottom: pending
+    # positions start at 1, and a check for 0 rewrote a block «Run next» had placed first (N03).
+    if [it.id for it in pending[: len(block_items)]] == [it.id for it in block_items]:
         return 0
 
     # Assign new positions: block first (preserving intra-order), then
-    # everyone else in their existing order.
-    next_pos = 0
+    # everyone else in their existing order. From 1: 0 is the direct-print claim's slot (42634ea27).
+    next_pos = 1
     for it in block_items:
         it.position = next_pos
         next_pos += 1
@@ -402,7 +418,7 @@ async def _bump_block_to_top_unlocked(db: AsyncSession, queue_id: int, block_ids
         it.position = next_pos
         next_pos += 1
 
-    await db.commit()
+    await db.flush()
     logger.info("Queue %s: bumped block %s to top", queue_id, block_ids)
     return len(block_items) + len(non_block)
 
@@ -416,7 +432,7 @@ async def bump_block_to_bottom(db: AsyncSession, queue_id: int, block_ids: list[
 async def _bump_block_to_bottom_unlocked(db: AsyncSession, queue_id: int, block_ids: list[int]) -> int:
     """Move the block to the very bottom (highest positions) of the queue.
 
-    Preserves intra-block order.  Returns how many items shifted.
+    Preserves intra-block order.  Returns how many items shifted. Flushes; the caller commits.
     """
     if not block_ids:
         return 0
@@ -435,8 +451,8 @@ async def _bump_block_to_bottom_unlocked(db: AsyncSession, queue_id: int, block_
         return 0
 
     # Assign new positions: non-block items keep their relative order at the
-    # top, then the block (preserving intra-order) fills the tail.
-    next_pos = 0
+    # top, then the block (preserving intra-order) fills the tail. From 1: 0 is the claim's slot.
+    next_pos = 1
     for it in non_block:
         it.position = next_pos
         next_pos += 1
@@ -444,7 +460,7 @@ async def _bump_block_to_bottom_unlocked(db: AsyncSession, queue_id: int, block_
         it.position = next_pos
         next_pos += 1
 
-    await db.commit()
+    await db.flush()
     logger.info("Queue %s: bumped block %s to bottom", queue_id, block_ids)
     return len(block_items) + len(non_block)
 

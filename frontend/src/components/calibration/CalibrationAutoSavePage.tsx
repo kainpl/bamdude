@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
 import { api } from '../../api/client';
+import { slotKOptionPrefix } from '../../utils/kprofileHotend';
 import type {
   AutoResultEditIn,
   CalibrationSessionOut,
@@ -101,7 +102,15 @@ export function CalibrationAutoSavePage({ session, onSubmit, isSubmitting }: Pro
               <div className="flex items-center gap-2">
                 <Icon className={`h-4 w-4 ${conf.cls}`} />
                 <span className="text-sm text-white">
-                  AMS {r.ams_id + 1} Slot {r.slot_id + 1} · {r.filament_id}
+                  {r.nozzle_pos_id >= 0x10
+                    ? `${t('filamentCali.autoSave.rackHotend', {
+                        tool: slotKOptionPrefix({ nozzle_pos: r.nozzle_pos_id }),
+                        diameter: r.nozzle_diameter.toFixed(1),
+                        flow: t(`filamentCali.autoSave.flow.${r.nozzle_volume_type}`, {
+                          defaultValue: r.nozzle_volume_type,
+                        }),
+                      })} · ${r.filament_id}`
+                    : `AMS ${r.ams_id + 1} Slot ${r.slot_id + 1} · ${r.filament_id}`}
                 </span>
               </div>
               <label className="text-xs text-bambu-gray flex items-center gap-1">

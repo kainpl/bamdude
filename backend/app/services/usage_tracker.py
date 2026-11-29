@@ -22,12 +22,33 @@ from backend.app.models.spool_assignment import SpoolAssignment
 from backend.app.models.spool_usage_history import AMS_SYNC_STATUS, RUNOUT_STATUS, SpoolUsageHistory
 from backend.app.services.print_usage_journal import without_stale_refill_runouts
 from backend.app.utils.filament_remaining import usable_remain_percent
+from backend.app.utils.tray_ids import (
+    TrayLayout,
+    decode_wire_slot,
+    global_tray_id,
+    names_loaded_source,
+    slot_key,
+    state_is_direct_rack,
+    unit_type,
+)
 from backend.app.utils.tray_split import CompletionSnapshot, printed_bound, sole_owner, split_weight
 
 logger = logging.getLogger(__name__)
 
 
-def _decode_mqtt_mapping(mapping_raw: list | None) -> list[int] | None:
+def _printer_layout(manager, printer_id: int | None) -> TrayLayout:
+    """The printer's tray numbering (``utils/tray_ids``), live or from its model; none known otherwise.
+
+    ``manager`` is the caller's printer manager (the global one when None).
+    Anything that is not a ``TrayLayout`` (a stand-in manager) is no layout:
+    every other printer reads the same without one.
+    """
+    from backend.app.services.printer_manager import tray_layout_of
+
+    return tray_layout_of(printer_id, manager)
+
+
+def _decode_mqtt_mapping(mapping_raw: list | None, layout: TrayLayout | None = None) -> list[int] | None:
     """Decode MQTT mapping field (snow-encoded) to bamdude global tray IDs.
 
     The printer's MQTT mapping field is an array indexed by slicer filament slot
@@ -42,24 +63,11 @@ def _decode_mqtt_mapping(mapping_raw: list | None) -> list[int] | None:
 
     result = []
     for value in mapping_raw:
-        if not isinstance(value, int) or value >= 65535:
-            result.append(-1)
-            continue
-
-        ams_hw_id = value >> 8
-        slot = value & 0xFF
-
-        if 0 <= ams_hw_id <= 3:
-            # Regular AMS: sequential global ID
-            result.append(ams_hw_id * 4 + (slot & 0x03))
-        elif 128 <= ams_hw_id <= 135:
-            # AMS-HT: global ID is the hardware ID (one slot per unit)
-            result.append(ams_hw_id)
-        elif ams_hw_id in (254, 255):
-            # External spool
-            result.append(254 if slot != 255 else 255)
-        else:
-            result.append(-1)
+        # Regular AMS (sequential global ID), AMS-HT (its unit id), a rack AMS
+        # (by its type), the external input (254 / 255; a direct rack's own id);
+        # anything else unmapped — ``utils/tray_ids.decode_wire_slot``.
+        decoded = decode_wire_slot(value, layout) if isinstance(value, int) else None
+        result.append(-1 if decoded is None else decoded)
 
     # Only return if at least one valid mapping exists
     if all(v < 0 for v in result):
@@ -202,6 +210,7 @@ def _match_slots_by_color(
     color_to_trays: dict[str, list[int]] = {}
     for ams_unit in ams_data:
         ams_id = int(ams_unit.get("id", 0))
+        pair = unit_type(ams_unit)
         for tray in ams_unit.get("tray", []):
             tray_id = int(tray.get("id", 0))
             tray_color = tray.get("tray_color", "")
@@ -210,10 +219,7 @@ def _match_slots_by_color(
                 continue
             # Normalize AMS color: strip alpha (last 2 chars), lowercase
             norm = tray_color[:6].lower() if len(tray_color) >= 6 else tray_color.lower()
-            if ams_id >= 128:
-                global_id = ams_id  # AMS-HT
-            else:
-                global_id = ams_id * 4 + tray_id
+            global_id = global_tray_id(ams_id, tray_id, pair[1] if pair else None)
             color_to_trays.setdefault(norm, []).append(global_id)
 
     if not color_to_trays:
@@ -525,7 +531,8 @@ async def _journal_print_start(db: AsyncSession, printer_id: int, state) -> None
     tray: int | None = None
     if seed_log:
         tray = seed_log[0][0]
-    elif 0 <= getattr(state, "tray_now", 255) <= 254:
+    elif names_loaded_source(getattr(state, "tray_now", 255), state):
+        # 255 too, when a direct rack's snow said PrintTool 1's input is loaded.
         tray = state.tray_now
 
     spool_id = spoolman_spool_id = None
@@ -786,12 +793,9 @@ def _global_tray_id(ams_id: int, tray_id: int) -> int:
     unit holds one spool and *is* its own global ID, and the external spools sit
     at 254/255 behind a sentinel ams_id. Getting this wrong doesn't fail loudly —
     it just labels an HT spool as some nonexistent slot in the warning.
+    ``utils/tray_ids.global_tray_id``: a rack AMS and a direct rack's inputs too.
     """
-    if ams_id >= 254:
-        return 254 + tray_id
-    if ams_id >= 128:
-        return ams_id
-    return ams_id * 4 + tray_id
+    return global_tray_id(ams_id, tray_id)
 
 
 async def _global_low_stock_threshold(db: AsyncSession) -> float:
@@ -853,9 +857,10 @@ async def _warn_if_low_stock(db: AsyncSession, spool: Spool, printer_id: int, gl
     ).scalar_one_or_none() or "Unknown"
     from backend.app.services.mqtt_relay import mqtt_relay
 
+    slot_layout = _printer_layout(None, printer_id)
     await mqtt_relay.on_filament_low(
         printer_id,
-        _slot_label_from_global_tray(global_tray_id),
+        _slot_label_from_global_tray(global_tray_id, slot_layout),
         int(remaining_pct),
         color=spool.color_name,
         spool_id=spool.id,
@@ -864,7 +869,7 @@ async def _warn_if_low_stock(db: AsyncSession, spool: Spool, printer_id: int, gl
         await notification_service.on_filament_low(
             printer_id=printer_id,
             printer_name=printer_name,
-            slot=_slot_label_from_global_tray(global_tray_id),
+            slot=_slot_label_from_global_tray(global_tray_id, slot_layout),
             remaining_percent=int(remaining_pct),
             db=db,
             color=spool.color_name,
@@ -1164,6 +1169,7 @@ async def apply_runout_zero_corrections(
     ``runout_archive_spool_enabled`` on, a closed episode also archives the
     spool — before the tail branch, whatever the tail's sign.
     """
+    correction_layout = _printer_layout(None, printer_id)
     from backend.app.models.print_usage_event import (
         EVENT_RUNOUT,
         EVENT_SPOOL_LOADED,
@@ -1253,8 +1259,10 @@ async def apply_runout_zero_corrections(
                     "spool_id": spool.id,
                     "weight_used": tail,
                     "percent_used": int(round(tail / label * 100)),
-                    "ams_id": event.global_tray_id // 4 if event.global_tray_id < 128 else 255,
-                    "tray_id": event.global_tray_id % 4 if event.global_tray_id < 128 else 0,
+                    # The slot the event's tray is stored under (an AMS-HT is its own
+                    # unit, not the external holder it used to be listed as).
+                    "ams_id": correction_layout.slot_key(event.global_tray_id)[0],
+                    "tray_id": correction_layout.slot_key(event.global_tray_id)[1],
                     "material": spool.material,
                     "cost": cost,
                     "slot_id": None,
@@ -1625,7 +1633,11 @@ async def on_print_start(
     if db:
         try:
             await persist_session(db, session)
-            await _journal_print_start(db, printer_id, state)
+            # The journal's opening row may name a Spoolman spool: a first fact (C047 S41).
+            from backend.app.services import spoolman_activity
+
+            async with spoolman_activity.first_evidence("usage_journal"):
+                await _journal_print_start(db, printer_id, state)
         except Exception:
             logger.exception("[UsageTracker] Failed to persist print session for printer %d", printer_id)
 
@@ -1883,19 +1895,13 @@ async def _on_print_complete(
     # Belt-and-braces against the multicolour runout double-count: every tray
     # the journal names is off-limits to the remain%-delta fallback, whether
     # or not Path 1 managed to attribute it.
-    def _slot_key(tray: int) -> tuple[int, int]:
-        if tray >= 254:
-            return (255, tray - 254)
-        if tray >= 128:
-            return (tray, 0)
-        return (tray // 4, tray % 4)
-
+    completion_layout = _printer_layout(printer_manager, printer_id)
     for tray in journal_touched_trays(journal_events):
-        handled_trays.add(_slot_key(tray))
+        handled_trays.add(completion_layout.slot_key(tray))
 
     # The slots the print was dispatched to use — only these are worth a word
     # when they cannot be charged. Empty when the mapping is unknown.
-    print_used_keys = {_slot_key(t) for t in (ams_mapping or []) if isinstance(t, int) and t >= 0}
+    print_used_keys = {completion_layout.slot_key(t) for t in (ams_mapping or []) if isinstance(t, int) and t >= 0}
 
     # --- Path 2 (FALLBACK): AMS remain% delta (only for trays not handled by 3MF) ---
     # Entered even when no slot had a reading at print start, so a used slot
@@ -2099,13 +2105,9 @@ async def _on_print_complete(
     return results
 
 
-def _global_tray_key(global_tray_id: int) -> tuple[int, int]:
-    """``(ams_id, tray_id)`` of a global tray id — the key ``handled_trays`` holds."""
-    if global_tray_id >= 254:
-        return (255, global_tray_id - 254)
-    if global_tray_id >= 128:
-        return (global_tray_id, 0)
-    return (global_tray_id // 4, global_tray_id % 4)
+def _global_tray_key(tray: int, layout: TrayLayout | None = None) -> tuple[int, int]:
+    """``(ams_id, tray_id)`` of a global tray id — the key ``handled_trays`` holds (``utils/tray_ids.slot_key``)."""
+    return slot_key(tray, layout)
 
 
 def _every_ams_tray_key(state) -> set[tuple[int, int]]:
@@ -2171,6 +2173,7 @@ async def _track_from_3mf(
     5. Position-based default using sorted available tray IDs (handles external spools)
     6. Default mapping: slot_id - 1 = global_tray_id (last resort)
     """
+    track_layout = _printer_layout(printer_manager, printer_id)
     from backend.app.core.config import settings as app_settings
     from backend.app.models.archive import PrintArchive
     from backend.app.models.print_queue import PrintQueueItem
@@ -2277,7 +2280,7 @@ async def _track_from_3mf(
         raw_data = getattr(state, "raw_data", None) if state else None
         if raw_data:
             mqtt_mapping = raw_data.get("mapping")
-            decoded = _decode_mqtt_mapping(mqtt_mapping)
+            decoded = _decode_mqtt_mapping(mqtt_mapping, track_layout)
             if decoded:
                 slot_to_tray = decoded
                 mapping_source = "mqtt"
@@ -2368,16 +2371,18 @@ async def _track_from_3mf(
             # Try tray_now_at_start first (captured at print start)
             tray_now_override = tray_now_at_start
             logger.info("[UsageTracker] 3MF: using tray_now_at_start=%d (single-filament fallback)", tray_now_at_start)
-        elif state and 0 <= state.tray_now <= 254:
-            # Current state is valid (printer didn't retract yet)
+        elif state and names_loaded_source(state.tray_now, state):
+            # Current state is valid (printer didn't retract yet); on a direct rack
+            # 255 when its snow said PrintTool 1's input
             tray_now_override = state.tray_now
             logger.info("[UsageTracker] 3MF: using current tray_now=%d", state.tray_now)
         elif state and 0 <= state.last_loaded_tray <= 253:
             # Last valid tray before retract (H2D retracts before completion callback)
             tray_now_override = state.last_loaded_tray
             logger.info("[UsageTracker] 3MF: using last_loaded_tray=%d (post-retract fallback)", state.last_loaded_tray)
-        elif state and state.tray_now == 255:
-            # 255 = "no filament" on legacy printers, but valid 2nd external spool on H2-series
+        elif state and state.tray_now == 255 and not state_is_direct_rack(state):
+            # 255 = "no filament" on legacy printers, but valid 2nd external spool on H2-series.
+            # Not on a direct rack: every one lists an input 255; its snow decided above.
             vt_tray = state.raw_data.get("vt_tray") or []
             if any(int(vt.get("id", 0)) == 255 for vt in vt_tray if isinstance(vt, dict)):
                 tray_now_override = state.tray_now
@@ -2478,7 +2483,9 @@ async def _track_from_3mf(
             # Every tray of this slot's stretches is this split's, whatever share it ends up
             # with: a stretch that printed nothing or went unrecorded is not the remain-delta
             # fallback's to charge afterwards.
-            handled_trays.update(_global_tray_key(iv.tray) for iv in layer_intervals if iv.tray != UNKNOWN_FEED)
+            handled_trays.update(
+                _global_tray_key(iv.tray, track_layout) for iv in layer_intervals if iv.tray != UNKNOWN_FEED
+            )
             split = split_weight(
                 [iv.start_layer for iv in layer_intervals], total_weight, slot_id, analysis.layer_usage, bound
             )
@@ -2524,15 +2531,7 @@ async def _track_from_3mf(
 
                 tray_global = interval.tray
                 # Convert global tray ID to (ams_id, tray_id)
-                if tray_global >= 254:
-                    seg_ams_id = 255
-                    seg_tray_id = tray_global - 254
-                elif tray_global >= 128:
-                    seg_ams_id = tray_global
-                    seg_tray_id = 0
-                else:
-                    seg_ams_id = tray_global // 4
-                    seg_tray_id = tray_global % 4
+                seg_ams_id, seg_tray_id = track_layout.slot_key(tray_global)
 
                 seg_key = (seg_ams_id, seg_tray_id)
                 seg_start_layer = interval.start_layer
@@ -2717,16 +2716,9 @@ async def _track_from_3mf(
             if global_tray_id is None:
                 global_tray_id = slot_id - 1
 
-        if global_tray_id >= 254:
-            # External spool: ams_id=255 (sentinel), tray_id=slot index (0 or 1)
-            ams_id = 255
-            tray_id = global_tray_id - 254
-        elif global_tray_id >= 128:
-            ams_id = global_tray_id
-            tray_id = 0
-        else:
-            ams_id = global_tray_id // 4
-            tray_id = global_tray_id % 4
+        # External spool: ams_id=255 (sentinel), tray_id its stored index; AMS-HT
+        # its own unit; a rack AMS by the printer's layout (utils/tray_ids).
+        ams_id, tray_id = track_layout.slot_key(global_tray_id)
 
         logger.info(
             "[UsageTracker] 3MF: slot_id=%d -> global_tray=%d -> AMS%d-T%d (used_g=%.1f, tray_now_override=%s)",

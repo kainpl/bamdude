@@ -1,9 +1,11 @@
 import { useState, useMemo, useEffect, useId, useRef } from 'react';
+import { slotKOptionPrefix } from '../utils/kprofileHotend';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Settings2, CheckCircle2, RotateCcw } from 'lucide-react';
 import { api } from '../api/client';
 import { getSwatchStyle } from '../utils/colors';
+import { unitName } from '../utils/trayIds';
 import { useAuth } from '../contexts/AuthContext';
 import type { KProfile } from '../api/client';
 import { isMatchingCalibration, nozzleFlowFromId } from './spool-form/utils';
@@ -25,34 +27,13 @@ interface SlotInfo {
   savedPresetId?: string;
 }
 
-// Get proper AMS label (handles HT AMS with ID 128+)
+// The unit's short name — AMS-A, HT-A, AMS-3H, AMS-3P — from the one home (utils/trayIds).
+// A regular AMS whatever it listed: the unit id decides, never the tray count.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- kept so the call sites need not change
 function getAmsLabel(amsId: number, _trayCount?: number): string {
   // External spool
   if (amsId === 255) return 'External';
-
-  let normalizedId: number;
-  let isHt = false;
-
-  if (amsId >= 128 && amsId <= 135) {
-    // HT AMS range: 128-135 → A-H
-    normalizedId = amsId - 128;
-    isHt = true;
-  } else if (amsId >= 0 && amsId <= 3) {
-    // Regular AMS range: 0-3 → A-D
-    // A regular AMS whatever it listed: the unit id decides, never the
-    // tray count (a regular AMS can report only some of its trays).
-    normalizedId = amsId;
-  } else {
-    // Unknown range - fallback to A
-    normalizedId = 0;
-  }
-
-  // Cap to valid letter range (A-H)
-  normalizedId = Math.max(0, Math.min(normalizedId, 7));
-  const letter = String.fromCharCode(65 + normalizedId);
-
-  return isHt ? `HT-${letter}` : `AMS-${letter}`;
+  return unitName(amsId);
 }
 
 interface ConfigureAmsSlotModalProps {
@@ -389,8 +370,15 @@ export function ConfigureAmsSlotModal({
   // K-profile table uses. No conversion, no cloud detail round-trip.
   const targetFilamentId = selectedPresetId || null;
 
+  // A direct rack (H3C / P3C): Studio lists every PrintTool's row of the slot's spec, sorted by
+  // `nozzle_pos` and prefixed "N | name" (AMSMaterialsSetting.cpp); names repeat across
+  // PrintTools, so an option is the row's cali_idx there, its name elsewhere.
+  const isRack = (kprofilesData?.print_tool_count ?? 0) > 0;
+  const kOptionValue = (profile: KProfile) => (isRack ? String(profile.slot_id) : profile.name);
+
   const matchingKProfiles = useMemo(() => {
     if (!kprofilesData?.profiles) return [];
+    const rack = (kprofilesData.print_tool_count ?? 0) > 0;
 
     // Match through the shared helper rather than a bare `filament_id ===`
     // (#1688/#1689). It keeps our id-is-authoritative precedence — the id
@@ -422,10 +410,13 @@ export function ConfigureAmsSlotModal({
 
     // Deduplicate profiles with same name and k_value (multi-nozzle printers
     // have duplicates). Prefer the profile matching the slot's extruder
-    // (ext-R uses extruder 0, ext-L uses extruder 1).
+    // (ext-R uses extruder 0, ext-L uses extruder 1). A rack keeps each
+    // PrintTool's row, as Studio lists them.
     const seen = new Map<string, KProfile>();
     for (const profile of filtered) {
-      const key = `${profile.name}|${profile.k_value}`;
+      const key = rack
+        ? `${profile.name}|${profile.k_value}|${profile.nozzle_pos ?? -1}`
+        : `${profile.name}|${profile.k_value}`;
       const existing = seen.get(key);
       if (!existing) {
         seen.set(key, profile);
@@ -435,6 +426,7 @@ export function ConfigureAmsSlotModal({
     }
 
     const result = Array.from(seen.values());
+    if (rack) result.sort((a, b) => (a.nozzle_pos ?? -1) - (b.nozzle_pos ?? -1));
 
     // Safety net (#1689): always surface the slot's CURRENTLY-BOUND K-profile
     // (by cali_idx / slot_id) even when it matched neither by id nor by name.
@@ -463,7 +455,7 @@ export function ConfigureAmsSlotModal({
     }
 
     return result;
-  }, [kprofilesData?.profiles, selectedPresetInfo, targetFilamentId, nozzleFlow, slotInfo.extruderId, slotInfo.caliIdx, slotInfo.trayInfoIdx, selectedPresetId]);
+  }, [kprofilesData?.profiles, kprofilesData?.print_tool_count, selectedPresetInfo, targetFilamentId, nozzleFlow, slotInfo.extruderId, slotInfo.caliIdx, slotInfo.trayInfoIdx, selectedPresetId]);
 
   // Pre-select current profile when modal opens, reset when closes
   useEffect(() => {
@@ -734,16 +726,16 @@ export function ConfigureAmsSlotModal({
                 {matchingKProfiles.length > 0 ? (
                   <Select
                     className="w-full"
-                    value={selectedKProfile?.name || ''}
+                    value={selectedKProfile ? kOptionValue(selectedKProfile) : ''}
                     onChange={(e) => {
-                      const profile = matchingKProfiles.find(p => p.name === e.target.value);
+                      const profile = matchingKProfiles.find(p => kOptionValue(p) === e.target.value);
                       setSelectedKProfile(profile || null);
                     }}
                   >
                     <option value="">{t('configureAmsSlot.noKProfile')}</option>
                     {matchingKProfiles.map((profile) => (
-                      <option key={`${profile.name}-${profile.extruder_id}`} value={profile.name}>
-                        {profile.name} (K={profile.k_value})
+                      <option key={`${profile.name}-${profile.extruder_id}-${profile.slot_id}`} value={kOptionValue(profile)}>
+                        {isRack ? `${slotKOptionPrefix(profile)} | ` : ''}{profile.name} (K={profile.k_value})
                       </option>
                     ))}
                   </Select>
@@ -949,16 +941,16 @@ export function ConfigureAmsSlotModal({
               ) : matchingKProfiles.length > 0 ? (
                 <Select
                   className="w-full"
-                  value={selectedKProfile?.name || ''}
+                  value={selectedKProfile ? kOptionValue(selectedKProfile) : ''}
                   onChange={(e) => {
-                    const profile = matchingKProfiles.find(p => p.name === e.target.value);
+                    const profile = matchingKProfiles.find(p => kOptionValue(p) === e.target.value);
                     setSelectedKProfile(profile || null);
                   }}
                 >
                   <option value="">{t('configureAmsSlot.noKProfile')}</option>
                   {matchingKProfiles.map((profile) => (
-                    <option key={`${profile.name}-${profile.extruder_id}`} value={profile.name}>
-                      {profile.name} (K={profile.k_value})
+                    <option key={`${profile.name}-${profile.extruder_id}-${profile.slot_id}`} value={kOptionValue(profile)}>
+                      {isRack ? `${slotKOptionPrefix(profile)} | ` : ''}{profile.name} (K={profile.k_value})
                     </option>
                   ))}
                 </Select>

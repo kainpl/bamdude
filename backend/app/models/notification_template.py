@@ -84,6 +84,15 @@ DEFAULT_TEMPLATES = [
         "body_template": "{printer}: the print finished, but this filament reached no spool — the slot had no spool assigned by the end\n{missing_slot_details}",
     },
     {
+        # The same EVENT again: a finished print's slot named a Spoolman spool that is
+        # another spool (or gone) in Spoolman now — not charged, and the binding removed
+        # (spec spoolman-binding-identity §8).
+        "event_type": "print_usage_spool_changed",
+        "name": "Spool Changed in Spoolman",
+        "title_template": "Filament not charged: spool changed",
+        "body_template": "{printer}: the print finished, but this filament was not charged — the Spoolman spool its slot was assigned to is another spool in Spoolman now, or was deleted there. The slot's assignment was removed; assign the slot again.\n{missing_slot_details}",
+    },
+    {
         "event_type": "printer_offline",
         "name": "Printer Offline",
         "title_template": "Printer Offline",
@@ -99,7 +108,10 @@ DEFAULT_TEMPLATES = [
         "event_type": "ai_failure_detection",
         "name": "AI Failure Detection",
         "title_template": "Possible Print Failure Detected",
-        "body_template": "{printer}: {task_name}\nConfidence: {confidence}\nAction taken: {action}",
+        "body_template": (
+            "{printer}: {task_name}\nProvider: {provider}\nPrint quality: {print_quality}\n"
+            "Confidence: {confidence}\nAction taken: {action}"
+        ),
     },
     {
         "event_type": "plate_not_empty",
@@ -142,6 +154,19 @@ DEFAULT_TEMPLATES = [
             "{printer} {ams_label}: {cycles} drying cycles in a row ended at {humidity}%, still above the "
             "{threshold}% threshold. An AMS reads higher while warm, so this threshold cannot be reached "
             "here. Automatic drying is paused for this unit until the reading comes down."
+        ),
+    },
+    {
+        # The same switch as ``ams_drying_suspended`` (upstream #3478): the unit
+        # never heated, so the advice is the timer and the power, not the threshold.
+        "event_type": "ams_drying_not_heating",
+        "name": "AMS Auto-Drying Not Heating",
+        "title_template": "Auto-drying stopped",
+        "body_template": (
+            "{printer} {ams_label}: stopped automatic drying. The printer accepted {cycles} drying commands in "
+            "a row, but each time the drying timer stood still and the unit did not heat. Clear the timer with "
+            "Stop Drying on the printer card and check the AMS power; automatic drying resumes once humidity "
+            "is back at or below {threshold}%."
         ),
     },
     {

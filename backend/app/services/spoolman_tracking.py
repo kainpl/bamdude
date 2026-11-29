@@ -19,11 +19,19 @@ from backend.app.services.spoolman import (
     SpoolmanClientError,
     SpoolmanNotFoundError,
     SpoolmanUnavailableError,
-    get_spoolman_client,
-    init_spoolman_client,
 )
+from backend.app.services.spoolman_spool_identity import FROM_ROWS, ChargeCheck
 from backend.app.services.spoolman_weights import spool_net_weight, spool_price_per_gram
 from backend.app.utils.filament_remaining import usable_remain_percent
+from backend.app.utils.tray_ids import (
+    external_slot_index,
+    global_tray_id as stored_global_tray,
+    is_external_id,
+    names_loaded_source,
+    slot_key as tray_slot_key,
+    state_is_direct_rack,
+    unit_type,
+)
 from backend.app.utils.tray_split import CompletionSnapshot, PrintedBound, printed_bound, sole_owner, split_weight
 
 logger = logging.getLogger(__name__)
@@ -65,20 +73,19 @@ def _every_global_tray(tray_remain_start: dict | None, ams_trays: dict | None) -
             ams_id, tray_id = (int(part) for part in str(slot_key).split("-", 1))
         except ValueError:
             continue
-        ids.add(254 + tray_id if ams_id == 255 else ams_id if ams_id >= 128 else ams_id * 4 + tray_id)
+        ids.add(stored_global_tray(ams_id, tray_id))
     return ids
 
 
-def _global_tray_id_to_ams_slot(global_tray_id: int) -> tuple[int, int]:
-    """Convert global tray id to (ams_id, tray_id) tuple for fallback tag generation."""
-    # External spool slots use IDs 254/255 and map to ams_id=255 tray_id=0/1.
-    if global_tray_id >= 254:
-        return 255, max(0, global_tray_id - 254)
-    # AMS-HT units are addressed by ams_id directly and have a single tray.
-    if global_tray_id >= 128:
-        return global_tray_id, 0
-    # Standard AMS units: four trays each.
-    return global_tray_id // 4, global_tray_id % 4
+def _global_tray_id_to_ams_slot(tray: int) -> tuple[int, int]:
+    """Convert global tray id to (ams_id, tray_id) tuple for fallback tag generation.
+
+    ``utils/tray_ids.slot_key``: an external input under ams 255 (254 -> 0,
+    255 -> 1, a direct rack's 247-253 -> 2-8), an AMS-HT its own id with one
+    tray, a rack AMS (28-36 / 37-45) its unit 32 / 33, a standard AMS four
+    trays each.
+    """
+    return tray_slot_key(tray)
 
 
 def _get_fallback_spool_tag(printer_serial: str, global_tray_id: int) -> str:
@@ -114,6 +121,41 @@ def _resolve_spool_tag(tray_info: dict, printer_serial: str = "", global_tray_id
     if global_tray_id is not None:
         return _get_fallback_spool_tag(printer_serial, global_tray_id)
     return ""
+
+
+EXTERNAL_HOLDERS = (254, 255)
+
+
+def attribution_tray_tag(ams_trays: dict, global_tray_id: int, printer_serial: str) -> str:
+    """The tag a print charge resolves a tray's spool by — the ONE rule (C047 S26, S34).
+
+    Both the charge writer and the delete's guard ask this, so they cannot part:
+
+    - a tray with a non-empty record in the start snapshot — its RFID, else its
+      fallback tag (an empty record ``{}`` counts as no record, as the writer's
+      ``if not tray_info`` always did);
+    - the external holders 254 / 255 without a record — their fallback tag: the
+      holder may be in the mapping without having been listed at print start;
+    - any other tray without a record — no tag. An invalid id from an old mapping
+      (256, which ``list[int]`` lets through) is not a holder and gets none.
+    """
+    tray_info = ams_trays.get(global_tray_id)
+    if tray_info:
+        return _resolve_spool_tag(tray_info, printer_serial, global_tray_id)
+    if global_tray_id in EXTERNAL_HOLDERS:
+        return _resolve_spool_tag({}, printer_serial, global_tray_id)
+    return ""
+
+
+def guard_tray_tags(ams_trays: dict, printer_serial: str) -> set[str]:
+    """Every tag a running print's final charge could resolve a spool by (C047 S26).
+
+    The tray a charge takes its weight from is known only at completion (stored
+    mapping, tray log, live state), so the guard takes the superset: every tray
+    of the snapshot with a record, and the two external holders always.
+    """
+    trays = {tray for tray, info in ams_trays.items() if isinstance(tray, int) and info} | set(EXTERNAL_HOLDERS)
+    return {tag for tray in trays if (tag := attribution_tray_tag(ams_trays, tray, printer_serial))}
 
 
 async def _get_printer_serial(printer_id: int) -> str:
@@ -224,11 +266,11 @@ def build_ams_tray_lookup(raw_data: dict) -> dict[int, dict]:
     ams_data = raw_data.get("ams", [])
     for ams_unit in ams_data:
         ams_id = int(ams_unit.get("id", 0))
+        pair = unit_type(ams_unit)
         for tray in ams_unit.get("tray", []):
             tray_id = int(tray.get("id", 0))
-            # AMS-HT units have IDs starting at 128 with a single tray
-            global_tray_id = ams_id if ams_id >= 128 else ams_id * 4 + tray_id
-            lookup[global_tray_id] = {
+            # AMS-HT units are their own id, a rack AMS by its type (utils/tray_ids)
+            lookup[stored_global_tray(ams_id, tray_id, pair[1] if pair else None)] = {
                 "tray_uuid": tray.get("tray_uuid", ""),
                 "tag_uid": tray.get("tag_uid", ""),
                 "tray_type": tray.get("tray_type", ""),
@@ -288,8 +330,8 @@ def _snapshot_tray_remain(raw_data: dict) -> dict[str, dict]:
         if not isinstance(vt, dict):
             continue
         vt_id = int(vt.get("id", 254))
-        # 254 → (255, 0), 255 → (255, 1) — matches usage_tracker's encoding.
-        vt_tray_id = vt_id - 254
+        # 254 → (255, 0), 255 → (255, 1), 247-253 → (255, 2-8) — usage_tracker's encoding.
+        vt_tray_id = external_slot_index(vt_id)
         remain = usable_remain_percent(vt.get("remain"))
         if remain is not None:
             snapshot[f"255-{vt_tray_id}"] = {
@@ -300,6 +342,24 @@ def _snapshot_tray_remain(raw_data: dict) -> dict[str, dict]:
 
 
 async def store_print_data(
+    printer_id: int,
+    archive_id: int,
+    file_path: str,
+    db,
+    printer_manager,
+    ams_mapping: list[int] | None = None,
+    plate_id: int | None = None,
+):
+    """First-evidence writer (C047 S41): see ``_store_print_data``."""
+    from backend.app.services import spoolman_activity  # noqa: PLC0415
+
+    async with spoolman_activity.first_evidence("spoolman_tracking"):
+        return await _store_print_data(
+            printer_id, archive_id, file_path, db, printer_manager, ams_mapping=ams_mapping, plate_id=plate_id
+        )
+
+
+async def _store_print_data(
     printer_id: int,
     archive_id: int,
     file_path: str,
@@ -476,6 +536,31 @@ async def attach_recovered_3mf(
     plate_id: int | None = None,
     archive_identity: str | None = None,
 ) -> str:
+    """First-evidence writer (C047 S41): see ``_attach_recovered_3mf``."""
+    from backend.app.services import spoolman_activity  # noqa: PLC0415
+
+    async with spoolman_activity.first_evidence("spoolman_tracking"):
+        return await _attach_recovered_3mf(
+            printer_id,
+            archive_id,
+            file_path,
+            db,
+            printer_manager,
+            plate_id=plate_id,
+            archive_identity=archive_identity,
+        )
+
+
+async def _attach_recovered_3mf(
+    printer_id: int,
+    archive_id: int,
+    file_path: str,
+    db,
+    printer_manager,
+    *,
+    plate_id: int | None = None,
+    archive_identity: str | None = None,
+) -> str:
     """Give the print's tracking the 3MF that arrived after print start (upstream 005b34af6).
 
     ``store_print_data`` ran once, with whatever the start download left: a row with no 3MF figures, or no
@@ -616,7 +701,32 @@ async def cleanup_tracking(
 
     ``completion`` is the completion event's own figures; without it only the captured
     ``last_layer_num`` / ``last_progress`` are known (see ``_report_partial_usage``).
-    ``status`` is the print's outcome, for its usage-history rows."""
+    ``status`` is the print's outcome, for its usage-history rows.
+
+    ONE charge ownership covers the partial report, the runout correction after it
+    and the tracking delete (C047 S36, S40): one snapshot, one client, one token. A
+    closed charge gate (restore, shutdown) writes nothing."""
+    from backend.app.services import spoolman_charge  # noqa: PLC0415
+
+    async with spoolman_charge.owning(f"cleanup_tracking archive={archive_id}", db) as charge:
+        if charge is None:
+            return
+        await _cleanup_tracking(
+            printer_id, archive_id, db, last_layer_num, last_progress, completion, status, charge=charge
+        )
+
+
+async def _cleanup_tracking(
+    printer_id: int,
+    archive_id: int,
+    db,
+    last_layer_num: int | None,
+    last_progress: int | None,
+    completion: CompletionSnapshot | None,
+    status: str,
+    *,
+    charge,
+):
     from backend.app.models.active_print_spoolman import ActivePrintSpoolman
 
     # Get tracking data first (needed for partial usage reporting)
@@ -631,6 +741,16 @@ async def cleanup_tracking(
         logger.debug("[SPOOLMAN] No tracking data to clean up for printer=%s, archive=%s", printer_id, archive_id)
         return
 
+    # ONE check of the binding numbers for the whole tail (m266, acceptance A01): the
+    # partial report and the zero correction are judged by it, and it settles only after
+    # both — a journal number is confirmed through the slot rows that name it, so they
+    # must still be there when the zero correction asks.
+    identity = None
+    if charge.enabled:
+        tail_client = await _get_spoolman_client_with_fallback(charge)
+        if tail_client:
+            identity = ChargeCheck(tail_client, printer_id, async_session)
+
     # Try to report partial usage before cleanup
     try:
         await _report_partial_usage(
@@ -640,6 +760,8 @@ async def cleanup_tracking(
             last_progress=last_progress,
             completion=completion,
             status=status,
+            charge=charge,
+            identity=identity,
         )
     except Exception as e:
         logger.warning("[SPOOLMAN] Partial usage report failed: %s", e)
@@ -647,14 +769,12 @@ async def cleanup_tracking(
     # A runout that aborted the print still emptied the spool — the zero
     # correction applies to failures exactly as to completions.
     try:
-        from backend.app.api.routes.settings import get_setting
-
-        spoolman_enabled = await get_setting(db, "spoolman_enabled")
-        if spoolman_enabled and spoolman_enabled.lower() == "true":
-            client = await _get_spoolman_client_with_fallback()
+        # The same ownership, snapshot and client as the partial report above (C047 S36).
+        if charge.enabled:
+            client = await _get_spoolman_client_with_fallback(charge)
             if client:
                 events = await _load_journal_events(printer_id, archive_id)
-                await _apply_runout_zero_corrections_spoolman(client, events, archive_id)
+                await _apply_runout_zero_corrections_spoolman(client, events, archive_id, identity=identity)
     except Exception as e:
         logger.warning("[SPOOLMAN] Runout zero corrections on cleanup failed: %s", e)
 
@@ -666,6 +786,18 @@ async def cleanup_tracking(
     )
     await db.commit()
     logger.debug("[SPOOLMAN] Cleaned up tracking data for printer=%s, archive=%s", printer_id, archive_id)
+
+    # Bindings the tail refuted: removed now that this print's rows are no longer its
+    # evidence (their own sessions, after the commit above), and said once.
+    if identity is not None:
+        await identity.settle()
+        if identity.changed:
+            from backend.app.services import spool_assignment_notifications  # noqa: PLC0415
+
+            async with async_session() as notify_db:
+                await spool_assignment_notifications.notify_usage_spool_changed(
+                    printer_id, identity.changed, notify_db, logger
+                )
 
 
 async def _load_journal_events(printer_id: int, archive_id: int) -> list:
@@ -722,6 +854,8 @@ class _PrintCost:
     archive_id: int | None = None
     history_status: str = "completed"
     observed: list[_ObservedCharge] = field(default_factory=list)
+    # The token of the Spoolman the charges land in — from the charge's admission (C047 S33).
+    source_token: str | None = None
 
     def add(self, grams: float, spool: dict | None, label: str, *, spool_id: int | None = None) -> None:
         """Record ``grams`` charged to ``spool``. Call only after the charge succeeded.
@@ -766,8 +900,12 @@ async def _report_journal_splits(
     runout_purge_grams: float = 0.0,
     cost_out: _PrintCost | None = None,
     uncharged_out: list[tuple[int, float]] | None = None,
+    identity=None,
 ) -> tuple[int, set[int], list[tuple[int, float]]]:
     """Charge slots whose tray has journal (runout) boundaries per-segment.
+
+    ``identity`` (a ``spoolman_spool_identity.ChargeCheck``) confirms each frozen number
+    through the slot rows that name it now before it is charged (m266).
 
     Mirrors usage_tracker's journal split — same boundary reader, same layer
     math (``tray_split.split_weight`` up to ``bound``) — with ``use_spool`` on
@@ -845,6 +983,13 @@ async def _report_journal_splits(
                 if uncharged_out is not None:
                     uncharged_out.append((global_tray_id, round(float(grams), 2)))
                 continue
+            admitted = None
+            if identity is not None:
+                # The frozen number must still name the spool the binding meant (m266).
+                admission = await identity.admits(spoolman_id, tray=global_tray_id, grams=grams)
+                if not admission.ok:
+                    continue
+                admitted = admission.spool
             try:
                 await client.use_spool(spoolman_id, round(grams, 2))
                 updated += 1
@@ -853,7 +998,7 @@ async def _report_journal_splits(
                 if cost_out is not None:
                     cost_out.add(
                         round(grams, 2),
-                        await _spool_for_price(client, spoolman_id, method_label),
+                        admitted or await _spool_for_price(client, spoolman_id, method_label),
                         f"{method_label} journal slot {slot_id}",
                         spool_id=spoolman_id,
                     )
@@ -870,8 +1015,11 @@ async def _report_journal_splits(
     return updated, handled, leftovers
 
 
-async def _apply_runout_zero_corrections_spoolman(client, journal_events: list, archive_id: int) -> int:
+async def _apply_runout_zero_corrections_spoolman(client, journal_events: list, archive_id: int, identity=None) -> int:
     """Close run-out Spoolman spools at exactly empty — after all print writes.
+
+    ``identity`` (a ``spoolman_spool_identity.ChargeCheck``): a frozen number that names
+    another spool now is neither drained, clamped nor archived (m266).
 
     Mirrors ``usage_tracker.apply_runout_zero_corrections``: only unambiguous
     runouts with a positively-known slot and a frozen spoolman id; positive
@@ -935,6 +1083,10 @@ async def _apply_runout_zero_corrections_spoolman(client, journal_events: list, 
             spool = await client.get_spool(spool_id)
         except (SpoolmanNotFoundError, SpoolmanClientError, SpoolmanUnavailableError) as exc:
             logger.debug("[SPOOLMAN] Zero correction: get_spool(%s) failed: %s", spool_id, exc)
+            if identity is not None and isinstance(exc, SpoolmanNotFoundError):
+                await identity.judge(spool_id, None)
+            continue
+        if identity is not None and not await identity.judge(spool_id, spool):
             continue
         remaining = spool.get("remaining_weight")
         if remaining is not None:
@@ -983,24 +1135,16 @@ async def _apply_runout_zero_corrections_spoolman(client, journal_events: list, 
     return updated
 
 
-async def _get_spoolman_client_with_fallback():
-    """Get Spoolman client, initializing from settings if needed.
+async def _get_spoolman_client_with_fallback(charge=None):
+    """The client a print's accounting tail charges with: its charge's OWN client (C047 S33, S36).
 
-    Returns (client, is_healthy) tuple. Client may be None.
+    Built on the address of the charge's snapshot and health-checked once; never
+    the global client, which ``/disconnect`` and ``/connect`` close under it even
+    when the settings did not change. None when there is no reachable Spoolman.
     """
-    client = await get_spoolman_client()
-    if not client:
-        async with async_session() as db:
-            from backend.app.api.routes.settings import get_setting
-
-            spoolman_url = await get_setting(db, "spoolman_url")
-            if spoolman_url:
-                client = await init_spoolman_client(spoolman_url)
-
-    if not client or not await client.health_check():
+    if charge is None:
         return None
-
-    return client
+    return await charge.client()
 
 
 async def _resolve_spool_id_via_slot_assignment(printer_id: int, ams_id: int, tray_id: int) -> int | None:
@@ -1023,6 +1167,27 @@ async def _resolve_spool_id_via_slot_assignment(printer_id: int, ams_id: int, tr
             )
         )
         return result.scalar_one_or_none()
+
+
+async def _resolve_bound_spool(printer_id: int, ams_id: int, tray_id: int) -> tuple[int, str | None] | None:
+    """The Spoolman spool bound to (printer, ams, tray): its number and the row's stamp (m266).
+
+    What a charge reads from the slot ledger: the stamp says which spool the number named
+    when it was bound (``spoolman_spool_identity.ChargeCheck``).
+    """
+    from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
+
+    async with async_session() as db:
+        row = (
+            await db.execute(
+                select(SpoolmanSlotAssignment.spoolman_spool_id, SpoolmanSlotAssignment.spool_registered).where(
+                    SpoolmanSlotAssignment.printer_id == printer_id,
+                    SpoolmanSlotAssignment.ams_id == ams_id,
+                    SpoolmanSlotAssignment.tray_id == tray_id,
+                )
+            )
+        ).first()
+    return (row.spoolman_spool_id, row.spool_registered) if row else None
 
 
 def _usage_by_tray(
@@ -1085,8 +1250,12 @@ async def _report_spool_usage_for_slots(
     slot_materials_out: dict[int, str] | None = None,
     uncharged_out: list[tuple[int, float]] | None = None,
     cost_out: _PrintCost | None = None,
+    identity=None,
 ) -> int:
     """Report usage to Spoolman for a list of (slot_id, grams) pairs.
+
+    ``identity`` (a ``spoolman_spool_identity.ChargeCheck``) confirms a number the slot
+    binding gave before it is charged (m266); the tag's spool is its own proof.
 
     Resolution order per slot: (1) Spoolman extra.tag match against the
     tray's RFID or deterministic fallback tag, (2) #1459 fallback —
@@ -1112,7 +1281,7 @@ async def _report_spool_usage_for_slots(
 
         global_tray_id = _resolve_global_tray_id(slot_id, slot_to_tray, ams_trays)
         tray_info = ams_trays.get(global_tray_id)
-        if not tray_info and global_tray_id >= 254:
+        if not tray_info and is_external_id(global_tray_id):
             # An external holder the printer did not list at print start (empty, or never
             # configured there): no tag to read, but a spool may be bound to the holder —
             # and if none is, the grams are reported, not dropped (audit D4).
@@ -1121,7 +1290,7 @@ async def _report_spool_usage_for_slots(
             logger.debug("[SPOOLMAN] Slot %s: no tray at global_tray_id %s", slot_id, global_tray_id)
             continue
 
-        is_external = global_tray_id >= 254
+        is_external = is_external_id(global_tray_id)
         tray_type = tray_info.get("tray_type", "")
         logger.debug(
             "[SPOOLMAN] Slot %s resolved to global_tray_id %s (tray_type=%s, external=%s)",
@@ -1142,7 +1311,7 @@ async def _report_spool_usage_for_slots(
         # the colour and material already pay for.
         spool_obj: dict | None = None
 
-        spool_tag = _resolve_spool_tag(tray_info, printer_serial, global_tray_id)
+        spool_tag = attribution_tray_tag(ams_trays, global_tray_id, printer_serial)
         if spool_tag:
             spool = await client.find_spool_by_tag(spool_tag)
             if spool:
@@ -1152,10 +1321,12 @@ async def _report_spool_usage_for_slots(
                 spool_color_hex = (spool.get("filament") or {}).get("color_hex")
                 spool_material = (spool.get("filament") or {}).get("material")
 
+        bound_stamp: str | None = None
         if spool_id_to_use is None and printer_id is not None:
             ams_id, tray_id = _global_tray_id_to_ams_slot(global_tray_id)
-            spool_id_to_use = await _resolve_spool_id_via_slot_assignment(printer_id, ams_id, tray_id)
-            if spool_id_to_use is not None:
+            bound_spool = await _resolve_bound_spool(printer_id, ams_id, tray_id)
+            if bound_spool is not None:
+                spool_id_to_use, bound_stamp = bound_spool
                 resolution_path = "slot-assignment"
 
         if spool_id_to_use is None:
@@ -1170,6 +1341,18 @@ async def _report_spool_usage_for_slots(
             if uncharged_out is not None:
                 uncharged_out.append((global_tray_id, round(float(grams_used), 2)))
             continue
+
+        if resolution_path == "slot-assignment" and identity is not None:
+            # The binding's number must still name the bound spool (m266).
+            admission = await identity.admits(
+                spool_id_to_use, slot_stamp=bound_stamp, tray=global_tray_id, grams=grams_used
+            )
+            if not admission.ok:
+                continue
+            if admission.spool is not None:
+                spool_obj = admission.spool
+                spool_color_hex = (spool_obj.get("filament") or {}).get("color_hex")
+                spool_material = (spool_obj.get("filament") or {}).get("material")
 
         # Record the spool's filament colour + material for the archive rewrites
         # (#1494 colour, #2563 type). The slot-assignment path resolved only an id,
@@ -1232,8 +1415,12 @@ async def _report_spool_usage_split_by_tray_changes(
     runout_purge_grams: float = 0.0,
     cost_out: _PrintCost | None = None,
     uncharged_out: list[tuple[int, float]] | None = None,
+    identity=None,
 ) -> tuple[int, set[int]]:
     """Split each slot's grams across ``tray_changes`` and charge per-segment.
+
+    ``identity`` (a ``spoolman_spool_identity.ChargeCheck``) confirms a number the
+    journal froze or the slot binding gave before it is charged (m266).
 
     Mirrors ``usage_tracker`` Path 1's tray-switch branch so Spoolman and the
     internal Spool inventory attribute mid-print AMS-backup switches identically
@@ -1320,6 +1507,8 @@ async def _report_spool_usage_split_by_tray_changes(
             spool_color_hex: str | None = None
             spool_material: str | None = None
             spool_obj: dict | None = None
+            # The slot row's stamp, for a number the binding gave (m266).
+            seg_bound_stamp: str | None = None
 
             if interval.frozen:
                 # The journal names this interval's reel; an unknown one stays
@@ -1352,8 +1541,9 @@ async def _report_spool_usage_split_by_tray_changes(
 
                 if spool_id_to_use is None:
                     seg_ams_id, seg_tray_id = _global_tray_id_to_ams_slot(tray_global)
-                    spool_id_to_use = await _resolve_spool_id_via_slot_assignment(printer_id, seg_ams_id, seg_tray_id)
-                    if spool_id_to_use is not None:
+                    bound_spool = await _resolve_bound_spool(printer_id, seg_ams_id, seg_tray_id)
+                    if bound_spool is not None:
+                        spool_id_to_use, seg_bound_stamp = bound_spool
                         resolution_path = "slot-assignment"
 
             if spool_id_to_use is None:
@@ -1367,6 +1557,21 @@ async def _report_spool_usage_split_by_tray_changes(
                 if uncharged_out is not None:
                     uncharged_out.append((tray_global, round(float(segment_grams), 2)))
                 continue
+
+            if identity is not None and resolution_path in ("journal", "slot-assignment"):
+                # The number must still name the bound spool (m266); a tag is its own proof.
+                admission = await identity.admits(
+                    spool_id_to_use,
+                    slot_stamp=seg_bound_stamp if resolution_path == "slot-assignment" else FROM_ROWS,
+                    tray=tray_global,
+                    grams=segment_grams,
+                )
+                if not admission.ok:
+                    continue
+                if admission.spool is not None:
+                    spool_obj = admission.spool
+                    spool_color_hex = (spool_obj.get("filament") or {}).get("color_hex")
+                    spool_material = (spool_obj.get("filament") or {}).get("material")
 
             # Colour (#1494) + material (#2563) rewrite — first segment for a slot
             # wins. The UI displays a single colour/type per slot, so later segments
@@ -1439,6 +1644,9 @@ async def _report_partial_usage(
     last_progress: int | None = None,
     completion: CompletionSnapshot | None = None,
     status: str = "failed",
+    *,
+    charge,
+    identity=None,
 ):
     """Report what a print that stopped used: the slicer's per-slot estimate scaled by
     how far each slot got along its own G-code timeline (``partial_slot_grams`` — the
@@ -1452,9 +1660,15 @@ async def _report_partial_usage(
 
     ``status`` is the print's own outcome, recorded on its usage-history rows only; the
     archive is settled as a failed print whatever it says.
+
+    ``identity`` — the tail's ``ChargeCheck`` when the caller owns it (``_cleanup_tracking``:
+    the zero correction after this report is judged by the same check, which the caller
+    settles after both, acceptance A01). Without one this report makes and settles its own.
     """
     from backend.app.services.printer_manager import printer_manager
     from backend.app.utils.threemf_tools import partial_slot_grams
+
+    owns_identity = identity is None
 
     async with async_session() as db:
         from backend.app.api.routes.settings import get_setting
@@ -1465,10 +1679,9 @@ async def _report_partial_usage(
             logger.debug("[SPOOLMAN] Partial usage reporting disabled by setting")
             return
 
-        # Check if Spoolman is enabled
-        spoolman_enabled = await get_setting(db, "spoolman_enabled")
-        if not spoolman_enabled or spoolman_enabled.lower() != "true":
-            return
+    # Whether there is a Spoolman at all comes from the cleanup's charge snapshot (C047 S33, S36).
+    if not charge.enabled:
+        return
 
     # The printer's state is still read for what it alone holds — the tray chronology in the
     # client's memory and the remain% readings — never for the layer, layer count or progress.
@@ -1514,7 +1727,12 @@ async def _report_partial_usage(
     # What the aborted print was actually charged, for the archive: its weight
     # is what was used, not the estimate, and the cost follows (#2591, D6).
     partial_archive_id = getattr(tracking, "archive_id", None)
-    print_cost = _PrintCost(printer_id=printer_id, archive_id=partial_archive_id, history_status=status)
+    print_cost = _PrintCost(
+        printer_id=printer_id,
+        archive_id=partial_archive_id,
+        history_status=status,
+        source_token=charge.token,
+    )
     # Filament read and not charged to any spool — from every branch below, said once.
     uncharged: list[tuple[int, float]] = []
 
@@ -1528,11 +1746,20 @@ async def _report_partial_usage(
             return
         async with async_session() as settle_db:
             await _settle_charges(settle_db, partial_archive_id, print_cost, status="failed")
-        if uncharged:
-            from backend.app.services import spool_assignment_notifications
+        from backend.app.services import spool_assignment_notifications
 
+        if uncharged:
             async with async_session() as notify_db:
                 await spool_assignment_notifications.notify_usage_not_recorded(printer_id, uncharged, notify_db, logger)
+        # Bindings the charges refuted (m266): removed now that this print's rows are no
+        # longer its evidence, and said once — by whoever owns the check.
+        if identity is not None and owns_identity:
+            await identity.settle()
+            if identity.changed:
+                async with async_session() as notify_db:
+                    await spool_assignment_notifications.notify_usage_spool_changed(
+                        printer_id, identity.changed, notify_db, logger
+                    )
 
     # Get tracking data
     layer_usage = tracking.layer_usage
@@ -1544,7 +1771,10 @@ async def _report_partial_usage(
 
     # Not reachable: nothing can be charged, but what the print used is still worked out
     # below, so the loss can be named (``_say_usage_lost``) instead of dropped.
-    client = await _get_spoolman_client_with_fallback() or None
+    client = await _get_spoolman_client_with_fallback(charge)
+    # A number a binding or the journal gave is charged only to the bound spool (m266).
+    if owns_identity:
+        identity = ChargeCheck(client, printer_id, async_session) if client is not None else None
 
     # The print's journal: runout boundaries on any slot's tray, and — for a one-slot print —
     # the tray chronology's unknown feeds and identities. Read whatever the slot count.
@@ -1613,6 +1843,7 @@ async def _report_partial_usage(
                 journal_events=partial_journal,
                 cost_out=print_cost,
                 uncharged_out=uncharged,
+                identity=identity,
             )
             return updated
         # A reel changed in a slot's own tray splits that slot as at completion; only the slots
@@ -1628,6 +1859,7 @@ async def _report_partial_usage(
             label,
             cost_out=print_cost,
             uncharged_out=uncharged,
+            identity=identity,
         )
         return updated + await _report_spool_usage_for_slots(
             client,
@@ -1639,6 +1871,7 @@ async def _report_partial_usage(
             printer_id=printer_id,
             uncharged_out=uncharged,
             cost_out=print_cost,
+            identity=identity,
         )
 
     # No-3MF aborted print (#1820 mirror of the completion path): no slicer
@@ -1663,6 +1896,7 @@ async def _report_partial_usage(
             handled_global_tray_ids=journal_handled,
             archive_id=getattr(tracking, "archive_id", -1),
             cost_out=print_cost,
+            identity=identity,
         )
         await _settle_archive()
         return
@@ -1757,12 +1991,13 @@ def _single_slot_tray_from_state(state, tray_changes: list) -> int | None:
     if state is None:
         return None
     tray_now = getattr(state, "tray_now", 255)
-    if isinstance(tray_now, int) and 0 <= tray_now <= 254:
+    # 255 too on a direct rack whose snow said PrintTool 1's input (``names_loaded_source``).
+    if names_loaded_source(tray_now, state):
         return tray_now
     last_loaded = getattr(state, "last_loaded_tray", -1)
     if isinstance(last_loaded, int) and 0 <= last_loaded <= 253:
         return last_loaded
-    if tray_now == 255:
+    if tray_now == 255 and not state_is_direct_rack(state):
         vt_tray = (getattr(state, "raw_data", None) or {}).get("vt_tray") or []
         if any(isinstance(vt, dict) and int(vt.get("id", 0)) == 255 for vt in vt_tray):
             return 255
@@ -1815,6 +2050,21 @@ def _completion_slot_to_tray(
 
 
 async def report_usage(printer_id: int, archive_id: int, completion: CompletionSnapshot | None = None):
+    """Report a completed print's usage to Spoolman — inside ONE charge ownership (C047 §C1).
+
+    The ownership is admitted before the tail's first write (the tracking row's
+    delete), holds the snapshot's own client and token, and ends after the last
+    write. A closed charge gate (restore, shutdown) writes nothing.
+    """
+    from backend.app.services import spoolman_charge  # noqa: PLC0415
+
+    async with spoolman_charge.owning(f"report_usage archive={archive_id}") as charge:
+        if charge is None:
+            return
+        await _report_usage(printer_id, archive_id, completion, charge)
+
+
+async def _report_usage(printer_id: int, archive_id: int, completion: CompletionSnapshot | None, charge):
     """Report filament usage to Spoolman after print completion.
 
     ``completion`` is the completion event's own figures — the plate's layer count, the
@@ -1866,12 +2116,11 @@ async def report_usage(printer_id: int, archive_id: int, completion: CompletionS
             logger.debug("[SPOOLMAN] No usage data or remain-snapshot for archive %s", archive_id)
             return
 
-        # Check if Spoolman is enabled
-        spoolman_enabled = await get_setting(db, "spoolman_enabled")
-        if not spoolman_enabled or spoolman_enabled.lower() != "true":
+        # Whether there is a Spoolman at all comes from the charge's own snapshot (C047 S33).
+        if not charge.enabled:
             return
 
-        client = await _get_spoolman_client_with_fallback()
+        client = await _get_spoolman_client_with_fallback(charge)
 
         # Consult the live printer state for the tray-change log written by
         # ``bambu_mqtt.py`` on every mid-print ``tray_now`` change. When there's
@@ -1969,9 +2218,13 @@ async def report_usage(printer_id: int, archive_id: int, completion: CompletionS
 
         slot_colors: dict[int, str] = {}
         slot_materials: dict[int, str] = {}
+        # A number a binding or the journal gave is charged only to the bound spool (m266).
+        identity = ChargeCheck(client, printer_id, async_session)
         # Every charge that lands is recorded here — its weight, and its money
         # when the spool has a price — for the archive to settle on (#2591).
-        print_cost = _PrintCost(printer_id=printer_id, archive_id=archive_id, history_status="completed")
+        print_cost = _PrintCost(
+            printer_id=printer_id, archive_id=archive_id, history_status="completed", source_token=charge.token
+        )
         handled_global_tray_ids: set[int] = set()
         # Filament read and not charged to any Spoolman spool (audit D4).
         uncharged: list[tuple[int, float]] = []
@@ -2031,6 +2284,7 @@ async def report_usage(printer_id: int, archive_id: int, completion: CompletionS
                     runout_purge_grams=runout_purge_grams,
                     cost_out=print_cost,
                     uncharged_out=uncharged,
+                    identity=identity,
                 )
                 spools_updated += split_updated
                 handled_global_tray_ids |= split_handled
@@ -2056,6 +2310,7 @@ async def report_usage(printer_id: int, archive_id: int, completion: CompletionS
                     runout_purge_grams=runout_purge_grams,
                     cost_out=print_cost,
                     uncharged_out=uncharged,
+                    identity=identity,
                 )
                 spools_updated += split_updated
                 handled_global_tray_ids |= split_handled
@@ -2071,6 +2326,7 @@ async def report_usage(printer_id: int, archive_id: int, completion: CompletionS
                     slot_materials_out=slot_materials,
                     uncharged_out=uncharged,
                     cost_out=print_cost,
+                    identity=identity,
                 )
                 # Track which physical slots the 3MF path already covered so
                 # Path 2 doesn't double-charge them.
@@ -2104,12 +2360,15 @@ async def report_usage(printer_id: int, archive_id: int, completion: CompletionS
                 slot_colors_out=slot_colors,
                 slot_materials_out=slot_materials,
                 cost_out=print_cost,
+                identity=identity,
             )
             spools_updated += fallback_updates
 
         # --- Runout zero corrections, AFTER every print write ------------
         try:
-            spools_updated += await _apply_runout_zero_corrections_spoolman(client, journal_events, archive_id)
+            spools_updated += await _apply_runout_zero_corrections_spoolman(
+                client, journal_events, archive_id, identity=identity
+            )
         except Exception as exc:
             logger.warning("[SPOOLMAN] Runout zero corrections failed for archive %s: %s", archive_id, exc)
 
@@ -2139,10 +2398,16 @@ async def report_usage(printer_id: int, archive_id: int, completion: CompletionS
         await _settle_charges(db, archive_id, print_cost, status="completed")
 
         # One word for the print about filament no spool received (audit D4).
-        if uncharged:
-            from backend.app.services import spool_assignment_notifications
+        from backend.app.services import spool_assignment_notifications
 
+        if uncharged:
             await spool_assignment_notifications.notify_usage_not_recorded(printer_id, uncharged, db, logger)
+        # Bindings the charges refuted (m266): removed now that this print's rows are no
+        # longer its evidence, and said once. The removal writes in its own session.
+        await db.commit()
+        await identity.settle()
+        if identity.changed:
+            await spool_assignment_notifications.notify_usage_spool_changed(printer_id, identity.changed, db, logger)
 
 
 async def _report_remain_delta_for_slots(
@@ -2156,9 +2421,13 @@ async def _report_remain_delta_for_slots(
     slot_colors_out: dict[int, str] | None = None,
     slot_materials_out: dict[int, str] | None = None,
     cost_out: _PrintCost | None = None,
+    identity=None,
 ) -> int:
     """AMS remain%-delta path: write ``(start - current) * the spool's net weight``
     grams to Spoolman for slots the 3MF path didn't cover.
+
+    ``identity`` (a ``spoolman_spool_identity.ChargeCheck``): the binding's number must
+    still name the bound spool, or nothing is charged (m266).
 
     Mirrors ``usage_tracker.on_print_complete`` Path 2: per-slot, gated on a
     valid current ``remain%``, skipped on spool swap (``tray_uuid`` changed),
@@ -2174,14 +2443,8 @@ async def _report_remain_delta_for_slots(
             continue
 
         # Skip slots already handled by the 3MF path. Encoding mirrors
-        # build_ams_tray_lookup: VT trays land at 254/255, AMS-HT keeps
-        # its native id (>=128), regular AMS slots are ams_id*4+tray_id.
-        if ams_id == 255:
-            global_tray_id = 254 + tray_id
-        elif ams_id >= 128:
-            global_tray_id = ams_id
-        else:
-            global_tray_id = ams_id * 4 + tray_id
+        # build_ams_tray_lookup (utils/tray_ids.global_tray_id).
+        global_tray_id = stored_global_tray(ams_id, tray_id)
         if global_tray_id in handled_global_tray_ids:
             continue
 
@@ -2204,10 +2467,11 @@ async def _report_remain_delta_for_slots(
         if delta_pct <= 0:
             continue  # No consumption captured at AMS granularity, or refilled
 
-        spool_id = await _resolve_spool_id_via_slot_assignment(printer_id, ams_id, tray_id)
-        if spool_id is None:
+        bound_spool = await _resolve_bound_spool(printer_id, ams_id, tray_id)
+        if bound_spool is None:
             logger.debug("[SPOOLMAN] AMS%d-T%d: no Spoolman slot assignment, skipping fallback", ams_id, tray_id)
             continue
+        spool_id, bound_stamp = bound_spool
 
         # Look up the spool's filament reference weight. Use a fresh GET so
         # we don't depend on a stale cached_spools list. Failure here is
@@ -2216,6 +2480,18 @@ async def _report_remain_delta_for_slots(
             spool = await client.get_spool(spool_id)
         except (SpoolmanNotFoundError, SpoolmanClientError, SpoolmanUnavailableError) as exc:
             logger.debug("[SPOOLMAN] AMS%d-T%d: get_spool(%s) failed: %s", ams_id, tray_id, spool_id, exc)
+            if (
+                identity is not None
+                and isinstance(exc, SpoolmanNotFoundError)
+                and not await identity.judge(spool_id, None, slot_stamp=bound_stamp)
+            ):
+                # Gone from Spoolman: said like another spool, without a figure (acceptance A03).
+                identity.changed.append((global_tray_id, 0.0, spool_id))
+            continue
+        if identity is not None and not await identity.judge(spool_id, spool, slot_stamp=bound_stamp):
+            # The grams are not worked out for a spool that is not the bound one: the
+            # notice names the slot without a figure it cannot know.
+            identity.changed.append((global_tray_id, 0.0, spool_id))
             continue
         filament = spool.get("filament") or {}
         # The spool's own net weight, else the catalogue's: the percentage is of
@@ -2383,6 +2659,7 @@ async def _record_usage_history(charges: _PrintCost) -> None:
             archive_id=charges.archive_id,
             status=charges.history_status,
             charges=list(charges.observed),
+            source_token=charges.source_token,
         )
     except Exception as exc:  # noqa: BLE001 — history must never fail a usage report
         logger.warning(

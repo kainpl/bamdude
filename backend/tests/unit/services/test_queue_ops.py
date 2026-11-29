@@ -107,14 +107,78 @@ class TestPlacePendingBlock:
             db_session.add_all([urgent_a, urgent_b])
             await db_session.commit()
 
+        # Pending work starts at 1 for «next» too: 0 is the printer's claim (42634ea27 fixed only «end»).
         assert await _positions(db_session, queue.id) == [
-            (urgent_a.id, 0),
-            (urgent_b.id, 1),
-            (old_a.id, 2),
-            (old_b.id, 3),
+            (urgent_a.id, 1),
+            (urgent_b.id, 2),
+            (old_a.id, 3),
+            (old_b.id, 4),
         ]
         await db_session.refresh(printing)
         assert printing.position == 0
+
+    async def test_next_after_the_runs_own_rows_keeps_the_run_in_order(self, db_session, queue):
+        """N03 (upstream #3471): the second block of one run goes behind the first, not in front of it."""
+        old = await _add_item(db_session, queue.id, position=1)
+        first = PrintQueueItem(queue_id=queue.id, status="pending")
+        async with queue_ops.queue_scope_lock(db_session, queue.id):
+            await queue_ops.place_pending_block(db_session, queue.id, [first], enqueue_position="next")
+            db_session.add(first)
+            await db_session.commit()
+        second_a = PrintQueueItem(queue_id=queue.id, status="pending")
+        second_b = PrintQueueItem(queue_id=queue.id, status="pending")
+
+        async with queue_ops.queue_scope_lock(db_session, queue.id):
+            await queue_ops.place_pending_block(
+                db_session, queue.id, [second_a, second_b], enqueue_position="next", after_item_ids=[first.id]
+            )
+            db_session.add_all([second_a, second_b])
+            await db_session.commit()
+
+        assert await _positions(db_session, queue.id) == [
+            (first.id, 1),
+            (second_a.id, 2),
+            (second_b.id, 3),
+            (old.id, 4),
+        ]
+
+    async def test_next_after_goes_behind_the_last_of_several_anchors(self, db_session, queue):
+        old = await _add_item(db_session, queue.id, position=1)
+        run_a = await _add_item(db_session, queue.id, position=2)
+        run_b = await _add_item(db_session, queue.id, position=3)
+        tail = await _add_item(db_session, queue.id, position=4)
+        new = PrintQueueItem(queue_id=queue.id, status="pending")
+
+        async with queue_ops.queue_scope_lock(db_session, queue.id):
+            await queue_ops.place_pending_block(
+                db_session, queue.id, [new], enqueue_position="next", after_item_ids=[run_b.id, run_a.id]
+            )
+            db_session.add(new)
+            await db_session.commit()
+
+        assert [item_id for item_id, _ in await _positions(db_session, queue.id)] == [
+            old.id,
+            run_a.id,
+            run_b.id,
+            new.id,
+            tail.id,
+        ]
+
+    async def test_next_after_rows_no_longer_pending_goes_first(self, db_session, queue, queue_b):
+        """An anchor that started printing, or sits in another queue, does not hold the block back."""
+        old = await _add_item(db_session, queue.id, position=1)
+        started = await _add_item(db_session, queue.id, position=0, status="printing")
+        elsewhere = await _add_item(db_session, queue_b.id, position=1)
+        new = PrintQueueItem(queue_id=queue.id, status="pending")
+
+        async with queue_ops.queue_scope_lock(db_session, queue.id):
+            await queue_ops.place_pending_block(
+                db_session, queue.id, [new], enqueue_position="next", after_item_ids=[started.id, elsewhere.id]
+            )
+            db_session.add(new)
+            await db_session.commit()
+
+        assert await _positions(db_session, queue.id) == [(new.id, 1), (old.id, 2)]
 
     async def test_end_preserves_existing_positions(self, db_session, queue):
         old = await _add_item(db_session, queue.id, position=9)
@@ -277,7 +341,8 @@ class TestBumpBlockToTop:
 
         await queue_ops.bump_block_to_top(db_session, queue.id, [c.id])
 
-        assert await _positions(db_session, queue.id) == [(c.id, 0), (a.id, 1), (b.id, 2)]
+        # From 1: position 0 is the printer's direct-print claim (42634ea27, N03).
+        assert await _positions(db_session, queue.id) == [(c.id, 1), (a.id, 2), (b.id, 3)]
 
     async def test_batch_bump_preserves_intra_order(self, db_session, queue):
         batch = str(uuid.uuid4())
@@ -287,16 +352,33 @@ class TestBumpBlockToTop:
 
         await queue_ops.bump_block_to_top(db_session, queue.id, [a.id, b.id])
 
-        assert await _positions(db_session, queue.id) == [(a.id, 0), (b.id, 1), (solo.id, 2)]
+        assert await _positions(db_session, queue.id) == [(a.id, 1), (b.id, 2), (solo.id, 3)]
 
-    async def test_already_at_top_is_noop(self, db_session, queue):
-        a = await _add_item(db_session, queue.id, position=0)
-        b = await _add_item(db_session, queue.id, position=1)
+    @pytest.mark.parametrize("start", [0, 1])
+    async def test_already_at_top_is_noop(self, db_session, queue, start):
+        """Asked of the ORDER, as «already at the bottom» is: a block «Run next» placed first sits at 1,
+        and a check for position 0 rewrote it and logged a bump that moved nothing."""
+        a = await _add_item(db_session, queue.id, position=start)
+        b = await _add_item(db_session, queue.id, position=start + 1)
 
         changed = await queue_ops.bump_block_to_top(db_session, queue.id, [a.id])
 
         assert changed == 0
-        assert await _positions(db_session, queue.id) == [(a.id, 0), (b.id, 1)]
+        assert await _positions(db_session, queue.id) == [(a.id, start), (b.id, start + 1)]
+
+    @pytest.mark.parametrize("bump", ["bump_block_to_top", "bump_block_to_bottom"])
+    async def test_a_bump_leaves_the_commit_to_its_caller(self, db_session, queue, bump):
+        """A Repeat and a deferred claim bump inside their own transaction; a commit here split it."""
+        # Plain ids: the rollback expires every loaded object, and reading one after it would be IO.
+        queue_id = queue.id
+        a = (await _add_item(db_session, queue_id, position=1)).id
+        b = (await _add_item(db_session, queue_id, position=2)).id
+        block = [b] if bump == "bump_block_to_top" else [a]
+
+        assert await getattr(queue_ops, bump)(db_session, queue_id, block) == 2
+        await db_session.rollback()
+
+        assert await _positions(db_session, queue_id) == [(a, 1), (b, 2)]
 
     async def test_empty_block_ids_returns_zero(self, db_session, queue):
         await _add_item(db_session, queue.id, position=0)
@@ -311,7 +393,7 @@ class TestBumpBlockToTop:
 
         await queue_ops.bump_block_to_top(db_session, queue.id, [b.id])
 
-        assert await _positions(db_session, queue.id) == [(b.id, 0), (a.id, 1)]
+        assert await _positions(db_session, queue.id) == [(b.id, 1), (a.id, 2)]
         assert await _positions(db_session, queue_b.id) == [(x.id, 0), (y.id, 1)]
 
 
@@ -327,7 +409,7 @@ class TestBumpToBottom:
         changed = await queue_ops.bump_block_to_bottom(db_session, queue.id, [a.id, b.id])
 
         assert changed == 4
-        assert await _positions(db_session, queue.id) == [(first.id, 0), (last.id, 1), (a.id, 2), (b.id, 3)]
+        assert await _positions(db_session, queue.id) == [(first.id, 1), (last.id, 2), (a.id, 3), (b.id, 4)]
 
     @pytest.mark.parametrize("start", [0, 1])
     async def test_a_block_already_at_the_bottom_is_a_noop(self, db_session, queue, start):

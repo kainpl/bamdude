@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Literal
+from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, Field, computed_field, field_serializer, field_validator, model_validator
 
 from backend.app.schemas.archive import ArchivePartDefective, ArchivePartRow
 from backend.app.schemas.auto_stock_spool import AutoStockSpoolPolicy
@@ -61,6 +62,108 @@ class BackupCompatibilityApplyRequest(BaseModel):
     """Bulk re-advertise. Preview by default — a real apply must be asked for."""
 
     dry_run: bool = True
+
+
+# ---- WLED (N02, upstream #3124): the per-printer preset mapping; ``services/wled.py`` acts on it ----
+
+
+def _mask_url_login(url: str | None) -> str | None:
+    """A stored URL with its login secret masked (upstream ``schemas/printer.py``, N02 A6).
+
+    One URL, not a log line: the login runs to the last ``@`` before the
+    first ``/`` after the scheme, whitespace, ``?`` and ``#`` included (when
+    in doubt it is masked). The user part up to the first ``:`` survives;
+    without a ``:`` the login may be a token and goes whole. Used for the
+    stored WLED URL only: input refuses a login, so only a row written
+    another way can carry one.
+    """
+    if not url or "://" not in url:
+        return url
+    start = url.index("://") + 3
+    slash = url.find("/", start)
+    end = len(url) if slash == -1 else slash
+    if "@" not in url[start:end]:
+        return url
+    login, host = url[start:end].rsplit("@", 1)
+    shown = f"{login.split(':', 1)[0]}:[REDACTED]" if ":" in login else "[REDACTED]"
+    return f"{url[:start]}{shown}@{host}{url[end:]}"
+
+
+class WLEDPresets(BaseModel):
+    idle: int | None = Field(default=None, ge=1, le=250)
+    prepare: int | None = Field(default=None, ge=1, le=250)
+    printing: int | None = Field(default=None, ge=1, le=250)
+    paused: int | None = Field(default=None, ge=1, le=250)
+    finished: int | None = Field(default=None, ge=1, le=250)
+    error: int | None = Field(default=None, ge=1, le=250)
+    queue_waiting: int | None = Field(default=None, ge=1, le=250)
+    filament_problem: int | None = Field(default=None, ge=1, le=250)
+    hms_error: int | None = Field(default=None, ge=1, le=250)
+    offline: int | None = Field(default=None, ge=1, le=250)
+
+
+class WLEDStoredConfig(BaseModel):
+    enabled: bool = False
+    base_url: str | None = None
+    presets: WLEDPresets = Field(default_factory=WLEDPresets)
+    finished_timeout_seconds: int | None = Field(default=None, ge=0, le=86400)
+
+    @field_serializer("base_url")
+    def _mask_stored_url_login(self, value: str | None) -> str | None:
+        return _mask_url_login(value)
+
+
+class WLEDConfig(WLEDStoredConfig):
+    base_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("base_url")
+    @classmethod
+    def _validate_base_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().rstrip("/")
+        if not normalized:
+            return None
+
+        from backend.app.api.routes._url_safety import assert_safe_lan_service_url
+
+        assert_safe_lan_service_url(normalized, label="WLED URL")
+        parsed = urlparse(normalized)
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("WLED URL must not include credentials")
+        return normalized
+
+    @model_validator(mode="after")
+    def _require_base_url_when_enabled(self):
+        if self.enabled and not self.base_url:
+            raise ValueError("base_url is required when WLED is enabled")
+        return self
+
+
+class WLEDPreset(BaseModel):
+    id: int
+    name: str
+
+
+class WLEDPresetListRequest(BaseModel):
+    base_url: str = Field(max_length=500)
+
+    @field_validator("base_url")
+    @classmethod
+    def _validate_base_url(cls, value: str) -> str:
+        normalized = WLEDConfig._validate_base_url(value)
+        if not normalized:
+            raise ValueError("base_url is required")
+        return normalized
+
+
+class WLEDPresetTestRequest(WLEDPresetListRequest):
+    preset_id: int = Field(ge=1, le=250)
+
+
+class WLEDConnectionInfo(BaseModel):
+    name: str | None = None
+    version: str | None = None
 
 
 class PrinterBase(BaseModel):
@@ -126,6 +229,7 @@ class PrinterCreate(PrinterBase):
     # ignored, and the switch came back off. Same shape as the PATCH: the
     # namespace is written whole or not at all (then the column default).
     ams_policies: AmsPoliciesPatch | None = None
+    wled_config: WLEDConfig | None = None
 
 
 class PlateDetectionROI(BaseModel):
@@ -163,6 +267,11 @@ class PrinterUpdate(IgnoresNullForRequiredColumns):
     print_hours_offset: float | None = None
     # A nullable column: an explicit null clears the rate (wear off for this printer).
     wear_cost_per_hour: float | None = Field(default=None, ge=0, le=100000)
+    # Place in the AutoQueue printer order when it is "priority" (upstream #2915): lowest first.
+    # A nullable column: an explicit null clears it (the printer goes last).
+    dispatch_priority: int | None = Field(default=None, ge=0, le=100000)
+    # Input shape validates the URL (N02); a nullable column, so an explicit null clears it.
+    wled_config: WLEDConfig | None = None
     external_camera_url: str | None = None
     external_camera_type: str | None = None
     external_camera_enabled: bool | None = None
@@ -196,6 +305,10 @@ class PrinterResponse(PrinterBase):
     # ``tag_ids`` (inherited) for what a form posts back.
     tags: list[PrinterTagOut] = Field(default_factory=list)
     archived: bool = False
+    # Not in PrinterBase: set in Edit Printer only, as upstream (#2915).
+    dispatch_priority: int | None = None
+    # The stored shape (N02): one bad stored URL cannot break GET /printers, and a stored login is masked.
+    wled_config: WLEDStoredConfig | None = None
     # The persisted intent, not the live handler — which is what the support
     # bundle's checkbox list wants: "what did the operator switch on".
     mqtt_recording: bool = False
@@ -388,6 +501,18 @@ class AMSTray(BaseModel):
         return routing_filament_type(self.tray_type, self.tray_info_idx) or None
 
 
+class AMSDryingZone(BaseModel):
+    """One drying zone of a rack AMS (AMS 3H / 3P), Studio's ``DevAmsZone`` — shown, not acted on."""
+
+    zone_id: int = 0
+    slots: list[int] = []  # the unit's slots (0-based) in this zone
+    temp: float | None = None
+    humidity: int | None = None  # percent
+    dry_status: int = 0  # ``info`` bits 4-7, as a unit's
+    dry_time: int = 0  # minutes remaining
+    can_dry: bool = False  # exactly two slots (``DevAmsZone::SupportDrying``)
+
+
 class AMSUnit(BaseModel):
     id: int
     humidity: int | None = None
@@ -404,6 +529,14 @@ class AMSUnit(BaseModel):
     dry_target_temp: int | None = None  # Active-cycle target °C (Bambu doesn't echo this)
     dry_filament: str | None = None  # Active-cycle filament name we sent
     module_type: str = ""  # "ams", "n3f", "n3s"
+    # Studio's ``DevAmsType`` (``info`` bits 0-3; utils/tray_ids.AmsType): 1 AMS,
+    # 2 Lite, 3 AMS 2 Pro, 4 AMS-HT, 5 A2L Lite, 6 AMS 3H, 7 AMS 3P.
+    ams_type: int | None = None
+    slot_count: int = 0  # slots the unit reported (a rack AMS has one per PrintTool)
+    is_rack_ams: bool = False  # AMS 3H / AMS 3P
+    drying_zones: list[AMSDryingZone] = []  # rack AMS only
+    # A rack AMS with its dryer: an AMS 3H's two-slot zone, an AMS 3P's P3C "ht" module.
+    rack_dryer: bool = False
 
 
 class NozzleInfoResponse(BaseModel):
@@ -413,7 +546,12 @@ class NozzleInfoResponse(BaseModel):
 
 
 class NozzleRackSlot(BaseModel):
-    """H2C nozzle rack slot (6-position tool-changer dock)."""
+    """A nozzle rack hotend: the H2C's six docks, or a direct-connected rack's (H3C, P3C) PrintTools.
+
+    ``id`` below 0x10 is a hotend on a toolhead, 0x10 and up one in the rack
+    (Studio ``DevNozzleSystem``); ``addr_id`` is a direct rack's fixed dock
+    0..N-1, shown as PrintTool ``addr_id + 1``.
+    """
 
     id: int = 0
     nozzle_type: str = ""
@@ -428,6 +566,13 @@ class NozzleRackSlot(BaseModel):
     # The nozzle's own counters, as BambuStudio reads them (None = not reported):
     print_time_s: int | None = None  # seconds this nozzle has printed ("p_t")
     switch_count: int | None = None  # times it was switched into use ("c_t")
+    # A direct-connected rack (None elsewhere):
+    addr_id: int | None = None  # the dock 0..N-1
+    print_tool: int | None = None  # addr_id + 1, as a person reads it
+    current_temp: float | None = None  # this hotend's own temperature
+    target_temp: float | None = None
+    temp_status: int | None = None  # 0 idle, 1 heating, 2 keeping, 3 cooling (``stat`` bits 3-4)
+    bind_ams: list[int] | None = None  # sub-AMS units bound to this hotend
 
 
 class AirductFan(BaseModel):
@@ -637,12 +782,24 @@ class PrinterStatus(BaseModel):
     extruder_slots: dict[str, ExtruderSlotResponse] = {}
     # BS ``ams_preload_version`` (``fun2`` bits 21-22), None until reported.
     ams_preload_version: int | None = None
-    # Currently loaded tray (global ID): 254 = external spool, 255 = no filament
+    # Currently loaded tray (global ID, utils/tray_ids): an external input's own
+    # id (254/255; 247-255 on a direct rack), 255 = no filament
     tray_now: int = 255
+    # A direct-connected nozzle rack (H3C, P3C): one toolhead with ``rack_size``
+    # PrintTools, one external input each (utils/tray_ids.TrayLayout).
+    direct_rack: bool = False
+    rack_size: int = 0
+    # A direct rack: ``tray_now`` 255 is PrintTool 1's input, not "nothing" — the
+    # toolhead's ``snow`` said so (utils/tray_ids.TrayLayout.main_input_loaded).
+    direct_rack_input_loaded: bool = False
+    # A direct rack: each tray's load / unload / RFID verdict
+    # (``services/direct_rack_actions`` — Bambu Studio's per-tray rule, the routes
+    # refuse by it) and the running filament change with its hand-step prompt.
+    rack_slot_actions: list[dict] = []
+    filament_change: dict | None = None
     # Runout / filament-replacement guidance (upstream #2587). Populated only while
-    # the print is PAUSED. Both are globalised tray IDs (ams_id*4+slot, or 128-135
-    # for AMS-HT, or 254 for external) so the frontend can highlight them with the
-    # same logic it uses for tray_now:
+    # the print is PAUSED. Both are global tray IDs (utils/tray_ids) so the
+    # frontend can highlight them with the same logic it uses for tray_now:
     #   expected_tray = the slot the firmware now expects filament in (from tray_tar).
     #                   None when idle, not paused, or the slot can't be resolved
     #                   (multi-AMS ambiguity) — the UI then says "check the printer".

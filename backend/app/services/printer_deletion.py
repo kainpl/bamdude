@@ -31,6 +31,10 @@ logger = logging.getLogger(__name__)
 #: here dropped the mapping of whichever archive shared the deleted printer's number.
 _ID_KEYED = (
     ("backend.app.services.printer_manager", "printer_manager._awaiting_plate_clear"),
+    # N02: a printer's WLED mapping, plate flag and runtime; a dropped runtime's cleanup() cancels its tasks.
+    ("backend.app.services.wled", "wled_manager._configs"),
+    ("backend.app.services.wled", "wled_manager._require_plate_clear"),
+    ("backend.app.services.wled", "wled_manager._runtime"),
     ("backend.app.services.printer_manager", "printer_manager._last_trays"),
     ("backend.app.services.slot_unlink_hold", "_holds"),
     ("backend.app.services.slot_unlink_hold", "_recheck_tasks"),
@@ -94,6 +98,7 @@ _ID_KEYED = (
     ("backend.app.services.obico_detection", "obico_detection_service._alerted"),
     ("backend.app.services.obico_detection", "obico_detection_service._notified_at"),
     ("backend.app.services.obico_detection", "obico_detection_service._baselines"),
+    ("backend.app.services.octoeverywhere_detection", "octoeverywhere_detection_service._states"),
     ("backend.app.services.print_scheduler", "scheduler._dispatch_holds"),
     ("backend.app.services.print_scheduler", "scheduler._drying_in_progress"),
     ("backend.app.services.print_scheduler", "scheduler._scheduled_drying_printers"),
@@ -111,6 +116,7 @@ _ID_KEYED = (
     ("backend.app.services.chamber_history", "_history"),
     ("backend.app.services.pause_warning", "_runs"),
     ("backend.app.services.mqtt_relay", "mqtt_relay._last_printer_status"),
+    ("backend.app.services.mqtt_relay", "mqtt_relay._last_printer_connected"),
     ("backend.app.services.mqtt_relay", "mqtt_relay._last_status_payload"),
     ("backend.app.services.timelapse_files", "_listing_answered"),
     ("backend.app.services.macro_trigger", "_fired_layer_macros"),

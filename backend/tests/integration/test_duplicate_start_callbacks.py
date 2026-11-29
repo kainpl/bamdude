@@ -263,7 +263,10 @@ async def test_reconnect_before_publication_preserves_the_new_run(
             {"print": {"gcode_state": "RUNNING", "gcode_file": "b.3mf", "subtask_id": "200", "layer_num": layer}}
         )
     async with factory() as witness:
-        archives = list(await witness.scalars(select(PrintArchive).where(PrintArchive.printer_id == p.id)))
+        # Ordered: without ORDER BY the database may hand the two rows back either way.
+        archives = list(
+            await witness.scalars(select(PrintArchive).where(PrintArchive.printer_id == p.id).order_by(PrintArchive.id))
+        )
         claims = list(await witness.scalars(select(PrintQueueItem).where(PrintQueueItem.status == "printing")))
         queue = await witness.get(PrinterQueue, q.id)
     assert [x.subtask_id for x in archives] == ["100", "200"]

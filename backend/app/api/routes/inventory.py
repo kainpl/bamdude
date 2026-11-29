@@ -17,12 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.app.api.routes.cloud import resolve_api_key_cloud_owner
-from backend.app.core.api_key_scope import key_printer_scope
 from backend.app.core.auth import RequireAnyPermission, RequirePermission, require_permission
 from backend.app.core.catalog_defaults import DEFAULT_COLOR_CATALOG, DEFAULT_SPOOL_CATALOG
 from backend.app.core.config import APP_VERSION
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.core.printer_scope import request_key_listed
 from backend.app.core.websocket import ws_manager
 from backend.app.models.ams_label import AmsLabel
 from backend.app.models.color_catalog import ColorCatalogEntry
@@ -90,7 +90,9 @@ from backend.app.services.spool_csv import (
     MAX_CSV_IMPORT_BYTES,
     ImportPreview,
     ImportResult,
+    hold_spool_numbers,
     parse_and_validate,
+    persist_import,
     serialize,
 )
 from backend.app.services.spool_label_identity import (
@@ -103,7 +105,8 @@ from backend.app.services.spoolman import SpoolmanClient, get_spoolman_client, i
 from backend.app.services.tag_conflict import tag_already_linked
 from backend.app.utils.filament_remaining import grams_used
 from backend.app.utils.spreadsheet import csv_literal
-from backend.app.utils.tag_normalization import normalize_tag_uid, normalize_tray_uuid
+from backend.app.utils.tag_normalization import is_bambu_tray_uuid, normalize_tag_uid, normalize_tray_uuid
+from backend.app.utils.tray_ids import external_tray_id
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +267,8 @@ async def apply_spool_to_slot_via_mqtt(
     client = printer_manager.get_client(printer_id)
     if client is None:
         return False
+    # A rack AMS slot / a direct rack's external input (H3C, P3C) is configured in
+    # Studio's form like any slot, its K-profile included (N01 stages B and C).
 
     state = printer_manager.get_status(printer_id)
 
@@ -1596,7 +1601,7 @@ async def list_spools(
     if sort_key in {"temperature", "humidity", "battery"} and sort_direction in {"asc", "desc"}:
         # Storage readings are a separate permission domain. A printer-scoped
         # key cannot inspect storage at all, even indirectly through ordering.
-        if key_printer_scope(request) is not None:
+        if request_key_listed(request):
             raise HTTPException(403, "A printer-scoped API key cannot sort storage conditions")
         authorization = request.headers.get("authorization", "")
         bearer = authorization.split(" ", 1)[1] if authorization.lower().startswith("bearer ") else None
@@ -2058,11 +2063,11 @@ async def import_spools_csv(
     if dry_run:
         return preview
 
-    created = 0
-    for row in preview.rows:
-        if row.status == "valid" and row.spool is not None:
-            db.add(Spool(**row.spool))
-            created += 1
+    # The numbers a file keeps (C32) are decided again under the spool table's write
+    # lock: the reads above end first, so SQLite's writer comes before the counters are read.
+    await db.commit()
+    await hold_spool_numbers(db)
+    created = await persist_import(db, preview.rows)
 
     if created:
         await db.commit()
@@ -2094,11 +2099,17 @@ async def lookup_spool_by_tag(
     key (``inventory:update``) can read a spool back without widening the global
     read scope (upstream Bambuddy #1663). Declared before ``/spools/{spool_id}``
     so the literal path isn't captured by the integer param route.
+
+    A ``tray_uuid`` no Bambu tag can carry (``is_bambu_tray_uuid``, upstream
+    12e543b1b) matches nothing: the lookup goes by ``tag_uid`` alone.
     """
     normalized_tray_uuid = normalize_tray_uuid(tray_uuid) or None
     normalized_tag_uid = normalize_tag_uid(tag_uid) or None
     if not normalized_tray_uuid and not normalized_tag_uid:
         raise HTTPException(400, "Provide tray_uuid and/or tag_uid")
+    if normalized_tray_uuid and not is_bambu_tray_uuid(normalized_tray_uuid):
+        logger.warning("Tag lookup: tray_uuid %s is not a Bambu tray UUID; matching by tag_uid", normalized_tray_uuid)
+        normalized_tray_uuid = None
     base_query = select(Spool).options(selectinload(Spool.k_profiles))
     if not include_archived:
         base_query = base_query.where(Spool.archived_at.is_(None))
@@ -2890,17 +2901,22 @@ async def get_replacement_window(
 
 @router.get("/assignments", response_model=list[SpoolAssignmentResponse])
 async def list_assignments(
+    request: Request,
     printer_id: int | None = None,
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_VIEW_ASSIGNMENTS),
 ):
-    """List spool assignments, optionally filtered by printer."""
+    """List spool assignments, optionally filtered by printer — the slots of the printers the
+    caller reaches (N62: another team's slot is not shown; its spool stays in the inventory)."""
+    from backend.app.core.printer_scope import request_printer_scope, where_strict
     from backend.app.services.printer_manager import printer_manager
 
     query = select(SpoolAssignment).options(
         selectinload(SpoolAssignment.spool).selectinload(Spool.k_profiles),
         selectinload(SpoolAssignment.printer),
     )
+    if (in_scope := where_strict(request_printer_scope(request), SpoolAssignment.printer_id)) is not None:
+        query = query.where(in_scope)
     if printer_id is not None:
         query = query.where(SpoolAssignment.printer_id == printer_id)
     result = await db.execute(query)
@@ -2958,11 +2974,13 @@ async def _refuse_in_spoolman_mode(db: AsyncSession) -> None:
     whenever Spoolman was enabled but unreachable — was never cleared and
     reached the card, the Inventory page, the print dialog, the journal's
     restart seed and the missing-assignment warning (upstream 62fad59fd, #3430).
-    Decided by the setting, not by whether Spoolman answers.
+    Decided by the setting, not by whether Spoolman answers — read as committed, so the
+    second ask under a door's slot-ledger write sees a switch made since its first
+    (C047 acceptance A08).
     """
-    from backend.app.api.routes.settings import get_setting  # noqa: PLC0415
+    from backend.app.services import spoolman_source_changes  # noqa: PLC0415
 
-    if (await get_setting(db, "spoolman_enabled") or "").lower() == "true":
+    if await spoolman_source_changes.mode_on(db):
         raise HTTPException(
             status_code=409,
             detail={
@@ -2993,7 +3011,7 @@ async def assign_spool(
 
     from contextlib import AsyncExitStack
 
-    from backend.app.services import spool_single_slot
+    from backend.app.services import spool_single_slot, spoolman_activity
 
     # A spool sits in one slot: assigning it here takes it out of its other
     # slots, and the rows of ANOTHER printer are deleted under that printer's
@@ -3005,8 +3023,17 @@ async def assign_spool(
         {data.printer_id, *await spool_single_slot.printers_holding(db, spool_id=data.spool_id, keep=keep)}
     )
 
-    # A manual answer must not race insertion/RFID reconciliation on this slot.
+    # A manual answer must not race insertion/RFID reconciliation on this slot. The journal
+    # write inside is a first Spoolman fact: its admission is waited for BEFORE the lanes, so a
+    # change of the Spoolman database never keeps them taken (C047 acceptance A05). The row is a
+    # write of the built-in ledger: the mode is asked again under its record, which a switch to
+    # Spoolman waits for before it empties that ledger (A08). The record comes first: a door
+    # waiting for a switch then holds no first evidence its new address would take for a
+    # print's (A10).
     async with AsyncExitStack() as locks:
+        await locks.enter_async_context(spoolman_activity.slot_write("spool_assignment"))
+        await locks.enter_async_context(spoolman_activity.first_evidence("spool_assignment"))
+        await _refuse_in_spoolman_mode(db)
         for printer_id in lock_ids:
             await locks.enter_async_context(_get_ams_assignment_lock(printer_id))
         response, vacated = await _assign_spool(data, db, preset_owner, locked=set(lock_ids))
@@ -3014,11 +3041,18 @@ async def assign_spool(
     return response
 
 
+def _slot_needs_layout_check(layout, ams_id: int, tray_id: int) -> bool:
+    """Whether a requested slot is checked against the printer's layout: a direct rack's, or a rack-only slot form."""
+    from backend.app.utils.tray_ids import EXTERNAL_AMS_ID, is_zmulti
+
+    return layout.direct_rack or is_zmulti(layout.ams_type(ams_id)) or (ams_id == EXTERNAL_AMS_ID and tray_id >= 2)
+
+
 async def _assign_spool(
     data: SpoolAssignmentCreate, db: AsyncSession, preset_owner: User | None, *, locked: set[int] | None = None
 ):
     from backend.app.services import spool_single_slot
-    from backend.app.services.printer_manager import printer_manager
+    from backend.app.services.printer_manager import printer_manager, tray_layout_of
 
     keep = (data.printer_id, data.ams_id, data.tray_id)
     locked = {data.printer_id} if locked is None else locked
@@ -3027,6 +3061,17 @@ async def _assign_spool(
         if preset_owner is not None and preset_owner.has_permission(Permission.CLOUD_AUTH.value)
         else None
     )
+
+    # 0. The slot must be one this printer has (utils/tray_ids): a rack AMS
+    # slot within the rack, a rack's external input within its PrintTools.
+    # Other printers are as before — no slot of theirs is refused here.
+    # With the printer's model, as the Spoolman door asks: an offline H3C keeps its rack.
+    printer_model = (await db.execute(select(Printer.model).where(Printer.id == data.printer_id))).scalar_one_or_none()
+    layout = tray_layout_of(data.printer_id, printer_manager, printer_model)
+    if _slot_needs_layout_check(layout, data.ams_id, data.tray_id) and not layout.accepts_slot(
+        data.ams_id, data.tray_id
+    ):
+        raise HTTPException(422, "This printer has no such slot")
 
     # 1. Validate spool exists and is not archived
     if data.label_key is not None:
@@ -3066,7 +3111,7 @@ async def _assign_spool(
         if data.ams_id == 255:
             # External slot: look up tray from vt_tray by global ID
             vt_tray = state.raw_data.get("vt_tray") or []
-            ext_id = data.tray_id + 254  # 0→254, 1→255
+            ext_id = external_tray_id(data.tray_id)  # 0→254, 1→255, 2..8→247..253
             for vt in vt_tray:
                 if isinstance(vt, dict) and int(vt.get("id", 254)) == ext_id:
                     fingerprint_color = vt.get("tray_color", "")
@@ -3250,6 +3295,8 @@ async def _assign_spool(
     slot_is_definitely_empty = firmware_says_empty(tray_has_spool, tray_state)
     configured = False
     pending_config = slot_is_definitely_empty
+    # A rack AMS slot / a rack's external input (H3C, P3C) is configured like any
+    # slot since N01 stage B (Studio's form, ``direct_rack.filament_setting_ids``).
 
     if slot_is_definitely_empty:
         logger.info(
@@ -3428,6 +3475,10 @@ async def link_tag_to_spool(
 
     A tag another active spool already carries is refused with the shared
     ``tag_already_linked`` 409 naming that spool (upstream #3110).
+
+    A ``tray_uuid`` no Bambu tag can carry (``is_bambu_tray_uuid``, upstream
+    12e543b1b) is not linked: beside a ``tag_uid`` it is dropped and the spool
+    keeps the tray UUID it had; alone it is refused (422).
     """
     result = await db.execute(select(Spool).options(selectinload(Spool.k_profiles)).where(Spool.id == spool_id))
     spool = result.scalar_one_or_none()
@@ -3441,6 +3492,17 @@ async def link_tag_to_spool(
 
     _validate_tag_input(data.tag_uid, normalized_tag_uid, "tag_uid")
     _validate_tag_input(data.tray_uuid, normalized_tray_uuid, "tray_uuid", exact_len=32)
+    if normalized_tray_uuid and not is_bambu_tray_uuid(normalized_tray_uuid):
+        if not normalized_tag_uid:
+            raise HTTPException(422, "tray_uuid is not a Bambu tray UUID")
+        logger.warning(
+            "Link tag: tray_uuid %s for spool %d is not a Bambu tray UUID; linking the tag UID only",
+            normalized_tray_uuid,
+            spool_id,
+        )
+        # As if it had not been sent: the spool's own tray UUID stays.
+        data = data.model_copy(update={"tray_uuid": None})
+        normalized_tray_uuid = None
 
     # Check for conflicts: tag already linked to another active spool.
     #
@@ -3515,12 +3577,14 @@ async def link_tag_to_spool(
 
 @router.get("/spools/{spool_id}/usage", response_model=list[SpoolUsageHistoryResponse])
 async def get_spool_usage_history(
+    request: Request,
     spool_id: int,
     limit: int = 50,
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_READ),
 ):
-    """Get usage history for a specific spool."""
+    """Get usage history for a specific spool — its prints on the printers the caller reaches,
+    and the corrections of no printer (N62)."""
     from backend.app.models.spool_usage_history import SpoolUsageHistory
 
     # Verify spool exists
@@ -3530,7 +3594,7 @@ async def get_spool_usage_history(
 
     result = await db.execute(
         select(SpoolUsageHistory)
-        .where(SpoolUsageHistory.spool_id == spool_id)
+        .where(SpoolUsageHistory.spool_id == spool_id, *_usage_scope(request, SpoolUsageHistory.printer_id))
         # id breaks the tie: a runout close-out lands in the same second as
         # the print's own rows, and date alone shows them in random order
         .order_by(SpoolUsageHistory.created_at.desc(), SpoolUsageHistory.id.desc())
@@ -3542,8 +3606,17 @@ async def get_spool_usage_history(
 _USAGE_PRINTER_ID_PATTERN = r"^(__none__|\d+)$"
 
 
+def _usage_scope(request: Request, column) -> list:
+    """N62: usage rows of the printers the caller reaches, and those of no printer."""
+    from backend.app.core.printer_scope import request_printer_scope, where as printer_scope_where
+
+    clause = printer_scope_where(request_printer_scope(request), column)
+    return [] if clause is None else [clause]
+
+
 @router.get("/usage/facets", response_model=SpoolUsageFacets)
 async def get_usage_history_facets(
+    request: Request,
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_READ),
 ):
@@ -3553,7 +3626,9 @@ async def get_usage_history_facets(
     ``spool_usage_service.usage_facets``. Declared before the plain ``/usage``
     route so the literal path segment matches here.
     """
-    facets = await spool_usage_service.usage_facets(db, filters=[])
+    from backend.app.models.spool_usage_history import SpoolUsageHistory
+
+    facets = await spool_usage_service.usage_facets(db, filters=_usage_scope(request, SpoolUsageHistory.printer_id))
     return SpoolUsageFacets(
         statuses=facets["statuses"],
         printers=[SpoolUsageFacetPrinter(**row) for row in facets["printers"]],
@@ -3564,6 +3639,7 @@ async def get_usage_history_facets(
 
 @router.get("/usage", response_model=None)
 async def get_all_usage_history(
+    request: Request,
     limit: int = 100,
     printer_id: str | None = Query(
         None,
@@ -3634,6 +3710,7 @@ async def get_all_usage_history(
             query = query.where(SpoolUsageHistory.printer_id.is_(None))
         elif printer_id is not None:
             query = query.where(SpoolUsageHistory.printer_id == int(printer_id))
+        query = query.where(*_usage_scope(request, SpoolUsageHistory.printer_id))
         result = await db.execute(query)
         return [SpoolUsageHistoryResponse.model_validate(row) for row in result.scalars().all()]
 
@@ -3650,6 +3727,9 @@ async def get_all_usage_history(
         date_to=date_to,
         q=q,
     )
+    from backend.app.models.spool_usage_history import SpoolUsageHistory
+
+    filters.extend(_usage_scope(request, SpoolUsageHistory.printer_id))
 
     offset, page_limit = (0, None) if all else ((page - 1) * per_page, per_page)
 
@@ -3819,6 +3899,7 @@ async def delete_spool_usage_record(
 
 @router.post("/sync-ams-weights")
 async def sync_weights_from_ams(
+    request: Request,
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_UPDATE),
 ):
@@ -3832,15 +3913,19 @@ async def sync_weights_from_ams(
     counted in ``skipped_printers``: the print's own filament is still to be charged, and the AMS
     reading already contains part of it.
     """
-    from backend.app.services.printer_manager import printer_manager
-    from backend.app.services.usage_tracker import print_is_unbooked, sync_spool_weight_from_ams
-
     # Ascending spool id: every write below holds its spool's row until the
     # commit, so two requests walking the rows in different orders could hold
     # them crosswise on PostgreSQL. One order for all of them.
+    from backend.app.core.printer_scope import request_printer_scope, where_strict
+    from backend.app.services.printer_manager import printer_manager
+    from backend.app.services.usage_tracker import print_is_unbooked, sync_spool_weight_from_ams
+
+    # N62: the slots of the printers the caller reaches.
+    in_scope = where_strict(request_printer_scope(request), SpoolAssignment.printer_id)
     result = await db.execute(
         select(SpoolAssignment)
         .options(selectinload(SpoolAssignment.spool))
+        .where(*([in_scope] if in_scope is not None else []))
         .order_by(SpoolAssignment.spool_id, SpoolAssignment.id)
     )
     assignments = list(result.scalars().all())
@@ -4686,21 +4771,29 @@ async def create_spool_from_slot(
     # AMS callback's own RFID pass, may have made this reel's spool a moment ago. Without the lock the
     # second request answered 500 on PostgreSQL; without the second look SQLite ended with two spools
     # carrying one tag, the first of them out of its slot. Nothing was written yet, so nothing is held
-    # while this waits.
-    async with _get_ams_assignment_lock(req.printer_id):
-        spool = await get_spool_by_tag(db, tray.get("tag_uid", ""), tray.get("tray_uuid", ""))
-        if spool is None:
-            spool = await create_spool_from_tray(db, tray)
-        await auto_assign_spool(
-            req.printer_id,
-            req.ams_id,
-            req.tray_id,
-            spool,
-            printer_manager,
-            db,
-            tray_info_idx=tray.get("tray_info_idx", ""),
-        )
-        await db.commit()
+    # while this waits. The assignment may journal the slot's reel — a first Spoolman fact when a
+    # Spoolman binding is still on file — so its admission comes before the lane, and the mode
+    # read above is asked again under it (C047 acceptance A07) and under the slot-ledger write a
+    # switch of the mode waits for before it empties this ledger (A08), taken first (A10).
+    from backend.app.services import spoolman_activity
+
+    await db.commit()  # no read transaction is carried into the wait
+    async with spoolman_activity.slot_write("rfid_from_slot"), spoolman_activity.first_evidence("rfid_from_slot"):
+        await _refuse_in_spoolman_mode(db)
+        async with _get_ams_assignment_lock(req.printer_id):
+            spool = await get_spool_by_tag(db, tray.get("tag_uid", ""), tray.get("tray_uuid", ""))
+            if spool is None:
+                spool = await create_spool_from_tray(db, tray)
+            await auto_assign_spool(
+                req.printer_id,
+                req.ams_id,
+                req.tray_id,
+                spool,
+                printer_manager,
+                db,
+                tray_info_idx=tray.get("tray_info_idx", ""),
+            )
+            await db.commit()
     # A reel whose spool already existed may have had rows on other printers
     # (one spool, one slot): vacated under those printers' locks, this one released.
     from backend.app.services import spool_single_slot

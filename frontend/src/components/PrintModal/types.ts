@@ -1,4 +1,4 @@
-import type { AutoQueueItem, FilamentRoutingSnapshot, FeedPolicy, CalibrationMode, PrintQueueItem, Printer, PrinterRoutingChannel, TrackSwitchPlan } from '../../api/client';
+import type { AutoQueueItem, FilamentRoutingSnapshot, FeedPolicy, CalibrationMode, PrintQueueItem, Printer, PrinterRoutingChannel, RoutingNotice, TrackSwitchPlan } from '../../api/client';
 import type { AutoCalibrationCaps } from '../../utils/printerCapabilities';
 
 /**
@@ -154,6 +154,18 @@ export interface PrintModalProps {
    *  answer can produce many. Reported so a copy run can re-form the blocks the
    *  source queue had; nothing else needs it. */
   onQueued?: (createdItemIds: number[]) => void;
+  /** The «Run next» rows earlier dialogs of the same run put on this printer. A «Run next»
+   *  submit names them, and the server puts this block behind the last one still pending —
+   *  without it each file of a multi-file run went IN FRONT of the one before (N03, upstream
+   *  #3471). Only «Run next» rows: an end row as anchor would send the block to the end. */
+  nextBlockAnchors?: (printerId: number) => number[];
+  /** A «Run next» request for one printer succeeded — reported per request, so the rows of
+   *  a partly failed submit count too. */
+  onNextBlockQueued?: (printerId: number, createdItemIds: number[]) => void;
+  /** The run's files are sliced for several printer models: offer Calculate (the order
+   *  planner splits the same parts between models — our answer to upstream's
+   *  "alternatives"). Called when the operator takes it; the caller ends the run. */
+  onComputeOrderInstead?: () => void;
   /** Submit without rendering once the dialog is ready and nothing is
    *  ambiguous. The modal still owns the payload — this only removes the
    *  click. Falls back to rendering on a settled unknown or refusal from the
@@ -526,6 +538,8 @@ export interface FilamentMappingProps {
   routingReason?: string;
   routingChannels?: PrinterRoutingChannel[];
   routingDualNozzle?: boolean;
+  /** A direct rack's plan notices that name no one channel (two sources on one PrintTool). */
+  routingNotices?: RoutingNotice[];
   printerId: number;
   /** Pre-fetched filament requirements data */
   filamentReqs: FilamentReqsData | undefined;

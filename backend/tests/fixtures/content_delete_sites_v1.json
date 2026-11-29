@@ -114,6 +114,22 @@
     },
     {
       "site": [
+        "api/routes/external_links.py::delete_external_link",
+        "sqlalchemy.delete",
+        "backend.app.models.external_link.ExternalLinkBadge"
+      ],
+      "owner_policy": "Outside C parent purge: api/routes/external_links.py::delete_external_link removes the link's app-reported count in the link's own transaction (SQLite runs without PRAGMA foreign_keys, so the CASCADE does not); any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "api/routes/external_links.py::update_external_link",
+        "sqlalchemy.delete",
+        "backend.app.models.external_link.ExternalLinkBadge"
+      ],
+      "owner_policy": "Outside C parent purge: api/routes/external_links.py::update_external_link drops the app-reported count when the link's address changes: the count belongs to the address it was reported for; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "api/routes/filament_calibration.py::delete_calibration",
         "db.delete",
         "row"
@@ -604,17 +620,25 @@
       "site": [
         "api/routes/notifications.py::delete_notification_provider",
         "sqlalchemy.delete",
-        "backend.app.models.telegram_chat.TelegramChat"
+        "backend.app.models.notification_live_activity.NotificationLiveActivity"
       ],
-      "owner_policy": "Outside C parent purge: api/routes/notifications.py::delete_notification_provider retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+      "owner_policy": "Outside C parent purge: N48 removes a deleted Notify! provider's own Live Activity ownership rows in the provider delete transaction, after their remote cleanup was queued; not an application parent deletion"
     },
     {
       "site": [
-        "api/routes/orca_cloud.py::_upsert_settings",
-        "db.delete",
-        "row"
+        "api/routes/notifications.py::delete_notification_provider",
+        "sqlalchemy.delete",
+        "backend.app.models.notification_lock_screen_widget.NotificationLockScreenWidget"
       ],
-      "owner_policy": "Outside C parent purge: api/routes/orca_cloud.py::_upsert_settings retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+      "owner_policy": "Outside C parent purge: N48 removes a deleted Notify! provider's own Lock Screen widget ownership rows in the provider delete transaction, after their remote cleanup was queued; not an application parent deletion"
+    },
+    {
+      "site": [
+        "api/routes/notifications.py::delete_notification_provider",
+        "sqlalchemy.delete",
+        "backend.app.models.telegram_chat.TelegramChat"
+      ],
+      "owner_policy": "Outside C parent purge: api/routes/notifications.py::delete_notification_provider retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
     },
     {
       "site": [
@@ -685,14 +709,6 @@
         "api/routes/printers.py::_delete_printer_queue_rows",
         "sqlalchemy.delete",
         "backend.app.models.ha_sensor_history.HASensorHistory"
-      ],
-      "owner_policy": "C-D04: existing owned shutdown before per-archive guarded deletion; no raw fallback or archive ORM cascade; explicit queue/JSON references (G03 B: moved into its lane-holding helper, A21 / A22)"
-    },
-    {
-      "site": [
-        "api/routes/printers.py::_delete_printer_queue_rows",
-        "sqlalchemy.delete",
-        "backend.app.models.maintenance.MaintenanceHistory"
       ],
       "owner_policy": "C-D04: existing owned shutdown before per-archive guarded deletion; no raw fallback or archive ORM cascade; explicit queue/JSON references (G03 B: moved into its lane-holding helper, A21 / A22)"
     },
@@ -842,15 +858,7 @@
     },
     {
       "site": [
-        "api/routes/settings.py::clear_stray_builtin_assignments",
-        "sqlalchemy.delete",
-        "backend.app.models.spool_assignment.SpoolAssignment"
-      ],
-      "owner_policy": "Outside C parent purge: api/routes/settings.py::clear_stray_builtin_assignments retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
-    },
-    {
-      "site": [
-        "api/routes/settings.py::reset_settings",
+        "api/routes/settings.py::_reset_settings",
         "db.delete",
         "setting"
       ],
@@ -858,19 +866,11 @@
     },
     {
       "site": [
-        "api/routes/settings.py::update_spoolman_settings",
+        "api/routes/settings.py::clear_stray_builtin_assignments",
         "sqlalchemy.delete",
         "backend.app.models.spool_assignment.SpoolAssignment"
       ],
-      "owner_policy": "Outside C parent purge: api/routes/settings.py::update_spoolman_settings retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
-    },
-    {
-      "site": [
-        "api/routes/settings.py::update_spoolman_settings",
-        "sqlalchemy.delete",
-        "backend.app.models.spoolman_slot_assignment.SpoolmanSlotAssignment"
-      ],
-      "owner_policy": "Outside C parent purge: api/routes/settings.py::update_spoolman_settings retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+      "owner_policy": "Outside C parent purge: api/routes/settings.py::clear_stray_builtin_assignments retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
     },
     {
       "site": [
@@ -890,7 +890,7 @@
     },
     {
       "site": [
-        "api/routes/spoolman.py::unlink_spool",
+        "api/routes/spoolman.py::_unlink_spool",
         "sqlalchemy.delete",
         "backend.app.models.spoolman_slot_assignment.SpoolmanSlotAssignment"
       ],
@@ -898,15 +898,7 @@
     },
     {
       "site": [
-        "api/routes/spoolman_inventory.py::get_spoolman_slot_assignment",
-        "sqlalchemy.delete",
-        "backend.app.models.spoolman_slot_assignment.SpoolmanSlotAssignment"
-      ],
-      "owner_policy": "Outside C parent purge: api/routes/spoolman_inventory.py::get_spoolman_slot_assignment retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
-    },
-    {
-      "site": [
-        "api/routes/spoolman_inventory.py::save_spoolman_k_profiles",
+        "api/routes/spoolman_inventory.py::_replace_k_profiles",
         "sqlalchemy.delete",
         "backend.app.models.spoolman_k_profile.SpoolmanKProfile"
       ],
@@ -1170,6 +1162,54 @@
     },
     {
       "site": [
+        "core/printer_scope.py::forget_group_access",
+        "sqlalchemy.delete",
+        "backend.app.models.group.group_locations"
+      ],
+      "owner_policy": "Outside C parent purge: core/printer_scope.py::forget_group_access removes a deleted group's printer and location grants (N62) inside the group deletion's own transaction; SQLite keeps foreign keys off, so the rows go explicitly; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "core/printer_scope.py::forget_group_access",
+        "sqlalchemy.delete",
+        "backend.app.models.group.group_printers"
+      ],
+      "owner_policy": "Outside C parent purge: core/printer_scope.py::forget_group_access removes a deleted group's printer and location grants (N62) inside the group deletion's own transaction; SQLite keeps foreign keys off, so the rows go explicitly; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "core/printer_scope.py::forget_location_access",
+        "sqlalchemy.delete",
+        "backend.app.models.group.group_locations"
+      ],
+      "owner_policy": "Outside C parent purge: core/printer_scope.py::forget_location_access removes a deleted (empty) printer location from every group it was given to (N62) inside the location deletion's own transaction; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "core/printer_scope.py::forget_printer_access",
+        "sqlalchemy.delete",
+        "backend.app.models.group.group_printers"
+      ],
+      "owner_policy": "Outside C parent purge: core/printer_scope.py::forget_printer_access removes a deleted printer from every group that picked it (N62) inside the printer deletion's own transaction; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "core/printer_scope.py::set_group_access",
+        "sqlalchemy.delete",
+        "backend.app.models.group.group_locations"
+      ],
+      "owner_policy": "Outside C parent purge: core/printer_scope.py::set_group_access replaces a group's printer/location grants (N62) in the administrator's group edit transaction; flushes, never commits; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "core/printer_scope.py::set_group_access",
+        "sqlalchemy.delete",
+        "backend.app.models.group.group_printers"
+      ],
+      "owner_policy": "Outside C parent purge: core/printer_scope.py::set_group_access replaces a group's printer/location grants (N62) in the administrator's group edit transaction; flushes, never commits; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "core/rate_limit.py::clear_failed_attempts",
         "sqlalchemy.delete",
         "backend.app.models.auth_ephemeral.AuthRateLimitEvent"
@@ -1410,6 +1450,14 @@
     },
     {
       "site": [
+        "services/content_delete_rows.py::delete_maintenance_history",
+        "sqlalchemy.delete",
+        "backend.app.models.maintenance.MaintenanceHistory"
+      ],
+      "owner_policy": "N09: the cleanup doors' one delete (DELETE /maintenance/history by age, DELETE /maintenance/history/{entry_id}); flush-only, the route owns the printer scope and the commit; the items and their last reset stay. The printer delete no longer deletes history: it detaches it (detach_maintenance_history, forget_printer_in_maintenance_history)"
+    },
+    {
+      "site": [
         "services/content_delete_rows.py::folder_rows",
         "sqlalchemy.delete",
         "backend.app.models.library_scan.LibraryScanJob"
@@ -1439,6 +1487,22 @@
         "backend.app.models.library_file_makerworld_meta.LibraryFileMakerworldMeta"
       ],
       "owner_policy": "C-I1: flush-only domain phase; root owns all gates and commit; exact child policies"
+    },
+    {
+      "site": [
+        "services/failure_detection_restore.py::deliver_restore_notice",
+        "sqlalchemy.delete",
+        "backend.app.models.settings.Settings"
+      ],
+      "owner_policy": "Outside C parent purge: N26 clears only its private OctoEverywhere restore marker row, in the same transaction that stages the administrators' inbox notice; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/failure_detection_restore.py::turn_off_in_prepared_copy",
+        "raw SQL",
+        "DELETE FROM settings WHERE key = ?"
+      ],
+      "owner_policy": "Outside C parent purge: N26 replaces only its private restore marker row inside the prepared restore copy, a file in a worker thread before it replaces the database; not an application parent deletion"
     },
     {
       "site": [
@@ -1695,6 +1759,38 @@
         "entry"
       ],
       "owner_policy": "Outside C parent purge: services/notification_service.py::NotificationService.send_digest retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/notify_live_activities.py::NotifyLiveActivityService.cleanup_provider",
+        "sqlalchemy.delete",
+        "backend.app.models.notification_live_activity.NotificationLiveActivity"
+      ],
+      "owner_policy": "Outside C parent purge: N48 drops a retired Notify! credential's own Live Activity ownership rows after their remote tiles were ended; worker-owned transaction"
+    },
+    {
+      "site": [
+        "services/notify_live_activities.py::NotifyLiveActivityService.tick",
+        "sqlalchemy.delete",
+        "backend.app.models.notification_live_activity.NotificationLiveActivity"
+      ],
+      "owner_policy": "Outside C parent purge: N48 prunes Notify! Live Activity tombstones older than 30 days for printers not printing now; worker-owned transaction"
+    },
+    {
+      "site": [
+        "services/notify_widgets.py::NotifyWidgetService._remove",
+        "sqlalchemy.delete",
+        "backend.app.models.notification_lock_screen_widget.NotificationLockScreenWidget"
+      ],
+      "owner_policy": "Outside C parent purge: N48 removes one Notify! Lock Screen widget ownership row once its remote widget is deleted or was never created; worker-owned transaction"
+    },
+    {
+      "site": [
+        "services/notify_worker.py::NotifyWorkerLifecycle._purge_orphans",
+        "sqlalchemy.delete",
+        "self.ownership_model"
+      ],
+      "owner_policy": "Outside C parent purge: N48 drops Notify! ownership rows whose provider no longer exists (SQLite does not enforce the provider cascade); worker-owned transaction"
     },
     {
       "site": [
@@ -2130,7 +2226,71 @@
     },
     {
       "site": [
-        "services/spoolman_tracking.py::attach_recovered_3mf",
+        "services/spoolman_delete.py::_clean_up",
+        "sqlalchemy.delete",
+        "backend.app.models.spoolman_k_profile.SpoolmanKProfile"
+      ],
+      "owner_policy": "Outside C parent purge: services/spoolman_delete.py::_clean_up (C047 part 2) removes the K links of a Spoolman spool whose remote DELETE was confirmed, in one transaction with its slot rows, under the Spoolman source guard and only for the same source generation; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/spoolman_source_changes.py::clear_left_ledger",
+        "sqlalchemy.delete",
+        "backend.app.models.spool_assignment.SpoolAssignment"
+      ],
+      "owner_policy": "Outside C parent purge: services/spoolman_source_changes.py::clear_left_ledger (C047 acceptance A08, moved from api/routes/settings.py::_write_spoolman_settings) empties the built-in slot ledger on a switch to Spoolman, in the transaction of the door that moves the mode, under the Spoolman source guard, after the slot-ledger writers in flight finished; owned by SourceChange.decide for every door that writes the mode, each naming it - the Spoolman settings route, the general settings save, the reset (C047 A09) and Git's settings category, pinned by tests/unit/test_spoolman_mode_writers_take_the_source_change.py; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/spoolman_source_changes.py::clear_left_ledger",
+        "sqlalchemy.delete",
+        "backend.app.models.spoolman_slot_assignment.SpoolmanSlotAssignment"
+      ],
+      "owner_policy": "Outside C parent purge: services/spoolman_source_changes.py::clear_left_ledger (C047 acceptance A08, moved from api/routes/settings.py::_write_spoolman_settings) empties the Spoolman slot ledger on a switch to the built-in inventory, in the transaction of the door that moves the mode, under the Spoolman source guard, after the slot-ledger writers in flight finished; owned by SourceChange.decide for every door that writes the mode, each naming it - the Spoolman settings route, the general settings save, the reset (C047 A09) and Git's settings category, pinned by tests/unit/test_spoolman_mode_writers_take_the_source_change.py; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/spoolman_spool_identity.py::clear_all",
+        "sqlalchemy.delete",
+        "backend.app.models.spoolman_k_profile.SpoolmanKProfile"
+      ],
+      "owner_policy": "Outside C parent purge: services/spoolman_spool_identity.py::clear_all empties the Spoolman bindings and K links when the Spoolman database changes, inside SourceChange.decide's transaction under the source guard (owner decision 2026-11-27); any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/spoolman_spool_identity.py::clear_all",
+        "sqlalchemy.delete",
+        "backend.app.models.spoolman_slot_assignment.SpoolmanSlotAssignment"
+      ],
+      "owner_policy": "Outside C parent purge: services/spoolman_spool_identity.py::clear_all empties the Spoolman bindings and K links when the Spoolman database changes, inside SourceChange.decide's transaction under the source guard (owner decision 2026-11-27); any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/spoolman_spool_identity.py::release_archived_slots",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Outside C parent purge: services/spoolman_spool_identity.py::release_archived_slots releases a printer's Spoolman slot rows whose spool Spoolman reports archived (upstream 23d04c864), only for the spool the row was proved for (verdict same/unknown), at a print's tail after its charges, under the slot-ledger doors (slot_write, mode_on, the printer's assignment lock) and only while the printer reports no print, asked again under the lock; its own session and commit. Any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/spoolman_spool_identity.py::remove_refuted",
+        "sqlalchemy.delete",
+        "backend.app.models.spoolman_k_profile.SpoolmanKProfile"
+      ],
+      "owner_policy": "Outside C parent purge: services/spoolman_spool_identity.py::remove_refuted removes only the Spoolman bindings and K links a spool's registered stamp refutes (spec spoolman-binding-identity §6), conditional on what was read, inside its caller's transaction and slot-ledger doors (drop_stale, writer_proved, the sync's _apply); any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/spoolman_spool_identity.py::remove_refuted",
+        "sqlalchemy.delete",
+        "backend.app.models.spoolman_slot_assignment.SpoolmanSlotAssignment"
+      ],
+      "owner_policy": "Outside C parent purge: services/spoolman_spool_identity.py::remove_refuted removes only the Spoolman bindings and K links a spool's registered stamp refutes (spec spoolman-binding-identity §6), conditional on what was read, inside its caller's transaction and slot-ledger doors (drop_stale, writer_proved, the sync's _apply); any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/spoolman_tracking.py::_attach_recovered_3mf",
         "sqlalchemy.delete",
         "backend.app.models.active_print_spoolman.ActivePrintSpoolman"
       ],
@@ -2138,7 +2298,7 @@
     },
     {
       "site": [
-        "services/spoolman_tracking.py::cleanup_tracking",
+        "services/spoolman_tracking.py::_cleanup_tracking",
         "sqlalchemy.delete",
         "backend.app.models.active_print_spoolman.ActivePrintSpoolman"
       ],
@@ -2146,7 +2306,7 @@
     },
     {
       "site": [
-        "services/spoolman_tracking.py::report_usage",
+        "services/spoolman_tracking.py::_report_usage",
         "db.delete",
         "tracking"
       ],
@@ -2154,7 +2314,7 @@
     },
     {
       "site": [
-        "services/spoolman_tracking.py::store_print_data",
+        "services/spoolman_tracking.py::_store_print_data",
         "sqlalchemy.delete",
         "backend.app.models.active_print_spoolman.ActivePrintSpoolman"
       ],
@@ -2936,6 +3096,20 @@
     },
     {
       "site": [
+        "main.py::_on_print_complete_windowed",
+        "backend.app.main._on_print_complete_impl"
+      ],
+      "owner_policy": "C-D21 + C-D26: Call/callback locator into completion owner. This is not a direct library DELETE; the concrete owning function must finish terminal/reconcile sessions before separate counter/calibration cleanup. Context evidence distinguishes registration from calls."
+    },
+    {
+      "site": [
+        "main.py::_on_print_complete_windowed",
+        "backend.app.services.queue_leftovers.retire_for_printer"
+      ],
+      "owner_policy": "C-D21 + C-D26: Call/callback locator into completion owner. This is not a direct library DELETE; the concrete owning function must finish terminal/reconcile sessions before separate counter/calibration cleanup. Context evidence distinguishes registration from calls."
+    },
+    {
+      "site": [
         "main.py::_on_print_start_impl",
         "backend.app.main._bind_print_file_analysis_context"
       ],
@@ -3028,16 +3202,9 @@
     {
       "site": [
         "main.py::on_print_complete",
-        "backend.app.main._on_print_complete_impl"
+        "backend.app.main._on_print_complete_windowed"
       ],
-      "owner_policy": "C-D21 + C-D26: Call/callback locator into completion owner. This is not a direct library DELETE; the concrete owning function must finish terminal/reconcile sessions before separate counter/calibration cleanup. Context evidence distinguishes registration from calls."
-    },
-    {
-      "site": [
-        "main.py::on_print_complete",
-        "backend.app.services.queue_leftovers.retire_for_printer"
-      ],
-      "owner_policy": "C-D21 + C-D26: Call/callback locator into completion owner. This is not a direct library DELETE; the concrete owning function must finish terminal/reconcile sessions before separate counter/calibration cleanup. Context evidence distinguishes registration from calls."
+      "owner_policy": "C047 part 2: the Spoolman accounting window wrapper; it opens the window before the first await and calls the unchanged completion owner, whose policy is adjudicated under its own name"
     },
     {
       "site": [
@@ -3349,10 +3516,17 @@
     },
     {
       "site": [
-        "services/print_execution.py::publish_start",
+        "services/print_execution.py::_publish_start_locked",
         "backend.app.services.print_claims.observe_claim"
       ],
       "owner_policy": "C-D15 queue repair caller: existing queue owner and transaction delegate child detachment to detach_print_queue_refs before deletion; no raw companion bypass"
+    },
+    {
+      "site": [
+        "services/print_execution.py::publish_start",
+        "backend.app.services.print_execution._publish_start_locked"
+      ],
+      "owner_policy": "C047 part 2: the first-evidence wrapper of the start publication; it waits for no Spoolman base change and calls the unchanged publication, whose policy is adjudicated under its own name"
     },
     {
       "site": [

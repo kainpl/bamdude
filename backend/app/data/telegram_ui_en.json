@@ -216,6 +216,7 @@
     "select_file": "Select a file:",
     "select_target": "Select a target:",
     "no_compatible_printers": "No compatible printers are available for this file.",
+    "auto_restricted": "This chat is limited to certain printers, so it can queue only to a specific printer.",
     "btn_any_model": "Any",
     "select_location": "Where should it run?",
     "btn_anywhere": "Anywhere",
@@ -252,6 +253,7 @@
       "too_big": "{name} is {size} MB. Telegram only lets a bot download files up to {limit} MB — upload it through the web interface instead.",
       "download_failed": "Telegram would not hand over the file: {error}",
       "failed": "Could not save the file.",
+      "folder_refused": "Files cannot be added to that folder from this chat. Send the file again and pick another one.",
       "cancelled": "Cancelled — nothing was saved.",
       "btn_print": "Print it"
     }

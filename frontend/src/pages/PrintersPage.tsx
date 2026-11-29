@@ -87,6 +87,7 @@ import {
   Home,
   Printer as PrinterIcon,
   Info,
+  UserCheck,
   Cable,
   Flame,
   Hourglass,
@@ -105,7 +106,7 @@ import {
 import { SelectionBox } from '../components/SelectionBox';
 
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router';
-import { api, discoveryApi, firmwareApi, macrosApi, withMediaToken, DEFAULT_BACKUP_COMPATIBILITY, DEFAULT_AUTO_STOCK_SPOOL } from '../api/client';
+import { api, ApiError, discoveryApi, firmwareApi, macrosApi, withMediaToken, DEFAULT_BACKUP_COMPATIBILITY, DEFAULT_AUTO_STOCK_SPOOL } from '../api/client';
 import { invalidatePrinterFleet } from '../utils/printerFleetInvalidation';
 import { AutoStockSpoolFields } from '../components/AutoStockSpoolFields';
 import { BulkPrinterToolbar, type BulkAction } from '../components/BulkPrinterToolbar';
@@ -146,11 +147,13 @@ import { Card, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Select } from '../components/Select';
 import { CardActionMenu, CardActionMenuItem } from '../components/CardActionMenu';
+import { LocationAccessNote } from '../components/LocationAccessNote';
 import { Modal } from '../components/Modal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { FileManagerModal } from '../components/FileManagerModal';
 import { useEmbeddedCamera } from '../contexts/EmbeddedCameraContext';
 import { CameraWall } from '../components/CameraWall';
+import { saveCamWallControlsMode, savedCamWallControlsMode, type CamWallControlsMode } from '../components/camWallControls';
 import { CAM_WALL_TILE_SIZE_KEY, DEFAULT_CAM_WALL_TILE_SIZE } from '../utils/camWallTileSize';
 import { MQTTDebugModal } from '../components/MQTTDebugModal';
 import { CalibrationModal } from '../components/CalibrationModal';
@@ -190,6 +193,23 @@ import { PrintModal } from '../components/PrintModal';
 import { PrinterInfoModal } from '../components/PrinterInfoModal';
 import { ConnectionDiagnosticModal, DiagnosticChecklist } from '../components/ConnectionDiagnostic';
 import { getGlobalTrayId, getFillBarColor, getSpoolmanFillLevel, getFallbackSpoolTag, isBambuLabSpool, getEmptySlotKind, resolveSlotNozzleDiameter, resolveSlotNozzleFlow, amsSideBadge, formatSlotLabel, isAmsHtUnit, trayForSlot, amsHasLoadedTray } from '../utils/amsHelpers';
+import {
+  AmsType,
+  EXTERNAL_DEPUTY_ID,
+  externalLabel,
+  externalPrintTool,
+  externalSlotIndex,
+  externalsByPrintTool,
+  isAmsHtId,
+  isExternal,
+  isZmulti,
+  layoutAmsType,
+  dryingCeiling,
+  namesLoadedSource,
+  slotKey,
+  trayLayoutOf,
+  unitName,
+} from '../utils/trayIds';
 import { FeedDirectionModal } from '../components/FeedDirectionModal';
 import { getPrinterImage, getWifiStrength, hasDoorSensor, isPrinterCurrentlyDispatchable, mapModelCode } from '../utils/printer';
 import { modelCompatibility } from '../utils/modelCompatibility';
@@ -375,7 +395,9 @@ function NozzleSlotHoverCard({ slot, index, activeStatus, filamentName, children
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isEmpty = !slot.nozzle_diameter && !slot.nozzle_type;
-  const isMounted = slot.stat === 1;
+  // On a toolhead = an id below 0x10 (Studio: a high nibble of 1 is the rack;
+  // `stat` 1 means "data reliable", not "mounted" — upstream 0ca2a9b54).
+  const isMounted = slot.id >= 0 && slot.id < 16;
 
   useEffect(() => {
     if (isVisible && triggerRef.current && cardRef.current) {
@@ -471,6 +493,22 @@ function NozzleSlotHoverCard({ slot, index, activeStatus, filamentName, children
                     {activeStatus ? t('printers.nozzleActive') : isMounted ? t('printers.nozzleMounted') : t('printers.nozzleDocked')}
                   </span>
                 </div>
+
+                {/* A direct rack (H3C, P3C): the PrintTool and the hotend's own temperature */}
+                {slot.print_tool != null && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[length:var(--pc-t10,10px)] uppercase tracking-wider text-bambu-gray font-medium">{t('printers.rackAms.printTool')}</span>
+                    <span className="text-xs text-white font-semibold">{slot.print_tool}</span>
+                  </div>
+                )}
+                {slot.print_tool != null && slot.current_temp != null && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[length:var(--pc-t10,10px)] uppercase tracking-wider text-bambu-gray font-medium">{t('printers.rackAms.hotendTemp')}</span>
+                    <span className="text-xs text-white font-semibold">
+                      {Math.round(slot.current_temp)}°{slot.target_temp ? ` / ${Math.round(slot.target_temp)}°` : ''}
+                    </span>
+                  </div>
+                )}
 
                 {/* Wear (hide if null) */}
                 {slot.wear != null && (
@@ -735,8 +773,11 @@ function rackChipClass(cardSize: number): string {
   }
 }
 
-function NozzleRackCard({ slots, filamentInfo, cardSize = 2 }: { slots: import('../api/client').NozzleRackSlot[]; filamentInfo?: Record<string, { name: string; k: number | null }>; cardSize?: number }) {
+function NozzleRackCard({ slots, filamentInfo, cardSize = 2, directRackSize = 0 }: { slots: import('../api/client').NozzleRackSlot[]; filamentInfo?: Record<string, { name: string; k: number | null }>; cardSize?: number; directRackSize?: number }) {
   const { t } = useTranslation();
+  if (directRackSize > 0) {
+    return <DirectRackCard slots={slots} filamentInfo={filamentInfo} cardSize={cardSize} rackSize={directRackSize} />;
+  }
   // Rack nozzles only (IDs >= 2) - excludes L/R hotend nozzles (IDs 0, 1).
   // H2C rack slot IDs are fixed at 16..21. When a nozzle is picked up into the
   // hotend the firmware omits that rack ID entirely, so we must map by the fixed
@@ -799,6 +840,67 @@ function NozzleRackCard({ slots, filamentInfo, cardSize = 2 }: { slots: import('
                 </span>
               </div>
             </NozzleSlotHoverCard>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A direct-connected rack (H3C, P3C): one chip per PrintTool, by the hotend's
+ * fixed dock (`addr_id`), so the hotend on the toolhead keeps its number. The
+ * number is the PrintTool a person reads (addr + 1); the toolhead's hotend is
+ * marked; each hotend's own temperature is in its hover card. Shown, not
+ * commanded (N01 stage C).
+ */
+function DirectRackCard({ slots, filamentInfo, cardSize, rackSize }: { slots: import('../api/client').NozzleRackSlot[]; filamentInfo?: Record<string, { name: string; k: number | null }>; cardSize: number; rackSize: number }) {
+  const { t } = useTranslation();
+  const positions = Array.from({ length: rackSize }, (_, addr) => slots.find(s => s.addr_id === addr) ?? null);
+  return (
+    <div className="text-center px-2.5 py-1.5 bg-bambu-dark rounded-lg flex-[0_1_auto] flex flex-col justify-center">
+      <p className="text-[length:var(--pc-t9,9px)] text-bambu-gray mb-1">{t('printers.nozzleRack')}</p>
+      <div className="flex flex-wrap gap-[3px] justify-center">
+        {positions.map((slot, addr) => {
+          const isEmpty = !slot || (!slot.nozzle_diameter && !slot.nozzle_type);
+          const onToolhead = !!slot && slot.id >= 0 && slot.id < 16;
+          const filamentBg = slot && !isEmpty ? parseFilamentColor(slot.filament_color) : null;
+          const lightBg = filamentBg && slot ? isLightColor(slot.filament_color) : false;
+          const chip = (
+            <div className="flex flex-col items-center gap-0.5">
+              <div
+                className={`${rackChipClass(cardSize)} rounded flex items-center justify-center cursor-default transition-colors border-b-2 ${
+                  onToolhead ? 'ring-1 ring-bambu-green ' : ''
+                }${
+                  isEmpty
+                    ? 'bg-bambu-dark-tertiary/20 border-bambu-dark-tertiary/20'
+                    : 'bg-bambu-dark-tertiary/40 border-bambu-dark-tertiary/40'
+                }`}
+                style={filamentBg ? { backgroundColor: filamentBg } : undefined}
+                title={onToolhead ? t('printers.nozzleMounted') : undefined}
+              >
+                <span
+                  data-rack-diameter
+                  className={`font-semibold ${isEmpty ? 'text-bambu-gray/30' : lightBg ? 'text-black/80' : 'text-white'}`}
+                  style={filamentBg && !lightBg ? { textShadow: '0 1px 3px rgba(0,0,0,0.9)' } : undefined}
+                >
+                  {isEmpty ? '-' : (slot?.nozzle_diameter || '?')}
+                </span>
+              </div>
+              <span
+                data-rack-position
+                className={`text-[length:var(--pc-t8,8px)] leading-none tabular-nums ${onToolhead ? 'text-bambu-green' : 'text-bambu-gray/70'}`}
+              >
+                {addr + 1}
+              </span>
+            </div>
+          );
+          return slot ? (
+            <NozzleSlotHoverCard key={`addr-${addr}`} slot={slot} index={addr} filamentName={slot.filament_id ? filamentInfo?.[slot.filament_id]?.name : undefined}>
+              {chip}
+            </NozzleSlotHoverCard>
+          ) : (
+            <div key={`addr-${addr}`}>{chip}</div>
           );
         })}
       </div>
@@ -1031,16 +1133,12 @@ function TemperatureIndicator({ temp, goodThreshold = 28, fairThreshold = 35, on
 // The unit id is the source of truth (128-135 = AMS-HT), never how many trays a
 // unit listed: a regular AMS can report only some of them. The second argument
 // is kept so the call sites need not change.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- kept so the call sites need not change
-function getAmsLabel(amsId: number | string, _trayCount?: number): string {
+function getAmsLabel(amsId: number | string, _trayCount?: number, amsType?: number | null): string {
   // Ensure amsId is a number (backend might send string)
   const id = typeof amsId === 'string' ? parseInt(amsId, 10) : amsId;
   const safeId = isNaN(id) ? 0 : id;
-  const isHt = isAmsHtUnit(safeId);
-  // AMS-HT uses IDs starting at 128, regular AMS uses 0-3
-  const normalizedId = safeId >= 128 ? safeId - 128 : safeId;
-  const letter = String.fromCharCode(65 + normalizedId); // 0=A, 1=B, 2=C, 3=D
-  return isHt ? `HT-${letter}` : `AMS-${letter}`;
+  // AMS-A.., HT-A.., AMS-3H / AMS-3P (utils/trayIds.unitName).
+  return unitName(safeId, amsType);
 }
 
 
@@ -1733,13 +1831,21 @@ const DRYING_PRESETS: Record<string, DryingPreset> = {
 function AiDetectionBadge({ printerId }: { printerId: number }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  // Shared query key: TanStack dedupes, so a farm of cards is one request.
-  const { data } = useQuery({
+  // Shared query keys: TanStack dedupes, so a farm of cards is one request each.
+  const { data: obico } = useQuery({
     queryKey: ['obicoPrinterStatus'],
     queryFn: api.getObicoPrinterStatus,
     staleTime: 10_000,
     retry: false,
   });
+  const { data: octoEverywhere } = useQuery({
+    queryKey: ['octoEverywherePrinterStatus'],
+    queryFn: api.getOctoEverywherePrinterStatus,
+    staleTime: 10_000,
+    retry: false,
+  });
+  // One provider runs at a time (upstream Bambuddy): the enabled one's state is the badge.
+  const data = octoEverywhere?.enabled ? octoEverywhere : obico;
 
   if (!data?.enabled) return null;
   // null = every printer is monitored.
@@ -1782,7 +1888,9 @@ function AiDetectionBadge({ printerId }: { printerId: number }) {
       : klass === 'unknown'
         ? t('printers.ai.unknownTitle')
         : live
-          ? t('printers.ai.scoreTitle', { score: live.score })
+          ? 'print_quality' in live
+            ? t('printers.ai.qualityTitle', { quality: live.print_quality ?? '—' })
+            : t('printers.ai.scoreTitle', { score: live.score })
           : t('printers.ai.idleTitle');
 
   return (
@@ -2094,7 +2202,7 @@ const PrinterCard = memo(function PrinterCard({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { showToast } = useToast();
-  const { hasPermission } = useAuth();
+  const { hasPermission, isAdmin } = useAuth();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteArchives, setDeleteArchives] = useState(true);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -2139,6 +2247,8 @@ const PrinterCard = memo(function PrinterCard({
   // AMS drying popover state: which AMS unit has the popover open
   const [dryingPopoverAmsId, setDryingPopoverAmsId] = useState<number | null>(null);
   const [dryingPopoverModuleType, setDryingPopoverModuleType] = useState<string>('n3f');
+  // The unit's ceiling by its type (utils/trayIds.dryingCeiling): AMS 3H 85, the P3C module 75.
+  const [dryingPopoverCeiling, setDryingPopoverCeiling] = useState<number>(65);
   const [dryingFilament, setDryingFilament] = useState('PLA');
   const [dryingTemp, setDryingTemp] = useState(50);
   const [dryingDuration, setDryingDuration] = useState(4);
@@ -2173,15 +2283,18 @@ const PrinterCard = memo(function PrinterCard({
     const filType = resolveDryingPresetKey(firstTray?.tray_type, dryingPresets);
     // Only reachable if a custom preset set dropped PLA itself.
     const preset = dryingPresets[filType] ?? DRYING_PRESETS['PLA'];
-    const moduleType = ams.module_type as 'n3f' | 'n3s';
+    // A rack AMS's dryer heats like an AMS-HT (45-85, the P3C module 45-75): its presets start there.
+    const moduleType = (isZmulti(ams.ams_type) ? 'n3s' : ams.module_type) as 'n3f' | 'n3s';
+    const ceiling = dryingCeiling(ams.id, ams.ams_type, ams.module_type);
     setDryingFilament(filType);
-    setDryingTemp(preset[moduleType] || preset.n3f);
+    setDryingTemp(Math.min(ceiling, preset[moduleType] || preset.n3f));
     setDryingDuration(moduleType === 'n3s' ? preset.n3s_hours : preset.n3f_hours);
     setDryingRotateTray(false);
     // Drying now: plan the next cycle on a schedule. Blocked now: go as soon as it can.
     // A parked timer is not drying: a start replaces it.
     setDryingMode(isDryingRunning(ams) ? 'repeat' : ams.dry_sf_reason?.length ? 'when_free' : 'now');
-    setDryingPopoverModuleType(ams.module_type);
+    setDryingPopoverModuleType(moduleType);
+    setDryingPopoverCeiling(ceiling);
     setDryingPopoverAmsId(ams.id);
     dryingTriggerRef.current = trigger;
     placeDryingPopover(trigger);
@@ -2474,16 +2587,18 @@ const PrinterCard = memo(function PrinterCard({
 
   // Cache tray_now to prevent flickering when undefined values come in
   // Valid tray IDs: 0-253 for AMS, 254 for external spool
-  // tray_now=255 means "no tray loaded" (Bambu protocol sentinel) - never active
+  // tray_now=255 means "no tray loaded" (Bambu protocol sentinel) - never active,
+  // except on a direct rack whose snow said PrintTool 1's input (utils/trayIds).
   const cachedTrayNow = useRef<number | undefined>(undefined);
   const currentTrayNow = status?.tray_now;
-  // Update cache: 255 means "no tray" so clear cache; valid values get cached
-  if (currentTrayNow !== undefined && currentTrayNow !== 255) {
+  const currentTrayLoaded = namesLoadedSource(trayLayoutOf(status), currentTrayNow);
+  // Update cache: "no tray" clears the cache; valid values get cached
+  if (currentTrayNow !== undefined && currentTrayLoaded) {
     cachedTrayNow.current = currentTrayNow;
   } else if (currentTrayNow === 255) {
     cachedTrayNow.current = undefined;
   }
-  const effectiveTrayNow = (currentTrayNow !== undefined && currentTrayNow !== 255)
+  const effectiveTrayNow = (currentTrayNow !== undefined && currentTrayLoaded)
     ? currentTrayNow
     : cachedTrayNow.current;
 
@@ -2510,13 +2625,16 @@ const PrinterCard = memo(function PrinterCard({
   // HMS modal. null when the slot can't be placed → honest fallback copy.
   const formatRunoutSlotLabel = (globalId: number | null): string | null => {
     if (globalId === null) return null;
-    if (globalId === 254) return t('printers.expectedSlot.external');
-    if (globalId >= 128 && globalId <= 135) {
+    const runoutLayout = trayLayoutOf(status);
+    if (isExternal(runoutLayout, globalId)) {
+      // A direct rack names its inputs by PrintTool (Ext-n); elsewhere one external.
+      return runoutLayout.directRack ? externalLabel(globalId) : t('printers.expectedSlot.external');
+    }
+    if (isAmsHtId(globalId)) {
       return amsLabels?.[globalId] || getAmsLabel(globalId, 1);
     }
-    const amsId = Math.floor(globalId / 4);
-    const slot = globalId % 4;
-    const amsName = amsLabels?.[amsId] || getAmsLabel(amsId, 4);
+    const [amsId, slot] = slotKey(runoutLayout, globalId);
+    const amsName = amsLabels?.[amsId] || getAmsLabel(amsId, 4, layoutAmsType(runoutLayout, amsId));
     return t('printers.expectedSlot.label', { ams: amsName, slot: slot + 1 });
   };
   const runoutGuidance = status?.state === 'PAUSE'
@@ -3009,7 +3127,7 @@ const PrinterCard = memo(function PrinterCard({
       return { previousStatus };
     },
     onSuccess: (_, on) => {
-      showToast(`Chamber light ${on ? 'on' : 'off'}`);
+      showToast(t(on ? 'camera.chamberLightTurnedOn' : 'camera.chamberLightTurnedOff'));
     },
     onError: (error: Error, _, context) => {
       // Rollback on error
@@ -3173,17 +3291,38 @@ const PrinterCard = memo(function PrinterCard({
   // AMS load / unload mutations (#891). The printer no-ops gracefully if the
   // target slot is empty, so the button stays enabled and the toast surfaces
   // whatever the printer actually reports.
+  // A direct rack's load into a warm chamber (BS62 check_chamber_soft_temp): the
+  // backend refuses with chamber_too_hot_for_load and the operator may continue.
+  const [hotChamberLoad, setHotChamberLoad] = useState<{ trayId: number; message: string } | null>(null);
   const amsLoadMutation = useMutation({
-    mutationFn: ({ trayId, extruderId }: { trayId: number; extruderId?: number }) =>
-      api.amsLoadFilament(printer.id, trayId, extruderId),
+    mutationFn: ({ trayId, extruderId, confirmHotChamber }: { trayId: number; extruderId?: number; confirmHotChamber?: boolean }) =>
+      api.amsLoadFilament(printer.id, trayId, extruderId, confirmHotChamber),
     onSuccess: () => {
       setFeedDirectionRequest(null);
       showToast(t('printers.ams.loadSuccess'));
     },
-    onError: (error: Error) => {
+    onError: (error: Error, variables) => {
       setFeedDirectionRequest(null);
+      if (error instanceof ApiError && error.code === 'chamber_too_hot_for_load') {
+        setHotChamberLoad({ trayId: variables.trayId, message: error.message });
+        return;
+      }
       showToast(error.message || t('printers.ams.loadFailed'), 'error');
     },
+  });
+  // A direct rack's slot command refused by its verdict (services/direct_rack_actions): the reason, in words.
+  const rackRefusalText = (code?: string | null) =>
+    code ? t(`printers.rackAction.${code}`, { defaultValue: code }) : undefined;
+  // A direct rack's running filament change: Studio's Retry and Stop.
+  const filamentChangeMutation = useMutation({
+    mutationFn: (action: 'retry' | 'stop') => api.controlFilamentChange(printer.id, action),
+    onError: (error: Error) => showToast(error.message, 'error'),
+  });
+  // P3C "Read all": every AMS 3P slot's tag.
+  const readAllRfidMutation = useMutation({
+    mutationFn: (amsId: number) => api.readAllAmsRfid(printer.id, amsId),
+    onSuccess: () => showToast(t('printers.rackAms.readAllSent')),
+    onError: (error: Error) => showToast(error.message, 'error'),
   });
   // Names the slot, so a dual-nozzle printer unloads the hotend holding it —
   // not whatever the printer-wide tray_now names (upstream 9500c046).
@@ -3939,6 +4078,18 @@ const PrinterCard = memo(function PrinterCard({
                         {t('printers.archive.action')}
                       </CardActionMenuItem>
                     )}
+                    {/* N62: which limited groups reach this printer — the access page, on it. */}
+                    {isAdmin && (
+                      <CardActionMenuItem
+                        onSelect={() => {
+                          navigate(`/settings?tab=users&sub=printer-access&printer=${printer.id}`);
+                          close();
+                        }}
+                      >
+                        <UserCheck className="w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)]" />
+                        {t('settings.printerAccess.whoHasAccess')}
+                      </CardActionMenuItem>
+                    )}
                     <div className="mx-3 my-1 border-t border-bambu-dark-tertiary" />
                     {/* Calibration & Macros */}
                     <CardActionMenuItem
@@ -4664,13 +4815,22 @@ const PrinterCard = memo(function PrinterCard({
               const rightNozzleSlot = status.nozzle_rack?.find(s => s.id === 0);
               // Single-nozzle models (H2D, H2C): use the primary nozzle (id 0)
               const singleNozzleSlot = rightNozzleSlot || leftNozzleSlot;
+              // A direct rack (H3C, P3C): the toolhead's hotend is the entry with id 0;
+              // its PrintTool is addr + 1. No hotend on the toolhead -> Studio's hint.
+              const toolheadPrintTool = status.direct_rack ? rightNozzleSlot?.print_tool ?? null : null;
+              const toolheadEmpty = !!status.direct_rack && status.ext_has_nozzle?.[0] === false;
+              const nozzleLabel = toolheadPrintTool != null
+                ? t('printers.rackAms.toolheadLabel', { tool: toolheadPrintTool })
+                : t('printers.temperatures.nozzle');
 
               return (
                 <div className="flex items-stretch gap-1.5 flex-wrap">
                   {/* Nozzle temp - combined for dual nozzle */}
                   <div className="text-center px-2 py-1.5 bg-bambu-dark rounded-lg flex-1 flex flex-col justify-center items-center">
                     <HeaterThermometer className="w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)] mb-0.5" color="text-orange-400" isHeating={nozzleHeating} />
-                    {status.temperatures.nozzle_2 !== undefined ? (
+                    {toolheadEmpty ? (
+                      <p className="text-[length:var(--pc-t9,9px)] text-bambu-gray">{t('printers.rackAms.noHotend')}</p>
+                    ) : status.temperatures.nozzle_2 !== undefined ? (
                       <>
                         <p className="text-[length:var(--pc-t9,9px)] text-bambu-gray">L / R</p>
                         <p className="text-[length:var(--pc-t11,11px)] text-white">
@@ -4680,7 +4840,7 @@ const PrinterCard = memo(function PrinterCard({
                     ) : singleNozzleSlot ? (
                       <NozzleSlotHoverCard slot={singleNozzleSlot} index={0} activeStatus filamentName={singleNozzleSlot.filament_id ? filamentInfo?.[singleNozzleSlot.filament_id]?.name : undefined}>
                         <div className="cursor-default">
-                          <p className="text-[length:var(--pc-t9,9px)] text-bambu-gray">{t('printers.temperatures.nozzle')}</p>
+                          <p className="text-[length:var(--pc-t9,9px)] text-bambu-gray">{nozzleLabel}</p>
                           <p className="text-[length:var(--pc-t11,11px)] text-white">
                             {Math.round(status.temperatures.nozzle || 0)}°C
                           </p>
@@ -4771,8 +4931,11 @@ const PrinterCard = memo(function PrinterCard({
                       </div>
                     </DualNozzleHoverCard>
                   )}
-                  {/* H2C nozzle rack (tool-changer dock) - only show when rack nozzles exist (IDs >= 2) */}
-                  {status.nozzle_rack && status.nozzle_rack.some(s => s.id >= 2) && (
+                  {/* H2C nozzle rack (tool-changer dock) - only show when rack nozzles exist (IDs >= 2);
+                      a direct rack (H3C, P3C) - its rack_size PrintTools, by dock */}
+                  {status.direct_rack && (status.rack_size ?? 0) > 0 ? (
+                    <NozzleRackCard slots={status.nozzle_rack ?? []} filamentInfo={filamentInfo} cardSize={cardSize} directRackSize={status.rack_size ?? 0} />
+                  ) : status.nozzle_rack && status.nozzle_rack.some(s => s.id >= 2) && (
                     <NozzleRackCard slots={status.nozzle_rack} filamentInfo={filamentInfo} cardSize={cardSize} />
                   )}
                 </div>
@@ -5104,6 +5267,12 @@ const PrinterCard = memo(function PrinterCard({
               // was drawn in the HT column, and one that listed none vanished.
               const regularAms = amsData.filter(ams => !isAmsHtUnit(ams.id));
               const htAms = amsData.filter(ams => isAmsHtUnit(ams.id));
+              // How this printer numbers its trays (utils/trayIds): a rack AMS
+              // (AMS 3H / 3P) and a direct rack's PrintTool inputs.
+              const trayLayout = trayLayoutOf(status);
+              // A direct rack: each tray's load / unload / RFID verdict — Bambu Studio's
+              // per-tray rule, the same answer the backend refuses by (services/direct_rack_actions).
+              const rackActions = new Map((status?.rack_slot_actions ?? []).map(a => [a.tray, a] as const));
               // ⚠️ The external spool can only be hidden while some AMS remains
               // to fill the row. On an A1 mini or a bare P1P it IS the whole
               // filament section, so the toggle is not offered there — and a
@@ -5115,6 +5284,45 @@ const PrinterCard = memo(function PrinterCard({
 
               return (
                 <div className="mt-3">
+                  {/* A direct rack's running filament change (Bambu Studio's device page):
+                      the hand step it waits for, and its Retry / Stop. */}
+                  {status?.filament_change && (
+                    <div
+                      data-testid="rack-filament-change"
+                      className="flex flex-wrap items-center gap-2 px-2 py-1.5 mb-2 bg-sky-500/10 border border-sky-500/20 rounded text-[length:var(--pc-t10,10px)]"
+                    >
+                      <RefreshCw className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] text-sky-400 animate-spin shrink-0" />
+                      <span className="text-sky-300 font-medium">
+                        {status.filament_change.prompt
+                          ? t(`printers.rackAms.step.${status.filament_change.prompt}`, { number: status.filament_change.prompt_number })
+                          : t('printers.rackAms.changeRunning')}
+                      </span>
+                      {hasPermission('printers:control') && (
+                        <span className="ml-auto flex items-center gap-1">
+                          {status.filament_change.can_retry && (
+                            <button
+                              type="button"
+                              onClick={() => filamentChangeMutation.mutate('retry')}
+                              disabled={filamentChangeMutation.isPending}
+                              className="px-1.5 py-0.5 rounded bg-bambu-dark-tertiary/60 text-white hover:bg-bambu-dark-tertiary disabled:opacity-50"
+                            >
+                              {t('printers.rackAms.retry')}
+                            </button>
+                          )}
+                          {status.filament_change.can_stop && (
+                            <button
+                              type="button"
+                              onClick={() => filamentChangeMutation.mutate('stop')}
+                              disabled={filamentChangeMutation.isPending}
+                              className="px-1.5 py-0.5 rounded bg-bambu-dark-tertiary/60 text-white hover:bg-bambu-dark-tertiary disabled:opacity-50"
+                            >
+                              {t('printers.rackAms.stop')}
+                            </button>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {/* Section Header */}
                   <div className="flex items-center gap-2 mb-2">
                     <span className="text-[length:var(--pc-t10,10px)] uppercase tracking-wider text-bambu-gray font-medium">
@@ -5179,10 +5387,18 @@ const PrinterCard = memo(function PrinterCard({
                       <div className="grid grid-cols-[repeat(auto-fill,minmax(max(min(100%,calc(var(--pc-i4,1rem)*14)),calc((100%_-_0.75rem)/2)),1fr))] gap-3">
                         {regularAms.map((ams) => {
                         const mappedExtruderId = amsExtruderMap[String(ams.id)];
-                        const sideBadge = amsSideBadge(ams.id, amsExtruderMap, amsSwitchInlet, ftsInstalled);
+                        const sideBadge = amsSideBadge(ams.id, amsExtruderMap, amsSwitchInlet, ftsInstalled, trayLayout.directRack);
+                        // A rack AMS (AMS 3H / 3P): one slot per PrintTool, the whole row,
+                        // its drying zone framed; its slot commands follow each tray's verdict.
+                        const isRackAms = isZmulti(layoutAmsType(trayLayout, ams.id));
+                        const isAms3P = layoutAmsType(trayLayout, ams.id) === AmsType.ZMULTI_B;
+                        const slotIndices = isRackAms
+                          ? Array.from({ length: Math.max(ams.slot_count ?? ams.tray.length, trayLayout.rackSize, 1) }, (_, i) => i)
+                          : [0, 1, 2, 3];
+                        const dryZone = (ams.drying_zones ?? []).find(zone => zone.can_dry);
 
                         return (
-                          <div key={ams.id} className="min-w-0 p-2.5 bg-bambu-dark rounded-lg border border-bambu-dark-tertiary/30">
+                          <div key={ams.id} className={`min-w-0 p-2.5 bg-bambu-dark rounded-lg border border-bambu-dark-tertiary/30${isRackAms ? ' col-span-full' : ''}`}>
                             {/* Header: Label + Stats (no icon) */}
                             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-2">
                               <div className="flex min-w-0 max-w-full items-center gap-1.5">
@@ -5236,10 +5452,21 @@ const PrinterCard = memo(function PrinterCard({
                                       compact
                                     />
                                   )}
+                                  {/* P3C "Read all": every AMS 3P slot's tag (BS62). */}
+                                  {isAms3P && hasPermission('printers:ams_rfid') && (
+                                    <button
+                                      onClick={() => readAllRfidMutation.mutate(ams.id)}
+                                      disabled={readAllRfidMutation.isPending}
+                                      className="flex items-center gap-0.5 px-1 py-0.5 rounded text-[length:var(--pc-t9,9px)] bg-bambu-dark-tertiary/50 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary disabled:opacity-50"
+                                      title={t('printers.rackAms.readAll')}
+                                    >
+                                      <RefreshCw className={`w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] ${readAllRfidMutation.isPending ? 'animate-spin' : ''}`} />
+                                    </button>
+                                  )}
                                   {/* Drying button - only for AMS 2 Pro (n3f) and AMS-HT (n3s).
                                       Screen-only models (P1 series) keep the control but can't be
                                       commanded: it stays disabled and says why (#2533). */}
-                                  {(status.supports_drying || !!status.drying_screen_only) && (ams.module_type === 'n3f' || ams.module_type === 'n3s') && hasPermission('printers:control') && (
+                                  {(status.supports_drying || !!status.drying_screen_only) && (((ams.module_type === 'n3f' || ams.module_type === 'n3s') && !isRackAms) || (isRackAms && !!ams.rack_dryer)) && hasPermission('printers:control') && (
                                     <button
                                       disabled={!!status.drying_screen_only}
                                       onClick={(e) => {
@@ -5324,9 +5551,23 @@ const PrinterCard = memo(function PrinterCard({
                                 )}
                               </div>
                             )}
-                            {/* Slots grid: 4 columns - always render 4 slots */}
-                            <div className="grid grid-cols-4 gap-1.5">
-                              {[0, 1, 2, 3].map((slotIdx) => {
+                            {/* A rack AMS's drying zone (its dryer: the button above). */}
+                            {isRackAms && dryZone && (
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mb-1.5 text-[length:var(--pc-t9,9px)] text-bambu-gray">
+                                <span className="inline-block w-2 h-2 rounded-sm ring-1 ring-amber-500/60" />
+                                <span>
+                                  {t('printers.rackAms.dryZone', { slots: dryZone.slots.map(s => s + 1).join(', ') })}
+                                </span>
+                                {dryZone.temp != null && <span>{t('printers.rackAms.zoneTemp', { temp: Math.round(dryZone.temp) })}</span>}
+                                {dryZone.humidity != null && <span>{t('printers.rackAms.zoneHumidity', { humidity: dryZone.humidity })}</span>}
+                              </div>
+                            )}
+                            {/* Slots grid: 4 columns (always 4 slots); a rack AMS one slot per
+                                PrintTool, wrapping on a narrow card */}
+                            <div className={isRackAms
+                              ? 'grid grid-cols-[repeat(auto-fill,minmax(calc(var(--pc-i4,1rem)*3),1fr))] gap-1.5'
+                              : 'grid grid-cols-4 gap-1.5'}>
+                              {slotIndices.map((slotIdx) => {
                                 // The tray of this slot by its id (may be undefined if the
                                 // unit listed only some); the position decides only when
                                 // the ids do not tell the trays apart — see trayForSlot.
@@ -5337,8 +5578,11 @@ const PrinterCard = memo(function PrinterCard({
                                 // "?" rather than "-" so it's not mistaken for an empty slot (#1694).
                                 const emptyKind = getEmptySlotKind(tray);
                                 // Check if this is the currently loaded tray
-                                // Global tray ID = ams.id * 4 + slot index (for standard AMS)
-                                const globalTrayId = ams.id * 4 + slotIdx;
+                                // Global tray ID (utils/trayIds): ams.id * 4 + slot for a standard AMS,
+                                // 28 + slot / 37 + slot for a rack AMS
+                                const globalTrayId = getGlobalTrayId(ams.id, slotIdx, false, ams.ams_type);
+                                const inDryZone = isRackAms && !!dryZone?.slots.includes(slotIdx);
+                                const rackAction = rackActions.get(globalTrayId);
                                 const isActive = effectiveTrayNow === globalTrayId;
                                 // Runout guidance (upstream #2587): the slot the paused
                                 // print now expects filament in, and the one that ran out.
@@ -5441,7 +5685,9 @@ const PrinterCard = memo(function PrinterCard({
                                           ? 'ring-2 ring-red-500/60 ring-offset-1 ring-offset-bambu-dark'
                                           : isActive
                                             ? 'ring-2 ring-bambu-green ring-offset-1 ring-offset-bambu-dark'
-                                            : ''
+                                            : inDryZone
+                                              ? 'ring-1 ring-amber-500/60'
+                                              : ''
                                     }`}
                                   >
                                     {activePrintSlotLabel && (
@@ -5536,8 +5782,8 @@ const PrinterCard = memo(function PrinterCard({
                                             refreshAmsSlotMutation.mutate({ amsId: ams.id, slotId: slotIdx });
                                             setAmsSlotMenu(null);
                                           }}
-                                          disabled={isRefreshing || !hasPermission('printers:ams_rfid')}
-                                          title={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : undefined}
+                                          disabled={isRefreshing || !hasPermission('printers:ams_rfid') || rackAction?.can_read === false}
+                                          title={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : rackRefusalText(rackAction?.read_refusal)}
                                         >
                                           <RefreshCw className={`w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] ${isRefreshing ? 'animate-spin' : ''}`} />
                                           {t('printers.rfid.reread')}
@@ -5554,8 +5800,8 @@ const PrinterCard = memo(function PrinterCard({
                                             startAmsSlotLoad(ams.id, slotIdx);
                                             setAmsSlotMenu(null);
                                           }}
-                                          disabled={amsLoadMutation.isPending || !hasPermission('printers:control')}
-                                          title={!hasPermission('printers:control') ? t('printers.permission.noControl') : undefined}
+                                          disabled={amsLoadMutation.isPending || !hasPermission('printers:control') || rackAction?.can_load === false}
+                                          title={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(rackAction?.load_refusal)}
                                         >
                                           <ArrowDownToLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                           {amsLoadMutation.isPending ? t('printers.ams.loading') : t('printers.ams.load')}
@@ -5569,11 +5815,11 @@ const PrinterCard = memo(function PrinterCard({
                                           onClick={(e) => {
                                             e.stopPropagation();
                                             if (!hasPermission('printers:control')) return;
-                                            amsUnloadMutation.mutate(ams.id * 4 + slotIdx);
+                                            amsUnloadMutation.mutate(getGlobalTrayId(ams.id, slotIdx, false, ams.ams_type));
                                             setAmsSlotMenu(null);
                                           }}
-                                          disabled={amsUnloadMutation.isPending || !hasPermission('printers:control')}
-                                          title={!hasPermission('printers:control') ? t('printers.permission.noControl') : undefined}
+                                          disabled={amsUnloadMutation.isPending || !hasPermission('printers:control') || rackAction?.can_unload === false}
+                                          title={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(rackAction?.unload_refusal)}
                                         >
                                           <ArrowUpFromLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                           {amsUnloadMutation.isPending ? t('printers.ams.unloading') : t('printers.ams.unload')}
@@ -6256,13 +6502,19 @@ const PrinterCard = memo(function PrinterCard({
 
                     {/* External spool(s): a row of their own, one compact tile */}
                       {status.vt_tray.length > 0 && showExternalSpool && (
-                        <div className={`max-w-full min-w-0 p-2.5 bg-bambu-dark rounded-lg border border-bambu-dark-tertiary/30 ${status.vt_tray.length === 1 ? 'w-[calc(var(--pc-i4,1rem)*6)]' : 'w-[calc(var(--pc-i4,1rem)*10)]'}`}>
+                        <div className={`max-w-full min-w-0 p-2.5 bg-bambu-dark rounded-lg border border-bambu-dark-tertiary/30 ${trayLayout.directRack ? 'w-full' : status.vt_tray.length === 1 ? 'w-[calc(var(--pc-i4,1rem)*6)]' : 'w-[calc(var(--pc-i4,1rem)*10)]'}`}>
                           <div className="flex items-center justify-center gap-1 mb-2">
                             <span className="text-[length:var(--pc-t10,10px)] text-white font-medium">{t('printers.external')}</span>
                           </div>
-                          <div className={`grid ${status.vt_tray.length > 1 ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5`}>
-                            {[...status.vt_tray].sort((a, b) => (a.id ?? 254) - (b.id ?? 254)).map((extTray) => {
+                          {/* A direct rack: one input per PrintTool, Ext-1..Ext-N in PrintTool order. */}
+                          <div className={`grid ${trayLayout.directRack ? 'grid-cols-[repeat(auto-fill,minmax(calc(var(--pc-i4,1rem)*3),1fr))]' : status.vt_tray.length > 1 ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5`}>
+                            {(trayLayout.directRack
+                              ? externalsByPrintTool(status.vt_tray.map(tray => ({ ...tray, id: tray.id ?? EXTERNAL_DEPUTY_ID })))
+                              : [...status.vt_tray].sort((a, b) => (a.id ?? 254) - (b.id ?? 254))
+                            ).map((extTray) => {
                               const extTrayId = extTray.id ?? 254;
+                              // A direct rack's input: its commands follow the tray's verdict.
+                              const extRackAction = rackActions.get(extTrayId);
                               // On dual-nozzle (H2C/H2D), tray_now=254 means "external spool"
                               // generically - use active_extruder to determine L vs R:
                               // extruder 1=left → Ext-L (id=254), extruder 0=right → Ext-R (id=255)
@@ -6270,10 +6522,13 @@ const PrinterCard = memo(function PrinterCard({
                                 ? (extTrayId === 254 && status.active_extruder === 1) ||
                                   (extTrayId === 255 && status.active_extruder === 0)
                                 : effectiveTrayNow === extTrayId;
-                              const slotTrayId = extTrayId - 254; // 0 or 1
-                              const extLabel = isDualNozzle
-                                ? (extTrayId === 254 ? t('printers.extL') : t('printers.extR'))
-                                : '';
+                              // The stored index: 0 / 1, a direct rack's 247-253 -> 2-8 (utils/trayIds)
+                              const slotTrayId = externalSlotIndex(extTrayId);
+                              const extLabel = trayLayout.directRack
+                                ? externalLabel(extTrayId)
+                                : isDualNozzle
+                                  ? (extTrayId === 254 ? t('printers.extL') : t('printers.extR'))
+                                  : '';
                               const extCloudInfo = extTray.tray_info_idx ? filamentInfo?.[extTray.tray_info_idx] : null;
 
                               const extTrayTag = (extTray.tray_uuid || extTray.tag_uid || getFallbackSpoolTag(printer.serial_number, 255, slotTrayId))?.toUpperCase();
@@ -6338,7 +6593,7 @@ const PrinterCard = memo(function PrinterCard({
                                     ctype={extTray.ctype}
                                     trayType={extTray.tray_type}
                                     isEmpty={isEmpty}
-                                    slotNumber={isDualNozzle ? (extTrayId === 254 ? 'L' : 'R') : slotTrayId + 1}
+                                    slotNumber={trayLayout.directRack ? externalPrintTool(extTrayId) : isDualNozzle ? (extTrayId === 254 ? 'L' : 'R') : slotTrayId + 1}
                                     pendingColor={blankSpool.assigned?.colorHex}
                                   />
                                   <div className={`text-[length:var(--pc-t9,9px)] font-bold truncate ${isEmpty ? 'text-white/40' : 'text-white'}`}>
@@ -6364,8 +6619,8 @@ const PrinterCard = memo(function PrinterCard({
                                   {/* Slot-options menu (#891 — Load/Unload from the printer card).
                                    * For external spools the global tray_id IS extTrayId (254=Ext-L
                                    * single-extruder/H2D-left, 255=Ext-R H2D-right) — different from
-                                   * the inline AMS slots where the tray_id is computed from
-                                   * ams.id*4 + slotIdx. Hidden while RUNNING, mirroring the
+                                   * the inline AMS slots where the tray_id is computed from the
+                                   * unit's numbering (utils/trayIds). Hidden while RUNNING, mirroring the
                                    * AMS-slot popover gating above. */}
                                   {status?.state !== 'RUNNING' && (
                                     <button
@@ -6397,8 +6652,8 @@ const PrinterCard = memo(function PrinterCard({
                                           amsLoadMutation.mutate({ trayId: extTrayId });
                                           setAmsSlotMenu(null);
                                         }}
-                                        disabled={amsLoadMutation.isPending || !hasPermission('printers:control')}
-                                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : undefined}
+                                        disabled={amsLoadMutation.isPending || !hasPermission('printers:control') || extRackAction?.can_load === false}
+                                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(extRackAction?.load_refusal)}
                                       >
                                         <ArrowDownToLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                         {amsLoadMutation.isPending ? t('printers.ams.loading') : t('printers.ams.load')}
@@ -6415,12 +6670,33 @@ const PrinterCard = memo(function PrinterCard({
                                           amsUnloadMutation.mutate(extTrayId);
                                           setAmsSlotMenu(null);
                                         }}
-                                        disabled={amsUnloadMutation.isPending || !hasPermission('printers:control')}
-                                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : undefined}
+                                        disabled={amsUnloadMutation.isPending || !hasPermission('printers:control') || extRackAction?.can_unload === false}
+                                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(extRackAction?.unload_refusal)}
                                       >
                                         <ArrowUpFromLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                         {amsUnloadMutation.isPending ? t('printers.ams.unloading') : t('printers.ams.unload')}
                                       </button>
+                                      {/* A direct rack: a TPU285 hotend's input is read through its rack slot (Studio). */}
+                                      {extRackAction && (
+                                        <button
+                                          className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 ${
+                                            hasPermission('printers:ams_rfid') && extRackAction.can_read
+                                              ? 'text-white hover:bg-bambu-dark-tertiary'
+                                              : 'text-bambu-gray/50 cursor-not-allowed'
+                                          }`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (!hasPermission('printers:ams_rfid') || !extRackAction.can_read) return;
+                                            refreshAmsSlotMutation.mutate({ amsId: 255, slotId: slotTrayId });
+                                            setAmsSlotMenu(null);
+                                          }}
+                                          disabled={!hasPermission('printers:ams_rfid') || !extRackAction.can_read}
+                                          title={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : rackRefusalText(extRackAction.read_refusal)}
+                                        >
+                                          <RefreshCw className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
+                                          {t('printers.rfid.reread')}
+                                        </button>
+                                      )}
                                     </div>
                                   )}
                                   {!isEmpty ? (
@@ -7187,6 +7463,21 @@ const PrinterCard = memo(function PrinterCard({
         </Modal>
       )}
 
+      {/* A direct rack's load into a warm chamber (BS62): Studio's "Continue loading". */}
+      {hotChamberLoad && (
+        <ConfirmModal
+          title={t('printers.rackAms.hotChamberTitle')}
+          message={hotChamberLoad.message}
+          confirmText={t('printers.rackAms.continueLoading')}
+          variant="default"
+          onConfirm={() => {
+            amsLoadMutation.mutate({ trayId: hotChamberLoad.trayId, confirmHotChamber: true });
+            setHotChamberLoad(null);
+          }}
+          onCancel={() => setHotChamberLoad(null)}
+        />
+      )}
+
       {/* Power On Confirmation */}
       {showPowerOnConfirm && smartPlug && (
         <ConfirmModal
@@ -7525,6 +7816,7 @@ const PrinterCard = memo(function PrinterCard({
         amsExtruderMap={cachedAmsExtruderMap.current ?? status?.ams_extruder_map}
         firmwareGroups={status?.ams_backup_groups}
         isDualNozzle={printer.nozzle_count === 2 || status?.temperatures?.nozzle_2 !== undefined}
+        directRack={status?.direct_rack === true}
         canToggle={hasPermission('printers:update')}
         pending={amsBackupToggleMutation.isPending}
         onToggle={(next) => amsBackupToggleMutation.mutate(next)}
@@ -7608,8 +7900,8 @@ const PrinterCard = memo(function PrinterCard({
           slotInfo={configureSlotModal}
           printerModel={mapModelCode(printer.model) || undefined}
           printerBusy={['RUNNING', 'PAUSE', 'PREPARE', 'SLICING'].includes(status?.state ?? '')}
-          nozzleDiameter={resolveSlotNozzleDiameter(status, configureSlotModal.amsId, configureSlotModal.extruderId)}
-          nozzleFlow={resolveSlotNozzleFlow(status, configureSlotModal.amsId, configureSlotModal.extruderId)}
+          nozzleDiameter={resolveSlotNozzleDiameter(status, configureSlotModal.amsId, configureSlotModal.extruderId, configureSlotModal.trayId)}
+          nozzleFlow={resolveSlotNozzleFlow(status, configureSlotModal.amsId, configureSlotModal.extruderId, configureSlotModal.trayId)}
           onSuccess={() => {
             // Printer status will update automatically via WebSocket when AMS data changes
             queryClient.invalidateQueries({ queryKey: ['printerStatus', printer.id] });
@@ -7659,7 +7951,7 @@ const PrinterCard = memo(function PrinterCard({
 
       {/* AMS Drying Popover - fixed position to avoid overflow/z-index issues */}
       {dryingPopoverAmsId !== null && dryingPopoverPos && (() => {
-        const maxTemp = dryingPopoverModuleType === 'n3s' ? 85 : 65;
+        const maxTemp = dryingPopoverCeiling;
         const sliderMin = 35;
         const sliderMax = maxTemp + 10;
         // Firmware locks the whole AMS (and rejects rotate with dry_sf_reason=[3])
@@ -7723,7 +8015,7 @@ const PrinterCard = memo(function PrinterCard({
                       const preset = dryingPresets[fil];
                       if (preset) {
                         const key = dryingPopoverModuleType === 'n3s' ? 'n3s' : 'n3f';
-                        setDryingTemp(preset[key]);
+                        setDryingTemp(Math.min(dryingPopoverCeiling, preset[key]));
                         setDryingDuration(dryingPopoverModuleType === 'n3s' ? preset.n3s_hours : preset.n3f_hours);
                       }
                     }}
@@ -7770,7 +8062,7 @@ const PrinterCard = memo(function PrinterCard({
                     <div className="flex items-center gap-1">
                       <NumberInput
                         min={1}
-                        max={24}
+                        max={72}
                         value={dryingDuration}
                         onChange={(v) => setDryingDuration(v)}
                         fallback={1}
@@ -7782,14 +8074,14 @@ const PrinterCard = memo(function PrinterCard({
                   <input
                     type="range"
                     min={1}
-                    max={24}
+                    max={72}
                     value={dryingDuration}
                     onChange={e => setDryingDuration(Number(e.target.value))}
                     className="w-full h-1 accent-amber-500 cursor-pointer"
                   />
                   <div className="flex justify-between text-[length:var(--pc-t9,9px)] text-bambu-gray/50 mt-0.5">
                     <span>1h</span>
-                    <span>24h</span>
+                    <span>72h</span>
                   </div>
                 </div>
                 {/* When — now, or a scheduled run / rule the backend starts later */}
@@ -9052,6 +9344,7 @@ export function EditPrinterModal({
     cleanup_after_print: printer.cleanup_after_print ?? false,
     mqtt_connection_timeout: printer.mqtt_connection_timeout ?? 0,
     wear_cost_per_hour: (printer.wear_cost_per_hour ?? null) as number | null,
+    dispatch_priority: (printer.dispatch_priority ?? null) as number | null,
     stagger_interval_minutes: printer.stagger_interval_minutes ?? 0,
     swap_mode_enabled: printer.swap_mode_enabled ?? false,
     swap_profile: (printer.swap_profile ?? null) as string | null,
@@ -9095,6 +9388,9 @@ export function EditPrinterModal({
       mqtt_connection_timeout: form.mqtt_connection_timeout,
       // An emptied field is sent as null: it clears the rate.
       wear_cost_per_hour: form.wear_cost_per_hour,
+      // As upstream's form (#2915): empty clears it, 0 is a real first place, anything else a whole number >= 0.
+      dispatch_priority:
+        form.dispatch_priority === null ? null : Math.max(0, Math.round(form.dispatch_priority) || 0),
       stagger_interval_minutes: form.stagger_interval_minutes,
       swap_mode_enabled: form.swap_mode_enabled,
       swap_profile: form.swap_mode_enabled ? form.swap_profile : null,
@@ -9238,6 +9534,7 @@ export function EditPrinterModal({
                   allowCreate
                 />
                 <p className="text-xs text-bambu-gray mt-1">{t('printers.locationHelp')}</p>
+                <LocationAccessNote from={printer.location?.id ?? null} to={form.location_id ?? null} />
               </div>
               <div>
                 <label className="block text-sm text-bambu-gray mb-1">{t('printers.modal.tags')}</label>
@@ -9312,6 +9609,24 @@ export function EditPrinterModal({
                   className="w-32 px-3 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:border-bambu-green focus:ring-1 focus:ring-bambu-green"
                 />
                 <p className="text-xs text-bambu-gray mt-1">{t('printers.modal.wearCostPerHourHint')}</p>
+              </div>
+              <div>
+                <label htmlFor="edit_dispatch_priority" className="block text-sm font-medium text-bambu-gray mb-1">
+                  {t('printers.modal.dispatchPriorityLabel')}
+                </label>
+                <NumberInput
+                  id="edit_dispatch_priority"
+                  allowEmpty
+                  min={0}
+                  max={100000}
+                  step="any"
+                  inputMode="numeric"
+                  placeholder="—"
+                  value={form.dispatch_priority}
+                  onChange={(v) => setForm({ ...form, dispatch_priority: v })}
+                  className="w-32 px-3 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:border-bambu-green focus:ring-1 focus:ring-bambu-green"
+                />
+                <p className="text-xs text-bambu-gray mt-1">{t('printers.modal.dispatchPriorityHelp')}</p>
               </div>
               <div>
                 <label className="block text-sm font-medium text-bambu-gray mb-1">{t('printers.modal.staggerInterval')}</label>
@@ -9583,6 +9898,8 @@ export function PrintersPage() {
     const saved = localStorage.getItem('camWallStatusMode');
     return saved === 'off' || saved === 'compact' || saved === 'full' ? saved : 'full';
   });
+  // When a tile shows its pause / stop / light buttons (upstream #3479), per browser.
+  const [camWallControlsMode, setCamWallControlsMode] = useState<CamWallControlsMode>(savedCamWallControlsMode);
   // Derive viewMode from cardSize: S=compact, M/L/XL=expanded
   const viewMode: ViewMode = cardSize === 1 ? 'compact' : 'expanded';
   // Search/filter state (upstream #852)
@@ -9622,7 +9939,16 @@ export function PrintersPage() {
   const [statusCacheVersion, setStatusCacheVersion] = useState(0);
   const queryClient = useQueryClient();
   const { showToast } = useToast();
-  const { hasPermission, loading: authLoading } = useAuth();
+  const { hasPermission, loading: authLoading, user } = useAuth();
+  // N62 §12.4: a person limited to printers cannot add one — they would not see it, or an
+  // administrator has to place it where their group reaches anyway.
+  const addRestricted = user?.printers_restricted ?? false;
+  const canAddPrinter = hasPermission('printers:create') && !addRestricted;
+  const addPrinterTitle = !hasPermission('printers:create')
+    ? t('printers.permission.noAdd')
+    : addRestricted
+      ? t('printers.addRestricted')
+      : undefined;
   const displayedPageView = shownView(pageView, (mode) =>
     mode !== 'camwall' || (!authLoading && hasPermission('camera:view')), 'cards');
   const { data: activeFirmwareBatches } = useActiveFirmwareBatches(!authLoading && hasPermission('firmware:read'));
@@ -9673,6 +9999,16 @@ export function PrintersPage() {
     enabled: (printers?.length ?? 0) > 0,
     staleTime: 10_000,
     refetchInterval: 30_000,
+    retry: false,
+  });
+  // OctoEverywhere: ask once whether it is on, then poll only while it is (upstream Bambuddy);
+  // saving its settings invalidates this query.
+  useQuery({
+    queryKey: ['octoEverywherePrinterStatus'],
+    queryFn: api.getOctoEverywherePrinterStatus,
+    enabled: (printers?.length ?? 0) > 0,
+    staleTime: 10_000,
+    refetchInterval: (query) => (query.state.data?.enabled ? 30_000 : false),
     retry: false,
   });
 
@@ -10712,8 +11048,8 @@ export function PrintersPage() {
 
       <Button
         onClick={() => { onComplete?.(); setShowAddModal(true); }}
-        disabled={!hasPermission('printers:create')}
-        title={!hasPermission('printers:create') ? t('printers.permission.noAdd') : undefined}
+        disabled={!canAddPrinter}
+        title={addPrinterTitle}
         className={`!h-8 !min-h-8 px-2 py-0 ${inMenu ? 'w-full' : ''}`}
       >
         <Plus className="w-4 h-4" />
@@ -10855,8 +11191,8 @@ export function PrintersPage() {
             <p className="text-bambu-gray mb-4">{t('printers.noPrintersConfigured')}</p>
             <Button
               onClick={() => setShowAddModal(true)}
-              disabled={!hasPermission('printers:create')}
-              title={!hasPermission('printers:create') ? t('printers.permission.noAdd') : undefined}
+              disabled={!canAddPrinter}
+              title={addPrinterTitle}
             >
               <Plus className="w-4 h-4" />
               {t('printers.addPrinter')}
@@ -10885,6 +11221,14 @@ export function PrintersPage() {
             setCamWallStatusMode(next);
             localStorage.setItem('camWallStatusMode', next);
           }}
+          // The tile asks printers:control itself; an offline printer gets none.
+          showControls
+          controlsMode={camWallControlsMode}
+          onChangeControlsMode={(next) => {
+            setCamWallControlsMode(next);
+            saveCamWallControlsMode(next);
+          }}
+          timeFormat={settings?.time_format || 'system'}
         />
       ) : groupedPrinters ? (
         /* Grouped by location or by tag */

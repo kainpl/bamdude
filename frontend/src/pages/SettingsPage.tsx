@@ -1,13 +1,13 @@
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import { NumberInput } from '../components/NumberInput';
-import { Loader2, Archive, MapPin, Plus, Plug, AlertTriangle, RotateCcw, Bell, Download, RefreshCw, ExternalLink, Globe, Droplets, Thermometer, FileText, Edit2, Send, CheckCircle, XCircle, History, Trash2, Zap, TrendingUp, Calendar, DollarSign, Power, PowerOff, Key, Copy, Database, X, Shield, Printer, Cylinder, Wifi, Home, Video, Users, Lock, ChevronDown, Save, Mail, Flame, Code, Pencil, ScanEye, Sparkles, MonitorPlay, Tag, Clock } from 'lucide-react';
+import { Loader2, Archive, MapPin, Plus, Plug, AlertTriangle, RotateCcw, Bell, Download, RefreshCw, ExternalLink, Globe, Droplets, Thermometer, FileText, Edit2, Send, CheckCircle, XCircle, History, Trash2, Zap, TrendingUp, Calendar, DollarSign, Power, PowerOff, Key, Copy, Database, X, Shield, Printer, Cylinder, Wifi, Home, Video, Users, Lock, ChevronDown, Save, Mail, Flame, Code, Pencil, ScanEye, Sparkles, MonitorPlay, Tag, Clock, ListOrdered, Lightbulb } from 'lucide-react';
 import { availableEngines, hasEngineChoice, resolveEngine, type SliceEngineId } from '../lib/sliceEngines';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
 import { api, macrosApi } from '../api/client';
 import { invalidatePrinterFleet } from '../utils/printerFleetInvalidation';
 import { cameraTestMessage } from '../utils/cameraTestMessage';
-import type { SecretAction } from '../api/client';
+import type { ModelDispatchOrder, SecretAction } from '../api/client';
 import { SecretInput } from '../components/SecretInput';
 import { credentialDraft } from '../utils/credentialDraft';
 import { checkPasswordComplexity, isPasswordValid } from '../utils/password';
@@ -16,6 +16,7 @@ import { formatDateOnly, type DateFormat } from '../utils/date';
 import { getCurrencySymbol, SUPPORTED_CURRENCIES } from '../utils/currency';
 import type { AppSettings, AppSettingsUpdate, APIKey, CameraLightPolicy, SmartPlug, SmartPlugStatus, NotificationProvider, NotificationTemplate, UpdateStatus, GitBackupStatus, CloudAuthStatus, UserCreate, UserUpdate, UserResponse, StorageUsageResponse, Macro, MacroCreate, MacroUpdate, ZigbeeDevice } from '../api/client';
 import { Card, CardContent, CardHeader } from '../components/Card';
+import { WLEDSettings } from '../components/WLEDSettings';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { CopyButton } from '../components/CopyButton';
 import { Button } from '../components/Button';
@@ -57,6 +58,7 @@ import { EmailSettings } from '../components/EmailSettings';
 import { LDAPSettings } from '../components/LDAPSettings';
 import { TwoFactorSettings } from '../components/TwoFactorSettings';
 import { OIDCProviderSettings } from '../components/OIDCProviderSettings';
+import { PrinterAccessSettings } from '../components/PrinterAccessSettings';
 import { SecurityStatusCard } from '../components/SecurityStatusCard';
 import { SlicerPipelinesPanel } from '../components/SlicerPipelinesPanel';
 import { FailureDetectionSettings } from '../components/FailureDetectionSettings';
@@ -91,9 +93,9 @@ import { adoptUntouchedServerChanges } from '../utils/settingsReconcile';
 import { invalidateOrderViews, invalidateQueueViews } from '../utils/queryInvalidation';
 import { summarizePlugEnergy } from '../utils/plugEnergySummary';
 
-const validTabs = ['general', 'slicing', 'printing', 'camera', 'filament', 'notifications', 'plugs', 'network', 'virtual-printer', 'apikeys', 'failure-detection', 'users', 'backup'] as const;
+const validTabs = ['general', 'slicing', 'printing', 'camera', 'filament', 'notifications', 'plugs', 'network', 'wled', 'virtual-printer', 'apikeys', 'failure-detection', 'users', 'backup'] as const;
 type TabType = typeof validTabs[number];
-type UsersSubTab = 'users' | 'email' | 'ldap' | 'twofa' | 'oidc' | 'security';
+type UsersSubTab = 'users' | 'email' | 'ldap' | 'twofa' | 'oidc' | 'security' | 'printer-access';
 /** ⚠️ Everything about labels lives under `marking` — the designs AND the
  *  printers that put them on stock. Splitting the two put half the answer
  *  under Printing, beside bed levelling, which is not the question anybody
@@ -114,7 +116,7 @@ registerSettingsSearch({ labelKey: 'settings.tabs.slicing', tab: 'slicing', keyw
 registerSettingsSearch({ labelKey: 'settings.preferredSlicer', tab: 'slicing', keywords: 'preferred slicer orcaslicer bambu studio desktop open in slicer slice engine', anchor: 'card-slicer-configuration' });
 registerSettingsSearch({ labelKey: 'settings.useSlicerApi', tab: 'slicing', keywords: 'server side slicing sidecar api url health timeout orcaslicer bambu studio', anchor: 'card-slicer-configuration' });
 registerSettingsSearch({ labelKey: 'settings.pipelines.title', tab: 'slicing', keywords: 'saved slice settings pipeline preset printer process filament bed', anchor: 'card-slicer-pipelines' });
-registerSettingsSearch({ labelKey: 'settings.tabs.printing', tab: 'printing', keywords: 'printing bed leveling flow calibration vibration first layer timelapse staggered batch delay start group plate clear confirm auto queue gcode injection farmloop swapmod autoclear drying presets temperature humidity ams ftp retry upload eta forecast file transfer allowance', anchor: 'tab-printing' });
+registerSettingsSearch({ labelKey: 'settings.tabs.printing', tab: 'printing', keywords: 'printing bed leveling flow calibration vibration first layer timelapse staggered batch delay start group plate clear confirm auto queue printer order any model print hours idle priority gcode injection farmloop swapmod autoclear drying presets temperature humidity ams ftp retry upload eta forecast file transfer allowance', anchor: 'tab-printing' });
 registerSettingsSearch({ labelKey: 'printOptionsPrefs.cardTitle', labelFallback: 'Saved Print Profiles', tab: 'printing', keywords: 'print options profile preferences saved per user model toggles bed leveling flow timelapse mesh swap macros copy', anchor: 'card-print-options-prefs' });
 registerSettingsSearch({ labelKey: 'labelEditor.title', tab: 'filament', subTab: 'marking', keywords: 'label template design editor sticker niimbot barcode qr code placeholder print printer bridge cassette', anchor: 'card-label-designs' });
 registerSettingsSearch({ labelKey: 'labelSheets.title', tab: 'filament', subTab: 'marking', keywords: 'sheet sheets avery paper page grid columns rows margin gap label stickers a4 a5 letter', anchor: 'card-label-sheets' });
@@ -129,7 +131,7 @@ registerSettingsSearch({ labelKey: 'settings.mcp.title', tab: 'apikeys', keyword
 registerSettingsSearch({ labelKey: 'settings.tabs.camera', tab: 'camera', keywords: 'camera cameras view mode window overlay embedded chamber light external video stream rtsp mjpeg usb snapshot rotation other standalone room', anchor: 'card-camera' });
 registerSettingsSearch({ labelKey: 'cameraTokens.title', tab: 'camera', keywords: 'camera token long-lived home assistant frigate kiosk stream bblt cam wall status monitor tv', anchor: 'card-camera-tokens' });
 registerSettingsSearch({ labelKey: 'streamOverlay.builder.title', labelFallback: 'Streaming Overlay', tab: 'camera', keywords: 'streaming overlay obs browser source stream url token logo', anchor: 'card-stream-overlay' });
-registerSettingsSearch({ labelKey: 'settings.tabs.failureDetection', labelFallback: 'Failure Detection', tab: 'failure-detection', keywords: 'failure detection ai ml obico spaghetti detect monitoring', anchor: 'card-fd-ml' });
+registerSettingsSearch({ labelKey: 'settings.tabs.failureDetection', labelFallback: 'Failure Detection', tab: 'failure-detection', keywords: 'failure detection ai ml obico octoeverywhere spaghetti detect monitoring', anchor: 'card-fd-ml' });
 registerSettingsSearch({ labelKey: 'failureDetection.perPrinterTitle', labelFallback: 'Per-Printer Settings', tab: 'failure-detection', keywords: 'failure detection per printer enable per-printer sensitivity', anchor: 'card-fd-perprinter' });
 registerSettingsSearch({ labelKey: 'failureDetection.statusTitle', labelFallback: 'Detection Status', tab: 'failure-detection', keywords: 'failure detection status running connection', anchor: 'card-fd-status' });
 registerSettingsSearch({ labelKey: 'failureDetection.historyTitle', labelFallback: 'Detection History', tab: 'failure-detection', keywords: 'failure detection history log events', anchor: 'card-fd-history' });
@@ -137,6 +139,7 @@ registerSettingsSearch({ labelKey: 'settings.tabs.users', tab: 'users', subTab: 
 registerSettingsSearch({ labelKey: 'settings.sessionPolicy.title', labelFallback: 'Session Policy', tab: 'users', subTab: 'users', keywords: 'session timeout expiry logout remember me jwt token lifetime', anchor: 'card-session-policy' });
 registerSettingsSearch({ labelKey: 'settings.email.smtpSettings', labelFallback: 'SMTP Configuration', tab: 'users', subTab: 'email', keywords: 'smtp email send server port password auth starttls ssl', anchor: 'tab-users-email' });
 registerSettingsSearch({ labelKey: 'settings.ldap.title', labelFallback: 'LDAP Authentication', tab: 'users', subTab: 'ldap', keywords: 'ldap active directory ad authentication bind dn search base group mapping', anchor: 'tab-users-ldap' });
+registerSettingsSearch({ labelKey: 'settings.printerAccess.title', labelFallback: 'Printer access', tab: 'users', subTab: 'printer-access', keywords: 'printer access limit group team printers locations who has access restrict', anchor: 'tab-users-printer-access' });
 registerSettingsSearch({ labelKey: 'settings.tabs.backup', tab: 'backup', keywords: 'backup github gitlab restore download cloud sync profiles archives schedule', anchor: 'tab-backup' });
 
 const STORAGE_CATEGORY_COLORS: Record<string, string> = {
@@ -186,6 +189,7 @@ const TAB_I18N_KEY: Record<TabType, string> = {
   notifications: 'notifications',
   plugs: 'smartPlugs',
   network: 'network',
+  wled: 'wled',
   'virtual-printer': 'virtualPrinter',
   apikeys: 'apiKeys',
   'failure-detection': 'failureDetection',
@@ -203,7 +207,13 @@ function SettingsSearchBar({ onSelect }: SettingsSearchBarProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const allEntries = useMemo(() => getSettingsSearchEntries(), []);
+  // WLED (N02) is a printers:update tab: it is not searchable without that right.
+  const { hasPermission, loading: authLoading } = useAuth();
+  const canManageWled = !authLoading && hasPermission('printers:update');
+  const allEntries = useMemo(
+    () => getSettingsSearchEntries().filter((entry) => entry.tab !== 'wled' || canManageWled),
+    [canManageWled],
+  );
 
   const labelFor = useCallback(
     (entry: ReturnType<typeof getSettingsSearchEntries>[number]) => {
@@ -286,7 +296,9 @@ export function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { t, i18n } = useTranslation();
   const { showToast } = useToast();
-  const { authEnabled, user, isAdmin, hasPermission } = useAuth();
+  const { authEnabled, user, isAdmin, hasPermission, loading: authLoading } = useAuth();
+  // WLED (N02, upstream #3124): a printers:update tab.
+  const canManageWled = !authLoading && hasPermission('printers:update');
   const {
     mode, resolvedMode,
     darkStyle, darkBackground, darkAccent,
@@ -332,7 +344,12 @@ export function SettingsPage() {
   const linksToCameraCard = CAMERA_CARD_IDS.includes(window.location.hash.slice(1));
   const initialTab = isLegacyEmailTab ? 'users' : linksToCameraCard ? 'camera' : (tabParam && validTabs.includes(tabParam as TabType) ? tabParam as TabType : 'general');
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
-  const [usersSubTab, setUsersSubTab] = useState<UsersSubTab>(isLegacyEmailTab ? 'email' : 'users');
+  // N62: ``?tab=users&sub=printer-access&printer=<id>`` — a printer card's "Who has access" opens here.
+  const accessPrinterParam = Number(searchParams.get('printer'));
+  const accessPrinterId = searchParams.get('sub') === 'printer-access' && accessPrinterParam > 0 ? accessPrinterParam : null;
+  const [usersSubTab, setUsersSubTab] = useState<UsersSubTab>(
+    isLegacyEmailTab ? 'email' : tabParam === 'users' && searchParams.get('sub') === 'printer-access' ? 'printer-access' : 'users',
+  );
   const [filamentSubTab, setFilamentSubTab] = useState<FilamentSubTab>('general');
 
   // Update URL when tab changes
@@ -348,6 +365,12 @@ export function SettingsPage() {
     }
     setSearchParams(searchParams, { replace: true });
   };
+
+  // A WLED tab the reader may not use (a deep link, or the right revoked meanwhile) goes back to General.
+  useEffect(() => {
+    if (!authLoading && activeTab === 'wled' && !canManageWled) handleTabChange('general');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, activeTab, canManageWled]);
 
   // The card an address or a pointer asked for, scrolled to once it is drawn
   // (the tab renders only after the settings arrive).
@@ -802,7 +825,12 @@ export function SettingsPage() {
     queryKey: ['obico-status'],
     queryFn: api.getObicoStatus,
   });
-  const obicoActive = !!(obicoStatus?.is_running && obicoStatus?.enabled);
+  const { data: octoEverywhereStatus } = useQuery({
+    queryKey: ['octoeverywhere-status'],
+    queryFn: api.getOctoEverywhereStatus,
+  });
+  const obicoActive = !!(obicoStatus?.is_running && obicoStatus?.enabled)
+    || !!(octoEverywhereStatus?.is_running && octoEverywhereStatus?.enabled && octoEverywhereStatus?.api_key_configured);
 
   // Advanced auth status for user creation
   const { data: advancedAuthStatus = { advanced_auth_enabled: false, smtp_configured: false, local_login_enabled: true, autologin_provider_id: null } } = useQuery({
@@ -1395,6 +1423,7 @@ export function SettingsPage() {
       (baseline.auto_queue_rebalance_models ?? false) !== (localSettings.auto_queue_rebalance_models ?? false) ||
       (baseline.auto_queue_compatible_models ?? false) !== (localSettings.auto_queue_compatible_models ?? false) ||
       (baseline.auto_queue_return_failed ?? false) !== (localSettings.auto_queue_return_failed ?? false) ||
+      (baseline.model_dispatch_order ?? 'fewest_hours') !== (localSettings.model_dispatch_order ?? 'fewest_hours') ||
       (baseline.auto_order_for_batches ?? false) !== (localSettings.auto_order_for_batches ?? false) ||
       (baseline.default_force_color_match ?? false) !== (localSettings.default_force_color_match ?? false) ||
       (baseline.queue_drying_block ?? false) !== (localSettings.queue_drying_block ?? false) ||
@@ -1520,6 +1549,7 @@ export function SettingsPage() {
         auto_queue_rebalance_models: localSettings.auto_queue_rebalance_models,
         auto_queue_compatible_models: localSettings.auto_queue_compatible_models,
         auto_queue_return_failed: localSettings.auto_queue_return_failed,
+        model_dispatch_order: localSettings.model_dispatch_order,
         auto_order_for_batches: localSettings.auto_order_for_batches,
         default_force_color_match: localSettings.default_force_color_match,
         queue_drying_block: localSettings.queue_drying_block,
@@ -1938,6 +1968,19 @@ export function SettingsPage() {
             {t('settings.tabs.network')}
             <span className={`w-2 h-2 rounded-full ${mqttStatus?.enabled ? 'bg-green-400' : 'bg-gray-500'}`} />
           </button>
+          {canManageWled && (
+            <button
+              onClick={() => handleTabChange('wled')}
+              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
+                activeTab === 'wled'
+                  ? 'text-bambu-green border-bambu-green'
+                  : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
+              }`}
+            >
+              <Lightbulb className="w-4 h-4" />
+              {t('settings.tabs.wled')}
+            </button>
+          )}
           <button
             onClick={() => handleTabChange('virtual-printer')}
             className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
@@ -4048,6 +4091,36 @@ export function SettingsPage() {
                 </div>
               </div>
 
+              {/* The AutoQueue printer order (C01, upstream #2915) */}
+              <div id="settings-dispatch-order" className="space-y-3 pt-4 border-t border-bambu-dark-tertiary">
+                <div className="flex items-center gap-2 text-white">
+                  <ListOrdered className="w-4 h-4 text-bambu-green" />
+                  <span className="font-medium">{t('settings.dispatchOrderTitle')}</span>
+                </div>
+                <p className="text-xs text-bambu-gray">{t('settings.dispatchOrderDescription')}</p>
+                <div className="w-full sm:w-1/2">
+                  <label htmlFor="model_dispatch_order" className="block text-sm text-white mb-1">
+                    {t('settings.dispatchOrderLabel')}
+                  </label>
+                  <div className="relative">
+                    <select
+                      id="model_dispatch_order"
+                      aria-describedby="model-dispatch-order-help"
+                      value={localSettings.model_dispatch_order ?? 'fewest_hours'}
+                      onChange={(e) => updateSetting('model_dispatch_order', e.target.value as ModelDispatchOrder)}
+                      className="w-full px-3 py-2 pr-10 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:border-bambu-green focus:outline-none appearance-none"
+                    >
+                      <option value="fewest_hours">{t('settings.dispatchOrderFewestHours')}</option>
+                      <option value="most_hours">{t('settings.dispatchOrderMostHours')}</option>
+                      <option value="least_recently_used">{t('settings.dispatchOrderLeastRecentlyUsed')}</option>
+                      <option value="priority">{t('settings.dispatchOrderPriority')}</option>
+                    </select>
+                    <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-bambu-gray pointer-events-none" />
+                  </div>
+                </div>
+                <p id="model-dispatch-order-help" className="text-xs text-bambu-gray">{t('settings.dispatchOrderHelp')}</p>
+              </div>
+
               {/* Per-Printer Mapping Default (Print Modal) */}
               <div className="space-y-3 pt-4 border-t border-bambu-dark-tertiary">
                 <div className="flex items-center gap-2 text-white">
@@ -4258,6 +4331,8 @@ export function SettingsPage() {
       {/* ══════ /PRINTING TAB ══════ */}
 
       {/* ══════ NETWORK TAB ══════ */}
+      {activeTab === 'wled' && canManageWled && <WLEDSettings />}
+
       {activeTab === 'network' && localSettings && (
       <div className="flex flex-col lg:flex-row gap-4">
         {/* Left Column - External URL & FTP Retry */}
@@ -5385,7 +5460,7 @@ export function SettingsPage() {
                 <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green"></div>
                 </label>
               </div>
-              {localSettings.camera_light_auto && localSettings.obico_enabled && (
+              {localSettings.camera_light_auto && (localSettings.obico_enabled || localSettings.octoeverywhere_enabled) && (
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-white">{t('settings.cameraLightAutoObico')}</p>
@@ -5631,10 +5706,9 @@ export function SettingsPage() {
       {/* ══════ API KEYS TAB ══════ */}
       {activeTab === 'apikeys' && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <McpSettingsCard />
-          <CredentialRolloutNotice />
           {/* Left Column - API Keys Management */}
           <div>
+            <CredentialRolloutNotice />
             <div className="flex items-start justify-between gap-4 mb-4">
               <div className="flex-1">
                 <h2 className="text-lg font-semibold text-white flex items-center gap-2">
@@ -6077,6 +6151,7 @@ export function SettingsPage() {
                 </Button>
               </CardContent>
             </Card>
+            <McpSettingsCard />
           </div>
 
           {/* Right Column - API Browser */}
@@ -7090,6 +7165,19 @@ export function SettingsPage() {
             )}
             {isAdmin && (
               <button
+                onClick={() => setUsersSubTab('printer-access')}
+                className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
+                  usersSubTab === 'printer-access'
+                    ? 'text-bambu-green border-bambu-green'
+                    : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
+                }`}
+              >
+                <Printer className="w-4 h-4" />
+                {t('settings.printerAccess.tab')}
+              </button>
+            )}
+            {isAdmin && (
+              <button
                 onClick={() => setUsersSubTab('security')}
                 className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
                   usersSubTab === 'security'
@@ -7481,6 +7569,8 @@ export function SettingsPage() {
               <OIDCProviderSettings />
             </div>
           )}
+
+          {usersSubTab === 'printer-access' && isAdmin && <PrinterAccessSettings initialPrinterId={accessPrinterId} />}
 
           {usersSubTab === 'security' && isAdmin && (
             <div className="max-w-2xl">

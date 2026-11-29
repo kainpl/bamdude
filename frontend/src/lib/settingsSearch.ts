@@ -23,6 +23,7 @@ export type SettingsSearchTab =
   | 'notifications'
   | 'plugs'
   | 'network'
+  | 'wled'
   | 'virtual-printer'
   | 'apikeys'
   | 'failure-detection'
@@ -40,6 +41,7 @@ export type SettingsSearchSubTab =
   | 'twofa'
   | 'oidc'
   | 'security'
+  | 'printer-access'
   | 'marking';
 
 export interface SettingsSearchEntry {

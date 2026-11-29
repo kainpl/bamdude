@@ -6,7 +6,9 @@ import re
 import time
 import zipfile
 import zlib
+from typing import Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy import delete, select
@@ -15,7 +17,6 @@ from sqlalchemy.orm import selectinload
 
 from backend.app.api.routes._workshop_rights import may_file_future
 from backend.app.core import database
-from backend.app.core.api_key_scope import in_key_scope
 from backend.app.core.auth import (
     RequestCredentials,
     RequireOverlayToken,
@@ -28,6 +29,7 @@ from backend.app.core.config import settings
 from backend.app.core.credential_config import lock_credential_config
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.core.printer_scope import in_request_scope
 from backend.app.core.tasks import spawn_background_task
 from backend.app.models.ams_label import AmsLabel
 from backend.app.models.archive import PrintArchive
@@ -59,6 +61,10 @@ from backend.app.schemas.printer import (
     PrinterUpdate,
     PrintOptionsResponse,
     WaitingPrintOut,
+    WLEDConnectionInfo,
+    WLEDPreset,
+    WLEDPresetListRequest,
+    WLEDPresetTestRequest,
 )
 from backend.app.schemas.timelapse import TimelapseStorage
 from backend.app.services import (
@@ -115,6 +121,7 @@ from backend.app.services.printer_manager import (
     FILA_CTYPE_MULTI,  # noqa: F401
     FILA_CTYPE_SINGLE,  # noqa: F401
     _airduct_fans,
+    _direct_rack_status_fields,
     _tray_colours,  # noqa: F401
     _tray_remain_g,  # noqa: F401
     ams_units_for,
@@ -125,6 +132,7 @@ from backend.app.services.printer_manager import (
     get_derived_status_name,
     get_stage_name,
     is_printer_busy,
+    nozzle_rack_entries,
     nozzle_wiring,
     printer_manager,
     resolve_expected_tray,
@@ -133,6 +141,7 @@ from backend.app.services.printer_manager import (
     supports_chamber_temp,
     supports_drying,
     supports_drying_while_printing,
+    tray_layout_of,
     vt_trays_for,
 )
 from backend.app.services.printer_status_context import current_archive_ids, printers_with_waiting_rows
@@ -142,6 +151,7 @@ from backend.app.services.printer_tag_service import (
     remove_links,
     replace_links,
 )
+from backend.app.services.wled import WLEDResponseError, wled_manager
 from backend.app.utils.fila_switch import extruder_slots_payload, inlet_bindings, switch_ready
 from backend.app.utils.model_compatibility import compatibility_matrix, effective_model_for_state, model_compatibility
 from backend.app.utils.printer_configs import is_bed_slinger
@@ -150,6 +160,7 @@ from backend.app.utils.printer_storage import storage_capability_for
 from backend.app.utils.slot_nozzle import slot_nozzle
 from backend.app.utils.temperature_limits import is_within, limits_for
 from backend.app.utils.timelapse import capability_for as timelapse_capability_for
+from backend.app.utils.tray_ids import TrayLayout
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/printers", tags=["printers"])
@@ -193,7 +204,7 @@ async def list_printers(
     if not include_archived:
         stmt = stmt.where(Printer.archived.is_(False))
     result = await db.execute(stmt)
-    printers = [p for p in result.scalars().all() if in_key_scope(request, p.id)]
+    printers = [p for p in result.scalars().all() if in_request_scope(request, p.id)]
     include_secret = _caller_can_view_printer_secrets(user)
     return [_serialize_printer(p, include_secret=include_secret) for p in printers]
 
@@ -225,11 +236,24 @@ async def _require_known_tags(db, tag_ids: list[int]) -> None:
 @router.post("/", response_model=PrinterResponse)
 async def create_printer(
     printer_data: PrinterCreate,
-    _=RequirePermission(Permission.PRINTERS_CREATE),
+    current_user=RequirePermission(Permission.PRINTERS_CREATE),
     db: AsyncSession = Depends(get_db),
     creds: RequestCredentials = Depends(request_credentials),
 ):
     """Add a new printer."""
+    # N62 §12.4: a caller limited to printers would create one they cannot see — or need an
+    # administrator anyway to place it where their group reaches.
+    from backend.app.core.printer_scope import ensure_reach_unchanged, request_printer_scope
+
+    if request_printer_scope(creds.request) is not None:
+        raise HTTPException(
+            403,
+            {
+                "error": "printer_create_restricted",
+                "message": "Only an administrator can add a printer to a limited group",
+            },
+        )
+    await ensure_reach_unchanged(db, current_user, [printer_data.location_id])
     # Bootstrap/restore must publish the anchor before any configuration probe.
     # Release this transaction before MQTT and reacquire before INSERT.
     await lock_credential_config(db)
@@ -305,11 +329,69 @@ async def create_printer(
     await ensure_printer_queue(db, printer.id)
     await db.commit()
 
+    # WLED (N02): the new printer's mapping and its own plate flag (A1), before its first status push.
+    wled_manager.configure_printer(printer.id, printer.wled_config)
+    wled_manager.set_require_plate_clear(printer.id, printer.require_plate_clear)
+
     # Connect to the printer
     if printer.is_active:
         await printer_manager.connect_printer(printer)
 
     return printer
+
+
+# ---- WLED (N02, upstream #3124): read presets, test the connection or one preset — never saves anything ----
+
+
+@router.post("/{printer_id}/wled/presets", response_model=list[WLEDPreset])
+async def list_wled_presets(
+    printer_id: int,
+    request: WLEDPresetListRequest,
+    _=RequirePermission(Permission.PRINTERS_UPDATE),
+    db: AsyncSession = Depends(get_db),
+):
+    """Read existing presets from WLED without changing its configuration."""
+    if not await db.scalar(select(Printer.id).where(Printer.id == printer_id)):
+        raise HTTPException(404, "Printer not found")
+    try:
+        return await wled_manager.list_presets(request.base_url)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, f"WLED returned HTTP {exc.response.status_code}") from exc
+    except (httpx.HTTPError, WLEDResponseError) as exc:
+        raise HTTPException(502, "Could not load WLED presets") from exc
+
+
+@router.post("/{printer_id}/wled/test-connection", response_model=WLEDConnectionInfo)
+async def test_wled_connection(
+    printer_id: int,
+    request: WLEDPresetListRequest,
+    _=RequirePermission(Permission.PRINTERS_UPDATE),
+    db: AsyncSession = Depends(get_db),
+):
+    """Check WLED connectivity and return its optional identity."""
+    if not await db.scalar(select(Printer.id).where(Printer.id == printer_id)):
+        raise HTTPException(404, "Printer not found")
+    try:
+        return await wled_manager.get_info(request.base_url)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, f"WLED returned HTTP {exc.response.status_code}") from exc
+    except (httpx.HTTPError, WLEDResponseError) as exc:
+        raise HTTPException(502, "Could not connect to WLED") from exc
+
+
+@router.post("/{printer_id}/wled/test-preset")
+async def test_wled_preset(
+    printer_id: int,
+    request: WLEDPresetTestRequest,
+    _=RequirePermission(Permission.PRINTERS_UPDATE),
+    db: AsyncSession = Depends(get_db),
+):
+    """Activate one validated preset without changing stored configuration."""
+    if not await db.scalar(select(Printer.id).where(Printer.id == printer_id)):
+        raise HTTPException(404, "Printer not found")
+    if not await wled_manager.test_preset(printer_id, request.base_url, request.preset_id):
+        raise HTTPException(502, "Could not activate WLED preset")
+    return {"success": True}
 
 
 @router.get("/{printer_id}/usage-projection")
@@ -360,7 +442,7 @@ async def list_usb_cameras(
         )
         configured = {}
         for printer_id, url in result.all():
-            if url and in_key_scope(request, printer_id):
+            if url and in_request_scope(request, printer_id):
                 device = external_camera._safe_usb_device_path(url)
                 configured[printer_id] = device in devices
         response["configured_devices_found"] = configured
@@ -369,6 +451,7 @@ async def list_usb_cameras(
 
 @router.get("/available-filaments")
 async def get_available_filaments(
+    request: Request,
     model: str = Query(..., description="Target printer model"),
     location_id: int | None = Query(None, description="Optional location filter"),
     _=RequirePermission(Permission.QUEUE_CREATE),
@@ -392,6 +475,11 @@ async def get_available_filaments(
         .where(Printer.is_active == True)  # noqa: E712
         .where(Printer.archived.is_(False))
     )
+    # N62 D2: a model-based job routes over its author's printers, so it is offered what THEY hold.
+    from backend.app.core.printer_scope import request_printer_scope, where_strict
+
+    if (in_scope := where_strict(request_printer_scope(request), Printer.id)) is not None:
+        query = query.where(in_scope)
     if location_id:
         # The subtree, so "the workshop" means the same thing here as it does
         # in the auto-queue and on screen.
@@ -495,11 +583,17 @@ async def get_available_filaments(
 
 @router.get("/developer-mode-warnings")
 async def get_developer_mode_warnings(
+    request: Request,
     _=RequirePermission(Permission.PRINTERS_READ),
     db: AsyncSession = Depends(get_db),
 ):
-    """Check if any connected printer lacks developer LAN mode."""
-    result = await db.execute(select(Printer).where(Printer.is_active == True).where(Printer.archived.is_(False)))  # noqa: E712
+    """Check if any connected printer the caller reaches (N62) lacks developer LAN mode."""
+    from backend.app.core.printer_scope import request_printer_scope, where_strict
+
+    query = select(Printer).where(Printer.is_active == True).where(Printer.archived.is_(False))  # noqa: E712
+    if (in_scope := where_strict(request_printer_scope(request), Printer.id)) is not None:
+        query = query.where(in_scope)
+    result = await db.execute(query)
     printers = result.scalars().all()
     statuses = printer_manager.get_all_statuses()
 
@@ -520,6 +614,23 @@ async def get_developer_mode_warnings(
 async def get_model_compatibility(_=RequirePermission(Permission.PRINTERS_READ)) -> ModelCompatibilityResponse:
     """Directed file-model lists from the mirrored Bambu Studio configs."""
     return ModelCompatibilityResponse(models=compatibility_matrix())
+
+
+@router.get("/{printer_id}/access")
+async def get_printer_access(
+    printer_id: int,
+    _: User | None = RequirePermission(Permission.GROUPS_READ),
+    db: AsyncSession = Depends(get_db),
+):
+    """Who reaches this printer among the groups limited to printers (N62 §6): picked for it, or
+    given a location that holds it. A group without a limit reaches every printer and is not
+    listed — the printer card's "Who has access" reads exactly this."""
+    from backend.app.core.printer_scope import printer_grantees
+
+    printer = await db.get(Printer, printer_id)
+    if printer is None:
+        raise HTTPException(404, "Printer not found")
+    return {"printer_id": printer_id, "groups": await printer_grantees(db, printer_id, printer.location_id)}
 
 
 @router.get("/{printer_id}")
@@ -555,7 +666,7 @@ async def _retire_camera_stream(printer_id: int) -> None:
 async def update_printer(
     printer_id: int,
     printer_data: PrinterUpdate,
-    _=RequirePermission(Permission.PRINTERS_UPDATE),
+    current_user=RequirePermission(Permission.PRINTERS_UPDATE),
     db: AsyncSession = Depends(get_db),
     creds: RequestCredentials = Depends(request_credentials),
 ):
@@ -588,6 +699,11 @@ async def update_printer(
         await replace_links(db, printer_id, tag_ids)
     if "location_id" in update_data:
         await _require_known_location(db, update_data["location_id"])
+        if update_data["location_id"] != printer.location_id:
+            # N62 §5.6: into or out of a location a limited group is given — administrators only.
+            from backend.app.core.printer_scope import ensure_reach_unchanged
+
+            await ensure_reach_unchanged(db, current_user, [printer.location_id, update_data["location_id"]])
 
     # Handle nested ROI object - flatten to individual columns
     if "plate_detection_roi" in update_data:
@@ -660,11 +776,30 @@ async def update_printer(
     if "name" in update_data:
         printer_manager.update_printer_name(printer_id, printer.name)
 
+    # WLED (N02, upstream #3124): a saved mapping reloads and shows the current state at once.
+    # A1: the printer's own plate flag; like upstream's settings hook, nothing is re-applied. Handed over with a
+    # saved mapping too (acceptance A1-01): a printer added outside the create route (the Telegram bot) has no flag
+    # in the manager until then, and the WLED tab saves only wled_config.
+    if "require_plate_clear" in update_data or "wled_config" in update_data:
+        wled_manager.set_require_plate_clear(printer_id, printer.require_plate_clear)
+    if "wled_config" in update_data:
+        wled_manager.configure_printer(printer_id, printer.wled_config)
+        state = printer_manager.get_status(printer_id)
+        if state and printer.is_active:
+            wled_manager.handle_status(
+                printer_id,
+                state,
+                awaiting_plate_clear=printer_manager.is_awaiting_plate_clear(printer_id),
+            )
+
     # Reconnect if connection settings changed
     if connection_changed:
         printer_manager.disconnect_printer(printer_id)
         if printer.is_active:
             await printer_manager.connect_printer(printer)
+        elif "is_active" in update_data:
+            # Parked: the session ends with no status callback, so WLED is told (upstream #3124).
+            wled_manager.handle_offline(printer_id)
 
     # A proxy Virtual Printer forwards to the address it was started with. The sync notices a new
     # one and restarts that proxy, but nothing ran it on this edit: the proxy went on forwarding to
@@ -693,7 +828,7 @@ async def update_printer(
 @router.post("/placement")
 async def place_printers(
     body: PrinterPlacementRequest,
-    _=RequirePermission(Permission.PRINTERS_UPDATE),
+    current_user=RequirePermission(Permission.PRINTERS_UPDATE),
     db: AsyncSession = Depends(get_db),
 ):
     """Give several printers a location and / or tags in one transaction.
@@ -726,6 +861,12 @@ async def place_printers(
         raise HTTPException(409, f"Archived printers cannot be placed: {', '.join(archived)}.")
 
     if body.set_location:
+        moved = [p.location_id for p in printers if p.location_id != body.location_id]
+        if moved:
+            # N62 §5.6: into or out of a location a limited group is given — administrators only.
+            from backend.app.core.printer_scope import ensure_reach_unchanged
+
+            await ensure_reach_unchanged(db, current_user, [*moved, body.location_id])
         for printer in printers:
             printer.location_id = body.location_id
     await remove_links(db, printer_ids, remove_ids)
@@ -937,6 +1078,8 @@ async def archive_printer(
     await scheduled_drying.forget_printer(db, printer_id, archived=True)
     await db.refresh(printer)
     printer_manager.disconnect_printer(printer_id)
+    # A12: archiving ends the session with no status callback — WLED shows offline until unarchive reconnects.
+    wled_manager.handle_offline(printer_id)
     # The advertised-profile overlay and the once-per-process rebuild mark are
     # deliberately LEFT in place: archiving is reversible and the slots still
     # hold what we published, so an unarchive finds the masks it left. The
@@ -1047,8 +1190,13 @@ async def _delete_printer(
     printer_deletion.finish(deletion, committed=True)
 
     from backend.app.services.obico_detection import obico_detection_service
+    from backend.app.services.octoeverywhere_detection import octoeverywhere_detection_service
 
     obico_detection_service.forget_printer_history(printer_id)
+    octoeverywhere_detection_service.forget_printer(printer_id)
+    from backend.app.services.notify_live_activities import notify_live_activities
+
+    notify_live_activities.forget_printer(printer_id)
 
     from backend.app.services.camera_metrics import forget_printer
 
@@ -1166,7 +1314,7 @@ async def _delete_printer_queue_rows(printer_id: int, delete_archives: bool, bin
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from backend.app.models.auto_queue import AutoQueueItem
-    from backend.app.models.maintenance import MaintenanceHistory, PrinterMaintenance
+    from backend.app.models.maintenance import PrinterMaintenance
     from backend.app.models.print_queue import PrintQueueItem
     from backend.app.models.printer_queue import PrinterQueue
     from backend.app.services.queue_counters import companion_auto_ids, detach_print_queue_refs, lock_auto_rows
@@ -1241,18 +1389,27 @@ async def _delete_printer_queue_rows(printer_id: int, delete_archives: bool, bin
                     .execution_options(synchronize_session=False)
                 )
 
-        # Delete maintenance history and items for this printer
-        # (SQLite doesn't enforce FK cascades, so do it explicitly)
+        # The maintenance items go with the printer; their history stays, under the names it
+        # kept at each reset (N09). SQLite doesn't enforce FK actions, so both are explicit.
+        from backend.app.services.content_delete_rows import (
+            detach_maintenance_history,
+            forget_printer_in_maintenance_history,
+        )
+
         maintenance_ids = (
             (await db.execute(select(PrinterMaintenance.id).where(PrinterMaintenance.printer_id == printer_id)))
             .scalars()
             .all()
         )
+        await detach_maintenance_history(db, maintenance_ids)
+        await forget_printer_in_maintenance_history(db, printer_id)
         if maintenance_ids:
-            await db.execute(
-                sql_delete(MaintenanceHistory).where(MaintenanceHistory.printer_maintenance_id.in_(maintenance_ids))
-            )
             await db.execute(sql_delete(PrinterMaintenance).where(PrinterMaintenance.printer_id == printer_id))
+
+        # N62: the printer leaves every group that picked it (SQLite keeps foreign keys off).
+        from backend.app.core.printer_scope import forget_printer_access
+
+        await forget_printer_access(db, [printer_id])
 
         # ⚠️ The queue's ITEMS, before the queue itself. ``Printer.queue`` cascades
         # to the ``printer_queues`` row, but ``PrinterQueue.items`` does not cascade
@@ -1489,7 +1646,7 @@ async def get_ams_labels_batch(
     Each value is exactly what the single-printer route answers. A printer outside an API
     key's list is left out.
     """
-    return {pid: await _ams_labels_for(pid, db) for pid in sorted({p for p in ids if in_key_scope(request, p)})}
+    return {pid: await _ams_labels_for(pid, db) for pid in sorted({p for p in ids if in_request_scope(request, p)})}
 
 
 @router.get("/status/batch", response_model=dict[int, PrinterStatus])
@@ -1506,7 +1663,7 @@ async def get_printer_status_batch(
     A printer outside an API key's list is omitted the same way.
     """
     started = time.monotonic()
-    wanted = {pid for pid in ids if in_key_scope(request, pid)}
+    wanted = {pid for pid in ids if in_request_scope(request, pid)}
     printers = list((await db.scalars(select(Printer).where(Printer.id.in_(wanted)))).all())
     subtasks = {}
     held = []
@@ -1613,24 +1770,10 @@ async def _build_printer_status(
         for n in (state.nozzles or [])
     ]
 
-    # H2C nozzle rack (tool-changer dock positions)
-    nozzle_rack = [
-        NozzleRackSlot(
-            id=n.get("id", 0),
-            nozzle_type=n.get("type", ""),
-            nozzle_diameter=n.get("diameter", ""),
-            wear=n.get("wear"),
-            stat=n.get("stat"),
-            max_temp=n.get("max_temp", 0),
-            serial_number=n.get("serial_number", ""),
-            filament_color=n.get("filament_color", ""),
-            filament_id=n.get("filament_id", ""),
-            filament_type=n.get("filament_type", ""),
-            print_time_s=n.get("print_time_s"),
-            switch_count=n.get("switch_count"),
-        )
-        for n in (state.nozzle_rack or [])
-    ]
+    # Nozzle rack: the H2C's docks or a direct rack's PrintTools — one shaper
+    # for this answer and the WebSocket push.
+    nozzle_rack = [NozzleRackSlot(**entry) for entry in nozzle_rack_entries(state)]
+    layout = TrayLayout.from_state(state, printer.model)
 
     # Convert print options to response format
     print_options = PrintOptionsResponse(
@@ -1667,9 +1810,8 @@ async def _build_printer_status(
     ams_extruder_map = state.ams_extruder_map or {}
     logger.debug("API returning ams_mapping: %s, ams_extruder_map: %s", ams_mapping, ams_extruder_map)
 
-    # tray_now from MQTT is already a global tray ID: (ams_id * 4) + slot_id
-    # Per OpenBambuAPI docs: 254 = external spool, 255 = no filament, otherwise global tray ID
-    # No conversion needed - just use the raw value directly
+    # tray_now from MQTT is already a global tray ID (utils/tray_ids; the MQTT
+    # layer globalises a bare slot). 255 = no filament.
     tray_now = state.tray_now
     logger.debug("Using tray_now directly as global ID: %s", tray_now)
 
@@ -1774,6 +1916,7 @@ async def _build_printer_status(
                 raw_data.get("mapping"),
                 state.active_extruder,
                 nozzle_wiring(state),
+                layout,
             )
             if state.state == "PAUSE"
             else None
@@ -1785,10 +1928,15 @@ async def _build_printer_status(
                 raw_data.get("mapping"),
                 state.active_extruder,
                 nozzle_wiring(state),
+                layout,
             )
             if state.state == "PAUSE"
             else None
         ),
+        direct_rack=layout.direct_rack,
+        rack_size=layout.rack_size,
+        direct_rack_input_loaded=layout.main_input_loaded,
+        **_direct_rack_status_fields(printer.id, layout),
         ams_status_main=state.ams_status_main,
         ams_status_sub=state.ams_status_sub,
         mc_print_sub_stage=state.mc_print_sub_stage,
@@ -2039,6 +2187,8 @@ async def disconnect_printer(
 
     logger.info("Manual disconnect requested for printer %d (%s)", printer.id, printer.name)
     printer_manager.disconnect_printer(printer_id)
+    # No status callback follows a manual disconnect: WLED is told (upstream #3124).
+    wled_manager.handle_offline(printer_id)
     return {"connected": False}
 
 
@@ -2802,6 +2952,10 @@ async def import_printer_files_to_library(
 
     folder: LibraryFolder | None = None
     if folder_id is not None:
+        # Only into a library folder the caller may add to (N56): 404 unseen, 403 only seen.
+        from backend.app.services.library_folder_access import get_writable_folder, request_actor
+
+        await get_writable_folder(db, folder_id, await request_actor(http_request, db, current_user))
         # Eager-load .products so save_3mf_bytes_to_library's
         # inherit_folder_products() doesn't trip async lazy-load.
         folder = (
@@ -3075,6 +3229,7 @@ async def start_drying(
     printer = result.scalar_one_or_none()
     if not printer:
         raise HTTPException(404, "Printer not found")
+    _refuse_slot_outside_layout(printer_id, ams_id, 0)
 
     # Server-side guard: reject if this model/firmware doesn't support drying
     live_state = printer_manager.get_status(printer_id)
@@ -3099,12 +3254,17 @@ async def start_drying(
     # The unit's ``module_type`` comes from the module name the printer reports
     # (see ``_AMS_MODULE_PREFIXES``): "n3f" / "n3s" / "ams".
     target_ams = find_ams_unit(live_state.raw_data if live_state else None, ams_id)
+    # A rack AMS dries only through its dryer: an AMS 3H's two-slot zone, an AMS 3P's
+    # P3C "ht" module (``drying_preflight.has_dryer``; 45-85 / 45-75 °C, BS ``DevDryer``).
+    if not drying_preflight.has_dryer(target_ams):
+        raise HTTPException(409, "This AMS has no dryer")
 
     max_temp = drying_preflight.max_temp_for_unit(target_ams)
     if temp < drying_preflight.AMS_DRY_MIN_TEMP or temp > max_temp:
         raise HTTPException(400, f"Temperature must be 45-{max_temp}°C for this AMS unit")
-    if duration < 1 or duration > 24:
-        raise HTTPException(400, "Duration must be 1-24 hours")
+    # Bambu Studio's 1-72 hours on every AMS type (``AMS_DRY_MIN_HOUR`` / ``AMS_DRY_MAX_HOUR``).
+    if not drying_preflight.duration_in_range(duration):
+        raise HTTPException(400, "Duration must be 1-72 hours")
 
     # Inspect the live AMS unit: surface blocking dry_sf_reasons (otherwise the
     # firmware silently ignores the command — #971) and backfill an empty
@@ -3141,6 +3301,7 @@ async def stop_drying(
     printer = result.scalar_one_or_none()
     if not printer:
         raise HTTPException(404, "Printer not found")
+    _refuse_slot_outside_layout(printer_id, ams_id, 0)
 
     # Screen-only models ignore stop just as they ignore start — a cycle running on a
     # P1S was started at the printer and has to be ended there too (#2533).
@@ -3375,6 +3536,9 @@ async def configure_ams_slot(
     client = printer_manager.get_client(printer_id)
     if not client:
         raise HTTPException(status_code=400, detail="Printer not connected")
+    # A rack AMS slot / a direct rack's input (H3C, P3C) takes its filament setting
+    # and its K-profile in Studio's form (N01 stages B and C; the client builds both).
+    _refuse_slot_outside_layout(printer_id, ams_id, tray_id)
 
     # ONE identity path (spec A §5.2): the family catalog builds the payload.
     # ``tray_info_idx`` (when given) is a family id straight from the picker;
@@ -3476,14 +3640,19 @@ async def configure_ams_slot(
     # corrupting it - e.g., overwriting a High Flow extruder 1 profile with
     # hardcoded extruder_id=0 and nozzle_id=HS00.
     if k_value > 0 and cali_idx < 0:
-        # Calculate global tray ID for extrusion_cali_set
-        if ams_id <= 3:
-            global_tray_id = ams_id * 4 + tray_id
-        elif ams_id >= 128 and ams_id <= 135:
-            global_tray_id = (ams_id - 128) * 4 + tray_id
-        else:
-            global_tray_id = tray_id
+        # The slot's global tray as the printer numbers it (``utils/tray_ids``) — the hand
+        # formula here sent an AMS-HT's tray as 0, AMS A slot 1. The nozzle the slot feeds
+        # names the row (its flow and extruder; a direct rack's hotend by ``nozzle_pos``).
+        from backend.app.services.calibration_constants import NozzleVolumeType, generate_nozzle_id
+        from backend.app.utils.slot_nozzle import slot_nozzle as _slot_nozzle
 
+        layout = tray_layout_of(printer_id, printer_manager)
+        global_tray_id = layout.global_tray_id(ams_id, tray_id)
+        fed = _slot_nozzle(client.state, ams_id, tray_id)
+        try:
+            direct_nozzle_id = generate_nozzle_id(NozzleVolumeType(fed.flow_or_standard), float(nozzle_diameter))
+        except ValueError:
+            direct_nozzle_id = None
         if not client.extrusion_cali_set(
             tray_id=global_tray_id,
             k_value=k_value,
@@ -3493,6 +3662,10 @@ async def configure_ams_slot(
             setting_id=kprofile_setting_id or "",
             name=tray_sub_brands or "",
             cali_idx=cali_idx,
+            nozzle_id=direct_nozzle_id,
+            extruder_id=fed.extruder_or_default,
+            nozzle_pos=fed.nozzle_pos,
+            nozzle_sn=fed.serial,
         ):
             warnings = [w for w in warnings if w != "k_profile_not_sent"] + ["k_value_not_sent"]
 
@@ -3573,6 +3746,7 @@ async def reset_ams_slot(
     if not client:
         raise HTTPException(status_code=400, detail="Printer not connected")
 
+    _refuse_slot_outside_layout(printer_id, ams_id, tray_id)
     if is_printer_busy(printer_id):
         # The slot's filament setting is what the job on the printer feeds from.
         # The dialog disables the button, but this route is reachable by an API
@@ -4542,6 +4716,13 @@ async def set_temperature(
     part: str = Query(..., description="Which heater: nozzle | bed | chamber"),
     target: int = Query(..., ge=0, description="Target °C. 0 turns the heater off."),
     extruder_index: int = Query(0, ge=0, le=1, description="Nozzle only: 0 = main, 1 = deputy"),
+    confirm_heating_switch: bool = Query(
+        False,
+        description=(
+            "Chamber on a direct rack (H3C): the operator confirmed that a target at or above the "
+            "switch threshold turns the air duct to heating (Bambu Studio's confirmation)."
+        ),
+    ),
     _=RequirePermission(Permission.PRINTERS_CONTROL),
     db: AsyncSession = Depends(get_db),
 ):
@@ -4577,6 +4758,37 @@ async def set_temperature(
         # A sensor is not a heater: X1C and P2S report a chamber temperature they
         # cannot change.
         raise HTTPException(409, "This printer has no controllable chamber heater")
+
+    if (
+        part == "chamber"
+        and tray_layout_of(printer_id, printer_manager).direct_rack
+        and isinstance(client.state.airduct_modes, dict)
+        and client.state.airduct_modes
+    ):
+        # Bambu Studio's two chamber rules on a printer whose air duct it reads
+        # (``StatusPanel::on_set_chamber_temp``, ``StatusPanel.cpp:5670-5716``): no
+        # change while printing in cooling mode, and a target at or above the
+        # switch threshold outside heating mode is confirmed first — the printer
+        # then turns the duct to heating itself. BamDude never sends ``set_airduct``
+        # here (owner, 2026-11-28: as Studio).
+        printing = client.state.state in ("RUNNING", "PAUSE", "PREPARE", "SLICING")
+        if printing and client.state.airduct_mode == 0:
+            raise HTTPException(409, "Chamber temperature cannot be changed in cooling mode while printing.")
+        from backend.app.utils.printer_configs import get_device_support_flags
+
+        threshold = int(get_device_support_flags(printer.model).get("support_chamber_temp_switch_heating") or 40)
+        if target >= threshold and client.state.airduct_mode != 1 and not confirm_heating_switch:
+            raise HTTPException(
+                409,
+                {
+                    "error": "chamber_switches_to_heating",
+                    "message": (
+                        f"If the chamber temperature exceeds {threshold}℃, the system will automatically "
+                        f"switch to heating mode. Please confirm whether to switch."
+                    ),
+                    "threshold": threshold,
+                },
+            )
 
     if part == "nozzle":
         if extruder_index == 1 and not client._is_dual_nozzle:
@@ -5127,6 +5339,7 @@ async def refresh_ams_slot(
     client = printer_manager.get_client(printer_id)
     if not client:
         raise HTTPException(400, "Printer not connected")
+    _refuse_direct_rack_action(client, ams_id, slot_id, "read")
 
     success, message = client.ams_refresh_tray(ams_id, slot_id)
     if not success:
@@ -5154,6 +5367,37 @@ async def refresh_ams_slot(
 _LOAD_TRAY_ID_ERROR = (
     "tray_id must be 0..15 (AMS slot), 24..27 (A2L AMS-Lite), 128..135 (AMS-HT), 254 (external / Ext-L), or 255 (Ext-R)"
 )
+
+
+def _refuse_direct_rack_action(client, ams_id: int, tray_id: int, action: str) -> None:
+    """A direct rack (H3C, P3C): refuse a load / unload / RFID read the slot cannot take now.
+
+    The verdict is ``services/direct_rack_actions`` — Bambu Studio's per-tray
+    rule, the same one the printer status carries — answered as
+    ``{"error": code, "message": Studio's sentence}``. A slot the rack does not
+    reach is 422. Every other printer passes through untouched.
+    """
+    from backend.app.services import direct_rack_actions
+    from backend.app.utils.tray_ids import as_layout
+
+    layout = as_layout(client.tray_layout())
+    if not layout.direct_rack:
+        return
+    if not layout.accepts_slot(ams_id, tray_id):
+        raise direct_rack_actions.refusal("no_slot", 422)
+    verdict = direct_rack_actions.actions_of(client).get(layout.global_tray_id(ams_id, tray_id))
+    if verdict is None:
+        raise direct_rack_actions.refusal("no_slot", 422)
+    code = {"load": verdict.load_refusal, "unload": verdict.unload_refusal, "read": verdict.read_refusal}[action]
+    if code is not None:
+        raise direct_rack_actions.refusal(code)
+
+
+def _refuse_slot_outside_layout(printer_id: int, ams_id: int, tray_id: int) -> None:
+    """422 for a slot a direct rack does not have (a P3C's input 247), as the assignment doors answer."""
+    layout = tray_layout_of(printer_id, printer_manager)
+    if layout.direct_rack and not layout.accepts_slot(ams_id, tray_id):
+        raise HTTPException(422, "This printer has no such slot")
 
 
 def _is_valid_load_tray_id(tray_id: int) -> bool:
@@ -5185,6 +5429,13 @@ async def ams_load_filament(
             "which sends the field only with a switch fitted."
         ),
     ),
+    confirm_hot_chamber: bool = Query(
+        False,
+        description=(
+            "A direct rack (H3C, P3C): load although the chamber is near the filament's softening "
+            'temperature — Bambu Studio\'s "Continue loading", sent with temper_check false.'
+        ),
+    ),
     _=RequirePermission(Permission.PRINTERS_CONTROL),
     db: AsyncSession = Depends(get_db),
 ):
@@ -5202,7 +5453,12 @@ async def ams_load_filament(
     caller meets them: a switch not yet set up (``DevFilaSwitch::IsReady``), a
     switch whose presence is not yet confirmed after a reconnect, and a load
     that names no hotend.
+
+    A direct rack (H3C, P3C) loads as Bambu Studio does there
+    (``_load_on_direct_rack``): the tray decides the PrintTool, no hotend is named.
     """
+    if tray_layout_of(printer_id, printer_manager).direct_rack:
+        return await _load_on_direct_rack(printer_id, tray_id, extruder_id, confirm_hot_chamber, db)
     if not _is_valid_load_tray_id(tray_id):
         raise HTTPException(400, _LOAD_TRAY_ID_ERROR)
 
@@ -5242,6 +5498,78 @@ async def ams_load_filament(
     return {"success": True, "tray_id": tray_id}
 
 
+async def _connected_client(printer_id: int, db: AsyncSession):
+    """The printer's live client after a fresh-connection check (the load / unload doors' preamble)."""
+    result = await db.execute(select(Printer).where(Printer.id == printer_id))
+    printer = result.scalar_one_or_none()
+    if not printer:
+        raise HTTPException(404, "Printer not found")
+    if not await printer_manager.ensure_fresh_connection_for_printer(printer):
+        raise HTTPException(500, "Can`t re-connect printer MQTT")
+    client = printer_manager.get_client(printer_id)
+    if not client or not client.state.connected:
+        raise HTTPException(400, "Printer not connected")
+    return client
+
+
+async def _load_on_direct_rack(
+    printer_id: int, tray_id: int, extruder_id: int | None, confirm_hot_chamber: bool, db: AsyncSession
+):
+    """A direct rack's load — Bambu Studio's ``AFH/PageFilament.cpp`` / ``ConnectedSlots`` path.
+
+    The slot's verdict (``direct_rack_actions``) first; then BS62's chamber
+    check (``check_chamber_soft_temp``): with the chamber at or above the
+    filament's vitrification temperature − 5 (43 for a filament without its
+    preset) the load is refused until the operator confirms, and the confirmed
+    command carries ``temper_check: false``. No Filament Track Switch exists on
+    a direct rack, and no hotend is named — the tray decides the PrintTool.
+    """
+    from backend.app.services import filament_dev_params
+
+    if extruder_id not in (None, 0):
+        raise HTTPException(422, "A direct rack names no hotend in a load: the slot decides the PrintTool")
+    client = await _connected_client(printer_id, db)
+    layout = client.tray_layout()
+    ams_id, slot = layout.slot_key(tray_id)
+    _refuse_direct_rack_action(client, ams_id, slot, "load")
+    if not confirm_hot_chamber:
+        chamber = client.state.temperatures.get("chamber")
+        limit = filament_dev_params.chamber_limit(_tray_filament_id(client, tray_id))
+        if isinstance(chamber, (int, float)) and int(chamber) >= limit:
+            raise HTTPException(
+                409,
+                {
+                    "error": "chamber_too_hot_for_load",
+                    "message": (
+                        f"The chamber temperature is too high, which may cause the filament to soften. "
+                        f"Please wait until the chamber temperature drops below {limit}℃. "
+                        f"You may open the front door or enable fans to cool down."
+                    ),
+                    "limit": limit,
+                },
+            )
+    if not client.ams_load_filament(tray_id, temper_check=not confirm_hot_chamber):
+        raise HTTPException(400, "Failed to send load command")
+    return {"success": True, "tray_id": tray_id}
+
+
+def _tray_filament_id(client, tray_id: int) -> str | None:
+    """The filament id (``tray_info_idx``) a tray reports, from the live feed telemetry."""
+    telemetry = getattr(client.state, "feed_telemetry", None)
+    if telemetry is None:
+        return None
+    layout = client.tray_layout()
+    if layout.is_external(tray_id):
+        tray = telemetry.external.get(tray_id) or {}
+    else:
+        unit, slot = layout.slot_key(tray_id)
+        tray = next(
+            (t for t in (telemetry.units.get(unit) or {}).get("tray", []) or [] if str(t.get("id")) == str(slot)),
+            {},
+        )
+    return str(tray.get("tray_info_idx") or "") or None
+
+
 @router.post("/{printer_id}/ams/unload")
 async def ams_unload_filament(
     printer_id: int,
@@ -5264,6 +5592,18 @@ async def ams_unload_filament(
     Nozzle temperature is derived from `state.temperatures` with a PLA-safe
     fallback when the nozzle is cold.
     """
+    if tray_layout_of(printer_id, printer_manager).direct_rack:
+        # A direct rack (H3C, P3C): the slot named, or without one the slot the toolhead
+        # holds (upstream's door — Studio has none), unloaded in Studio's shape.
+        client = await _connected_client(printer_id, db)
+        layout = client.tray_layout()
+        source = tray_id if tray_id is not None else client.direct_rack_source_now()
+        if source is None:
+            raise HTTPException(409, "No hotend is loaded from that slot")
+        _refuse_direct_rack_action(client, *layout.slot_key(source), "unload")
+        if not client.ams_unload_filament(source):
+            raise HTTPException(400, "Failed to send unload command")
+        return {"success": True}
     if tray_id is not None and not _is_valid_load_tray_id(tray_id):
         raise HTTPException(400, _LOAD_TRAY_ID_ERROR)
 
@@ -5289,6 +5629,65 @@ async def ams_unload_filament(
             raise HTTPException(409, "No hotend is loaded from that slot")
         raise HTTPException(400, "Failed to send unload command")
 
+    return {"success": True}
+
+
+@router.post("/{printer_id}/ams/{ams_id}/read-all")
+async def read_all_ams_rfid(
+    printer_id: int,
+    ams_id: int,
+    _=RequirePermission(Permission.PRINTERS_AMS_RFID),
+    db: AsyncSession = Depends(get_db),
+):
+    """P3C "Read all": every AMS 3P slot's tag (``ams_get_slots_rfid {ams_id, mode 1}``, BS62).
+
+    Studio offers it only on a type-B rack and refuses it only while upgrading
+    (BS62 ``AFH/PageFilament.cpp:349-362``: "Cannot read all while upgrading").
+    """
+    from backend.app.services.bambu_mqtt import UPGRADING_STATUSES
+    from backend.app.utils.tray_ids import AmsType
+
+    client = await _connected_client(printer_id, db)
+    if client.tray_layout().ams_type(ams_id) != AmsType.ZMULTI_B:
+        raise HTTPException(422, "Read all is offered only for an AMS 3P")
+    if client.state.firmware_upgrade_status in UPGRADING_STATUSES:
+        raise HTTPException(409, "Cannot read all while upgrading")
+    if not client.ams_read_all_rfid(ams_id):
+        raise HTTPException(400, "Failed to send the read command")
+    return {"success": True}
+
+
+@router.post("/{printer_id}/ams/filament-change/{action}")
+async def control_filament_change(
+    printer_id: int,
+    action: Literal["retry", "stop"],
+    _=RequirePermission(Permission.PRINTERS_CONTROL),
+    db: AsyncSession = Depends(get_db),
+):
+    """Retry or stop a direct rack's running filament change — Bambu Studio's two buttons.
+
+    Retry is ``ams_control resume`` and only while the change is abnormal;
+    Stop is ``ams_control abort`` and refused while printing or calibrating
+    (``AFH/PageFilament.cpp:457-474``, ``BuilderFilamentChangeStatus.cpp``).
+    """
+    client = await _connected_client(printer_id, db)
+    if not client.tray_layout().direct_rack:
+        raise HTTPException(422, "Retry and stop of a filament change are for H3C and P3C printers")
+    change = client.filament_change()
+    if not change.active:
+        raise HTTPException(409, "No filament change is running")
+    if action == "retry":
+        if not change.abnormal:
+            raise HTTPException(409, "The filament change can be retried only after it stopped with an error")
+        sent = client.ams_control("resume")
+    else:
+        if client.busy_on_other_job() and client.state.state in ("RUNNING", "PAUSE", "PREPARE", "SLICING"):
+            raise HTTPException(409, "Cannot stop filament change while printing or calibrating")
+        if client.state.extrusion_cali_status == "running":
+            raise HTTPException(409, "Cannot stop filament change while printing or calibrating")
+        sent = client.ams_control("abort")
+    if not sent:
+        raise HTTPException(400, "Failed to send the command")
     return {"success": True}
 
 

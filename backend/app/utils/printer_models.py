@@ -121,6 +121,7 @@ LINEAR_RAIL_MODELS = frozenset(
         "H2DPRO",
         "H2C",
         "H2S",
+        "H3C",  # X/Y guide rails (upstream); its own maintenance tasks replace the rail ones
         # Internal codes
         "N1",  # A1 Mini
         "N2S",  # A1
@@ -134,8 +135,25 @@ LINEAR_RAIL_MODELS = frozenset(
         "O1C",  # H2C
         "O1C2",  # H2C (dual nozzle variant)
         "O1S",  # H2S
+        "N10",  # H3C
     ]
 )
+
+# ``mc_percent`` counts the start sequence on these models — upstream measured an H3C at ~20 %
+# on layer 0 — so a stopped print is charged by its layers there, never by the percentage
+# (``tray_split.CompletionSnapshot.progress_percent``). P3C: no evidence either way, so it keeps
+# the printer's percentage (N01 stage D §4).
+PROGRESS_INCLUDES_START_SEQUENCE_MODELS = frozenset(["H3C", "N10"])
+
+
+def progress_includes_start_sequence(model: str | None) -> bool:
+    """True when the model's progress percentage counts its start sequence (H3C)."""
+    if not model:
+        return False
+    keys = (model, normalize_model_name(model) or "")
+    return any(
+        k.strip().upper().replace(" ", "").replace("-", "") in PROGRESS_INCLUDES_START_SEQUENCE_MODELS for k in keys
+    )
 
 
 # Models without any external storage (MicroSD / SD card slot).
@@ -326,6 +344,8 @@ AUTO_BED_LEVELING_MODELS = frozenset(
         "H2D",
         "H2DPRO",
         "X2D",
+        "H3C",
+        "P3C",
         # Internal codes
         "N9",  # A2L
         "N7",  # P2S
@@ -336,6 +356,8 @@ AUTO_BED_LEVELING_MODELS = frozenset(
         "O1E",  # H2D Pro
         "O2D",  # H2D Pro (alternate)
         "N6",  # X2D
+        "N10",  # H3C
+        "N11",  # P3C
     ]
 )
 
@@ -345,9 +367,10 @@ AUTO_BED_LEVELING_MODELS = frozenset(
 # ever supports one but not the other.
 AUTO_FLOW_CALI_MODELS = AUTO_BED_LEVELING_MODELS
 
-# Nozzle-offset auto-calibration — dual-nozzle models only (a nozzle *offset*
-# only exists with two nozzles). Currently coincides with DUAL_NOZZLE_MODELS,
-# but kept as its own matrix because the capability axes are independent.
+# Nozzle-offset auto-calibration — the models with more than one hotend (a
+# nozzle *offset* only exists with two): the dual-nozzle heads and the
+# direct-connected racks (H3C, P3C — ``support_nozzle_offset_calibration`` in
+# their mirrored config). Kept as its own matrix because the axes are independent.
 AUTO_NOZZLE_OFFSET_MODELS = frozenset(
     [
         # Display names (uppercase, no spaces/dashes)
@@ -355,6 +378,8 @@ AUTO_NOZZLE_OFFSET_MODELS = frozenset(
         "H2D",
         "H2DPRO",
         "X2D",
+        "H3C",
+        "P3C",
         # Internal codes
         "O1C",  # H2C
         "O1C2",  # H2C (dual nozzle variant)
@@ -362,6 +387,8 @@ AUTO_NOZZLE_OFFSET_MODELS = frozenset(
         "O1E",  # H2D Pro
         "O2D",  # H2D Pro (alternate)
         "N6",  # X2D
+        "N10",  # H3C
+        "N11",  # P3C
     ]
 )
 

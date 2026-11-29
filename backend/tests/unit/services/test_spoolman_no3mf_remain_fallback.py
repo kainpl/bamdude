@@ -19,10 +19,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from backend.app.services import spoolman_charge
 from backend.app.services.spoolman_tracking import (
     _snapshot_tray_remain,
     store_print_data,
 )
+
+# C047 part 2: the accounting tail runs inside an admitted charge (services/spoolman_charge).
+pytestmark = pytest.mark.usefixtures("spoolman_charge_admitted")
 
 
 def _analysis_runner(path, plate_id):
@@ -272,8 +276,8 @@ class TestReportUsageRemainDelta:
             ),
             patch("backend.app.services.spoolman_tracking._get_printer_serial", AsyncMock(return_value="serial")),
             patch(
-                "backend.app.services.spoolman_tracking._resolve_spool_id_via_slot_assignment",
-                AsyncMock(return_value=7),
+                "backend.app.services.spoolman_tracking._resolve_bound_spool",
+                AsyncMock(return_value=(7, None)),
             ),
             patch("backend.app.services.printer_manager.printer_manager", printer_manager),
         ):
@@ -320,8 +324,8 @@ class TestReportUsageRemainDelta:
             ),
             patch("backend.app.services.spoolman_tracking._get_printer_serial", AsyncMock(return_value="serial")),
             patch(
-                "backend.app.services.spoolman_tracking._resolve_spool_id_via_slot_assignment",
-                AsyncMock(return_value=7),
+                "backend.app.services.spoolman_tracking._resolve_bound_spool",
+                AsyncMock(return_value=(7, None)),
             ),
             patch("backend.app.services.printer_manager.printer_manager", printer_manager),
         ):
@@ -444,8 +448,8 @@ class TestPartialUsageRemainDelta:
                 AsyncMock(return_value="serial"),
             ),
             patch(
-                "backend.app.services.spoolman_tracking._resolve_spool_id_via_slot_assignment",
-                AsyncMock(return_value=7),
+                "backend.app.services.spoolman_tracking._resolve_bound_spool",
+                AsyncMock(return_value=(7, None)),
             ),
             patch("backend.app.services.printer_manager.printer_manager", printer_manager),
         ):
@@ -453,6 +457,7 @@ class TestPartialUsageRemainDelta:
 
             # The abort's own terminal figures travel in its completion event.
             await _report_partial_usage(
+                charge=await spoolman_charge.admit("test"),
                 printer_id=1,
                 tracking=tracking,
                 completion=CompletionSnapshot(

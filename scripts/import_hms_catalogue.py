@@ -33,14 +33,17 @@ import argparse
 import json
 from pathlib import Path
 
-# The models BambuStudio ships a catalogue for, by serial-number prefix.
-# The seven BambuStudio actually packages under resources/hms.
-PACKAGED = ["093", "094", "20P", "22E", "239", "26A", "31B"]
+# The models BambuStudio ships a catalogue file for, by serial-number prefix:
+# the nine files under resources/hms of v02.09.02.62 (32X = H3C, 331 = P3C).
+PACKAGED = ["093", "094", "20P", "22E", "239", "26A", "31B", "32X", "331"]
 
 # ⚠️ Everything else Bambu serves, which BS fetches at runtime instead of
-# shipping. `HMS.cpp` keeps the same seven in `package_dev_id_types` and, for
-# any other device type, calls `query.php?lang=…&d=<type>` — so a P1S or an A1
-# mini has descriptions in Studio without a file on disk.
+# shipping. `HMS.cpp` lists the types it loads from disk in
+# `package_dev_id_types` — eight in v02.09.02.62 (093, 094, 239, 20P, 22E, 31B,
+# 32X, 331: the A2L's 26A is shipped but not listed, so Studio asks the
+# endpoint for it) — and for any other device type calls
+# `query.php?lang=…&d=<type>`, so a P1S or an A1 mini has descriptions in
+# Studio without a file on disk.
 #
 # Missing that half meant half the fleet had no descriptions at all: an A1 mini
 # fault reached the operator as a bare "12FF_0001".

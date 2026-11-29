@@ -255,9 +255,9 @@ class TestTheChargePathsPriceWhatLanded:
         monkeypatch.setattr(spoolman_tracking, "_resolve_spool_tag", lambda *_a: "")
 
         async def _assigned(*_a):
-            return 55
+            return 55, None
 
-        monkeypatch.setattr(spoolman_tracking, "_resolve_spool_id_via_slot_assignment", _assigned)
+        monkeypatch.setattr(spoolman_tracking, "_resolve_bound_spool", _assigned)
         client = _Client({})
         charges = _PrintCost()
         await _report_spool_usage_for_slots(
@@ -295,7 +295,7 @@ class TestTheWiring:
         assert "cost_out.add(" in self._source(fn)
 
     def test_the_completion_writer_settles_the_archive(self):
-        source = self._source(spoolman_tracking.report_usage)
+        source = self._source(spoolman_tracking._report_usage)
         assert source.count("cost_out=print_cost") >= 4
         assert 'await _settle_charges(db, archive_id, print_cost, status="completed")' in source
 

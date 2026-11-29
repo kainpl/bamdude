@@ -229,6 +229,14 @@ async def test_engine(monkeypatch):
     needs a background job's result awaits the job's task and reads the
     endpoint once afterwards (``integration/test_slice_api.py::_wait_for_job``);
     it does not poll over HTTP while the job runs.
+
+    And the sharpest: a query CANCELLED mid-flight — an ``asyncio.timeout``
+    or a deadline landing inside it — invalidates that one connection, and an
+    in-memory database dies with its connection. Every later read, the test's
+    own session included, finds "no such table" (proven 2026-11-29). A test
+    whose deadline can land inside a query runs on a file-backed SQLite of its
+    own, as production does
+    (``unit/services/test_credential_rollout.py::file_db_session``).
     """
     engine = create_async_engine(TEST_DATABASE_URL, echo=False)
 
@@ -563,6 +571,53 @@ def _printer_file_admission_bootstrap():
             printer_file_runtime.reopen()
         except RuntimeError:
             pass
+
+
+@pytest.fixture(autouse=True)
+def _reset_spoolman_c047_runtime():
+    """C047 part 2: the Spoolman source, activity, fence and delete runtimes are process memory.
+
+    Every test starts with open gates, generation 0 and nothing open; a test that
+    closes the delete or charge gate (a restore) never leaks it into the next one.
+    """
+    from backend.app.services import (
+        spoolman_activity,
+        spoolman_binding_fence,
+        spoolman_delete,
+        spoolman_source,
+    )
+
+    for reset in (spoolman_source, spoolman_activity, spoolman_binding_fence, spoolman_delete):
+        reset.reset_for_tests()
+    yield
+
+
+@pytest.fixture
+def spoolman_charge_admitted(monkeypatch):
+    """A print's accounting tail admitted with a Spoolman snapshot (C047 S33) — for tests that drive
+    ``report_usage`` / ``cleanup_tracking`` through patched settings and a patched client.
+
+    The snapshot's mode follows the test's patched ``routes.settings.get_setting`` (unpatched: on);
+    the client is whatever the test gave ``_get_spoolman_client_with_fallback``; the token is fixed.
+    """
+    from backend.app.services import spoolman_charge, spoolman_source
+
+    async def _admit(label, db=None):
+        from backend.app.api.routes import settings as settings_routes
+
+        try:
+            enabled = await settings_routes.get_setting(db, "spoolman_enabled")
+        except Exception:  # noqa: BLE001 — an unpatched reader on no session: the mode is on
+            enabled = "true"
+        ownership = spoolman_source.register_charge(label)
+        if ownership is None:
+            return None
+        return spoolman_charge.ChargeContext(
+            ownership, str(enabled).strip().lower() == "true", "http://spoolman.test", "token-test"
+        )
+
+    monkeypatch.setattr(spoolman_charge, "admit", _admit)
+    return "token-test"
 
 
 @pytest.fixture(autouse=True)

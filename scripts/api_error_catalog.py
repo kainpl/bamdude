@@ -73,6 +73,8 @@ FORWARDED_ARG_INDEX = {
 FORWARDED_EXCEPTIONS = frozenset(
     {
         "AdmissionClosed",
+        # Notify! provider validation (notify_credentials), answered as 422 by the provider routes.
+        "NotifyError",
         # Plate-answer contention is forwarded by the existing StalePlateAnswer handler.
         "PlateAnswerBusy",
         "BambuCloudError",
@@ -120,7 +122,21 @@ FORWARDED_EXCEPTIONS = frozenset(
 # Safe domain error maps forwarded by code instead of a literal constructor
 # argument. Keep this explicit: arbitrary dictionaries are not API messages.
 FORWARDED_MESSAGE_MAPS = frozenset(
-    {"LDAP_ERROR_MESSAGES", "LABEL_GEOMETRY_MESSAGES", "MANYFOLD_MESSAGES", "USER_CONTENT_DELETE_MESSAGES"}
+    {
+        "LDAP_ERROR_MESSAGES",
+        "LABEL_GEOMETRY_MESSAGES",
+        "MANYFOLD_MESSAGES",
+        "USER_CONTENT_DELETE_MESSAGES",
+        # C047 part 2: the reasons of ``spoolman_print_in_progress`` (services/spoolman_source_changes)
+        # and the coded refusals of the Spoolman delete door (services/spoolman_delete).
+        "SPOOLMAN_SOURCE_MESSAGES",
+        "SPOOLMAN_DELETE_MESSAGES",
+        # N01 stage C: a direct rack's slot-command refusals (utils/direct_rack, answered by
+        # services/direct_rack_actions.refusal) and the AMS drying blockers the drying doors
+        # answer with (services/printer_manager.first_drying_blocking_reason).
+        "DIRECT_RACK_MESSAGES",
+        "DRYING_BLOCKING_REASONS",
+    }
 )
 
 # Kinds the guard requires a translation for. ``value`` is optional (see module doc).

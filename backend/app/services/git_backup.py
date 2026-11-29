@@ -596,6 +596,12 @@ class GitBackupService:
                                     "k_value": p.k_value,
                                     "filament_id": p.filament_id,
                                     "nozzle_id": p.nozzle_id,
+                                    # A direct rack's row: the hotend that measured it (-1 / "" elsewhere).
+                                    **(
+                                        {"nozzle_pos": p.nozzle_pos, "nozzle_sn": p.nozzle_sn}
+                                        if getattr(p, "nozzle_pos", -1) >= 0
+                                        else {}
+                                    ),
                                     "extruder_id": p.extruder_id,
                                     "setting_id": p.setting_id,
                                     "n_coef": p.n_coef,

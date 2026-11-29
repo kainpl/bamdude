@@ -34,11 +34,15 @@ from backend.app.models.print_usage_event import (
 )
 from backend.app.models.settings import Settings
 from backend.app.models.spool_usage_history import SpoolUsageHistory
+from backend.app.services import spoolman_charge
 from backend.app.services.usage_tracker import PrintSession, _active_sessions, on_print_complete
 from backend.app.utils.tray_split import CompletionSnapshot, terminal_snapshot_fields
 from backend.app.utils.usage_attribution import UNKNOWN_FEED
 from backend.tests.unit.services.test_spoolman_tray_split import _AsyncCtx, _make_db
 from backend.tests.unit.services.test_usage_tracker_runout import _make_archive, _make_printer, _make_spool
+
+# C047 part 2: the accounting tail runs inside an admitted charge (services/spoolman_charge).
+pytestmark = pytest.mark.usefixtures("spoolman_charge_admitted")
 
 #: The slicer's estimate for the slot; the stopped print used a quarter of it — 10 g.
 ESTIMATE_G = 40.0
@@ -473,6 +477,7 @@ async def run_spoolman(data, *, usage, journal_events, tray_change_log, ams_tray
         patch("backend.app.services.spool_assignment_notifications.notify_usage_not_recorded", notify),
     ):
         await _report_partial_usage(
+            charge=await spoolman_charge.admit("test"),
             printer_id=1,
             tracking=tracking,
             last_layer_num=data["last_layer_num"],
@@ -602,9 +607,7 @@ class TestSpoolmanWriter:
             event(2, EVENT_RUNOUT, 0, 40, 11, kind=KIND_MANUAL),
             event(3, EVENT_SPOOL_LOADED, 0, 40, None),
         ]
-        with patch(
-            "backend.app.services.spoolman_tracking._resolve_spool_id_via_slot_assignment", AsyncMock(return_value=None)
-        ):
+        with patch("backend.app.services.spoolman_tracking._resolve_bound_spool", AsyncMock(return_value=None)):
             charged, notify = await run_spoolman(
                 failed_at(50),
                 usage=[{"slot_id": 1, "used_g": ESTIMATE_G}, {"slot_id": 2, "used_g": ESTIMATE_G}],
@@ -973,3 +976,59 @@ class TestEventsWithoutTheFigures:
         (printer_id, data), _kw = completed.await_args
         snapshot = CompletionSnapshot.from_event(data)
         assert (printer_id, snapshot.layer_num, snapshot.total_layers, snapshot.progress) == (9071, 50, 200, 25.0)
+
+
+def h3c_failed_at(layer, **kw):
+    """``failed_at`` on an H3C: its ``mc_percent`` counts the start sequence (N01 stage D §4)."""
+    from backend.app.utils.tray_split import TERMINAL_PROGRESS_COUNTS_START
+
+    return {**failed_at(layer, **kw), TERMINAL_PROGRESS_COUNTS_START: True}
+
+
+class TestH3cProgressCountsTheStartSequence:
+    """An H3C stopped before layer 1 is at ~20 % (upstream, measured): its share is its layers."""
+
+    async def test_the_spoolman_writer_charges_nothing_before_layer_one(self):
+        data = h3c_failed_at(0, captured=0, total=200, progress=20.0, captured_progress=20.0)
+        charged, notify = await run_spoolman(
+            data, usage=ONE_SLOT, journal_events=[REEL_CHANGE_IN_TRAY_0[0]], tray_change_log=[(0, 0)]
+        )
+        assert charged == {}
+        notify.assert_not_awaited()
+
+    async def test_the_spoolman_writer_divides_at_the_layer_as_on_any_printer(self):
+        """50 of 200 layers: 40 g x 50/200 = 10 g, whatever the percentage says."""
+        data = h3c_failed_at(50, total=200, progress=70.0)
+        charged, _notify = await run_spoolman(
+            data, usage=ONE_SLOT, journal_events=[REEL_CHANGE_IN_TRAY_0[0]], tray_change_log=[(0, 0)]
+        )
+        assert charged == {11: 10.0}
+
+    async def test_the_internal_writer_charges_nothing_before_layer_one(self, db_session, stage):
+        await journal(db_session, stage.printer, stage.archive, [(EVENT_START, None, 0, 0, stage.a)])
+        _active_sessions[stage.printer.id] = by_snapshot(stage)
+
+        notify, _reported = await run_internal(
+            db_session,
+            stage.printer,
+            stage.archive,
+            h3c_failed_at(0, captured=0, total=200, progress=20.0, captured_progress=20.0),
+            next_print_state([(0, 0)]),
+        )
+
+        assert await history(db_session) == set()
+        notify.assert_not_awaited()
+
+    def test_the_h3c_completion_event_says_so(self):
+        """The one producer marks the event by the client's model; an X1C's event is unmarked."""
+        from backend.app.services.bambu_mqtt import BambuMQTTClient
+
+        for model, expected in (("H3C", True), ("N10", True), ("P3C", False), ("X1C", False)):
+            client = BambuMQTTClient(ip_address="192.168.1.100", serial_number="TEST123", access_code="1", model=model)
+            client.on_print_start = lambda data: None
+            events: list[dict] = []
+            client.on_print_complete = events.append
+            TestTheEventCarriesTheFigures()._print_to_layer(client, 3)
+            client._process_message({"print": {"gcode_state": "FAILED", "gcode_file": "/data/Metadata/a.gcode"}})
+            (event,) = events
+            assert CompletionSnapshot.from_event(event).progress_counts_start is expected, model

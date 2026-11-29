@@ -48,6 +48,7 @@ from backend.app.services.printer_manager import (
     printer_manager,
     supports_drying,
     supports_drying_while_printing,
+    tray_layout_of,
 )
 from backend.app.services.printer_occupancy import (
     PrinterOccupancyConflict,
@@ -70,6 +71,17 @@ from backend.app.utils.ams_drying import is_countdown_parked, only_parked_timers
 from backend.app.utils.ams_humidity import ams_humidity_percent
 from backend.app.utils.filament_types import canonical_filament_type
 from backend.app.utils.material_keys import resolve_material_key
+from backend.app.utils.tray_ids import (
+    AMS_HT_FIRST_ID,
+    EXTERNAL_DEPUTY_ID,
+    EXTERNAL_MAIN_ID,
+    NO_LAYOUT,
+    TrayLayout,
+    external_slot_index,
+    is_ams_ht_id,
+    legacy_tray_index,
+    state_is_direct_rack,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +179,17 @@ async def basis_of(db: AsyncSession, item: PrintQueueItem) -> str:
 _canonical_filament_type = canonical_filament_type
 
 
+def _deferral_message(exc) -> str:
+    """A routing deferral as the queue row reads it: the sentence, plus a direct rack's PrintTool numbers.
+
+    Only ``print_tools`` travels from the deferral's facts — the channel details a
+    row has always gone without stay out of its one line.
+    """
+    params = getattr(exc, "params", None) or {}
+    extra = {"print_tools": params["print_tools"]} if params.get("print_tools") else {}
+    return routing_detail(exc.reason, **extra)["message"]
+
+
 def _installed_nozzle_diameters(status) -> list[float]:
     """Parse the installed nozzle diameters from a PrinterState (upstream #1899).
 
@@ -176,8 +199,23 @@ def _installed_nozzle_diameters(status) -> list[float]:
     list means "the printer hasn't told us its nozzle hardware" — callers must
     treat that as unknown, not as a mismatch, so we never block a print on
     missing data.
+
+    A direct-connected rack (H3C, P3C): every hotend in the rack, not only the
+    one on the toolhead — any of them prints the PrintTool its tray leads to.
     """
     diameters: list[float] = []
+    if state_is_direct_rack(status):
+        for entry in getattr(status, "nozzle_rack", None) or []:
+            if not isinstance(entry, dict) or entry.get("addr_id") is None:
+                continue
+            try:
+                value = float(entry.get("diameter") or 0)
+            except (TypeError, ValueError):
+                continue
+            if value > 0 and value not in diameters:
+                diameters.append(value)
+        if diameters:
+            return diameters
     for nozzle in getattr(status, "nozzles", None) or []:
         raw = getattr(nozzle, "nozzle_diameter", "") or ""
         try:
@@ -278,6 +316,20 @@ _DRYING_CLAIM_GRACE_SECONDS = 120.0
 # loop. ⚠️ Neither may ever stop a RUNNING cycle — both only gate starting one.
 _AUTO_DRY_REARM_COOLDOWN_SECONDS = 30 * 60
 _AUTO_DRY_MAX_UNPRODUCTIVE_CYCLES = 2
+# A cycle whose timer stood still (upstream #3478): the firmware took the
+# command and left the heater off, so dry_time stays put with dry_status Off.
+# It tells nothing about humidity, so it has its own counter; this many in a
+# row suspends the unit with a message that says the unit did not heat, not
+# that the threshold is too low.
+_AUTO_DRY_MAX_NEVER_HEATED_CYCLES = 2
+
+
+def _never_heated(unit_state: dict[str, object]) -> int:
+    """Cycles in a row whose timer stood still on this unit (upstream #3478)."""
+    count = unit_state.get("never_heated")
+    return count if isinstance(count, int) else 0
+
+
 # The sustained-humidity wait (upstream #2518): auto-drying arms a start nobody
 # scheduled only after the unit has read above its threshold for this long -
 # one reading is what opening the AMS lid looks like. The default must agree
@@ -343,6 +395,55 @@ class _PowerOnWake:
     grace_until: float
     cooloff_until: float
     reported: bool = False
+
+
+def _rack_dryer_type(ams_data: dict):
+    """The AMS type of a rack AMS that has its dryer (AMS 3H zone, P3C "ht" module), else None."""
+    from backend.app.services import drying_preflight
+    from backend.app.utils.tray_ids import is_zmulti, unit_type
+
+    typed = unit_type(ams_data)
+    if typed is None or not is_zmulti(typed[1]) or not drying_preflight.has_dryer(ams_data):
+        return None
+    return typed[1]
+
+
+def _rack_drying_params(ams_data: dict, ams_type) -> tuple[int, int, str] | None:
+    """Conservative ``(temp, hours, filament)`` for a rack AMS's dryer from Studio's presets.
+
+    The trays of the drying zone (or the module's slots) only; each tray's
+    idle default for this AMS type (``filament_dev_params.drying_defaults``,
+    Bambu PLA Basic's without a preset) — the lowest temperature and the
+    longest time, as the regular units' rule takes them.
+    """
+    from backend.app.services import filament_dev_params
+
+    slots = ams_data.get("dry_zone_slots") or []
+    min_temp: int | None = None
+    max_hours: int | None = None
+    filament_type = ""
+    for tray in ams_data.get("tray") or []:
+        if not isinstance(tray, dict) or not tray.get("tray_type"):
+            continue
+        try:
+            slot = int(tray.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if slots and slot not in slots:
+            continue
+        defaults = filament_dev_params.drying_defaults(tray.get("tray_info_idx") or None, ams_type)
+        if defaults is None:
+            continue
+        temp, hours = defaults
+        if min_temp is None or temp < min_temp:
+            min_temp = temp
+        if max_hours is None or hours > max_hours:
+            max_hours = hours
+        if not filament_type:
+            filament_type = str(tray.get("tray_type"))
+    if min_temp is None:
+        return None
+    return min_temp, max_hours or 12, filament_type
 
 
 class PrintScheduler:
@@ -895,7 +996,7 @@ class PrintScheduler:
                         else:
                             mark_busy(printer_id, "verdict_changed")
                         continue
-                    await self._wait(db, item, "filament_unavailable", routing_detail(exc.reason)["message"])
+                    await self._wait(db, item, "filament_unavailable", _deferral_message(exc))
                     continue
                 # ⚠️ The plan is NOT written onto ``item`` here: this is the tick's
                 # session, and the final claim commits the plan in a session of its
@@ -1025,13 +1126,18 @@ class PrintScheduler:
 
         # Get ams_extruder_map for dual-nozzle printers (H2D, H2D Pro)
         ams_extruder_map = status.raw_data.get("ams_extruder_map", {})
+        # How this printer numbers its trays (``utils/tray_ids``): a rack AMS is 28 + k /
+        # 37 + k, a direct rack's input its own id (247-255), one extruder.
+        layout = (
+            tray_layout_of(printer_id, printer_manager) if printer_id is not None else TrayLayout.from_state(status)
+        )
 
         # Parse AMS units from raw_data
         ams_data = status.raw_data.get("ams", [])
         for ams_unit in ams_data:
             ams_id = int(ams_unit.get("id", 0))
             trays = ams_unit.get("tray", [])
-            is_ht = 128 <= ams_id <= 135  # the unit id, not how many trays it listed
+            is_ht = is_ams_ht_id(ams_id)  # the unit id, not how many trays it listed
 
             for tray in trays:
                 tray_type = tray.get("tray_type")
@@ -1052,9 +1158,8 @@ class PrintScheduler:
                         )
                     # Normalize color: remove alpha, add hash
                     color = self._normalize_color(tray_color)
-                    # Calculate global tray ID
-                    # AMS-HT units have IDs starting at 128 with a single tray
-                    global_tray_id = ams_id if ams_id >= 128 else ams_id * 4 + tray_id
+                    # Calculate global tray ID (``utils/tray_ids``, the one home)
+                    global_tray_id = layout.global_tray_id(ams_id, tray_id)
 
                     filaments.append(
                         {
@@ -1066,27 +1171,31 @@ class PrintScheduler:
                             "is_ht": is_ht,
                             "is_external": False,
                             "global_tray_id": global_tray_id,
-                            "extruder_id": ams_extruder_map.get(str(ams_id)),
+                            "extruder_id": 0 if layout.direct_rack else ams_extruder_map.get(str(ams_id)),
                             "remain": tray.get("remain", -1),
                         }
                     )
 
         # Check external spool(s) (vt_tray is a list)
-        for idx, vt in enumerate(status.raw_data.get("vt_tray") or []):
+        for vt in status.raw_data.get("vt_tray") or []:
             if vt.get("tray_type"):
                 color = self._normalize_color(vt.get("tray_color", ""))
-                tray_id = int(vt.get("id", 254))
+                tray_id = int(vt.get("id", EXTERNAL_DEPUTY_ID))
                 filaments.append(
                     {
                         "type": vt["tray_type"],
                         "color": color,
                         "tray_info_idx": vt.get("tray_info_idx", ""),
                         "ams_id": -1,
-                        "tray_id": idx,
+                        # The index the input is stored under (254 -> 0, 255 -> 1,
+                        # 247-253 -> 2-8), not its position in the list.
+                        "tray_id": external_slot_index(tray_id),
                         "is_ht": False,
                         "is_external": True,
                         "global_tray_id": tray_id,
-                        "extruder_id": (255 - tray_id) if ams_extruder_map else None,
+                        "extruder_id": (
+                            0 if layout.direct_rack else (EXTERNAL_MAIN_ID - tray_id) if ams_extruder_map else None
+                        ),
                         "remain": vt.get("remain", -1),
                     }
                 )
@@ -1260,9 +1369,9 @@ class PrintScheduler:
         """
         if ams_id is None or ams_id < 0:
             return 10_000
-        if ams_id >= 128:
-            return 1_000 + (ams_id - 128) * 4 + (tray_id or 0)
-        return ams_id * 4 + (tray_id or 0)
+        if is_ams_ht_id(ams_id):
+            return 1_000 + legacy_tray_index(ams_id - AMS_HT_FIRST_ID, tray_id or 0)
+        return NO_LAYOUT.global_tray_id(ams_id, tray_id or 0)
 
     @staticmethod
     def _prefer_lowest_sort_key(f: dict, overrides: dict[int, float] | None) -> tuple[int, float, int]:
@@ -2074,8 +2183,11 @@ class PrintScheduler:
             for ams_data in ams_list:
                 module_type = str(ams_data.get("module_type") or "")
                 ams_id = int(ams_data.get("id", 0))
-                # Only n3f/n3s support drying
-                if module_type not in ("n3f", "n3s"):
+                # A rack AMS dries through its dryer only — an AMS 3H's two-slot zone, an
+                # AMS 3P's P3C "ht" module (``direct_rack.lift_rack_drying`` put it on the unit).
+                rack_dryer = _rack_dryer_type(ams_data)
+                # Only n3f/n3s support drying, and a rack AMS with its dryer
+                if module_type not in ("n3f", "n3s") and rack_dryer is None:
                     logger.debug("Auto-drying: printer %d AMS %d skipped - module_type=%s", pid, ams_id, module_type)
                     continue
                 if (pid, ams_id) in self._scheduled_dry_units:
@@ -2088,7 +2200,10 @@ class PrintScheduler:
                 # substituted: it runs the other way, and being unable to exceed
                 # any threshold it would read as "dry" forever (upstream #3140).
                 # ``None`` already means "skip this unit" everywhere below.
-                humidity_pct = ams_humidity_percent(ams_data)
+                # A rack AMS: the drying zone's own humidity, not the unit's.
+                humidity_pct = (
+                    ams_data.get("dry_zone_humidity") if rack_dryer is not None else ams_humidity_percent(ams_data)
+                )
                 humidity = int(round(humidity_pct)) if humidity_pct is not None else None
 
                 # Resolve per-filament humidity threshold for this AMS unit (#1605).
@@ -2129,11 +2244,22 @@ class PrintScheduler:
                         self.forget_auto_dry_cycle(pid, ams_id)
                         # ⚠️ Unlike a stop a person or a dispatch sent, this one IS a
                         # strike: the printer would not run the cycle, and nothing
-                        # else ends a start + stop pair every cooldown for ever. Two
-                        # in a row suspend the unit and say so, as two cycles that
-                        # dried nothing do; a dry reading lifts it the same way.
+                        # else ends a start + stop pair every cooldown for ever. It
+                        # says nothing about humidity, so it is counted apart from the
+                        # cycles that dried nothing (upstream #3478); two in a row
+                        # suspend the unit with the not-heating message, and a dry
+                        # reading lifts it as it lifts any suspension.
                         if unit_state is not None:
-                            unit_state["unproductive"] = int(unit_state.get("unproductive", 0)) + 1
+                            never_heated = _never_heated(unit_state) + 1
+                            unit_state["never_heated"] = never_heated
+                            logger.warning(
+                                "Auto-drying: printer %d AMS %d - drying cycle not running: the timer stands still "
+                                "at %dm with the status Off, %d in a row",
+                                pid,
+                                ams_id,
+                                dry_time,
+                                never_heated,
+                            )
                     continue
 
                 if dry_time > 0:
@@ -2171,6 +2297,8 @@ class PrintScheduler:
                     # The next streak starts fresh and runs THROUGH the re-arm
                     # cooldown below: the two waits overlap, they never add up.
                     self._auto_dry_above.pop(unit_key, None)
+                    # A cycle that ran to its end heated: the parked streak is over.
+                    unit_state.pop("never_heated", None)
                     if humidity is not None and humidity > humidity_threshold:
                         best = unit_state.get("best_end_humidity")
                         if isinstance(best, int) and humidity < best:
@@ -2218,6 +2346,7 @@ class PrintScheduler:
                         unit_state.pop("suspended", None)
                         unit_state.pop("unproductive", None)
                         unit_state.pop("best_end_humidity", None)
+                        unit_state.pop("never_heated", None)
                     # One real reading at or below the threshold ends the
                     # streak. A missing reading says nothing and leaves it; a
                     # long silence is the observation gap's to judge.
@@ -2271,13 +2400,31 @@ class PrintScheduler:
 
                 if unit_state is not None:
                     if unit_state.get("suspended"):
+                        # Either cause may have suspended it, so the line names none.
                         logger.debug(
-                            "Auto-drying: printer %d AMS %d skipped - suspended, %d cycles left humidity "
-                            "above the %d%% threshold",
+                            "Auto-drying: printer %d AMS %d skipped - suspended until humidity is back at or "
+                            "below the %d%% threshold",
                             pid,
                             ams_id,
-                            int(unit_state.get("unproductive", 0)),
                             humidity_threshold,
+                        )
+                        continue
+
+                    never_heated = _never_heated(unit_state)
+                    if never_heated >= _AUTO_DRY_MAX_NEVER_HEATED_CYCLES:
+                        unit_state["suspended"] = True
+                        logger.warning(
+                            "Auto-drying: printer %d AMS %d - suspending automatic drying. The printer accepted "
+                            "%d drying commands in a row, but each time the timer stood still and the unit did "
+                            "not heat. Clear the timer with Stop Drying on the printer card and check the AMS power; "
+                            "automatic drying resumes once humidity is back at or below the %d%% threshold.",
+                            pid,
+                            ams_id,
+                            never_heated,
+                            humidity_threshold,
+                        )
+                        await self._notify_auto_drying_suspended(
+                            db, pid, ams_id, humidity, humidity_threshold, never_heated, never_heated=True
                         )
                         continue
 
@@ -2347,7 +2494,11 @@ class PrintScheduler:
 
                 # Get conservative drying params for mixed filaments
                 trays = ams_data.get("tray", [])
-                params = self._get_conservative_drying_params(trays, module_type, presets)
+                params = (
+                    _rack_drying_params(ams_data, rack_dryer)
+                    if rack_dryer is not None
+                    else self._get_conservative_drying_params(trays, module_type, presets)
+                )
                 if not params:
                     logger.debug(
                         "Auto-drying: printer %d AMS %d skipped - no drying-eligible filaments in trays", pid, ams_id
@@ -2471,8 +2622,13 @@ class PrintScheduler:
         humidity: int,
         threshold: int,
         cycles: int,
+        *,
+        never_heated: bool = False,
     ) -> None:
         """Tell the user auto-drying has given up on one AMS unit.
+
+        ``never_heated`` picks the message for cycles the printer accepted but
+        never ran (upstream #3478) instead of cycles that left humidity high.
 
         Fires once per suspension — the caller sets ``suspended`` before calling
         and every later pass short-circuits on it — because the whole point is
@@ -2485,7 +2641,9 @@ class PrintScheduler:
         """
         result = await db.execute(select(Printer.name).where(Printer.id == printer_id))
         printer_name = result.scalar_one_or_none() or f"Printer {printer_id}"
-        ams_label = f"HT-{chr(65 + (ams_id - 128))}" if ams_id >= 128 else f"AMS-{chr(65 + ams_id)}"
+        from backend.app.utils.tray_ids import unit_name
+
+        ams_label = unit_name(ams_id)
         try:
             await notification_service.on_ams_drying_suspended(
                 printer_id,
@@ -2495,6 +2653,7 @@ class PrintScheduler:
                 float(threshold),
                 cycles,
                 db,
+                never_heated=never_heated,
             )
         except Exception as e:  # noqa: BLE001 - see the docstring
             logger.warning("Failed to send auto-drying suspended notification: %s", e)
@@ -3605,7 +3764,7 @@ class PrintScheduler:
             if exc.reason in SOURCE_FAILURES:
                 await self._fail_source_item(db, item, exc.reason, basis=basis)
             else:
-                await self._wait(db, item, "filament_unavailable", routing_detail(exc.reason)["message"])
+                await self._wait(db, item, "filament_unavailable", _deferral_message(exc))
             return False
 
         try:
@@ -3614,7 +3773,7 @@ class PrintScheduler:
             if exc.reason in SOURCE_FAILURES:
                 await self._fail_source_item(db, item, exc.reason, basis=basis)
                 return False
-            await self._wait(db, item, "filament_unavailable", routing_detail(exc.reason)["message"])
+            await self._wait(db, item, "filament_unavailable", _deferral_message(exc))
             return False
         # The plan travels as plain values into the claim's own commit (D-R5): written on
         # this tick session it would be a dirty row the claim's writer waits behind, or

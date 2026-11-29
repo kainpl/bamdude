@@ -380,6 +380,29 @@ describe('ConfigureAmsSlotModal', () => {
     });
   });
 
+  it('lists each PrintTool\'s row on a direct rack, by nozzle_pos, as "N | name" (N01 C, AMSMaterialsSetting.cpp)', async () => {
+    // Two PrintTools measured the same filament under one name: Studio keeps both rows,
+    // sorted by nozzle_pos, and an option is the row's cali_idx since the names repeat.
+    (api.getKProfiles as ReturnType<typeof vi.fn>).mockResolvedValue({
+      profiles: [
+        { name: 'PLA Basic', k_value: '0.025', filament_id: 'GFA00', setting_id: '', extruder_id: 0, slot_id: 4, nozzle_pos: 0x12 },
+        { name: 'PLA Basic', k_value: '0.020', filament_id: 'GFA00', setting_id: '', extruder_id: 0, slot_id: 3, nozzle_pos: 0x10 },
+      ],
+      print_tool_count: 6,
+    });
+    const slotInfo = { ...defaultProps.slotInfo, amsId: 32, trayInfoIdx: 'GFA00', caliIdx: 4, extruderId: 0 };
+    render(<ConfigureAmsSlotModal {...defaultProps} slotInfo={slotInfo} />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/\| PLA Basic/).length).toBe(2);
+    });
+    const options = screen.getAllByRole('option').map((o) => o.textContent);
+    expect(options.filter((o) => o?.includes('PLA Basic'))).toEqual(['1 | PLA Basic (K=0.020)', '3 | PLA Basic (K=0.025)']);
+    // The slot's own row (cali_idx 4, PrintTool 3) is the one selected — not the first of its name.
+    const select = screen.getByRole('option', { name: '3 | PLA Basic (K=0.025)' }).closest('select') as HTMLSelectElement;
+    expect(select.value).toBe('4');
+  });
+
   it('does not inject an unrelated profile when nothing is bound (caliIdx 0/absent)', async () => {
     (api.getKProfiles as ReturnType<typeof vi.fn>).mockResolvedValue({
       profiles: [

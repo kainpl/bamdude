@@ -70,6 +70,7 @@ from backend.app.api.routes import (
     notification_templates,
     notifications,
     obico,
+    octoeverywhere,
     orca_cloud,
     overlay_branding,
     part_images as part_images_routes,
@@ -132,6 +133,8 @@ from backend.app.services.location_ha_sensor_manager import location_ha_sensor_m
 from backend.app.services.mqtt_relay import mqtt_relay
 from backend.app.services.mqtt_smart_plug import mqtt_smart_plug_service
 from backend.app.services.notification_service import notification_service
+from backend.app.services.notify_live_activities import PrintSnapshot as NotifyPrintSnapshot, notify_live_activities
+from backend.app.services.notify_widgets import notify_widgets
 from backend.app.services.print_scheduler import scheduler as print_scheduler
 from backend.app.services.printer_manager import (
     init_printer_connections,
@@ -172,6 +175,8 @@ from backend.app.services.timelapse_files import (
     remote_source,
     remove_recording_after_attach,
 )
+from backend.app.services.wled import wled_manager
+from backend.app.utils import tray_ids
 from backend.app.utils.ams_humidity import ams_humidity_percent
 from backend.app.utils.failure_reasons import OTHER as FAILURE_OTHER, USER_CANCELLED
 from backend.app.utils.filament_remaining import grams_used
@@ -2296,9 +2301,11 @@ async def _current_tray_frozen(db, printer_id: int, state) -> tuple[int | None, 
     accounting, so an unresolvable tray simply yields Nones.
     """
     from backend.app.services.print_usage_journal import freeze_spool_ids
+    from backend.app.services.printer_manager import tray_layout_of
 
     tn = getattr(state, "tray_now", 255)
-    if not ((0 <= tn <= 15) or (24 <= tn <= 27) or (128 <= tn <= 135) or tn == 254):
+    # The trays the journal accepts (utils/tray_ids.TrayLayout.is_journal_tray).
+    if not tray_layout_of(printer_id, printer_manager).is_journal_tray(tn):
         return None, None, None
     try:
         spool_id, spoolman_spool_id = await freeze_spool_ids(db, printer_id, tn)
@@ -2439,11 +2446,20 @@ async def _handle_resume_edge(printer_id: int, state: PrinterState, *, stock_res
 
         try:
             from backend.app.models.print_usage_event import EVENT_RESUME
+            from backend.app.services import spoolman_activity
             from backend.app.services.print_usage_journal import active_archive_id, journal_lock, record_event
 
             # The journal lock before the session, as the stock insertion takes it: the external
-            # claim below holds SQLite's writer and must not wait for it (post-rebuild review).
-            async with _get_ams_assignment_lock(printer_id), journal_lock(printer_id), async_session() as db:
+            # claim below holds SQLite's writer and must not wait for it (post-rebuild review). Its
+            # Spoolman admission comes before the lane (C047 acceptance A05), and so does its
+            # slot-ledger write, first (A10): the claim reads the mode under it (A08).
+            async with (
+                spoolman_activity.slot_write("external_resume"),
+                spoolman_activity.first_evidence("external_resume"),
+                _get_ams_assignment_lock(printer_id),
+                journal_lock(printer_id),
+                async_session() as db,
+            ):
                 archive_id = await active_archive_id(db, printer_id)
                 # The id may name the next printer's run by now (spec gh109-o1 r2 R6).
                 if archive_id is not None and printer_manager.session_still_lives(printer_id):
@@ -2486,7 +2502,11 @@ async def _handle_resume_edge(printer_id: int, state: PrinterState, *, stock_res
                         outcome["reason"],
                     )
                     if outcome["reason"] == "assigned":
-                        tray, spool_id, spoolman_spool_id = 254 + outcome["tray_id"], outcome["spool_id"], None
+                        tray, spool_id, spoolman_spool_id = (
+                            tray_ids.external_tray_id(outcome["tray_id"]),
+                            outcome["spool_id"],
+                            None,
+                        )
                     else:
                         tray, spool_id, spoolman_spool_id = await _current_tray_frozen(db, printer_id, state)
                     # As the pause edge: written under the record's hold, proved again under it.
@@ -2821,6 +2841,27 @@ class _HmsStatusObservation:
     observed_at: float
 
 
+async def initialize_wled_printers(db) -> None:
+    """Load every printer's WLED mapping and plate flag, and show offline where no session will start (N02).
+
+    Before any printer connects, so the first status push finds its mapping (upstream #3124). An inactive
+    printer, and an ARCHIVED one — our startup connects neither (``init_printer_connections``) — shows its
+    offline preset (A12). Each printer's own *Require plate clear* replaces upstream's global setting (A1).
+    """
+    from sqlalchemy import select as _select
+
+    from backend.app.models.printer import Printer
+
+    rows = await db.execute(
+        _select(Printer.id, Printer.wled_config, Printer.require_plate_clear, Printer.is_active, Printer.archived)
+    )
+    for printer_id, config, require_plate_clear, is_active, archived in rows.all():
+        wled_manager.configure_printer(printer_id, config)
+        wled_manager.set_require_plate_clear(printer_id, bool(require_plate_clear))
+        if config and (not is_active or archived):
+            wled_manager.handle_offline(printer_id)
+
+
 def on_printer_status_change(printer_id: int, state: PrinterState) -> Coroutine[None, None, None]:
     # PrinterManager calls this on the producer thread before queuing the
     # coroutine. The next packet can replace any of these fields immediately.
@@ -2831,16 +2872,30 @@ def on_printer_status_change(printer_id: int, state: PrinterState) -> Coroutine[
         reported=(getattr(state, "hms_array_reported", False), getattr(state, "hms_scalar_reported", False)),
         observed_at=time.time(),
     )
-    return _handle_printer_status_change(printer_id, state, hms)
+    # Notify!'s print snapshot is taken here too, for the same reason (upstream observes in the callback).
+    notify = None
+    if not notify_live_activities.dormant:
+        try:
+            notify = NotifyPrintSnapshot.from_state(state, printer_id)
+        except Exception:
+            logging.getLogger(__name__).exception("Notify Live Activity snapshot failed for printer %s", printer_id)
+    return _handle_printer_status_change(printer_id, state, hms, notify)
 
 
-async def _handle_printer_status_change(printer_id: int, state: PrinterState, hms: _HmsStatusObservation) -> None:
+async def _handle_printer_status_change(
+    printer_id: int, state: PrinterState, hms: _HmsStatusObservation, notify: NotifyPrintSnapshot | None = None
+) -> None:
     """Handle printer status changes - broadcast via WebSocket."""
     # Before the dedup below: a printer whose interrupted-dispatch recheck waits for a fresh
     # idle status gets it even when nothing on its card changes (post-rebuild I-R3).
     from backend.app.services import interrupted_dispatch
 
     interrupted_dispatch.on_status(printer_id, state)
+    if notify is not None:
+        try:
+            notify_live_activities.observe_snapshot(printer_id, notify)
+        except Exception:
+            logging.getLogger(__name__).exception("Notify Live Activity status hook failed for printer %s", printer_id)
 
     # Enter the per-printer HMS lock before this task can yield to the next
     # queued report. Notification delivery happens after releasing that lock.
@@ -2903,6 +2958,15 @@ async def _handle_printer_status_change(printer_id: int, state: PrinterState, hm
             )
     except Exception:
         pass  # Don't fail status callback if MQTT fails
+
+    # WLED (N02, upstream #3124): beside the relay — after the session proof above, before the dedupe, so every
+    # push reaches it; it only schedules background sends. A WLED fault never fails the status callback (A4).
+    try:
+        wled_manager.handle_status(
+            printer_id, state, awaiting_plate_clear=printer_manager.is_awaiting_plate_clear(printer_id)
+        )
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).debug("WLED status hook failed for printer %s", printer_id, exc_info=True)
 
     # Every await below may span a deletion of this printer record; what follows each one writes registries
     # or reaches the printer by id, so the session is proved again first (spec gh109-o1 r2 R6).
@@ -3290,12 +3354,20 @@ async def on_stock_spool_inserted(printer_id: int, event: dict):
     logger = logging.getLogger(__name__)
     from sqlalchemy.orm import selectinload
 
+    from backend.app.services import spoolman_activity
     from backend.app.services.auto_stock_spool import claim_on_insertion
     from backend.app.services.print_usage_journal import journal_lock
 
     # The journal lock BEFORE the session: the claim takes SQLite's writer at once and must
-    # never wait for an in-process lock while it holds it (post-rebuild review).
-    async with _get_ams_assignment_lock(printer_id), journal_lock(printer_id):
+    # never wait for an in-process lock while it holds it (post-rebuild review). The Spoolman
+    # admission of its journal facts comes before the lane (C047 acceptance A05), and so does
+    # its slot-ledger write, first (A10): the claim reads the mode under it (A08).
+    async with (
+        spoolman_activity.slot_write("stock_insertion"),
+        spoolman_activity.first_evidence("stock_insertion"),
+        _get_ams_assignment_lock(printer_id),
+        journal_lock(printer_id),
+    ):
         key = (printer_id, event["ams_id"], event["tray_id"])
         token = (event["generation"], event["sequence"])
         if token <= _stock_insertion_seen.get(key, (-1, -1)):
@@ -3391,12 +3463,7 @@ def _slot_feeds_print(status, ams_id: int, tray_id: int) -> bool:
     """
     if status is None:
         return False
-    if ams_id == 255:
-        global_id = 254 + tray_id
-    elif ams_id >= 128:
-        global_id = ams_id
-    else:
-        global_id = ams_id * 4 + tray_id
+    global_id = tray_ids.global_tray_id(ams_id, tray_id)
     if getattr(status, "tray_now", None) == global_id:
         return True
     slots = getattr(status, "extruder_slots", None) or {}
@@ -3421,13 +3488,49 @@ async def _recheck_held_unlinks(printer_id: int) -> None:
         await on_ams_change(printer_id, current)
 
 
+async def _spoolman_mode_on() -> bool:
+    """The Spoolman mode now, from a session of its own (no transaction carried on).
+
+    Unreadable counts as the built-in inventory: the caller then takes the admission —
+    the side that can only wait, never the side that writes unguarded.
+    """
+    from backend.app.api.routes.settings import get_setting
+
+    try:
+        async with async_session() as db:
+            return (await get_setting(db, "spoolman_enabled") or "").strip().lower() == "true"
+    except Exception:  # noqa: BLE001 - see the docstring
+        logging.getLogger(__name__).debug("Spoolman mode unreadable before the AMS pass", exc_info=True)
+        return False
+
+
 async def on_ams_change(printer_id: int, ams_data: list):
     # Unlink/replay and insertion assignment must share the same lock. Otherwise
     # a delayed empty-slot callback could delete the freshly assigned refill.
-    async with _get_ams_assignment_lock(printer_id):
+    #
+    # The built-in inventory's RFID pass may journal a slot's reel — a first Spoolman fact when
+    # a Spoolman binding is still on file — so in that mode the admission is waited for before
+    # the lane (C047 acceptance A07); the pass reads the mode again under it. In Spoolman mode
+    # the pass does no RFID assignment and takes no admission: an AMS update is no reason to
+    # hold back a Spoolman delete. Whatever reaches the journal either way is guarded there
+    # (``print_usage_journal._spoolman_fact``).
+    #
+    # The built-in pass also writes the built-in slot ledger, so it holds a slot-ledger write
+    # too, which a switch to Spoolman waits for before it empties that ledger (A08), taken before
+    # the admission (A10). A pass that began in Spoolman mode holds neither and leaves the
+    # built-in work to the next pass, even when the mode it reads under the lane is the built-in
+    # one by then.
+    from backend.app.services import spoolman_activity
+
+    built_in = not await _spoolman_mode_on()
+    async with AsyncExitStack() as admission:
+        if built_in:
+            await admission.enter_async_context(spoolman_activity.slot_write("ams_change_rfid"))
+            await admission.enter_async_context(spoolman_activity.first_evidence("ams_change_rfid"))
+        await admission.enter_async_context(_get_ams_assignment_lock(printer_id))
         state = printer_manager.get_status(printer_id)
         current = getattr(state, "raw_data", {}).get("ams") if state else None
-        await _on_ams_change(printer_id, current if isinstance(current, list) else ams_data)
+        await _on_ams_change(printer_id, current if isinstance(current, list) else ams_data, built_in_owned=built_in)
     # A spool sits in one slot: what the pass above put into a slot of this
     # printer may still have rows on OTHER printers. Those are deleted under
     # their own printers' locks, one at a time, with this one released.
@@ -3436,8 +3539,12 @@ async def on_ams_change(printer_id: int, ams_data: list):
     await spool_single_slot.release_elsewhere(printer_id)
 
 
-async def _on_ams_change(printer_id: int, ams_data: list):
-    """Handle AMS data changes - sync to Spoolman if enabled and auto mode."""
+async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: bool = True):
+    """Handle AMS data changes - sync to Spoolman if enabled and auto mode.
+
+    ``built_in_owned`` — the caller holds the built-in pass's slot-ledger write (C047
+    acceptance A08); without it the built-in inventory's work waits for the next pass.
+    """
     logger = logging.getLogger(__name__)
 
     # The advertised-profile overlay is memory only (spec
@@ -3565,7 +3672,7 @@ async def _on_ams_change(printer_id: int, ams_data: list):
                 known = assignment.spool
                 partial_return = (
                     protect_partial_returns
-                    and assignment.ams_id < 254
+                    and assignment.ams_id != tray_ids.EXTERNAL_AMS_ID
                     and known is not None
                     and ((known.weight_used or 0) > 0 or known.last_used is not None or known.added_full is False)
                 )
@@ -3573,7 +3680,7 @@ async def _on_ams_change(printer_id: int, ams_data: list):
                 if assignment.ams_id == 255:
                     ps = printer_manager.get_status(printer_id)
                     vt_tray_raw = ps.raw_data.get("vt_tray", []) if ps else []
-                    ext_id = assignment.tray_id + 254  # 0→254, 1→255
+                    ext_id = tray_ids.external_tray_id(assignment.tray_id)  # 0→254, 1→255, 2..8→247..253
                     current_tray = None
                     for vt in vt_tray_raw:
                         if isinstance(vt, dict) and int(vt.get("id", 254)) == ext_id:
@@ -4008,7 +4115,7 @@ async def _on_ams_change(printer_id: int, ams_data: list):
             _spoolman_on = await get_setting(db, "spoolman_enabled")
             _auto_add_raw = await get_setting(db, "auto_add_unknown_rfid")
             _auto_add_unknown = _auto_add_raw is None or _auto_add_raw.lower() == "true"
-            if not _spoolman_on or _spoolman_on.lower() != "true":
+            if built_in_owned and (not _spoolman_on or _spoolman_on.lower() != "true"):
                 # Rows that were double before "a spool sits in one slot" was a
                 # rule are settled as printers report in (owner decision Р36):
                 # the slot that reports the tag keeps the spool, else the newest
@@ -4477,6 +4584,15 @@ async def _on_ams_change(printer_id: int, ams_data: list):
                                     tray.tray_id,
                                     e,
                                 )
+                    except SpoolBeingDeleted as refused:
+                        # C047 §C3: the background sync skips a spool being deleted; the next report retries.
+                        logger.info(
+                            "[Printer %s] AMS %s tray %s: Spoolman spool %s is being deleted; skipped",
+                            printer_id,
+                            ams_id,
+                            tray.tray_id,
+                            refused.number,
+                        )
                     except Exception as e:
                         logger.error("Error syncing AMS %s tray %s: %s", ams_id, tray.tray_id, e)
 
@@ -5205,6 +5321,15 @@ async def on_print_start(printer_id: int, data: dict):
         # A session of a deleted printer record; the id may name the next one (spec gh109-o1 r2 R6).
         logging.getLogger(__name__).warning("Ignoring print_start of a deleted printer record %s", printer_id)
         return
+    # A new print: OctoEverywhere's context and what was done for the last one end here (upstream Bambuddy).
+    from backend.app.services.octoeverywhere_detection import octoeverywhere_detection_service
+
+    octoeverywhere_detection_service.reset_printer(printer_id)
+    # Notify! follows internal jobs too, as upstream does: before the internal-job return.
+    try:
+        notify_live_activities.print_started(printer_id, printer_manager.get_status(printer_id), data)
+    except Exception:
+        logging.getLogger(__name__).exception("Notify Live Activity start hook failed for printer %s", printer_id)
     if is_internal_printer_job(data.get("filename", ""), data.get("subtask_name", "")):
         logging.getLogger(__name__).info(
             "[CALLBACK] Skipping archive - internal printer job detected: filename=%s, subtask=%s",
@@ -7177,7 +7302,11 @@ async def _restore_usage_tracking_session_locked(
             log = restored
 
         tray_now = state.tray_now
-        if 0 <= tray_now <= 254 and not log:
+        # A loaded source: 0-254, or 255 on a direct rack whose snow said PrintTool 1's input.
+        from backend.app.utils.tray_ids import names_loaded_source
+
+        tray_now_loaded = names_loaded_source(tray_now, state)
+        if tray_now_loaded and not log:
             # No persisted history — a print that started before this build,
             # or before the row existed. Seed with the tray feeding right now
             # so the remainder of the print is at least attributable to the
@@ -7201,21 +7330,24 @@ async def _restore_usage_tracking_session_locked(
             last_loaded = tail.origin
         elif log:
             last_loaded = log[-1][0]
-        elif 0 <= tray_now <= 254:
+        elif tray_now_loaded:
             last_loaded = tray_now
         else:
             last_loaded = state.last_loaded_tray
 
         client = printer_manager.get_client(printer_id)
         if client is not None and generation is not None:
+            from backend.app.services import spoolman_source
             from backend.app.services.print_usage_journal import (
                 binding_snapshot,
                 deliver_pending_replay,
                 queue_replay,
             )
 
-            # The bindings the replay names its facts with, read under the journal lock; then
-            # this session's own work ends, so the replay's write never waits for its writer.
+            # The bindings the replay names its facts with, read under the journal lock, and the
+            # Spoolman database they belong to (C047 acceptance A01); then this session's own work
+            # ends, so the replay's write never waits for its writer.
+            bindings_stamp = spoolman_source.base_generation()
             bindings = await binding_snapshot(db, printer_id)
             await db.commit()
             # A reconnect during those awaits replaced the client and carried the hold to the new
@@ -7230,6 +7362,7 @@ async def _restore_usage_tracking_session_locked(
                 tail_origin=tail.origin if tail is not None else None,
                 tail_open_layer=tail.start.layer_num if tail is not None else 0,
                 bindings=bindings,
+                bindings_stamp=bindings_stamp,
             ):
                 queue_replay(printer_id, client.take_replay_batches(), archive_id=archive_id)
                 await deliver_pending_replay(printer_id)
@@ -7245,7 +7378,7 @@ async def _restore_usage_tracking_session_locked(
         else:
             # No held client to seed (nothing joined): put the chronology back as before.
             state.tray_change_log = log
-            if 0 <= tray_now <= 254:
+            if tray_now_loaded:
                 state.last_loaded_tray = tray_now
         return True
     except Exception:
@@ -7307,6 +7440,7 @@ async def _abandon_held_journal_locked(printer_id: int, generation: int) -> bool
     waited for the lock carried it to a new client. The caller holds the journal lock.
     """
     from backend.app.core import database
+    from backend.app.services import spoolman_source
     from backend.app.services.print_usage_journal import (
         active_archive_id,
         binding_snapshot,
@@ -7315,6 +7449,8 @@ async def _abandon_held_journal_locked(printer_id: int, generation: int) -> bool
     )
 
     bindings = archive_id = None
+    # The Spoolman database the snapshot's numbers belong to (C047 acceptance A01).
+    bindings_stamp = spoolman_source.base_generation()
     try:
         # The factory the journal writes with, looked up now (as ``deliver_pending_replay`` does).
         async with database.async_session() as db:
@@ -7323,7 +7459,7 @@ async def _abandon_held_journal_locked(printer_id: int, generation: int) -> bool
     except Exception:  # noqa: BLE001 - the write then reads them, still under this lock
         logging.getLogger(__name__).exception("Binding snapshot for printer %s failed", printer_id)
     client = printer_manager.get_client(printer_id)
-    if client is None or not client.abandon_journal_hold(generation, bindings=bindings):
+    if client is None or not client.abandon_journal_hold(generation, bindings=bindings, bindings_stamp=bindings_stamp):
         return False
     queue_replay(printer_id, client.take_replay_batches(), archive_id=archive_id)
     await deliver_pending_replay(printer_id)
@@ -11607,9 +11743,30 @@ async def on_print_complete(printer_id: int, data: dict) -> None:
 
     The wrapper closes registration in finally. Cleanup waits for consumers,
     independently of the token that fences actions against newer print runs.
+
+    The Spoolman accounting window (C047 S15) opens here, before the first await,
+    and closes after the last Spoolman writer: a delete of a Spoolman spool
+    refuses while it is open and admits only if none came and went meanwhile.
     """
+    from backend.app.services import spoolman_activity
+
+    spoolman_activity.enter_window()
+    try:
+        await _on_print_complete_windowed(printer_id, data)
+    finally:
+        spoolman_activity.leave_window()
+
+
+async def _on_print_complete_windowed(printer_id: int, data: dict) -> None:
+    from backend.app.services.octoeverywhere_detection import octoeverywhere_detection_service
     from backend.app.services.print_completion_tasks import PrintCompletionTasks
 
+    # The print is over: OctoEverywhere drops its context and any inspection in flight (upstream Bambuddy).
+    octoeverywhere_detection_service.reset_printer(printer_id)
+    try:
+        notify_live_activities.print_finished(printer_id, data)
+    except Exception:
+        logging.getLogger(__name__).exception("Notify Live Activity completion hook failed for printer %s", printer_id)
     scope = PrintCompletionTasks(printer_id)
     analysis_completion = {"archive_id": None, "tasks": scope}
     from backend.app.services.print_reconciliation import defer_queue_repair_during_completion
@@ -11859,12 +12016,12 @@ async def record_ams_history():
                         if not _ams_has_filament(ams_data):
                             continue
 
-                        # Generate AMS label and determine if it's AMS-HT (A, B, C, D or HT-A for AMS-Lite/Hub)
-                        is_ams_ht = ams_id >= 128
-                        if is_ams_ht:
-                            ams_label = f"HT-{chr(65 + (ams_id - 128))}"
-                        else:
-                            ams_label = f"AMS-{chr(65 + ams_id)}"
+                        # Generate AMS label and determine if it's AMS-HT (A, B, C, D or HT-A for AMS-Lite/Hub;
+                        # AMS-3H / AMS-3P for a rack AMS) — utils/tray_ids.unit_name.
+                        unit_pair = tray_ids.unit_type(ams_data)
+                        unit_kind = unit_pair[1] if unit_pair else None
+                        is_ams_ht = tray_ids.ams_type_of(ams_id, unit_kind) == tray_ids.AmsType.N3S
+                        ams_label = tray_ids.unit_name(ams_id, unit_kind)
 
                         # Resolve per-filament humidity threshold for this AMS
                         # unit (#1605). Falls back to the global ams_humidity_fair
@@ -12932,15 +13089,12 @@ async def _application_lifespan(app: FastAPI):
         feel random to users.
         """
         try:
+            from backend.app.services.printer_manager import tray_layout_of
             from backend.app.services.spool_assignment_notifications import _slot_label_from_global_tray
 
-            if ams_id == 255:
-                global_id = 254 + tray_id
-            elif ams_id >= 128:
-                global_id = ams_id
-            else:
-                global_id = ams_id * 4 + tray_id
-            slot_label = _slot_label_from_global_tray(global_id)
+            verified_layout = tray_layout_of(printer_id, printer_manager)
+            global_id = verified_layout.global_tray_id(ams_id, tray_id)
+            slot_label = _slot_label_from_global_tray(global_id, verified_layout)
 
             printer_info = printer_manager.get_printer(printer_id)
             printer_name = printer_info.name if printer_info else f"Printer {printer_id}"
@@ -13063,6 +13217,7 @@ async def _application_lifespan(app: FastAPI):
                 # silent (could equally be a jam).
                 if kind != "ambiguous":
                     try:
+                        from backend.app.services.printer_manager import tray_layout_of
                         from backend.app.services.spool_assignment_notifications import (
                             _slot_label_from_global_tray,
                         )
@@ -13071,7 +13226,11 @@ async def _application_lifespan(app: FastAPI):
                         await notification_service.on_filament_runout(
                             printer_id=printer_id,
                             printer_name=printer_info.name if printer_info else f"Printer {printer_id}",
-                            slot=_slot_label_from_global_tray(tray_global) if tray_global is not None else "?",
+                            slot=(
+                                _slot_label_from_global_tray(tray_global, tray_layout_of(printer_id, printer_manager))
+                                if tray_global is not None
+                                else "?"
+                            ),
                             kind=kind or "pause",
                             db=db,
                         )
@@ -13165,6 +13324,10 @@ async def _application_lifespan(app: FastAPI):
         except Exception:  # noqa: BLE001 — never block startup on a clean-up
             await db.rollback()
             logging.exception("Startup: could not remove built-in slot assignments left in Spoolman mode")
+
+    # WLED is optional (N02): its per-printer mappings are loaded before any printer connects.
+    async with async_session() as db:
+        await initialize_wled_printers(db)
 
     # Connect to all active printers
     async with async_session() as db:
@@ -13335,6 +13498,9 @@ async def _application_lifespan(app: FastAPI):
 
     # Start the notification digest scheduler
     notification_service.start_digest_scheduler()
+    # Notify! Live Activities and Lock Screen widgets: dormant until a provider wants them.
+    notify_live_activities.start()
+    notify_widgets.start()
 
     # Start the Git backup scheduler
     await git_backup_service.start_scheduler()
@@ -13479,6 +13645,17 @@ async def _application_lifespan(app: FastAPI):
         await obico_detection_service.start(serving=lambda: farm_startup_guard.ready)
     except Exception as e:
         logging.getLogger(__name__).warning("Failed to start Obico detection service: %s", e)
+    # OctoEverywhere AI failure detection, opt-in by ``octoeverywhere_enabled`` like Obico's loop.
+    try:
+        from backend.app.services.octoeverywhere_detection import octoeverywhere_detection_service
+
+        await octoeverywhere_detection_service.start()
+    except Exception as e:
+        logging.getLogger(__name__).warning("Failed to start OctoEverywhere detection service: %s", e)
+    # A restore that turned OctoEverywhere off tells the administrators on this first start.
+    from backend.app.services.failure_detection_restore import deliver_restore_notice
+
+    spawn_background_task(deliver_restore_notice(), name="octoeverywhere-restore-notice")
 
     # Daily archive 3MF cleanup loop (gated internally by the
     # ``archive_3mf_retention_enabled`` setting; always launched so a
@@ -13619,6 +13796,11 @@ async def _application_lifespan(app: FastAPI):
     auto_queue_return_runtime.close_admission()
     if not await auto_queue_return_runtime.quiesce_for_restore(10):
         logging.getLogger(__name__).warning("AutoQueue return shutdown work remains owned")
+    # Spoolman deletes and print charges: closed and drained before network and DB resources go (C047 S35).
+    from backend.app.services.spoolman_delete import delete_runtime as spoolman_delete_runtime
+
+    if not await spoolman_delete_runtime.quiesce_for_restore(10):
+        logging.getLogger(__name__).warning("Spoolman delete or charge shutdown work remains owned")
     from backend.app.services.print_run_binding import revoke_print_effects
     from backend.app.services.print_state_observer import print_state_observer
 
@@ -13707,6 +13889,12 @@ async def _application_lifespan(app: FastAPI):
     except Exception:
         pass
     try:
+        from backend.app.services.octoeverywhere_detection import octoeverywhere_detection_service
+
+        await octoeverywhere_detection_service.quiesce(timeout=None)
+    except Exception:
+        pass
+    try:
         from backend.app.services.archive_cleanup_service import archive_cleanup_service
 
         await archive_cleanup_service.stop()
@@ -13731,6 +13919,8 @@ async def _application_lifespan(app: FastAPI):
     except Exception:
         pass
     notification_service.stop_digest_scheduler()
+    await notify_live_activities.close()
+    await notify_widgets.close()
     if not await git_backup_service.quiesce_for_restore():
         logging.warning("Git backup shutdown work remains owned")
     local_backup_service.stop_scheduler()
@@ -13761,6 +13951,11 @@ async def _application_lifespan(app: FastAPI):
         await camera_light.shutdown()
     except Exception as e:
         logging.warning("Failed to stop the camera-light lease: %s", e)
+    # WLED sends and Finished timers are cancelled, its HTTP client closed (N02).
+    try:
+        await wled_manager.shutdown()
+    except Exception as e:
+        logging.warning("Failed to stop the WLED manager: %s", e)
     # Held slot unlinks ask again from a timer task (services/slot_unlink_hold).
     try:
         from backend.app.services import slot_unlink_hold
@@ -14010,6 +14205,27 @@ async def forecast_source_unavailable_handler(request, exc):
     from backend.app.i18n.api_errors import json_error
 
     return json_error(503, {"error": "spoolman_unreachable", "message": "Spoolman server is not reachable"})
+
+
+from backend.app.services.spoolman_binding_fence import SpoolBeingDeleted  # noqa: E402
+
+
+@app.exception_handler(SpoolBeingDeleted)
+async def spool_being_deleted_handler(request, exc):
+    # A binding or tag writer met a Spoolman spool being deleted (C047 §C3): nothing was
+    # written locally; after a confirmed create the answer names the new spool (S37).
+    from backend.app.i18n.api_errors import json_error
+
+    if exc.created:
+        return json_error(
+            409,
+            {
+                "error": "spool_created_not_bound",
+                "spool_id": exc.number,
+                "message": "The spool was created in Spoolman but not bound because of a concurrent delete",
+            },
+        )
+    return json_error(409, {"error": "spool_being_deleted", "message": "This spool is being deleted"})
 
 
 # Every ``HTTPException`` answers in the system language: the English sentence
@@ -14781,6 +14997,7 @@ app.include_router(git_backup.router, prefix=app_settings.api_prefix)
 app.include_router(local_backup.router, prefix=app_settings.api_prefix)
 app.include_router(metrics.router, prefix=app_settings.api_prefix)
 app.include_router(obico.router, prefix=app_settings.api_prefix)
+app.include_router(octoeverywhere.router, prefix=app_settings.api_prefix)
 app.include_router(virtual_printers.router, prefix=app_settings.api_prefix)
 app.include_router(printer_queues.router, prefix=app_settings.api_prefix)
 app.include_router(telegram.router, prefix=app_settings.api_prefix)

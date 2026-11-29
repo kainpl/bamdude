@@ -50,7 +50,7 @@ import { mappingWithManualChoices, targetHasManualMapping } from './mappingInten
 import { PlateSelector } from './PlateSelector';
 import { PrinterSelector } from './PrinterSelector';
 import { PrintOptionsPanel } from './PrintOptions';
-import { autoCalibrationCaps, isDualNozzleModel } from '../../utils/printerCapabilities';
+import { autoCalibrationCaps, hasNozzleOffset } from '../../utils/printerCapabilities';
 import { ScheduleOptionsPanel } from './ScheduleOptions';
 import { SwapMacrosPanel } from './SwapMacros';
 import { SwapSourceNotice } from './SwapSourceNotice';
@@ -124,6 +124,9 @@ export function PrintModal({
   applyToRest,
   onApplyToRestChange,
   onQueued,
+  nextBlockAnchors,
+  onNextBlockQueued,
+  onComputeOrderInstead,
   autoSubmitWhenUnambiguous,
   seededAnswer,
   initialRouting,
@@ -540,10 +543,14 @@ export function PrintModal({
   // nozzle_count so a printer without a stored model still resolves correctly.
   const showDualNozzleOptions = useMemo(() => {
     if (isAutoMode) {
-      return isDualNozzleModel(autoModeOptions.target_model);
+      return hasNozzleOffset(autoModeOptions.target_model);
     }
     if (!printers || selectedPrinters.length === 0) return false;
-    return selectedPrinters.some((id) => printers.find((p) => p.id === id)?.nozzle_count === 2);
+    // A direct rack (H3C, P3C) has a hotend per PrintTool, so an offset too (Bambu Studio).
+    return selectedPrinters.some((id) => {
+      const printer = printers.find((p) => p.id === id);
+      return printer?.nozzle_count === 2 || hasNozzleOffset(printer?.model);
+    });
   }, [isAutoMode, autoModeOptions.target_model, printers, selectedPrinters]);
 
   // ⚠️ Which selected printers cannot record a timelapse, asked HERE because
@@ -1569,7 +1576,8 @@ export function PrintModal({
     mutationFn: (data: PrintQueueItemCreate) => api.addToQueue(data),
   });
   const addNextQueueBlockMutation = useMutation({
-    mutationFn: (items: PrintQueueItemCreate[]) => api.addNextQueueBlock(items),
+    mutationFn: ({ items, afterItemIds }: { items: PrintQueueItemCreate[]; afterItemIds?: number[] }) =>
+      api.addNextQueueBlock(items, afterItemIds),
   });
 
   // Update queue item mutation. ⚠️ No onSuccess / onError of its own: the submit
@@ -2198,10 +2206,12 @@ export function PrintModal({
         setSubmitProgress({ current: progressCounter, total: totalCount });
         const printerName = printers?.find(p => p.id === printerId)?.name || `Printer ${printerId}`;
         try {
-          const added = await addNextQueueBlockMutation.mutateAsync(
-            entries.map(({ plateId }) => getQueueData(printerId, plateId)),
-          );
+          const added = await addNextQueueBlockMutation.mutateAsync({
+            items: entries.map(({ plateId }) => getQueueData(printerId, plateId)),
+            afterItemIds: nextBlockAnchors?.(printerId),
+          });
           createdItemIds.push(...added.map(item => item.id));
+          onNextBlockQueued?.(printerId, added.map(item => item.id));
           landedOn.add(printerId);
           for (const { plateId } of entries) {
             const copies = dealtCopies(plateId, printerId);
@@ -2882,6 +2892,21 @@ export function PrintModal({
       >
         <div className="p-4">
           <form onSubmit={handleSubmit} className={mode === 'reprint' ? '' : 'space-y-4'}>
+            {/* N03: upstream offers "alternatives" when the selected files are sliced for
+                different models. Ours is Calculate — the order planner splits the same
+                parts between models — so the run says where it is. */}
+            {mode === 'add-to-queue' && onComputeOrderInstead && (
+              <div className="flex flex-wrap items-center gap-2 rounded border border-bambu-dark-tertiary p-3 text-sm text-bambu-gray">
+                <p className="flex-1 min-w-0">{t('queue.crossModelHint')}</p>
+                <button
+                  type="button"
+                  onClick={onComputeOrderInstead}
+                  className="px-3 py-1 rounded bg-bambu-dark text-white hover:bg-bambu-dark-tertiary"
+                >
+                  {t('fileManager.computeOrder')}
+                </button>
+              </div>
+            )}
             {/* Dispatch mode toggle — only for add-to-queue.
                 Reprint is always specific; edit is bound to an existing per-printer row.
                 Hidden via lockDispatchMode when the modal was opened from a drop
@@ -3183,6 +3208,7 @@ export function PrintModal({
                 routingReason={targetRoutingMessage(targetPreview(effectivePrinterId!, selectedPlate))}
                 routingChannels={targetPreview(effectivePrinterId!, selectedPlate)?.channels}
                 routingDualNozzle={targetPreview(effectivePrinterId!, selectedPlate)?.dual_nozzle}
+                routingNotices={targetPreview(effectivePrinterId!, selectedPlate)?.notices}
                 onManualMappingChange={(mappings) => { setMappingReviewed(true); setManualMappings(mappings); }}
                 requireExactColor={autoModeOptions.force_color_match}
                 defaultExpanded={!!initialSelectedPrinterIds?.length || (settings?.per_printer_mapping_expanded ?? false)}
@@ -3210,6 +3236,7 @@ export function PrintModal({
                   routingReason={targetRoutingMessage(targetPreview(effectivePrinterId!, plateId))}
                   routingChannels={targetPreview(effectivePrinterId!, plateId)?.channels}
                   routingDualNozzle={targetPreview(effectivePrinterId!, plateId)?.dual_nozzle}
+                  routingNotices={targetPreview(effectivePrinterId!, plateId)?.notices}
                   onManualMappingChange={(mappings) => {
                     setMappingReviewed(true);
                     setManualMappingsByPlate((prev) => ({ ...prev, [plateId]: mappings }));

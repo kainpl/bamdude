@@ -916,3 +916,58 @@ def _merge_model_settings_overrides(
         idx_close = text.index("</object>", idx_open)
         text = text[:idx_close] + metadata_rows + "\n  " + text[idx_close:]
     return text.encode("utf-8")
+
+
+# A direct rack's calibration nozzle pin (N01 stage C) --------------------------
+
+#: BS ``NozzleVolumeType`` — the names a project config spells and the numbers
+#: ``filament_volume_map`` holds (``PrintConfig.hpp:382-390``, ``.cpp:897-904``).
+_NOZZLE_VOLUME_TYPE_BS = {
+    "standard": ("Standard", 0),
+    "high_flow": ("High Flow", 1),
+    "hybrid": ("Hybrid", 2),
+    "tpu_high_flow": ("TPU High Flow", 3),
+    "tpu285": ("TPU285", 4),
+    "e3d_high_flow": ("E3D High Flow", 5),
+}
+
+
+def pin_direct_rack_nozzle(three_mf: bytes, *, addr: int, volume_type: str) -> bytes:
+    """Pin a direct rack's calibration to its hotend, as Studio's ``init_multi_extruder_params_for_cali`` does.
+
+    ``CalibUtils.cpp:498-563`` on a rack: every extruder's ``nozzle_volume_type``
+    is the calibrated type, every filament maps to extruder 1, ``filament_volume_map``
+    names the type, ``filament_map_mode`` is "Nozzle Manual" and
+    ``filament_nozzle_map`` is the hotend's dock (``nozzle_pos_id - 0x10``). These
+    keys go into ``Metadata/project_settings.config``; the slice is cut by
+    whatever the sidecar's Bambu Studio does with them. Studio's
+    ``extruder_nozzle_stats`` and per-slot nozzle options come from its own
+    preset structures and are not written. An unknown volume type pins nothing.
+    """
+    names = _NOZZLE_VOLUME_TYPE_BS.get((volume_type or "").strip().lower())
+    if names is None:
+        return three_mf
+    type_name, type_number = names
+    src = zipfile.ZipFile(io.BytesIO(three_mf))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            data = src.read(info.filename)
+            if info.filename == "Metadata/project_settings.config":
+                try:
+                    config = json.loads(data.decode("utf-8")) if data.strip() else {}
+                except (ValueError, UnicodeDecodeError):
+                    config = {}
+                if isinstance(config, dict):
+                    extruders = config.get("nozzle_diameter")
+                    count = len(extruders) if isinstance(extruders, list) and extruders else 1
+                    colours = config.get("filament_colour")
+                    filaments = len(colours) if isinstance(colours, list) and colours else 1
+                    config["nozzle_volume_type"] = [type_name] * count
+                    config["filament_map"] = ["1"] * filaments
+                    config["filament_volume_map"] = [str(type_number)]
+                    config["filament_map_mode"] = "Nozzle Manual"
+                    config["filament_nozzle_map"] = [str(addr)]
+                    data = json.dumps(config, indent=4).encode("utf-8")
+            dst.writestr(info, data)
+    return out.getvalue()

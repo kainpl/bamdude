@@ -46,9 +46,11 @@ class NozzleVolumeType(str, Enum):
     # BS ``nvtE3DHighFlow``. ⚠️ Its enum value is 5, not 4 — the numbering skips
     # one — so nothing here may assume the set is contiguous.
     E3D_HIGH_FLOW = "e3d_high_flow"
+    # BS ``nvtTPU285`` — a direct rack's (H3C / P3C) TPU hotend, nozzle id ``HT00-<d>``.
+    TPU285 = "tpu285"
 
 
-# The four flow letters BambuStudio's ``_generate_nozzle_id`` switch spells out.
+# The flow letters BambuStudio's ``_generate_nozzle_id`` switch spells out.
 #
 # ⚠️ "B", not "E": BS spells E3D High Flow with a B and uses E for plain High
 # Flow (``_str2_nozzle_flow_type``).
@@ -63,6 +65,7 @@ _VOL_TYPE_CHARS = {
     NozzleVolumeType.HIGH_FLOW: "H",
     NozzleVolumeType.TPU_HIGH_FLOW: "U",
     NozzleVolumeType.E3D_HIGH_FLOW: "B",
+    NozzleVolumeType.TPU285: "T",
 }
 
 # Characters 2-3 are the nozzle MATERIAL, and BS hardcodes stainless into every

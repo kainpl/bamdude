@@ -205,6 +205,16 @@ export class ApiError extends Error {
    * composes into sentences (`partBinding.reasonText`); only well-formed entries.
    */
   reasons?: CombinationReason[];
+  /**
+   * Why a refusal with one code was given, when it says (C047 S43): `spoolman_print_in_progress`
+   * answers `{error, reason, message}` — `charge_window` (a print is being charged, a moment) or
+   * `print_accounting` (a print accounts in Spoolman, after it ends). A caller picks its text by it.
+   */
+  reason?: string;
+  /** The spool a refusal names (C047 S37 `spool_created_not_bound`: created in Spoolman, not bound). */
+  spoolId?: number;
+  /** The reason codes of a Spoolman delete refused as in use (C047 §C2): `usage_history`, `print_tag`, `open_print`. */
+  spoolInUseReasons?: string[];
   constructor(message: string, status: number, code?: string, retryAfterMs?: number) {
     super(message);
     this.name = 'ApiError';
@@ -753,6 +763,14 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
   if (jobs) refusal.jobs = jobs;
   const reasons = refusalReasons(error.detail);
   if (reasons) refusal.reasons = reasons;
+  const detail = error.detail && typeof error.detail === 'object' && !Array.isArray(error.detail) ? error.detail : null;
+  if (detail && typeof detail.reason === 'string') refusal.reason = detail.reason;
+  if (code === 'spool_created_not_bound' && Number.isSafeInteger(detail?.spool_id) && detail.spool_id > 0) {
+    refusal.spoolId = detail.spool_id;
+  }
+  if (code === 'spool_in_use' && Array.isArray(detail?.reasons)) {
+    refusal.spoolInUseReasons = detail.reasons.filter((r: unknown): r is string => typeof r === 'string');
+  }
   throw refusal;
 }
 
@@ -1001,6 +1019,10 @@ export interface Printer {
   mqtt_connection_timeout: number;
   /** Wear cost per printing hour; null or 0 = off. Older servers omit it. */
   wear_cost_per_hour?: number | null;
+  /** Place in the AutoQueue printer order when it is "priority" (upstream #2915): lowest first, null last. */
+  dispatch_priority?: number | null;
+  /** WLED preset mapping (N02); older servers omit it. */
+  wled_config?: WLEDConfig | null;
   external_camera_url?: string | null; // Write-only in current servers.
   external_camera_url_configured?: boolean;
   external_camera_snapshot_url_configured?: boolean;
@@ -1165,6 +1187,49 @@ export interface AMSUnit {
   dry_target_temp: number | null; // Active-cycle target °C (Bambu doesn't echo this)
   dry_filament: string | null;    // Active-cycle filament name we sent
   module_type: string;    // "ams", "n3f", "n3s"
+  // Studio's DevAmsType (utils/trayIds.AmsType): 1 AMS, 2 Lite, 3 AMS 2 Pro,
+  // 4 AMS-HT, 5 A2L Lite, 6 AMS 3H, 7 AMS 3P. Null when never reported.
+  ams_type?: number | null;
+  slot_count?: number;       // slots the unit reported (a rack AMS: one per PrintTool)
+  is_rack_ams?: boolean;     // AMS 3H / AMS 3P
+  drying_zones?: AMSDryingZone[]; // rack AMS only
+  /** A rack AMS with its dryer — an AMS 3H's two-slot zone, an AMS 3P's P3C "ht" module. */
+  rack_dryer?: boolean;
+}
+
+/** One tray's slot commands on a direct rack (`services/direct_rack_actions`): what it takes now, and why not. */
+export interface RackSlotAction {
+  tray: number;
+  print_tool: number | null;
+  can_load: boolean;
+  can_unload: boolean;
+  can_read: boolean;
+  load_refusal: string | null;
+  unload_refusal: string | null;
+  read_refusal: string | null;
+}
+
+/** A direct rack's running filament change (Bambu Studio's `BuilderFilamentChangeStatus`). */
+export interface FilamentChangeStatus {
+  trays: number[];
+  tray: number | null;
+  step: number | null;
+  /** The hand step it waits for: pull_slot / pull_hotend / push_hotend / push_slot. */
+  prompt: string | null;
+  prompt_number: number | null;
+  can_retry: boolean;
+  can_stop: boolean;
+}
+
+/** One drying zone of a rack AMS (Studio's DevAmsZone). */
+export interface AMSDryingZone {
+  zone_id: number;
+  slots: number[];          // the unit's slots (0-based) in this zone
+  temp: number | null;
+  humidity: number | null;  // percent
+  dry_status: number;
+  dry_time: number;
+  can_dry: boolean;         // exactly two slots
 }
 
 export interface NozzleInfo {
@@ -1188,6 +1253,13 @@ export interface NozzleRackSlot {
   // null when the firmware does not report them.
   print_time_s?: number | null;  // seconds printed ("p_t")
   switch_count?: number | null;  // times switched into use ("c_t")
+  // A direct-connected rack (H3C, P3C); null elsewhere.
+  addr_id?: number | null;       // the dock 0..N-1
+  print_tool?: number | null;    // addr_id + 1, as a person reads it
+  current_temp?: number | null;  // this hotend's own temperature
+  target_temp?: number | null;
+  temp_status?: number | null;   // 0 idle, 1 heating, 2 keeping, 3 cooling
+  bind_ams?: number[] | null;    // sub-AMS units bound to this hotend
 }
 
 export interface PrintOptions {
@@ -1557,6 +1629,18 @@ export interface PrinterStatus {
   ams_preload_version?: number | null;
   // Currently loaded tray (global tray ID, 255 = no filament loaded, 254 = external spool)
   tray_now: number;
+  // A direct-connected nozzle rack (H3C, P3C): one toolhead, rack_size PrintTools.
+  direct_rack?: boolean;
+  rack_size?: number;
+  /** A direct rack: tray_now 255 is PrintTool 1's input (the toolhead's snow said so), not "nothing". */
+  direct_rack_input_loaded?: boolean;
+  /**
+   * A direct rack: each tray's load / unload / RFID verdict (Bambu Studio's per-tray
+   * rule, `services/direct_rack_actions`) — the backend refuses by the same answer.
+   */
+  rack_slot_actions?: RackSlotAction[];
+  /** A direct rack's running filament change: its trays, the hand step it waits for, its two buttons. */
+  filament_change?: FilamentChangeStatus | null;
   // Runout / filament-replacement guidance. Populated only while PAUSED.
   // Global tray IDs (ams_id*4+slot, 128-135 = AMS-HT, 254 = external), matching
   // the same numbering as tray_now so the AMS graphic can highlight them.
@@ -1688,6 +1772,10 @@ export interface PrinterCreate {
   mqtt_connection_timeout?: number;
   /** Wear cost per printing hour; null clears it (off). */
   wear_cost_per_hour?: number | null;
+  /** Place in the AutoQueue printer order; null clears it (the printer goes last). */
+  dispatch_priority?: number | null;
+  /** WLED preset mapping (N02); null clears it. */
+  wled_config?: WLEDConfig | null;
   secret_actions?: Partial<Record<'external_camera_url' | 'external_camera_snapshot_url', 'keep' | 'clear' | 'replace'>>;
   external_camera_url?: string | null;
   external_camera_type?: string | null;
@@ -2324,7 +2412,22 @@ export interface SpoolmanBulkResult {
   deleted?: number;
   archived?: number;
   restored?: number;
-  errors: { id: number; status: number; detail: string }[];
+  /** A refusal carries its code and, for `spool_in_use`, its reasons (C047 §C7). Never a confirmed delete. */
+  errors: { id: number; status: number; detail: string; code?: string; reasons?: string[] }[];
+  /** Bulk delete only: confirmed deletes whose local cleanup left something to say (C047 §C7). */
+  warnings?: SpoolmanDeleteWarning[];
+}
+
+/** What a confirmed Spoolman delete's local cleanup says (C047 §C5, §C7). */
+export interface SpoolmanDeleteWarning {
+  id?: number;
+  code: 'local_cleanup_failed' | 'local_cleanup_skipped' | 'slot_kept_feeding';
+  slots?: { printer_id: number; ams_id: number; tray_id: number }[];
+}
+
+export interface SpoolmanDeleteResult {
+  status: 'deleted';
+  warning?: SpoolmanDeleteWarning;
 }
 
 /**
@@ -5154,6 +5257,7 @@ export interface AppSettings {
   ha_token_configured?: boolean;
   ldap_bind_password_configured?: boolean;
   obico_ml_token_configured?: boolean;
+  octoeverywhere_api_key_configured?: boolean;
   prometheus_token_configured?: boolean;
   virtual_printer_access_code_configured?: boolean;
   mcp_enabled?: boolean;
@@ -5237,6 +5341,8 @@ export interface AppSettings {
   auto_queue_rebalance_models: boolean;  // Move an order line's pending prints to idle printers of another model when that finishes sooner (spec 2026-09-10)
   auto_queue_compatible_models: boolean;
   auto_queue_return_failed: boolean;
+  /** Which printer an AutoQueue job takes among printers equally fit for it (C01, upstream #2915). */
+  model_dispatch_order?: ModelDispatchOrder;
   default_force_color_match: boolean;
   auto_order_for_batches: boolean;  // A multi-print batch from the print dialog proposes a new order when nothing open needs the plate
   prefer_lowest_filament: boolean;  // Drain the emptiest compatible spool first — honoured by AutoQueue AND by the Print dialog's auto-match
@@ -5388,7 +5494,50 @@ export interface AppSettings {
   obico_action: 'notify' | 'pause' | 'pause_and_off';
   obico_poll_interval: number;
   obico_enabled_printers: string;
+  // OctoEverywhere AI failure detection (upstream Bambuddy). The key is write-only:
+  // reads carry `octoeverywhere_api_key_configured` instead.
+  octoeverywhere_enabled: boolean;
+  octoeverywhere_api_key?: string;
+  octoeverywhere_confidence: OctoEverywhereConfidence;
+  octoeverywhere_action: 'notify' | 'pause' | 'pause_and_off';
+  octoeverywhere_poll_interval: number;
+  octoeverywhere_enabled_printers: string;
 }
+
+export type OctoEverywhereConfidence = 'lowest' | 'low' | 'medium' | 'high' | 'highest';
+
+/** A printer's WLED preset per state (N02, upstream #3124); null = no preset for that state. */
+export interface WLEDPresets {
+  idle: number | null;
+  prepare: number | null;
+  printing: number | null;
+  paused: number | null;
+  finished: number | null;
+  error: number | null;
+  queue_waiting: number | null;
+  filament_problem: number | null;
+  hms_error: number | null;
+  offline: number | null;
+}
+
+export interface WLEDConfig {
+  enabled: boolean;
+  base_url: string | null;
+  presets: WLEDPresets;
+  finished_timeout_seconds: number | null;
+}
+
+export interface WLEDPreset {
+  id: number;
+  name: string;
+}
+
+export interface WLEDConnectionInfo {
+  name: string | null;
+  version: string | null;
+}
+
+export type ModelDispatchOrder = 'fewest_hours' | 'most_hours' | 'least_recently_used' | 'priority';
 
 export type AppSettingsUpdate = Partial<AppSettings> & {
   secret_actions?: Record<string, SecretAction>;
@@ -5471,6 +5620,45 @@ export interface ObicoPrinterStatus {
    * `unknown` — watched, no result yet (upstream #2952). */
   per_printer: Record<string, { class: string; frame_count: number; score: number; error?: string | null }>;
   last_error: string | null;
+}
+
+// OctoEverywhere AI failure detection (upstream Bambuddy)
+export interface OctoEverywhereDetectionState {
+  /** safe / warning / failure — the Gadget API's verdict; `error` — no verdict (`error` says why,
+   * withheld without settings:read); `unknown` — watched, no result yet. */
+  class: string;
+  print_quality: number | null;
+  frame_count: number;
+  error?: string | null;
+  error_code?: string | null;
+}
+
+export interface OctoEverywhereStatus {
+  is_running: boolean;
+  last_error: string | null;
+  last_error_code: string | null;
+  per_printer: Record<string, OctoEverywhereDetectionState>;
+  history: { printer_id: number; task_name: string; timestamp: string; class: 'warning' | 'failure'; print_quality: number | null }[];
+  enabled: boolean;
+  api_key_configured: boolean;
+  confidence: OctoEverywhereConfidence;
+  action: 'notify' | 'pause' | 'pause_and_off';
+  poll_interval: number;
+}
+
+export interface OctoEverywherePrinterStatus {
+  enabled: boolean;
+  monitored_printers: number[] | null;
+  per_printer: Record<string, OctoEverywhereDetectionState>;
+  last_error: string | null;
+  last_error_code: string | null;
+}
+
+export interface OctoEverywhereTestConnection {
+  ok: boolean;
+  status_code: number | null;
+  error: string | null;
+  error_code: string | null;
 }
 
 export interface ObicoTestConnection {
@@ -7875,6 +8063,18 @@ export interface PrinterRoutingSourceCheck {
   status: 'compatible' | 'incompatible' | 'unknown';
   color_matches: boolean;
   reason: { code: string; message: string } | null;
+  /** A direct rack (H3C, P3C): the source as the server words it (`AMS-3H 5`, `Ext-3`); null elsewhere. */
+  label?: string | null;
+  /** A direct rack: the PrintTool (1-based) this source prints through. */
+  print_tool?: number | null;
+  /** A direct rack: why an automatic plan would not take it (`manual_feed`, `blocked_by_external`, `blocked_by_rack`). */
+  feed_block?: string | null;
+}
+/** What the operator should know before a direct rack's plan prints — never a reason to wait. */
+export interface RoutingNotice {
+  code: string;
+  message: string;
+  params?: Record<string, unknown>;
 }
 export interface PrinterRoutingChannel {
   slot_id: number;
@@ -7885,6 +8085,7 @@ export interface PrinterRoutingChannel {
   reason: { code: string; message: string } | null;
   sources: PrinterRoutingSourceCheck[];
   omitted_sources: number;
+  notices?: RoutingNotice[];
 }
 export interface PrinterRoutingPreview {
   targets: {
@@ -7895,6 +8096,8 @@ export interface PrinterRoutingPreview {
     reason: { code: string; message: string } | null;
     channels?: PrinterRoutingChannel[];
     dual_nozzle?: boolean;
+    direct_rack?: boolean;
+    notices?: RoutingNotice[];
   }[];
 }
 export interface RoutingPreview {
@@ -8092,6 +8295,9 @@ export interface KProfile {
   ams_id: number;
   tray_id: number;
   setting_id: string | null;
+  /** A direct rack: the hotend that measured the row (0x10 + dock), -1 elsewhere — provenance only. */
+  nozzle_pos?: number;
+  nozzle_sn?: string;
 }
 
 export interface KProfileCreate {
@@ -8115,6 +8321,8 @@ export interface KProfileDelete {
   nozzle_diameter: string;  // e.g., "0.4"
   filament_id: string;  // Bambu filament identifier
   setting_id?: string | null;  // Setting ID (for X1C series)
+  nozzle_pos?: number | null;  // A direct rack's row: its hotend, as Studio sends it
+  nozzle_sn?: string | null;
 }
 
 export interface KProfilesResponse {
@@ -8128,6 +8336,8 @@ export interface KProfilesResponse {
   // plus live MQTT flags. Not the nozzle count: P1S and X1C are single-nozzle
   // and this is false for them, while P2S is single-nozzle and it is true.
   supports_flow_type?: boolean;
+  // A direct rack (H3C / P3C): its PrintTools — Studio's history tabs "All, 1..N"; 0 elsewhere.
+  print_tool_count?: number;
 }
 
 export interface KProfileNotesResponse {
@@ -8144,7 +8354,7 @@ export interface SlotPresetMapping {
 
 
 // Notification Provider types
-export type ProviderType = 'callmebot' | 'ntfy' | 'pushover' | 'bark' | 'telegram' | 'email' | 'discord' | 'webhook' | 'homeassistant' | 'signal';
+export type ProviderType = 'callmebot' | 'ntfy' | 'pushover' | 'bark' | 'telegram' | 'email' | 'discord' | 'webhook' | 'homeassistant' | 'signal' | 'gotify' | 'notify';
 
 export interface NotificationProvider {
   id: number;
@@ -8638,7 +8848,7 @@ export interface SpoolmanTagMigrationReport {
     holder_filament: number | null;
   }>;
   /** Links a run could not make; each is one spool's, and the run went on. */
-  failed?: Array<{ spool_id: number; tag: string; reason: 'spool_gone' | 'refused' | 'unreachable' }>;
+  failed?: Array<{ spool_id: number; tag: string; reason: 'spool_gone' | 'refused' | 'unreachable' | 'being_deleted' }>;
 }
 
 /**
@@ -9723,23 +9933,28 @@ export interface PrinterMaintenanceOverview {
 
 export interface MaintenanceHistory {
   id: number;
-  printer_maintenance_id: number;
+  // NULL once the item, or its printer, is gone: the entry stays (N09).
+  printer_maintenance_id: number | null;
   performed_at: string;
   hours_at_maintenance: number;
   notes: string | null;
 }
 
+// One History-tab entry, with the names as they were at the reset (N09): they outlive
+// the printer, the task and the performer.
 export interface MaintenanceHistoryEntry {
   id: number;
+  printer_maintenance_id: number | null;
+  printer_id: number | null;
   performed_at: string;
   hours_at_maintenance: number;
   notes: string | null;
   printer_name: string | null;
   maintenance_type_name: string | null;
   performed_by_user_id: number | null;
-  performed_by_username: string | null;
   performed_by_chat_id: number | null;
-  performed_by_chat_label: string | null;
+  // The user's name, else the Telegram chat's label; null when nobody is known.
+  performed_by_name: string | null;
 }
 
 export interface MaintenanceHistoryPage {
@@ -9775,6 +9990,8 @@ export interface ExternalLink {
   sort_order: number;
   created_at: string;
   updated_at: string;
+  /** Count reported by the app the link points to, while it keeps reporting (N45). */
+  badge_count?: number | null;
 }
 
 export interface ExternalLinkCreate {
@@ -9852,6 +10069,10 @@ export interface Group {
   permissions: Permission[];
   is_system: boolean;
   user_count: number;
+  /** N62: the group limits its members to these printers and locations (with every location below). */
+  restrict_printers: boolean;
+  printer_ids: number[];
+  location_ids: number[];
   created_at: string;
   updated_at: string;
 }
@@ -9864,12 +10085,26 @@ export interface GroupCreate {
   name: string;
   description?: string;
   permissions: Permission[];
+  restrict_printers?: boolean;
+  printer_ids?: number[];
+  location_ids?: number[];
 }
 
 export interface GroupUpdate {
   name?: string;
   description?: string;
   permissions?: Permission[];
+  /** N62. Leave out to keep; a list replaces the whole set. */
+  restrict_printers?: boolean;
+  printer_ids?: number[];
+  location_ids?: number[];
+}
+
+/** N62: who reaches one printer — every limited group that reaches it, and how. */
+export interface PrinterAccess {
+  printer_id: number;
+  /** Groups without a limit — every group of permissions — reach every printer. */
+  groups: Array<{ id: number; name: string; picked: boolean; location_ids: number[] }>;
 }
 
 export interface PermissionInfo {
@@ -10144,6 +10379,8 @@ export interface UserResponse {
   auth_source: string;  // "local" or "ldap"
   groups: GroupBrief[];
   permissions: Permission[];  // All permissions from groups
+  /** N62: limited to some printers by a group (a key: by its list or its owner). */
+  printers_restricted?: boolean;
   created_at: string;
 }
 
@@ -10586,7 +10823,8 @@ export interface CalibrationSessionOut {
   nozzle_diameter: number;
   nozzle_volume_type: string;
   extruder_id: number;
-  status: 'running' | 'awaiting_user_input' | 'saved' | 'cancelled' | 'failed';
+  /** `printed`: an H3C / P3C calibration printed; its value is entered on the printer (no save step yet). */
+  status: 'running' | 'awaiting_user_input' | 'saved' | 'printed' | 'cancelled' | 'failed';
   stage: number;
   coarse_ratio: number | null;
   parent_session_id: number | null;
@@ -10730,6 +10968,8 @@ export interface CsvExportOptions {
 export interface CsvImportRow {
   row_number: number;
   status: 'valid' | 'error' | 'skipped';
+  /** The number the spool is created with (C32, upstream #3520); null takes the next free one. */
+  keeps_id?: number | null;
   reason: string | null;
   material: string | null;
   brand: string | null;
@@ -11078,6 +11318,7 @@ export const api = {
   getPermissions: () => request<PermissionsListResponse>('/groups/permissions'),
   getGroups: () => request<Group[]>('/groups/'),
   getGroup: (id: number) => request<GroupDetail>(`/groups/${id}`),
+  getPrinterAccess: (printerId: number) => request<PrinterAccess>(`/printers/${printerId}/access`),
   createGroup: (data: GroupCreate) =>
     request<Group>('/groups/', {
       method: 'POST',
@@ -11130,6 +11371,21 @@ export const api = {
   // Re-advertise every assigned, loaded, non-RFID slot under the printer's
   // backup-compatibility policy. A dry run answers the preview without
   // touching MQTT; a real apply is refused while a print runs.
+  getWledPresets: (id: number, baseUrl: string) =>
+    request<WLEDPreset[]>(`/printers/${id}/wled/presets`, {
+      method: 'POST',
+      body: JSON.stringify({ base_url: baseUrl }),
+    }),
+  testWledConnection: (id: number, baseUrl: string) =>
+    request<WLEDConnectionInfo>(`/printers/${id}/wled/test-connection`, {
+      method: 'POST',
+      body: JSON.stringify({ base_url: baseUrl }),
+    }),
+  testWledPreset: (id: number, baseUrl: string, presetId: number) =>
+    request<{ success: boolean }>(`/printers/${id}/wled/test-preset`, {
+      method: 'POST',
+      body: JSON.stringify({ base_url: baseUrl, preset_id: presetId }),
+    }),
   applyAmsBackupCompatibility: (id: number, dryRun: boolean) =>
     request<BackupCompatibilityApplyResult>(`/printers/${id}/ams-policies/backup-compatibility/apply`, {
       method: 'POST',
@@ -11320,9 +11576,12 @@ export const api = {
     part: 'nozzle' | 'bed' | 'chamber',
     target: number,
     extruderIndex = 0,
+    // H3C: the operator confirmed Studio's "switches to heating" question (409 chamber_switches_to_heating).
+    confirmHeatingSwitch = false,
   ) =>
     request<{ success: boolean; part: string; target: number; limits: number[] }>(
-      `/printers/${printerId}/temperature?part=${part}&target=${target}&extruder_index=${extruderIndex}`,
+      `/printers/${printerId}/temperature?part=${part}&target=${target}&extruder_index=${extruderIndex}` +
+        (confirmHeatingSwitch ? '&confirm_heating_switch=true' : ''),
       { method: 'POST' },
     ),
 
@@ -11489,12 +11748,21 @@ export const api = {
   // extruderId (0 = right, 1 = left) names the hotend to feed — only on a
   // printer with a Filament Track Switch, where the backend requires it for an
   // AMS slot and refuses it everywhere else, as BambuStudio sends it (9500c046).
-  amsLoadFilament: (printerId: number, trayId: number, extruderId?: number) =>
+  // confirmHotChamber — a direct rack: load although the chamber is near the filament's softening
+  // temperature (Studio's "Continue loading" after 409 chamber_too_hot_for_load).
+  amsLoadFilament: (printerId: number, trayId: number, extruderId?: number, confirmHotChamber = false) =>
     request<{ success: boolean; tray_id: number }>(
       `/printers/${printerId}/ams/load?tray_id=${trayId}` +
-        (extruderId !== undefined ? `&extruder_id=${extruderId}` : ''),
+        (extruderId !== undefined ? `&extruder_id=${extruderId}` : '') +
+        (confirmHotChamber ? '&confirm_hot_chamber=true' : ''),
       { method: 'POST' }
     ),
+  // P3C "Read all": every AMS 3P slot's tag.
+  readAllAmsRfid: (printerId: number, amsId: number) =>
+    request<{ success: boolean }>(`/printers/${printerId}/ams/${amsId}/read-all`, { method: 'POST' }),
+  // A direct rack's running filament change: Retry (only after an error) or Stop.
+  controlFilamentChange: (printerId: number, action: 'retry' | 'stop') =>
+    request<{ success: boolean }>(`/printers/${printerId}/ams/filament-change/${action}`, { method: 'POST' }),
   // trayId names the slot to unload — what tells a dual-nozzle printer which
   // hotend to act on. Omitted: whatever the printer-wide tray_now names.
   amsUnloadFilament: (printerId: number, trayId?: number) =>
@@ -13146,10 +13414,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  addNextQueueBlock: (items: PrintQueueItemCreate[]) =>
+  /** ``afterItemIds``: rows an earlier block of the same run created — the block goes behind
+   *  the last of them still pending, so a multi-file «Run next» keeps its order (N03). */
+  addNextQueueBlock: (items: PrintQueueItemCreate[], afterItemIds?: number[]) =>
     request<PrintQueueItem[]>('/queue/next-block', {
       method: 'POST',
-      body: JSON.stringify({ items }),
+      body: JSON.stringify(afterItemIds && afterItemIds.length > 0 ? { items, after_item_ids: afterItemIds } : { items }),
     }),
   getQueueCopySource: (itemId: number) => request<QueueCopySourceProfile>(`/queue/${itemId}/copy-source`),
   updateQueueItem: (id: number, data: PrintQueueItemUpdate) =>
@@ -13649,6 +13919,12 @@ export const api = {
     request<{ assignments: number; printing: string[] }>(
       `/settings/spoolman/mode-switch-preview?enable=${enable ? 'true' : 'false'}`,
     ),
+  // What saving this Spoolman address would take away — a new address is another
+  // Spoolman database, so the save removes every slot binding and K link.
+  getSpoolmanAddressChangePreview: (url: string) =>
+    request<{ base_change: boolean; slot_bindings: number; k_links: number; blocked: boolean; printing: string[] }>(
+      `/settings/spoolman/address-change-preview?url=${encodeURIComponent(url)}`,
+    ),
   updateSpoolmanSettings: (data: { spoolman_enabled?: string; spoolman_url?: string; spoolman_sync_mode?: string; spoolman_disable_weight_sync?: string; spoolman_report_partial_usage?: string; auto_add_unknown_rfid?: string; }) =>
     request<{ spoolman_enabled: string; spoolman_url: string; spoolman_sync_mode: string; spoolman_disable_weight_sync: string; spoolman_report_partial_usage: string; auto_add_unknown_rfid: string; }>('/settings/spoolman', {
       method: 'PUT',
@@ -14086,7 +14362,7 @@ export const api = {
       body: JSON.stringify(data),
     }),
   deleteSpoolmanInventorySpool: (id: number) =>
-    request<{ status: string }>(`/spoolman/inventory/spools/${id}`, { method: 'DELETE' }),
+    request<SpoolmanDeleteResult>(`/spoolman/inventory/spools/${id}`, { method: 'DELETE' }),
   archiveSpoolmanInventorySpool: (id: number) =>
     request<InventorySpool>(`/spoolman/inventory/spools/${id}/archive`, { method: 'POST' }),
   restoreSpoolmanInventorySpool: (id: number) =>
@@ -14418,6 +14694,14 @@ export const api = {
     if (printerId) params.set('printer_id', String(printerId));
     return request<MaintenanceHistoryPage>(`/maintenance/history?${params}`);
   },
+  // N09: cleanup — entries older than N days (of one printer, or of all in reach), or one entry.
+  clearMaintenanceHistory: (olderThanDays: number, printerId?: number) => {
+    const params = new URLSearchParams({ older_than_days: String(olderThanDays) });
+    if (printerId) params.set('printer_id', String(printerId));
+    return request<{ deleted: number }>(`/maintenance/history?${params}`, { method: 'DELETE' });
+  },
+  deleteMaintenanceHistoryEntry: (entryId: number) =>
+    request<{ deleted: number }>(`/maintenance/history/${entryId}`, { method: 'DELETE' }),
   getMaintenanceSummary: (options?: { signal?: AbortSignal }) => request<MaintenanceSummary>('/maintenance/summary', { signal: options?.signal }),
   setPrinterHours: (printerId: number, totalHours: number) =>
     request<{ printer_id: number; total_hours: number; archive_hours: number; offset_hours: number }>(
@@ -15948,6 +16232,18 @@ export const api = {
       body: JSON.stringify({ url, token, secret_actions }),
     }),
 
+  // OctoEverywhere AI failure detection (upstream Bambuddy)
+  getOctoEverywhereStatus: () =>
+    request<OctoEverywhereStatus>('/octoeverywhere/status'),
+  getOctoEverywherePrinterStatus: () =>
+    request<OctoEverywherePrinterStatus>('/octoeverywhere/printer-status'),
+  // `api_key` omitted tests the saved key; a draft goes with secret_actions = replace.
+  testOctoEverywhereConnection: (api_key?: string, confidence?: OctoEverywhereConfidence, secret_actions?: Record<string, SecretAction>) =>
+    request<OctoEverywhereTestConnection>('/octoeverywhere/test-connection', {
+      method: 'POST',
+      body: JSON.stringify({ api_key, confidence, secret_actions }),
+    }),
+
   // Server-side slicing (B.4) — Phase 2 of 0.5.x cycle
   sliceLibraryFile: (fileId: number, body: SliceRequest) =>
     request<SliceJobEnqueueResponse>(`/library/files/${fileId}/slice`, {
@@ -16524,6 +16820,14 @@ export interface LibraryFolderTree {
   // subtree — not just among immediate children. Drives the folder tree's
   // "sort by recent activity" mode.
   latest_activity_at: string | null;
+  // Ownership (N56). ``can_*`` are for the current user: what the File Manager
+  // may offer on this folder. The backend enforces the same rules.
+  created_by_id: number | null;
+  shared: boolean;
+  can_write: boolean;
+  can_rename: boolean;
+  can_share: boolean;
+  can_delete: boolean;
   children: LibraryFolderTree[];
 }
 
@@ -16559,6 +16863,14 @@ export interface LibraryFolder {
   file_count: number;
   // #1770: see LibraryFolderTree.latest_activity_at.
   latest_activity_at: string | null;
+  // Ownership (N56). ``can_*`` are for the current user: what the File Manager
+  // may offer on this folder. The backend enforces the same rules.
+  created_by_id: number | null;
+  shared: boolean;
+  can_write: boolean;
+  can_rename: boolean;
+  can_share: boolean;
+  can_delete: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -16592,6 +16904,8 @@ export interface LibraryFolderUpdate {
   // otherwise replace the whole list. A change cascades to the folder's
   // child files.
   product_ids?: number[];
+  // Shared with everyone (N56): the owner or library:update_all; never an external folder.
+  shared?: boolean;
 }
 
 export interface LibraryFileDuplicate {

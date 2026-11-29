@@ -15,7 +15,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, select, text
@@ -53,8 +53,14 @@ from backend.app.schemas.spoolman import (
     SlotTrayId,
     SpoolmanFilamentPatch,
     SpoolmanSlotAssignmentEnriched,
+    slot_tray_in_range,
 )
-from backend.app.services import spool_drying
+from backend.app.services import (
+    spool_drying,
+    spoolman_binding_fence,
+    spoolman_source_changes,
+    spoolman_spool_identity,
+)
 from backend.app.services.ams_slot_presence import tray_definitely_empty
 from backend.app.services.location_service import (
     enrich_spool_dicts_with_location_id,
@@ -81,6 +87,7 @@ from backend.app.services.tag_conflict import native_tag_refused, tag_already_li
 from backend.app.services.usage_tracker import print_is_unbooked
 from backend.app.utils.color_utils import spoolman_color_hex
 from backend.app.utils.filament_remaining import grams_remaining
+from backend.app.utils.tag_normalization import is_bambu_tray_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +162,10 @@ async def _clear_stale_tag_links(
                 spool_id,
                 exc,
             )
+        except spoolman_binding_fence.SpoolBeingDeleted:
+            # A holder the re-link's preparation did not see and that is being deleted
+            # (C047 S27): its tag goes with it; best-effort, like the failures above.
+            logger.info("Stale tag on Spoolman spool %s left alone: the spool is being deleted", spool_id)
     return cleared
 
 
@@ -181,14 +192,25 @@ async def _clear_stale_slot_fallback_tag_links(
     )
 
 
-async def _get_client(db: AsyncSession) -> SpoolmanClient:
-    """Return a validated Spoolman client (URL checked, health-checked) or raise an HTTP error."""
+async def _get_client(db: AsyncSession, *, source=None) -> SpoolmanClient:
+    """Return a validated Spoolman client (URL checked, health-checked) or raise an HTTP error.
+
+    ``source`` — a door's settled snapshot (``spoolman_source_changes.settled_snapshot``):
+    the client is then built on the snapshot's mode and address, never on a later read
+    (C047 acceptance A06).
+    """
+    if source is not None:
+        return await _client_for(source.enabled, source.url)
     result = await db.execute(select(Settings))
     settings: dict[str, str] = {s.key: s.value for s in result.scalars().all()}
 
     enabled = settings.get("spoolman_enabled", "false").lower() == "true"
     url = settings.get("spoolman_url", "").strip()
+    return await _client_for(enabled, url)
 
+
+async def _client_for(enabled: bool, url: str) -> SpoolmanClient:
+    """The validated client for the given mode and address — a door's source snapshot (C047 A06)."""
     if not enabled:
         raise HTTPException(status_code=400, detail="Spoolman integration is not enabled")
     if not url:
@@ -467,6 +489,12 @@ class SpoolSlotAssignmentRequest(BaseModel):
     # journal a manual runout boundary (see inventory.SpoolAssignmentCreate).
     mid_print_replacement: bool = False
 
+    @model_validator(mode="after")
+    def _tray_within_unit(self) -> SpoolSlotAssignmentRequest:
+        # The CHECK's per-unit bound (m272): trays 4-8 only on a rack AMS or an external input.
+        slot_tray_in_range(self.ams_id, self.tray_id)
+        return self
+
 
 # ---------------------------------------------------------------------------
 # Endpoints
@@ -500,11 +528,13 @@ async def list_spools(
 
     mapped: list[dict] = []
     spool_ids: list[int] = []
+    raw_by_id: dict[int, dict] = {}
     for s in spools:
         try:
             m = _map_spoolman_spool(s)
             mapped.append(m)
             spool_ids.append(m["id"])
+            raw_by_id[m["id"]] = s
         except ValueError as exc:
             logger.warning("Skipping malformed Spoolman spool (id=%r): %s", s.get("id"), exc)
 
@@ -512,6 +542,12 @@ async def list_spools(
         kp_result = await db.execute(select(SpoolmanKProfile).where(SpoolmanKProfile.spoolman_spool_id.in_(spool_ids)))
         kp_by_spool: dict[int, list[dict]] = {}
         for kp in kp_result.scalars().all():
+            # A link stamped for an earlier holder of the number is not this spool's (m266).
+            if spoolman_spool_identity.verdict(kp.spool_registered, raw_by_id.get(kp.spoolman_spool_id)) in (
+                spoolman_spool_identity.OTHER,
+                spoolman_spool_identity.GONE,
+            ):
+                continue
             kp_by_spool.setdefault(kp.spoolman_spool_id, []).append(_k_profile_to_dict(kp))
         for m in mapped:
             m["k_profiles"] = kp_by_spool.get(m["id"], [])
@@ -619,7 +655,12 @@ async def get_spool(
         raise HTTPException(status_code=502, detail="Spoolman returned malformed spool data") from exc
 
     kp_result = await db.execute(select(SpoolmanKProfile).where(SpoolmanKProfile.spoolman_spool_id == spool_id))
-    mapped["k_profiles"] = [_k_profile_to_dict(kp) for kp in kp_result.scalars().all()]
+    # A link stamped for an earlier holder of the number is not this spool's (m266).
+    mapped["k_profiles"] = [
+        _k_profile_to_dict(kp)
+        for kp in kp_result.scalars().all()
+        if spoolman_spool_identity.verdict(kp.spool_registered, spool) != spoolman_spool_identity.OTHER
+    ]
     await enrich_spool_dicts_with_location_id(db, [mapped])
     return mapped
 
@@ -1097,16 +1138,25 @@ async def delete_spool(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_UPDATE),
 ) -> dict:
-    """Permanently delete a spool from Spoolman; its local slot rows go with it."""
-    from backend.app.services import spool_single_slot  # noqa: PLC0415
+    """Permanently delete a spool from Spoolman — unless BamDude's history says it was printed with.
 
-    client = await _get_client(db)
-    await _refuse_while_feeding(db, spool_id, spool_single_slot.delete_refusal)
-    async with _translate_spoolman_errors():
-        await client.delete_spool(spool_id)
-    await _leave_slots(db, spool_id)
+    The one door is ``services/spoolman_delete`` (C047 part 2): a spool with usage
+    history, in a feeding slot or named by a running print is refused (archive it
+    instead); a confirmed delete returns its local cleanup's warning, if any.
+    """
+    from backend.app.services import spoolman_delete  # noqa: PLC0415
+
+    # The service reads in its own short sessions; this request's read transaction ends here.
+    await db.rollback()
+    try:
+        outcome = await spoolman_delete.delete_spool(spool_id)
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict) and exc.detail.get("error") == "spoolman_outcome_unknown":
+            # The remote state is unknown: open lists refresh as for a delete.
+            await ws_manager.broadcast({"type": "inventory_changed"})
+        raise
     await ws_manager.broadcast({"type": "inventory_changed"})
-    return {"status": "deleted"}
+    return outcome.as_response()
 
 
 async def _refuse_while_feeding(db: AsyncSession, spool_id: int, refusal) -> None:
@@ -1232,10 +1282,18 @@ async def bulk_delete_spools(
     db: AsyncSession = Depends(get_db),
     user: User | None = RequirePermission(Permission.INVENTORY_UPDATE),
 ) -> dict:
-    """Permanently delete every listed spool from Spoolman."""
-    result = await _bulk_fanout(data.spool_ids, lambda sid: delete_spool(spool_id=sid, db=db, _=user))
+    """Permanently delete every listed spool from Spoolman, one at a time through the one door.
+
+    Duplicates are dropped (the first stays); ``deleted`` counts every confirmed
+    remote delete, ``warnings`` their cleanup's warnings, and ``errors`` never
+    holds a confirmed delete (C047 §C7).
+    """
+    from backend.app.services import spoolman_delete  # noqa: PLC0415
+
+    await db.rollback()
+    result = await spoolman_delete.delete_many(data.spool_ids)
     await ws_manager.broadcast({"type": "inventory_changed"})
-    return {"deleted": result["succeeded"], "errors": result["errors"]}
+    return result
 
 
 @router.post("/spools/bulk-archive")
@@ -1384,12 +1442,28 @@ async def link_tag_to_spoolman_spool(
 
     A tag another spool already carries is refused with the shared
     ``tag_already_linked`` 409, identical to the built-in route's (upstream #3110).
+
+    A ``tray_uuid`` no Bambu tag can carry (``is_bambu_tray_uuid``, upstream
+    12e543b1b) is not linked: beside a ``tag_uid`` the tag UID is linked instead;
+    alone it is refused (422), before Spoolman is asked anything.
     """
+    if data.tray_uuid and not is_bambu_tray_uuid(data.tray_uuid):
+        if not data.tag_uid:
+            raise HTTPException(422, "tray_uuid is not a Bambu tray UUID")
+        logger.warning(
+            "Link tag: tray_uuid %s for Spoolman spool %s is not a Bambu tray UUID; linking the tag UID only",
+            data.tray_uuid.upper(),
+            spool_id,
+        )
+        data = data.model_copy(update={"tray_uuid": None})
     client = await _get_client(db)
     tag = (data.tray_uuid or data.tag_uid).upper()
     tag_json = json.dumps(tag)
 
-    async with client.extra_lock(spool_id):
+    # One tag operation for the whole chain — native link, GET, PATCH, compensation,
+    # dropping the previous reel's tags, the last GET (C047 S27).
+    issued = spoolman_binding_fence.ticket()
+    async with client.extra_lock(spool_id), spoolman_binding_fence.operation([spool_id], issued=issued):
         # Duplicate check: scan all spools for the same tag on a different spool.
         # Sorted, because Spoolman has no unique constraint on extra.tag either:
         # the built-in route names the lowest id, and so does this one. Every row
@@ -1479,6 +1553,7 @@ async def copy_tags_to_native(
 
 @router.get("/slot-assignments/all", response_model=list[SpoolmanSlotAssignmentEnriched])
 async def get_all_spoolman_slot_assignments(
+    request: Request,
     printer_id: int | None = Query(None, gt=0),
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_READ),
@@ -1490,9 +1565,14 @@ async def get_all_spoolman_slot_assignments(
     matches the slot's MQTT serial (or the synthetic ``f"p{pid}a{ams_id}"``
     fallback key).
     """
+    from backend.app.core.printer_scope import request_printer_scope, where_strict
+
     query = select(SpoolmanSlotAssignment).options(selectinload(SpoolmanSlotAssignment.printer))
     if printer_id is not None:
         query = query.where(SpoolmanSlotAssignment.printer_id == printer_id)
+    # N62: the slots of the printers the caller reaches.
+    if (in_scope := where_strict(request_printer_scope(request), SpoolmanSlotAssignment.printer_id)) is not None:
+        query = query.where(in_scope)
     result = await db.execute(query)
     slots = list(result.scalars().all())
 
@@ -1570,6 +1650,7 @@ async def get_all_spoolman_slot_assignments(
 
 @router.post("/sync-ams-weights")
 async def sync_spoolman_ams_weights(
+    request: Request,
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_UPDATE),
 ):
@@ -1585,12 +1666,20 @@ async def sync_spoolman_ams_weights(
         raw_spools = await client.get_all_spools(allow_archived=False)
     spool_lookup: dict[int, dict] = {s["id"]: s for s in raw_spools if s.get("id") is not None}
 
-    result = await db.execute(select(SpoolmanSlotAssignment))
+    from backend.app.core.printer_scope import request_printer_scope, where_strict
+
+    # N62: the slots of the printers the caller reaches.
+    in_scope = where_strict(request_printer_scope(request), SpoolmanSlotAssignment.printer_id)
+    result = await db.execute(select(SpoolmanSlotAssignment).where(*([in_scope] if in_scope is not None else [])))
     assignments = list(result.scalars().all())
 
     synced = 0
     skipped = 0
     printing_printers: set[int] = set()
+    # A row names its spool by stamp too (m266): what the stamps adopt, and what they refute
+    # (number → the current spool's stamp, None: Spoolman's own "no such spool").
+    adopted: dict[int, str | None] = {}
+    refuted: dict[int, str | None] = {}
 
     def _find_tray(ams_data: list, ams_id: int, tray_id: int) -> dict | None:
         if not ams_data:
@@ -1606,9 +1695,24 @@ async def sync_spoolman_ams_weights(
     for assignment in assignments:
         spool_dict = spool_lookup.get(assignment.spoolman_spool_id)
         if not spool_dict:
+            # Not among the active spools — possibly archived, so nothing is refuted.
             logger.debug("Spoolman AMS sync: spool %d not found in Spoolman, skipping", assignment.spoolman_spool_id)
             skipped += 1
             continue
+        judged = spoolman_spool_identity.verdict(assignment.spool_registered, spool_dict)
+        if judged == spoolman_spool_identity.OTHER:
+            logger.warning(
+                "Spoolman AMS sync: spool %d is another spool in Spoolman now (slot %d/%d/%d); weight not written",
+                assignment.spoolman_spool_id,
+                assignment.printer_id,
+                assignment.ams_id,
+                assignment.tray_id,
+            )
+            refuted[assignment.spoolman_spool_id] = spoolman_spool_identity.stamp_of(spool_dict)
+            skipped += 1
+            continue
+        if judged == spoolman_spool_identity.UNKNOWN:
+            adopted[assignment.spoolman_spool_id] = spoolman_spool_identity.stamp_of(spool_dict)
 
         label_weight = spoolman_label_weight(spool_dict)
         if label_weight <= 0:
@@ -1700,10 +1804,12 @@ async def sync_spoolman_ams_weights(
             synced += 1
         except HTTPException as exc:
             if exc.status_code == 404:
+                # Spoolman's own "no such spool" (a proxy's 404 is a 503 here, B06).
                 logger.warning(
                     "Spoolman AMS sync: spool %d not found in Spoolman (404), skipping",
                     assignment.spoolman_spool_id,
                 )
+                refuted[assignment.spoolman_spool_id] = None
             else:
                 logger.warning(
                     "Spoolman AMS sync: failed to update spool %d (HTTP %d)",
@@ -1712,10 +1818,22 @@ async def sync_spoolman_ams_weights(
                 )
             skipped += 1
 
+    # The route's read transaction ends before the stamps' own sessions.
+    await db.commit()
+    for number, stamp in adopted.items():
+        if number not in refuted:
+            await spoolman_spool_identity.adopt_now(number, stamp)
+    removed = 0
+    for number, stamp in refuted.items():
+        reason = "the spool is gone from Spoolman" if stamp is None else "the number names another spool in Spoolman"
+        removed += len(await spoolman_spool_identity.drop_stale(number, stamp, reason))
+
     if synced:
         # The Inventory page shows the weight this just changed.
         await ws_manager.broadcast({"type": "inventory_changed"})
     answer = {"synced": synced, "skipped": skipped}
+    if removed:
+        answer["removed"] = removed
     if printing_printers:
         answer["skipped_printers"] = len(printing_printers)
     return answer
@@ -1731,16 +1849,36 @@ async def assign_spoolman_slot(
 
     Raises 404 if the printer does not exist or the spool is not found in Spoolman.
     Spoolman's own ``spool.location`` field is NOT touched — it is user-managed.
+
+    The remote proof belongs to ONE source (C047 acceptance A06): the mode, the address
+    and the generation are read as one committed state before it, the client is built
+    on that address, and after the proof — inside the first-evidence admission, before
+    the lane — the source must still be that one, or a retryable 409.
     """
 
-    client = await _get_client(db)
+    try:
+        source = await spoolman_source_changes.settled_snapshot()
+    except spoolman_source_changes.SourceUnsettled:
+        raise spoolman_source_changes.source_changed() from None
+    client = await _get_client(db, source=source)
     result = await db.execute(select(Printer).where(Printer.id == body.printer_id))
     printer = result.scalar_one_or_none()
     if not printer:
         raise HTTPException(status_code=404, detail="Printer not found")
+    # The printer's own slots (utils/tray_ids): a P3C's rack is seven, not the nine the table admits.
+    from backend.app.api.routes.inventory import _slot_needs_layout_check
+    from backend.app.services.printer_manager import tray_layout_of
+
+    slot_layout = tray_layout_of(body.printer_id, None, printer.model)
+    if _slot_needs_layout_check(slot_layout, body.ams_id, body.tray_id) and not slot_layout.accepts_slot(
+        body.ams_id, body.tray_id
+    ):
+        raise HTTPException(422, "This printer has no such slot")
 
     # Verify the Spoolman spool exists before committing to local DB.
-    # This prevents ghost rows pointing at non-existent spool IDs.
+    # This prevents ghost rows pointing at non-existent spool IDs. The binding
+    # ticket is taken before this proof of the number (C047 §C3).
+    issued = spoolman_binding_fence.ticket()
     async with _translate_spoolman_errors():
         spool = await client.get_spool(body.spoolman_spool_id)
     # As the built-in route refuses: the ledger must not name a spool that is
@@ -1754,9 +1892,17 @@ async def assign_spoolman_slot(
     # The remote lookup above ran outside every lock; the binding and its journal facts
     # change under the slot's assignment lock — the one the internal assignment, insertion
     # and RFID reconciliation take — and the journal lock, in that order (post-rebuild
-    # F-R3). Nothing below waits on the network until both are released.
+    # F-R3). Nothing below waits on the network until both are released. The journal facts are
+    # first Spoolman facts: their admission is waited for BEFORE the lane, so a change of the
+    # Spoolman database never keeps it taken (C047 acceptance A05).
     await db.commit()  # no read transaction is carried into the locks
-    async with _get_ams_assignment_lock(body.printer_id), journal_lock(body.printer_id):
+    async with (
+        # Admitted, then the proof checked against the snapshot — before the lane.
+        spoolman_source_changes.admitted_for(source, "spoolman_slot_assignment"),
+        _get_ams_assignment_lock(body.printer_id),
+        journal_lock(body.printer_id),
+        spoolman_binding_fence.entered([body.spoolman_spool_id], issued),
+    ):
         # What the remote wait may have changed: the printer itself.
         if await db.scalar(select(Printer.id).where(Printer.id == body.printer_id)) is None:
             raise HTTPException(status_code=404, detail="Printer not found")
@@ -1825,26 +1971,35 @@ async def assign_spoolman_slot(
                     ams_id=body.ams_id,
                     tray_id=body.tray_id,
                     new_spoolman_spool_id=body.spoolman_spool_id,
+                    spoolman_proved_under=source.base_generation,
                 )
         except Exception:
             logger.exception("ensure_tail_recorded failed for printer %s", body.printer_id)
 
         # Spool confirmed in Spoolman — upsert into local slot-assignment table
-        # assigned_at is intentionally not refreshed on re-assign (original timestamp preserved)
+        # assigned_at is intentionally not refreshed on re-assign (original timestamp preserved).
+        # The row names the spool by its stamp as well as its number (m266).
+        proved_stamp = spoolman_spool_identity.stamp_of(spool)
         try:
+            # What the proof refutes goes, and the number's unstamped rows adopt it.
+            _refuted = await spoolman_spool_identity.writer_proved(
+                db, body.spoolman_spool_id, proved_stamp, own_slot=_keep
+            )
             await db.execute(
                 text(
                     "INSERT INTO spoolman_slot_assignments"
-                    " (printer_id, ams_id, tray_id, spoolman_spool_id)"
-                    " VALUES (:printer_id, :ams_id, :tray_id, :spool_id)"
+                    " (printer_id, ams_id, tray_id, spoolman_spool_id, spool_registered)"
+                    " VALUES (:printer_id, :ams_id, :tray_id, :spool_id, :stamp)"
                     " ON CONFLICT(printer_id, ams_id, tray_id)"
-                    " DO UPDATE SET spoolman_spool_id = excluded.spoolman_spool_id"
+                    " DO UPDATE SET spoolman_spool_id = excluded.spoolman_spool_id,"
+                    " spool_registered = excluded.spool_registered"
                 ),
                 {
                     "printer_id": body.printer_id,
                     "ams_id": body.ams_id,
                     "tray_id": body.tray_id,
                     "spool_id": body.spoolman_spool_id,
+                    "stamp": proved_stamp,
                 },
             )
             # Its other ledger rows go with the same commit. Rows only: nothing
@@ -1853,6 +2008,7 @@ async def assign_spoolman_slot(
                 db, spoolman_spool_id=body.spoolman_spool_id, keep=_keep, refuse=True
             )
             await db.commit()
+            spoolman_spool_identity.forget_overlay(_refuted)
         except spool_single_slot.SpoolFeedsPrint as feeding:
             await db.rollback()
             raise spool_single_slot.refusal(feeding) from feeding
@@ -1876,7 +2032,7 @@ async def assign_spoolman_slot(
         except Exception:
             logger.exception("note_assignment_change failed for printer %s", body.printer_id)
 
-    await spool_single_slot.announce(_released.vacated)
+    await spool_single_slot.announce(list(dict.fromkeys([*_refuted, *_released.vacated])))
 
     # #1457: clear stale fallback-tag links on OTHER spools still bound to this
     # slot. Without this, a non-RFID slot's deterministic fallback tag stays
@@ -1930,6 +2086,7 @@ async def assign_spoolman_slot(
                 db,
                 printer_id=body.printer_id,
                 spoolman_spool_id=body.spoolman_spool_id,
+                spool_registered=proved_stamp,
                 nozzle_diameter=nozzle_dia_float,
                 slot_extruder=slot_extruder,
                 nozzle_flow=nozzle.flow,
@@ -2183,7 +2340,7 @@ async def unassign_spoolman_slot(
 async def get_spoolman_slot_assignment(
     printer_id: int = Query(..., gt=0),
     ams_id: SlotAmsId = Query(...),
-    tray_id: int = Query(..., ge=0, le=3),
+    tray_id: int = Query(..., ge=0, le=8),
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_READ),
 ) -> dict | None:
@@ -2208,29 +2365,31 @@ async def get_spoolman_slot_assignment(
     try:
         async with _translate_spoolman_errors():
             spool = await client.get_spool(slot.spoolman_spool_id)
+        # The row names its spool by stamp as well as number (m266): a spool the number
+        # names now is not the bound one when its stamp differs.
+        judged = spoolman_spool_identity.verdict(slot.spool_registered, spool)
+        if judged in (spoolman_spool_identity.UNKNOWN, spoolman_spool_identity.OTHER):
+            await db.commit()  # the route's read transaction ends before the write's own session
+        if judged == spoolman_spool_identity.UNKNOWN:
+            await spoolman_spool_identity.adopt_now(slot.spoolman_spool_id, spoolman_spool_identity.stamp_of(spool))
+        elif judged == spoolman_spool_identity.OTHER:
+            # Removed outside a print's accounting; shown as unassigned either way.
+            await spoolman_spool_identity.drop_stale(
+                slot.spoolman_spool_id,
+                spoolman_spool_identity.stamp_of(spool),
+                "the number names another spool in Spoolman",
+            )
+            return None
         return _map_spoolman_spool(spool)
     except HTTPException as exc:
         if exc.status_code != 404:
             raise
-        # Spool deleted in Spoolman — clean up stale assignment.
-        # Include spoolman_spool_id in WHERE to avoid a TOCTOU race where a
-        # concurrent re-assign changed the slot to a different spool between
-        # the GET and this DELETE.
-        try:
-            await db.execute(
-                delete(SpoolmanSlotAssignment).where(
-                    SpoolmanSlotAssignment.id == slot.id,
-                    SpoolmanSlotAssignment.spoolman_spool_id == slot.spoolman_spool_id,
-                )
-            )
-            await db.commit()
-        except Exception as cleanup_exc:
-            await db.rollback()
-            logger.warning(
-                "Failed to remove stale slot assignment for spool %s: %s",
-                slot.spoolman_spool_id,
-                cleanup_exc,
-            )
+        # Spoolman's own "no such spool" (a proxy's 404 is a 503 here): the binding goes
+        # with every K link of the number — through the one removal, which keeps the row of
+        # a printer whose print is still accounting (acceptance A02). Conditional on what
+        # was read, so a re-assignment made meanwhile stays.
+        await db.commit()  # the route's read transaction ends before the removal's own session
+        await spoolman_spool_identity.drop_stale(slot.spoolman_spool_id, None, "the spool is gone from Spoolman")
         return None
 
 
@@ -2412,11 +2571,30 @@ async def save_spoolman_k_profiles(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_UPDATE),
 ) -> list[dict]:
-    """Replace all K-value calibration profiles for a Spoolman spool."""
-    client = await _get_client(db)
-    async with _translate_spoolman_errors():
-        await client.get_spool(spool_id)
+    """Replace all K-value calibration profiles for a Spoolman spool.
 
+    A binding writer (C047 §C3): the ticket before the GET that proves the number,
+    the fence's guard before the DELETE that begins the replacement, kept through
+    the commit or the rollback. A spool being deleted is 409 ``spool_being_deleted``.
+    """
+    client = await _get_client(db)
+    issued = spoolman_binding_fence.ticket()
+    async with _translate_spoolman_errors():
+        proved = await client.get_spool(spool_id)
+
+    with spoolman_binding_fence.enter([spool_id], issued):
+        # The links name the spool by its stamp as well as its number (m266).
+        saved = await _replace_k_profiles(db, spool_id, profiles, spoolman_spool_identity.stamp_of(proved))
+
+    for obj in saved:
+        await db.refresh(obj)
+
+    return [_k_profile_to_dict(p) for p in saved]
+
+
+async def _replace_k_profiles(
+    db: AsyncSession, spool_id: int, profiles: list[SpoolKProfileBase], stamp: str | None
+) -> list:
     saved: list[SpoolmanKProfile] = []
     try:
         await db.execute(delete(SpoolmanKProfile).where(SpoolmanKProfile.spoolman_spool_id == spool_id))
@@ -2432,6 +2610,7 @@ async def save_spoolman_k_profiles(
                 continue
             obj = SpoolmanKProfile(
                 spoolman_spool_id=spool_id,
+                spool_registered=stamp,
                 printer_id=profile.printer_id,
                 extruder=profile.extruder,
                 filament_calibration_id=fc.id,
@@ -2446,8 +2625,4 @@ async def save_spoolman_k_profiles(
         await db.rollback()
         logger.error("K-profile save for spool %d failed: %s", spool_id, exc)
         raise HTTPException(500, "Failed to save K-profiles") from exc
-
-    for obj in saved:
-        await db.refresh(obj)
-
-    return [_k_profile_to_dict(p) for p in saved]
+    return saved

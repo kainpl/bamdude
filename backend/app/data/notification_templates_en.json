@@ -44,6 +44,11 @@
     "title_template": "Filament not charged",
     "body_template": "{printer}: the print finished, but this filament reached no spool — the slot had no spool assigned by the end\n{missing_slot_details}"
   },
+  "print_usage_spool_changed": {
+    "name": "Spool Changed in Spoolman",
+    "title_template": "Filament not charged: spool changed",
+    "body_template": "{printer}: the print finished, but this filament was not charged — the Spoolman spool its slot was assigned to is another spool in Spoolman now, or was deleted there. The slot's assignment was removed; assign the slot again.\n{missing_slot_details}"
+  },
   "printer_offline": {
     "name": "Printer Offline",
     "title_template": "Printer Offline",
@@ -57,7 +62,7 @@
   "ai_failure_detection": {
     "name": "AI Failure Detection",
     "title_template": "Possible Print Failure Detected",
-    "body_template": "{printer}: {task_name}\nConfidence: {confidence}\nAction taken: {action}"
+    "body_template": "{printer}: {task_name}\nProvider: {provider}\nPrint quality: {print_quality}\nConfidence: {confidence}\nAction taken: {action}"
   },
   "plate_not_empty": {
     "name": "Plate Not Empty",
@@ -93,6 +98,11 @@
     "name": "AMS Auto-Drying Suspended",
     "title_template": "Auto-drying stopped",
     "body_template": "{printer} {ams_label}: {cycles} drying cycles in a row ended at {humidity}%, still above the {threshold}% threshold. An AMS reads higher while warm, so this threshold cannot be reached here. Automatic drying is paused for this unit until the reading comes down."
+  },
+  "ams_drying_not_heating": {
+    "name": "AMS Auto-Drying Not Heating",
+    "title_template": "Auto-drying stopped",
+    "body_template": "{printer} {ams_label}: stopped automatic drying. The printer accepted {cycles} drying commands in a row, but each time the drying timer stood still and the unit did not heat. Clear the timer with Stop Drying on the printer card and check the AMS power; automatic drying resumes once humidity is back at or below {threshold}%."
   },
   "scheduled_drying_started": {
     "name": "Scheduled Drying Started",
@@ -278,6 +288,11 @@
     "name": "Integration credentials need reissuing",
     "title_template": "Integration credentials need reissuing",
     "body_template": "Legacy API keys ({owned_api_key_count} owned, {ownerless_api_key_count} ownerless) and camera/monitor tokens ({long_lived_token_count}) have been retired. Create new API keys in Settings → API Keys and new camera, monitor and overlay tokens in Settings → Camera, then replace them in HA, scripts/webhooks, bridge, MCP/AI hosts, OrcaBamDude and saved camera/TV/OBS/kiosk links. Browser sign-in alone does not reconnect integrations. Review scopes and test one allowed operation; do not blindly retry a print."
+  },
+  "octoeverywhere_restore_off": {
+    "name": "OctoEverywhere turned off by a restore",
+    "title_template": "OctoEverywhere turned off by a restore",
+    "body_template": "The restored backup had OctoEverywhere failure detection on. It is off until you turn it on again in Settings → Failure Detection — do so if this is the same farm. The key and the other settings were kept."
   },
   "git_backup_not_admitted": {
     "name": "Git backup paused",

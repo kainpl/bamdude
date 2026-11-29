@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from backend.app.services.ams_advertised_overlay import slot_key
 from backend.app.services.filament_routing import RoutingPolicy, effective_slots, normalized_color
 from backend.app.utils.filament_types import SUPPORT_SLOT_TYPES, filament_types_compatible, routing_filament_type
+from backend.app.utils.tray_ids import external_slot_index, is_external_id
 
 logger = logging.getLogger(__name__)
 
@@ -49,10 +50,10 @@ BoundSpool = tuple[tuple[str, ...], str | None]
 
 _KINDS = {"auto": ("ams", "external"), "ams_only": ("ams",), "external_only": ("external",)}
 
-# Assignments key the external holder as ams_id 255, tray 0/1; the printer
-# reports it as vt_tray 254/255.
+# Assignments key the external holder as ams_id 255, tray 0/1 (a direct rack's
+# inputs 2-8); the printer reports it as vt_tray 254/255 (247-253) —
+# utils/tray_ids.external_slot_index.
 _EXTERNAL_AMS_ID = 255
-_EXTERNAL_TRAY_BASE = 254
 
 
 @dataclass(frozen=True)
@@ -97,8 +98,8 @@ def _reported_slots(reading: dict) -> dict[tuple[int, int], tuple[str, dict]]:
                 slots[slot_key(uid, tid)] = ("ams", tray)
     for tray in reading.get("vt_tray") or []:
         tid = _integer(tray.get("id")) if isinstance(tray, dict) else None
-        if tid is not None and tid >= _EXTERNAL_TRAY_BASE:
-            slots[(_EXTERNAL_AMS_ID, tid - _EXTERNAL_TRAY_BASE)] = ("external", tray)
+        if tid is not None and is_external_id(tid):
+            slots[(_EXTERNAL_AMS_ID, external_slot_index(tid))] = ("external", tray)
     return slots
 
 
@@ -249,6 +250,7 @@ async def _bound_spoolman(db, printer_id: int) -> dict[tuple[int, int], BoundSpo
 
     from backend.app.api.routes._spoolman_helpers import _map_spoolman_spool
     from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
+    from backend.app.services import spoolman_spool_identity
     from backend.app.services.printer_manager import printer_manager
     from backend.app.services.slot_assignment import build_slot_assignment
     from backend.app.services.spoolman import get_spoolman_client
@@ -268,8 +270,14 @@ async def _bound_spoolman(db, printer_id: int) -> dict[tuple[int, int], BoundSpo
     for row in rows:
         key = slot_key(row.ams_id, row.tray_id)
         try:
-            mapped = _map_spoolman_spool(await client.get_spool(row.spoolman_spool_id))
+            raw = await client.get_spool(row.spoolman_spool_id)
+            mapped = _map_spoolman_spool(raw)
         except Exception:  # noqa: BLE001 — unreadable is unknown, not absent
+            bound[key] = None
+            continue
+        # The spool the number names now must be the bound one (m266): another spool's
+        # stamp tells nothing about what is in the slot — unknown, not that spool.
+        if spoolman_spool_identity.verdict(row.spool_registered, raw) == spoolman_spool_identity.OTHER:
             bound[key] = None
             continue
         material = (mapped.get("material") or "").strip()
@@ -289,6 +297,7 @@ async def _bound_spoolman(db, printer_id: int) -> dict[tuple[int, int], BoundSpo
                 db,
                 printer_id=printer_id,
                 spoolman_spool_id=row.spoolman_spool_id,
+                spool_registered=spoolman_spool_identity.stamp_of(raw) or row.spool_registered,
                 nozzle_diameter=nozzle.diameter_float,
                 slot_extruder=nozzle.extruder,
                 nozzle_flow=nozzle.flow,

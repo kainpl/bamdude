@@ -3,6 +3,23 @@
  * These functions handle color normalization, slot labeling, and tray ID calculations
  * for AMS, AMS-HT, and external spool configurations.
  */
+import {
+  EXTERNAL_AMS_ID,
+  NO_LAYOUT,
+  amsTypeOf,
+  externalLabel,
+  externalPrintTool,
+  externalTrayId,
+  globalTrayId,
+  isAmsHtId,
+  isZmulti,
+  layoutAmsType,
+  namesLoadedSource,
+  unitLetter,
+  trayLayoutOf,
+  unitName,
+} from './trayIds';
+import type { TrayLayout } from './trayIds';
 import { parseUTCDate } from './date';
 
 /**
@@ -49,12 +66,16 @@ export function amsSideBadge(
   amsExtruderMap: Record<string, number>,
   amsSwitchInlet: Record<string, 'A' | 'B'>,
   ftsInstalled: boolean,
+  directRack = false,
 ): { kind: 'inlet'; inlet: 'A' | 'B' } | { kind: 'nozzle'; side: 'L' | 'R' } | null {
+  // A direct-connected rack (H3C, P3C) is one toolhead: no unit sits on a side.
+  if (directRack) return null;
   const inlet = amsSwitchInlet[String(amsId)];
   if (inlet) return { kind: 'inlet', inlet };
 
   const mapped = amsExtruderMap[String(amsId)];
-  const extruderId = mapped !== undefined ? mapped : ftsInstalled ? undefined : amsId >= 128 ? amsId - 128 : amsId;
+  const extruderId =
+    mapped !== undefined ? mapped : ftsInstalled ? undefined : isAmsHtId(amsId) ? localHtIndex(amsId) : amsId;
   if (extruderId === 1) return { kind: 'nozzle', side: 'L' };
   if (extruderId === 0) return { kind: 'nozzle', side: 'R' };
   return null;
@@ -69,7 +90,12 @@ export function amsSideBadge(
  */
 export function isAmsHtUnit(amsId: number | string): boolean {
   const id = typeof amsId === 'string' ? parseInt(amsId, 10) : amsId;
-  return id >= 128 && id <= 135;
+  return isAmsHtId(id);
+}
+
+/** The AMS-HT's position among the HT units (128 -> 0): the guess an unmapped dual printer's badge falls back to. */
+function localHtIndex(amsId: number): number {
+  return unitLetter(amsId).charCodeAt(0) - 65;
 }
 
 /**
@@ -93,13 +119,13 @@ export function trayForSlot<T extends { id: number }>(trays: T[], slotIdx: numbe
  * fed from (extruder_slots) — tray_now names only the active nozzle's.
  */
 export function amsHasLoadedTray(
-  ams: { id: number; tray: { id: number; state?: number | null }[] } | undefined,
+  ams: { id: number; ams_type?: number | null; tray: { id: number; state?: number | null }[] } | undefined,
   trayNow: number | null | undefined,
   extruderSlots: Record<string, { ams_id: number | null; has_filament: boolean }> | null | undefined,
 ): boolean {
   if (!ams) return false;
   if (ams.tray.some(tray => tray.state === 11)) return true;
-  if (trayNow != null && ams.tray.some(tray => getGlobalTrayId(ams.id, tray.id, false) === trayNow)) return true;
+  if (trayNow != null && ams.tray.some(tray => globalTrayId(ams.id, tray.id, ams.ams_type) === trayNow)) return true;
   return Object.values(extruderSlots ?? {}).some(slot => slot.ams_id === ams.id && slot.has_filament);
 }
 
@@ -110,8 +136,7 @@ export function amsHasLoadedTray(
  * pass as the tray count; it no longer has a say and is kept only so they need
  * not change.
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- kept so the call sites need not change
-export function getAmsLabel(amsId: number | string, _trayCount?: number): string {
+export function getAmsLabel(amsId: number | string, _trayCount?: number, amsType?: number | null): string {
   const id = typeof amsId === 'string' ? parseInt(amsId, 10) : amsId;
   const safeId = isNaN(id) ? 0 : id;
   if (safeId === 255) return 'External';
@@ -119,10 +144,8 @@ export function getAmsLabel(amsId: number | string, _trayCount?: number): string
   // ingest (see bambu_mqtt.normalize_am_unit_id). No regular AMS uses id 6, so
   // this is a safe, self-scoping label for the Lite's 4-slot unit.
   if (safeId === 6) return 'AMS Lite';
-  const isHt = isAmsHtUnit(safeId);
-  const normalizedId = safeId >= 128 ? safeId - 128 : safeId;
-  const letter = String.fromCharCode(65 + normalizedId);
-  return isHt ? `HT-${letter}` : `AMS-${letter}`;
+  // AMS-A.., HT-A.., AMS-3H / AMS-3P (utils/trayIds.unitName).
+  return unitName(safeId, amsType);
 }
 
 /**
@@ -279,12 +302,15 @@ export function formatSlotLabel(
   amsId: number,
   trayId: number,
   isHt: boolean,
-  isExternal: boolean
+  isExternal: boolean,
+  amsType?: number | null,
 ): string {
-  if (isExternal) return 'Ext';
-  // Convert AMS ID to letter (A, B, C, D)
-  // AMS-HT uses IDs starting at 128
-  const letter = String.fromCharCode(65 + (amsId >= 128 ? amsId - 128 : amsId));
+  // A direct rack's PrintTool inputs (stored index 2..8) are Ext-n; the 0/1 holders stay "Ext".
+  if (isExternal) return trayId >= 2 && trayId <= 8 ? externalLabel(externalTrayId(trayId)) : 'Ext';
+  // A rack AMS (AMS 3H / 3P): its short name and the slot, 3H-1..
+  if (isZmulti(amsTypeOf(amsId, amsType))) return `${unitName(amsId, amsType).replace('AMS-', '')}-${trayId + 1}`;
+  // Convert AMS ID to letter (A, B, C, D); AMS-HT uses IDs starting at 128
+  const letter = unitLetter(amsId);
   if (isHt) return `HT-${letter}`;
   return `${letter}${trayId + 1}`;
 }
@@ -340,8 +366,9 @@ export function resolveSlotNozzleDiameter(
   status: SlotNozzleStatus | null | undefined,
   amsId: number,
   extruderId?: number,
+  slotId?: number,
 ): string | undefined {
-  return slotNozzle(status, amsId, extruderId)?.nozzle_diameter || undefined;
+  return slotNozzle(status, amsId, extruderId, slotId)?.nozzle_diameter || undefined;
 }
 
 /**
@@ -354,16 +381,51 @@ export function resolveSlotNozzleFlow(
   status: SlotNozzleStatus | null | undefined,
   amsId: number,
   extruderId?: number,
+  slotId?: number,
 ): string | undefined {
-  return slotNozzle(status, amsId, extruderId)?.nozzle_flow || undefined;
+  return slotNozzle(status, amsId, extruderId, slotId)?.nozzle_flow || undefined;
 }
 
 type SlotNozzleStatus = {
   nozzles?: { nozzle_diameter?: string; nozzle_flow?: string }[];
   ams_extruder_map?: Record<string, number>;
+  direct_rack?: boolean;
+  ams?: { id: number | string; ams_type?: number | null }[] | null;
+  nozzle_rack?: { addr_id?: number | null; nozzle_type?: string; nozzle_diameter?: string; bind_ams?: number[] | null }[];
 };
 
-function slotNozzle(status: SlotNozzleStatus | null | undefined, amsId: number, extruderId?: number) {
+// A nozzle type code's flow by its first two letters (Bambu Studio's `_generate_nozzle_id` letters;
+// the K-profile twin is `components/spool-form/utils.NOZZLE_PREFIX_TO_FLOW`).
+const NOZZLE_TYPE_FLOW: Record<string, string> = {
+  HS: 'standard',
+  HH: 'high_flow',
+  HU: 'tpu_high_flow',
+  HB: 'e3d_high_flow',
+  HT: 'tpu285',
+};
+
+/**
+ * The hotend a direct rack's slot feeds (backend `utils/slot_nozzle`): rack AMS slot k → dock k,
+ * an input → its PrintTool's dock, a sub-AMS tray → the hotend whose `bind_ams` lists its unit.
+ * Its diameter and its flow (read off its type code), or undefined when no hotend reaches it.
+ */
+function rackSlotNozzle(status: SlotNozzleStatus, amsId: number, slotId?: number) {
+  const layout = trayLayoutOf({ ams: status.ams ?? [], direct_rack: true });
+  let addr: number | undefined;
+  if (amsId === EXTERNAL_AMS_ID && slotId !== undefined) addr = externalPrintTool(externalTrayId(slotId)) - 1;
+  else if (isZmulti(layoutAmsType(layout, amsId))) addr = slotId;
+  const rack = status.nozzle_rack ?? [];
+  const entry = addr !== undefined
+    ? rack.find(n => n.addr_id === addr)
+    : rack.find(n => (n.bind_ams ?? []).includes(amsId));
+  if (!entry || !entry.nozzle_diameter) return undefined;
+  return { nozzle_diameter: entry.nozzle_diameter, nozzle_flow: NOZZLE_TYPE_FLOW[(entry.nozzle_type ?? '').slice(0, 2)] };
+}
+
+function slotNozzle(status: SlotNozzleStatus | null | undefined, amsId: number, extruderId?: number, slotId?: number) {
+  // A direct rack's slot feeds a PrintTool, not "the main nozzle": its own hotend,
+  // never the mounted one's (backend utils/slot_nozzle).
+  if (status?.direct_rack) return rackSlotNozzle(status, amsId, slotId);
   const nozzles = status?.nozzles;
   if (!nozzles || nozzles.length === 0) return undefined;
   const extruderIdx = extruderId ?? status?.ams_extruder_map?.[String(amsId)] ?? 0;
@@ -383,12 +445,13 @@ function slotNozzle(status: SlotNozzleStatus | null | undefined, amsId: number, 
 export function getGlobalTrayId(
   amsId: number,
   trayId: number,
-  isExternal: boolean
+  isExternal: boolean,
+  amsType?: number | null,
 ): number {
-  if (isExternal) return 254 + trayId;
-  // AMS-HT units have IDs starting at 128 with a single tray - use ID directly
-  if (amsId >= 128) return amsId;
-  return amsId * 4 + trayId;
+  // utils/trayIds: an external input its own id (stored index 0/1 -> 254/255,
+  // 2..8 -> 247..253), an AMS-HT its unit id, a rack AMS 28+ / 37+, else ams*4+slot.
+  if (isExternal) return externalTrayId(trayId);
+  return globalTrayId(amsId, trayId, amsType);
 }
 
 /**
@@ -575,8 +638,10 @@ export function matchLoadedExtruderTray<T extends { globalTrayId: number; type?:
   req: FilamentMatchRequirement,
   candidates: T[],
   trayNow: number | null | undefined,
+  layout: TrayLayout = NO_LAYOUT,
 ): T | undefined {
-  if (trayNow == null || trayNow === 255) return undefined;
+  // 255 is "nothing loaded" — except a direct rack's PrintTool 1 input (utils/trayIds).
+  if (trayNow == null || !namesLoadedSource(layout, trayNow)) return undefined;
   return candidates.find(
     (f) => f.globalTrayId === trayNow && filamentRequirementMatches(req, f),
   );
@@ -808,6 +873,9 @@ export function resolveBackupGroups(
   amsExtruderMap: Record<string, number> | undefined,
   isDualNozzle: boolean,
   firmwareGroups: Record<string, number[][]> | null | undefined,
+  // A direct rack (H3C, P3C): the firmware's own groups only. Matching trays by
+  // profile there would pair trays of different PrintTools — another hotend each.
+  firmwareOnly = false,
 ): BackupGroupsResolution {
   if (!amsUnits || amsUnits.length === 0) return { groups: [], usesFallback: false };
 
@@ -861,7 +929,7 @@ export function resolveBackupGroups(
     }
   }
 
-  const fallback = computeBackupGroups(amsUnits, amsExtruderMap, isDualNozzle)
+  const fallback = firmwareOnly ? [] : computeBackupGroups(amsUnits, amsExtruderMap, isDualNozzle)
     .filter((group) => !authoritativeExtruders.has(group.extruder));
   const groups = [...reported, ...fallback].sort((a, b) => {
     if (a.extruder !== b.extruder) return a.extruder - b.extruder;
@@ -870,7 +938,7 @@ export function resolveBackupGroups(
   });
   return {
     groups,
-    usesFallback: [...activeExtruders].some((extruder) => !authoritativeExtruders.has(extruder)),
+    usesFallback: !firmwareOnly && [...activeExtruders].some((extruder) => !authoritativeExtruders.has(extruder)),
   };
 }
 

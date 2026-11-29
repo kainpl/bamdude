@@ -25,6 +25,7 @@ import type {
   SpoolGroupItem,
   SpoolListItem,
   SpoolListParams,
+  SpoolmanDeleteResult,
 } from '../api/client';
 import { Button } from '../components/Button';
 import { Select } from '../components/Select';
@@ -44,7 +45,7 @@ import { resolveSpoolColorName } from '../utils/colors';
 import { useColorCatalogVersion } from '../hooks/useColorCatalogVersion';
 import { getCurrencySymbol } from '../utils/currency';
 import { formatDateInput, parseUTCDate, type DateFormat } from '../utils/date';
-import { formatSlotLabel } from '../utils/amsHelpers';
+import { formatSlotLabel, isAmsHtUnit } from '../utils/amsHelpers';
 import { aggregateGroupSpool } from '../utils/inventoryGrouping';
 import { parseSpoolLabel } from '../utils/spoolLabel';
 import {
@@ -66,6 +67,7 @@ import {
   DEFAULT_SPOOL_DISPLAY_TEMPLATE,
   formatSpoolDisplayName,
   spoolDisplayNameMatches,
+  templateShowsSpoolId,
 } from '../utils/spoolName';
 import { compareByOrder, parseSpoolSortOrder } from '../utils/spoolSort';
 import { bulkResetOutcome } from '../utils/bulkResetOutcome';
@@ -497,7 +499,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     if (!assignment) return <span className="text-sm text-bambu-gray">-</span>;
     const printerLabel = assignment.printer_name || `Printer ${assignment.printer_id}`;
     const isExternal = assignment.ams_id === 254 || assignment.ams_id === 255;
-    const isHt = !isExternal && assignment.ams_id >= 128;
+    const isHt = !isExternal && isAmsHtUnit(assignment.ams_id);
     const slotLabel = formatSlotLabel(assignment.ams_id, assignment.tray_id, isHt, isExternal);
     return (
       <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-400">
@@ -727,7 +729,7 @@ const columnSortValues: Record<string, (spool: InventorySpool, assignmentMap: Re
     const a = am[s.id];
     if (!a) return '';
     const isExt = a.ams_id === 254 || a.ams_id === 255;
-    const isHt = !isExt && a.ams_id >= 128;
+    const isHt = !isExt && isAmsHtUnit(a.ams_id);
     const label = a.ams_label ? ` (${a.ams_label})` : '';
     return `${a.printer_name || ''} ${formatSlotLabel(a.ams_id, a.tray_id, isHt, isExt)}${label}`;
   },
@@ -1382,7 +1384,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
     data: spoolmanSlotAssignments = [],
     isError: spoolmanSlotAssignmentsError,
   } = useQuery({
-    queryKey: ['spoolman-slot-assignments-all'],
+    queryKey: ['spoolman-slot-assignments', 'all'],
     queryFn: () => api.getSpoolmanSlotAssignments(),
     enabled: spoolmanMode,
     refetchInterval: 30000,
@@ -1411,14 +1413,35 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
   const deleteMutation = useMutation({
     mutationFn: (id: number) =>
       spoolmanMode ? api.deleteSpoolmanInventorySpool(id) : api.deleteSpool(id),
-    onSuccess: () => {
+    onSuccess: (result) => {
       refreshSpoolQueries();
+      const warning = (result as SpoolmanDeleteResult).warning;
+      if (warning) {
+        // Deleted in Spoolman; its local cleanup has something to say (C047 §C7).
+        showToast(t(`inventory.spoolmanDeleteWarning.${warning.code}`), 'warning');
+        return;
+      }
       showToast(t('inventory.spoolDeleted'), 'success');
     },
     onError: (error: Error) => {
       if (error instanceof ApiError && error.code === 'spool_in_use') {
         // A spool that has been used, or sits in a slot, is archived — never deleted.
         showToast(t('inventory.spoolDeleteInUse'), 'warning');
+      } else if (error instanceof ApiError && error.code === 'spool_feeds_print') {
+        showToast(t('inventory.spoolDeleteFeedsPrint'), 'warning');
+      } else if (error instanceof ApiError && error.code === 'print_closing') {
+        showToast(t('inventory.spoolDeletePrintClosing'), 'warning');
+      } else if (
+        error instanceof ApiError &&
+        (error.code === 'spool_state_changed' ||
+          error.code === 'spoolman_source_changed' ||
+          error.code === 'spool_being_deleted')
+      ) {
+        showToast(t('inventory.spoolDeleteRetry'), 'warning');
+      } else if (error instanceof ApiError && error.code === 'spoolman_outcome_unknown') {
+        // Spoolman did not confirm: the list may be out of date either way.
+        refreshSpoolQueries();
+        showToast(t('inventory.spoolmanDeleteOutcomeUnknown'), 'error');
       } else if (error instanceof ApiError && error.status === 404) {
         showToast(t('inventory.deleteSpoolNotFound'), 'error');
       } else if (error instanceof ApiError && error.status === 503) {
@@ -1517,7 +1540,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
   const runBulk = async (
     kind: 'archive' | 'restore' | 'delete',
     ids: number[],
-  ): Promise<{ ok: number; failed: number; refused: number }> => {
+  ): Promise<{ ok: number; failed: number; refused: number; warned?: number }> => {
     if (spoolmanMode) {
       const res =
         kind === 'archive'
@@ -1526,11 +1549,12 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
             ? await api.bulkRestoreSpoolmanInventorySpools(ids)
             : await api.bulkDeleteSpoolmanInventorySpools(ids);
       const ok = res.archived ?? res.restored ?? res.deleted ?? 0;
-      // An archive Spoolman never saw: the spool's slot feeds a running print (409).
-      // A refusal with a reason, not a failure — counted apart, as the built-in route reports it.
+      // An archive Spoolman never saw: the spool's slot feeds a running print (409); a delete
+      // of a used or in-use spool (409, C047). A refusal with a reason, not a failure —
+      // counted apart, as the built-in route reports it.
       const refused =
-        kind === 'archive' ? (res.errors ?? []).filter((e) => e.status === 409).length : 0;
-      return { ok, failed: (res.errors?.length ?? 0) - refused, refused };
+        kind === 'restore' ? 0 : (res.errors ?? []).filter((e) => e.status === 409).length;
+      return { ok, failed: (res.errors?.length ?? 0) - refused, refused, warned: res.warnings?.length ?? 0 };
     }
     const res =
       kind === 'archive'
@@ -1547,9 +1571,13 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
       runBulk(kind, ids),
     onMutate: () => setBulkPending(true),
     onSettled: () => setBulkPending(false),
-    onSuccess: ({ ok, failed, refused }, { kind }) => {
+    onSuccess: ({ ok, failed, refused, warned }, { kind }) => {
       refreshSpoolQueries();
       const label = t(`inventory.bulk.action.${kind}`);
+      if (warned) {
+        // Deleted in Spoolman, with a local cleanup to look at (C047 §C7) — said beside the rest.
+        showToast(t('inventory.bulk.deleteWarnings', { count: warned }), 'warning');
+      }
       if (refused > 0) {
         // Used / in-use spools are never deleted, and a spool feeding a running
         // print is never archived: say how many stayed and why, and KEEP the
@@ -2028,6 +2056,8 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
     [spoolSortLevels, spoolDisplayTemplate],
   );
 
+  const nameShowsSpoolId = useMemo(() => templateShowsSpoolId(spoolDisplayTemplate), [spoolDisplayTemplate]);
+
   // Shared by the flat client list, group headers and expanded group members.
   const compareSpools = useCallback((a: InventorySpool, b: InventorySpool): number => {
     if (!sortState) {
@@ -2037,11 +2067,16 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
     // rather than any raw column — locale-aware so "Ясен" sorts cyrillically
     // and digits within a name (e.g. "100% PLA") compare numerically where
     // numeric flag is available.
+    const nameFor = (s: InventorySpool) =>
+      formatSpoolDisplayName(s, spoolDisplayTemplate).toLowerCase();
+    const byName = () => nameFor(a).localeCompare(nameFor(b), undefined, { numeric: true });
+    // What the column leaves equal goes ascending: by the name when it shows
+    // the spool number, otherwise by the number — the server's
+    // `inventory_service.spool_tiebreak` (owner, 2026-11-27).
+    const tieBreak = () => (nameShowsSpoolId && byName()) || a.id - b.id;
     if (sortState.column === 'display_name') {
-      const nameFor = (s: InventorySpool) =>
-        formatSpoolDisplayName(s, spoolDisplayTemplate).toLowerCase();
-      const cmp = nameFor(a).localeCompare(nameFor(b), undefined, { numeric: true });
-      return (sortState.direction === 'asc' ? cmp : -cmp) || b.id - a.id;
+      const cmp = byName();
+      return (sortState.direction === 'asc' ? cmp : -cmp) || tieBreak();
     }
     const extractor = columnSortValues[sortState.column];
     if (!extractor) return 0;
@@ -2049,8 +2084,8 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
     const vb = extractor(b, assignmentMap);
     if (va < vb) return sortState.direction === 'asc' ? -1 : 1;
     if (va > vb) return sortState.direction === 'asc' ? 1 : -1;
-    return b.id - a.id;
-  }, [sortState, assignmentMap, spoolDisplayTemplate, usesSettingsOrder, settingsOrderCompare]);
+    return tieBreak();
+  }, [sortState, assignmentMap, spoolDisplayTemplate, nameShowsSpoolId, usesSettingsOrder, settingsOrderCompare]);
   const sortedSpools = useMemo(() => [...filteredSpools].sort(compareSpools), [filteredSpools, compareSpools]);
 
   // Group similar spools when toggle is active — Spoolman's CLIENT-side
@@ -3221,6 +3256,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
                           onEdit={(s) => void openSpoolEditor(s, 'edit')}
                           onCopy={(s) => void openSpoolEditor(s, 'copy')}
                           onArchive={(id) => setConfirmAction({ type: 'archive', spoolId: id })}
+                          onRestore={(id) => restoreMutation.mutate(id)}
                           onDelete={(id) => setConfirmAction({ type: 'delete', spoolId: id })}
                           onPrintLabel={(id) => setLabelPickerSpoolIds([id])}
                           onResetConsumedCounter={(id) => setConfirmAction({ type: 'reset-consumed-counter', spoolId: id })}
@@ -3781,7 +3817,7 @@ function SpoolTableRow({
  */
 function SpoolTableGroupContainer({
   item, isExpanded, onToggle, selectedIds, onToggleSelected, onToggleGroupSelected,
-  onEdit, onCopy, onArchive, onDelete, onPrintLabel, onResetConsumedCounter,
+  onEdit, onCopy, onArchive, onRestore, onDelete, onPrintLabel, onResetConsumedCounter,
   visibleColumns, assignmentMap, catalogMap, currencySymbol, dateFormat, t, spoolDisplayTemplate, compareSpools,
 }: {
   item: Extract<DisplayItem, { type: 'group' }>;
@@ -3793,6 +3829,7 @@ function SpoolTableGroupContainer({
   onEdit: (spool: InventorySpool) => void;
   onCopy?: (spool: InventorySpool) => void;
   onArchive: (id: number) => void;
+  onRestore: (id: number) => void;
   onDelete: (id: number) => void;
   onPrintLabel?: (spoolId: number) => void;
   onResetConsumedCounter?: (id: number) => void;
@@ -3838,6 +3875,7 @@ function SpoolTableGroupContainer({
       onEdit={onEdit}
       onCopy={onCopy}
       onArchive={onArchive}
+      onRestore={onRestore}
       onDelete={onDelete}
       onPrintLabel={onPrintLabel}
       onResetConsumedCounter={onResetConsumedCounter}
@@ -3855,7 +3893,7 @@ function SpoolTableGroupContainer({
 /* Grouped spool rows for table view */
 function SpoolTableGroup({
   spools, memberIds, headerSpool, remaining, pct, isExpanded, onToggle,
-  onEdit, onCopy, onArchive, onDelete, onPrintLabel, onResetConsumedCounter,
+  onEdit, onCopy, onArchive, onRestore, onDelete, onPrintLabel, onResetConsumedCounter,
   visibleColumns, assignmentMap, catalogMap, currencySymbol, dateFormat, t, onSyncWeight,
   spoolDisplayTemplate, selectedIds, onToggleSelected, onToggleGroupSelected,
 }: {
@@ -3879,6 +3917,8 @@ function SpoolTableGroup({
   onEdit: (spool: InventorySpool) => void;
   onCopy?: (spool: InventorySpool) => void;
   onArchive: (id: number) => void;
+  /** An archived member's Restore. It did nothing inside an expanded group (upstream 23d04c864). */
+  onRestore: (id: number) => void;
   onDelete: (id: number) => void;
   onPrintLabel?: (spoolId: number) => void;
   onResetConsumedCounter?: (id: number) => void;
@@ -3974,7 +4014,7 @@ function SpoolTableGroup({
             onToggleSelected={onToggleSelected ? () => onToggleSelected(spool.id) : undefined}
             onEdit={() => onEdit(spool)}
             onCopy={onCopy ? () => onCopy(spool) : undefined}
-            onRestore={() => {}}
+            onRestore={() => onRestore(spool.id)}
             onArchive={() => onArchive(spool.id)}
             onDelete={() => onDelete(spool.id)}
             onPrintLabel={onPrintLabel ? () => onPrintLabel(spool.id) : undefined}

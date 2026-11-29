@@ -3,7 +3,7 @@ usage list in Spoolman mode (m228, upstream 1d86cff5a).
 
 Shaped like the built-in inventory's ``/inventory/usage`` endpoints so the same
 frontend components read both, but a separate door: the rows live in their own
-table, are fenced to the current Spoolman (``spoolman_usage_history.source_token``),
+table, are fenced to the current Spoolman (``spoolman_usage_history.current_token``),
 and every route here refuses while Spoolman mode is off — the built-in
 inventory never reads them.
 
@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,7 +40,7 @@ from backend.app.schemas.spool_usage import (
     SpoolUsageSpoolRef,
     SpoolUsageTotals,
 )
-from backend.app.services import spoolman_usage_history, spoolman_usage_service
+from backend.app.services import spoolman_source_changes, spoolman_usage_history, spoolman_usage_service
 
 router = APIRouter(prefix="/spoolman/inventory", tags=["spoolman-inventory"])
 
@@ -63,16 +63,26 @@ async def _registered_of(db: AsyncSession, spool_id: int) -> str | None:
     return str(registered) if registered else None
 
 
+def _usage_scope(request: Request) -> list:
+    """N62: usage rows of the printers the caller reaches, and those of no printer."""
+    from backend.app.core.printer_scope import request_printer_scope, where as printer_scope_where
+    from backend.app.models.spoolman_usage_history import SpoolmanUsageHistory
+
+    clause = printer_scope_where(request_printer_scope(request), SpoolmanUsageHistory.printer_id)
+    return [] if clause is None else [clause]
+
+
 @router.get("/usage/facets", response_model=SpoolUsageFacets)
 async def get_spoolman_usage_facets(
+    request: Request,
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_READ),
 ):
     """The History view's filter options, over every row of the current Spoolman."""
     await _require_spoolman_mode(db)
-    token = await spoolman_usage_history.source_token(db)
+    token = await spoolman_usage_history.current_token(db)
     facets = await spoolman_usage_service.usage_facets(
-        db, filters=spoolman_usage_service.build_filters(source_token=token)
+        db, filters=[*spoolman_usage_service.build_filters(source_token=token), *_usage_scope(request)]
     )
     return SpoolUsageFacets(
         statuses=facets["statuses"],
@@ -97,9 +107,16 @@ async def keep_previous_spoolman_usage_source(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.SETTINGS_UPDATE),
 ):
-    """The address changed but it is the SAME Spoolman database: its history comes along."""
+    """The address changed but it is the SAME Spoolman database: its history comes along.
+
+    A change of the source (C047 §C1): under the source guard, refused only while a
+    print is being charged (``keep_previous`` names the same database, so it is no
+    change of the base); the lazy transition and the move commit together.
+    """
     await _require_spoolman_mode(db)
-    await spoolman_usage_history.keep_previous_source(db)
+    async with spoolman_source_changes.owning(db) as change:
+        await change.decide(db, record_changes=True)
+        await spoolman_usage_history.keep_previous_source(db)
     await ws_manager.broadcast({"type": "inventory_changed"})
     return SpoolmanUsageSourceState(**await spoolman_usage_history.source_state(db))
 
@@ -109,15 +126,22 @@ async def rotate_spoolman_usage_source(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.SETTINGS_UPDATE),
 ):
-    """A NEW Spoolman database behind the same address: usage history starts over."""
+    """A NEW Spoolman database behind the same address: usage history starts over.
+
+    A change of the BASE (C047 §C1, S38): refused while any print accounts in
+    Spoolman — the numbers it froze belong to the database being left.
+    """
     await _require_spoolman_mode(db)
-    await spoolman_usage_history.rotate_source(db)
+    async with spoolman_source_changes.owning(db) as change:
+        await change.decide(db, rotate=True)
+        await spoolman_usage_history.rotate_source(db)
     await ws_manager.broadcast({"type": "inventory_changed"})
     return SpoolmanUsageSourceState(**await spoolman_usage_history.source_state(db))
 
 
 @router.get("/usage", response_model=SpoolUsagePage)
 async def get_spoolman_usage_history(
+    request: Request,
     printer_id: str | None = Query(
         None,
         pattern=_USAGE_PRINTER_ID_PATTERN,
@@ -149,7 +173,7 @@ async def get_spoolman_usage_history(
     """
     await _require_spoolman_mode(db)
     filters = spoolman_usage_service.build_filters(
-        source_token=await spoolman_usage_history.source_token(db),
+        source_token=await spoolman_usage_history.current_token(db),
         statuses=status or None,
         printer_id=printer_id,
         spool_id=spool_id,
@@ -160,6 +184,7 @@ async def get_spoolman_usage_history(
         date_to=date_to,
         q=q,
     )
+    filters = [*filters, *_usage_scope(request)]
     offset, page_limit = (0, None) if all else ((page - 1) * per_page, per_page)
 
     total = await spoolman_usage_service.count_usage(db, filters=filters)
@@ -208,6 +233,7 @@ async def get_spoolman_usage_history(
 
 @router.get("/spools/{spool_id}/usage", response_model=list[SpoolUsageHistoryResponse])
 async def get_spoolman_spool_usage(
+    request: Request,
     spool_id: int = Path(..., gt=0),
     limit: int = Query(50, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
@@ -221,9 +247,16 @@ async def get_spoolman_spool_usage(
     await _require_spoolman_mode(db)
     registered = await _registered_of(db, spool_id)
     rows = await spoolman_usage_service.spool_usage(
-        db, source_token=await spoolman_usage_history.source_token(db), spool_id=spool_id
+        db, source_token=await spoolman_usage_history.current_token(db), spool_id=spool_id
     )
-    own = [r for r in rows if spoolman_usage_history.belongs_to(r.spool_registered, r.created_at, registered)]
+    from backend.app.core.printer_scope import in_request_scope
+
+    own = [
+        r
+        for r in rows
+        if spoolman_usage_history.belongs_to(r.spool_registered, r.created_at, registered)
+        and in_request_scope(request, r.printer_id)
+    ]
     return [
         SpoolUsageHistoryResponse(
             id=r.id,

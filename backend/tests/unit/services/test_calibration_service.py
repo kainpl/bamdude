@@ -963,6 +963,93 @@ async def test_submit_auto_result_saves_picked_rows(
     assert abs(rows[0].pa_k_value - 0.05) < 1e-9
 
 
+@pytest.mark.asyncio
+async def test_submit_auto_result_saves_each_filament_under_its_own_tray(
+    service,
+    db_session,
+    printer_factory,
+    mock_client,
+):
+    """Two filaments, two trays: each result is saved under ITS filament and selected on ITS slot.
+
+    ``save_result`` used to read ``filaments_json[0]`` for every row, so the
+    second tray's result was filed as the first filament and selected on the
+    first slot (N01 stage C, §11.2 — every printer).
+    """
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    printer = await printer_factory(model="X1C")
+    s = CalibrationSession(
+        printer_id=printer.id,
+        user_id=None,
+        cali_mode="auto_pa_line",
+        method="auto",
+        nozzle_diameter=0.4,
+        nozzle_volume_type="standard",
+        extruder_id=0,
+        filaments_json=(
+            '[{"ams_id":0,"slot_id":0,"tray_id":0,"filament_id":"GFG00","setting_id":"GFG00_60@BBL"},'
+            '{"ams_id":1,"slot_id":1,"tray_id":5,"filament_id":"GFL99","setting_id":"GFSL99"}]'
+        ),
+        status="awaiting_user_input",
+        stage=1,
+    )
+    db_session.add(s)
+    await db_session.commit()
+    await db_session.refresh(s)
+
+    def _result(tray_id, ams_id, slot_id, filament_id, setting_id, k):
+        return ExtrusionCaliResult(
+            tray_id=tray_id,
+            ams_id=ams_id,
+            slot_id=slot_id,
+            extruder_id=0,
+            nozzle_diameter=0.4,
+            nozzle_volume_type="standard",
+            filament_id=filament_id,
+            setting_id=setting_id,
+            k_value=k,
+            n_coef=1.0,
+            confidence=0,
+        )
+
+    mock_client.state.extrusion_cali_results = [
+        _result(0, 0, 0, "GFG00", "GFG00_60@BBL", 0.0432),
+        _result(5, 1, 1, "GFL99", "GFSL99", 0.0211),
+    ]
+    # The printer's table after the two writes: each row gets its own index.
+    mock_client.get_kprofiles = AsyncMock(
+        return_value=[
+            SimpleNamespace(slot_id=7, filament_id="GFG00", name="PETG", k_value="0.043200", nozzle_pos=-1),
+            SimpleNamespace(slot_id=8, filament_id="GFL99", name="PLA", k_value="0.021100", nozzle_pos=-1),
+        ]
+    )
+
+    with patch("backend.app.services.calibration_service.printer_manager") as pm:
+        pm.get_client.return_value = mock_client
+        rows = await service.submit_auto_result(
+            db=db_session,
+            session_id=s.id,
+            edits=[
+                {"tray_id": 0, "name": "PETG", "save": True},
+                {"tray_id": 5, "name": "PLA", "save": True},
+            ],
+        )
+
+    assert [(r.filament_id, r.filament_setting_id) for r in rows] == [
+        ("GFG00", "GFG00_60@BBL"),
+        ("GFL99", "GFSL99"),
+    ]
+    written = [c.kwargs for c in mock_client.extrusion_cali_set.call_args_list]
+    assert [(w["tray_id"], w["filament_id"]) for w in written] == [(0, "GFG00"), (5, "GFL99")]
+    selected = [c.kwargs for c in mock_client.extrusion_cali_sel.call_args_list]
+    assert [(c["ams_id"], c["tray_id"], c["cali_idx"], c["filament_id"]) for c in selected] == [
+        (0, 0, 7, "GFG00"),
+        (1, 1, 8, "GFL99"),
+    ]
+
+
 # ---------- cancel_session ----------
 
 
@@ -1147,6 +1234,57 @@ async def test_apply_resolves_combo_and_matches_live_kprofile(db_session, printe
     assert row is not None and row.id == fc.id
     args = client.extrusion_cali_sel.call_args.kwargs
     assert args["cali_idx"] == 5  # live slot, NOT the stale cached cali_idx=3
+
+
+@pytest.mark.asyncio
+async def test_apply_reports_a_select_the_client_did_not_send(db_session, printer_factory):
+    """A select the client refused (not connected, a slot the printer does not have) bound nothing.
+
+    Answering "fired" made ``main.on_ams_change`` log "Re-applied K-profile
+    (drift detected)" on every AMS change without end (N01 stage C, §11.7 —
+    every printer).
+    """
+    from backend.app.models.filament_calibration import FilamentCalibration
+
+    printer = await printer_factory(model="X1C")
+    fc = FilamentCalibration(
+        printer_id=printer.id,
+        filament_id="GFG96",
+        nozzle_diameter=0.4,
+        nozzle_volume_type="standard",
+        extruder_id=0,
+        pa_k_value=0.025,
+        cali_mode="pa_line",
+        source="manual",
+        is_active=True,
+        cali_idx=5,
+        name="PETG-HF K=0.025",
+    )
+    db_session.add(fc)
+    await db_session.commit()
+
+    live_kp = MagicMock(slot_id=5, k_value="0.025000", filament_id="GFG96", extruder_id=0, nozzle_diameter="0.4")
+    live_kp.name = "PETG-HF K=0.025"
+    client = MagicMock()
+    client.state.connected = True
+    client.state.kprofiles = [live_kp]
+    client.extrusion_cali_sel = MagicMock(return_value=False)
+
+    with patch("backend.app.services.calibration_service.printer_manager") as pm:
+        pm.get_client.return_value = client
+        fired, row = await apply_active_calibration_to_slot(
+            db=db_session,
+            printer_id=printer.id,
+            ams_id=0,
+            slot_id=0,
+            filament_id="GFG96",
+            nozzle_diameter=0.4,
+        )
+
+    assert client.extrusion_cali_sel.called
+    assert fired is False
+    assert row is not None and row.id == fc.id
+    assert not client.note_assignment_cali_idx.called
 
 
 @pytest.mark.asyncio

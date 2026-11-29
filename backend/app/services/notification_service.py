@@ -28,10 +28,13 @@ from backend.app.services.notification_credentials import (
     config_dict,
     credential_safe_sender,
     email_auth_enabled,
+    gotify_server,
     ntfy_server,
     safe_provider_message,
 )
 from backend.app.services.notification_events import SENSOR_ALERT_FIELDS
+from backend.app.services.notify_client import NotifyClient, NotifyError, notify_credentials, notify_supports_photos
+from backend.app.utils import tray_ids
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +52,7 @@ def _unscoped_chat(chat: Any) -> bool:
     limited provider is. The chat stays the authority; nothing is added to the
     provider.
     """
-    return chat.printer_ids is None
+    return chat.printer_scope() is None
 
 
 def begin_internal_template_reconcile() -> None:
@@ -127,6 +130,37 @@ _USER_AGENT = f"BamDude/{APP_VERSION} (+https://github.com/kainpl/bamdude)"
 DIGEST_RETRY_HOURS = 48
 
 _BARK_INTERRUPTION_LEVELS = frozenset({"active", "timeSensitive", "critical", "passive"})
+
+
+def _event_priority_level(config: dict, event_type: str | None) -> int | None:
+    """The 1-5 priority level mapped to this event in config.event_priorities.
+
+    1=min, 2=low, 3=default, 4=high, 5=urgent, as the dialog writes them for
+    ntfy (#990) and Gotify (upstream #2743). None when the event has no valid entry.
+
+    The dialog keys the map by the provider's toggle column ("on_print_failed")
+    while every sender passes the bare event name ("print_failed"), so the lookup
+    used to miss for every real notification (upstream #3139). Both spellings,
+    bare first — stored configs keep working unmigrated.
+    """
+    event_priorities = config.get("event_priorities") or {}
+    if not event_type or not isinstance(event_priorities, dict):
+        return None
+    raw = event_priorities.get(event_type)
+    if raw is None and not event_type.startswith("on_"):
+        raw = event_priorities.get(f"on_{event_type}")
+    try:
+        level = int(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        return None
+    if level is not None and 1 <= level <= 5:
+        return level
+    return None
+
+
+# Gotify priorities run 0-10; its Android app stays silent below 4 and pops
+# the notification up from 8. The dialog's five levels map onto those bands.
+_GOTIFY_PRIORITY_BY_LEVEL = {1: 0, 2: 2, 3: 5, 4: 8, 5: 10}
 
 
 def _looks_like_cloudflare_challenge(response: httpx.Response) -> bool:
@@ -364,6 +398,11 @@ class NotificationService:
                 return await self._send_homeassistant(config, title, message, db=db)
             elif provider_type == "signal":
                 return await self._send_signal(config, title, message)
+            elif provider_type == "gotify":
+                return await self._send_gotify(config, title, message, event_type="test")
+            elif provider_type == "notify":
+                # The test notification carries no photo, for any channel.
+                return await self._send_notify(config, title, message, image_url=None)
             else:
                 return False, f"Unknown provider type: {provider_type}"
         except Exception as e:
@@ -431,23 +470,9 @@ class NotificationService:
         # Per-event Priority header (#990). Only set when the user has
         # explicitly mapped this event to a 1-5 value; otherwise fall through
         # to the ntfy server's default so existing setups stay unchanged.
-        #
-        # The dialog keys the map by the provider's toggle column
-        # ("on_print_failed") while every sender passes the bare event name
-        # ("print_failed"), so the lookup used to miss for every real
-        # notification (upstream #3139). Both spellings, bare first — stored
-        # configs keep working unmigrated.
-        event_priorities = config.get("event_priorities") or {}
-        if event_type and isinstance(event_priorities, dict):
-            raw = event_priorities.get(event_type)
-            if raw is None and not event_type.startswith("on_"):
-                raw = event_priorities.get(f"on_{event_type}")
-            try:
-                priority = int(raw) if raw is not None else None
-            except (TypeError, ValueError):
-                priority = None
-            if priority is not None and 1 <= priority <= 5:
-                headers["Priority"] = str(priority)
+        priority = _event_priority_level(config, event_type)
+        if priority is not None:
+            headers["Priority"] = str(priority)
 
         client = await self._get_client()
 
@@ -626,6 +651,84 @@ class NotificationService:
             )
         return False, f"HTTP {response.status_code}: {safe_provider_message(response.text, 'bark', config)[:200]}"
 
+    @credential_safe_sender("notify")
+    async def _send_notify(
+        self,
+        config: dict,
+        title: str,
+        message: str,
+        image_url: str | None = None,
+        event_type: str | None = None,
+        printer_id: int | None = None,
+    ) -> tuple[bool, str]:
+        """Ordinary Notify! alerts use the existing event, digest and quiet-hours rules (upstream Bambuddy #3265)."""
+        try:
+            device_id, token = notify_credentials(config)
+            client = NotifyClient(await self._get_client())
+            group_type = str(config.get("group_type") or "").strip()
+            if not group_type:
+                group_type = f"bamdude-printer-{printer_id}" if printer_id is not None else "bamdude"
+            await client.send_notification(
+                device_id,
+                token,
+                title=title,
+                text=message,
+                group_type=group_type,
+                icon_url=config.get("icon_url"),
+                image_url=image_url,
+                time_sensitive=config.get("time_sensitive") is True
+                and event_type in {"print_failed", "print_stopped", "printer_error", "ai_failure_detection"},
+            )
+            return True, "Message sent successfully"
+        except NotifyError as exc:
+            return False, str(exc)
+
+    @credential_safe_sender("gotify")
+    async def _send_gotify(
+        self,
+        config: dict,
+        title: str,
+        message: str,
+        event_type: str | None = None,
+        image_url: str | None = None,
+    ) -> tuple[bool, str]:
+        """Send notification via a self-hosted Gotify server (upstream Bambuddy #2743).
+
+        POSTs JSON to ``{server}/message`` with the application token in the
+        ``X-Gotify-Key`` header, so the token never ends up in a URL or a log line.
+        Gotify takes no uploads: a photo goes in as a URL its Android app fetches
+        itself. A Gotify server on the same box or LAN is the normal case, so the
+        URL goes through the LAN-service policy, like ntfy and Bark.
+        """
+        server = gotify_server(config)
+        app_token = (config.get("app_token") or "").strip()
+
+        if not server or not app_token:
+            return False, "Server URL and app token are required"
+
+        try:
+            assert_safe_lan_service_url(server, label="Gotify server URL")
+        except ValueError as exc:
+            return False, str(exc)
+
+        # Events without a mapped level go out at Gotify's middle band (5), the
+        # "Default" the dialog shows for them -- sound on, no pop-up.
+        level = _event_priority_level(config, event_type) or 3
+        payload: dict[str, Any] = {
+            "title": title,
+            "message": message,
+            "priority": _GOTIFY_PRIORITY_BY_LEVEL[level],
+        }
+        if image_url:
+            payload["extras"] = {"client::notification": {"bigImageUrl": image_url}}
+
+        client = await self._get_client()
+        response = await client.post(f"{server}/message", json=payload, headers={"X-Gotify-Key": app_token})
+
+        if response.status_code == 200:
+            return True, "Message sent successfully"
+        return False, f"HTTP {response.status_code}: {safe_provider_message(response.text, 'gotify', config)[:200]}"
+
     @staticmethod
     def _passes_progress_floor(effective_floor: int, estimated_minutes: float | None) -> bool:
         """#28: does a progress milestone clear a duration floor?
@@ -677,6 +780,13 @@ class NotificationService:
                     )
                 )
                 chats = result.scalars().all()
+                if event_type != "test":
+                    # N62 D4: each chat's printers — its list ∩ its group's reach. A test goes to
+                    # every chat (below) and asks no scope.
+                    from backend.app.core.printer_scope import load_chat_scope
+
+                    for chat in chats:
+                        await load_chat_scope(session, chat)
         except Exception as e:
             return False, f"Failed to query Telegram chats: {e}"
 
@@ -729,6 +839,26 @@ class NotificationService:
         else:
             return False, f"Failed to send to all chats: {'; '.join(errors)}"
 
+    @staticmethod
+    def _digest_message(entries: list, now: datetime) -> tuple[str, str]:
+        """``(title, body)`` of a digest of these queued events, grouped by event type."""
+        title = f"Daily Digest - {len(entries)} Events"
+        events_by_type: dict[str, list] = {}
+        for entry in entries:
+            events_by_type.setdefault(entry.event_type, []).append(entry)
+        body_parts = []
+        for event_type, rows in events_by_type.items():
+            event_label = event_type.replace("_", " ").title()
+            body_parts.append(f"== {event_label} ({len(rows)}) ==")
+            for entry in rows:
+                # An event a failed digest carried over says which day it is from.
+                carried = entry.created_at.date() != now.date()
+                time_str = entry.created_at.strftime("%d.%m %H:%M" if carried else "%H:%M")
+                printer_info = f"[{entry.printer_name}] " if entry.printer_name else ""
+                body_parts.append(f"  {time_str} {printer_info}{entry.title}")
+            body_parts.append("")
+        return title, "\n".join(body_parts)
+
     @credential_safe_sender("telegram")
     async def _send_telegram_digest_to_chats(
         self,
@@ -737,6 +867,8 @@ class NotificationService:
         body: str,
         *,
         provider_id: int,
+        entries: list | None = None,
+        now: datetime | None = None,
     ) -> tuple[bool, str]:
         """Fan-out a daily digest body to every active TelegramChat of this
         provider (the bot it wrote to, m180) that opted into
@@ -750,6 +882,11 @@ class NotificationService:
         per-event filter rejected for every chat — meaning the digest
         queue filled up but no chat ever received the digest. This
         method fixes that.
+
+        ``entries`` (N62 acceptance A04): the queued events themselves — then each chat gets the
+        digest of the events of the printers it reaches (its list ∩ its group's reach) and the
+        events of no printer; a chat left with nothing is not written to. Without ``entries`` every
+        chat gets ``title`` / ``body`` as given.
         """
         bot_token = config.get("bot_token", "").strip()
         if not bot_token:
@@ -770,16 +907,36 @@ class NotificationService:
                     )
                 )
                 chats = result.scalars().all()
+                if entries is not None:
+                    from backend.app.core.printer_scope import load_chat_scope
+
+                    for chat in chats:
+                        await load_chat_scope(session, chat)
         except Exception as e:
             return False, f"Failed to query Telegram chats: {e}"
 
         if not chats:
             return True, "No chats opted into daily digest"
 
-        full = f"*{title}*\n{body}"
+        messages: dict[int, str] = {}
+        for chat in chats:
+            if entries is None:
+                messages[chat.id] = f"*{title}*\n{body}"
+                continue
+            own = [entry for entry in entries if chat.allows_printer(entry.printer_id)]
+            if own:
+                chat_title, chat_body = self._digest_message(
+                    own, now or datetime.now(timezone.utc).replace(tzinfo=None)
+                )
+                messages[chat.id] = f"*{chat_title}*\n{chat_body}"
+        chats = [chat for chat in chats if chat.id in messages]
+        if not chats:
+            return True, "No digest events for the chats' printers"
+
         sent = 0
         errors: list[str] = []
         for chat in chats:
+            full = messages[chat.id]
             ok, err = await self._send_telegram(config, full, chat_id=str(chat.chat_id), provider_id=provider_id)
             if ok:
                 sent += 1
@@ -1509,6 +1666,24 @@ class NotificationService:
                 )
             elif provider.provider_type == "signal":
                 return await self._send_signal(config, title, message, image_data=image_data)
+            elif provider.provider_type == "notify":
+                # Browser and group targets take no picture; Notify! takes only an HTTPS one.
+                photo_url = (
+                    await self.photo_link(db, image_data, event_type)
+                    if notify_supports_photos(config.get("device_id"))
+                    else None
+                )
+                return await self._send_notify(
+                    config, title, message, image_url=photo_url, event_type=event_type, printer_id=printer_id
+                )
+            elif provider.provider_type == "gotify":
+                return await self._send_gotify(
+                    config,
+                    title,
+                    message,
+                    event_type=event_type,
+                    image_url=await self.photo_link(db, image_data, event_type),
+                )
             else:
                 return False, f"Unknown provider type: {provider.provider_type}"
         except Exception as e:
@@ -1525,7 +1700,7 @@ class NotificationService:
     ) -> str | None:
         """A link to a short-lived copy of this frame, for whoever fetches it without a session.
 
-        Home Assistant, Bark and a Slack-format webhook fetch the picture
+        Home Assistant, Bark, Gotify and a Slack-format webhook fetch the picture
         themselves, and ``{finish_photo_url}`` is opened from a chat. The copy has
         an unguessable name and lives three days (``utils/notification_photos``);
         the link opens that one picture and nothing else -- not the archive, not
@@ -1601,6 +1776,9 @@ class NotificationService:
                 tg_chat = result.scalar_one_or_none()
                 if not tg_chat:
                     return None
+                from backend.app.core.printer_scope import load_chat_scope  # N62 D4
+
+                await load_chat_scope(db, tg_chat)
 
                 # Print complete/failed → clear plate button
                 if event_type in ("print_complete", "print_failed"):
@@ -2178,10 +2356,7 @@ class NotificationService:
                     tray_id = u.get("tray_id", 0)
                     material = u.get("material", "Unknown") or "Unknown"
                     used = u.get("weight_used", 0)
-                    if ams_id >= 128:
-                        slot_label = "Ext"
-                    else:
-                        slot_label = f"AMS-{chr(65 + ams_id)} T{tray_id + 1}"
+                    slot_label = tray_ids.usage_slot_label(ams_id, tray_id)
                     parts.append(f"{slot_label} {material}: {used:.1f}g")
                 variables["filament_details"] = " | ".join(parts)
             elif archive_data.get("filament_slots"):
@@ -2390,10 +2565,15 @@ class NotificationService:
             # same filter per chat at send time.
             from sqlalchemy import select as _select
 
+            from backend.app.core.printer_scope import load_chat_scope  # N62 D4
             from backend.app.models.telegram_chat import TelegramChat
 
-            result = await db.execute(_select(TelegramChat).where(TelegramChat.is_active == True))  # noqa: E712
-            any_recipients = any(c.should_notify("print_progress") and _chat_passes(c) for c in result.scalars())
+            active_chats = list(
+                (await db.execute(_select(TelegramChat).where(TelegramChat.is_active.is_(True)))).scalars()
+            )
+            for chat in active_chats:
+                await load_chat_scope(db, chat)
+            any_recipients = any(c.should_notify("print_progress") and _chat_passes(c) for c in active_chats)
 
         if not any_recipients and any(p.provider_type == "inbox" for p in kept):
             # The same question the telegram block above asks, for the in-app
@@ -2523,6 +2703,49 @@ class NotificationService:
             variables=variables,
         )
 
+    async def on_print_usage_spool_changed(
+        self,
+        printer_id: int,
+        printer_name: str,
+        changed_slots: list[dict[str, str]],
+        db: AsyncSession,
+    ):
+        """A finished print's slot named a Spoolman spool that is another one now (m266).
+
+        Not charged, and the slot's binding removed (spec ``spoolman-binding-identity`` §8).
+        The missing-spool-assignment EVENT — same toggle, subscription and inbox entry —
+        with its own template. ``changed_slots`` carry ``slot``, ``grams`` (empty when no
+        figure could be worked out for the bound spool) and ``spool`` (the Spoolman number).
+        """
+        if not changed_slots:
+            return
+
+        providers = await self._get_providers_for_event(db, "on_print_missing_spool_assignment", printer_id)
+        if not providers:
+            return
+
+        def _line(slot: dict[str, str]) -> str:
+            grams = f"{slot['grams']} g, " if slot.get("grams") else ""
+            return f"- {slot.get('slot', 'Unknown')}: {grams}Spoolman #{slot.get('spool', '?')}"
+
+        variables = {
+            "printer": printer_name,
+            "missing_slots": ", ".join(slot.get("slot", "Unknown") for slot in changed_slots),
+            "missing_slot_details": "\n".join(_line(slot) for slot in changed_slots),
+        }
+
+        title, message = await self._build_message_from_template(db, "print_usage_spool_changed", variables)
+        await self._send_to_providers(
+            providers,
+            title,
+            message,
+            db,
+            "print_missing_spool_assignment",
+            printer_id,
+            printer_name,
+            variables=variables,
+        )
+
     async def on_printer_offline(self, printer_id: int, printer_name: str, db: AsyncSession):
         """Handle printer offline event."""
         providers = await self._get_providers_for_event(db, "on_printer_offline", printer_id)
@@ -2574,12 +2797,16 @@ class NotificationService:
         printer_id: int,
         printer_name: str,
         task_name: str,
-        confidence: float,
+        confidence: float | None,
         action: str,
         db: AsyncSession,
         image_data: bytes | None = None,
+        print_quality: int | None = None,
     ):
-        """Handle AI failure-detection event (Obico spaghetti / print-failure ML).
+        """Handle AI failure-detection event from the farm's detector (Obico or OctoEverywhere).
+
+        Obico sends its failure score as confidence; OctoEverywhere has none and sends
+        print_quality (1-10) instead, which also names it as the detector (upstream Bambuddy).
 
         Split out of on_printer_error (#1794) so a user can subscribe to AI
         alerts without also being paged for every HMS hardware code.
@@ -2591,8 +2818,10 @@ class NotificationService:
         variables = {
             "printer": printer_name,
             "task_name": task_name or "current job",
-            "confidence": f"{confidence:.2f}",
+            "confidence": f"{confidence:.2f}" if confidence is not None else "N/A",
             "action": action,
+            "provider": "OctoEverywhere" if print_quality is not None else "Obico",
+            "print_quality": f"{print_quality}/10" if print_quality is not None else "N/A",
         }
 
         title, message = await self._build_message_from_template(db, "ai_failure_detection", variables)
@@ -2837,6 +3066,8 @@ class NotificationService:
         threshold: float,
         cycles: int,
         db: AsyncSession,
+        *,
+        never_heated: bool = False,
     ):
         """Auto-drying has given up on one AMS unit.
 
@@ -2844,6 +3075,10 @@ class NotificationService:
         on by default and fires at most once per suspension. Silence here reads
         as "still drying" — and the humidity alarm the operator is already
         getting says the opposite of what actually happened.
+
+        ``never_heated`` sends the message for a unit whose printer accepted the
+        drying commands but never heated (upstream #3478). Same provider switch
+        and same delivery event: either way BamDude has stopped drying that unit.
         """
         providers = await self._get_providers_for_event(db, "on_ams_drying_suspended", printer_id)
         if not providers:
@@ -2857,7 +3092,8 @@ class NotificationService:
             "cycles": str(cycles),
         }
 
-        title, message = await self._build_message_from_template(db, "ams_drying_suspended", variables)
+        template = "ams_drying_not_heating" if never_heated else "ams_drying_suspended"
+        title, message = await self._build_message_from_template(db, template, variables)
         await self._send_to_providers(
             providers,
             title,
@@ -3889,38 +4125,18 @@ class NotificationService:
                 logger.debug("No queued notifications for provider %s", provider.name)
                 return
 
-            # Build digest message
-            title = f"Daily Digest - {len(queue_entries)} Events"
-
-            # Group by event type
-            events_by_type: dict[str, list] = {}
-            for entry in queue_entries:
-                if entry.event_type not in events_by_type:
-                    events_by_type[entry.event_type] = []
-                events_by_type[entry.event_type].append(entry)
-
-            # Format the digest body
-            body_parts = []
-            for event_type, entries in events_by_type.items():
-                event_label = event_type.replace("_", " ").title()
-                body_parts.append(f"== {event_label} ({len(entries)}) ==")
-                for entry in entries:
-                    # An event a failed digest carried over says which day it is from.
-                    carried = entry.created_at.date() != now.date()
-                    time_str = entry.created_at.strftime("%d.%m %H:%M" if carried else "%H:%M")
-                    printer_info = f"[{entry.printer_name}] " if entry.printer_name else ""
-                    body_parts.append(f"  {time_str} {printer_info}{entry.title}")
-                body_parts.append("")
-
-            body = "\n".join(body_parts)
+            title, body = self._digest_message(queue_entries, now)
 
             # Send the digest. Telegram has its own dedicated path that fans
             # out only to chats with daily_digest=True (see method docstring
             # for context — the legacy path used should_notify("unknown")
-            # which rejected every chat).
+            # which rejected every chat). Each chat gets the events of the
+            # printers it reaches (N62 acceptance A04).
             if provider.provider_type == "telegram":
                 config = json.loads(provider.config) if isinstance(provider.config, str) else provider.config
-                success, error = await self._send_telegram_digest_to_chats(config, title, body, provider_id=provider.id)
+                success, error = await self._send_telegram_digest_to_chats(
+                    config, title, body, provider_id=provider.id, entries=queue_entries, now=now
+                )
             else:
                 success, error = await self._send_to_provider(provider, title, body, db, bypass_quiet_hours=True)
 

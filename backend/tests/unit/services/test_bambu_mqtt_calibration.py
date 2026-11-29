@@ -85,8 +85,46 @@ def test_flow_rate_cali_start_payload(mqtt_client):
     )
     assert ok and seq
     msg = _last_payload(mqtt_client)
-    assert msg["print"]["command"] == "extrusion_cali"
-    assert msg["print"]["filaments"][0]["flow_rate"] == 0.98
+    # Bambu Studio's own verb and shape (``command_start_flow_ratio_calibration``):
+    # ``flowrate_cali`` with the first tray on top and ``def_flow_ratio`` per filament —
+    # it used to go out as ``extrusion_cali``, the pressure-advance verb.
+    assert msg["print"]["command"] == "flowrate_cali"
+    assert msg["print"]["tray_id"] == 0
+    assert msg["print"]["nozzle_diameter"] == "0.4"
+    entry = msg["print"]["filaments"][0]
+    assert entry["def_flow_ratio"] == "0.980000"
+    assert "flow_rate" not in entry and "nozzle_id" not in entry
+    assert {k: entry[k] for k in ("tray_id", "ams_id", "slot_id", "extruder_id", "filament_id")} == {
+        "tray_id": 0,
+        "ams_id": 0,
+        "slot_id": 0,
+        "extruder_id": 0,
+        "filament_id": "GFG00",
+    }
+    assert mqtt_client.state.extrusion_cali_kind == "flow"
+
+
+def test_a_finished_flow_run_asks_for_its_result(mqtt_client):
+    """Studio asks for the result when the run ends (``flowrate_get_result {nozzle_diameter}``) and reads the rows."""
+    mqtt_client.flow_rate_cali_start(
+        nozzle_diameter=0.4,
+        filaments=[{"tray_id": 2, "ams_id": 0, "slot_id": 2, "filament_id": "GFA00", "flow_rate": 1.0}],
+    )
+    mqtt_client._query_auto_cali_result()
+    msg = _last_payload(mqtt_client)
+    assert msg["print"]["command"] == "flowrate_get_result"
+    assert msg["print"]["nozzle_diameter"] == "0.4"
+    mqtt_client._handle_flowrate_get_result(
+        {
+            "command": "flowrate_get_result",
+            "filaments": [
+                {"tray_id": 2, "nozzle_diameter": "0.4", "filament_id": "GFA00", "flow_ratio": "0.97", "confidence": 0}
+            ],
+        }
+    )
+    [row] = mqtt_client.state.extrusion_cali_results
+    assert (row.tray_id, row.filament_id, row.k_value, row.confidence) == (2, "GFA00", 0.97, 0)
+    assert mqtt_client.state.extrusion_cali_status == "completed"
 
 
 def test_extrusion_cali_query_history(mqtt_client):
