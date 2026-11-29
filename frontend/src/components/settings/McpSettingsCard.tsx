@@ -131,7 +131,7 @@ function McpSettingsContent() {
   const connectionSeen = !observed.isError && keyExists && observed.data?.observed_at;
   const docs = `https://docs.bamdude.top/${i18n.language.startsWith('uk') ? 'uk/' : ''}addons/ai-assistants/`;
 
-  return <Card id="card-mcp" className="xl:col-span-2">
+  return <Card id="card-mcp" className="xl:col-span-2 mt-4">
     <CardHeader><h2 className="flex items-center gap-2 text-lg font-semibold text-white"><Sparkles className="h-5 w-5 text-bambu-green" />{t('settings.mcp.title')}</h2></CardHeader>
     <CardContent className="space-y-6">
       <p className="max-w-3xl text-sm text-bambu-gray">{t('settings.mcp.intro')}</p>

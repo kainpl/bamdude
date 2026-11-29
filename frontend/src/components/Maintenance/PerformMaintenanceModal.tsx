@@ -42,7 +42,7 @@ export function PerformMaintenanceModal({ taskName, printerName, busy = false, o
         </div>
       }
     >
-      <div className="space-y-3">
+      <div className="p-4 space-y-3">
         <p className="text-sm text-bambu-gray">
           {t('maintenance.performDialog.message', { task: taskName, printer: printerName })}
         </p>

@@ -231,6 +231,7 @@ The configuration editor preserves the quantities and descriptions of other save
 
 ### Changed
 
+- **The MCP card sits under the API keys.** In **Settings → API Keys** it is now at the bottom of the left column, below the keys, instead of across the top of the page; the credential reissue notice opens the left column.
 - **An API key limited to printers no longer sees other printers' history.** The print history, statistics, archive files and their videos of printers outside a key's list are now hidden from it, as its printers already were.
 - **A Telegram chat limited to printers does not add Auto Queue jobs.** "Any printer of this model" belongs to the whole farm; such a chat queues to a printer it reaches.
 - **Spools that tie on the sorted column come in ascending order.** Sorted by a column — remaining, for example — spools with the same value used to come newest first. They now come by spool ID, lowest first, in either direction of the column. If your spool name template shows the ID (`{id}`), they follow their name instead, with the ID compared as a number (#2 before #10). Grouped mode orders tied groups the same way.

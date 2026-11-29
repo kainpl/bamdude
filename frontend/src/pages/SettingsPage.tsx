@@ -5706,10 +5706,9 @@ export function SettingsPage() {
       {/* ══════ API KEYS TAB ══════ */}
       {activeTab === 'apikeys' && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <McpSettingsCard />
-          <CredentialRolloutNotice />
           {/* Left Column - API Keys Management */}
           <div>
+            <CredentialRolloutNotice />
             <div className="flex items-start justify-between gap-4 mb-4">
               <div className="flex-1">
                 <h2 className="text-lg font-semibold text-white flex items-center gap-2">
@@ -6152,6 +6151,7 @@ export function SettingsPage() {
                 </Button>
               </CardContent>
             </Card>
+            <McpSettingsCard />
           </div>
 
           {/* Right Column - API Browser */}
