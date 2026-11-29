@@ -19,16 +19,38 @@ def _runs(job: dict) -> str:
     return "\n".join(step.get("run", "") for step in job["steps"])
 
 
+def _rows() -> list[dict]:
+    """Every row: the job every run has, and the rest of macOS (run on the full tier only)."""
+    jobs = _jobs()
+    return [row for name in ("smoke", "smoke-macos") for row in jobs[name]["strategy"]["matrix"]["include"]]
+
+
 def test_every_catalog_key_has_exactly_one_row():
     keys = [a["key"] for a in step_runtime.load_catalog().manifest["artifacts"] if a["key"]]
-    rows = [row["key"] for row in _jobs()["smoke"]["strategy"]["matrix"]["include"]]
+    rows = [row["key"] for row in _rows()]
     assert sorted(rows) == sorted(keys)
 
 
 def test_a_row_runs_the_python_its_key_names():
-    for row in _jobs()["smoke"]["strategy"]["matrix"]["include"]:
+    for row in _rows():
         major, minor = row["python"].split(".")
         assert row["key"].endswith(f"-cp{major}{minor}"), row
+
+
+def test_every_run_keeps_apple_silicon_and_the_rest_of_macos_is_the_full_tier_only():
+    """Owner 2026-11-29: each run tests darwin-arm64 at the CI's Python; Intel and 3.13 / 3.14 on the full tier."""
+    jobs = _jobs()
+    core = {row["key"] for row in jobs["smoke"]["strategy"]["matrix"]["include"]}
+    rest = {row["key"] for row in jobs["smoke-macos"]["strategy"]["matrix"]["include"]}
+    assert "darwin-arm64-cp312" in core and not any(k.startswith("darwin-x64") for k in core)
+    assert rest and all(k.startswith("darwin-") for k in rest)
+    assert jobs["smoke-macos"]["if"] == "inputs.macos != 'core'"
+    # One definition of a row's work: the macOS job runs the very steps and environment of the other.
+    assert jobs["smoke-macos"]["steps"] == jobs["smoke"]["steps"] and jobs["smoke-macos"]["env"] == jobs["smoke"]["env"]
+    # A caller that does not say gets every row.
+    assert (
+        yaml.safe_load(SMOKE.read_text(encoding="utf-8"))[True]["workflow_call"]["inputs"]["macos"]["default"] == "full"
+    )
 
 
 def test_every_row_checks_the_key_it_promises_and_runs_the_lane_strictly():

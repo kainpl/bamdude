@@ -191,8 +191,11 @@ async def test_sqlite_router_holding_the_writer_never_waits_for_the_return_lane(
                 while not queue_ops._queue_claim_locks[assignment.queue].locked():
                     await asyncio.sleep(0.01)
             assert not returned.done()
+            # A router that waited for the lane would wait until ``release`` below, i.e. for ever: any bound proves
+            # it does not. 2 s was a race with a loaded CI runner's own reads (red once, 2026-11-29, in
+            # _assign's requirement read), not the property; the bound matches this file's other waits.
             with pytest.raises(AutoPlacementConflict, match="lane_busy"):
-                await asyncio.wait_for(assignment.router._assign(writer, auto, printer), 2)
+                await asyncio.wait_for(assignment.router._assign(writer, auto, printer), 15)
         finally:
             await writer.rollback()
             release.set()

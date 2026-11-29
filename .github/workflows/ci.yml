@@ -15,6 +15,11 @@ on:
         description: 'Run only Frontend Tests on this ref'
         type: boolean
         default: false
+      macos:
+        description: 'macOS rows: core = Apple Silicon at 3.12 only; full = every macOS row (Intel, 3.13, 3.14)'
+        type: choice
+        options: [core, full]
+        default: core
 
 # Skip CI for PRs authored by repo owner (they run tests locally)
 # Uses PR author instead of triggering actor so rebasing by owner doesn't skip CI
@@ -25,6 +30,9 @@ env:
   # is also 3.12, and `requires-python` floors there. Keep those four in step.
   PYTHON_VERSION: '3.12'
   NODE_VERSION: '22'
+  # The runners' network to PyPI fails now and then (DNS, resets): every pip retries instead of failing its job.
+  PIP_RETRIES: '10'
+  PIP_TIMEOUT: '60'
 
 # Cancel in-progress runs for the same branch
 concurrency:
@@ -191,6 +199,48 @@ jobs:
   # leg: every file below is in backend/tests/unit, which Backend Tests (unit)
   # already runs on ubuntu-latest with the same Python; a third copy only held
   # a runner slot.
+  # ============================================================================
+  # How much of macOS this run tests (owner, 2026-11-29)
+  # ============================================================================
+  # macOS runners queue longest and lose the network most. Every run tests Apple
+  # Silicon at the CI's Python (STEP darwin-arm64-cp312, Part Render
+  # darwin-arm64, Print Analysis); the rest of macOS — Intel and Python 3.13 /
+  # 3.14 — runs when it can break or a release is cut: a push to dev/main (the
+  # gate a tag waits for), a PR touching requirements, a runtime pin or runtime
+  # code, or a dispatch with macos=full. Unknown -> full.
+  macos-tier:
+    name: macOS Tier
+    runs-on: ubuntu-latest
+    needs: check-duplicate
+    if: needs.check-duplicate.outputs.should_skip != 'true'
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      tier: ${{ steps.decide.outputs.tier }}
+    steps:
+      - id: decide
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ASKED: ${{ inputs.macos }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          # What can break a macOS row that the Apple Silicon row would not show.
+          FULL_PATHS: '^(requirements[^/]*\.(txt|lock)$|backend/app/data/(step_runtime|render_runtime|part_render|render_probe)|backend/app/(step_runtime|step_render_probe|part_render_probe)\.py$|backend/app/services/render_runtime|frontend/src/part-render/|scripts/pin_(step|render)_runtime\.py$|\.github/workflows/(ci|step-preview-smoke|part-render-smoke)\.yml$)'
+        run: |
+          tier=full
+          case "$EVENT" in
+            workflow_dispatch) tier="${ASKED:-core}" ;;
+            pull_request)
+              if files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename'); then
+                if printf '%s\n' "$files" | grep -Eq "$FULL_PATHS"; then tier=full; else tier=core; fi
+              fi ;;
+          esac
+          echo "tier=$tier" >> "$GITHUB_OUTPUT"
+          echo "macOS tier: **$tier** ($EVENT)" >> "$GITHUB_STEP_SUMMARY"
+
   print-analysis-process-smoke:
     name: Print Analysis Process Smoke (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -238,14 +288,18 @@ jobs:
           -v --tb=short --timeout=180 --timeout-method=thread -n 1
 
   part-render-smoke:
-    needs: backend-lint
+    needs: [backend-lint, macos-tier]
     if: success() && (github.event_name == 'push' || github.event.pull_request.user.login != github.repository_owner)
     uses: ./.github/workflows/part-render-smoke.yml
+    with:
+      macos: ${{ needs.macos-tier.outputs.tier }}
 
   step-preview-smoke:
-    needs: backend-lint
+    needs: [backend-lint, macos-tier]
     if: success() && (github.event_name == 'push' || github.event.pull_request.user.login != github.repository_owner)
     uses: ./.github/workflows/step-preview-smoke.yml
+    with:
+      macos: ${{ needs.macos-tier.outputs.tier }}
 
   postgres-scenarios:
     name: PostgreSQL Scenarios
