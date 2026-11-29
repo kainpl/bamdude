@@ -9549,33 +9549,45 @@ class BambuMQTTClient:
                 return vt_ids[0]
             return match.external_tray
         tn = self.state.tray_now
-        units_listed = self._ams_unit_ids()
-        named_unit = match.unit if match.unit is not None and match.unit in units_listed else None
         if match.scope == "ams_slot":
-            # The code names its unit and slot (07uu_2k: "AMS B Slot 4"; 18uu_20: AMS-HT): that
-            # tray, when the printer lists the unit and the unit has the slot.
-            if named_unit is not None:
-                if match.slot_in_unit is None or not 0 <= match.slot_in_unit < layout.slot_limit(named_unit):
-                    return None
-                return layout.global_tray_id(named_unit, match.slot_in_unit)
-            # A unit the printer does not list under that number (the A2L's AMS Lite reports as
-            # unit 0 and is listed as 16): the loaded tray when it is that slot of a regular AMS,
-            # else the slot of the only AMS listed — the reading before units were named.
-            if 0 <= tn <= 15 and local_slot(tn) == match.slot_in_unit:
-                return tn
-            units = [u for u in units_listed if u < 16]
-            if len(units) == 1:
-                return layout.global_tray_id(units[0], match.slot_in_unit)
-            return None
+            # The code names its unit and slot (07uu_2k: "AMS B Slot 4"; 18uu_20: AMS-HT; 12uu_2k:
+            # AMS Lite): that tray, when the printer lists the unit and the unit has the slot. A
+            # unit it does not list is no other unit's slot (acceptance R1-01).
+            trays = {
+                layout.global_tray_id(u, match.slot_in_unit)
+                for u in self._runout_units(match.unit)
+                if match.slot_in_unit is not None and 0 <= match.slot_in_unit < layout.slot_limit(u)
+            }
+            if len(trays) == 1:
+                return next(iter(trays))
+            return tn if tn in trays else None
         # ams_unit / generic scope: only a currently-loaded physical tray is
         # trustworthy — the tray-change log gate's set (``TrayLayout.is_journal_tray``),
-        # a direct rack's slots and inputs included. A code that names a listed unit takes
-        # the loaded tray only when it is a tray of that unit.
+        # a direct rack's slots and inputs included. A code that names its unit takes the
+        # loaded tray only when it is a tray of that unit (the 8-char twin 070u8011 included,
+        # acceptance R1-02).
         if isinstance(tn, int) and layout.is_journal_tray(tn):
-            if named_unit is not None and layout.slot_key(tn)[0] != named_unit:
+            if match.unit is not None and layout.slot_key(tn)[0] not in self._runout_units(match.unit):
                 return None
             return tn
         return None
+
+    def _runout_units(self, code_unit: int | None) -> list[int]:
+        """The listed units a runout code's unit byte can mean — none when it names none.
+
+        The unit itself when the printer lists it. On the A2L unit 0 can also be its AMS Lite: the
+        firmware numbers the Lite three ways (physical 16, tray bits at 6, ``tray_now`` local) and
+        no log shows which its HMS codes carry, so the Lite is a candidate too. One candidate is
+        the reading the resolver gave before codes named their unit; with two, the loaded tray
+        decides.
+        """
+        if code_unit is None:
+            return []
+        units = self._ams_unit_ids()
+        found = [code_unit] if code_unit in units else []
+        if code_unit == 0 and self._has_a2l_am_unit and A2L_LITE_NORMALIZED_AMS_ID in units:
+            found.append(A2L_LITE_NORMALIZED_AMS_ID)
+        return found
 
     def seed_runout_fired(self, already_fired: dict[int | None, str]) -> None:
         """Arm the runout detector with what this print's journal already holds.
@@ -9625,6 +9637,7 @@ class BambuMQTTClient:
         from backend.app.services.hms_errors import classify_runout_ecode
 
         active_runout_trays: set[int | None] = set()
+        found = []
         for err in self.state.hms_errors or []:
             match = classify_runout_ecode(getattr(err, "full_code", "") or "")
             if match is None:
@@ -9645,7 +9658,12 @@ class BambuMQTTClient:
                 and set(feed.external) == {254}
             ):
                 match = replace(match, kind="external", scope="external", external_tray=254)
-            tray = self._resolve_runout_tray(match)
+            found.append((err, match, self._resolve_runout_tray(match)))
+        # Within one pass the matches with a tray go first; the stable sort keeps hms[] before print_error for each
+        # tray. A trayless confirming code (a unit's 7000_0002_0007, a twin) listed before its slot code would open a
+        # row and a notification of its own; after it, record_runout folds it into the slot's open episode.
+        found.sort(key=lambda item: item[2] is None)
+        for err, match, tray in found:
             active_runout_trays.add(tray)
             fired = self._runout_fired.get(tray)
             if fired is None:

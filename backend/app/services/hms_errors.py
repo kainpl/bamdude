@@ -169,12 +169,14 @@ class RunoutMatch:
     #: False for a code that names no source ("the filament specified in the slicer has been
     #: used up", ``07FF8030``): a direct rack never pins it on the PrintTool its unit byte reads as.
     names_source: bool = True
-    #: The AMS unit the code names (``07uu`` → ``uu``, ``18uu`` → AMS-HT ``128 + uu``); None when
-    #: the code names none. The resolver takes it only when the printer lists that unit.
+    #: The AMS unit the code names (``07uu`` / ``12uu`` → ``uu``, ``18uu`` → AMS-HT ``128 + uu``),
+    #: the 8-char twin ``07uu8011`` included; None when the code names none. The resolver takes it
+    #: only when the printer lists that unit.
     unit: int | None = None
 
 
-# 16-char hms[] family, modules 07 (AMS, units 00-07 = A-H) and 18 (AMS-HT, units 00-07):
+# 16-char hms[] family, modules 07 (AMS, units 00-07 = A-H), 18 (AMS-HT, units 00-07) and 12
+# (the A1 family's AMS Lite, units 00-03; catalogues 030 / 039 / 26A, part 2k only):
 # part 2k names slot k inside the unit the unit byte names (BS catalogues: "AMS B Slot 4" is
 # 0701_23); parts 71-73 name the slot of a feed failure (``00020005``; 70 is the unit's, see
 # below) or a failed pull-out (``00020001``, no runout), and ``70`` + ``00020007`` is the unit's
@@ -204,12 +206,19 @@ _UNNAMED_SOURCE_HALVES = ("8030", "C030")
 _RACK_INPUT_UNITS = frozenset(f"F{x}" for x in "789ABCD")
 _RACK_SLOT_DIGITS = "012345678"
 _AMS_SLOT_DIGITS = "0123"
-# Units 00-07 of modules 07 (AMS A-H) and 18 (AMS-HT A-H), as the catalogues name them.
+# Units 00-07 of modules 07 (AMS A-H) and 18 (AMS-HT A-H), 00-03 of module 12 (AMS Lite), as
+# the catalogues name them.
 _AMS_UNIT_BYTES = frozenset(f"0{x}" for x in "01234567")
+_LITE_UNIT_BYTES = frozenset(f"0{x}" for x in "0123")
 
 
 def _ams_unit_of(code: str) -> int | None:
-    """The AMS unit a 16-char code names: ``07uu`` → ``uu``, ``18uu`` → AMS-HT ``128 + uu``."""
+    """The AMS unit a code names: ``07uu`` / ``12uu`` → ``uu``, ``18uu`` → AMS-HT ``128 + uu``.
+
+    The same bytes in a 16-char code and its 8-char twin (``0701_2300…`` / ``07018011``).
+    """
+    if code[:2] == "12":
+        return int(code[2:4], 16) if code[2:4] in _LITE_UNIT_BYTES else None
     if code[2:4] not in _AMS_UNIT_BYTES:
         return None
     if code[:2] == "07":
@@ -322,7 +331,10 @@ def classify_runout_ecode(full_code: str) -> RunoutMatch | None:
                 # A direct rack's input of PrintTool 3-9 (BS62 32X / 331): never "an AMS unit".
                 return RunoutMatch("external", "external", None, int(unit, 16), False)
             if half in ("8011", "801A") and unit not in ("FE", "FF") and unit not in _RACK_INPUT_UNITS:
-                return RunoutMatch("pause", "ams_unit", None, None, False)
+                # The twin names its unit in the same byte: the resolver takes the loaded tray
+                # only when it is that unit's (acceptance R1-02), so a twin beside another unit's
+                # slot code adds no second episode on the tray that is feeding.
+                return RunoutMatch("pause", "ams_unit", None, None, False, unit=_ams_unit_of(code))
         return None
 
     return None

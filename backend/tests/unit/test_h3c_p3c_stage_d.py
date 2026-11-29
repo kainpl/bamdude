@@ -164,9 +164,17 @@ def test_a_rack_slot_code_on_another_printer_resolves_nothing():
     assert client._resolve_runout_tray(classify_runout_ecode("2A00250000020001")) is None
 
 
-def test_the_loaded_tray_answers_a_unit_code_on_a_rack():
+def test_the_loaded_tray_answers_a_generic_code_on_a_rack():
     client = _client(H3C_FRAME, "H3C", tray_now=28 + 4)
-    assert client._resolve_runout_tray(classify_runout_ecode("07008011")) == 28 + 4
+    assert client._resolve_runout_tray(classify_runout_ecode("03008004")) == 28 + 4
+
+
+def test_an_ams_unit_code_is_not_the_rack_s():
+    """07008011 names AMS A (its unit byte, acceptance R1-02 of the AMS-unit fix): on an H3C with
+    only its rack it is no rack tray's — the rack reports its own as 2A0k8011."""
+    client = _client(H3C_FRAME, "H3C", tray_now=28 + 4)
+    assert client._resolve_runout_tray(classify_runout_ecode("07008011")) is None
+    assert client._resolve_runout_tray(classify_runout_ecode("2A048011")) == 28 + 4
 
 
 # --- the detector: one episode, one kind (§7, review D1-02) -----------------------------------
