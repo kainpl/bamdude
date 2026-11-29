@@ -10,13 +10,13 @@ import pytest
 from sqlalchemy import delete, event, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.app.core.database import Base, import_all_models
 from backend.app.models.notification import NotificationProvider
 from backend.app.models.notification_lock_screen_widget import NotificationLockScreenWidget
 from backend.app.models.printer import Printer
 from backend.app.services import notify_widgets as module
 from backend.app.services.notify_client import NotifyError
 from backend.app.services.notify_widgets import NotifyWidgetService, widget_content
+from backend.tests.schema_image import load_schema
 
 
 def state(**values):
@@ -48,9 +48,7 @@ async def setup(tmp_path, monkeypatch):
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
-    import_all_models()  # ours: the one model registry (upstream imports backend.app.models)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    await load_schema(engine)  # ours: the process's schema image (upstream: create_all per test)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as db:
         db.add(Printer(id=1, name="Printer 1", serial_number="serial1", ip_address="127.0.0.1", access_code="12345678"))

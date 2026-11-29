@@ -115,13 +115,13 @@ async def file_db_session(tmp_path, monkeypatch):
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
     from backend.app.core.credential_config import initialize_credential_config_anchor
-    from backend.app.core.database import Base, configure_sqlite_connection, import_all_models
+    from backend.app.core.database import configure_sqlite_connection
+    from backend.tests.schema_image import load_schema
 
     engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'rollout.db').as_posix()}")
     event.listen(engine.sync_engine, "connect", configure_sqlite_connection)
-    import_all_models()
+    await load_schema(engine)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
         await initialize_credential_config_anchor(conn)
     factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     monkeypatch.setattr(database, "async_session", factory)
