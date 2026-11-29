@@ -5103,6 +5103,7 @@ export default {
       ABORT: 'Abort',
       DISABLE_PURIFICATION: 'Disable Purification for This Print',
       DONT_REMIND_NEXT_TIME: "Don't Remind Me",
+      AMS_RESUME_REMIND: "Ignore. Don't Remind Next Time",
       DBL_CHECK_CANCEL: 'Cancel',
       DBL_CHECK_DONE: 'Done',
       DBL_CHECK_RETRY: 'Retry',

@@ -37,7 +37,7 @@ from backend.app.utils.direct_rack import (
 )
 from backend.app.utils.filename import subtask_name_from_remote_filename
 from backend.app.utils.paho_teardown import retire_paho_client
-from backend.app.utils.printer_models import is_dual_nozzle_model
+from backend.app.utils.printer_models import is_dual_nozzle_model, progress_includes_start_sequence
 from backend.app.utils.timelapse import task_cfg
 from backend.app.utils.tray_ids import (
     A2L_LITE_GLOBAL_BASE,
@@ -8688,6 +8688,7 @@ class BambuMQTTClient:
                         layer_num=self.state.layer_num,
                         total_layers=self.state.total_layers,
                         progress=self.state.progress,
+                        progress_counts_start=progress_includes_start_sequence(self.model),
                     ),
                 }
             )
@@ -9516,8 +9517,24 @@ class BambuMQTTClient:
         """Global tray id for a runout signal — or None rather than a guess.
 
         A spool whose slot was guessed is never zeroed, so ambiguity resolves
-        to None (the event is journaled timeline-only).
+        to None (the event is journaled timeline-only). Every number goes
+        through the printer's ``TrayLayout`` (N01 stage D §7).
         """
+        layout = self.tray_layout()
+        if match.scope == "rack_slot":
+            # A direct rack's AMS 3H / 3P slot k (module 2A): its global tray, only on a rack
+            # that has the slot.
+            rack = layout.rack_unit if layout.direct_rack else None
+            if rack is None or match.slot_in_unit is None or not 0 <= match.slot_in_unit < layout.slot_limit(rack[0]):
+                return None
+            return layout.global_tray_id(rack[0], match.slot_in_unit)
+        if match.scope == "external" and layout.direct_rack:
+            # The unit byte IS the input id there (07Fx, PrintTool 256 - x). A code that names no
+            # source ("the filament specified in the slicer has been used up") is never pinned
+            # on PrintTool 1's input.
+            if match.names_source and match.external_tray is not None and layout.external_in_rack(match.external_tray):
+                return match.external_tray
+            return None
         if match.scope == "external":
             # The code's FE/FF nibble names WHICH external only on machines
             # that have two (H2 left/right). Measured live on an A1 mini
@@ -9533,20 +9550,18 @@ class BambuMQTTClient:
             return match.external_tray
         tn = self.state.tray_now
         if match.scope == "ams_slot":
-            if 0 <= tn <= 15 and tn % 4 == match.slot_in_unit:
+            # The code names the slot within its unit (0700_2k): the loaded tray when it is that
+            # slot of a regular AMS, else the slot of the only AMS listed.
+            if 0 <= tn <= 15 and local_slot(tn) == match.slot_in_unit:
                 return tn
             units = [u for u in self._ams_unit_ids() if u < 16]
             if len(units) == 1:
-                return units[0] * 4 + match.slot_in_unit
+                return layout.global_tray_id(units[0], match.slot_in_unit)
             return None
         # ams_unit / generic scope: only a currently-loaded physical tray is
-        # trustworthy. Same accepted set as the tray-change log gate.
-        if (
-            (0 <= tn <= 15)
-            or (A2L_LITE_GLOBAL_BASE <= tn <= A2L_LITE_GLOBAL_BASE + 3)
-            or (128 <= tn <= 135)
-            or tn == 254
-        ):
+        # trustworthy — the tray-change log gate's set (``TrayLayout.is_journal_tray``),
+        # a direct rack's slots and inputs included.
+        if isinstance(tn, int) and layout.is_journal_tray(tn):
             return tn
         return None
 
@@ -12170,6 +12185,20 @@ class BambuMQTTClient:
 
             case HMSAction.ABORT:
                 ams_control("abort")
+
+            case HMSAction.AMS_RESUME_REMIND:
+                # BS62 DeviceErrorDialog: command_ams_control("resume") with mc_remind_disable — resume,
+                # and the AMS stops reminding of this (DeviceManager command_ams_control options).
+                publish(
+                    {
+                        "print": {
+                            "command": "ams_control",
+                            "param": "resume",
+                            "mc_remind_disable": True,
+                            "sequence_id": "0",
+                        }
+                    }
+                )
 
             case HMSAction.OK_BUTTON:
                 clean_print_error()

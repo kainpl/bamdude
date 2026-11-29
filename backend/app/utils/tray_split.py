@@ -35,11 +35,19 @@ logger = logging.getLogger(__name__)
 TERMINAL_LAYER_NUM = "terminal_layer_num"
 TERMINAL_TOTAL_LAYERS = "terminal_total_layers"
 TERMINAL_PROGRESS = "terminal_progress"
+#: The model's progress percentage counts its start sequence (H3C, N01 stage D §4): the share of
+#: a stopped print is then its layers, never the percentage. Absent from an older event.
+TERMINAL_PROGRESS_COUNTS_START = "terminal_progress_counts_start"
 
 
-def terminal_snapshot_fields(*, layer_num, total_layers, progress) -> dict[str, object]:
+def terminal_snapshot_fields(*, layer_num, total_layers, progress, progress_counts_start=False) -> dict[str, object]:
     """The completion event's copy of the printer's figures — scalars, never the live state."""
-    return {TERMINAL_LAYER_NUM: layer_num, TERMINAL_TOTAL_LAYERS: total_layers, TERMINAL_PROGRESS: progress}
+    return {
+        TERMINAL_LAYER_NUM: layer_num,
+        TERMINAL_TOTAL_LAYERS: total_layers,
+        TERMINAL_PROGRESS: progress,
+        TERMINAL_PROGRESS_COUNTS_START: bool(progress_counts_start),
+    }
 
 
 def _observed_layer(value) -> int | None:
@@ -79,6 +87,8 @@ class CompletionSnapshot:
     progress: float | None = None
     captured_layer: int | None = None
     captured_progress: float | None = None
+    #: The model's percentage counts its start sequence (``TERMINAL_PROGRESS_COUNTS_START``).
+    progress_counts_start: bool = False
 
     @classmethod
     def from_event(cls, data: Mapping | None) -> CompletionSnapshot:
@@ -89,12 +99,24 @@ class CompletionSnapshot:
             progress=_observed_progress(data.get(TERMINAL_PROGRESS)),
             captured_layer=_observed_layer(data.get("last_layer_num")),
             captured_progress=_observed_progress(data.get("last_progress")),
+            progress_counts_start=data.get(TERMINAL_PROGRESS_COUNTS_START) is True,
         )
 
     @property
     def progress_percent(self) -> float | None:
-        """The terminal frame's progress, else the captured one."""
-        return self.progress or self.captured_progress
+        """How far a stopped print got, in percent: the terminal frame's progress, else the captured one.
+
+        On a model whose percentage counts its start sequence (H3C — ~20 % on layer 0) it is the
+        share of layers instead, from the one boundary ``printed_bound`` chooses — a layer past
+        the plate's count is no boundary there either. No boundary or no layer count: None, an
+        unknown share, never a guessed one (upstream's "0 before layer 1").
+        """
+        if not self.progress_counts_start:
+            return self.progress or self.captured_progress
+        bound = printed_bound(completed=False, snapshot=self)
+        if bound.layer and self.total_layers:
+            return 100.0 * bound.layer / self.total_layers
+        return None
 
 
 @dataclass(frozen=True)
