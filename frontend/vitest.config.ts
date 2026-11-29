@@ -17,6 +17,9 @@ export default defineConfig({
   plugins: [react()],
   test: {
     maxWorkers: process.env.CI ? undefined : localWorkers,
+    // Console output only for a failing test: thousands of passing tests' logs buried the
+    // failures and made the CI log itself slow to write (upstream e290a57c8).
+    silent: 'passed-only',
     globals: true,
     environment: 'jsdom',
     environmentOptions: {

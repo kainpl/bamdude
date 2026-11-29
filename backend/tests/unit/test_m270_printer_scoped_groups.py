@@ -8,8 +8,6 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from backend.app.migrations import m270_printer_scoped_groups as m270
 
-pytestmark = pytest.mark.asyncio
-
 
 async def test_the_upgrade_adds_the_flag_and_both_tables_and_runs_twice():
     engine = create_async_engine("sqlite+aiosqlite://")

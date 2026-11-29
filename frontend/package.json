@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build && npm run build:part-render && npm run check:baseline",
     "build:part-render": "node scripts/build-part-render.mjs",
     "check:baseline": "node scripts/check-browser-baseline.mjs",
-    "lint": "eslint .",
+    "lint": "eslint . --cache --cache-location node_modules/.cache/eslint/ --concurrency auto",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
     "start": "vite build && vite preview",

@@ -84,14 +84,36 @@ indent-style = "space"
 skip-magic-trailing-comma = false
 line-ending = "auto"
 
+# The ONE pytest configuration: `pytest` from the repository root, `pytest backend/tests/...`,
+# CI's PostgreSQL job (run from backend/) and an IDE's test explorer all read this table.
+# There was a second one in backend/tests/pytest.ini until 2026-11-29 (upstream 354200511,
+# adapted): a run given a path read that one, a bare run this one — two different suites.
 [tool.pytest.ini_options]
 testpaths = ["backend/tests"]
-python_files = ["test_*.py"]
-python_functions = ["test_*"]
+# ⚠️ The timeout is here, not in the command, so it protects everybody.
+# A hung test without it is not a failure but silence: on 2026-09-17 a full run
+# sat for an hour before it was killed by hand, and pytest never named the test
+# because the summary only prints at the end. `thread` is the only method
+# Windows has. 300s is far above any honest test here; CI passes a tighter one.
+addopts = "--timeout=300 --timeout-method=thread"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 filterwarnings = [
-    "ignore::DeprecationWarning",
+    'ignore::DeprecationWarning',
+    'ignore::sqlalchemy.exc.SAWarning',
+    # Coroutines created by mocks that are intentionally not awaited (expected in unit tests).
+    'ignore:coroutine.*was never awaited:RuntimeWarning',
+    # aiosqlite's worker thread occasionally fires a callback into a pytest event loop that
+    # has already closed between tests. ⚠️ This hides every such warning: count them with
+    # `-W default::pytest.PytestUnhandledThreadExceptionWarning`, never by grepping a log.
+    'ignore:.*Event loop is closed.*:pytest.PytestUnhandledThreadExceptionWarning',
+    # Starlette >= 1.1 warns at import of starlette.testclient (a UserWarning subclass, not a
+    # DeprecationWarning) asking to migrate to `httpx2`; matched by message, nothing actionable.
+    'ignore:Using .httpx. with .starlette.testclient. is deprecated',
 ]
 markers = [
-    "docker: marks tests that run in Docker integration environment",
+    "unit: Unit tests (fast, no external deps)",
+    "integration: Integration tests (slower, test full API)",
+    'slow: Slow tests (skip with -m "not slow")',
+    "postgres: End-to-end scenarios against a real PostgreSQL server. Needs TEST_POSTGRES_URL and WIPES every table in that database's public schema; skipped when the variable is unset.",
 ]

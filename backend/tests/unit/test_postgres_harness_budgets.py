@@ -1,8 +1,8 @@
 """An outer watchdog must let a nested PostgreSQL suite report and reap its child."""
 
 import ast
-import configparser
 import shlex
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -25,11 +25,8 @@ def nested_budgets(source, default):
 
 
 def test_outer_watchdogs_leave_nested_suites_time_to_report_their_result():
-    config = configparser.ConfigParser()
-    config.read(ROOT / "backend/tests/pytest.ini", encoding="utf-8")
-    default = next(
-        int(arg.split("=", 1)[1]) for arg in shlex.split(config["pytest"]["addopts"]) if arg.startswith("--timeout=")
-    )
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["pytest"]["ini_options"]
+    default = next(int(arg.split("=", 1)[1]) for arg in shlex.split(config["addopts"]) if arg.startswith("--timeout="))
     source = (ROOT / "backend/tests/integration/test_postgres_scenarios.py").read_text(encoding="utf-8")
     budgets = list(nested_budgets(source, default))
     assert budgets, "the nested-suite guard must inspect actual subprocess launches"

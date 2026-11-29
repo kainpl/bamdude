@@ -26,7 +26,7 @@ from backend.app.models.user import User
 from backend.app.services.printer_queues import ensure_printer_queue
 from backend.tests.integration.queue_test_database import test_engine  # noqa: F401
 
-pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
+pytestmark = pytest.mark.integration
 
 Step = Callable[[object], Awaitable[object]]
 
