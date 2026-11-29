@@ -41,7 +41,10 @@ class ExternalLinkBadge(Base):
     __tablename__ = "external_link_badges"
 
     link_id: Mapped[int] = mapped_column(ForeignKey("external_links.id", ondelete="CASCADE"), primary_key=True)
-    count: Mapped[int] = mapped_column(Integer, default=0)
+    # The server default is m267's ``DEFAULT 0``: a fresh install and a migrated or
+    # imported database carry one and the same column (the PostgreSQL import verifier
+    # compares them, and a mismatch keeps the import in repair).
+    count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # When the app last reported, naive UTC stamped by the writer (never a server default:
     # that is local time on a PostgreSQL whose timezone is not UTC).
     updated_at: Mapped[datetime] = mapped_column(DateTime)
