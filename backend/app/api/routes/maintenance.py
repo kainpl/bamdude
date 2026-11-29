@@ -816,19 +816,22 @@ def _maintenance_overview(printer, total_hours, all_types, existing_items, now):
             last_performed_at = None
 
         # A model's own task never performed counts from when the printer was added, not from
-        # "never" — or a new H3C opens with every calendar task overdue. Read here, never written
-        # (the overview is a read). Hours-based ones start at hour 0, as upstream (stage D §12).
-        if last_performed_at is None and (maint_type.type_code or "") in _MODEL_ONLY_CODES:
-            last_performed_at = getattr(printer, "created_at", None)
+        # "never" — or a new H3C opens with every calendar task overdue. A clock only: the
+        # answer's last_performed_at stays empty, no performance is claimed and nothing is
+        # written (the overview is a read; acceptance A1-02). Hours-based ones start at hour 0,
+        # as upstream (stage D §12).
+        clock_start = last_performed_at
+        if clock_start is None and (maint_type.type_code or "") in _MODEL_ONLY_CODES:
+            clock_start = getattr(printer, "created_at", None)
 
         # Calculate status based on interval type
         if interval_type == "days":
             # Time-based: calculate days since last performed
-            if last_performed_at:
+            if clock_start:
                 # DB stores naive datetimes; treat as UTC for comparison
-                if last_performed_at.tzinfo is None:
-                    last_performed_at = last_performed_at.replace(tzinfo=timezone.utc)
-                days_since = (now - last_performed_at).total_seconds() / 86400.0
+                if clock_start.tzinfo is None:
+                    clock_start = clock_start.replace(tzinfo=timezone.utc)
+                days_since = (now - clock_start).total_seconds() / 86400.0
             else:
                 # Never performed - consider it due
                 days_since = interval + 1

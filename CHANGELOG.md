@@ -399,7 +399,7 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - **The A2L gets its own HMS buttons.** Its faults offered only the buttons every model shares; the 296 of its own Bambu publishes are now in.
 - **"Ignore. Don't Remind Next Time" works on an AMS fault.** Bambu Studio 02.09's button resumes the AMS and stops the reminder; BamDude did not know the button and showed nothing for it.
-- **An external spool that runs out is recognised from the printer's full error code too.** Every printer reports it twice — a full code and a short one — and only the short one was read; the event and its kind are the same as before.
+- **A filament that failed to feed from an AMS is no longer booked as a run-out spool.** "Failed to feed the AMS A Slot 1 filament" was read as the reel running out, so fitting another reel after it booked the old one as empty though it was not; it is now only a mark in the print's timeline. "Failed to pull out the filament" is no run-out at all.
 - **Saving a calibration result selects it on the slot that was calibrated.** On a second, third or fourth AMS the result was selected on another slot: the printer takes a slot number within its unit, and BamDude sent the slot's number across all units.
 - **An automatic calibration of several filaments saves each result under its own filament.** Every result of the session was saved as the first filament's.
 - **Automatic flow-rate calibration starts as Bambu Studio starts it.** It sent the command of the pressure-advance calibration; it now sends Bambu Studio's flow-rate calibration and asks for its result in the same way.

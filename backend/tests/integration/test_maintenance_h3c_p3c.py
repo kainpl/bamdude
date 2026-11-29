@@ -92,6 +92,8 @@ async def test_a_new_h3c_s_calendar_tasks_count_from_when_it_was_added(async_cli
     rails = (await _codes(async_client, printer.id))["h3c_lubricate_xy_rails"]
     assert rails["is_due"] is False
     assert 29.0 < rails["days_until_due"] <= 30.0
+    # A clock only: no performance is claimed (acceptance A1-02).
+    assert rails["last_performed_at"] is None
 
 
 @pytest.mark.asyncio

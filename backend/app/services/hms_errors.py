@@ -213,9 +213,13 @@ def classify_runout_ecode(full_code: str) -> RunoutMatch | None:
             kind, transitional = _AMS_SLOT_RUNOUT_SUFFIXES[code[8:]]
             if code[4:6] in ("20", "21", "22", "23"):
                 return RunoutMatch(kind, "ams_slot", int(code[4:6], 16) - 0x20, None, transitional)
-            if code[4:6] == "70":
-                # Unit-scoped phrasing ("put a new filament into the same slot").
-                return RunoutMatch(kind, "ams_unit", None, None, True)
+            if code[4:6] == "70" and code[8:] == "00020005":
+                # "Failed to feed the AMS A Slot 1 filament" (every BS62 catalogue, H3C / P3C
+                # included): a feed failure, not a runout. A reel's end can present as one, so a
+                # timeline marker — never a zero correction, the A1 holder jam's rule and the
+                # rack's 2A0k8006 (N01 D acceptance A1-01). Part 70's 00020001 ("Failed to pull
+                # out the filament") is no runout at all and falls through to None.
+                return RunoutMatch("ambiguous", "ams_unit", None, None, False)
             return None
         if code.startswith("070070") and code[8:] == "00020007":
             # Unit-scoped generic ("put a new filament into the same slot in
