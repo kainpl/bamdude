@@ -50,7 +50,8 @@ export function PurgeArchivesModal({ onClose }: PurgeArchivesModalProps) {
   });
 
   const runMutation = useMutation({
-    mutationFn: () => api.runArchiveCleanup(days ?? undefined),
+    // The age the shown preview was made for, never one still being typed.
+    mutationFn: () => api.runArchiveCleanup(debouncedDays ?? undefined),
     onSuccess: (res) => {
       showToast(
         t('archivePurge.toast.success', {
@@ -74,7 +75,14 @@ export function PurgeArchivesModal({ onClose }: PurgeArchivesModalProps) {
   const archives = preview?.archives ?? 0;
   const groups = preview?.groups ?? 0;
   const bytes = preview?.bytes ?? 0;
-  const canConfirm = days !== null && days >= 1 && archives > 0 && !runMutation.isPending;
+  // Only once the preview is for the age in the field: the count the user confirms is the one shown.
+  const canConfirm =
+    days !== null &&
+    days >= 1 &&
+    days === debouncedDays &&
+    !previewQuery.isFetching &&
+    archives > 0 &&
+    !runMutation.isPending;
 
   return (
     <Modal

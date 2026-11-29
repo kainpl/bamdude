@@ -398,6 +398,8 @@ The configuration editor preserves the quantities and descriptions of other save
 
 ### Fixed
 
+- **"Cleanup stored 3MF files" clears the age its preview counts.** On the Archives page the button ran with the age still being typed, while the count on it came from the age before; it now waits for the preview of the age in the field and clears that age.
+- **Deleting a printer no longer leaves its spools shown as loaded.** Its slot assignments go with it in both inventory modes, but the pages kept the old list until they were reloaded; they read it again now.
 - **The A2L gets its own HMS buttons.** Its faults offered only the buttons every model shares; the 296 of its own Bambu publishes are now in.
 - **"Ignore. Don't Remind Next Time" works on an AMS fault.** Bambu Studio 02.09's button resumes the AMS and stops the reminder; BamDude did not know the button and showed nothing for it.
 - **A filament that failed to feed from an AMS is no longer booked as a run-out spool.** "Failed to feed the AMS A Slot 1 filament" was read as the reel running out, so fitting another reel after it booked the old one as empty though it was not; it is now only a mark in the print's timeline, on every slot of every AMS and AMS-HT. "Failed to pull out the filament" is no run-out at all.

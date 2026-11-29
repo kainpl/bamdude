@@ -6,6 +6,7 @@ import { api, ApiError } from '../api/client';
 import type { WLEDConfig, WLEDPreset, WLEDPresets } from '../api/client';
 import { Button } from './Button';
 import { Card, CardContent, CardHeader } from './Card';
+import { Select } from './Select';
 import { useToast } from '../contexts/ToastContext';
 import { registerSettingsSearch } from '../lib/settingsSearch';
 
@@ -224,7 +225,7 @@ export function WLEDSettings() {
               <CardContent className="space-y-4">
                 <label className="block">
                   <span className="block text-sm text-bambu-gray mb-1">{t('wled.printer')}</span>
-                  <select
+                  <Select
                     aria-label={t('wled.printer')}
                     value={printerId ?? ''}
                     onChange={(event) => {
@@ -232,10 +233,10 @@ export function WLEDSettings() {
                       selectedPrinterId.current = Number(event.target.value);
                       setPrinterId(selectedPrinterId.current);
                     }}
-                    className="w-full bg-bambu-dark border border-bambu-dark-tertiary rounded-lg px-3 py-2 text-white"
+                    className="w-full"
                   >
                     {printers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                  </select>
+                  </Select>
                 </label>
 
                 <label className="flex items-center gap-3 text-white">
@@ -323,16 +324,16 @@ export function WLEDSettings() {
                         <div key={key}>
                           <span className="block text-sm text-bambu-gray mb-1">{t(`wled.status.${key}`)}</span>
                           <div className="flex gap-2">
-                            <select
+                            <Select
                               aria-label={t(`wled.status.${key}`)}
                               value={selected ?? ''}
                               onChange={(event) => setPreset(key, event.target.value)}
-                              className="min-w-0 flex-1 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg px-3 py-2 text-white"
+                              className="min-w-0 flex-1"
                             >
                               <option value="">{t('wled.noPreset')}</option>
                               {missing && <option value={selected!}>{t('wled.savedUnavailable', { id: selected })}</option>}
                               {presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name} ({preset.id})</option>)}
-                            </select>
+                            </Select>
                             <Button
                               type="button"
                               size="sm"

@@ -240,10 +240,10 @@ describe('tile controls', () => {
     const { unmount } = renderWall({ controlsMode: 'hover' });
     await screen.findByRole('button', { name: 'Stop' });
     const hover = screen.getByTestId('camwall-tile-controls').className;
-    expect(hover).toContain('opacity-0');
+    // Hidden only where a pointer can hover: on a touch screen the hiding half never applies.
+    expect(hover).toContain('can-hover:opacity-0');
+    expect(hover).not.toMatch(/(?:^|\s)opacity-0(?:\s|$)/);
     expect(hover).toContain('group-hover:opacity-100');
-    // No hover on a touch screen: shown there all the same.
-    expect(hover).toContain('[@media(hover:none)]:opacity-100');
     unmount();
 
     renderWall({ controlsMode: 'always' });

@@ -72,8 +72,11 @@ export function SpoolmanSettings() {
     if (settings) {
       setLocalEnabled(settings.spoolman_enabled === 'true');
       const savedUrl = settings.spoolman_url || '';
+      // The previous saved address is read NOW: the updater runs at the next render,
+      // after the ref below already holds the new one, and would then keep '' for good.
+      const previousSavedUrl = savedUrlRef.current;
       setLocalUrl((current) =>
-        savedUrlRef.current === null || current === savedUrlRef.current ? savedUrl : current,
+        previousSavedUrl === null || current === previousSavedUrl ? savedUrl : current,
       );
       savedUrlRef.current = savedUrl;
       setLocalSyncMode(settings.spoolman_sync_mode || 'auto');
