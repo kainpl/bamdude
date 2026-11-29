@@ -9549,19 +9549,31 @@ class BambuMQTTClient:
                 return vt_ids[0]
             return match.external_tray
         tn = self.state.tray_now
+        units_listed = self._ams_unit_ids()
+        named_unit = match.unit if match.unit is not None and match.unit in units_listed else None
         if match.scope == "ams_slot":
-            # The code names the slot within its unit (0700_2k): the loaded tray when it is that
-            # slot of a regular AMS, else the slot of the only AMS listed.
+            # The code names its unit and slot (07uu_2k: "AMS B Slot 4"; 18uu_20: AMS-HT): that
+            # tray, when the printer lists the unit and the unit has the slot.
+            if named_unit is not None:
+                if match.slot_in_unit is None or not 0 <= match.slot_in_unit < layout.slot_limit(named_unit):
+                    return None
+                return layout.global_tray_id(named_unit, match.slot_in_unit)
+            # A unit the printer does not list under that number (the A2L's AMS Lite reports as
+            # unit 0 and is listed as 16): the loaded tray when it is that slot of a regular AMS,
+            # else the slot of the only AMS listed — the reading before units were named.
             if 0 <= tn <= 15 and local_slot(tn) == match.slot_in_unit:
                 return tn
-            units = [u for u in self._ams_unit_ids() if u < 16]
+            units = [u for u in units_listed if u < 16]
             if len(units) == 1:
                 return layout.global_tray_id(units[0], match.slot_in_unit)
             return None
         # ams_unit / generic scope: only a currently-loaded physical tray is
         # trustworthy — the tray-change log gate's set (``TrayLayout.is_journal_tray``),
-        # a direct rack's slots and inputs included.
+        # a direct rack's slots and inputs included. A code that names a listed unit takes
+        # the loaded tray only when it is a tray of that unit.
         if isinstance(tn, int) and layout.is_journal_tray(tn):
+            if named_unit is not None and layout.slot_key(tn)[0] != named_unit:
+                return None
             return tn
         return None
 

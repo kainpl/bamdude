@@ -105,12 +105,19 @@ def test_what_is_not_a_runout(code):
 
 
 def test_an_ams_feed_failure_is_ambiguous_and_a_failed_unload_is_no_runout():
-    """0700_7000_0002_0005 "Failed to feed the AMS A Slot 1 filament" (every catalogue, H3C / P3C
-    included) and 0700_7000_0002_0001 "Failed to pull out … from the extruder" were read as runouts
-    since August — a failed feed then booked the old reel as empty once another was fitted
-    (acceptance A1-01). The same rule as the rack's 2A0k8006."""
+    """0700_7000_0002_0005 "Failed to feed the AMS A Slot 1 filament" (the newer catalogues, H3C /
+    P3C included; "… the filament outside the AMS" on the X1 / P1) and 0700_7000_0002_0001 "Failed
+    to pull out … from the extruder" were read as runouts since August — a failed feed then booked
+    the old reel as empty once another was fitted (acceptance A1-01). The same rule as the rack's
+    2A0k8006; part 70 does not name a slot on every model, so it stays the unit's."""
     feed = classify_runout_ecode("0700700000020005")
-    assert (feed.kind, feed.scope, feed.transitional) == ("ambiguous", "ams_unit", False)
+    assert (feed.kind, feed.scope, feed.slot_in_unit, feed.unit, feed.transitional) == (
+        "ambiguous",
+        "ams_unit",
+        None,
+        0,
+        False,
+    )
     assert classify_runout_ecode("0700700000020001") is None
     # The unit's own "put a new filament into the same slot" keeps its row.
     assert classify_runout_ecode("0700700000020007").kind == "pause"

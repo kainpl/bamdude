@@ -5884,10 +5884,20 @@ class TestRunoutDetector:
         kinds = [call[0][1] for call in client.on_usage_event.call_args_list]
         assert kinds == ["ambiguous", "external"]
 
-    def test_slot_is_not_guessed_with_two_units_and_mismatched_tray_now(self, client):
+    def test_with_two_units_the_code_s_unit_decides_not_the_loaded_tray(self, client):
+        """0700_2000_0002_0001 is "AMS A Slot 1 filament has run out": unit A's slot 1 (tray 0),
+        whatever tray is loaded — the unit byte names it (Bambu's catalogue), so it is no guess."""
+        client.state.raw_data["ams"]["ams"].append({"id": 1, "tray": [{"id": 1, "tray_uuid": ""}]})
+        client.state.tray_now = 5  # unit 1 slot 1
+        client._process_message(self._hms_push(0x07002000, 0x00020001))
+        assert client.on_usage_event.call_count == 1
+        assert client.on_usage_event.call_args[0] == ("runout", "pause", 0, 42)
+
+    def test_slot_is_not_guessed_when_the_code_s_unit_is_not_listed(self, client):
+        """AMS C's code on a printer listing units A and B, loaded tray elsewhere: no tray."""
         client.state.raw_data["ams"]["ams"].append({"id": 1, "tray": [{"id": 1, "tray_uuid": ""}]})
         client.state.tray_now = 5  # unit 1 slot 1 — does not match slot_in_unit 0
-        client._process_message(self._hms_push(0x07002000, 0x00020001))
+        client._process_message(self._hms_push(0x07022000, 0x00020001))
         assert client.on_usage_event.call_count == 1
         assert client.on_usage_event.call_args[0] == ("runout", "pause", None, 42)
 
