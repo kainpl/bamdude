@@ -226,6 +226,14 @@ async def test_engine(monkeypatch):
     needs a background job's result awaits the job's task and reads the
     endpoint once afterwards (``integration/test_slice_api.py::_wait_for_job``);
     it does not poll over HTTP while the job runs.
+
+    And the sharpest: a query CANCELLED mid-flight — an ``asyncio.timeout``
+    or a deadline landing inside it — invalidates that one connection, and an
+    in-memory database dies with its connection. Every later read, the test's
+    own session included, finds "no such table" (proven 2026-11-29). A test
+    whose deadline can land inside a query runs on a file-backed SQLite of its
+    own, as production does
+    (``unit/services/test_credential_rollout.py::file_db_session``).
     """
     engine = create_async_engine(TEST_DATABASE_URL, echo=False)
 
