@@ -107,7 +107,9 @@ fast-simplification>=0.1.0
 # ModuleNotFoundError without it. Needed by services/plate_thumbnail.py, which
 # reloads the sliced 3MF's own mesh to render missing plate_N.png thumbnails
 # server-side (BS/Orca sidecar CLIs skip them in headless --export-3mf).
-lxml>=5.0
+# 6.2.1 shipped no Windows wheel for Python 3.14 (2026-11-29): pip built it from
+# source and the install failed; 6.2.0 has them, a later release is taken as usual.
+lxml>=5.0,!=6.2.1
 
 # First-page thumbnails of library PDFs. Python bindings with a bundled PDFium,
 # no further dependency, wheels for every platform BamDude runs on (glibc and
