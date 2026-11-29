@@ -19,13 +19,22 @@ NAME = "jar - X1.3mf"
 
 
 def _project(marker: str) -> bytes:
+    """The same bytes for the same marker: the entries carry a fixed time, not the clock's.
+
+    The tests compare a stored file with a second ``_project`` call; with the clock's time
+    a 2-second boundary between the two calls made them differ (red once in CI, 2026-11-30).
+    """
     buffer = io.BytesIO()
+    fixed = (2026, 1, 1, 0, 0, 0)
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr(
-            "[Content_Types].xml",
+            zipfile.ZipInfo("[Content_Types].xml", date_time=fixed),
             '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
         )
-        archive.writestr("Metadata/model_settings.config", f"<config><!-- {marker} --></config>")
+        archive.writestr(
+            zipfile.ZipInfo("Metadata/model_settings.config", date_time=fixed),
+            f"<config><!-- {marker} --></config>",
+        )
     return buffer.getvalue()
 
 
