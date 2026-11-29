@@ -10,12 +10,23 @@ on:
         type: string
         required: false
         default: ""
+      macos:
+        # full: both macOS rows. core: Apple Silicon only — ci.yml's macos-tier decides; Intel Mac runs on a push to
+        # dev/main, on a PR touching the pin, requirements or the runtime, and on a dispatch that asks for it.
+        # Any other caller (node-pin.yml) gets the full matrix.
+        description: "full or core"
+        type: string
+        required: false
+        default: full
 
 permissions:
   contents: read
 
 env:
   PYTHON_VERSION: "3.12"
+  # The runners' network to PyPI fails now and then (DNS, resets): pip retries instead of failing the row.
+  PIP_RETRIES: "10"
+  PIP_TIMEOUT: "60"
 
 jobs:
   smoke:
@@ -24,16 +35,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # runner -> the platform it promises (spec D8); every platform of PLATFORMS has a row here or the armv7 job,
-        # which test_part_render_smoke_covers_every_platform.py checks. macos-latest is arm64: Intel Mac has its own
+        # runner -> the platform it promises (spec D8); every platform of PLATFORMS has a row here, in smoke-macos or
+        # the armv7 job, which test_part_render_smoke_covers_every_platform.py checks. macos-latest is arm64: Intel Mac has its own
         # runner (consilium NL-R3); macos-15-intel because most Intel Macs cannot run macOS 26.
         include:
           - { os: ubuntu-latest, platform: linux-x64 }
           - { os: ubuntu-24.04-arm, platform: linux-arm64 }
           - { os: windows-latest, platform: win-x64 }
           - { os: macos-latest, platform: darwin-arm64 }
-          - { os: macos-15-intel, platform: darwin-x64 }
-    steps:
+    steps: &smoke-steps
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
@@ -48,6 +58,10 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -73,10 +87,24 @@ jobs:
         run: python -m backend.app.part_render_probe render --report probe-report.json
       - name: Keep the probe report
         if: always()
+        # The report is evidence, not the check: an upload the runner's network refuses fails no row.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: part-render-${{ matrix.platform }}
           path: probe-report.json
+
+  smoke-macos:
+    # Intel Mac (same steps): its runners queue longest, so it runs when a change can break it or a release is cut.
+    if: inputs.macos != 'core'
+    name: Part Render Smoke (${{ matrix.platform }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15-intel, platform: darwin-x64 }
+    steps: *smoke-steps
 
   armv7:
     name: Part Render Smoke (linux/arm/v7, QEMU)
@@ -99,6 +127,7 @@ jobs:
         run: docker run --rm --platform linux/arm/v7 -e REPORT=/src/probe-report.json -v "$PWD:/src" -w /src debian:trixie-slim sh scripts/ci/part_render_armv7_smoke.sh
       - name: Keep the probe report
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: part-render-armv7

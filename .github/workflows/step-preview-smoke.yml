@@ -12,6 +12,14 @@ on:
         type: string
         required: false
         default: ""
+      macos:
+        # full: every macOS row. core: Apple Silicon at the CI's own Python only (darwin-arm64-cp312) — ci.yml's
+        # macos-tier decides; the rest of macOS runs on a push to dev/main, on a PR touching pins, requirements or
+        # runtime, and on a dispatch that asks for it. Any other caller gets the full matrix.
+        description: "full or core"
+        type: string
+        required: false
+        default: full
 
 permissions:
   contents: read
@@ -20,13 +28,17 @@ jobs:
   smoke:
     name: STEP Preview Smoke (${{ matrix.key }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    env:
+    env: &smoke-env
       BAMDUDE_REQUIRE_CAD: "1"
+      # The runners' network to PyPI fails now and then (DNS, resets): pip retries instead of failing the row.
+      PIP_RETRIES: "10"
+      PIP_TIMEOUT: "60"
     strategy:
       fail-fast: false
       matrix:
         # runner -> the bundle key it promises; test_step_preview_smoke_covers_every_key.py checks every key of
-        # backend/app/data/step_runtime_manifest.json has exactly one row. macos-latest is arm64, macos-15-intel x64.
+        # backend/app/data/step_runtime_manifest.json has exactly one row here or in smoke-macos. macos-latest is
+        # arm64, macos-15-intel x64.
         include:
           - { os: ubuntu-latest, python: "3.12", key: linux-x64-cp312 }
           - { os: ubuntu-latest, python: "3.13", key: linux-x64-cp313 }
@@ -38,12 +50,7 @@ jobs:
           - { os: windows-latest, python: "3.13", key: win-x64-cp313 }
           - { os: windows-latest, python: "3.14", key: win-x64-cp314 }
           - { os: macos-latest, python: "3.12", key: darwin-arm64-cp312 }
-          - { os: macos-latest, python: "3.13", key: darwin-arm64-cp313 }
-          - { os: macos-latest, python: "3.14", key: darwin-arm64-cp314 }
-          - { os: macos-15-intel, python: "3.12", key: darwin-x64-cp312 }
-          - { os: macos-15-intel, python: "3.13", key: darwin-x64-cp313 }
-          - { os: macos-15-intel, python: "3.14", key: darwin-x64-cp314 }
-    steps:
+    steps: &smoke-steps
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
@@ -96,10 +103,30 @@ jobs:
         run: python -m backend.app.step_render_probe | tee step-probe.json
       - name: Keep the probe report
         if: always()
+        # The report is evidence, not the check: an upload the runner's network refuses fails no row.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: step-preview-${{ matrix.key }}
           path: step-probe.json
+
+  smoke-macos:
+    # The rest of macOS (spec §9 rows, same steps): queued and networked worst of all runners, so they run when a
+    # change can break them or a release is cut — see the macos input.
+    if: inputs.macos != 'core'
+    name: STEP Preview Smoke (${{ matrix.key }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    env: *smoke-env
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, python: "3.13", key: darwin-arm64-cp313 }
+          - { os: macos-latest, python: "3.14", key: darwin-arm64-cp314 }
+          - { os: macos-15-intel, python: "3.12", key: darwin-x64-cp312 }
+          - { os: macos-15-intel, python: "3.13", key: darwin-x64-cp313 }
+          - { os: macos-15-intel, python: "3.14", key: darwin-x64-cp314 }
+    steps: *smoke-steps
 
   armv7:
     # No CAD build exists for 32-bit armhf (spec Q2): the helper must say so as exit 3 BEFORE any download — that
