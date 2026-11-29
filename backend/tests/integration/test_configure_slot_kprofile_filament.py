@@ -21,7 +21,7 @@ _PARAMS = {
 }
 
 
-async def _configure(async_client, printer, **extra) -> MagicMock:
+async def _configure(async_client, printer, *, ams_id=0, slot_id=1, **extra) -> MagicMock:
     client = MagicMock()
     client.ams_set_filament_setting.return_value = True
     client.extrusion_cali_sel.return_value = True
@@ -32,7 +32,7 @@ async def _configure(async_client, printer, **extra) -> MagicMock:
         manager.get_status.return_value = None
         manager.get_model.return_value = "P1S"
         response = await async_client.post(
-            f"/api/v1/printers/{printer.id}/slots/0/1/configure", params={**_PARAMS, **extra}
+            f"/api/v1/printers/{printer.id}/slots/{ams_id}/{slot_id}/configure", params={**_PARAMS, **extra}
         )
     assert response.status_code == 200, response.text
     return client
@@ -59,3 +59,15 @@ async def test_a_typed_k_value_is_filed_under_the_filament_id(async_client, prin
     printer = await printer_factory(name="P1S", model="P1S")
     client = await _configure(async_client, printer, k_value=0.031, kprofile_filament_id="GFSL99")
     assert client.extrusion_cali_set.call_args.kwargs["filament_id"] == "GFL99"
+
+
+@pytest.mark.asyncio
+async def test_a_typed_k_value_on_an_ams_ht_reaches_its_slot(async_client, printer_factory):
+    """An AMS-HT slot's global tray is its unit id (Studio's ``GetTrayIdByAmsSlotId``): 128, not 0.
+
+    The direct K counted the tray by hand (``(ams - 128) * 4 + slot``) and sent
+    an AMS-HT's K to slot 1 of AMS A (N01 stage C, §11.6 — every printer).
+    """
+    printer = await printer_factory(name="P1S", model="P1S")
+    client = await _configure(async_client, printer, ams_id=128, slot_id=0, k_value=0.031, cali_idx=-1)
+    assert client.extrusion_cali_set.call_args.kwargs["tray_id"] == 128
