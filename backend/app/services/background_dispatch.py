@@ -727,7 +727,6 @@ async def _calibration_targets(
         ams_raw = ams_raw.get("ams", [])
     if not isinstance(ams_raw, list):
         ams_raw = []
-    from backend.app.services import direct_rack_gate
     from backend.app.services.printer_manager import tray_layout_of
     from backend.app.utils.tray_ids import external_slot_index
 
@@ -763,10 +762,8 @@ async def _calibration_targets(
             global_slot = layout.global_tray_id(ams_id, slot_id)
             if used_global is not None and global_slot not in used_global:
                 continue
-            # A direct rack's slot binds its K-profile by ``nozzle_pos`` (Studio):
-            # N01 stage C. Not a target until then.
-            if direct_rack_gate.is_rack_slot(layout, ams_id, slot_id):
-                continue
+            # A direct rack's slot is a target like any (N01 stage C): the client
+            # selects its K in Studio's form, by the slot's hotend's spec.
             tray_info_idx = tray.get("tray_info_idx") or ""
             # The nozzle THIS slot feeds — diameter and flow type included.
             nozzle = slot_nozzle(state, ams_id, slot_id)
@@ -811,8 +808,10 @@ async def _calibration_targets(
                 vt_id = int(vt.get("id", -1))
             except (TypeError, ValueError):
                 continue
-            if vt_id not in (254, 255) or layout.direct_rack:
-                # Every input of a direct rack is a rack slot (stage C, as above).
+            # A direct rack: each PrintTool's input 247-255; elsewhere 254 / 255.
+            if (layout.direct_rack and not layout.external_in_rack(vt_id)) or (
+                not layout.direct_rack and vt_id not in (254, 255)
+            ):
                 continue
             ext_slot = external_slot_index(vt_id)  # 254→0, 255→1
             tray_info_idx = vt.get("tray_info_idx") or ""

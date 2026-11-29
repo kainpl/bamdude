@@ -19,6 +19,10 @@ class KProfile(BaseModel):
     ams_id: int = 0  # AMS unit ID
     tray_id: int = -1  # AMS tray ID (-1 if not linked)
     setting_id: str | None = None  # Unique setting identifier
+    # A direct rack (H3C, P3C): the hotend that measured the row — ``0x10 + addr`` and its
+    # serial; -1 / "" elsewhere. Provenance only: the PrintTool tabs filter by it.
+    nozzle_pos: int = -1
+    nozzle_sn: str = ""
 
 
 class KProfileCreate(BaseModel):
@@ -35,6 +39,9 @@ class KProfileCreate(BaseModel):
     ams_id: int = 0
     tray_id: int = -1
     setting_id: str | None = None
+    # A direct rack: the PrintTool's hotend the row is for (``0x10 + addr``, its serial).
+    nozzle_pos: int | None = None
+    nozzle_sn: str | None = None
 
 
 class KProfilesResponse(BaseModel):
@@ -58,6 +65,9 @@ class KProfilesResponse(BaseModel):
     # on the printer schema would make a Pydantic model reach into
     # ``printer_manager``. False when the printer has not spoken yet.
     supports_flow_type: bool = False
+    # A direct rack (H3C / P3C): its PrintTools, Studio's history tabs "All, 1..N"
+    # (``DevNozzleRack::GetTotalRackNozzleCount`` — the printer's inputs); 0 elsewhere.
+    print_tool_count: int = 0
 
 
 class KProfileDelete(BaseModel):
@@ -69,6 +79,9 @@ class KProfileDelete(BaseModel):
     nozzle_diameter: str  # e.g., "0.4"
     filament_id: str  # Bambu filament identifier
     setting_id: str | None = None  # Setting ID (for X1C series)
+    # A direct rack: the row's hotend, sent as Studio sends it (``nozzle_pos_id >= 0``).
+    nozzle_pos: int | None = None
+    nozzle_sn: str | None = None
 
 
 class KProfileNote(BaseModel):

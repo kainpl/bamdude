@@ -285,15 +285,16 @@ export function acceptsSlot(layout: TrayLayout, amsId: number, trayId: number): 
 }
 
 /**
- * Whether a stage-C printer command — load, unload, an RFID re-read, drying, the
- * K-profile — on slot (amsId, trayId) is withheld (the backend's
- * `services/direct_rack_gate`): a rack AMS's slot, or a direct rack's external
- * input. The slot's filament setting is not withheld (N01 stage B sends it in
- * Bambu Studio's form).
+ * A unit's drying ceiling by its type (Bambu Studio's `DevDryer` ranges): an AMS-HT
+ * and an AMS 3H 85 °C, the P3C "ht" module on an AMS 3P 75 °C, an AMS 2 Pro 65 °C.
+ * `moduleType` (n3f / n3s) decides for a regular unit the printer named.
  */
-export function slotCommandWithheld(layout: TrayLayout, amsId: number): boolean {
-  if (isZmulti(layoutAmsType(layout, amsId))) return true;
-  return amsId === EXTERNAL_AMS_ID && layout.directRack;
+export function dryingCeiling(amsId: number, amsType?: number | null, moduleType?: string | null): number {
+  const kind = amsTypeOf(amsId, amsType);
+  if (kind === AmsType.ZMULTI_A) return 85;
+  if (kind === AmsType.ZMULTI_B) return 75;
+  if (moduleType === 'n3s' || (!moduleType && kind === AmsType.N3S)) return 85;
+  return 65;
 }
 
 /** A direct rack's external inputs in PrintTool order (Ext-1 first). */

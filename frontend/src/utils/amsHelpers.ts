@@ -4,15 +4,19 @@
  * for AMS, AMS-HT, and external spool configurations.
  */
 import {
+  EXTERNAL_AMS_ID,
   NO_LAYOUT,
   amsTypeOf,
   externalLabel,
+  externalPrintTool,
   externalTrayId,
   globalTrayId,
   isAmsHtId,
   isZmulti,
+  layoutAmsType,
   namesLoadedSource,
   unitLetter,
+  trayLayoutOf,
   unitName,
 } from './trayIds';
 import type { TrayLayout } from './trayIds';
@@ -362,8 +366,9 @@ export function resolveSlotNozzleDiameter(
   status: SlotNozzleStatus | null | undefined,
   amsId: number,
   extruderId?: number,
+  slotId?: number,
 ): string | undefined {
-  return slotNozzle(status, amsId, extruderId)?.nozzle_diameter || undefined;
+  return slotNozzle(status, amsId, extruderId, slotId)?.nozzle_diameter || undefined;
 }
 
 /**
@@ -376,20 +381,51 @@ export function resolveSlotNozzleFlow(
   status: SlotNozzleStatus | null | undefined,
   amsId: number,
   extruderId?: number,
+  slotId?: number,
 ): string | undefined {
-  return slotNozzle(status, amsId, extruderId)?.nozzle_flow || undefined;
+  return slotNozzle(status, amsId, extruderId, slotId)?.nozzle_flow || undefined;
 }
 
 type SlotNozzleStatus = {
   nozzles?: { nozzle_diameter?: string; nozzle_flow?: string }[];
   ams_extruder_map?: Record<string, number>;
   direct_rack?: boolean;
+  ams?: { id: number | string; ams_type?: number | null }[] | null;
+  nozzle_rack?: { addr_id?: number | null; nozzle_type?: string; nozzle_diameter?: string; bind_ams?: number[] | null }[];
 };
 
-function slotNozzle(status: SlotNozzleStatus | null | undefined, amsId: number, extruderId?: number) {
-  // A direct rack's slot feeds a PrintTool, not "the main nozzle": unknown here,
-  // never the mounted hotend's (backend utils/slot_nozzle).
-  if (status?.direct_rack) return undefined;
+// A nozzle type code's flow by its first two letters (Bambu Studio's `_generate_nozzle_id` letters;
+// the K-profile twin is `components/spool-form/utils.NOZZLE_PREFIX_TO_FLOW`).
+const NOZZLE_TYPE_FLOW: Record<string, string> = {
+  HS: 'standard',
+  HH: 'high_flow',
+  HU: 'tpu_high_flow',
+  HB: 'e3d_high_flow',
+  HT: 'tpu285',
+};
+
+/**
+ * The hotend a direct rack's slot feeds (backend `utils/slot_nozzle`): rack AMS slot k → dock k,
+ * an input → its PrintTool's dock, a sub-AMS tray → the hotend whose `bind_ams` lists its unit.
+ * Its diameter and its flow (read off its type code), or undefined when no hotend reaches it.
+ */
+function rackSlotNozzle(status: SlotNozzleStatus, amsId: number, slotId?: number) {
+  const layout = trayLayoutOf({ ams: status.ams ?? [], direct_rack: true });
+  let addr: number | undefined;
+  if (amsId === EXTERNAL_AMS_ID && slotId !== undefined) addr = externalPrintTool(externalTrayId(slotId)) - 1;
+  else if (isZmulti(layoutAmsType(layout, amsId))) addr = slotId;
+  const rack = status.nozzle_rack ?? [];
+  const entry = addr !== undefined
+    ? rack.find(n => n.addr_id === addr)
+    : rack.find(n => (n.bind_ams ?? []).includes(amsId));
+  if (!entry || !entry.nozzle_diameter) return undefined;
+  return { nozzle_diameter: entry.nozzle_diameter, nozzle_flow: NOZZLE_TYPE_FLOW[(entry.nozzle_type ?? '').slice(0, 2)] };
+}
+
+function slotNozzle(status: SlotNozzleStatus | null | undefined, amsId: number, extruderId?: number, slotId?: number) {
+  // A direct rack's slot feeds a PrintTool, not "the main nozzle": its own hotend,
+  // never the mounted one's (backend utils/slot_nozzle).
+  if (status?.direct_rack) return rackSlotNozzle(status, amsId, slotId);
   const nozzles = status?.nozzles;
   if (!nozzles || nozzles.length === 0) return undefined;
   const extruderIdx = extruderId ?? status?.ams_extruder_map?.[String(amsId)] ?? 0;

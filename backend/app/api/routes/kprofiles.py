@@ -24,7 +24,7 @@ from backend.app.schemas.kprofile import (
     KProfileNoteResponse,
     KProfilesResponse,
 )
-from backend.app.services.printer_manager import printer_manager
+from backend.app.services.printer_manager import printer_manager, tray_layout_of
 from backend.app.utils.printer_configs import supports_nozzle_flow_type
 
 logger = logging.getLogger(__name__)
@@ -248,6 +248,8 @@ async def get_kprofiles(
                 ams_id=p.ams_id,
                 tray_id=p.tray_id,
                 setting_id=p.setting_id,
+                nozzle_pos=getattr(p, "nozzle_pos", -1),
+                nozzle_sn=getattr(p, "nozzle_sn", "") or "",
             )
             for p in profiles
         ],
@@ -257,7 +259,14 @@ async def get_kprofiles(
             printer.model,
             live_flow_type_supported=client.state.enable_np or client.state.has_extra_flow_type,
         ),
+        print_tool_count=_print_tool_count(printer_id),
     )
+
+
+def _print_tool_count(printer_id: int) -> int:
+    """A direct rack's PrintTools (Studio's history tabs), 0 for every other printer."""
+    layout = tray_layout_of(printer_id, printer_manager)
+    return layout.rack_size if layout.direct_rack else 0
 
 
 @router.post("/", response_model=dict)
@@ -322,6 +331,8 @@ async def set_kprofile(
             setting_id=profile.setting_id,  # preserve — BS does the same
             slot_id=profile.slot_id,
             cali_idx=profile.slot_id,
+            nozzle_pos=profile.nozzle_pos,
+            nozzle_sn=profile.nozzle_sn,
         )
     else:
         # New profile: cali_idx=-1 (set_kprofile derives it from slot_id=0)
@@ -336,6 +347,8 @@ async def set_kprofile(
             extruder_id=profile.extruder_id,
             setting_id=None,
             slot_id=0,
+            nozzle_pos=profile.nozzle_pos,
+            nozzle_sn=profile.nozzle_sn,
         )
 
     # The printer answers extrusion_cali_set with result/reason, echoing our
@@ -420,6 +433,8 @@ async def set_kprofiles_batch(
             "extruder_id": p.extruder_id,
             "setting_id": p.setting_id,
             "slot_id": p.slot_id,
+            "nozzle_pos": p.nozzle_pos,
+            "nozzle_sn": p.nozzle_sn,
         }
         for p in profiles
     ]
@@ -494,6 +509,8 @@ async def delete_kprofile(
         nozzle_id=profile.nozzle_id,
         nozzle_diameter=profile.nozzle_diameter,
         extruder_id=profile.extruder_id,
+        nozzle_pos=profile.nozzle_pos,
+        nozzle_sn=profile.nozzle_sn,
     )
 
     ack_ok, ack_detail, confirmed = await _write_verdict(client, success)

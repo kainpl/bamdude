@@ -6,9 +6,9 @@ The scan (``tray_number_scan``) finds hand-written tray arithmetic in
 ``254 +``, ``// 4``, ``% 4``, ``& 3``, ``>> 2``, ``>> 8``, ``& 0xFF``,
 ``- 254``, ``- 128``, ``>= 254``, ``< 254``, ``>= 128``, ``128 <= x <= 135``,
 ``chr(65 + …)``. Each finding is moved to the helper or named below with the
-stage that owns it (N01 C: load / unload, RFID, K-profile, drying; D: runout /
-HMS) and why. An exemption that no longer matches a finding fails too: a
-landed stage removes its rows (stage B — dispatch and the slot setting — has).
+stage that owns it (N01 D: runout / HMS) and why. An exemption that no
+longer matches a finding fails too: a landed stage removes its rows (stages B
+and C — dispatch, the slot setting, load / unload, RFID, K-profile, drying — have).
 
 The frontend twin is ``frontend/src/__tests__/utils/trayNumbersHaveOneHome.test.ts``.
 """
@@ -25,20 +25,8 @@ HOME = "backend/app/utils/tray_ids.py"
 
 #: ``(file, function)`` → ``(stage, reason)``.
 EXEMPT: dict[tuple[str, str], tuple[str, str]] = {
-    # --- stage C: load / unload, RFID, K-profile, drying -----------------------
-    ("backend/app/services/bambu_mqtt.py", "change_filament_wire_ids"): ("C", "load command wire ids"),
-    ("backend/app/services/bambu_mqtt.py", "a2l_lite_wire_ids"): ("C", "A2L outbound wire ids"),
-    ("backend/app/services/bambu_mqtt.py", "BambuMQTTClient._rfid_refresh_refusal"): ("C", "RFID refresh"),
-    ("backend/app/services/bambu_mqtt.py", "BambuMQTTClient._publish_rfid_gcode"): ("C", "RFID M620 R<n>"),
-    ("backend/app/services/bambu_mqtt.py", "BambuMQTTClient.extrusion_cali_sel"): ("C", "K-profile select"),
-    ("backend/app/services/bambu_mqtt.py", "BambuMQTTClient.extrusion_cali_set"): ("C", "K value set"),
-    ("backend/app/api/routes/printers.py", "configure_ams_slot"): ("C", "extrusion_cali_set tray id"),
-    ("backend/app/services/drying_preflight.py", "max_temp_for"): ("C", "drying ceiling per unit"),
-    ("backend/app/services/scheduled_drying.py", "_ams_label"): ("C", "drying schedule unit label"),
-    ("backend/app/services/print_scheduler.py", "PrintScheduler._notify_auto_drying_suspended"): (
-        "C",
-        "auto-drying notice unit label",
-    ),
+    # --- the A2L AMS-Lite's own wire (physical unit 16), not a rack number -------
+    ("backend/app/services/bambu_mqtt.py", "a2l_lite_wire_ids"): ("-", "A2L physical unit 16 wire ids"),
     # --- stage D: runout / HMS ----------------------------------------------
     ("backend/app/services/bambu_mqtt.py", "BambuMQTTClient._resolve_runout_tray"): ("D", "runout tray from HMS"),
     # --- not a tray number --------------------------------------------------

@@ -3864,7 +3864,9 @@ class TestSendDryingCommand:
         assert cmd["mode"] == 1
         assert cmd["rotate_tray"] is True
         assert cmd["filament"] == "ABS"
-        assert cmd["cooling_temp"] == 20
+        # Bambu Studio's cooling_temp: the preset's softening for the AMS type; no tray
+        # preset here, so Bambu PLA Basic's for an AMS-HT (N3S) — 50 (``filament_dev_params``).
+        assert cmd["cooling_temp"] == 50
         assert cmd["humidity"] == 0
         assert cmd["close_power_conflict"] is False
         assert "sequence_id" in cmd

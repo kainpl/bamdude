@@ -1,3 +1,5 @@
+import { unitName } from './trayIds';
+
 export type DryingStartMode = 'now' | 'delay' | 'at' | 'when_free' | 'repeat';
 
 // One fleet-wide query each: every printer card reads the same lists.
@@ -40,9 +42,9 @@ export function farmZoneDiffers(serverTz?: string | null): boolean {
   return canonicalZone(serverTz) !== canonicalZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
 }
 
-/** "AMS-A" for AMS 0, "HT-A" for AMS-HT 128 — the label the printer card uses. */
+/** "AMS-A" for AMS 0, "HT-A" for AMS-HT 128, "AMS-3H" for a rack AMS — the label the printer card uses. */
 export function amsLabel(amsId: number): string {
-  return amsId >= 128 ? `HT-${String.fromCharCode(65 + amsId - 128)}` : `AMS-${String.fromCharCode(65 + amsId)}`;
+  return unitName(amsId);
 }
 
 export function weekdaysLabel(mask: number, t: (key: string) => string): string {

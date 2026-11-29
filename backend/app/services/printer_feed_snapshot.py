@@ -90,6 +90,10 @@ class PrinterFeedSnapshot:
     rack: RackState = NO_RACK
     #: How this printer numbers its trays (labels, externals, rack slots).
     layout: TrayLayout = NO_LAYOUT
+    #: A direct rack's send-dialog facts (Bambu Studio's warnings, ``filament_routing.rack_notices``):
+    #: the front door and the chamber temperature now. Advisory only — not in the revision.
+    door_open: bool | None = None
+    chamber_temp: float | None = None
 
     @property
     def marker(self) -> tuple[int, str]:
@@ -144,6 +148,8 @@ class FeedTelemetry:
     left_tpu_firmware: bool | None = None
     #: The printer's tray numbering the last frame was read with (``utils/tray_ids``).
     layout: TrayLayout = NO_LAYOUT
+    #: ``ams.tray_reading_bits`` — whose RFID is being read, by ``tray_ids.tray_flag_bit``; None never seen.
+    tray_reading_bits: int | None = None
 
     def observe(self, payload: dict, model: str | None, layout: TrayLayout | None = None) -> None:
         layout = as_layout(layout)
@@ -177,6 +183,12 @@ class FeedTelemetry:
             envelope = ams if isinstance(ams, dict) else {"ams": ams}
             units = envelope.get("ams")
             bits = envelope.get("ams_exist_bits")
+            if "tray_reading_bits" in envelope:
+                from backend.app.utils.tray_ids import parse_mask
+
+                reading = parse_mask(envelope.get("tray_reading_bits"))
+                if reading is not None:
+                    self.tray_reading_bits = reading
             if bits is not None:
                 try:
                     mask = int(bits, 16) if isinstance(bits, str) else int(bits)
@@ -522,7 +534,15 @@ def snapshot_from_state(
         backup_membership=membership,
         rack=rack,
         layout=layout,
+        door_open=getattr(state, "door_open", None) if layout.direct_rack else None,
+        chamber_temp=_chamber_temp(state) if layout.direct_rack else None,
     )
+
+
+def _chamber_temp(state) -> float | None:
+    temperatures = getattr(state, "temperatures", None)
+    value = temperatures.get("chamber") if isinstance(temperatures, dict) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _rack_of(state, layout: TrayLayout) -> RackState:
@@ -541,6 +561,10 @@ def _rack_of(state, layout: TrayLayout) -> RackState:
         holder_info2=_int_or_none(getattr(state, "rack_holder_info2", None)),
         rack_type=_int_or_none(getattr(state, "direct_rack_type", None)),
         units=[uid for uid, _ in layout.units],
+        reading_flag=_int_or_none(getattr(state, "rack_reading_flag", None)),
+        holder_job=_int_or_none(getattr(state, "rack_holder_job", None)),
+        job_src=_int_or_none(getattr(state, "nozzle_rack_src_id", None)),
+        job_tar=_int_or_none(getattr(state, "nozzle_rack_tar_id", None)),
     )
 
 

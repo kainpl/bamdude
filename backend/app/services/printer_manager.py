@@ -38,6 +38,7 @@ from backend.app.utils.printer_storage import storage_capability_for
 from backend.app.utils.temperature_limits import limits_for
 from backend.app.utils.timelapse import capability_for as timelapse_capability_for
 from backend.app.utils.tray_ids import (
+    AmsType,
     TrayLayout,
     external_slot_index,
     global_tray_id,
@@ -342,10 +343,16 @@ def supports_airduct(model: str | None) -> bool:
     heating before energising the chamber (cooling mode vents it and fights the heater).
 
     ⚠️ Stays a model list on purpose: **the mirrored configs do not answer this
-    one.** Only N6 (X2D) and N7 (P2S) carry a ``fan`` block; the H2 family has
-    none at all, yet those machines do have the duct. See
+    one.** N6 (X2D), N7 (P2S), N10 (H3C) and N11 (P3C) carry a ``fan`` block;
+    the H2 family has none at all, yet those machines do have the duct. See
     ``inv-per-model-capability-from-mirrored-config`` — a hardcoded set is
     legitimate where the data is silent, provided it says so.
+
+    H3C and P3C are deliberately absent although they have the duct: there the
+    print's own start G-code switches it (``M145 P1`` / ``M145 P0``) and Bambu
+    Studio never sends ``set_airduct`` — the preheat sends ``set_ctt`` only and
+    the printer turns to heating at its switch threshold (N01 stage C, owner
+    2026-11-28: as Studio).
     """
     return _norm_model(model) in CHAMBER_AIRDUCT_MODELS
 
@@ -2858,6 +2865,14 @@ def ams_units_for(
                 slot_count=len(trays),
                 is_rack_ams=is_rack_ams,
                 drying_zones=zones,
+                # As ``drying_preflight.has_dryer``: an AMS 3H by its zone, an AMS 3P by the module.
+                rack_dryer=(
+                    any(z.can_dry for z in zones)
+                    if ams_type == int(AmsType.ZMULTI_A)
+                    else bool(ams_data.get("ht_dryer"))
+                    if ams_type == int(AmsType.ZMULTI_B)
+                    else False
+                ),
             )
         )
         if is_rack_ams and units[-1].temp is None and zones:
@@ -2998,6 +3013,15 @@ def vt_trays_for(state: PrinterState, resolve_slot_k=None) -> list[AMSTray]:
     return trays
 
 
+def _direct_rack_status_fields(printer_id: int | None, layout: TrayLayout) -> dict:
+    """``rack_slot_actions`` / ``filament_change`` of a direct rack's status; empty ones elsewhere."""
+    if not layout.direct_rack or printer_id is None:
+        return {"rack_slot_actions": [], "filament_change": None}
+    from backend.app.services import direct_rack_actions
+
+    return direct_rack_actions.status_fields(printer_manager.get_client(printer_id))
+
+
 def printer_state_to_dict(
     state: PrinterState,
     printer_id: int | None = None,
@@ -3031,6 +3055,7 @@ def printer_state_to_dict(
     # replaced during MQTT updates and the map is briefly missing from it.
     ams_extruder_map = state.ams_extruder_map or raw_data.get("ams_extruder_map", {})
     layout = TrayLayout.from_state(state, model)
+    rack_status = _direct_rack_status_fields(printer_id, layout)
 
     # Filter out chamber temp for models that don't have a real sensor
     # P1P, P1S, A1, A1Mini report meaningless chamber_temper values
@@ -3141,6 +3166,10 @@ def printer_state_to_dict(
         "rack_size": layout.rack_size,
         # ``tray_now`` 255 is PrintTool 1's input (the toolhead's snow said so).
         "direct_rack_input_loaded": layout.main_input_loaded,
+        # A direct rack: each tray's load / unload / RFID verdict and the running
+        # filament change (``services/direct_rack_actions`` — the routes refuse by it).
+        "rack_slot_actions": rack_status["rack_slot_actions"],
+        "filament_change": rack_status["filament_change"],
         # AMS Filament Backup (auto_switch_filament): True/False/None (#1766)
         "ams_auto_switch_filament": state.ams_auto_switch_filament,
         # Firmware-reported backup groups (``filam_bak``); None is distinct

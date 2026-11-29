@@ -40,15 +40,8 @@ const FORMS: Array<[string, RegExp]> = [
 ];
 
 /** `file :: form` → the stage that owns it and why it is still here. */
-const EXEMPT: Record<string, string> = {
-  // N01 stage C — K-profile, drying.
-  'components/ConfigureAmsSlotModal.tsx :: - 128': 'C: K-profile of a slot (extrusion_cali_set tray id)',
-  'components/ConfigureAmsSlotModal.tsx :: >= 128': 'C: K-profile of a slot (extrusion_cali_set tray id)',
-  'components/DryingScheduleModal.tsx :: >= 128': 'C: drying ceiling per unit',
-  'utils/scheduledDrying.ts :: >= 128': 'C: drying schedule unit label',
-  'utils/scheduledDrying.ts :: - 128': 'C: drying schedule unit label',
-  'utils/scheduledDrying.ts :: fromCharCode(65 +': 'C: drying schedule unit label',
-};
+// N01 stages B and C landed: nothing on the frontend is exempt any more.
+const EXEMPT: Record<string, string> = {};
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const d of readdirSync(dir, { withFileTypes: true })) {

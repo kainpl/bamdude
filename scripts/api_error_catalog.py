@@ -131,6 +131,11 @@ FORWARDED_MESSAGE_MAPS = frozenset(
         # and the coded refusals of the Spoolman delete door (services/spoolman_delete).
         "SPOOLMAN_SOURCE_MESSAGES",
         "SPOOLMAN_DELETE_MESSAGES",
+        # N01 stage C: a direct rack's slot-command refusals (utils/direct_rack, answered by
+        # services/direct_rack_actions.refusal) and the AMS drying blockers the drying doors
+        # answer with (services/printer_manager.first_drying_blocking_reason).
+        "DIRECT_RACK_MESSAGES",
+        "DRYING_BLOCKING_REASONS",
     }
 )
 

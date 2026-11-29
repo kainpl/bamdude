@@ -273,8 +273,16 @@ def test_reset_slot_on_a_rack_input(h3c):
     assert (cmd["ams_id"], cmd["slot_id"], cmd["tray_id"]) == (248, 0, 0)
 
 
-def test_k_profile_and_rfid_stay_refused_on_a_rack_slot(h3c):
-    assert h3c.extrusion_cali_sel(32, 5, cali_idx=1, filament_id="GFL99", nozzle_diameter="0.4") is False
+def test_a_rack_slot_s_k_profile_goes_out_in_studio_s_rack_form(h3c):
+    """Stage C: ``extrusion_cali_sel`` names the global tray (28 + k), the unit and the slot, no ``nozzle_pos``;
+    the diameter is the toolhead hotend's (``GetNozzleDiameter(0)``). An input v: ``{v, v, slot 0}``."""
+    assert h3c.extrusion_cali_sel(32, 5, cali_idx=1, filament_id="GFL99", nozzle_diameter="0.6") is True
+    cmd = h3c._client.sent[-1]["print"]
+    assert (cmd["tray_id"], cmd["ams_id"], cmd["slot_id"], cmd["cali_idx"]) == (33, 32, 5, 1)
+    assert "nozzle_pos" not in cmd
+    assert h3c.extrusion_cali_sel(255, 3, cali_idx=2, filament_id="GFL99") is True  # input 248 (PrintTool 8)
+    cmd = h3c._client.sent[-1]["print"]
+    assert (cmd["tray_id"], cmd["ams_id"], cmd["slot_id"]) == (248, 248, 0)
 
 
 def test_the_developer_mode_probe_resends_input_255_by_its_id(h3c):

@@ -26,6 +26,7 @@ from backend.app.services import drying_preflight
 from backend.app.services.notification_service import notification_service
 from backend.app.services.printer_manager import find_ams_unit, printer_manager
 from backend.app.utils.ams_drying import is_countdown_parked, is_drying_active
+from backend.app.utils.tray_ids import unit_name
 
 logger = logging.getLogger(__name__)
 
@@ -155,11 +156,15 @@ async def validate_target(db: AsyncSession, printer_id: int, ams_id: int, temp: 
         raise DryingRefused(drying_preflight.SCREEN_ONLY_DETAIL)
     if refusal == "unsupported":
         raise DryingRefused(drying_preflight.UNSUPPORTED_DETAIL)
-    if not 1 <= duration_hours <= 24:
-        raise DryingRefused("Duration must be 1-24 hours")
-    # An unreported unit is held to the ceiling its id implies (AMS-HT from 128),
-    # and the run is checked against the real unit again before it starts.
+    # Bambu Studio's 1-72 hours on every AMS type.
+    if not drying_preflight.duration_in_range(duration_hours):
+        raise DryingRefused("Duration must be 1-72 hours")
+    # An unreported unit is held to the ceiling its id implies (AMS-HT from 128,
+    # a rack AMS by its type), and the run is checked against the real unit again
+    # before it starts.
     unit = find_ams_unit(state.raw_data if state else None, ams_id)
+    if unit is not None and not drying_preflight.has_dryer(unit):
+        raise DryingRefused(drying_preflight.NO_DRYER_DETAIL)
     max_temp = drying_preflight.max_temp_for(unit, ams_id)
     if temp < drying_preflight.AMS_DRY_MIN_TEMP or temp > max_temp:
         raise DryingRefused(f"Temperature must be 45-{max_temp}°C for this AMS unit")
@@ -389,7 +394,8 @@ class TickResult:
 
 
 def _ams_label(ams_id: int) -> str:
-    return f"HT-{chr(65 + (ams_id - 128))}" if ams_id >= 128 else f"AMS-{chr(65 + ams_id)}"
+    """The unit's short name (``AMS-A``, ``HT-A``, ``AMS-3H``) — ``tray_ids.unit_name``, the one home."""
+    return unit_name(ams_id)
 
 
 async def _describe(db: AsyncSession, run: ScheduledDrying) -> tuple[str, str]:
@@ -538,6 +544,12 @@ async def _try_start(
     unit = find_ams_unit(state.raw_data, run.ams_id)
     if unit is None:
         run.reason = "ams_not_found"
+        return
+    if not drying_preflight.has_dryer(unit):
+        # A rack AMS without its dryer (an AMS 3P with no "ht" module): it will never dry.
+        _finish(run, "failed", now, reason="no_dryer")
+        logger.info("Scheduled drying: run %s on printer %s — the unit has no dryer", run.id, run.printer_id)
+        await _notify(db, "failed", run)
         return
     if run.temp > drying_preflight.max_temp_for_unit(unit):
         _finish(run, "failed", now, reason="temp_over_limit")

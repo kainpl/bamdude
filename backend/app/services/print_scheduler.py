@@ -397,6 +397,55 @@ class _PowerOnWake:
     reported: bool = False
 
 
+def _rack_dryer_type(ams_data: dict):
+    """The AMS type of a rack AMS that has its dryer (AMS 3H zone, P3C "ht" module), else None."""
+    from backend.app.services import drying_preflight
+    from backend.app.utils.tray_ids import is_zmulti, unit_type
+
+    typed = unit_type(ams_data)
+    if typed is None or not is_zmulti(typed[1]) or not drying_preflight.has_dryer(ams_data):
+        return None
+    return typed[1]
+
+
+def _rack_drying_params(ams_data: dict, ams_type) -> tuple[int, int, str] | None:
+    """Conservative ``(temp, hours, filament)`` for a rack AMS's dryer from Studio's presets.
+
+    The trays of the drying zone (or the module's slots) only; each tray's
+    idle default for this AMS type (``filament_dev_params.drying_defaults``,
+    Bambu PLA Basic's without a preset) — the lowest temperature and the
+    longest time, as the regular units' rule takes them.
+    """
+    from backend.app.services import filament_dev_params
+
+    slots = ams_data.get("dry_zone_slots") or []
+    min_temp: int | None = None
+    max_hours: int | None = None
+    filament_type = ""
+    for tray in ams_data.get("tray") or []:
+        if not isinstance(tray, dict) or not tray.get("tray_type"):
+            continue
+        try:
+            slot = int(tray.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if slots and slot not in slots:
+            continue
+        defaults = filament_dev_params.drying_defaults(tray.get("tray_info_idx") or None, ams_type)
+        if defaults is None:
+            continue
+        temp, hours = defaults
+        if min_temp is None or temp < min_temp:
+            min_temp = temp
+        if max_hours is None or hours > max_hours:
+            max_hours = hours
+        if not filament_type:
+            filament_type = str(tray.get("tray_type"))
+    if min_temp is None:
+        return None
+    return min_temp, max_hours or 12, filament_type
+
+
 class PrintScheduler:
     """Background scheduler that processes the print queue."""
 
@@ -2134,8 +2183,11 @@ class PrintScheduler:
             for ams_data in ams_list:
                 module_type = str(ams_data.get("module_type") or "")
                 ams_id = int(ams_data.get("id", 0))
-                # Only n3f/n3s support drying
-                if module_type not in ("n3f", "n3s"):
+                # A rack AMS dries through its dryer only — an AMS 3H's two-slot zone, an
+                # AMS 3P's P3C "ht" module (``direct_rack.lift_rack_drying`` put it on the unit).
+                rack_dryer = _rack_dryer_type(ams_data)
+                # Only n3f/n3s support drying, and a rack AMS with its dryer
+                if module_type not in ("n3f", "n3s") and rack_dryer is None:
                     logger.debug("Auto-drying: printer %d AMS %d skipped - module_type=%s", pid, ams_id, module_type)
                     continue
                 if (pid, ams_id) in self._scheduled_dry_units:
@@ -2148,7 +2200,10 @@ class PrintScheduler:
                 # substituted: it runs the other way, and being unable to exceed
                 # any threshold it would read as "dry" forever (upstream #3140).
                 # ``None`` already means "skip this unit" everywhere below.
-                humidity_pct = ams_humidity_percent(ams_data)
+                # A rack AMS: the drying zone's own humidity, not the unit's.
+                humidity_pct = (
+                    ams_data.get("dry_zone_humidity") if rack_dryer is not None else ams_humidity_percent(ams_data)
+                )
                 humidity = int(round(humidity_pct)) if humidity_pct is not None else None
 
                 # Resolve per-filament humidity threshold for this AMS unit (#1605).
@@ -2439,7 +2494,11 @@ class PrintScheduler:
 
                 # Get conservative drying params for mixed filaments
                 trays = ams_data.get("tray", [])
-                params = self._get_conservative_drying_params(trays, module_type, presets)
+                params = (
+                    _rack_drying_params(ams_data, rack_dryer)
+                    if rack_dryer is not None
+                    else self._get_conservative_drying_params(trays, module_type, presets)
+                )
                 if not params:
                     logger.debug(
                         "Auto-drying: printer %d AMS %d skipped - no drying-eligible filaments in trays", pid, ams_id
@@ -2582,7 +2641,9 @@ class PrintScheduler:
         """
         result = await db.execute(select(Printer.name).where(Printer.id == printer_id))
         printer_name = result.scalar_one_or_none() or f"Printer {printer_id}"
-        ams_label = f"HT-{chr(65 + (ams_id - 128))}" if ams_id >= 128 else f"AMS-{chr(65 + ams_id)}"
+        from backend.app.utils.tray_ids import unit_name
+
+        ams_label = unit_name(ams_id)
         try:
             await notification_service.on_ams_drying_suspended(
                 printer_id,

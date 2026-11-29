@@ -106,7 +106,7 @@ import {
 import { SelectionBox } from '../components/SelectionBox';
 
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router';
-import { api, discoveryApi, firmwareApi, macrosApi, withMediaToken, DEFAULT_BACKUP_COMPATIBILITY, DEFAULT_AUTO_STOCK_SPOOL } from '../api/client';
+import { api, ApiError, discoveryApi, firmwareApi, macrosApi, withMediaToken, DEFAULT_BACKUP_COMPATIBILITY, DEFAULT_AUTO_STOCK_SPOOL } from '../api/client';
 import { invalidatePrinterFleet } from '../utils/printerFleetInvalidation';
 import { AutoStockSpoolFields } from '../components/AutoStockSpoolFields';
 import { BulkPrinterToolbar, type BulkAction } from '../components/BulkPrinterToolbar';
@@ -194,6 +194,7 @@ import { PrinterInfoModal } from '../components/PrinterInfoModal';
 import { ConnectionDiagnosticModal, DiagnosticChecklist } from '../components/ConnectionDiagnostic';
 import { getGlobalTrayId, getFillBarColor, getSpoolmanFillLevel, getFallbackSpoolTag, isBambuLabSpool, getEmptySlotKind, resolveSlotNozzleDiameter, resolveSlotNozzleFlow, amsSideBadge, formatSlotLabel, isAmsHtUnit, trayForSlot, amsHasLoadedTray } from '../utils/amsHelpers';
 import {
+  AmsType,
   EXTERNAL_DEPUTY_ID,
   externalLabel,
   externalPrintTool,
@@ -203,7 +204,7 @@ import {
   isExternal,
   isZmulti,
   layoutAmsType,
-  slotCommandWithheld,
+  dryingCeiling,
   namesLoadedSource,
   slotKey,
   trayLayoutOf,
@@ -2246,6 +2247,8 @@ const PrinterCard = memo(function PrinterCard({
   // AMS drying popover state: which AMS unit has the popover open
   const [dryingPopoverAmsId, setDryingPopoverAmsId] = useState<number | null>(null);
   const [dryingPopoverModuleType, setDryingPopoverModuleType] = useState<string>('n3f');
+  // The unit's ceiling by its type (utils/trayIds.dryingCeiling): AMS 3H 85, the P3C module 75.
+  const [dryingPopoverCeiling, setDryingPopoverCeiling] = useState<number>(65);
   const [dryingFilament, setDryingFilament] = useState('PLA');
   const [dryingTemp, setDryingTemp] = useState(50);
   const [dryingDuration, setDryingDuration] = useState(4);
@@ -2280,15 +2283,18 @@ const PrinterCard = memo(function PrinterCard({
     const filType = resolveDryingPresetKey(firstTray?.tray_type, dryingPresets);
     // Only reachable if a custom preset set dropped PLA itself.
     const preset = dryingPresets[filType] ?? DRYING_PRESETS['PLA'];
-    const moduleType = ams.module_type as 'n3f' | 'n3s';
+    // A rack AMS's dryer heats like an AMS-HT (45-85, the P3C module 45-75): its presets start there.
+    const moduleType = (isZmulti(ams.ams_type) ? 'n3s' : ams.module_type) as 'n3f' | 'n3s';
+    const ceiling = dryingCeiling(ams.id, ams.ams_type, ams.module_type);
     setDryingFilament(filType);
-    setDryingTemp(preset[moduleType] || preset.n3f);
+    setDryingTemp(Math.min(ceiling, preset[moduleType] || preset.n3f));
     setDryingDuration(moduleType === 'n3s' ? preset.n3s_hours : preset.n3f_hours);
     setDryingRotateTray(false);
     // Drying now: plan the next cycle on a schedule. Blocked now: go as soon as it can.
     // A parked timer is not drying: a start replaces it.
     setDryingMode(isDryingRunning(ams) ? 'repeat' : ams.dry_sf_reason?.length ? 'when_free' : 'now');
-    setDryingPopoverModuleType(ams.module_type);
+    setDryingPopoverModuleType(moduleType);
+    setDryingPopoverCeiling(ceiling);
     setDryingPopoverAmsId(ams.id);
     dryingTriggerRef.current = trigger;
     placeDryingPopover(trigger);
@@ -3285,17 +3291,38 @@ const PrinterCard = memo(function PrinterCard({
   // AMS load / unload mutations (#891). The printer no-ops gracefully if the
   // target slot is empty, so the button stays enabled and the toast surfaces
   // whatever the printer actually reports.
+  // A direct rack's load into a warm chamber (BS62 check_chamber_soft_temp): the
+  // backend refuses with chamber_too_hot_for_load and the operator may continue.
+  const [hotChamberLoad, setHotChamberLoad] = useState<{ trayId: number; message: string } | null>(null);
   const amsLoadMutation = useMutation({
-    mutationFn: ({ trayId, extruderId }: { trayId: number; extruderId?: number }) =>
-      api.amsLoadFilament(printer.id, trayId, extruderId),
+    mutationFn: ({ trayId, extruderId, confirmHotChamber }: { trayId: number; extruderId?: number; confirmHotChamber?: boolean }) =>
+      api.amsLoadFilament(printer.id, trayId, extruderId, confirmHotChamber),
     onSuccess: () => {
       setFeedDirectionRequest(null);
       showToast(t('printers.ams.loadSuccess'));
     },
-    onError: (error: Error) => {
+    onError: (error: Error, variables) => {
       setFeedDirectionRequest(null);
+      if (error instanceof ApiError && error.code === 'chamber_too_hot_for_load') {
+        setHotChamberLoad({ trayId: variables.trayId, message: error.message });
+        return;
+      }
       showToast(error.message || t('printers.ams.loadFailed'), 'error');
     },
+  });
+  // A direct rack's slot command refused by its verdict (services/direct_rack_actions): the reason, in words.
+  const rackRefusalText = (code?: string | null) =>
+    code ? t(`printers.rackAction.${code}`, { defaultValue: code }) : undefined;
+  // A direct rack's running filament change: Studio's Retry and Stop.
+  const filamentChangeMutation = useMutation({
+    mutationFn: (action: 'retry' | 'stop') => api.controlFilamentChange(printer.id, action),
+    onError: (error: Error) => showToast(error.message, 'error'),
+  });
+  // P3C "Read all": every AMS 3P slot's tag.
+  const readAllRfidMutation = useMutation({
+    mutationFn: (amsId: number) => api.readAllAmsRfid(printer.id, amsId),
+    onSuccess: () => showToast(t('printers.rackAms.readAllSent')),
+    onError: (error: Error) => showToast(error.message, 'error'),
   });
   // Names the slot, so a dual-nozzle printer unloads the hotend holding it —
   // not whatever the printer-wide tray_now names (upstream 9500c046).
@@ -5243,6 +5270,9 @@ const PrinterCard = memo(function PrinterCard({
               // How this printer numbers its trays (utils/trayIds): a rack AMS
               // (AMS 3H / 3P) and a direct rack's PrintTool inputs.
               const trayLayout = trayLayoutOf(status);
+              // A direct rack: each tray's load / unload / RFID verdict — Bambu Studio's
+              // per-tray rule, the same answer the backend refuses by (services/direct_rack_actions).
+              const rackActions = new Map((status?.rack_slot_actions ?? []).map(a => [a.tray, a] as const));
               // ⚠️ The external spool can only be hidden while some AMS remains
               // to fill the row. On an A1 mini or a bare P1P it IS the whole
               // filament section, so the toggle is not offered there — and a
@@ -5254,6 +5284,45 @@ const PrinterCard = memo(function PrinterCard({
 
               return (
                 <div className="mt-3">
+                  {/* A direct rack's running filament change (Bambu Studio's device page):
+                      the hand step it waits for, and its Retry / Stop. */}
+                  {status?.filament_change && (
+                    <div
+                      data-testid="rack-filament-change"
+                      className="flex flex-wrap items-center gap-2 px-2 py-1.5 mb-2 bg-sky-500/10 border border-sky-500/20 rounded text-[length:var(--pc-t10,10px)]"
+                    >
+                      <RefreshCw className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] text-sky-400 animate-spin shrink-0" />
+                      <span className="text-sky-300 font-medium">
+                        {status.filament_change.prompt
+                          ? t(`printers.rackAms.step.${status.filament_change.prompt}`, { number: status.filament_change.prompt_number })
+                          : t('printers.rackAms.changeRunning')}
+                      </span>
+                      {hasPermission('printers:control') && (
+                        <span className="ml-auto flex items-center gap-1">
+                          {status.filament_change.can_retry && (
+                            <button
+                              type="button"
+                              onClick={() => filamentChangeMutation.mutate('retry')}
+                              disabled={filamentChangeMutation.isPending}
+                              className="px-1.5 py-0.5 rounded bg-bambu-dark-tertiary/60 text-white hover:bg-bambu-dark-tertiary disabled:opacity-50"
+                            >
+                              {t('printers.rackAms.retry')}
+                            </button>
+                          )}
+                          {status.filament_change.can_stop && (
+                            <button
+                              type="button"
+                              onClick={() => filamentChangeMutation.mutate('stop')}
+                              disabled={filamentChangeMutation.isPending}
+                              className="px-1.5 py-0.5 rounded bg-bambu-dark-tertiary/60 text-white hover:bg-bambu-dark-tertiary disabled:opacity-50"
+                            >
+                              {t('printers.rackAms.stop')}
+                            </button>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {/* Section Header */}
                   <div className="flex items-center gap-2 mb-2">
                     <span className="text-[length:var(--pc-t10,10px)] uppercase tracking-wider text-bambu-gray font-medium">
@@ -5320,10 +5389,9 @@ const PrinterCard = memo(function PrinterCard({
                         const mappedExtruderId = amsExtruderMap[String(ams.id)];
                         const sideBadge = amsSideBadge(ams.id, amsExtruderMap, amsSwitchInlet, ftsInstalled, trayLayout.directRack);
                         // A rack AMS (AMS 3H / 3P): one slot per PrintTool, the whole row,
-                        // its drying zones framed — and no printer action on its slots yet
-                        // (services/direct_rack_gate, N01 stage C).
+                        // its drying zone framed; its slot commands follow each tray's verdict.
                         const isRackAms = isZmulti(layoutAmsType(trayLayout, ams.id));
-                        const slotCommandsWithheld = slotCommandWithheld(trayLayout, ams.id);
+                        const isAms3P = layoutAmsType(trayLayout, ams.id) === AmsType.ZMULTI_B;
                         const slotIndices = isRackAms
                           ? Array.from({ length: Math.max(ams.slot_count ?? ams.tray.length, trayLayout.rackSize, 1) }, (_, i) => i)
                           : [0, 1, 2, 3];
@@ -5384,10 +5452,21 @@ const PrinterCard = memo(function PrinterCard({
                                       compact
                                     />
                                   )}
+                                  {/* P3C "Read all": every AMS 3P slot's tag (BS62). */}
+                                  {isAms3P && hasPermission('printers:ams_rfid') && (
+                                    <button
+                                      onClick={() => readAllRfidMutation.mutate(ams.id)}
+                                      disabled={readAllRfidMutation.isPending}
+                                      className="flex items-center gap-0.5 px-1 py-0.5 rounded text-[length:var(--pc-t9,9px)] bg-bambu-dark-tertiary/50 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary disabled:opacity-50"
+                                      title={t('printers.rackAms.readAll')}
+                                    >
+                                      <RefreshCw className={`w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] ${readAllRfidMutation.isPending ? 'animate-spin' : ''}`} />
+                                    </button>
+                                  )}
                                   {/* Drying button - only for AMS 2 Pro (n3f) and AMS-HT (n3s).
                                       Screen-only models (P1 series) keep the control but can't be
                                       commanded: it stays disabled and says why (#2533). */}
-                                  {(status.supports_drying || !!status.drying_screen_only) && (ams.module_type === 'n3f' || ams.module_type === 'n3s') && !isRackAms && hasPermission('printers:control') && (
+                                  {(status.supports_drying || !!status.drying_screen_only) && (((ams.module_type === 'n3f' || ams.module_type === 'n3s') && !isRackAms) || (isRackAms && !!ams.rack_dryer)) && hasPermission('printers:control') && (
                                     <button
                                       disabled={!!status.drying_screen_only}
                                       onClick={(e) => {
@@ -5472,7 +5551,7 @@ const PrinterCard = memo(function PrinterCard({
                                 )}
                               </div>
                             )}
-                            {/* A rack AMS's drying zone — shown, not commanded (stage C). */}
+                            {/* A rack AMS's drying zone (its dryer: the button above). */}
                             {isRackAms && dryZone && (
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mb-1.5 text-[length:var(--pc-t9,9px)] text-bambu-gray">
                                 <span className="inline-block w-2 h-2 rounded-sm ring-1 ring-amber-500/60" />
@@ -5503,6 +5582,7 @@ const PrinterCard = memo(function PrinterCard({
                                 // 28 + slot / 37 + slot for a rack AMS
                                 const globalTrayId = getGlobalTrayId(ams.id, slotIdx, false, ams.ams_type);
                                 const inDryZone = isRackAms && !!dryZone?.slots.includes(slotIdx);
+                                const rackAction = rackActions.get(globalTrayId);
                                 const isActive = effectiveTrayNow === globalTrayId;
                                 // Runout guidance (upstream #2587): the slot the paused
                                 // print now expects filament in, and the one that ran out.
@@ -5670,9 +5750,8 @@ const PrinterCard = memo(function PrinterCard({
                                         <RefreshCw className="w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)] text-bambu-green animate-spin" />
                                       </div>
                                     )}
-                                    {/* Menu button - appears on hover, hidden when printer busy (and on a
-                                        rack AMS, whose slot commands are not sent yet) */}
-                                    {status?.state !== 'RUNNING' && !slotCommandsWithheld && (
+                                    {/* Menu button - appears on hover, hidden when printer busy */}
+                                    {status?.state !== 'RUNNING' && (
                                       <button
                                         onClick={(e) => {
                                           e.stopPropagation();
@@ -5703,8 +5782,8 @@ const PrinterCard = memo(function PrinterCard({
                                             refreshAmsSlotMutation.mutate({ amsId: ams.id, slotId: slotIdx });
                                             setAmsSlotMenu(null);
                                           }}
-                                          disabled={isRefreshing || !hasPermission('printers:ams_rfid')}
-                                          title={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : undefined}
+                                          disabled={isRefreshing || !hasPermission('printers:ams_rfid') || rackAction?.can_read === false}
+                                          title={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : rackRefusalText(rackAction?.read_refusal)}
                                         >
                                           <RefreshCw className={`w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] ${isRefreshing ? 'animate-spin' : ''}`} />
                                           {t('printers.rfid.reread')}
@@ -5721,8 +5800,8 @@ const PrinterCard = memo(function PrinterCard({
                                             startAmsSlotLoad(ams.id, slotIdx);
                                             setAmsSlotMenu(null);
                                           }}
-                                          disabled={amsLoadMutation.isPending || !hasPermission('printers:control')}
-                                          title={!hasPermission('printers:control') ? t('printers.permission.noControl') : undefined}
+                                          disabled={amsLoadMutation.isPending || !hasPermission('printers:control') || rackAction?.can_load === false}
+                                          title={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(rackAction?.load_refusal)}
                                         >
                                           <ArrowDownToLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                           {amsLoadMutation.isPending ? t('printers.ams.loading') : t('printers.ams.load')}
@@ -5739,8 +5818,8 @@ const PrinterCard = memo(function PrinterCard({
                                             amsUnloadMutation.mutate(getGlobalTrayId(ams.id, slotIdx, false, ams.ams_type));
                                             setAmsSlotMenu(null);
                                           }}
-                                          disabled={amsUnloadMutation.isPending || !hasPermission('printers:control')}
-                                          title={!hasPermission('printers:control') ? t('printers.permission.noControl') : undefined}
+                                          disabled={amsUnloadMutation.isPending || !hasPermission('printers:control') || rackAction?.can_unload === false}
+                                          title={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(rackAction?.unload_refusal)}
                                         >
                                           <ArrowUpFromLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                           {amsUnloadMutation.isPending ? t('printers.ams.unloading') : t('printers.ams.unload')}
@@ -6434,8 +6513,8 @@ const PrinterCard = memo(function PrinterCard({
                               : [...status.vt_tray].sort((a, b) => (a.id ?? 254) - (b.id ?? 254))
                             ).map((extTray) => {
                               const extTrayId = extTray.id ?? 254;
-                              // A direct rack's input takes no printer command yet (stage C).
-                              const extCommandsWithheld = slotCommandWithheld(trayLayout, 255);
+                              // A direct rack's input: its commands follow the tray's verdict.
+                              const extRackAction = rackActions.get(extTrayId);
                               // On dual-nozzle (H2C/H2D), tray_now=254 means "external spool"
                               // generically - use active_extruder to determine L vs R:
                               // extruder 1=left → Ext-L (id=254), extruder 0=right → Ext-R (id=255)
@@ -6542,8 +6621,8 @@ const PrinterCard = memo(function PrinterCard({
                                    * single-extruder/H2D-left, 255=Ext-R H2D-right) — different from
                                    * the inline AMS slots where the tray_id is computed from the
                                    * unit's numbering (utils/trayIds). Hidden while RUNNING, mirroring the
-                                   * AMS-slot popover gating above, and on a direct rack. */}
-                                  {status?.state !== 'RUNNING' && !extCommandsWithheld && (
+                                   * AMS-slot popover gating above. */}
+                                  {status?.state !== 'RUNNING' && (
                                     <button
                                       onClick={(e) => {
                                         e.stopPropagation();
@@ -6573,8 +6652,8 @@ const PrinterCard = memo(function PrinterCard({
                                           amsLoadMutation.mutate({ trayId: extTrayId });
                                           setAmsSlotMenu(null);
                                         }}
-                                        disabled={amsLoadMutation.isPending || !hasPermission('printers:control')}
-                                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : undefined}
+                                        disabled={amsLoadMutation.isPending || !hasPermission('printers:control') || extRackAction?.can_load === false}
+                                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(extRackAction?.load_refusal)}
                                       >
                                         <ArrowDownToLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                         {amsLoadMutation.isPending ? t('printers.ams.loading') : t('printers.ams.load')}
@@ -6591,12 +6670,33 @@ const PrinterCard = memo(function PrinterCard({
                                           amsUnloadMutation.mutate(extTrayId);
                                           setAmsSlotMenu(null);
                                         }}
-                                        disabled={amsUnloadMutation.isPending || !hasPermission('printers:control')}
-                                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : undefined}
+                                        disabled={amsUnloadMutation.isPending || !hasPermission('printers:control') || extRackAction?.can_unload === false}
+                                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(extRackAction?.unload_refusal)}
                                       >
                                         <ArrowUpFromLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                         {amsUnloadMutation.isPending ? t('printers.ams.unloading') : t('printers.ams.unload')}
                                       </button>
+                                      {/* A direct rack: a TPU285 hotend's input is read through its rack slot (Studio). */}
+                                      {extRackAction && (
+                                        <button
+                                          className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 ${
+                                            hasPermission('printers:ams_rfid') && extRackAction.can_read
+                                              ? 'text-white hover:bg-bambu-dark-tertiary'
+                                              : 'text-bambu-gray/50 cursor-not-allowed'
+                                          }`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (!hasPermission('printers:ams_rfid') || !extRackAction.can_read) return;
+                                            refreshAmsSlotMutation.mutate({ amsId: 255, slotId: slotTrayId });
+                                            setAmsSlotMenu(null);
+                                          }}
+                                          disabled={!hasPermission('printers:ams_rfid') || !extRackAction.can_read}
+                                          title={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : rackRefusalText(extRackAction.read_refusal)}
+                                        >
+                                          <RefreshCw className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
+                                          {t('printers.rfid.reread')}
+                                        </button>
+                                      )}
                                     </div>
                                   )}
                                   {!isEmpty ? (
@@ -7363,6 +7463,21 @@ const PrinterCard = memo(function PrinterCard({
         </Modal>
       )}
 
+      {/* A direct rack's load into a warm chamber (BS62): Studio's "Continue loading". */}
+      {hotChamberLoad && (
+        <ConfirmModal
+          title={t('printers.rackAms.hotChamberTitle')}
+          message={hotChamberLoad.message}
+          confirmText={t('printers.rackAms.continueLoading')}
+          variant="default"
+          onConfirm={() => {
+            amsLoadMutation.mutate({ trayId: hotChamberLoad.trayId, confirmHotChamber: true });
+            setHotChamberLoad(null);
+          }}
+          onCancel={() => setHotChamberLoad(null)}
+        />
+      )}
+
       {/* Power On Confirmation */}
       {showPowerOnConfirm && smartPlug && (
         <ConfirmModal
@@ -7785,8 +7900,8 @@ const PrinterCard = memo(function PrinterCard({
           slotInfo={configureSlotModal}
           printerModel={mapModelCode(printer.model) || undefined}
           printerBusy={['RUNNING', 'PAUSE', 'PREPARE', 'SLICING'].includes(status?.state ?? '')}
-          nozzleDiameter={resolveSlotNozzleDiameter(status, configureSlotModal.amsId, configureSlotModal.extruderId)}
-          nozzleFlow={resolveSlotNozzleFlow(status, configureSlotModal.amsId, configureSlotModal.extruderId)}
+          nozzleDiameter={resolveSlotNozzleDiameter(status, configureSlotModal.amsId, configureSlotModal.extruderId, configureSlotModal.trayId)}
+          nozzleFlow={resolveSlotNozzleFlow(status, configureSlotModal.amsId, configureSlotModal.extruderId, configureSlotModal.trayId)}
           onSuccess={() => {
             // Printer status will update automatically via WebSocket when AMS data changes
             queryClient.invalidateQueries({ queryKey: ['printerStatus', printer.id] });
@@ -7836,7 +7951,7 @@ const PrinterCard = memo(function PrinterCard({
 
       {/* AMS Drying Popover - fixed position to avoid overflow/z-index issues */}
       {dryingPopoverAmsId !== null && dryingPopoverPos && (() => {
-        const maxTemp = dryingPopoverModuleType === 'n3s' ? 85 : 65;
+        const maxTemp = dryingPopoverCeiling;
         const sliderMin = 35;
         const sliderMax = maxTemp + 10;
         // Firmware locks the whole AMS (and rejects rotate with dry_sf_reason=[3])
@@ -7900,7 +8015,7 @@ const PrinterCard = memo(function PrinterCard({
                       const preset = dryingPresets[fil];
                       if (preset) {
                         const key = dryingPopoverModuleType === 'n3s' ? 'n3s' : 'n3f';
-                        setDryingTemp(preset[key]);
+                        setDryingTemp(Math.min(dryingPopoverCeiling, preset[key]));
                         setDryingDuration(dryingPopoverModuleType === 'n3s' ? preset.n3s_hours : preset.n3f_hours);
                       }
                     }}
@@ -7947,7 +8062,7 @@ const PrinterCard = memo(function PrinterCard({
                     <div className="flex items-center gap-1">
                       <NumberInput
                         min={1}
-                        max={24}
+                        max={72}
                         value={dryingDuration}
                         onChange={(v) => setDryingDuration(v)}
                         fallback={1}
@@ -7959,14 +8074,14 @@ const PrinterCard = memo(function PrinterCard({
                   <input
                     type="range"
                     min={1}
-                    max={24}
+                    max={72}
                     value={dryingDuration}
                     onChange={e => setDryingDuration(Number(e.target.value))}
                     className="w-full h-1 accent-amber-500 cursor-pointer"
                   />
                   <div className="flex justify-between text-[length:var(--pc-t9,9px)] text-bambu-gray/50 mt-0.5">
                     <span>1h</span>
-                    <span>24h</span>
+                    <span>72h</span>
                   </div>
                 </div>
                 {/* When — now, or a scheduled run / rule the backend starts later */}

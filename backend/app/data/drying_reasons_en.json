@@ -11,6 +11,7 @@
   "screen_only": "this printer dries only from its own screen",
   "unsupported": "this printer's firmware cannot dry",
   "temp_over_limit": "the temperature is above this AMS's limit",
+  "no_dryer": "this AMS has no dryer",
   "not_started": "the AMS never started drying",
   "farm_recovery_hold": "new starts are paused while the farm recovers"
 }

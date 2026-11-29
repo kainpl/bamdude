@@ -79,14 +79,35 @@ export function TemperatureModal({
     }
   }, [isOpen]);
 
+  // H3C: a chamber target at the switch threshold outside heating mode is confirmed first
+  // (Bambu Studio's question; the printer then turns its air duct to heating itself).
+  const [heatingSwitch, setHeatingSwitch] = useState<{ target: number; message: string } | null>(null);
   const mutation = useMutation({
-    mutationFn: ({ part, target, extruderIndex }: { part: Part; target: number; extruderIndex: number }) =>
-      api.setTemperature(printerId, part, target, extruderIndex),
+    mutationFn: ({
+      part,
+      target,
+      extruderIndex,
+      confirmHeatingSwitch,
+    }: {
+      part: Part;
+      target: number;
+      extruderIndex: number;
+      confirmHeatingSwitch?: boolean;
+    }) =>
+      confirmHeatingSwitch
+        ? api.setTemperature(printerId, part, target, extruderIndex, true)
+        : api.setTemperature(printerId, part, target, extruderIndex),
     onSuccess: () => {
       setError(null);
       queryClient.invalidateQueries({ queryKey: ['printerStatus', printerId] });
     },
-    onError: (e: ApiError) => setError(e.message),
+    onError: (e: ApiError, variables) => {
+      if (e.code === 'chamber_switches_to_heating') {
+        setHeatingSwitch({ target: variables.target, message: e.message });
+        return;
+      }
+      setError(e.message);
+    },
   });
 
   if (!isOpen) return null;
@@ -271,6 +292,38 @@ export function TemperatureModal({
         })}
 
         {error && <p className="text-[11px] text-red-400 leading-relaxed">{error}</p>}
+        {heatingSwitch && (
+          <div
+            data-testid="chamber-heating-switch"
+            className="p-2 rounded border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-200 leading-relaxed"
+          >
+            <p>{heatingSwitch.message}</p>
+            <div className="flex justify-end gap-2 mt-2">
+              <button
+                type="button"
+                onClick={() => setHeatingSwitch(null)}
+                className="px-2 py-1 rounded text-bambu-gray hover:text-white"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  mutation.mutate({
+                    part: 'chamber',
+                    target: heatingSwitch.target,
+                    extruderIndex: 0,
+                    confirmHeatingSwitch: true,
+                  });
+                  setHeatingSwitch(null);
+                }}
+                className="px-2 py-1 rounded bg-amber-500/80 text-black hover:bg-amber-500"
+              >
+                {t('printers.temperatureControl.confirmHeatingSwitch')}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </Modal>
   );

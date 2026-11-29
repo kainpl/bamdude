@@ -57,6 +57,8 @@ const NOZZLE_PREFIX_TO_FLOW: Record<string, string> = {
   HU: 'tpu_high_flow',
   HB: 'e3d_high_flow',
   HY: 'hybrid',
+  // A direct rack's (H3C / P3C) TPU285 hotend — Bambu Studio's letter T.
+  HT: 'tpu285',
 };
 
 /**

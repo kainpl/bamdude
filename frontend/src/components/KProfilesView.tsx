@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { nozzleIdLabel, rackHotendOf, rackPrintTool } from '../utils/kprofileHotend';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { FamilyPicker } from './FamilyPicker';
@@ -43,6 +44,8 @@ interface KProfileCardProps {
   // When it does not, the card shows the diameter alone rather than an "S" the
   // firmware never reported and would discard.
   supportsFlowType?: boolean;
+  // A direct rack under the "All" tab: Studio's "Nozzle ID" cell (R, the PrintTool, or N/A).
+  showNozzleId?: boolean;
 }
 
 
@@ -102,7 +105,8 @@ const extractFilamentName = (profileName: string) => {
   return profileName;
 };
 
-function KProfileCard({ profile, onEdit, onCopy, selectionMode, isSelected, onToggleSelect, note, supportsFlowType }: KProfileCardProps) {
+function KProfileCard({ profile, onEdit, onCopy, selectionMode, isSelected, onToggleSelect, note, supportsFlowType, showNozzleId }: KProfileCardProps) {
+  const { t } = useTranslation();
   // Diameter always; flow type only where the choice exists on this model (#1748).
   const flowType = supportsFlowType ? getFlowTypeLabel(profile.nozzle_id) : null;
   const diameter = profile.nozzle_diameter;
@@ -137,6 +141,15 @@ function KProfileCard({ profile, onEdit, onCopy, selectionMode, isSelected, onTo
           <span className="text-bambu-green font-mono text-sm font-bold whitespace-nowrap">
             {formatKForDisplay(profile.k_value)}
           </span>
+          {showNozzleId && (
+            <span
+              className="text-[10px] text-bambu-gray bg-bambu-dark-tertiary/60 rounded px-1 whitespace-nowrap"
+              title={profile.nozzle_sn || undefined}
+              data-testid="kprofile-nozzle-id"
+            >
+              {`${t('kProfiles.nozzleId')} ${nozzleIdLabel(profile)}`}
+            </span>
+          )}
           <span className="text-white text-sm truncate flex-1" title={profile.name}>
             {profile.name || 'Unnamed'}
           </span>
@@ -325,6 +338,7 @@ function KProfileModal({
       nozzle_diameter: profile.nozzle_diameter,
       filament_id: profile.filament_id,
       setting_id: profile.setting_id,
+      ...rackHotendOf(profile),
     });
   };
 
@@ -764,6 +778,8 @@ export function KProfilesView() {
   const [copyingProfile, setCopyingProfile] = useState<KProfile | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [extruderFilter, setExtruderFilter] = useState<ExtruderFilter>('all');
+  // A direct rack: the PrintTool tabs of Studio's history (`CaliHistoryDialog`) — 'all' or a PrintTool number.
+  const [printToolFilter, setPrintToolFilter] = useState<'all' | number>('all');
   const [flowTypeFilter, setFlowTypeFilter] = useState<FlowTypeFilter>('all');
   // Load sort option from localStorage
   const [sortOption, setSortOption] = useState<SortOption>(() => {
@@ -956,7 +972,9 @@ export function KProfilesView() {
         (flowTypeFilter === 'hf' && p.nozzle_id.startsWith('HH')) ||
         (flowTypeFilter === 's' && p.nozzle_id.startsWith('HS'));
 
-      return matchesSearch && matchesExtruder && matchesFlowType;
+      const matchesPrintTool = printToolFilter === 'all' || rackPrintTool(p) === printToolFilter;
+
+      return matchesSearch && matchesExtruder && matchesFlowType && matchesPrintTool;
     });
 
     // Sort profiles
@@ -971,7 +989,8 @@ export function KProfilesView() {
           return a.name.localeCompare(b.name);
       }
     });
-  }, [kprofiles?.profiles, searchQuery, extruderFilter, flowTypeFilter, sortOption, resolveFilamentName]);
+  }, [kprofiles?.profiles, searchQuery, extruderFilter, flowTypeFilter, printToolFilter, sortOption, resolveFilamentName]);
+
 
   // Does this model offer a Standard / High Flow choice? BS's own gate for this
   // dialog, answered server-side from the mirrored per-model config plus the
@@ -979,6 +998,9 @@ export function KProfilesView() {
   // printer list because half of it is live state — see
   // printer_configs.supports_nozzle_flow_type.
   const supportsFlowType = kprofiles?.supports_flow_type ?? false;
+  // A direct rack (H3C / P3C): Studio's PrintTool tabs, and its "Nozzle ID" cell under "All" only.
+  const printToolCount = kprofiles?.print_tool_count ?? 0;
+  const showNozzleId = printToolCount > 0 && printToolFilter === 'all';
 
   // Hiding the filter must not leave its value applied. Set "HF only" on a
   // printer that offers flow types, switch to one that does not, and the list
@@ -1160,6 +1182,7 @@ export function KProfilesView() {
           nozzle_diameter: profile.nozzle_diameter,
           filament_id: profile.filament_id,
           setting_id: profile.setting_id,
+          ...rackHotendOf(profile),
         });
         deleted++;
         if (deleteResult?.confirmed === false) deleteUnconfirmed++;
@@ -1350,6 +1373,22 @@ export function KProfilesView() {
             </Select>
           </div>
         )}
+        {printToolCount > 0 && (
+          <div className="w-36">
+            <Select
+              className="w-full"
+              value={String(printToolFilter)}
+              onChange={(e) => setPrintToolFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+              title={t('kProfiles.printToolHint')}
+              data-testid="kprofile-print-tool-filter"
+            >
+              <option value="all">{t('kProfiles.allPrintTools')}</option>
+              {Array.from({ length: printToolCount }, (_, i) => i + 1).map((n) => (
+                <option key={n} value={n}>{`PrintTool ${n}`}</option>
+              ))}
+            </Select>
+          </div>
+        )}
         {/* Hidden, not disabled, on a model with a single nozzle variant
             (#1748): every setting other than "All" can only ever empty the list,
             so the control has nothing to offer. */}
@@ -1489,6 +1528,7 @@ export function KProfilesView() {
                   .map((profile) => (
                     <KProfileCard
                       supportsFlowType={supportsFlowType}
+                      showNozzleId={showNozzleId}
                       key={getProfileKey(profile)}
                       profile={profile}
                       onEdit={() => setEditingProfile(profile)}
@@ -1510,6 +1550,7 @@ export function KProfilesView() {
                   .map((profile) => (
                     <KProfileCard
                       supportsFlowType={supportsFlowType}
+                      showNozzleId={showNozzleId}
                       key={getProfileKey(profile)}
                       profile={profile}
                       onEdit={() => setEditingProfile(profile)}
@@ -1529,6 +1570,7 @@ export function KProfilesView() {
             {filteredProfiles.map((profile) => (
               <KProfileCard
                       supportsFlowType={supportsFlowType}
+                showNozzleId={showNozzleId}
                 key={getProfileKey(profile)}
                 profile={profile}
                 onEdit={() => setEditingProfile(profile)}

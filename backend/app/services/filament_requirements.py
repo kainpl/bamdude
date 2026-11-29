@@ -220,10 +220,22 @@ class PrintRequirements:
     print_time_seconds: int | None = None
     nozzle_constraints: dict = field(default_factory=dict)
     used_filaments: tuple[UsedFilament, ...] = ()
+    #: The project's ``chamber_temperatures`` per filament (index = slot id - 1), and
+    #: how many filaments the project holds — read for a direct rack's warnings only.
+    chamber_temperatures: tuple[int | None, ...] = ()
+    filament_count: int | None = None
 
 
 class _Unavailable(ValueError):
     """Expected input failure, not an empty successful requirements list."""
+
+
+def _int_or_none(value: object) -> int | None:
+    """A project-config number (the config spells them as strings) as an int, else None."""
+    try:
+        return int(float(value))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
 
 
 def _resolve_print_plate(
@@ -423,6 +435,14 @@ def read_print_requirements(
                 for key in ("nozzle_diameter", "nozzle_type", "physical_extruder_map", "extruder_nozzle_stats")
                 if key in project
             }
+            # A direct rack's send-dialog warnings (``filament_routing.rack_notices``):
+            # each filament's chamber temperature, and how many filaments the project holds
+            # (Studio's TPU-slip check counts the project's, ``m_filaments.size()``).
+            chamber_temperatures = tuple(
+                _int_or_none(v) for v in project.get("chamber_temperatures") or () if not isinstance(v, bool)
+            )
+            colours = project.get("filament_colour")
+            filament_count = len(colours) if isinstance(colours, list) else None
             # A slice whose filaments may move between nozzles per layer (Bambu Studio
             # ``support_dynamic_nozzle_map``): it needs a V1 nozzle-mapping reply a
             # direct rack never gives, so routing refuses it there.
@@ -442,6 +462,8 @@ def read_print_requirements(
             print_time_seconds=(int(metadata["prediction"]) if str(metadata.get("prediction", "")).isdigit() else None),
             nozzle_constraints=constraints,
             used_filaments=slots,
+            chamber_temperatures=chamber_temperatures,
+            filament_count=filament_count,
         )
     except _Unavailable as exc:
         return PrintRequirements(status="unavailable", reason=str(exc), source_identity=identity)
