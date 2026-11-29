@@ -120,6 +120,10 @@ jobs:
           name: bamdude-ai-packages
           path: installers/windows/build/ai-plugins/*
           if-no-files-found: error
+          # A build's copies: the release below reads them within this run and a tag
+          # attaches them to the release; a dispatch build is fetched within days, not
+          # kept for the default 90 (upstream 3b16b45bb, adapted: no SignPath here).
+          retention-days: 7
 
       # What the release gate compares later: this .exe's sha256, the STEP-preview
       # pin's status in the payload, and the install directory limit compiled in.
@@ -141,6 +145,7 @@ jobs:
             installers/windows/build/output/*.exe
             installers/windows/build/output/payload.json
           if-no-files-found: error
+          retention-days: 7
 
   # The real installer on a disposable Windows runner: fresh install, upgrades,
   # refusals, a real STEP rendered by the installed service, an uninstall.
@@ -194,6 +199,8 @@ jobs:
           name: bamdude-windows-acceptance
           path: installer/acceptance.json
           if-no-files-found: warn
+          # The evidence of a failed acceptance is read later than a build: two weeks.
+          retention-days: 14
 
       # Setup's and the service's logs of every scenario: the harness copies
       # them into the workspace before each reset and at the end.
@@ -204,6 +211,7 @@ jobs:
           name: bamdude-windows-acceptance-logs
           path: acceptance-logs/
           if-no-files-found: warn
+          retention-days: 14
 
   # The installer carries the STEP component, and its notices say the source
   # of the component's copyleft parts is an asset of this tag's release
