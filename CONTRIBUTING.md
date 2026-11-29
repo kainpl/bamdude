@@ -139,8 +139,9 @@ jobs gate the merge. The same commands, locally:
 > The root `tsconfig.json` is a solution file (`"files": []` plus project
 > references), so without `-b` the compiler enters no file and exits 0 on
 > anything — including a file whose only line references an undefined name.
-> `npm run typecheck` is `tsc -b --noEmit` over all three projects, tests
-> included.
+> `npm run typecheck` is `tsc -b --noEmit` over all four projects (app, node,
+> tests and the part-render bundle), incrementally: an unchanged second run
+> takes seconds.
 
 Autofix where it exists: `ruff check --fix backend/ && ruff format backend/`,
 `cd frontend && npm run lint -- --fix`. There is deliberately **no formatter on
@@ -150,6 +151,12 @@ A Markdown-only change skips CI. The two Backend Tests jobs cover the full suite
 on separate runners. Each uses `-n 4` because automatic detection selects only
 two pytest workers on the hosted runner. The Docker job checks the shipped
 image through HTTP.
+
+The platform smokes (STEP preview, part render, print analysis) run on Linux,
+Windows and macOS. A PR tests macOS on Apple Silicon only; Intel Mac and the
+STEP rows for Python 3.13 / 3.14 run when the PR touches `requirements*.txt`, a
+STEP or Node pin, runtime code or the smoke workflows — and on every push to
+`dev`/`main` before a release. The `macOS Tier` job says which in its summary.
 
 ### Pre-commit hooks
 
