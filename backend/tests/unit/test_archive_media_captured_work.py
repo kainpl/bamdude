@@ -33,8 +33,6 @@ from backend.tests.schema_image import load_schema
 from backend.tests.unit.services.test_printer_file_delete_doors import printer as guarded_printer  # noqa: F401
 from backend.tests.unit.test_archive_media_publication import _archive, _pointer, _publish, _rows, _token_of
 
-pytestmark = pytest.mark.asyncio
-
 
 @pytest.fixture
 async def test_engine(tmp_path, monkeypatch):

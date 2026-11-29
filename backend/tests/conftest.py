@@ -637,7 +637,7 @@ async def _cancel_leaked_asyncio_tasks():
     Cancelling every pending task after the test body clears the queue
     before the loop dies. aiosqlite worker threads (separate from asyncio
     tasks) still occasionally slip past; the matching ``filterwarnings``
-    entry in pytest.ini swallows the residual noise.
+    entry in pyproject.toml swallows the residual noise.
     """
     yield
     pending = [t for t in asyncio.all_tasks() if not t.done() and t is not asyncio.current_task()]
