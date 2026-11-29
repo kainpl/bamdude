@@ -5161,6 +5161,7 @@ export default {
       ABORT: 'Перервати',
       DISABLE_PURIFICATION: 'Вимкнути очищення повітря для цього друку',
       DONT_REMIND_NEXT_TIME: 'Не нагадувати мені',
+      AMS_RESUME_REMIND: 'Ігнорувати. Не нагадувати',
       DBL_CHECK_CANCEL: 'Скасувати',
       DBL_CHECK_DONE: 'Готово',
       DBL_CHECK_RETRY: 'Повторити',

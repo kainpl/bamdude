@@ -14,6 +14,7 @@ import pytest
 from backend.app.utils.tray_split import (
     TERMINAL_LAYER_NUM,
     TERMINAL_PROGRESS,
+    TERMINAL_PROGRESS_COUNTS_START,
     TERMINAL_TOTAL_LAYERS,
     CompletionSnapshot,
     PrintedBound,
@@ -115,6 +116,7 @@ class TestPrintedBound:
             TERMINAL_LAYER_NUM,
             TERMINAL_TOTAL_LAYERS,
             TERMINAL_PROGRESS,
+            TERMINAL_PROGRESS_COUNTS_START,
         }
 
     def test_progress_falls_back_to_the_captured_value(self):

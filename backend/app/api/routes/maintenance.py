@@ -1,5 +1,6 @@
 """Maintenance tracking API routes."""
 
+import json
 import logging
 import math
 from datetime import datetime, timezone
@@ -32,7 +33,7 @@ from backend.app.schemas.printer_location import PrinterLocationOut
 from backend.app.services.content_delete_rows import delete_maintenance_history, detach_maintenance_history
 from backend.app.services.notification_service import notification_service
 from backend.app.utils.http import build_content_disposition
-from backend.app.utils.printer_models import get_rod_type
+from backend.app.utils.printer_models import get_rod_type, normalize_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,281 @@ DEFAULT_MAINTENANCE_TYPES = [
     },
 ]
 
+# H3C tasks (upstream ``c8fb2c7ea``, from Bambu's H3C and AMS 3H maintenance guides). Those give
+# an interval only for the air filter (1440 h of printing); the others follow Bambu's H2C table,
+# and the AMS 3H ones, which have none published, use conservative defaults. Every interval is
+# editable per printer.
+H3C_MAINTENANCE_TYPES = [
+    {
+        "type_code": "h3c_lubricate_xy_rails",
+        "name": "Lubricate X/Y Rails (H3C)",
+        "description": "Wipe old oil and dust off the X and Y guide rails, put a drop of lubricant oil along each (oil only, no grease), then run Vibration Compensation",
+        "default_interval_hours": 30.0,
+        "interval_type": "days",
+        "icon": "Droplet",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/lubricate-x-y-z-axis",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_grease_z_screws",
+        "name": "Grease Z Screws (H3C)",
+        "description": "Wipe and lightly grease all three Z lead screws, wipe and oil the Z linear rods, then run Vibration Compensation",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Droplet",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/lubricate-x-y-z-axis",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_oil_idler_pulleys",
+        "name": "Oil XY Idler Pulleys (H3C)",
+        "description": "Wipe the 12 XY idler pulleys and oil their bearings; sooner if the toolhead gets noisy",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Cog",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/idle-gear",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_grease_toolhead",
+        "name": "Grease Toolhead (H3C)",
+        "description": "Take off the toolhead front-left cover, grease the pitch change cam and the ToolLock pin, and turn both motors with the release socket to spread it",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Wrench",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/periodic-maintenance",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_oil_swaptek_rack",
+        "name": "Oil SwapTek Rack (H3C)",
+        "description": "Wipe both ends of the SwapTek rack hanger, add a drop of lubricating oil to each bearing and push the hanger up and down",
+        "default_interval_hours": 30.0,
+        "interval_type": "days",
+        "icon": "Layers",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/periodic-maintenance",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_clean_hotends",
+        "name": "Clean Hotends (H3C)",
+        "description": "Fetch each hotend, heat it above the filament's softening point and wipe it with the nozzle cleaning sponge",
+        "default_interval_hours": 100.0,
+        "interval_type": "hours",
+        "icon": "Flame",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/periodic-maintenance",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_clean_extruder_wheel",
+        "name": "Clean Extruder Wheel (H3C)",
+        "description": "Check the toolhead extruder wheel for filament debris and brush it clean",
+        "default_interval_hours": 7.0,
+        "interval_type": "days",
+        "icon": "CircleDot",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/troubleshooting/extruder-cleaning-guide",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_clean_cameras",
+        "name": "Clean Cameras (H3C)",
+        "description": "Wipe the live view, toolhead and BirdsEye camera lenses with a cleaning wipe",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Target",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/periodic-maintenance",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_clean_fans",
+        "name": "Clean Fans (H3C)",
+        "description": "Brush the dust off the part cooling, hotend cooling and chamber cooling fans",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Fan",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/periodic-maintenance",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_replace_air_filter",
+        "name": "Replace Air Filter (H3C)",
+        "description": "Bambu rates the filter for 1440 hours of printing (about 60 days)",
+        "default_interval_hours": 1440.0,
+        "interval_type": "hours",
+        "icon": "Filter",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/replace-air-filter",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "h3c_check_filament_tubes",
+        "name": "Check Filament Tubes (H3C)",
+        "description": "Look for tubes bent out of shape behind the purge wiper and for worn AMS 3H tubes; straighten or replace them",
+        "default_interval_hours": 500.0,
+        "interval_type": "hours",
+        "icon": "Cable",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/periodic-maintenance",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "ams3h_check_desiccant",
+        "name": "AMS 3H: Check Desiccant",
+        "description": "Check the desiccant on the drying chamber cover; dry or replace it when it is spent",
+        "default_interval_hours": 30.0,
+        "interval_type": "days",
+        "icon": "Wind",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/ams_3h",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "ams3h_inlets_gears",
+        "name": "AMS 3H: Inlets & Gears",
+        "description": "Clear filament debris from the inlet funnels, grease the loading gears and the air inlet/outlet flap gears",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Box",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/ams_3h",
+        "printer_models": '["H3C"]',
+    },
+    {
+        "type_code": "ams3h_clean_dryer_fans",
+        "name": "AMS 3H: Clean Dryer Fans",
+        "description": "Unload all filament, lift the AMS 3H off and brush the dust off the heating unit fans",
+        "default_interval_hours": 180.0,
+        "interval_type": "days",
+        "icon": "Thermometer",
+        "wiki_url": "https://wiki.bambulab.com/en/h3c/maintenance/ams_3h",
+        "printer_models": '["H3C"]',
+    },
+]
+
+# P3C tasks: the sections of Bambu's "P3C Regular Cleaning and Maintenance" page (the owner
+# pasted it, 2026-11-29 — the wiki refuses automated reads). It states one interval, the filter's
+# 1440 h; the rest take the interval of the H3C task of the same component, as upstream did for
+# the H3C. The page has no AMS 3P section, so there are no AMS 3P tasks (N01 stage D §8.2).
+P3C_MAINTENANCE_TYPES = [
+    {
+        "type_code": "p3c_xyz_axes",
+        "name": "Clean & Lubricate XYZ Axes (P3C)",
+        "description": "The printer checks the XYZ axes and prompts when they need cleaning and lubrication; then follow the XYZ Axis Lubrication Guide",
+        "default_interval_hours": 30.0,
+        "interval_type": "days",
+        "icon": "Droplet",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_grease_toolhead",
+        "name": "Grease Toolhead (P3C)",
+        "description": "Grease the FlexFeed cam and the ToolLock gear and locking pin, and turn both with the release socket to spread it",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Wrench",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_clean_extruder_wheel",
+        "name": "Clean Extruder Wheel (P3C)",
+        "description": "Check the extruder wheel for filament debris and brush it clean",
+        "default_interval_hours": 7.0,
+        "interval_type": "days",
+        "icon": "CircleDot",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_clean_hotends",
+        "name": "Clean Hotends (P3C)",
+        "description": "Fetch each hotend, heat it above the filament's softening point and wipe it with the nozzle cleaning sponge",
+        "default_interval_hours": 100.0,
+        "interval_type": "hours",
+        "icon": "Flame",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_oil_swaptek_rack",
+        "name": "Oil SwapTek Rack (P3C)",
+        "description": "Wipe both ends of the rack, add a drop of lubricant oil to each bearing and push the rack up and down",
+        "default_interval_hours": 30.0,
+        "interval_type": "days",
+        "icon": "Layers",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_clean_cameras",
+        "name": "Clean Cameras (P3C)",
+        "description": "Wipe the Live View and (optional) BirdsEye camera lenses with a cleaning wipe",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Target",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_clean_fans",
+        "name": "Clean Fans (P3C)",
+        "description": "Brush the dust off the rear Adaptive Airflow, part cooling and hotend cooling fans",
+        "default_interval_hours": 90.0,
+        "interval_type": "days",
+        "icon": "Fan",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_replace_air_filter",
+        "name": "Replace Air Filter (P3C)",
+        "description": "Bambu rates the filter for 1440 hours of printing (about 60 days)",
+        "default_interval_hours": 1440.0,
+        "interval_type": "hours",
+        "icon": "Filter",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/replace-air-filter",
+        "printer_models": '["P3C"]',
+    },
+    {
+        "type_code": "p3c_check_filament_tubes",
+        "name": "Check Filament Tubes (P3C)",
+        "description": "Look for tubes bent out of shape behind the purge wiper; straighten or replace them",
+        "default_interval_hours": 500.0,
+        "interval_type": "hours",
+        "icon": "Cable",
+        "wiki_url": "https://wiki.bambulab.com/en/p3c/maintenance/periodic-maintenance",
+        "printer_models": '["P3C"]',
+    },
+]
+
+# A model's own system types (short model name): seeded and listed only while a printer of that
+# model exists, so every other install sees just the defaults above (upstream).
+MODEL_MAINTENANCE_TYPES: dict[str, list[dict]] = {"H3C": H3C_MAINTENANCE_TYPES, "P3C": P3C_MAINTENANCE_TYPES}
+_MODEL_ONLY_CODES: dict[str, str] = {t["type_code"]: m for m, types in MODEL_MAINTENANCE_TYPES.items() for t in types}
+
+# Generic system types a model's own tasks replace there. H3C: upstream's four. P3C also every
+# rod-type task: its rod type is unknown, and its own XYZ task covers the axes.
+_ROD_TYPE_CODES = (
+    "clean_carbon_rods",
+    "lubricate_steel_rods",
+    "clean_steel_rods",
+    "lubricate_linear_rails",
+    "clean_linear_rails",
+)
+_REPLACED_ON_MODELS: dict[str, frozenset[str]] = {
+    **{code: frozenset({"P3C"}) for code in _ROD_TYPE_CODES},
+    "lubricate_linear_rails": frozenset({"H3C", "P3C"}),
+    "clean_linear_rails": frozenset({"H3C", "P3C"}),
+    "clean_nozzle": frozenset({"H3C", "P3C"}),
+    "check_ptfe_tube": frozenset({"H3C", "P3C"}),
+}
+
+
+def _short_model(printer_model: str | None) -> str:
+    """Any spelling of a model as one key: "N10", "Bambu Lab H3C" or "H3C" -> "H3C"; "A1 Mini" -> "A1MINI"."""
+    if not printer_model:
+        return ""
+    short = normalize_model_name(printer_model.strip()) or printer_model
+    return short.strip().upper().replace(" ", "").replace("-", "")
+
+
 # System types that only apply to printers with a specific rod/rail type.
 # Keyed by type_code. Types not listed here apply to all printers.
 _ROD_TYPE_REQUIREMENTS: dict[str, str] = {
@@ -133,6 +409,12 @@ def _should_apply_to_printer(type_code: str | None, printer_model: str | None) -
     """Check if a system maintenance type should apply to a given printer model."""
     if not type_code:
         return True
+    model = _short_model(printer_model)
+    only_on = _MODEL_ONLY_CODES.get(type_code)
+    if only_on is not None:
+        return model == only_on
+    if model in _REPLACED_ON_MODELS.get(type_code, frozenset()):
+        return False
     rod_requirement = _ROD_TYPE_REQUIREMENTS.get(type_code)
     if rod_requirement is None:
         return True  # Not model-specific, applies to all
@@ -195,22 +477,61 @@ async def get_printer_total_hours(db: AsyncSession, printer_id: int) -> float:
     return runtime_hours + offset
 
 
+async def _printer_models_present(db: AsyncSession) -> set[str]:
+    """The short model names of the printers this install has."""
+    models = (await db.execute(select(Printer.model).distinct())).scalars().all()
+    return {_short_model(m) for m in models if m}
+
+
+def _hidden_model_type(maint_type: MaintenanceType, models_present: set[str]) -> bool:
+    """A model's own system type while no printer of that model exists."""
+    model = _MODEL_ONLY_CODES.get(maint_type.type_code or "")
+    return bool(maint_type.is_system) and model is not None and model not in models_present
+
+
+async def _localized_type_texts(db: AsyncSession) -> dict[str, dict]:
+    """``maintenance_types_{lang}.json`` of the system language: a type seeded at runtime (a model's
+    tasks when its first printer is added) is named in it at once, not at the next startup."""
+    from backend.app.api.routes.settings import get_setting
+    from backend.app.services.locale_updater import DATA_DIR
+
+    lang = await get_setting(db, "language") or "en"
+    path = DATA_DIR / f"maintenance_types_{lang}.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
 async def ensure_default_types(db: AsyncSession) -> None:
-    """Ensure default maintenance types exist. Never deletes - only adds missing ones."""
+    """Ensure default maintenance types exist. Never deletes - only adds missing ones.
+
+    A model's own types (``MODEL_MAINTENANCE_TYPES``) are added only while a printer of that model
+    exists (upstream). Each new row takes its interval type and wiki link from its definition, and
+    its name and description in the system language.
+    """
     result = await db.execute(select(MaintenanceType).where(MaintenanceType.is_system.is_(True)))
     existing = result.scalars().all()
     existing_codes = {t.type_code for t in existing if t.type_code}
 
+    models_present = await _printer_models_present(db)
+    wanted = DEFAULT_MAINTENANCE_TYPES + [
+        type_def for model, types in MODEL_MAINTENANCE_TYPES.items() if model in models_present for type_def in types
+    ]
+    missing = [type_def for type_def in wanted if type_def["type_code"] not in existing_codes]
+    texts = await _localized_type_texts(db) if missing else {}
+
     added = False
-    for type_def in DEFAULT_MAINTENANCE_TYPES:
-        if type_def["type_code"] in existing_codes:
-            continue
+    for type_def in missing:
+        local = texts.get(type_def["type_code"]) or {}
         new_type = MaintenanceType(
             type_code=type_def["type_code"],
-            name=type_def["name"],
-            description=type_def["description"],
+            name=local.get("name") or type_def["name"],
+            description=local.get("description") or type_def["description"],
             default_interval_hours=type_def["default_interval_hours"],
+            interval_type=type_def.get("interval_type", "hours"),
             icon=type_def["icon"],
+            wiki_url=type_def.get("wiki_url"),
             printer_models=type_def.get("printer_models", '["*"]'),
             is_system=True,
         )
@@ -236,7 +557,8 @@ async def get_maintenance_types(
         .where(MaintenanceType.is_deleted.is_(False))
         .order_by(MaintenanceType.is_system.desc(), MaintenanceType.name)
     )
-    return result.scalars().all()
+    models_present = await _printer_models_present(db)
+    return [t for t in result.scalars().all() if not _hidden_model_type(t, models_present)]
 
 
 @router.post("/types", response_model=MaintenanceTypeResponse)
@@ -481,7 +803,8 @@ def _maintenance_overview(printer, total_hours, all_types, existing_items, now):
             except (ValueError, TypeError):
                 type_models = ["*"]
             if "*" not in type_models:
-                if printer.model and printer.model not in type_models:
+                # One spelling for both sides ("N10" / "Bambu Lab H3C" / "H3C", "A1 Mini").
+                if printer.model and _short_model(printer.model) not in {_short_model(m) for m in type_models}:
                     continue
 
             item_id = 0  # Virtual system default; summary is a read, never an assignment.
@@ -492,14 +815,23 @@ def _maintenance_overview(printer, total_hours, all_types, existing_items, now):
             last_performed_hours = 0.0
             last_performed_at = None
 
+        # A model's own task never performed counts from when the printer was added, not from
+        # "never" — or a new H3C opens with every calendar task overdue. A clock only: the
+        # answer's last_performed_at stays empty, no performance is claimed and nothing is
+        # written (the overview is a read; acceptance A1-02). Hours-based ones start at hour 0,
+        # as upstream (stage D §12).
+        clock_start = last_performed_at
+        if clock_start is None and (maint_type.type_code or "") in _MODEL_ONLY_CODES:
+            clock_start = getattr(printer, "created_at", None)
+
         # Calculate status based on interval type
         if interval_type == "days":
             # Time-based: calculate days since last performed
-            if last_performed_at:
+            if clock_start:
                 # DB stores naive datetimes; treat as UTC for comparison
-                if last_performed_at.tzinfo is None:
-                    last_performed_at = last_performed_at.replace(tzinfo=timezone.utc)
-                days_since = (now - last_performed_at).total_seconds() / 86400.0
+                if clock_start.tzinfo is None:
+                    clock_start = clock_start.replace(tzinfo=timezone.utc)
+                days_since = (now - clock_start).total_seconds() / 86400.0
             else:
                 # Never performed - consider it due
                 days_since = interval + 1

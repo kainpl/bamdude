@@ -233,6 +233,13 @@ class TestExecuteHmsActionDispatch:
         cmds = self._published_commands(client)
         assert cmds[0]["print"]["param"] == "abort"
 
+    def test_ams_resume_remind_resumes_and_stops_the_reminder(self, client):
+        """BS62 action 75: ``command_ams_control("resume", {mc_remind_disable: true})`` (N01 stage D)."""
+        assert client.execute_hms_action("2A008011", HMSAction.AMS_RESUME_REMIND) is True
+        assert self._published_commands(client) == [
+            {"print": {"command": "ams_control", "param": "resume", "mc_remind_disable": True, "sequence_id": "0"}}
+        ]
+
     def test_ok_button_sends_bare_clean_print_error(self, client):
         # Matches the existing `clear_hms_errors` shape — no `print_error` body
         # field, which the original PR mistakenly added.

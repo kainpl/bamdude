@@ -157,4 +157,20 @@ describe('getMaintenanceWikiUrl', () => {
       expect(getMaintenanceWikiUrl('custom_user_task', 'X1C')).toBeNull();
     });
   });
+
+  describe('H3C / P3C (N01 stage D)', () => {
+    it("sends an H3C's belt tension to its own page (upstream)", () => {
+      expect(getMaintenanceWikiUrl('check_belt_tension', 'H3C')).toBe(
+        'https://wiki.bambulab.com/en/h3c/maintenance/belt_tension',
+      );
+      expect(getMaintenanceWikiUrl('check_belt_tension', 'N10')).toBe(
+        'https://wiki.bambulab.com/en/h3c/maintenance/belt_tension',
+      );
+    });
+
+    it("gives a P3C's belt tension no link rather than the X1 page", () => {
+      expect(getMaintenanceWikiUrl('check_belt_tension', 'P3C')).toBeNull();
+      expect(getMaintenanceWikiUrl('check_belt_tension', 'N11')).toBeNull();
+    });
+  });
 });

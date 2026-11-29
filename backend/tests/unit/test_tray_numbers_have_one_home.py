@@ -6,9 +6,8 @@ The scan (``tray_number_scan``) finds hand-written tray arithmetic in
 ``254 +``, ``// 4``, ``% 4``, ``& 3``, ``>> 2``, ``>> 8``, ``& 0xFF``,
 ``- 254``, ``- 128``, ``>= 254``, ``< 254``, ``>= 128``, ``128 <= x <= 135``,
 ``chr(65 + …)``. Each finding is moved to the helper or named below with the
-stage that owns it (N01 D: runout / HMS) and why. An exemption that no
-longer matches a finding fails too: a landed stage removes its rows (stages B
-and C — dispatch, the slot setting, load / unload, RFID, K-profile, drying — have).
+reason it is not a tray number. An exemption that no longer matches a finding
+fails too: every N01 stage (A-D) has landed and removed its rows.
 
 The frontend twin is ``frontend/src/__tests__/utils/trayNumbersHaveOneHome.test.ts``.
 """
@@ -27,8 +26,6 @@ HOME = "backend/app/utils/tray_ids.py"
 EXEMPT: dict[tuple[str, str], tuple[str, str]] = {
     # --- the A2L AMS-Lite's own wire (physical unit 16), not a rack number -------
     ("backend/app/services/bambu_mqtt.py", "a2l_lite_wire_ids"): ("-", "A2L physical unit 16 wire ids"),
-    # --- stage D: runout / HMS ----------------------------------------------
-    ("backend/app/services/bambu_mqtt.py", "BambuMQTTClient._resolve_runout_tray"): ("D", "runout tray from HMS"),
     # --- not a tray number --------------------------------------------------
     ("backend/app/services/bambu_mqtt.py", "BambuMQTTClient._process_message"): (
         "-",

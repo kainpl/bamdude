@@ -160,10 +160,13 @@ def classify_pause_reason(
 @dataclass(frozen=True)
 class RunoutMatch:
     kind: str  # pause | autoswitch | external | ambiguous
-    scope: str  # ams_slot | ams_unit | external | generic
-    slot_in_unit: int | None  # 0-3 for ams_slot scope
-    external_tray: int | None  # 254 / 255 for external scope
+    scope: str  # ams_slot | ams_unit | rack_slot | external | generic
+    slot_in_unit: int | None  # 0-3 for ams_slot scope, 0-8 for rack_slot (the slot of the rack AMS)
+    external_tray: int | None  # 247-255 for external scope (the input id the code names)
     transitional: bool  # purge-phase codes fold into the slot's existing event
+    #: False for a code that names no source ("the filament specified in the slicer has been
+    #: used up", ``07FF8030``): a direct rack never pins it on the PrintTool its unit byte reads as.
+    names_source: bool = True
 
 
 # 16-char hms[] family, device 0700 (AMS). Mid bytes 20/21/22/23 name the slot
@@ -175,8 +178,23 @@ _AMS_SLOT_RUNOUT_SUFFIXES: dict[str, tuple[str, bool]] = {
     "00020005": ("pause", True),  # ran out, purge went abnormal
 }
 
+# 16-char external family ``07Fx_2000`` (x = the input id: FE / FF on every printer — left /
+# right or the only one — and F7-FD on a direct rack, PrintTool 9-3). Kind ``external``, as its
+# 8-char twin ``07Fx8011`` gives — never the AMS table's ``pause``: hms[] entries are read
+# before print_error and the first match decides the episode's kind (N01 D §7, review D1-02).
+_EXTERNAL_RUNOUT_SUFFIXES: dict[str, tuple[str, bool]] = {
+    "00020001": ("external", False),  # external filament (for PrintTool n) has run out
+    "00030002": ("autoswitch", False),  # PrintTool n ran out, switched to a slot with the same filament
+    "00020005": ("external", True),  # ran out, purging the old filament failed
+}
+
 # 8-char print_error path: device byte + unit byte + error half.
-_EXTERNAL_ERROR_HALVES = ("8011", "8030", "C030")
+_EXTERNAL_ERROR_HALVES = ("8011", "801A", "8030", "C030")
+# Halves whose text names no source: "The filament specified in the slicer has been used up".
+_UNNAMED_SOURCE_HALVES = ("8030", "C030")
+# A direct rack's per-PrintTool inputs other than 254 / 255 (BS62 catalogues 32X / 331).
+_RACK_INPUT_UNITS = frozenset(f"F{x}" for x in "789ABCD")
+_RACK_SLOT_DIGITS = "012345678"
 
 
 def classify_runout_ecode(full_code: str) -> RunoutMatch | None:
@@ -195,9 +213,13 @@ def classify_runout_ecode(full_code: str) -> RunoutMatch | None:
             kind, transitional = _AMS_SLOT_RUNOUT_SUFFIXES[code[8:]]
             if code[4:6] in ("20", "21", "22", "23"):
                 return RunoutMatch(kind, "ams_slot", int(code[4:6], 16) - 0x20, None, transitional)
-            if code[4:6] == "70":
-                # Unit-scoped phrasing ("put a new filament into the same slot").
-                return RunoutMatch(kind, "ams_unit", None, None, True)
+            if code[4:6] == "70" and code[8:] == "00020005":
+                # "Failed to feed the AMS A Slot 1 filament" (every BS62 catalogue, H3C / P3C
+                # included): a feed failure, not a runout. A reel's end can present as one, so a
+                # timeline marker — never a zero correction, the A1 holder jam's rule and the
+                # rack's 2A0k8006 (N01 D acceptance A1-01). Part 70's 00020001 ("Failed to pull
+                # out the filament") is no runout at all and falls through to None.
+                return RunoutMatch("ambiguous", "ams_unit", None, None, False)
             return None
         if code.startswith("070070") and code[8:] == "00020007":
             # Unit-scoped generic ("put a new filament into the same slot in
@@ -217,6 +239,25 @@ def classify_runout_ecode(full_code: str) -> RunoutMatch | None:
             # boundary — never a zero correction, and untangle-and-resume with
             # the same reel journals no boundary at all.
             return RunoutMatch("ambiguous", "external", None, 254, False)
+        if code.startswith("2A00") and code[5] in _RACK_SLOT_DIGITS and code[6:8] == "00":
+            # A direct rack's AMS 3H / 3P (module 2A, BS62 catalogues 32X / 331): part 2k is
+            # slot k with the AMS suffixes, part 7k the slot's "load new filament into the
+            # same slot, then Continue" — it confirms the per-slot code, like 0700_70.
+            slot = int(code[5])
+            if code[4] == "2" and code[8:] in _AMS_SLOT_RUNOUT_SUFFIXES:
+                kind, transitional = _AMS_SLOT_RUNOUT_SUFFIXES[code[8:]]
+                return RunoutMatch(kind, "rack_slot", slot, None, transitional)
+            if code[4] == "7" and code[8:] == "00020007":
+                return RunoutMatch("pause", "rack_slot", slot, None, True)
+            return None
+        if code[:2] == "07" and (code[2:4] in _RACK_INPUT_UNITS or code[2:4] in ("FE", "FF")) and code[6:8] == "00":
+            tray = int(code[2:4], 16)
+            if code[4:6] == "20" and code[8:] in _EXTERNAL_RUNOUT_SUFFIXES:
+                kind, transitional = _EXTERNAL_RUNOUT_SUFFIXES[code[8:]]
+                return RunoutMatch(kind, "external", None, tray, transitional)
+            if code[4:6] == "70" and code[8:] == "00020007":
+                # "Filament ran out from PrintTool n. Put new filament into the same PrintTool."
+                return RunoutMatch("external", "external", None, tray, True)
         return None
 
     if len(code) == 8:
@@ -225,15 +266,28 @@ def classify_runout_ecode(full_code: str) -> RunoutMatch | None:
             return RunoutMatch("external", "external", None, 254, False)
         if code == "03008004":
             return RunoutMatch("ambiguous", "generic", None, None, False)
+        if device == "2A" and unit[0] == "0" and unit[1] in _RACK_SLOT_DIGITS:
+            slot = int(unit[1])
+            if half in ("8011", "801A"):
+                return RunoutMatch("pause", "rack_slot", slot, None, False)
+            if half == "8006":
+                # P3C: "has run out or is not inserted"; H3C: "Failed to feed the filament into
+                # AMS 3H slot k". A reel's end can present as a failed feed — a timeline marker,
+                # never a zero correction (the A1 holder jam's rule, review D1-01).
+                return RunoutMatch("ambiguous", "rack_slot", slot, None, False)
+            return None
         if device in ("07", "12", "18"):
             if unit == "FE" and half in _EXTERNAL_ERROR_HALVES:
-                return RunoutMatch("external", "external", None, 254, False)
+                return RunoutMatch("external", "external", None, 254, False, half not in _UNNAMED_SOURCE_HALVES)
             if unit == "FF" and half in _EXTERNAL_ERROR_HALVES:
                 # H2-series FF is the right/aux external; on the A1 family the
                 # holder is the only external feed and reports as 254.
                 tray = 254 if device == "12" else 255
-                return RunoutMatch("external", "external", None, tray, False)
-            if half == "8011" and unit not in ("FE", "FF"):
+                return RunoutMatch("external", "external", None, tray, False, half not in _UNNAMED_SOURCE_HALVES)
+            if device == "07" and unit in _RACK_INPUT_UNITS and half in ("8011", "801A"):
+                # A direct rack's input of PrintTool 3-9 (BS62 32X / 331): never "an AMS unit".
+                return RunoutMatch("external", "external", None, int(unit, 16), False)
+            if half in ("8011", "801A") and unit not in ("FE", "FF") and unit not in _RACK_INPUT_UNITS:
                 return RunoutMatch("pause", "ams_unit", None, None, False)
         return None
 
