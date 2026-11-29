@@ -515,7 +515,8 @@ async def test_bulk_bundle_ambiguous_existing_composites_stay_untouched(db_sessi
     "relation", ["different_time", "different_description", "missing_composite", "invalid_composite"]
 )
 async def test_recycled_tag_add_missing_does_not_duplicate_existing_spool(db_session, monkeypatch, column, relation):
-    tag = "AABB" if column == "tag_uid" else "A" * 32
+    # The NFC link door takes only a tray UUID a Bambu tag carries — RFC 4122 version 4 (C32, upstream 12e543b1b).
+    tag = "AABB" if column == "tag_uid" else "AAAAAAAAAAAA4AAA8AAAAAAAAAAAAAAA"
     tags = {"tag_uid": None, "tray_uuid": None, column: tag}
     first = await make_spool(db_session, color_name="Blue" if relation == "different_time" else "Red", **tags)
     second = await make_spool(

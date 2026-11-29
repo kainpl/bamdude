@@ -36,6 +36,14 @@ PRINTER_KEYED_REGISTRIES = (
     ("backend.app.services.printer_manager", "printer_manager._macro_waiters"),
     ("backend.app.services.printer_manager", "printer_manager._printer_lives"),
     ("backend.app.services.printer_manager", "printer_manager._record_identities"),
+    # The MQTT client per printer and what is filled alongside it. Tests install clients by plain assignment too, and
+    # a client left for printer 1 made the next test's restart replay "not this print's" (test_c047_spoolman_part2
+    # under xdist, 2026-11-29).
+    ("backend.app.services.printer_manager", "printer_manager._clients"),
+    ("backend.app.services.printer_manager", "printer_manager._models"),
+    ("backend.app.services.printer_manager", "printer_manager._printer_info"),
+    ("backend.app.services.printer_manager", "printer_manager._connected_at"),
+    ("backend.app.services.printer_manager", "printer_manager._last_trays"),
     ("backend.app.main", "_active_macro_selection"),
     ("backend.app.main", "_active_prints"),
     ("backend.app.main", "_active_swap_config"),
