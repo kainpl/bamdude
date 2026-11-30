@@ -528,11 +528,16 @@ log "Updating code to origin/$BRANCH"
 as_owner git reset --hard "origin/$BRANCH"
 CODE_UPDATED=1
 
-if [ -x "$VENV_PIP" ] && [ -f requirements.txt ]; then
-  log "Updating Python dependencies"
+# requirements.lock holds the exact versions that were tested; requirements.txt, their bounds, is there for a
+# checkout from before the lock.
+if [ -x "$VENV_PIP" ] && [ -f requirements.lock ]; then
+  log "Updating Python dependencies (requirements.lock)"
+  as_owner "$VENV_PIP" install -r requirements.lock
+elif [ -x "$VENV_PIP" ] && [ -f requirements.txt ]; then
+  log "Updating Python dependencies (requirements.txt)"
   as_owner "$VENV_PIP" install -r requirements.txt
 else
-  warn "Skipping Python dependency update (venv pip or requirements.txt missing)."
+  warn "Skipping Python dependency update (venv pip or requirements file missing)."
 fi
 
 # Never fails the update: a missing runtime is a missing feature, reported on

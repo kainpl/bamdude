@@ -59,7 +59,7 @@ sudo /opt/bamdude/install/update.sh
 cd /opt/bamdude
 sudo systemctl stop bamdude
 sudo -u bamdude git pull origin main
-sudo -u bamdude ./venv/bin/pip install -r requirements.txt
+sudo -u bamdude ./venv/bin/pip install -r requirements.lock
 sudo -u bamdude bash -c 'cd frontend && npm ci && npm run build'
 sudo systemctl start bamdude
 ```
@@ -103,7 +103,7 @@ Two things to read in that log. PostgreSQL enforces foreign keys SQLite never di
 
 **Going back:** unset `DATABASE_URL` and `mv data/bamdude.db.migrated data/bamdude.db`. Anything written after the switch lives only in PostgreSQL — take a backup first if you want to keep it (the UI backup format restores onto either backend).
 
-**Upgrading with the bundled server:** stop BamDude before `pip install -r requirements.txt`, or pip cannot replace the PostgreSQL package while a server from it is running (`update.sh` already stops the service first). Its cluster, password and port files live in `DATA_DIR/postgres/` — back them up with the rest of `data/`, service stopped. BamDude refuses to open a cluster from a different PostgreSQL major rather than touching it; a major bump ships as its own release with an explicit step.
+**Upgrading with the bundled server:** stop BamDude before `pip install -r requirements.lock`, or pip cannot replace the PostgreSQL package while a server from it is running (`update.sh` already stops the service first). Its cluster, password and port files live in `DATA_DIR/postgres/` — back them up with the rest of `data/`, service stopped. BamDude refuses to open a cluster from a different PostgreSQL major rather than touching it; a major bump ships as its own release with an explicit step.
 
 Full guide, including the Windows service layouts and Docker: <https://docs.bamdude.top/features/postgresql/> and the [upgrade guide](https://docs.bamdude.top/getting-started/upgrading/).
 

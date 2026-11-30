@@ -73,6 +73,7 @@ def test_every_pin_and_runtime_file_that_exists_makes_a_pr_full():
     pattern = re.compile(_ci()["jobs"]["macos-tier"]["steps"][0]["env"]["FULL_PATHS"])
     must = [
         "requirements.txt",
+        "requirements.lock",
         "requirements-dev.txt",
         "backend/app/data/step_runtime_manifest.json",
         "backend/app/data/step_runtime_closure.json",

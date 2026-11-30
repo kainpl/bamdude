@@ -8,7 +8,7 @@ The configuration editor preserves the quantities and descriptions of other save
 
 ### Security
 
-- **Updating BamDude now moves the libraries past their known advisories.** The update installs the requirements without upgrading a package that already meets them, so the minimum versions decide what an existing install keeps. They are now Pillow 13.0.0, PyJWT 2.15.1, cryptography 50.0.0, aiohttp 3.14.4, urllib3 2.8.0, certifi 2026.10.18, multidict 6.9.1 and pyasn1 0.6.5: the first releases with the fixes `pip-audit` lists against the versions an older install kept. A new install already took the newest releases. The Docker build's own pip moves to 26.2.
+- **Updating BamDude now moves the libraries past their known advisories.** An update installs the exact versions of `requirements.lock` (see Changed), which are at or past the first releases with the fixes `pip-audit` lists against the versions an older install kept: Pillow 13.0.0, PyJWT 2.15.1, cryptography 50.0.0, aiohttp 3.14.4, urllib3 2.8.0, certifi 2026.10.18, multidict 6.9.1 and pyasn1 0.6.5 are now the minimums. The Docker build's own pip moves to 26.2.
 
 - Updated i18next to 26.3.4 to address [GHSA-6jcc-5g8w-32mx](https://github.com/advisories/GHSA-6jcc-5g8w-32mx).
 
@@ -231,6 +231,7 @@ The configuration editor preserves the quantities and descriptions of other save
 
 ### Changed
 
+- **Installs and updates put in place the exact versions that were tested.** `requirements.lock` pins every Python package for Linux, Windows and macOS, and Docker, `install.sh`, `update.sh`, the in-app update and the Windows installer install it instead of the newest release of the day, so a package published that morning can no longer break an install or an update (as `lxml` 6.2.1, without Windows builds for Python 3.14, did). A manual install or update runs `pip install -r requirements.lock`.
 - **The MCP card sits under the API keys.** In **Settings → API Keys** it is now at the bottom of the left column, below the keys, instead of across the top of the page; the credential reissue notice opens the left column.
 - **An API key limited to printers no longer sees other printers' history.** The print history, statistics, archive files and their videos of printers outside a key's list are now hidden from it, as its printers already were.
 - **A Telegram chat limited to printers does not add Auto Queue jobs.** "Any printer of this model" belongs to the whole farm; such a chat queues to a printer it reaches.

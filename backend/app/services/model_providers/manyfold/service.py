@@ -173,7 +173,7 @@ MANYFOLD_MESSAGES = {
     ),
     "transport_unavailable": (
         "Manyfold is unavailable: this BamDude installation cannot pin its connections to checked "
-        "addresses. Reinstall its Python packages from requirements.txt."
+        "addresses. Reinstall its Python packages from requirements.lock."
     ),
 }
 

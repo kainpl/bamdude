@@ -60,12 +60,12 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
           cache-dependency-path: |
-            requirements.txt
+            requirements.lock
             requirements-dev.txt
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.lock
           pip install -r requirements-dev.txt
       - name: The runner is the platform it promises
         # a changed image behind a *-latest label fails here, loudly, instead of leaving a platform untested

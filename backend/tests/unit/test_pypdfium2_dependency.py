@@ -1,4 +1,7 @@
-"""The PDF renderer is an ordinary requirement of every install, and its licence note sits beside its pin."""
+"""The PDF renderer is an ordinary requirement of every install, and its licence note sits beside its bound.
+
+Every install puts ``requirements.lock`` in place (``test_requirements_lock.py``: it covers requirements.txt on
+every platform we ship), so the install paths are checked against the lock."""
 
 import ast
 import re
@@ -8,6 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 REQUIREMENTS = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+LOCK = (ROOT / "requirements.lock").read_text(encoding="utf-8")
 
 
 def _pin() -> str:
@@ -18,9 +22,12 @@ def test_it_is_required_on_every_platform():
     """One unconditional line: no environment marker, no per-platform exclusion."""
     assert _pin() == "pypdfium2>=5.14.0,<6"
     assert len(re.findall(r"(?mi)^\s*pypdfium2\b", REQUIREMENTS)) == 1
+    # ...and the lock pins it once, for every platform.
+    assert len(re.findall(r"(?m)^pypdfium2==[^\s;]+$", LOCK)) == 1
 
 
-_PIP_INSTALLS_THE_FILE = re.compile(r"""\bpip["']?\s+install\b[^#\n]*?\s-r\s+["']?[^\s"']*requirements\.txt""")
+# ``(?i)pip``, not ``\bpip``: update.sh runs ``"$VENV_PIP" install``.
+_PIP_INSTALLS_THE_FILE = re.compile(r"""(?i)pip["']?\s+install\b[^#\n]*?\s-r\s+["']?[^\s"']*requirements\.lock""")
 
 
 def _commands(text: str) -> list[str]:
@@ -35,7 +42,7 @@ def _commands(text: str) -> list[str]:
 
 
 @pytest.mark.parametrize("script", ["Dockerfile", "install/install.sh", "install/update.sh"])
-def test_every_shell_install_path_runs_pip_install_on_the_requirements_file(script):
+def test_every_shell_install_path_runs_pip_install_on_the_lock(script):
     """A command, not a mention: the line is neither a comment nor an ``echo`` of what to type."""
     commands = _commands((ROOT / script).read_text(encoding="utf-8"))
     assert any(_PIP_INSTALLS_THE_FILE.search(line) for line in commands), script
@@ -43,22 +50,23 @@ def test_every_shell_install_path_runs_pip_install_on_the_requirements_file(scri
 
 def test_the_reading_of_a_script_ignores_what_does_not_run():
     script = """
-    # pip install -r requirements.txt
-    echo "pip install -r requirements.txt"
-    COPY requirements.txt ./
+    # pip install -r requirements.lock
+    echo "pip install -r requirements.lock"
+    COPY requirements.txt requirements.lock ./
     """
     assert not any(_PIP_INSTALLS_THE_FILE.search(line) for line in _commands(script))
-    assert _PIP_INSTALLS_THE_FILE.search('"$INSTALL_PATH/venv/bin/pip" install -r requirements.txt')
-    assert _PIP_INSTALLS_THE_FILE.search("&& pip install --root-user-action=ignore -r requirements.txt \\")
-    assert _PIP_INSTALLS_THE_FILE.search("${INSTALL_DIR}/venv/bin/pip install -r ${INSTALL_DIR}/requirements.txt")
+    assert _PIP_INSTALLS_THE_FILE.search('"$INSTALL_PATH/venv/bin/pip" install -r requirements.lock')
+    assert _PIP_INSTALLS_THE_FILE.search("&& pip install --root-user-action=ignore -r requirements.lock \\")
+    assert _PIP_INSTALLS_THE_FILE.search('as_owner "$VENV_PIP" install -r requirements.lock')
+    assert not _PIP_INSTALLS_THE_FILE.search('as_owner "$VENV_PIP" install -r requirements.txt')
 
 
-def test_the_windows_build_runs_pip_install_on_the_requirements_file():
+def test_the_windows_build_runs_pip_install_on_the_lock():
     """``installers/windows/build.py`` builds its command as a list: read it off the syntax tree."""
     tree = ast.parse((ROOT / "installers" / "windows" / "build.py").read_text(encoding="utf-8"))
     installers = []
     for function in (node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)):
-        # A name bound to ``<something> / "requirements.txt"`` in this function…
+        # A name bound to ``<something> / "requirements.lock"`` in this function…
         files = {
             target.id
             for node in ast.walk(function)
@@ -66,7 +74,7 @@ def test_the_windows_build_runs_pip_install_on_the_requirements_file():
             for target in node.targets
             if isinstance(target, ast.Name)
             and isinstance(node.value.right, ast.Constant)
-            and node.value.right.value == "requirements.txt"
+            and node.value.right.value == "requirements.lock"
         }
         for call in (node for node in ast.walk(function) if isinstance(node, ast.Call)):
             if ast.unparse(call.func) != "subprocess.run" or not call.args or not isinstance(call.args[0], ast.List):

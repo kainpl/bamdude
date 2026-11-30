@@ -37,7 +37,7 @@ building from Linux is possible via Wine but not officially supported.
 - Node.js 22 LTS + npm (for building the frontend bundle)
 - [Inno Setup 6](https://jrsoftware.org/isdl.php) (for compiling
   `bamdude.iss` → `.exe`)
-- `psutil` for the Python that runs `build.py` (the specifier in `requirements.txt`): the build owns every
+- `psutil` for the Python that runs `build.py` (the pin in `requirements.lock`): the build owns every
   call of the CAD helper in the embedded Python as one whole process tree through the backend's launcher
 
 The build script downloads everything else automatically (embedded Python,

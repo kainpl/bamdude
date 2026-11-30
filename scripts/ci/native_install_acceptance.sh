@@ -559,7 +559,7 @@ clone_as_ci() {
 build_venv() {
     # shellcheck disable=SC2016  # expanded by the inner shell
     logged venv 1800 ${OWNER_PREFIX[@]+"${OWNER_PREFIX[@]}"} bash -c \
-        'cd "$1" && "$2" -m venv venv && venv/bin/pip install -q -r requirements.txt' _ "$INSTALL_PATH" "$PYTHON"
+        'cd "$1" && "$2" -m venv venv && venv/bin/pip install -q -r requirements.lock' _ "$INSTALL_PATH" "$PYTHON"
 }
 
 # The component installed by the install's own helper, as its owner, under the component's deadline.

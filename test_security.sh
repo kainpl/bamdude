@@ -197,7 +197,8 @@ scan_pip_audit() {
         echo "SKIP: 'pip-audit' not found. Install: pip install pip-audit"
         return 2
     fi
-    pip-audit --desc on 2>&1
+    # What ships: every pin of requirements.lock, not whatever this venv holds.
+    pip-audit --desc on -r requirements.lock --no-deps 2>&1
 }
 
 scan_npm_audit() {

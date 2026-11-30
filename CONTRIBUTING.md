@@ -72,7 +72,7 @@ cd bamdude
 
 python -m venv venv
 source venv/bin/activate                # Windows: venv\Scripts\activate
-pip install -r requirements.txt -r requirements-dev.txt
+pip install -r requirements.lock -r requirements-dev.txt
 pre-commit install                      # git hooks; pre-commit itself is in requirements-dev
 
 cd frontend && npm install && cd ..
@@ -279,6 +279,25 @@ multi-megabyte conflict for everyone; if a local build changed it, run
 byte-for-byte copies from Bambu Studio. They are re-synced with the scripts in
 `scripts/` and the protocol in each folder's README — never patched by hand, or
 the next sync silently reverts you.
+
+### A dependency change regenerates `requirements.lock`
+
+`requirements.txt` holds the bounds; `requirements.lock` pins the exact versions
+every install puts in place — Docker, `install.sh`, `update.sh`, the in-app
+update, the Windows installer and CI. After adding, raising or bounding a
+dependency, regenerate the lock with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv pip compile requirements.txt --universal --python-version 3.12 -o requirements.lock
+```
+
+`--universal` keeps one lock for Linux, Windows and macOS on every Python we
+ship; `3.12` is the floor in `pyproject.toml`. To take newer versions add
+`--upgrade` (all pins) or `--upgrade-package <name>`; the lock is refreshed so
+before every release and beta, so a fix in a transitive package does not wait
+for a dependency change. `test_requirements_lock.py` fails a lock that misses or
+contradicts `requirements.txt` on any platform, or was compiled any other way.
+A change to either file runs the whole platform matrix in CI.
 
 ### Async first, and no orphan tasks
 

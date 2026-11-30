@@ -797,14 +797,16 @@ async def _perform_update(target_ref: str):
             "error": None,
         }
 
-        # Install Python dependencies
+        # Install Python dependencies: the exact versions that were tested (requirements.lock); a checkout from
+        # before the lock has only their bounds (requirements.txt).
+        requirements = "requirements.lock" if (app_dir / "requirements.lock").is_file() else "requirements.txt"
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
             "pip",
             "install",
             "-r",
-            "requirements.txt",
+            requirements,
             "-q",
             cwd=str(app_dir),
             stdout=asyncio.subprocess.PIPE,

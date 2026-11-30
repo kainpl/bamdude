@@ -434,7 +434,7 @@ def test_the_owner_steps_cross_the_deadline_as_commands(tmp_path):
     assert rc == 0, out
     assert calls == [
         "python3.12 cwd=inst dir [-m] [venv] [venv]",
-        "pip cwd=inst dir [install] [-q] [-r] [requirements.txt]",
+        "pip cwd=inst dir [install] [-q] [-r] [requirements.lock]",
         f"python cwd=inst dir [-m] [backend.app.step_runtime] [install] [--app-dir] [{(tmp_path / 'inst dir').as_posix()}]",
     ], out
 

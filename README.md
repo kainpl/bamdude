@@ -501,7 +501,7 @@ git clone https://github.com/kainpl/bamdude.git
 cd bamdude
 python3 -m venv venv
 source venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.lock
 uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --loop asyncio --timeout-graceful-shutdown 15
 ```
 
@@ -593,7 +593,7 @@ Short version:
 ```bash
 # Backend
 python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.lock
 # --loop asyncio is not optional, in development either: uvicorn[standard]
 # picks uvloop, whose TLS layer can silently truncate a file transfer.
 DEBUG=true uvicorn backend.app.main:app --reload --loop asyncio --timeout-graceful-shutdown 15

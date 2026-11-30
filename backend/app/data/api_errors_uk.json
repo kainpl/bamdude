@@ -636,7 +636,7 @@
   "MakerWorld source is unavailable": "Джерело MakerWorld недоступне",
   "MakerWorld unexpected status {} for {}": "MakerWorld повернув неочікуваний статус {} для {}",
   "MakerWorld {} not found: {}": "MakerWorld не знайшов: {} {}",
-  "Manyfold is unavailable: this BamDude installation cannot pin its connections to checked addresses. Reinstall its Python packages from requirements.txt.": "Manyfold недоступний: ця інсталяція BamDude не може прив'язати з'єднання до перевірених адрес. Перевстановіть її пакети Python із requirements.txt.",
+  "Manyfold is unavailable: this BamDude installation cannot pin its connections to checked addresses. Reinstall its Python packages from requirements.lock.": "Manyfold недоступний: ця інсталяція BamDude не може прив'язати з'єднання до перевірених адрес. Перевстановіть її пакети Python із requirements.lock.",
   "Manyfold needs its URL, client ID and client secret before it is switched on": "Щоб увімкнути Manyfold, потрібні його адреса, ідентифікатор клієнта та секрет клієнта",
   "Manyfold sent a compressed answer although BamDude asked for a plain one. Switch off response compression for BamDude on the proxy in front of Manyfold.": "Manyfold надіслав стиснену відповідь, хоча BamDude просив нестиснену. Вимкніть стиснення відповідей для BamDude на проксі перед Manyfold.",
   "Markdown file missing on disk": "Файлу Markdown немає на диску",

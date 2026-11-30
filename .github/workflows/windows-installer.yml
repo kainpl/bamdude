@@ -87,12 +87,12 @@ jobs:
 
       # build.py owns every call of the CAD helper in the embedded Python as one whole
       # tree through the backend's launcher, which needs psutil on the build host —
-      # the same specifier requirements.txt gives the application.
+      # the same pin requirements.lock gives the application.
       - name: Install the build host's tools
         shell: pwsh
         run: |
-          $spec = (Select-String -Path requirements.txt -Pattern '^psutil').Line
-          if (-not $spec) { throw "requirements.txt names no psutil" }
+          $spec = (Select-String -Path requirements.lock -Pattern '^psutil==').Line
+          if (-not $spec) { throw "requirements.lock pins no psutil" }
           python -m pip install $spec
 
       # A tag ships the release STEP-preview pin only: CANDIDATE is false on any

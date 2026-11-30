@@ -1,7 +1,7 @@
 #!/bin/sh
 # CI (spec Q2, plan A7): a 32-bit armhf BamDude keeps its STL pictures without any CAD component. On a real armhf
-# userland (Debian trixie under QEMU), Debian's own numpy, matplotlib and Pillow plus the trimesh requirements.txt
-# names render a cube STL through the preview's PNG child — the module, request line and environment a preview
+# userland (Debian trixie under QEMU), Debian's own numpy, matplotlib and Pillow plus the trimesh requirements.lock
+# pins render a cube STL through the preview's PNG child — the module, request line and environment a preview
 # uses — and the picture must decode and show something. The CAD half (step_preview_armv7_smoke.sh) runs with no
 # network at all: no CAD build, nothing downloaded.
 set -eu
@@ -9,7 +9,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
     python3 python3-numpy python3-matplotlib python3-pil python3-psutil python3-pip ca-certificates >/dev/null
-python3 -m pip install -q --root-user-action=ignore --break-system-packages --no-deps "$(grep -i '^trimesh' requirements.txt | head -1)"
+python3 -m pip install -q --root-user-action=ignore --break-system-packages --no-deps "$(grep -i '^trimesh==' requirements.lock | head -1)"
 python3 -c "import platform, struct, sys; print(platform.machine(), struct.calcsize('P') * 8, sys.version.split()[0])"
 python3 - <<'PY'
 import json
