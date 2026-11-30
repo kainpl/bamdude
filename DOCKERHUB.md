@@ -57,11 +57,11 @@ Open **http://localhost:8000** and add your printer.
 - **Print Archive** — Automatic 3MF archiving, 3D model viewer, timelapse editor, re-print with AMS mapping
 - **Print Scheduling** — Per-printer queues, staggered start for farms, error-pause, clear plate confirmation
 - **Smart Automation** — Smart plug control, auto power-on/off, energy monitoring, maintenance reminders
-- **Notifications** — Telegram, Discord, Email, Pushover, ntfy, Signal CLI API (self-hosted via signal-cli-rest-api — `docker-compose.signal.yml` runs one next to BamDude) with per-chat settings, quiet hours, actionable buttons
-- **File Manager** — Upload sliced files, folder structure, external mounts, print directly
-- **Integrations** — Spoolman, MQTT, Prometheus, Bambu Cloud, REST API, Home Assistant
-- **Virtual Printer** — Archive, Review, Queue, or Proxy mode
-- **Security** — Optional auth with 80+ granular permissions, JWT, API keys
+- **Notifications** — an in-app inbox plus Telegram, Discord, Email, Pushover, ntfy, Gotify, Bark, Notify!, CallMeBot, Home Assistant, webhooks and Signal CLI API (self-hosted via signal-cli-rest-api — `docker-compose.signal.yml` runs one next to BamDude) with per-chat settings, quiet hours, actionable buttons
+- **File Manager** — Upload sliced files, folder structure, external mounts, print directly, assemble STL / OBJ / STEP models into project 3MF files
+- **Integrations** — Spoolman, MQTT, Prometheus, Bambu Cloud, Orca Cloud, MakerWorld, Manyfold, WLED, Obico / OctoEverywhere failure detection, REST API, Home Assistant
+- **Virtual Printer** — File Manager, Printer Queue, Auto-Queue or Proxy mode
+- **Security** — Sign-in always on, 130+ granular permissions, groups limited to printers and locations, OIDC, LDAP, 2FA, JWT, API keys
 
 ## What's different from Bambuddy?
 
@@ -117,21 +117,13 @@ Full manual (every source version × every install method, backup/rollback, trou
 
 Short version:
 
-- **From Bambuddy 2.2.2** (tested & supported) — copy your Bambuddy data dir into the `bamdude_data` volume and start the container. The `m000` migration imports automatically and renames `bambuddy.db` → `bamdude.db`.
-    ```bash
-    docker volume create bamdude_data
-    docker run --rm \
-      -v /path/to/bambuddy/data:/from \
-      -v bamdude_data:/to \
-      alpine cp -a /from/. /to/
-    ```
+- **From Bambuddy** — no longer supported since 0.6.0. BamDude forked at Bambuddy 2.2.2 and the two schemas have diverged too far for a one-time import; start BamDude with an empty data directory and re-add printers and spools.
 - **From Bambuddy-HE / BamDude 0.2.x** (tested & supported) — run the one-shot volume migration script, then start:
     ```bash
     bash install/migrate-volumes.sh   # copies bambuddy_he_* → bamdude_*
     docker compose up -d
     ```
 - **Between BamDude versions** — routine `docker compose pull && docker compose up -d` (or `docker pull ghcr.io/kainpl/bamdude:latest` + recreate).
-- **From Bambuddy 0.2.3 or newer** — ⚠️ **not tested.** BamDude diverged from upstream at 2.2.2 and applies its own migrations; newer upstream schemas may hit `no such column` on boot. Back up first and keep the Bambuddy data dir untouched so you can roll back.
 
 ## Telegram Bot Setup
 
@@ -145,10 +137,14 @@ Short version:
 
 | Series | Models |
 |---|---|
-| H2 | H2C, H2D, H2D Pro, H2S |
 | X1 | X1, X1 Carbon, X1E |
+| H2 | H2D, H2D Pro, H2C, H2S |
+| H3 | H3C (not yet verified on a printer) |
 | P1 | P1P, P1S |
 | P2 | P2S |
+| P3 | P3C (not yet verified on a printer) |
+| X2 | X2D |
+| A2 | A2L |
 | A1 | A1, A1 Mini |
 
 All printers require **Developer Mode** for LAN access.

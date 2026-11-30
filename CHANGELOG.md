@@ -1,11 +1,5 @@
 ## [Unreleased]
 
-- **Prometheus includes production and stock accounting.** The native authenticated exporter now reads active order/part progress, checked and unchecked output, recorded defects, free full spools, assigned balances, booked filament windows and both queue tiers from the existing readers. Rolling filament totals include ledger entries for deleted printers. Queue pauses, Maintenance Mode, plate-clear gates and MQTT reception age are explicit. Unknown QC quantities remain unknown; bounded order details report their coverage. Mutable archive aggregates are correctly typed as gauges, and a legacy enabled exporter without a token fails closed. Existing metric names and values remain available; replace `rate`/`increase` queries on archive snapshots with the documented accounting gauges.
-
-Order lines keep the parts and quantities recorded when the line was added. During the upgrade, existing lines capture the parts they show at that time. In an active order, use **Add part to line…** to choose from the saved variant or all parts of the product, then review the quantity and any effect on stock reservations. Adding a purchased part keeps individually reserved printed parts. If the order or reservation changes during review, confirm the refreshed preview before saving.
-
-The configuration editor preserves the quantities and descriptions of other saved parts. You can edit saved parts that have left the catalog, and you review the changes before switching variants or removing an archived part. Finished stock tracks different physical kits of the same variant separately, so an order can reserve only a matching kit.
-
 ### Security
 
 - **Updating BamDude now moves the libraries past their known advisories.** An update installs the exact versions of `requirements.lock` (see Changed), which are at or past the first releases with the fixes `pip-audit` lists against the versions an older install kept: Pillow 13.0.0, PyJWT 2.15.1, cryptography 50.0.0, aiohttp 3.14.4, urllib3 2.8.0, certifi 2026.10.18, multidict 6.9.1 and pyasn1 0.6.5 are now the minimums. The Docker build's own pip moves to 26.2.
@@ -44,7 +38,7 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - SSO sign-in offers Remember Me even when local login is disabled. Its choice survives the provider callback, all 2FA methods and refresh rotation, while respecting the administrator's session limit. LDAP group resolution supports schema-aware AD, lldap, OpenLDAP and POSIX membership; incomplete directory answers cannot apply a default group or remove existing assignments. StartTLS reads directory metadata after authentication and distinguishes server refusal from TLS failures. New LDAP accounts are provisioned once, while later logins preserve manual group assignments.
 
-- Successful Active Directory user searches tolerate continuation references without following them; incomplete group searches and operation referrals remain refused. Selecting LDAPS with an explicit `ldap://` address now fails before connecting, preventing a plaintext bind. Connection failures and TLS handshake failures have separate diagnostic categories.
+- Successful Active Directory user searches tolerate continuation references without following them; incomplete group searches and operation referrals remain refused. Connection failures and TLS handshake failures have separate diagnostic categories.
 
 - If LDAP was configured as LDAPS (SSL) with an `ldap://` address, sign-in now stops rather than sending the password in plaintext. Change the address to `ldaps://` (using the directory's DNS name), or select StartTLS with an `ldap://` address, and re-enter the service-account password when saving the corrected destination. New addresses require an explicit scheme.
 
@@ -68,40 +62,44 @@ The configuration editor preserves the quantities and descriptions of other save
 
   Stopping bug-report recording restores normal logging even if recent logs cannot be collected; the report receives a notice instead. Log-processing time limits explain how to use a support bundle or narrower search, separately from a busy reader.
 
-- MCP setup can optionally accept unencrypted HTTP addresses for a trusted home
-  LAN. HTTPS remains the default outside loopback. Enabling the option requires
-  two warnings, an explicit network-risk acknowledgement and a settings save;
-  the API requires both acknowledgements too. Bundled local connectors have a
-  separate default-off HTTP opt-in. HTTPS certificate verification, key scopes,
-  host/origin checks and redirect refusal are unchanged. HTTP exposes keys and
-  diagnostic data in plain text and is unsuitable for public networks.
-  The SDK receives the same explicit host/origin allowlists, so an accepted LAN
-  address is no longer rejected by its additional loopback-only default check.
+- MCP setup can optionally accept unencrypted HTTP addresses for a trusted home LAN. HTTPS remains the default outside loopback. Enabling the option requires two warnings, an explicit network-risk acknowledgement and a settings save; the API requires both acknowledgements too. Bundled local connectors have a separate default-off HTTP opt-in. HTTPS certificate verification, key scopes, host/origin checks and redirect refusal are unchanged. HTTP exposes keys and diagnostic data in plain text and is unsuitable for public networks. The SDK receives the same explicit host/origin allowlists, so an accepted LAN address is no longer rejected by its additional loopback-only default check.
 
 ### Added
 
 - **The maintenance history outlives its printers and tasks; a reset asks first and takes a comment; the history can be cleaned up and exported as CSV (upstream #3557, #3569).** Deleting a printer, removing a task from a printer or deleting a custom type used to delete its maintenance history with it; the entries now stay, with the printer, task and performer named as they were at the reset, and a later rename does not rewrite them. **Reset** now asks before it resets and takes an optional comment (up to 10 000 characters); Esc keeps the dialog open while a comment is typed. A reset made with an API key is logged under the key's owner, where it was logged under nobody. The **History** tab gets **Clear** (entries older than a number of days, for the filtered printer or all you can see) and a delete button per entry, both with the `maintenance:delete` permission and a confirmation, and a **CSV** export beside Excel. A user whose groups are limited to some printers sees and cleans up only those printers' entries; a deleted printer's entries are for users without that limit.
+
 - **WLED lights show each printer's status (upstream #3124).** A WLED controller beside a printer can now show what it is doing. Under **Settings → WLED**, pick a printer, enter its **WLED URL** and give each state one of the presets saved in WLED: Idle, Preparing, Printing, Paused, Finished, Failed / Error, Awaiting plate clear, Filament problem, HMS error and Offline. Colours, effects and segments stay in WLED; BamDude only switches presets. A state without a preset falls back to the next one that has one (a filament runout without its own preset shows Paused). **Awaiting plate clear** shows only while the printer's own *Require plate-clear confirmation* holds its queue, and **Filament problem** only when the printer paused because the filament ran out. **HMS error** lights for every fault the printer card shows; *Hide until it goes away* on that printer takes it off the card and the light together. An optional timeout switches Finished back to Idle. A printer you disconnect, put in maintenance mode or archive shows its Offline preset, and so does an inactive or archived printer when BamDude starts. The page tests the connection, loads the presets and tries each one; it needs the right to edit printers. If WLED stops answering, printing carries on and the preset is retried every 30 seconds.
+
 - **You choose which printer an AutoQueue job takes (upstream #3480, #2915).** When several printers can take an AutoQueue job equally well — ready, the right model, the same colour matches — the job used to go to the one with the lowest number, so on a farm the same printer got most of the work. *Settings → Printing → Printer order for AutoQueue jobs* now decides: the fewest print hours (the default; the Maintenance counter, including the baseline hours entered there), the most (use up the machines near replacement first), the printer idle the longest (by its last finished print; one that never printed goes first), or the printers' own priority — *Priority for AutoQueue jobs* in **Edit Printer**, lowest first, empty last. A busy or offline printer, one whose queue is halted and one that cannot feed the job are still passed over. Switching a printer on with an **Auto On** plug follows the same order, and so does the rebalancer's forecast of where AutoQueue will send the rest of an order. ⚠️ The order decides before *Drain the emptiest spool first*: by default a job now goes to the least worn printer, not to the one with the emptiest spool. That preference still picks the trays inside the printer and separates printers with an equal place in the order.
+
 - **Cam wall tiles show temperatures and finish time, and can pause, stop and switch the light (upstream #3479).** With the **Full** status overlay, every connected tile shows its nozzle (both on a dual-nozzle printer), bed and chamber temperatures, and a printing tile adds its finish time beside the time left (on a narrow tile — size S on most screens — a printing or paused printer's tile leaves them out, so its print rows keep their place). Hovering over a printer's tile shows **Pause/Resume** and **Stop** while it prints or is paused, with the same confirmations as the printer card, and a **chamber light** switch; **Tile controls: Always** in the wall settings keeps them on screen, and a touch screen always shows them. The controls need the `printers:control` permission; a user without it, an offline printer and a Cam wall token (kiosk) wall get none.
+
 - **Schedule points files of several printer models at Calculate.** Upstream offers "alternatives" — one job printed by whichever matching printer is free — when the selected files are sliced for different models. BamDude does that through **Calculate**, which works out the parts the files print and can split them between the models; the scheduling window now says so when a selection spans several printer models, with a button that ends the run and opens Calculate on the files still to go.
+
 - **The MQTT relay's printer status carries the door, the extruder, the filaments and HMS errors (upstream #3401).** Besides temperatures, fans and progress, the retained `printers/{serial}/status` topic now has `door_open`, `active_extruder`, `tray_now`, the AMS units (`ams`), the external spool (`vt_tray`) and the active HMS errors (`hms_errors`), in the same shape as the web interface's live updates, a drying cycle BamDude started included — a Home Assistant or Node-RED automation no longer has to poll the REST API for them. A printer going offline or coming back is published at once instead of waiting out the one-per-second throttle.
+
 - **Notify! notification provider, with iOS Live Activities and Lock Screen widgets.** Notifications can go to the Notify! app: add a provider of type Notify! with the device or group ID and the token the app shows. The token is kept like every other provider secret, bound to its device.
   - **Alerts:** the usual events, printer filter, quiet hours and daily digest apply as for every provider, with the camera photo attached (it needs an HTTPS *External URL*). Each printer gets its own notification thread. **Time Sensitive problem alerts** sends failures, stops, printer errors and failure detection as time-sensitive notifications.
   - **Live Activities:** with **Live Activities (iOS)** on, each running print shows a tile on the Lock Screen with a countdown to the end. A fault, a pause, running out of filament or a lost connection replaces the countdown with the problem. Progress style, extra values (progress, ETA, layer, temperatures), print stage, a privacy mode that hides the file name, symbol, colour and a button that opens BamDude can be set under **Live Activity appearance**. A dismissed tile stays dismissed for that print, and tiles survive a BamDude restart. The tile's texts follow the interface language.
   - **Lock Screen widgets:** with **Lock Screen Widgets (iOS)** on, each active, non-archived printer gets a widget showing its status and progress, added through iOS's Lock Screen customisation. iOS refreshes widgets on its own schedule, roughly every 15 minutes. Notify! allows ten widgets per device, so **All printers** creates at most ten.
   - **Browser and group recipients** (IDs starting with `WB` or `GRP`) get text alerts only, without photos, Live Activities or widgets. Mac recipients (`MC`) get alerts with photos, but no Live Activities or widgets.
   - **Nothing runs until it's used:** without a Notify! provider the background workers stay idle. If you ran the notify-bambuddy companion container, stop it before turning on Live Activities here, or each print gets two tiles.
+
 - **Groups limited to printers and locations.** A group can now be limited to some printers: pick them one by one, or give it whole locations — a location brings every printer standing in it or in any location below it, printers placed there later too. A member of a limited group sees and controls only those printers, everywhere: the printer list, the queues, the print history, statistics, the Information page, cameras, plugs, sensors, maintenance, firmware, notifications. Another printer answers as if it did not exist. A group that is not limited limits nothing, so a team group combines with Operators or Viewers without widening them, and a person in no limited group keeps every printer; Administrators are never limited. Manage it under **Settings → Authentication → Printer access**, by group or by printer; **Who has access** on a printer card opens it on that printer.
   - **Keys, chats and screens follow the person.** An API key reaches only the printers on its own list that its owner reaches; a Telegram chat, the printers on its list that its group reaches, its daily digest included. Cam Wall, overlay and kiosk links show only their owner's printers.
   - **Auto Queue jobs stay on their author's printers.** A job a team member adds for "any printer of this model" goes only to the team's printers, and waits with the reason when none of them fits. When a limited person is deleted, their waiting Auto Queue jobs wait for an administrator to start them.
   - **Moving printers between locations is an administrator's** when it changes what a limited group reaches; the printer dialog names those groups first. A limited person cannot add a printer.
+
 - **Library folders have an owner and can be shared.** A folder belongs to whoever made it. A user whose group may see only their own library files now sees only their own folders, folders shared with everyone, and the folders that hold one of their files (with the folders above them, to get there); they add files and subfolders only to their own and shared folders and the library root, and a folder they merely pass through is view-only. The owner renames, moves and shares their folder — *Share with everyone* / *Make private* in the folder's menu — and deletes it when everything inside is theirs; a shared folder carries a people icon. Groups that see the whole library, as the default ones do, notice no change. On upgrade a folder whose files all belong to one user becomes that user's; every other folder becomes shared, so a folder holding files of several users, or files without an owner, stays visible to everyone who saw it — a user limited to their own files no longer sees a folder that holds only someone else's files. Folders linked to a product, a Virtual Printer's folder and the MakerWorld, Manyfold and Telegram import folders become shared on upgrade, and import folders are created shared; their owner or an administrator can make them private later. External folders are always shared. A slice or an assembly whose source folder became private while it ran is saved in the library root. Ported from Bambuddy, except that the owner can share a folder too.
+
 - **A count on an app's sidebar link.** An app added to the sidebar as an external link can show a number on its link, the way the queue shows its waiting jobs — open requests, items to check, anything the app counts. The app reports the count for its own address with `PUT /api/v1/external-links/badge` and an API key that may *Send notifications as an external app*; every sidebar link with that address shows it. A count not reported again for ten minutes disappears, so an app that stopped leaves no old number; deleting the link or changing its address drops the count too.
+
 - **Gotify notification provider.** Notifications can go to your own Gotify server: add a provider of type Gotify with the server URL and an application token. The token travels in a header, never in the URL, and is kept like every other provider secret. A server on your own network or on plain `http` is accepted, as for ntfy and Bark.
   - **Per-event priority:** like ntfy, each enabled event can be set to Min, Low, Default, High or Urgent, sent to Gotify as 0, 2, 5, 8 and 10. Events left at Default go out at 5, which plays a sound in the Gotify Android app; High and Urgent pop up.
   - **Photo:** with *External URL* set, the camera snapshot shows as a large picture in the Gotify Android app.
+
 - **OctoEverywhere AI failure detection.** Settings → Failure Detection has a *Provider* selector: Obico (a self-hosted ML API) or OctoEverywhere (its cloud Gadget API). OctoEverywhere has its own panel: the Gadget API key (saved with *Save key*; *Test* checks the saved or the typed key without uploading a frame), the confidence it needs before it warns or pauses, the action — notify, pause, or pause and cut power, as for Obico — an inspection interval of 5–30 seconds, and the printers it watches. While it is on, camera snapshots of the watched running prints are sent to OctoEverywhere's servers; checks beyond your account's free quota are billed by OctoEverywhere, and when the usage limit is reached the panel and the printer card (for a settings reader) say so, with a link to billing. OctoEverywhere decides when to warn and when to pause; its 1–10 print quality is shown in the panel, on the printer card and in the notification. One provider runs at a time: turning one on turns the other off.
+
 - **OIDC groups follow the identity provider at every sign-in.** An OIDC provider now has a group claim (`groups` by default) and a group mapping, Settings → Authentication → OIDC: an IdP group → a BamDude group. At every OIDC sign-in the mapped groups are set to what the IdP grants right now; groups outside the mapping stay as assigned by hand, and an empty mapping keeps groups as they are. The groups change only when the sign-in completes — after 2FA, if the account has it — so a sign-in that is abandoned or refused changes nothing.
   - When the mapping manages Administrators, the IdP decides admin rights, the legacy admin role included. BamDude refuses to take them from the last active administrator; keep a separate local administrator outside the mapping.
   - An incomplete or malformed group claim (for example Entra ID's group overage) refuses the sign-in instead of guessing.
@@ -117,21 +115,13 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - **Assign a spool by scanning its label.** Pick an AMS slot or storage location, scan a current BamDude inventory label with the camera or from a photo, and confirm the spool. New labels stay tied to their original record during editing and assignment even when a spool number is reused. Reprint older labels to use the scanner.
 
-- **Slicer sidecars can publish their ports on one host address.** Set
-  `SIDECAR_BIND` in the sidecar stack's `.env` to choose the address for both
-  OrcaSlicer and BambuStudio. Existing port numbers and defaults still work.
+- **Slicer sidecars can publish their ports on one host address.** Set `SIDECAR_BIND` in the sidecar stack's `.env` to choose the address for both OrcaSlicer and BambuStudio. Existing port numbers and defaults still work.
 
 - **Slicer parameters follow the Ukrainian interface language.** Process-setting tabs, groups, labels, tooltips, choices and units use OrcaSlicer’s Ukrainian catalog, with reviewed translations for descriptions specific to the vendored schema. Search accepts Ukrainian text and original English keys; changing language keeps edits and sends the same slicer keys and values. The optional catalog loads independently and falls back to English on failure without blocking the panel. Reviewed corrections distinguish lattice angles and translate tooltips containing literal function names.
 
-- **Assembly can spend longer looking for a denser layout.** A visible optional five-minute search tries bitmap restarts and Sparrow, keeps the best validated layout, and can finish early with that result. Fresh quick assemblies keep 90° rotations; finer or arbitrary in-plane rotations are explicit choices; saved projects retain their previous rotation setting. Parts are never mirrored or scaled by this search.
-
-  PlateNest 0.2.0 preserves one-shot cancellation during raster recovery and restarts. Finish and time limits keep the best validated result.
-
-- MCP order reads keep known QC counts for independent lines when another archive lacks part rows; genuinely pooled gaps remain uncertain. A progress request shares its single attribution with Workshop fulfilment. Printer-scoped running queries no longer report missing pending work, and queue links select the requested printer.
-
 - **Read order production progress through BamDude MCP.** The read-only orders module finds orders by name or code, reports their existing line/part coverage and stock receipts, distinguishes checked good output from unchecked print output and recount corrections, and lists linked running claims and pending work without counting auto-queue handoffs twice. Existing Workshop readers and permission ceilings remain authoritative; these calls do not reserve stock, accept QC, rebuild plans or change queues.
 
-- **Edit a project assembly and try again.** After a completed or failed assembly, return to the same inputs and change settings for another attempt. The operator starts the new job explicitly and chooses whether to move previous outputs to the trash. The same inputs make the same file, so a new attempt may find its output already in the library or in the trash; if a later file of that attempt cannot be saved, only the files the attempt itself created are taken back, and a file the library already held stays where it is.
+  MCP order reads keep known QC counts for independent lines when another archive lacks part rows; genuinely pooled gaps remain uncertain. A progress request shares its single attribution with Workshop fulfilment. Printer-scoped running queries no longer report missing pending work, and queue links select the requested printer.
 
 - **Failed and cancelled prints can keep the printer's timelapse.** When the printer was recording, BamDude uses the same archive and storage checks that protect the scan after a successful print.
 
@@ -159,8 +149,6 @@ The configuration editor preserves the quantities and descriptions of other save
 - **Place several printers at once.** On the Printers page, select printers and choose *Actions → Location and tags*: one dialog moves them all to a location (or out of one) and adds or removes tags, leaving each printer's other tags alone. It shows where the selection stands now and how many of the selected printers carry each tag. The change is applied to all of them or to none. *By Location* in the selection bar can now pick the printers that stand in no location. Needs the right to edit printers; archived printers are not placed.
 
 - **Manyfold as a model source.** The MakerWorld page is now **Model sources**, with a MakerWorld tab and a Manyfold tab (old `/makerworld` links open the MakerWorld tab). An administrator connects one self-hosted [Manyfold](https://manyfold.app) library in *Settings → Network* — its address and an OAuth application's client ID and secret — and can test the connection before saving. Users then browse and search the library with previews, open a model, and import its 3MF, STL, STEP and OBJ files into the File Manager: one file, the ticked ones, all of a model, or every printable file of several ticked models. Files import one after another, two at a time for the whole installation; a failure does not stop the rest, the run goes on when you leave the page and can be cancelled, and a summary says what happened. Files already in the library are not downloaded again, and *File details* shows the model, creator and licence an imported file came from. New permissions `manyfold:view` and `manyfold:import` go to every group that holds the matching MakerWorld permission. Needs Manyfold 0.150 or newer. The server talks only to the address you configured; the client secret is never shown again, is left out of Git backups and must be re-entered when the address or client ID changes; a library Manyfold keeps in object storage is fetched from that storage, on the local network and over plain http too (a MinIO beside Manyfold, for instance), without the sign-in.
-
-- **Assemble project → Slice.** The summary of *Assemble project* has a **Slice** button beside each project file; the Slice dialog opens over the summary on the exact presets the project was assembled with. For any 3MF project the dialog now also starts each filament slot on the profile the file names, when it is available and fits the printer. Importing a preset or assembling a project finds a parent preset kept in a brand subfolder or with "/" in its name.
 
 - **Next slicer pause on the printer card, with a heads-up.** A print with pauses added in the slicer shows where the next one is — "Pause in ~12 min (layer 48)" at Standard speed for files with time markers, otherwise "Pause at layer 48"; nothing for a print without its file or printed object by object. A new notification event, **Pause coming up**, off by default, is sent once per pause; its lead time is under *Settings → Printing* (5 minutes by default, 0 switches it off).
 
@@ -202,6 +190,18 @@ The configuration editor preserves the quantities and descriptions of other save
 
   An assembled project keeps what it was made from: *Re-layout* in its menu reopens the dialog with the same values to change quantities, gap or rotation, and can move the previous file to the trash. Assembling runs in the background in its own worker and needs no slicer sidecar; it can be stopped while it runs. A STEP file is converted on the server at the precision Bambu Studio imports it with (it needs the STEP preview component, as STEP thumbnails do); a file that cannot be converted whole stops the assembly and is named, rather than being left out.
 
+- **Choose a bed plate and save settings in Assemble project.** Each printer row can save its presets and bed plate to the same list used by the Slice dialog. The selected bed plate travels with that row's 3MF and is picked again in Re-layout and Slice.
+
+- **Assemble project** is available directly from an STL, OBJ, STEP or STP file's menu in the library. Open it to assemble that file without using the selection checkbox.
+
+- **Assemble project → Slice.** The summary of *Assemble project* has a **Slice** button beside each project file; the Slice dialog opens over the summary on the exact presets the project was assembled with. For any 3MF project the dialog now also starts each filament slot on the profile the file names, when it is available and fits the printer. Importing a preset or assembling a project finds a parent preset kept in a brand subfolder or with "/" in its name.
+
+- **Assembly can spend longer looking for a denser layout.** A visible optional five-minute search tries bitmap restarts and Sparrow, keeps the best validated layout, and can finish early with that result. Fresh quick assemblies keep 90° rotations; finer or arbitrary in-plane rotations are explicit choices; saved projects retain their previous rotation setting. Parts are never mirrored or scaled by this search.
+
+  PlateNest 0.2.0 preserves one-shot cancellation during raster recovery and restarts. Finish and time limits keep the best validated result.
+
+- **Edit a project assembly and try again.** After a completed or failed assembly, return to the same inputs and change settings for another attempt. The operator starts the new job explicitly and chooses whether to move previous outputs to the trash. The same inputs make the same file, so a new attempt may find its output already in the library or in the trash; if a later file of that attempt cannot be saved, only the files the attempt itself created are taken back, and a file the library already held stays where it is.
+
 - **Plan an order with printers whose queues are paused.** An option in the order's printer card includes eligible paused printers and their existing workload in the print plan. The completion forecast still accounts for the pause.
 
 - Print state diagnostics can close a stuck queue print when the printer is confirmed idle. The operator records whether the print was interrupted or its result is unknown. The queue stays paused, the archive and plate-clear prompt are kept, and no good parts are credited. The dialog separately reports whether the old process context was released; a release failure does not undo the committed close. Only the closed archive's in-memory usage session is forgotten. The close itself charges no filament. With the session gone, AMS remaining-weight synchronization resumes as on any idle printer and may record the consumption the AMS reports, without linking it to the archive. Prints with a pending automatic plate swap are excluded; this action never settles or replays a swap.
@@ -210,8 +210,7 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - Print-state diagnostics also explain an unproven live run when its preserved printing archive has no queue claim; the diagnostic enables no repair action.
 
-- Print-state diagnostics on the Info page can preview and cancel the complete set of stale active claims belonging to one ended archive. An owed table swap has a separate action for confirming that the operator performed it manually, including when swap mode has been turned off. Both actions require a fresh idle printer, recheck ownership and permissions, preserve pending work and record an audit; they send no printer commands. Retry and Clone refuse claims cancelled by this recovery. A rare filename change without a client-side run identity remains unresolved rather than inventing a new print; a later reconnect can reconcile the older archive when the printer supplies a different identity.
-  Backups preserve the manual swap settlement. Restoring one into an older BamDude version that does not understand it blocks print-state repair; use a version that supports the settlement instead of clearing its recorded state.
+- Print-state diagnostics on the Info page can preview and cancel the complete set of stale active claims belonging to one ended archive. An owed table swap has a separate action for confirming that the operator performed it manually, including when swap mode has been turned off. Both actions require a fresh idle printer, recheck ownership and permissions, preserve pending work and record an audit; they send no printer commands. Retry and Clone refuse claims cancelled by this recovery. A rare filename change without a client-side run identity remains unresolved rather than inventing a new print; a later reconnect can reconcile the older archive when the printer supplies a different identity. Backups preserve the manual swap settlement. Restoring one into an older BamDude version that does not understand it blocks print-state repair; use a version that supports the settlement instead of clearing its recorded state.
 
 - A server side for a slicer connector (the OrcaSlicer plugin that sends prints to BamDude is being built against it). It is reachable only with an API key, under `/api/v1/connector/`: a capability answer that says what this key may do, a raw file upload into the library, and submissions that put a sliced plate into one printer's queue or the AutoQueue. A submission is an operation the client names once; sending it again after a lost answer returns what happened the first time and never queues the work twice, and cancelling it stops only what has not been queued yet. Each entry is checked again at the moment its jobs are written: the key, its owner's permissions, its printer list and the exact bytes that were uploaded. A key restricted to some printers cannot send to the AutoQueue. Printers carry a permanent identity, so a client never sends to a new printer that took a deleted one's number, and a printer's status names that identity too, so a client never shows the new printer's state under the old one's name. A submission can also be read with what became of each job — waiting, placed on a printer, printing, finished, failed or cancelled — page by page: each job is followed by a permanent identity through its AutoQueue placement and every run, so a number the database reused never reports another job's print. The printer list also names each printer's Bambu model code (`model_code`, for example `C12` for a P1S), taken from the mirrored printer configs and left empty for a model they do not know. An administrator can switch new work off (`connector_enabled`) and set the upload size limit (`connector_max_upload_bytes`, 100 MiB by default, at most 512 MiB); reading and cancelling what was sent stays available. A backup restore pauses the connector, and the restored server answers old operations as unknown rather than as its own.
 
@@ -232,22 +231,24 @@ The configuration editor preserves the quantities and descriptions of other save
 ### Changed
 
 - **Installs and updates put in place the exact versions that were tested.** `requirements.lock` pins every Python package for Linux, Windows and macOS, and Docker, `install.sh`, `update.sh`, the in-app update and the Windows installer install it instead of the newest release of the day, so a package published that morning can no longer break an install or an update (as `lxml` 6.2.1, without Windows builds for Python 3.14, did). A manual install or update runs `pip install -r requirements.lock`.
+
 - **The MCP card sits under the API keys.** In **Settings → API Keys** it is now at the bottom of the left column, below the keys, instead of across the top of the page; the credential reissue notice opens the left column.
+
 - **An API key limited to printers no longer sees other printers' history.** The print history, statistics, archive files and their videos of printers outside a key's list are now hidden from it, as its printers already were.
+
 - **A Telegram chat limited to printers does not add Auto Queue jobs.** "Any printer of this model" belongs to the whole farm; such a chat queues to a printer it reaches.
+
 - **Spools that tie on the sorted column come in ascending order.** Sorted by a column — remaining, for example — spools with the same value used to come newest first. They now come by spool ID, lowest first, in either direction of the column. If your spool name template shows the ID (`{id}`), they follow their name instead, with the ID compared as a number (#2 before #10). Grouped mode orders tied groups the same way.
+
 - **Notification providers are listed alphabetically.** The provider type list in the Add Notification Provider dialog is sorted by name in the interface language, instead of a fixed order.
+
 - **The AI failure notification names its detector.** The default text adds *Provider* and *Print quality* (OctoEverywhere's; Obico shows its confidence as before). A template you changed keeps its text.
+
 - **A full backup restore never turns OctoEverywhere on by itself.** If the restored backup had OctoEverywhere on, it is off after the restore, and every administrator gets an inbox notice to turn it on again if this is the same farm; the key and the other settings are kept. Obico restores as it was.
+
 - **Preset lists follow the selected slicer.** Slice and filament calibration use the cloud for the slicer shown in their controls. Assemble project and filament family creation from an existing preset have a slicer switch that starts from the preferred slicer. Local profiles remain available alongside the selected cloud.
 
-- **Assemble project** is available directly from an STL, OBJ, STEP or STP file's menu in the library. Open it to assemble that file without using the selection checkbox.
-
-- **Choose a bed plate and save settings in Assemble project.** Each printer row can save its presets and bed plate to the same list used by the Slice dialog. The selected bed plate travels with that row's 3MF and is picked again in Re-layout and Slice.
-
-- **The cloud preset editor offers material types for your preferred slicer.**
-  Bambu Studio and OrcaSlicer have their own choices. An imported type stays
-  selected even if the other slicer's list omits it.
+- **The cloud preset editor offers material types for your preferred slicer.** Bambu Studio and OrcaSlicer have their own choices. An imported type stays selected even if the other slicer's list omits it.
 
 - **AutoQueue shows filament types and exact colours for the channels the selected plate uses.** With **Drain the emptiest spool first** enabled, the lower known filament level breaks a tie between otherwise equally ranked printers.
 
@@ -264,7 +265,7 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - **The Slice dialog, filament calibration and Assemble project choose the slicer, plate and presets with one set of controls.** The preset lists with their search, saved settings, the slicer cards and the bed-plate picker look and behave the same in all three:
   - **A preset source for every list** — *All*, *My Presets* or *Built-in*, one remembered choice for all three places. Your imported profiles, every Orca Cloud profile and the presets you saved in Bambu Cloud are yours; the slicer's standard presets and Bambu's stock cloud presets are built-in. Calibration used to list Orca Cloud profiles under "Built-in".
-  - **"Only models of my farm" replaces "Only printers that are online".** The printer list narrows to the models of every printer that is not archived, online or not, and to a nozzle size fitted on one of them; adding, archiving or deleting a printer updates it. A filter that would leave a field with nothing that fits is set aside for that field alone, and the field says which one, with *Show all*.
+  - **"Only models of my farm" narrows the printer list** to the models of every printer that is not archived, online or not, and to a nozzle size fitted on one of them; adding, archiving or deleting a printer updates it. A filter that would leave a field with nothing that fits is set aside for that field alone, and the field says which one, with *Show all*.
   - **Automatic picks stay out of your way.** A printer is picked as a 0.4 mm-nozzle profile, never a bare model entry; a profile you chose or a saved set applied is never replaced by an automatic pick; a printer profile that has left the lists is not replaced either — the dialog waits until you choose one.
   - **Calibration asks for a printer profile proven for this printer and nozzle** on the page that prints, and holds Start until one is chosen. It picks the filament by the family loaded in the slot you selected; when the family is not known yet, cannot be read or has no profile, it names the slot and leaves the choice to you. Its saved settings list only sets for this printer. The download page takes any printer profile and says when it belongs to another model.
   - **Calibration prints on the Textured Cool Plate with OrcaSlicer.** For Bambu Studio — also when it is the slicer by default — the plate is refused before anything is built or sliced, so a refused start leaves no session behind. When a calibration's settings named a plate of their own beside the selected one, the 3MF and the slicer could be given different plates; both now get the same one, and so does the second Flow Rate pass.
@@ -317,7 +318,7 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - **Slicer: more presets, and no more silent defaults** (needs the slicer containers rebuilt: `cd slicer-api && docker compose --profile all build --no-cache && docker compose --profile all up -d`; the Slice dialog says when they are older than BamDude needs). The Slice dialog lists the standard filament presets brands keep in subfolders (P1P, Polymaker, SUNLU and others), and presets with "/" in the name ("Bambu Support For PLA/PETG …") slice with their own settings — they used to be sliced on the slicer's built-in defaults. A preset whose parent the slicer does not have now refuses the slice, naming the preset and the missing parent. A printer preset saved under a name of your own can be sliced. With OrcaSlicer, its filament library ("… @System" presets of other brands, Elegoo among them) is offered for printers that have no preset of their own for that filament. Slicing errors are shown in the system language.
 
-- **Slice dialog: lists you can find things in.** Preset lists are grouped by source with your own first, sorted (Bambu, Generic, other brands; supports last) and searchable; Bambu's stock cloud presets and the Standard ones with the same name stay two entries, each under its source. The dialog uses the width of a large screen. Two switches, off by default and remembered per browser, narrow the lists to **printers that are online** and **filaments that are loaded** — "loaded" is the spool assigned to a slot, so a slot advertised as Generic for AMS backup counts as its real filament; they follow the farm while the dialog is open and need the right to view printers. With *only filaments that are loaded* on, the automatically chosen filament profile is one that is actually loaded when a suitable one exists; profiles picked by hand are not changed.
+- **Slice dialog: lists you can find things in.** Preset lists are grouped by source with your own first, sorted (Bambu, Generic, other brands; supports last) and searchable; Bambu's stock cloud presets and the Standard ones with the same name stay two entries, each under its source. The dialog uses the width of a large screen. Two switches, off by default and remembered per browser, narrow the lists to **models of my farm** and **filaments that are loaded** — "loaded" is the spool assigned to a slot, so a slot advertised as Generic for AMS backup counts as its real filament; they follow the farm while the dialog is open and need the right to view printers. With *only filaments that are loaded* on, the automatically chosen filament profile is one that is actually loaded when a suitable one exists; profiles picked by hand are not changed.
 
 - **Bed plates.** *Textured Cool Plate* can be chosen when slicing with OrcaSlicer (it is refused for Bambu Studio). Saved slice settings no longer accept an unknown bed plate, the dialog says when a saved one was not applied, and *Slice all plates* with auto-arrange passes the chosen plate for every plate.
 
@@ -365,11 +366,7 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - **Stream overlay for OBS.** A printer that goes offline mid-print no longer leaves frozen progress, layers, time and temperatures on a broadcast. New options, all in the builder under Settings → API Keys: the printer's model, your own progress colours, a second design with a see-through ground, and fixed landscape or portrait outputs. The builder can create the overlay token itself, read the settings back from an existing overlay address, hides the token until asked, and remembers your choices (never the token). The overlay can carry **your own logo**: upload it in the builder (PNG, JPEG or WebP), tick *Show the logo on the overlay*, and it is drawn in both designs; the picture is stored without its metadata and travels with backups. Existing overlay addresses look exactly as before.
 
-- SQLite now limits its default pool to 10 persistent plus 90 overflow connections,
-  bounding descriptors retained by WAL. Larger bursts wait for the pool timeout;
-  existing pool overrides remain available. Supported systems raise only the soft
-  descriptor limit before children start. Support bundles include path-free FD
-  counts, kinds and limits, including when the heap census is skipped.
+- SQLite now limits its default pool to 10 persistent plus 90 overflow connections, bounding descriptors retained by WAL. Larger bursts wait for the pool timeout; existing pool overrides remain available. Supported systems raise only the soft descriptor limit before children start. Support bundles include path-free FD counts, kinds and limits, including when the heap census is skipped.
 
 - Git spool backups now preserve reset-counter anchors, last-used dates, core weight and lock state. Restoring older or damaged metadata keeps local fields when values are absent or invalid, preserves explicit zeros, and skips ambiguous spool identities, including shared backup tags and repeated tag matches to one local spool. Spools added together remain separate on restore even when their descriptions and creation timestamps match; tagged spools are matched first. An add-only restore does not duplicate an existing spool after its tag has been recycled. Restore notes count corrected fields only on restored rows and report spools reactivated by overwrite.
 
@@ -387,6 +384,12 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - Release downloads carry one `bamdude-<version>-SHA256SUMS` for the Windows installer and the AI client packages, written only after each package matches the hashes of its own build. The package build's internal catalog (`packages.json`) and its partial checksum file are no longer attached to the release.
 
+- **Prometheus includes production and stock accounting.** The native authenticated exporter now reads active order/part progress, checked and unchecked output, recorded defects, free full spools, assigned balances, booked filament windows and both queue tiers from the existing readers. Rolling filament totals include ledger entries for deleted printers. Queue pauses, Maintenance Mode, plate-clear gates and MQTT reception age are explicit. Unknown QC quantities remain unknown; bounded order details report their coverage. Mutable archive aggregates are correctly typed as gauges, and a legacy enabled exporter without a token fails closed. Existing metric names and values remain available; replace `rate`/`increase` queries on archive snapshots with the documented accounting gauges.
+
+- **Order lines keep the parts and quantities they were added with.** During the upgrade, existing lines capture the parts they show at that time. In an active order, use **Add part to line…** to choose from the saved variant or all parts of the product, then review the quantity and any effect on stock reservations. Adding a purchased part keeps individually reserved printed parts. If the order or reservation changes during review, confirm the refreshed preview before saving.
+
+  The configuration editor preserves the quantities and descriptions of other saved parts. You can edit saved parts that have left the catalog, and you review the changes before switching variants or removing an archived part. Finished stock tracks different physical kits of the same variant separately, so an order can reserve only a matching kit.
+
 ### Removed
 
 - **The unused web-push dependency.** `pywebpush` was installed with BamDude, but nothing ever sent a push message, and the service worker's push and notification-click handlers that waited for one are gone too. `scripts/import_spoolman.py` and `scripts/update_hms_actions.py` now use `httpx`, which BamDude already ships: the `requests` they used was only ever there because `pywebpush` brought it in.
@@ -400,34 +403,63 @@ The configuration editor preserves the quantities and descriptions of other save
 ### Fixed
 
 - **Installing on Windows with Python 3.14 works again.** lxml 6.2.1 came out without a Windows build for Python 3.14, so a fresh install or an update there tried to compile it and failed; that one release is now skipped and 6.2.0 is installed instead.
+
 - **"Cleanup stored 3MF files" clears the age its preview counts.** On the Archives page the button ran with the age still being typed, while the count on it came from the age before; it now waits for the preview of the age in the field and clears that age.
+
 - **Deleting a printer no longer leaves its spools shown as loaded.** Its slot assignments go with it in both inventory modes, but the pages kept the old list until they were reloaded; they read it again now.
+
 - **The A2L gets its own HMS buttons.** Its faults offered only the buttons every model shares; the 296 of its own Bambu publishes are now in.
+
 - **"Ignore. Don't Remind Next Time" works on an AMS fault.** Bambu Studio 02.09's button resumes the AMS and stops the reminder; BamDude did not know the button and showed nothing for it.
+
 - **A filament that failed to feed from an AMS is no longer booked as a run-out spool.** "Failed to feed the AMS A Slot 1 filament" was read as the reel running out, so fitting another reel after it booked the old one as empty though it was not; it is now only a mark in the print's timeline, on every slot of every AMS and AMS-HT. "Failed to pull out the filament" is no run-out at all.
+
 - **A run-out on a second or later AMS, on an AMS-HT or on an A1's AMS Lite books the slot the printer names.** The printer's code names the unit and the slot ("AMS B Slot 4 filament has run out", "AMS lite Slot 2 …"), but BamDude read the slot only from the first AMS's codes. On any other unit, and on every AMS Lite, a switch to the backup slot went unrecorded, and a run-out waiting for filament was booked to whichever tray the printer reported loaded — even a full reel feeding from another unit, which was then booked as empty once it was changed. Now the slot no longer depends on the loaded tray: a code is booked to the unit and slot it names, never to another unit's tray, and when that unit is not connected it books nothing. An external spool's run-out reported in the AMS-HT's numbering is recognised too.
+
 - **Saving a calibration result selects it on the slot that was calibrated.** On a second, third or fourth AMS the result was selected on another slot: the printer takes a slot number within its unit, and BamDude sent the slot's number across all units.
+
 - **An automatic calibration of several filaments saves each result under its own filament.** Every result of the session was saved as the first filament's.
+
 - **Automatic flow-rate calibration starts as Bambu Studio starts it.** It sent the command of the pressure-advance calibration; it now sends Bambu Studio's flow-rate calibration and asks for its result in the same way.
+
 - **A flow-rate result is no longer written to the printer as a K value.** Saving a flow-rate calibration also stored the flow ratio in the printer's pressure-advance table, where it read as a K-profile. The flow ratio is kept in BamDude's calibration history.
+
 - **A saved K value names the nozzle it was measured with.** Every K value went to the printer as a Standard nozzle of the first extruder, so a High Flow nozzle's or an H2D left nozzle's K was filed as a Standard one. It now carries the nozzle type, size and extruder, as Bambu Studio sends it.
+
 - **A K value typed into an AMS-HT slot's settings reaches that slot.** It went to the first slot of the first AMS.
+
 - **Re-applying a slot's K-profile reports a refused send.** It answered that the K-profile was sent even when the printer connection refused it, and on such a printer the log said "Re-applied K-profile (drift detected)" on every AMS change.
+
 - **Drying tells the AMS the softening temperature of the filament.** BamDude sent a fixed 20 °C where Bambu Studio sends the softening temperature from the filament's profile for that AMS type.
+
 - **Drying runs up to 72 hours, as in Bambu Studio.** BamDude refused more than 24 hours, from the card and on a schedule.
+
 - **Filament calibration: an AMS-HT slot is the right slot.** The calibration page numbered an AMS-HT slot as an AMS one (a number past 512), so the calibration print went to a slot that does not exist.
+
 - **Virtual Printer: an A2L AMS Lite slot picked in the slicer is kept.** The slicer names a Lite slot by its position in the unit, and a job sent through a Virtual Printer read it as a slot of the first AMS. It is now read as the printer's own report of a print already was.
+
 - **A run-out correction on an AMS-HT is listed against the AMS-HT.** When a spool in an AMS-HT ran out and BamDude closed its books at the label weight, the archive's filament usage named the slot as the external spool.
+
 - **The print-finished message names an AMS-HT as itself.** The per-slot filament breakdown called every AMS-HT slot "Ext".
+
 - **An archive takes the colour of the spool on the external holder.** The colours an archive keeps from the loaded spools at print start were never found for the external spool, so such a print kept the colour of the sliced file.
+
 - **The nozzle hover card marks the hotend on the toolhead by where it is.** It read the nozzle's `stat`, which says the readings are reliable rather than that the hotend is mounted (as Bambu Studio reads it), so a docked hotend could show *Mounted*.
+
 - **A Cam wall snapshot tile's "Updated" time is no longer under the open-card button.** On a printer's tile the button covered the end of the time — the seconds that tell how fresh the frame is. The time now sits left of the button as the clock alone (hovering it says when this tab received the frame), so the printer's name keeps its room, and a narrow tile (size S on most screens) leaves it out for the name. A tile without the button (a kiosk wall) and the floating camera window keep "Updated: …" in the corner.
+
 - **The printer card's chamber light message is in the interface language.** Switching the light on a printer card said "Chamber light on/off" in English whatever the language; it now uses the same translated message as the camera page.
+
 - **Spools keep their numbers when the inventory moves by CSV (upstream #3520).** The CSV export had no number column, so importing it on another install numbered the spools anew, in the order of the file, and every printed label — its QR code names the spool by number and by a key of that spool's own — found the wrong spool or none. The export now writes each spool's number and label identity, and the import keeps both when that install has never handed the number out; a label printed before the move then still opens its spool. A number already given out there, also a deleted spool's, named twice in the file, or more than a million above that install's numbers gets a new one (one past 2 147 483 647 is an error in its row), and the preview says how many and shows the number each spool keeps. A spool that keeps its number keeps its label identity unless a spool there already has it or the file names it twice; the preview then says its labels have to be printed again. A CSV without the column imports as before.
+
 - **A tag reader that sends the filament type as the tray UUID no longer gives spools one identity (upstream 12e543b1b).** An NFC reader that took the wrong tag blocks sent the same "tray UUID" for every spool of one type. The tag lookup ignores a tray UUID no Bambu tag can carry and goes by the tag UID; linking one is refused, or only the tag UID is linked when one comes with it — in the built-in inventory and in Spoolman mode.
+
 - **Repeat on a finished print saves everything in one step.** Pressing Repeat on a completion card records the defects, the card's answer and the plate gate together with putting the job back at the front of the queue. When other jobs were waiting ahead of it, moving it to the front saved on its own first, so the defects and the re-queued job were already stored before the answer and the gate — and a failure in between left the job back in the queue without them. The same applied to a print sent back to wait for its plate. Moving a job to the top or bottom now leaves saving to the step that asked for it.
+
 - **Several files scheduled with Run next keep the order you chose them in (upstream #3471).** Run next put every new block in front of all pending work — so in a run of several selected files, or several files of one group, each file went in front of the one before and the printer ran them backwards. Each block now names the jobs the run already placed with Run next on that printer, and goes right behind them, still ahead of the printer's other pending work. Run next, **Move to top** and **Move to bottom** also number pending work from position 1, as a job added at the end already does, leaving position 0 to the printer's claimed direct print — and Move to top no longer rewrites a block that is already first.
+
 - **A failed OIDC sign-in shows why.** The callback sent its errors to the start page, which passed a guest on to the login page without the error, so nothing was shown; they now land on the login page itself. An OIDC sign-in that came back from the identity provider no longer starts the automatic SSO redirect again — not during 2FA and not after an error.
+
 - **A deleted group's number is never given to a new group.** On SQLite the next group took the number of the newest deleted one, so an OIDC provider's default group or a Telegram chat's group that still named it pointed at the new group.
 
 - **The X1 Carbon, P1S and P2S no longer show a wired connection.** They have no Ethernet port, as the manufacturer's own guides say, but BamDude counted them among the wired printers, so a Wi-Fi signal of exactly -90 dBm (the value a wired printer reports with Wi-Fi off) showed an Ethernet badge in place of the signal strength.
@@ -437,6 +469,7 @@ The configuration editor preserves the quantities and descriptions of other save
 - **A deleted printer's number is never given to a new printer.** On SQLite, deleting the newest printer gave its number to the next one added, and that printer inherited what the old one had left behind: a "current print" that blocked its first job, the old printer's AMS names, an order plan's saved choice of printer. The upgrade gives the printer table a counter that starts above every number the database still remembers, and the counter survives moving between SQLite and PostgreSQL, the portable backup and the ZIP backup. Archiving a printer works as before.
 
 - **A Spoolman spool BamDude has printed with is archived, not deleted.** Deleting a Spoolman spool used to check only whether its slot fed a running print, so a spool with print history could be deleted and its number later charged to another spool. Now a Spoolman spool with usage history in BamDude, or one a running print can still charge (by its slot, its tray tag or the print's journal), is refused with the reason, as the built-in inventory does; archive it instead. While a finished print is being charged, a delete is refused for a moment. A delete that Spoolman confirmed also removes the spool's slot and K-profile links here, and says so when it could not. Bulk delete reports deleted, refused and failed spools separately. While a print is accounted in Spoolman, the Spoolman address or database cannot be changed, so a spool number frozen during the print is never charged to another Spoolman; switching Spoolman on or off and "same database" still work. Usage history is recorded under the Spoolman that was actually charged, a full restore waits for an in-flight Spoolman charge or delete, and opening the usage history no longer writes anything.
+
 - **A Spoolman slot assignment or K-profile link no longer passes to another spool with the same number.** Spoolman gives the number of a deleted spool to the next one, and another Spoolman database reuses every number, so an assignment made for one spool could charge a print, write a weight or a drying stamp, or send a K-profile to another. Assignments and K-profile links now remember which spool they were made for (Spoolman's own creation stamp), and BamDude checks it before it charges, syncs a weight, records drying, re-applies a slot or picks a K-profile. An assignment whose number now names another spool, or a spool deleted in Spoolman, is not charged: the print sends "Filament not charged: spool changed" and the slot's assignment is removed — after the print, never while it is still being accounted. Existing assignments are trusted once and remembered from then on. Changing the Spoolman address now removes every slot assignment and K-profile link made in Spoolman mode, and the address is saved with its own button after a confirmation that says how many go; it is no longer saved while typing. A 404 from a reverse proxy in front of a restarting Spoolman no longer counts as a deleted spool.
 
 - **Switching between Spoolman and the built-in inventory leaves no slot assignment of the other one behind.** A spool put into a slot at the very moment of the switch could come back afterwards as an assignment of the inventory just switched off, and switching through the general settings, a reset of all settings or a Git restore of settings did not clear the other inventory's slot assignments at all — after a reset in Spoolman mode, its old slot assignments came back into force once Spoolman was turned on again. Every switch now clears them, after waiting a moment for an assignment being saved right then — if that takes too long, the switch asks to try again. An assignment that arrives during the switch is refused and can be made again in the inventory now in use.
@@ -451,35 +484,19 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - **Batch firmware uploads show real progress for each printer.** The Firmware page shows waiting printers, FTP progress and the confirmed result, including transfer failures. Reopening the page restores the current batch. Printer cards show active uploads.
 
-- **Both slicer images support running under an unprivileged UID.** The
-  image builds make extracted AppImage files readable and executable where
-  needed. Set a writable data mount and home when overriding the runtime user.
+- **Both slicer images support running under an unprivileged UID.** The image builds make extracted AppImage files readable and executable where needed. Set a writable data mount and home when overriding the runtime user.
 
-- **Long spool names can continue onto a second line.** Factory label layouts
-  use spare space for the name while keeping the QR and spool number in place.
-  The label editor offers Wrap for text boxes in PDF and thermal layouts.
-  Wrapping leaves room for descenders and overhanging italic strokes. When space
-  runs out, the last complete line ends with an ellipsis.
-- **AMS slot cards open on the first tap and from the keyboard.** Tap the slot
-  again, tap outside or press Escape to close it. On small screens the card
-  scrolls when its actions need more room.
+- **Long spool names can continue onto a second line.** Factory label layouts use spare space for the name while keeping the QR and spool number in place. The label editor offers Wrap for text boxes in PDF and thermal layouts. Wrapping leaves room for descenders and overhanging italic strokes. When space runs out, the last complete line ends with an ellipsis.
 
-- **Support bundles keep catalog printer models visible.** A display name
-  that matches a catalog model no longer hides the model in printer summaries.
-  Sanitized exports mask configured printer names, including short names
-  at token boundaries, and current and previous virtual printer serials.
-- **Printer command logs show selected tray and tool fields.** Summaries
-  keep action parameters, verdict codes and sequence IDs. Print dispatch entries
-  can show a plate number and tray positions while omitting the original path.
+- **AMS slot cards open on the first tap and from the keyboard.** Tap the slot again, tap outside or press Escape to close it. On small screens the card scrolls when its actions need more room.
 
-- Renamed process and filament presets now follow their base profiles when filtering by printer and nozzle in the Slice dialog, Assemble project and filament calibration. A custom label after a printer tag no longer changes how the tag is matched.
-  When Bambu Cloud omits compatibility from its list, the preset picker reads the private preset's details. Automatic process and filament picks prefer suitable profiles from the selected printer's source.
+- **Support bundles keep catalog printer models visible.** A display name that matches a catalog model no longer hides the model in printer summaries. Sanitized exports mask configured printer names, including short names at token boundaries, and current and previous virtual printer serials.
 
-- **Partial reports keep AMS and external spool state.** The A2L printer
-  card shows the regular AMS and AMS Lite together and keeps their other
-  slots when a report updates one slot. External spool configuration on A1
-  and A1 mini confirms the preset from the external slot's status report.
-  A report for one H2D external holder keeps the other visible.
+- **Printer command logs show selected tray and tool fields.** Summaries keep action parameters, verdict codes and sequence IDs. Print dispatch entries can show a plate number and tray positions while omitting the original path.
+
+- Renamed process and filament presets now follow their base profiles when filtering by printer and nozzle in the Slice dialog, Assemble project and filament calibration. A custom label after a printer tag no longer changes how the tag is matched. When Bambu Cloud omits compatibility from its list, the preset picker reads the private preset's details. Automatic process and filament picks prefer suitable profiles from the selected printer's source.
+
+- **Partial reports keep AMS and external spool state.** The A2L printer card shows the regular AMS and AMS Lite together and keeps their other slots when a report updates one slot. External spool configuration on A1 and A1 mini confirms the preset from the external slot's status report. A report for one H2D external holder keeps the other visible.
 
 - **Bambu Support filaments on X2D.** Print routing recognizes Support for ABS (GFS06) when the printer reports ABS, while keeping ordinary ABS distinct. The mapping dialog shows the checked material and profile for the selected slot, including Ext-R, and explains refusals from the server's routing check.
 
@@ -487,27 +504,13 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - **Printer presets prioritize the farm model and nozzle.** If the selected source has no matching profile, the picker offers matching profiles from other sources and explains why. The current selection stays available. The farm-model filter matches configured models exactly. Filament lists keep the loaded-filament filter whenever a matching profile is available after relaxing the source filter.
 
-- **API-key spool assignments use the owner's allowed cloud preset.**
-  The owner is checked again when an empty slot is configured after insertion.
-  A local preset's Bambu Cloud copy is available to the account that pushed it.
-  An Orca Cloud preset can identify the filament family for a Bambu slot.
-  If the assignment has no usable private preset, it can use a shared preset
-  or the material's Generic profile. K-profile selection uses the family
-  selected for the slot before AMS backup compatibility is applied.
+- **API-key spool assignments use the owner's allowed cloud preset.** The owner is checked again when an empty slot is configured after insertion. A local preset's Bambu Cloud copy is available to the account that pushed it. An Orca Cloud preset can identify the filament family for a Bambu slot. If the assignment has no usable private preset, it can use a shared preset or the material's Generic profile. K-profile selection uses the family selected for the slot before AMS backup compatibility is applied.
 
-- **Read the finish and color from Spoolman product names.** For example,
-  Matte Scarlet Red shows Matte as the subtype and Scarlet Red as the color.
-  This includes Aero, Lite and High Speed, even with extra spaces between
-  the words of a finish.
-  Editing a spool keeps its catalog name when the material and subtype stay the same.
+- **Read the finish and color from Spoolman product names.** For example, Matte Scarlet Red shows Matte as the subtype and Scarlet Red as the color. This includes Aero, Lite and High Speed, even with extra spaces between the words of a finish. Editing a spool keeps its catalog name when the material and subtype stay the same.
 
-- **Empty Bambu Cloud preset categories no longer break Slice or Cloud
-  Profiles.** Local presets and available cloud presets still load.
-- **Clear a filament family or legacy slicer preset from the spool editor.**
-  Searching leaves the saved choice in place until you choose a different
-  family or explicitly clear it. Copying one or several Spoolman spools
-  retains the saved preset, including a name-only preset. A spool with only a
-  catalog filament name is copied without a preset.
+- **Empty Bambu Cloud preset categories no longer break Slice or Cloud Profiles.** Local presets and available cloud presets still load.
+
+- **Clear a filament family or legacy slicer preset from the spool editor.** Searching leaves the saved choice in place until you choose a different family or explicitly clear it. Copying one or several Spoolman spools retains the saved preset, including a name-only preset. A spool with only a catalog filament name is copied without a preset.
 
 - **Retry the connection check when adding or editing a printer.** Changing the address, serial number or access code clears any warning for the previous settings. The access code stays hidden until you choose to show it. Finish saving an edit before checking the connection again.
 
@@ -543,13 +546,7 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - **The Statistics page speaks the interface language throughout.** In Ukrainian it still wrote English units and names: hours as "500.5h", weights as "kg" and "g", energy as "kWh", the hours of the day as "12am…11pm", weekdays as "Mon…Sun", months in English, the trend chart's "Week of …", "N avg", "colors", "+N more", the activity legend's "Less / More", "N prints" in the calendar and heat-map tooltips, the print-duration ranges, and the widget buttons ("Hide widget", "Drag to reorder"). All of them now follow the interface language — units, hours, weekdays and dates included — and the success-streak line no longer repeats the number beside it.
 
-- **Keep support filament types distinct in AMS slots and print matching.**
-  Support for PLA and PA use the same PLA-S and PA-S types as Bambu Studio.
-  Custom profiles retain their declared material even if their names say
-  "Support". On a partial reconnect report, AMS keeps the spool link if the
-  reported details still match. A matching base material preserves the known
-  support type until the family ID arrives. AMS checks again as details arrive.
-  Offline preset choices use the corresponding Bambu family IDs.
+- **Keep support filament types distinct in AMS slots and print matching.** Support for PLA and PA use the same PLA-S and PA-S types as Bambu Studio. Custom profiles retain their declared material even if their names say "Support". On a partial reconnect report, AMS keeps the spool link if the reported details still match. A matching base material preserves the known support type until the family ID arrives. AMS checks again as details arrive. Offline preset choices use the corresponding Bambu family IDs.
 
 - **No more daily "Stock break risk" for a filament whose spools are all archived.** A colour whose last spool was used up and archived stays in the forecast for 90 days with no stock, so it was announced every day as "will run out before replenishment arrives — 0 g left", for every brand a farm had stopped buying, while kilograms of the same colour from another brand sat on the shelf. Such a filament is now silent while the same material, subtype and colour is on the shelf under another brand; otherwise it is announced once, as "Out of stock", in its own words (a new, editable template), to the same recipients a stock break reaches — and not repeated. Its forecast row stays as it was.
 
@@ -815,48 +812,17 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - **Camera views in the browser.** The stream overlay and the Cam Wall's live tile come back after a stream ends instead of showing a frozen frame until a reload, and stop after a few attempts with "No signal" rather than retrying endlessly; a view opens exactly one stream and always closes it. A camera turned sideways fits its frame in the window, on the camera page, on the wall and on the overlay. On an iPhone home-screen app cameras open over the page, with a way back. The Cam Wall's tiles come in S, M, L and XL. The floating camera window now stays open as you move between pages and after a reload — one window, replaced when you open another camera; it closes when you sign out or the camera goes away, and lets go of its stream when the tab stays hidden for a few minutes.
 
-- Fixed older SQLite backup recovery and offline retry when migrations need
-  model-created tables; PostgreSQL imports still preserve their AS-IS inputs.
-  Deferred data guards survive unrelated model changes, optional retry errors
-  retain their records without blocking startup, and repair logs identify the
-  failing stage without exposing data.
+- Fixed older SQLite backup recovery and offline retry when migrations need model-created tables; PostgreSQL imports still preserve their AS-IS inputs. Deferred data guards survive unrelated model changes, optional retry errors retain their records without blocking startup, and repair logs identify the failing stage without exposing data.
 
-- Portable restore now retains durable schema-repair ownership across process
-  restarts and restores the complete application index set. Known data
-  violations remain visible warnings with their rows preserved; existing
-  import foreign-key orphan handling is unchanged. Duplicate active
-  calibrations require an explicit, source-bound confirmation before restore
-  stops services. Technical repair failures keep the farm in maintenance;
-  offline `schema_repair status` and `retry` provide recovery without clearing
-  the debt by force. Recovery backups preserve these known residuals and
-  recheck them when restored.
+- Portable restore now retains durable schema-repair ownership across process restarts and restores the complete application index set. Known data violations remain visible warnings with their rows preserved; existing import foreign-key orphan handling is unchanged. Duplicate active calibrations require an explicit, source-bound confirmation before restore stops services. Technical repair failures keep the farm in maintenance; offline `schema_repair status` and `retry` provide recovery without clearing the debt by force. Recovery backups preserve these known residuals and recheck them when restored.
 
-- SQLite-to-PostgreSQL import validates text against the actual destination
-  types before stopping services, including legacy column widths, NUL and
-  overlength trailing spaces. Identity, validation and import share one DB/WAL
-  snapshot; a changed original is not silently consumed. Fresh SQLite databases
-  avoid a redundant notification UNIQUE index, and an existing exact duplicate
-  is translated safely without changing the source or weakening uniqueness.
+- SQLite-to-PostgreSQL import validates text against the actual destination types before stopping services, including legacy column widths, NUL and overlength trailing spaces. Identity, validation and import share one DB/WAL snapshot; a changed original is not silently consumed. Fresh SQLite databases avoid a redundant notification UNIQUE index, and an existing exact duplicate is translated safely without changing the source or weakening uniqueness.
 
-- Historical PostgreSQL upgrades repair the observed schema gaps without
-  inventing timestamps or discarding usage history. PostgreSQL archive removal keeps
-  its filament-consumption rows and clears their archive link. Missing write
-  defaults, references, indexes and PostgreSQL search objects are repaired once;
-  unknown data remains reported for review. Search backfill errors stop startup
-  instead of being hidden. SQLite-file imports into PostgreSQL now require
-  BamDude v0.4.2 or newer; older sources need a SQLite upgrade on a copy first.
-  Ordinary SQLite upgrades retain their existing behavior. See the
-  [historical schema guide](docs/development/postgres-historical-schema.md).
+- Historical PostgreSQL upgrades repair the observed schema gaps without inventing timestamps or discarding usage history. PostgreSQL archive removal keeps its filament-consumption rows and clears their archive link. Missing write defaults, references, indexes and PostgreSQL search objects are repaired once; unknown data remains reported for review. Search backfill errors stop startup instead of being hidden. SQLite-file imports into PostgreSQL now require BamDude v0.4.2 or newer; older sources need a SQLite upgrade on a copy first. Ordinary SQLite upgrades retain their existing behavior. See the [historical schema guide](docs/development/postgres-historical-schema.md).
 
-- The printer connection watchdog can rebuild a disconnected client that never
-  received a message, after the existing grace/cooldown and reachable-port checks.
-  This recovers paho clients with an unusable high-numbered wake-up socketpair.
-  Periodic TLS attempts during the grace are expected. MQTT relay and smart-plug
-  initial-failure recovery remains separate; see the process-resources guide.
+- The printer connection watchdog can rebuild a disconnected client that never received a message, after the existing grace/cooldown and reachable-port checks. This recovers paho clients with an unusable high-numbered wake-up socketpair. Periodic TLS attempts during the grace are expected. MQTT relay and smart-plug initial-failure recovery remains separate; see the process-resources guide.
 
 - Updating the runout archive, runout zero-point or bidirectional AMS-sync switches with an explicit null again uses their established default behavior instead of rejecting the settings save. The settings response and accounting readers stay consistent.
-
-- Reconnect reconciliation stops its completion cleanup if the printer was deleted during filament accounting. It no longer reads an expired archive after that race, and its analysis cleanup cannot release a newer print's context under reused printer and archive IDs.
 
 - Reconnect reconciliation stops its completion cleanup if the printer was deleted during filament accounting. It no longer reads an expired archive after that race, and its analysis cleanup cannot release a newer print's context under reused printer and archive IDs.
 

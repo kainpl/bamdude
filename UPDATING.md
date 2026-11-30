@@ -111,7 +111,7 @@ Full guide, including the Windows service layouts and Docker: <https://docs.bamd
 
 ## Migrating FROM Bambuddy (source project)
 
-See [Scenario 1 in the upgrade guide](https://docs.bamdude.top/getting-started/upgrading/#scenario-1-migrating-from-bambuddy-222). Short form: point BamDude at your existing Bambuddy `data/` directory, first boot runs `m000_bambuddy_import`, Bambuddy file is renamed (not deleted) so rollback is possible. Only Bambuddy **2.2.2** is tested; newer Bambuddy releases (0.2.3+) are untested and may break — the fork has diverged.
+No longer supported since 0.6.0. BamDude forked at Bambuddy 2.2.2 and the two schemas have diverged too far for a one-time import: start BamDude with an empty data directory and re-add printers and spools. A Bambuddy database left in the data directory is not touched; BamDude only notes it in the log at start-up. See the [upgrade guide](https://docs.bamdude.top/getting-started/upgrading/).
 
 ## Switching install method
 

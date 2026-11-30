@@ -149,7 +149,7 @@ A project used to be a folder with a target number written on it. It is an **ord
 - **A print is filed under its order where it is started.** The print and auto-queue dialogs ask "which order is this for?" and offer the orders that still need this plate first, with how many prints each still wants; the queue writers fill in the line themselves when exactly one line of the named order can accept the plate, and refuse to guess between two. An order is never guessed — one product stands in many orders, and only the person pressing Print knows which.
 - **A product's spare parts have a shelf of their own.** The plate that makes four lids for an order that wanted three leaves a fourth: bank it to the product's free stock, and the next order can use it instead of printing it again. Reservations can take both complete kits and loose parts; mixed stock/print receipts count each part once. It is a ledger of movements rather than a stock column — every reservation, release, correction and credit is a row you can read — and a print that belongs to no order lands there by itself. Kits taken from stock count as done everywhere: the line's progress, the plan and the "everything is printed" banner all see them. The **Stock** tab shows every shelf on the farm at once — kits and balances per product, which active orders hold kits in reserve, and one journal of every movement — so the question is "what do we have", not "what does this product have".
 - **Defective parts still count against the target.** An order for forty usable parts is not finished because forty came off the plates. Scrap is recorded per print and subtracted.
-- **Planned spare parts are an obligation of their own** (since 0.7.1). A printed BOM part can carry an extra percentage, rounded up once for the order line. The line keeps its saved percentage when the catalog default changes. Extras do not change the base kit composition: they are planned, received and issued separately, and a customer order must deliver them before closing. See [additional printed parts](https://docs.bamdude.top/features/projects/#additional-printed-parts).
+- **Planned spare parts are an obligation of their own.** A printed BOM part can carry an extra percentage, rounded up once for the order line. The line keeps its saved percentage when the catalog default changes. Extras do not change the base kit composition: they are planned, received and issued separately, and a customer order must deliver them before closing. See [additional printed parts](https://docs.bamdude.top/features/projects/#additional-printed-parts).
 - **Defects are recorded where you stand.** Every completed print card on an order page shows printed and defective and offers **Defects…**; on the printer card the finished print's counters sit beside **Clear plate** and **Repeat**. In Telegram the complete assessment stays a short-lived, cancellable draft, bound to its bot, chat and operator, until the whole plate is confirmed; typed counts must reply to their own prompt, and the form refuses to overwrite an archive changed while it was open. Clear/Repeat buttons carry both the named run and its gate generation, so an old card cannot clear a newer plate. Statistics gain **Defects by printer**. A print already counted into free stock has its shelf credit corrected when defects are recorded later, in either direction.
 - **A file or folder belongs to the product** — many-to-many, so one shared file can feed several products, and each product then feeds however many orders ask for it.
 
@@ -199,7 +199,7 @@ Bambu Studio thinks in **filament families**: one identity (`filament_id`) behin
 
 ### Smaller, but still ours
 
-- **Automatically assign full stock spools** (since 0.7.1, built-in inventory). Opt in per printer and select an exact filament group. A witnessed insertion into an empty AMS slot takes the oldest eligible unused spool; manual assignments and RFID take priority. For an external holder, assignment requires an identified runout and the operator's resume, not ordinary loading. This assumes a new full reel: returning the old partial reel after runout needs manual assignment before insertion or resume. See [setup and limits](https://docs.bamdude.top/features/inventory/#automatic-stock-assignment).
+- **Automatically assign full stock spools** (built-in inventory). Opt in per printer and select an exact filament group. A witnessed insertion into an empty AMS slot takes the oldest eligible unused spool; manual assignments and RFID take priority. For an external holder, assignment requires an identified runout and the operator's resume, not ordinary loading. This assumes a new full reel: returning the old partial reel after runout needs manual assignment before insertion or resume. See [setup and limits](https://docs.bamdude.top/features/inventory/#automatic-stock-assignment).
 
 - **Ukrainian.** Upstream ships twelve locales and Ukrainian is not among them. BamDude ships English and Ukrainian only, and both are strict: a key missing from either fails CI, and so does a placeholder that drifted between them.
 - **Swap Mode** — driving an A1 / A1 Mini / A2L plate swapper, with Kit, STL and JobOx profiles, swap files detected automatically, and the swap macro fired between queued prints.
@@ -233,6 +233,8 @@ Bambu Studio thinks in **filament families**: one identity (`filament_id`) behin
 - **Save a printed file back into the library** — pick a folder and the archive's 3MF is read in the way an upload is, arriving with its metadata, thumbnail, per-plate detail and badges filled in. Saving the same print twice keeps the one already there rather than making a second copy
 - **Per-plate layer counts** — read from each plate's own G-code, because plates of one file routinely differ by hundreds of layers
 - Photo attachments & failure analysis
+- **Prints nobody has checked are marked** — a completed print stays *Not checked* until its defects are recorded or *No defects* is pressed (also from Telegram, by button or reaction); a successful plate swap counts as checked. An optional reminder goes out when a result stays unchecked too long
+- **Wear cost per printing hour** — a per-printer rate turns the time a print actually ran into a wear figure on the archive, in Statistics and in an order's cost and margin
 - Timelapse editor (trim, speed, music)
 - Re-print to any printer with AMS mapping
 - Archive comparison, tag management
@@ -244,12 +246,11 @@ Bambu Studio thinks in **filament families**: one identity (`filament_id`) behin
 - Live camera streaming & snapshots — **fan-out broadcaster** so multiple browser tabs / HA cards / Frigate share a single upstream connection (the printer itself only allows one)
 - **Cameras recover by themselves** — reconnects are counted in a row, so a camera that drops now and then is redialled for as long as somebody watches (A1 / A1 mini / P1 cameras included); a stream that keeps repeating one frame is redialled, and a repeated or stale frame is never handed to the plate check, a finish photo or AI detection as a fresh one. Snapshots, the camera test, notification photos and Telegram take their frame from a live view instead of opening the second connection most printers refuse. Views in the browser open one stream, close it when they go, and come back after a stream ends — with *No signal* and a retry rather than a frozen picture. One **floating camera window** stays open across pages and reloads. An external camera with its own snapshot address gives full-quality stills even while its stream is watched. Camera settings, tokens and the overlay builder live under **Settings → Camera**
 - **Stream overlay for OBS** — camera with live print status for a browser source, opened with a long-lived overlay token: the printer's model, your own progress colours, a second design with a see-through ground, fixed landscape or portrait outputs, and an honest offline state. The builder (Settings → Camera) creates the token, reads the settings back from an existing address, hides the token until asked and remembers your choices — never the token. **Your own logo** on the overlay: uploaded in the builder, stored without metadata, included in backups
-- **Camera Wall** — tiles in S / M / L / XL; every tile opens as a snapshot with its last successful frame time; click one tile to make it the wall's only LIVE view, another to move it, or the same tile to stop it. Error and pause tiles remain visibly marked before a camera is opened. Signed-in tiles can raise the existing M-size printer card; token kiosks stay passive and redacted. Snapshots retain the last image while refreshing, and off-screen tiles pause.
+- **Camera Wall** — tiles in S / M / L / XL; every tile opens as a snapshot with its last successful frame time; click one tile to make it the wall's only LIVE view, another to move it, or the same tile to stop it. Error and pause tiles remain visibly marked before a camera is opened. Signed-in tiles can raise the existing M-size printer card; token kiosks stay passive and redacted. Snapshots retain the last image while refreshing, and off-screen tiles pause. With the *Full* status overlay a tile shows the nozzle, bed and chamber temperatures and the finish time; hovering a printer's tile offers Pause / Resume, Stop and the chamber light (with the `printers:control` permission; never on a kiosk wall).
 - **One floating camera** — another printer replaces the current popup, cancelling its old stream. Refresh, minimize, close and page navigation release the actual image request.
 - **Isolated camera worker** — camera transport and FFmpeg run in one supervised local process; there is no in-process camera fallback. Worker failure leaves unrelated printing and queues available; jobs requiring a camera check may wait for recovery. System shows its state. This is isolation, not hardware acceleration or a guarantee against browser/network bottlenecks. See the [camera guide](https://docs.bamdude.top/features/camera/).
 - **Isolated 3MF analysis** — filament-usage projections parse archive G-code in a supervised local service, share one cache per live print, and do not block the web server. The input file stays local; only a bounded result crosses the embedded broker. See [System diagnostics](https://docs.bamdude.top/features/system-info/).
-- Streaming overlay for OBS
-- External camera support (MJPEG, RTSP, USB)
+- External camera support (MJPEG, RTSP, USB) — a USB camera is picked from the devices the server detects
 - Slicer connector camera access uses scoped API-key headers with current-access rechecks and a five-minute maximum stream lease. Revoking one viewer preserves other viewers of the same camera. See [connector camera access](docs/development/connector-camera-access.md).
 - External HTTP camera redirects are checked before each request; local restreams remain supported, and snapshot responses pass bounded image checks before publication. Captures share an encoded-byte budget within their deadlines; slow camera transfers hold only their received bytes. See [camera transport limits](docs/development/camera-transport-policy.md).
 - **Cameras that belong to no printer** — a view of the room, the shelf or the filament dryer, with its own name, source and optional location. It appears on the camera wall and the kiosk wall, opens in the same floating window a printer's camera does, and one upstream connection is shared by everyone watching. It feeds nothing else: no finish photo, no plate check, no Obico — a room has no printer to have them
@@ -286,6 +287,7 @@ Bambu Studio thinks in **filament families**: one identity (`filament_id`) behin
 - **ETA that counts the waiting** — an order's *Ready ≈* (shown only when every planned print can be dated) and a printer's *free at* include staggered starts (per group, with the slots heating right now), the plate-clear confirmation and the file transfer plus preheat, read from the very state the scheduler gates on rather than a second copy of it. A missing estimate or printer model names its reason instead of turning the routable subset into a completion date.
 - **Run next, without touching a running print** — the Schedule dialog can put an ASAP job before a selected printer's pending work. Several selected plates stay together as one block; each printer is changed independently, and Auto-Queue keeps its own routing order.
 - **The auto-queue is a real queue** — items listed in true dispatch order, batches expand into their copies, and everything drags: a batch as a block or a single copy anywhere in the order. Any copy (or a whole batch) edits in the same dialog the per-printer queue uses; with shortest-job-first the distributor owns the order and the handles hide
+- **You choose which printer an auto-queue job takes** — among equally suitable printers: the fewest print hours (the default), the most, the one idle the longest, or each printer's own priority. Plug wake-up and the rebalancer's forecast follow the same order
 - **Rebalance across printer models** — behind a setting (off by default) the distributor moves an order line's still-pending copies to idle printers of another model when that finishes the line sooner, recalculating plates and print counts for that model's bed; a line is left alone for five minutes after a move. The line's Rebalance button and the panel's per-row action run it on demand regardless of the setting
 - **Quantity says what it means.** With several printers picked, the Print dialog's number was always «on each of them». It now offers **Per printer** (still the default) or **Total**, dealt round-robin across the picked printers in list order, and a line under the field states the outcome: «4 × 3 printers = 12 in total» or «13 → A1-01: 5 · A1-02: 4 · A1-03: 4». Remembered per browser; the auto-queue's field was always a total.
 - **Confirmed bulk printer actions** — select printers and preview which can receive homing, supported calibrations, queue pause/resume, maintenance mode, lighting or print controls. Record completed maintenance tasks with a shared note. Each printer is checked again before its action, and the result distinguishes commands sent, changes saved, skips and failures.
@@ -304,7 +306,7 @@ Bambu Studio thinks in **filament families**: one identity (`filament_id`) behin
 - **MQTT recording to a file** — start and stop it from the printer's menu, keep it running with the tab closed, and download or attach it to a support bundle afterwards. What a printer actually says, without running a script beside BamDude
 - **G-code macros** — execute from printer menu, ACK-based MQTT confirmation, `stg_cur` completion tracking, real-time status on printer card
 - **Bulk firmware updates** — a console that takes a whole set of printers, groups them by model, fetches each model's firmware once into a shared store and fans the transfer out under a concurrency cap; printers that are mid-print are skipped rather than interrupted, and one failure does not abort the batch
-- Model-aware maintenance types with history tracking and Excel export
+- Model-aware maintenance types with history tracking — the history outlives the printer or task it was kept for, a reset asks first and takes a comment, and the history exports to Excel or CSV
 - Clear plate confirmation between prints
 - Smart plug integration (Tasmota, HA, MQTT, REST/webhook, and **Zigbee** — BamDude drives the dongle itself, no Home Assistant or Zigbee2MQTT needed)
 - **Zigbee environment sensors** — pair temperature / humidity sensors onto the same dongle, name them, place them, and set how often each one reports. Battery devices are deliberately never polled, since a sleeper answers on its own schedule
@@ -327,9 +329,12 @@ Bambu Studio thinks in **filament families**: one identity (`filament_id`) behin
 - **Per-plate gallery + 3D / G-code preview with build-volume wireframe** — multi-plate 3MFs expose every plate; library viewer hides tabs that don't apply to the file (e.g. no 3D tab for sliced `.gcode.3mf`); dual-handle layer slider (crop both top and bottom), travel-moves toggle, layer-play with 1× / 2× / 4× / 8× speeds, theme-synced canvas, wireframe / X-ray toggle, OBJ format support, Export-as-PNG
 - External folder mounting (NAS, USB)
 - STL / OBJ thumbnail generation — shaded surfaces with Lambertian lighting + transparent background so cards "float" on whatever theme is rendering them
-- **STEP / STP thumbnails** (since 0.7.1) — made in the background by the Open CASCADE geometry kernel, behind sliced files and STL/OBJ previews, with a reason of its own when a model is too large, too slow or only partly readable. The Docker image and the Windows installer carry the CAD component; on a native install it is the administrator's choice (`install.sh --with-step-preview`, or `install/step-preview.sh enable` later). The source of its copyleft parts is attached to every release
+- **STEP / STP thumbnails** — made in the background by the Open CASCADE geometry kernel, behind sliced files and STL/OBJ previews, with a reason of its own when a model is too large, too slow or only partly readable. The Docker image and the Windows installer carry the CAD component; on a native install it is the administrator's choice (`install.sh --with-step-preview`, or `install/step-preview.sh enable` later). The source of its copyleft parts is attached to every release
 - **Assemble project** — select STL, OBJ or STEP models and get project 3MF files laid out densely, small parts inside the holes and hollows of larger ones; copies per part or *Fill a plate*, several printers at once (each with its own layout and the printer / process / filament presets saved inside, the chosen nozzle on two-nozzle machines), one multi-plate file or a file per plate, and **Re-layout** of an assembled project with the same values. Runs in its own background worker and needs no slicer sidecar
-- Folder structure with drag-and-drop
+- Folder structure with drag-and-drop — files and folders move by drag or by *Move…*; a folder has an owner who can share it with everyone, so users limited to their own files see only their own and shared folders
+- **Cards, list or columns** — a columns view walks the path one folder per column with a preview of the selected file, driven from the keyboard too; the address names the open folder in every view
+- **Viewers for more than models** — PDFs (with a first-page thumbnail) and images open in their own viewers; the 3D / G-code, image and PDF viewers go fullscreen
+- **File details** — origin, notes, a link of your own and photos kept with the file
 - Print directly or add to queue
 - **The same file is never stored twice** — every path a file can arrive by (upload, API, drop, product import, slicer output, Send-to-Printer, and linked NAS folders) checks the content hash first and reuses the library row that already holds those bytes. You are told which file was used instead; a row whose bytes went missing gets them back in place, keeping its name, folder, notes, tags, products and print history. Restoring from the trash asks before it recreates a duplicate
 - Duplicate detection
@@ -371,7 +376,7 @@ Bambu Studio thinks in **filament families**: one identity (`filament_id`) behin
 - Per-chat notification events, quiet hours, daily digest
 - Actionable notification buttons: clear plate, mark maintenance done, pause/stop on progress
 - Auto-registration mode for new chats
-- 17 handler modules, 198 i18n keys (EN/UK), MarkdownV2 formatting
+- 18 handler modules, 242 i18n keys (EN/UK), MarkdownV2 formatting
 
 ### Notifications
 - **A notification centre in the app, filled even with no channel configured** — the Bell in the sidebar is a per-user inbox: every farm event you subscribe to (a failed print, a filament runout, an AMS alarm, queue trouble, a sensor past its limit) lands there with a live unread count, read/unread kept per person, and filters by level, printer and period. An alarm about hardware no longer waits for somebody to set up a bot or a mail server first. Each person picks their own events — warnings and errors by default — history retention is a farm setting (30 days), and the per-user e-mail switches that used to be the whole Notifications page are now one tab inside the centre
@@ -387,6 +392,8 @@ Bambu Studio thinks in **filament families**: one identity (`filament_id`) behin
 - Dedicated **AI Failure Detection** event (separate from hardware errors); finish photos embedded inline in completion / failure emails
 - **Pause / resume events with classified reason** — `print_paused` carries normalised `{reason}` (door / filament runout / presence-check / file-pause-command / AI defect / plate-objects / user) + matched `{hms_code}`; `print_resumed` carries `{paused_for}` (mm:ss). Default ON for new providers, included in default Telegram-chat event set
 - Queue events (waiting, skipped, failed)
+- **Messages from other programs** — Home Assistant, a script or a bot posts to `POST /api/v1/notifications/external-message` with a dedicated API key; the message arrives as the *External App* event and always names its sender
+- Photos in more notifications (the frame AI detection flagged, the plate-check frame) and an *Attach photos* switch per channel
 
 ### Spool Inventory
 - Built-in inventory with AMS slot assignment
@@ -408,7 +415,10 @@ Bambu Studio thinks in **filament families**: one identity (`filament_id`) behin
 - **The manager remembers what you filtered to** — material, brand, colour, category, name, the archived tab, the usage and stock chips, the search box and the view all survive leaving the page, and "Clear filters" clears the memory too
 - **CSV import / export** of the local inventory — export takes every spool matching the current list filters, not just the visible page
 - Opt-out toggle for auto-adding unknown RFID spools
-- Spoolman integration
+- **Assign a spool by scanning its label** with the camera or from a photo, or from the spool form's **Assign to slot**
+- **Your own spool order** — sort levels (material, brand, remaining, last dried and more) that the slot dialog and the Filaments page follow
+- **Material number and last-dried date** on every spool — searchable, filterable, in labels, CSV and statistics; the date is stamped by an AMS drying cycle and survives moving the spool
+- Spoolman integration — the Filaments page stays BamDude's own page in Spoolman mode, with usage history, the stock forecast and Spoolman 0.27 tags
 
 ### Integrations
 
@@ -419,8 +429,12 @@ BamDude AI includes a setup panel, client packages and a shared diagnostic skill
 - **BamDude Cloud link (opt-in)** — pair the farm to the [cloud.bamdude.top](https://cloud.bamdude.top) portal and it reports outward: which of the printers you chose to publish are running, how far along, the events worth knowing, and a single camera frame on request. One-way by design — nothing prints from the portal, the request list is fixed in the version you installed, and the link can be cut from either side
 - **Server-side slicing** — OrcaSlicer + BambuStudio sidecar containers ship in the same Compose project (`--profile orca` / `--profile bambu` / `--profile all`); per-job slicer picker in the Slice modal with live reachability badges, bed-type override (Cool / Engineering / High-Temp / Textured PEI / SuperTack), inline multi-plate selection, owner-filter on preset dropdowns
 - Spoolman filament sync
+- **Model sources** — browse MakerWorld and a self-hosted [Manyfold](https://manyfold.app) library and import their files into the File Manager
+- **AI failure detection** — self-hosted Obico or the OctoEverywhere cloud, one at a time; notify, pause, or pause and cut power
+- **WLED lights show each printer's status** — one WLED preset per state (printing, paused, finished, error, awaiting plate clear and more)
 - MQTT publishing for Home Assistant
-- Prometheus metrics for Grafana
+- Electricity price pushed by, or read from, a Home Assistant sensor; energy is costed at the price of its own time
+- Prometheus metrics for Grafana, production and stock accounting included
 - Local OrcaSlicer preset import
 - **Orca Cloud profile sync & push** — pair once (under BamDude's own registered app identity, via a device code) and use your Orca Cloud printer/process/filament presets as a preset tier in the slice dialog and AMS-slot picker; mirrored server-side into the filament family catalog alongside Bambu Cloud's. Authored filament families push back to Orca Cloud too, with explicit conflict resolution when a profile changed in the cloud
 - K-profiles (pressure advance)
@@ -440,10 +454,11 @@ BamDude AI includes a setup panel, client packages and a shared diagnostic skill
 - **Tailscale reach** — when the host runs Tailscale, the VP card shows the tailnet IP and MagicDNS name to paste into the slicer. The CLI ships in the Docker image; mount `/var/run/tailscale/tailscaled.sock` (see `docker-compose.yml`) to enable it. Trust still goes through the one-time `bbl_ca.crt` import — slicers validate MQTT only against the bundled BBL CA store, so a publicly-signed cert can't replace it
 
 ### Authentication
-- Group-based permissions (80+ granular)
+- Group-based permissions (130+ granular)
+- **Groups limited to printers and locations** — a limited group's members, their API keys and their Telegram chats see and control only those printers
 - JWT tokens, API key support
 - Current access checks for live channels, with scoped printer status and independent viewer termination; see the [live access contract](docs/development/live-access.md) for bounded revocation and API-key precedence
-- **OIDC (OpenID Connect)** — PocketID, Authentik, Keycloak, Authelia, Google, **Azure Entra ID** (`preferred_username` / `upn` claim, optional skip of `email_verified` gate)
+- **OIDC (OpenID Connect)** — PocketID, Authentik, Keycloak, Authelia, Google, **Azure Entra ID** (`preferred_username` / `upn` claim, optional skip of `email_verified` gate); groups follow the identity provider's group claim at every sign-in
 - **SSO autologin** and an option to **disable local username/password login** (lockout-guarded)
 - **SSO Remember Me** — manual sign-in keeps your choice through the provider and two-factor checks, within the administrator's session limit; automatic SSO uses a browser-session cookie
 - **Admin session-lifetime ceiling** (Settings → Users → Session Policy, up to 30 days)
@@ -580,8 +595,10 @@ Short version:
 |--------|--------|
 | X1 | X1, X1 Carbon, X1E |
 | H2 | H2D, H2D Pro, H2C, H2S |
+| H3 | H3C (not yet verified on a printer) |
 | P1 | P1P, P1S |
 | P2 | P2S |
+| P3 | P3C (not yet verified on a printer) |
 | X2 | X2D |
 | A2 | A2L |
 | A1 | A1, A1 Mini |
