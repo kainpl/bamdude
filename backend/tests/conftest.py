@@ -104,8 +104,12 @@ def _dialect_follows_the_test_database():
     object.__setattr__(settings, "database_url", original)
 
 
+# live_authority's own CHECK_SECONDS / PROOF_SECONDS, read once before the first test changes them.
+_PRODUCTION_LIVE_BUDGETS: tuple[float, float] | None = None
+
+
 @pytest.fixture(autouse=True)
-def _live_authority_budgets_for_a_loaded_runner(monkeypatch):
+def _live_authority_budgets_for_a_loaded_runner():
     """The live-authority check and proof budgets with room for a loaded CI runner.
 
     In production a check of a live view's authority has 1 s (``CHECK_SECONDS``) and its proof lasts 3 s
@@ -114,12 +118,19 @@ def _live_authority_budgets_for_a_loaded_runner(monkeypatch):
     cut response - a different test in every integration run of 2026-11-30 (cover images, the library image view,
     the 256-viewer load test). Here a check has 5 s and a proof 10 s, both still well inside ``bounds.EVENTUALLY``,
     so a test waiting for a retirement still sees it. The recheck interval is left as it is: revocation tests count
-    on it. A test about the budgets themselves sets them (monkeypatch after this fixture wins).
+    on it. A test about the budgets themselves sets them (its monkeypatch wins).
+
+    Set by hand, not through ``monkeypatch``: asking for it here would set it up before ``_no_dialect_check_leaks``,
+    so it would be torn down after that guard, which would then see every test's own patches still in place.
     """
     from backend.app.services import live_authority
 
-    monkeypatch.setattr(live_authority, "CHECK_SECONDS", 5.0)
-    monkeypatch.setattr(live_authority, "PROOF_SECONDS", 10.0)
+    global _PRODUCTION_LIVE_BUDGETS
+    if _PRODUCTION_LIVE_BUDGETS is None:
+        _PRODUCTION_LIVE_BUDGETS = (live_authority.CHECK_SECONDS, live_authority.PROOF_SECONDS)
+    live_authority.CHECK_SECONDS, live_authority.PROOF_SECONDS = 5.0, 10.0
+    yield
+    live_authority.CHECK_SECONDS, live_authority.PROOF_SECONDS = _PRODUCTION_LIVE_BUDGETS
 
 
 @pytest.fixture(autouse=True)
