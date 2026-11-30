@@ -500,8 +500,15 @@ class Typer:
         self.returns = returns
         self.func = func
         self._params()
-        for _ in range(4):  # a few passes reach a fixpoint for chains of assignments
-            self._pass()
+        # A few passes reach a fixpoint for chains of assignments. A pass reads only the environment, so one that
+        # changed nothing has reached it: the passes left would bind the same again (the unit scan ran 4 of them
+        # for every one of ~13 000 functions, most of its time).
+        nodes = list(ast.walk(func))
+        for _ in range(4):
+            before = dict(self.env)
+            self._pass(nodes)
+            if self.env == before:
+                break
 
     def _params(self):
         args = self.func.args
@@ -520,8 +527,8 @@ class Typer:
         if isinstance(target, ast.Name):
             self.env[target.id] = typ
 
-    def _pass(self):
-        for node in ast.walk(self.func):
+    def _pass(self, nodes):
+        for node in nodes:
             if isinstance(node, ast.Assign):
                 typ = self.type_of(node.value)
                 for t in node.targets:
