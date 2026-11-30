@@ -523,7 +523,11 @@ async def _publish(plan: Plan, row: Row, outputs: list[tuple[str, int | None]], 
                     "plate": plate,
                     "fallback_reason": saved.fallback_reason or fallback,
                 }
-                row.cleanup_proofs[saved.file.id] = LibraryIdentity.capture(saved.file)
+                # Only a row this call created may be taken back. The output is deterministic, so a repeated
+                # assembly's plate can come back as a library file that already existed (``deduped``) or one
+                # pulled out of the trash (``restored``); withdrawing it would hard-delete somebody's file.
+                if saved.outcome == "created":
+                    row.cleanup_proofs[saved.file.id] = LibraryIdentity.capture(saved.file)
                 row.cleanup_authority = plan.authority
         except HTTPException as error:
             row.fail(_reason_of(error))

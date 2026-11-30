@@ -244,3 +244,70 @@ async def test_two_assemblies_never_choose_a_free_name_at_the_same_moment(tmp_pa
     row = Row(key="p0", request=TARGET, label="X")
     await job._publish(_plan(), row, [("out/p0.3mf", None)], tmp_path, [])
     assert held == [True] and not job._PUBLISH_LOCK.locked() and row.status == "failed"
+
+
+def _two_plates(tmp_path):
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "p0_1.3mf").write_bytes(b"PK1")
+    (tmp_path / "out" / "p0_2.3mf").write_bytes(b"PK2")
+    return [("out/p0_1.3mf", 1), ("out/p0_2.3mf", 2)]
+
+
+def _saving(outcome, monkeypatch):
+    """The first plate saves with ``outcome``; the second fails as the disk or the database would."""
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from backend.app.api.routes import library
+
+    first = SimpleNamespace(
+        id=7, filename="jar_1.3mf", file_path="/library/jar_1.3mf", file_hash="a" * 64, created_at=datetime(2026, 1, 1)
+    )
+    calls = []
+
+    async def save(db, **kwargs):
+        calls.append(kwargs["filename"])
+        if len(calls) == 1:
+            return SimpleNamespace(file=first, outcome=outcome, fallback_reason=None)
+        raise RuntimeError("the second plate could not be saved")
+
+    monkeypatch.setattr(library, "save_3mf_bytes_to_library", save)
+    return calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("outcome", "taken_back"), [("created", {7}), ("deduped", set()), ("restored", set())])
+async def test_a_failed_plate_takes_back_only_a_file_this_assembly_created(tmp_path, monkeypatch, outcome, taken_back):
+    """The output is deterministic, so a repeated assembly's first plate can come back as a library file that
+    already existed or was in the trash. A later plate failing takes back the earlier plates — never a file the
+    library had before this assembly (withdrawal hard-deletes)."""
+    _saving(outcome, monkeypatch)
+    seen = []
+
+    async def withdraw(row):
+        seen.append(set(row.cleanup_proofs))
+
+    monkeypatch.setattr(job, "_withdraw", withdraw)
+    row = Row(key="p0", request=TARGET, label="X1")
+    await job._publish(_plan(split=True), row, _two_plates(tmp_path), tmp_path, [])
+    assert seen == [taken_back]
+    assert [entry["library_file_id"] for entry in row.files] == [7]
+    assert (row.status, row.reason) == ("partial", "publish_failed")
+
+
+@pytest.mark.asyncio
+async def test_the_withdrawal_never_opens_a_plate_without_a_proof(monkeypatch):
+    """Through the real withdrawal: a listed plate with no proof (a reused file) is never opened for deletion —
+    it stays on the row, and the row is not turned into ``failed``."""
+    from backend.app.core import database
+
+    def no_session():
+        raise AssertionError("a plate without a proof must not reach the deletion path")
+
+    monkeypatch.setattr(database, "async_session", no_session)
+    row = Row(key="p0", request=TARGET, label="X1")
+    row.files.append({"library_file_id": 7, "filename": "jar_1.3mf"})
+    row.status = "partial"
+    await job._withdraw(row)
+    assert [entry["library_file_id"] for entry in row.files] == [7]
+    assert row.status == "partial"

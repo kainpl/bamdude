@@ -131,7 +131,7 @@ The configuration editor preserves the quantities and descriptions of other save
 
 - **Read order production progress through BamDude MCP.** The read-only orders module finds orders by name or code, reports their existing line/part coverage and stock receipts, distinguishes checked good output from unchecked print output and recount corrections, and lists linked running claims and pending work without counting auto-queue handoffs twice. Existing Workshop readers and permission ceilings remain authoritative; these calls do not reserve stock, accept QC, rebuild plans or change queues.
 
-- **Edit a project assembly and try again.** After a completed or failed assembly, return to the same inputs and change settings for another attempt. The operator starts the new job explicitly and chooses whether to move previous outputs to the trash.
+- **Edit a project assembly and try again.** After a completed or failed assembly, return to the same inputs and change settings for another attempt. The operator starts the new job explicitly and chooses whether to move previous outputs to the trash. The same inputs make the same file, so a new attempt may find its output already in the library or in the trash; if a later file of that attempt cannot be saved, only the files the attempt itself created are taken back, and a file the library already held stays where it is.
 
 - **Failed and cancelled prints can keep the printer's timelapse.** When the printer was recording, BamDude uses the same archive and storage checks that protect the scan after a successful print.
 
