@@ -195,7 +195,7 @@ async def test_narrowed_key_class_retires_old_socket_then_fresh_admission_gets_o
         for printer_id in printer_ids:
             await manager.send(fresh, {"type": "printer_status", "printer_id": printer_id, "data": {"progress": 2}})
         await manager.send(fresh, {"type": "initial_status_complete", "bootstrap_id": "fresh-scope", "printers": 1})
-        async with asyncio.timeout(3):
+        async with asyncio.timeout(EVENTUALLY):
             while len(fresh.sent) != 2:
                 fresh.delivered.clear()
                 await fresh.delivered.wait()

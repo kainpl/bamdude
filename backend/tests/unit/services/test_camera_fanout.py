@@ -19,6 +19,7 @@ from backend.app.services.camera_fanout import (
     shutdown_all_broadcasters,
     shutdown_broadcaster,
 )
+from backend.tests.bounds import EVENTUALLY
 
 pytestmark = pytest.mark.asyncio
 
@@ -77,7 +78,7 @@ async def test_single_subscriber_receives_all_frames():
 
     received = []
     for _ in range(3):
-        received.append(await asyncio.wait_for(queue.get(), timeout=1.0))
+        received.append(await asyncio.wait_for(queue.get(), timeout=EVENTUALLY))
 
     assert received == [b"a", b"b", b"c"]
     await bc.force_shutdown()
@@ -103,7 +104,7 @@ async def test_multiple_subscribers_share_single_upstream():
     for q in (q1, q2, q3):
         received = []
         for _ in range(3):
-            received.append(await asyncio.wait_for(q.get(), timeout=1.0))
+            received.append(await asyncio.wait_for(q.get(), timeout=EVENTUALLY))
         assert received == [b"f1", b"f2", b"f3"]
 
     # Only ONE upstream pump ever ran — that is the entire point of the bug fix.
@@ -154,7 +155,7 @@ async def test_pump_torn_down_after_last_subscriber_leaves(monkeypatch):
 
     queue = await bc.subscribe()
     # Read a couple of frames.
-    await asyncio.wait_for(queue.get(), timeout=1.0)
+    await asyncio.wait_for(queue.get(), timeout=EVENTUALLY)
     await bc.unsubscribe(queue)
 
     # Wait for grace window to elapse + a hair more.
@@ -174,7 +175,7 @@ async def test_grace_window_cancelled_on_rejoin(monkeypatch):
     )
 
     q1 = await bc.subscribe()
-    await asyncio.wait_for(q1.get(), timeout=1.0)
+    await asyncio.wait_for(q1.get(), timeout=EVENTUALLY)
     await bc.unsubscribe(q1)
 
     # Rejoin BEFORE grace expires — pump should keep running.
@@ -187,7 +188,7 @@ async def test_grace_window_cancelled_on_rejoin(monkeypatch):
     assert bc.stopped is False
     assert pump_count[0] == 1
     # And the second subscriber is still receiving frames.
-    await asyncio.wait_for(q2.get(), timeout=1.0)
+    await asyncio.wait_for(q2.get(), timeout=EVENTUALLY)
     await bc.force_shutdown()
 
 
@@ -199,13 +200,13 @@ async def test_grace_window_cancelled_on_rejoin(monkeypatch):
 async def test_force_shutdown_signals_subscribers():
     bc = MjpegBroadcaster("p1", _make_factory([b"x"] * 1000, delay=0.05))
     queue = await bc.subscribe()
-    await asyncio.wait_for(queue.get(), timeout=1.0)
+    await asyncio.wait_for(queue.get(), timeout=EVENTUALLY)
 
     await bc.force_shutdown()
 
     # Subscriber's queue should contain the upstream-gone sentinel (or be
     # drained); either way a get() must complete promptly.
-    sentinel = await asyncio.wait_for(queue.get(), timeout=1.0)
+    sentinel = await asyncio.wait_for(queue.get(), timeout=EVENTUALLY)
     assert sentinel == camera_fanout._UPSTREAM_GONE
     assert bc.stopped is True
 
@@ -258,7 +259,7 @@ async def test_registry_replaces_stopped_broadcaster():
 
     bc1 = await get_or_create_broadcaster("p1", factory_a)
     q1 = await bc1.subscribe()
-    await asyncio.wait_for(q1.get(), timeout=1.0)
+    await asyncio.wait_for(q1.get(), timeout=EVENTUALLY)
     await shutdown_broadcaster("p1")
     assert bc1.stopped is True
 
@@ -266,7 +267,7 @@ async def test_registry_replaces_stopped_broadcaster():
     bc2 = await get_or_create_broadcaster("p1", factory_b)
     assert bc2 is not bc1
     q2 = await bc2.subscribe()
-    chunk = await asyncio.wait_for(q2.get(), timeout=1.0)
+    chunk = await asyncio.wait_for(q2.get(), timeout=EVENTUALLY)
     assert chunk == b"b"
     await shutdown_broadcaster("p1")
 
@@ -284,8 +285,8 @@ async def test_successor_refuses_to_overlap_a_predecessor_that_never_closed(monk
     successor = MjpegBroadcaster("p1", factory, predecessor=predecessor)
     first = await successor.subscribe()
 
-    assert await asyncio.wait_for(first.get(), timeout=1.0) == camera_fanout._PREDECESSOR_TEARDOWN_ERROR
-    assert await asyncio.wait_for(first.get(), timeout=1.0) == camera_fanout._UPSTREAM_GONE
+    assert await asyncio.wait_for(first.get(), timeout=EVENTUALLY) == camera_fanout._PREDECESSOR_TEARDOWN_ERROR
+    assert await asyncio.wait_for(first.get(), timeout=EVENTUALLY) == camera_fanout._UPSTREAM_GONE
     assert dials == [0]
 
     # A later subscription is allowed only once the old broadcaster confirms
@@ -293,7 +294,7 @@ async def test_successor_refuses_to_overlap_a_predecessor_that_never_closed(monk
     # after the bounded failure rather than silently dropping the guard.
     predecessor._teardown_complete.set()
     second = await successor.subscribe()
-    assert await asyncio.wait_for(second.get(), timeout=1.0) == b"new-frame"
+    assert await asyncio.wait_for(second.get(), timeout=EVENTUALLY) == b"new-frame"
     assert dials == [1]
     await successor.force_shutdown()
 
@@ -363,6 +364,6 @@ async def test_force_shutdown_then_subscribe_via_registry_works():
     bc2 = await get_or_create_broadcaster("p1", factory)
     assert bc2 is not bc1
     queue = await bc2.subscribe()
-    chunk = await asyncio.wait_for(queue.get(), timeout=1.0)
+    chunk = await asyncio.wait_for(queue.get(), timeout=EVENTUALLY)
     assert chunk == b"hello"
     await shutdown_broadcaster("p1")

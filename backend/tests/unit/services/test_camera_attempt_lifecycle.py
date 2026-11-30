@@ -75,7 +75,7 @@ def processes(monkeypatch):
         parsed = urlparse(cmd[cmd.index("-i") + 1])
         process = FakeProcess(10000 + len(created), **(modes.pop(0) if modes else {}))
         reader, process.client = await asyncio.open_connection(parsed.hostname, parsed.port)
-        assert await asyncio.wait_for(reader.readline(), 1) == b"ready\n"
+        assert await asyncio.wait_for(reader.readline(), EVENTUALLY) == b"ready\n"
         created.append(process)
         events.append("spawn")
         return process

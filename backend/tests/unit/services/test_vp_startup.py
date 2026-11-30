@@ -253,6 +253,6 @@ async def test_tcp_proxy_occupied_port_does_not_report_ready():
     async with await asyncio.start_server(lambda reader, writer: writer.close(), "127.0.0.1", 0) as occupied:
         port = occupied.sockets[0].getsockname()[1]
         proxy = TCPProxy("test", port, "192.0.2.20", 322, bind_address="127.0.0.1")
-        await asyncio.wait_for(proxy.start(), timeout=2)
+        await asyncio.wait_for(proxy.start(), timeout=EVENTUALLY)
         assert not proxy.ready.is_set()
         assert proxy._server is None

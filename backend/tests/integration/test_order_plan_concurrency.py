@@ -24,6 +24,7 @@ from backend.app.services import order_plan_submission as submissions, order_wor
 from backend.app.services.order_plan_access import PlanAccess
 from backend.app.services.swap_source_declarations import Actor
 from backend.tests.auth_helpers import mint_test_session
+from backend.tests.bounds import EVENTUALLY
 
 pytestmark = pytest.mark.integration
 
@@ -204,7 +205,7 @@ async def test_lifecycle_holding_a_line_can_fence_without_fk_deadlock(sessions):
 
         task = asyncio.create_task(publishing())
         await blocked(engine, schema, task)
-        await asyncio.wait_for(submissions.fence(first, 1), 3)
+        await asyncio.wait_for(submissions.fence(first, 1), EVENTUALLY)
         await first.commit()
         await asyncio.wait_for(task, 5)
 

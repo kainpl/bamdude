@@ -14,6 +14,7 @@ import pytest
 from backend.app.services.preview_artifacts import describe, disk, get, put
 from backend.app.services.preview_protocol import ACTIVE_SECONDS, Command, PreviewError
 from backend.app.services.preview_runtime import PreviewRuntime
+from backend.tests.bounds import EVENTUALLY
 
 
 @pytest.mark.asyncio
@@ -731,7 +732,7 @@ async def test_real_object_ttl_and_quota(local_runtime, tmp_path):
         deadline = time.monotonic_ns() + 10_000_000_000
         ref = await disk(describe, source, uuid.uuid4().hex, "mesh", "stl", deadline)
         await put(store, source, ref, deadline)
-        async with asyncio.timeout(3):
+        async with asyncio.timeout(EVENTUALLY):
             while True:
                 try:
                     await store.get_info(ref.key)

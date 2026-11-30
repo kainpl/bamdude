@@ -304,7 +304,7 @@ async def test_revoke_one_viewer_preserves_shared_upstream(async_client, db_sess
             while len(bodies) == count and not second.done():
                 await asyncio.sleep(0.01)
 
-        await asyncio.wait_for(next_peer_frame(), 2)
+        await asyncio.wait_for(next_peer_frame(), EVENTUALLY)
         assert len(bodies) > count and not second.done()
         assert camera_fanout._broadcasters[f"printer-{printer.id}"] is bc
         assert bc.subscriber_count == 1 and not bc.stopped

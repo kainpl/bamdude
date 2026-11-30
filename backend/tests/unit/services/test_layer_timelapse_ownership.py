@@ -821,7 +821,7 @@ class TestAnUnreapedStitchKeepsTheEncoder:
         await lt.finish_session(session)
         assert encoder_slot.busy
         ended.set()
-        ticket = await asyncio.wait_for(encoder_slot.acquire(), 2)
+        ticket = await asyncio.wait_for(encoder_slot.acquire(), EVENTUALLY)
         assert ticket is not None
         encoder_slot.release(ticket)
 
@@ -871,6 +871,6 @@ class TestAnUnreapedStitchKeepsTheEncoder:
         while media_child.live():
             assert time.monotonic() < deadline
             await asyncio.sleep(0.05)
-        ticket = await asyncio.wait_for(encoder_slot.acquire(), 2)  # the child went: the encoder is free once
+        ticket = await asyncio.wait_for(encoder_slot.acquire(), EVENTUALLY)  # the child went: the encoder is free once
         assert ticket is not None
         encoder_slot.release(ticket)

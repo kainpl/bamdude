@@ -30,6 +30,7 @@ from backend.app.models.archive_media_asset import ROLE_PRIMARY, ROLE_VARIANT, A
 from backend.app.services import media_child, timelapse_editor, timelapse_processor
 from backend.app.services.encoder_slot import encoder_slot
 from backend.app.services.timelapse_editor import timelapse_edit_runtime
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.integration.test_media_download_jobs import _patient_authority  # noqa: F401 -- autouse here too
 from backend.tests.integration.test_workshop_library_rights import _jwt, _user
 
@@ -976,7 +977,7 @@ class TestTheEncoderOutlivesItsCaller:
             assert asyncio.get_running_loop().time() < deadline
             await asyncio.sleep(0.05)
         # The child has gone: the encoder is free again, once.
-        ticket = await asyncio.wait_for(encoder_slot.acquire(), 2)
+        ticket = await asyncio.wait_for(encoder_slot.acquire(), EVENTUALLY)
         assert ticket is not None
         encoder_slot.release(ticket)
         assert not encoder_slot.busy
@@ -1015,7 +1016,7 @@ class TestTheEncoderOutlivesItsCaller:
         while media_child.live():
             assert asyncio.get_running_loop().time() < deadline
             await asyncio.sleep(0.05)
-        ticket = await asyncio.wait_for(encoder_slot.acquire(), 2)
+        ticket = await asyncio.wait_for(encoder_slot.acquire(), EVENTUALLY)
         assert ticket is not None
         encoder_slot.release(ticket)
 

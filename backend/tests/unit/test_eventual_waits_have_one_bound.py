@@ -53,7 +53,6 @@ CLAIMS = {
         "test_six_stalled_headers_do_not_starve_two_healthy_cameras_and_one_shot",
     ),
     ("backend/tests/unit/test_extract_video_last_frame.py", "short_wait_for"),
-    ("backend/tests/unit/test_finish_photo_from_timelapse.py", "test_a_cancel_during_the_extraction_leaves_no_file"),
     ("backend/tests/unit/test_websocket_delivery.py", "test_overflow_evicts_only_the_slow_client_and_releases_owners"),
     ("backend/tests/unit/test_websocket_delivery.py", "test_shutdown_interrupts_a_stalled_close"),
     ("backend/tests/unit/test_websocket_delivery.py", "test_stalled_first_browser_does_not_block_a_healthy_viewer"),

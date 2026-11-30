@@ -205,7 +205,7 @@ async def tls_farm(context, *, silent=False):
             port = server.sockets[0].getsockname()[1]
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         clients.append(writer)
-        assert await asyncio.wait_for(reader.readline(), 1) == b"ready\n"
+        assert await asyncio.wait_for(reader.readline(), EVENTUALLY) == b"ready\n"
         return server, reader, writer
 
     try:
@@ -485,7 +485,7 @@ def test_tls_connection_error_never_logs_peer_payload_or_credentials(run, monkey
         port, server = await camera.create_tls_proxy("127.0.0.1", 1)
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         try:
-            assert await asyncio.wait_for(reader.read(), 1) == b""
+            assert await asyncio.wait_for(reader.read(), EVENTUALLY) == b""
             await camera.close_tls_proxy(server)
             assert_released(server)
             assert "secret" not in caplog.text and "Authorization" not in caplog.text

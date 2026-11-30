@@ -9,6 +9,7 @@ from PIL import Image
 
 from backend.app.services.camera_runtime import CameraCaptureRequest, WorkerCameraRuntime
 from backend.app.services.camera_worker_supervisor import CameraWorkerSupervisor
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.unit.services.test_g01_g_capture_bounds import endpoint
 
 
@@ -36,7 +37,7 @@ async def test_actual_worker_rejects_bad_snapshots_then_relays_transcoded_image(
             with Image.new("RGB", (24, 16), "red") as original, BytesIO() as output:
                 original.save(output, format="PNG")
                 body, mime = output.getvalue(), "image/png"
-            result = await asyncio.wait_for(runtime.capture(request), 4)
+            result = await asyncio.wait_for(runtime.capture(request), EVENTUALLY)
             with Image.open(BytesIO(result.frame)) as image:
                 image.load()
                 assert image.format == "JPEG" and image.size == (24, 16)

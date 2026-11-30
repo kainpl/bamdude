@@ -48,9 +48,9 @@ async def test_worker_external_route_keeps_http_fanout_and_buffers_frames(caplog
     )
     task, chunks, disconnect = serve(response, request)
     try:
-        chunk = (await asyncio.wait_for(chunks.get(), timeout=1))["body"]
+        chunk = (await asyncio.wait_for(chunks.get(), timeout=EVENTUALLY))["body"]
         assert _JPEG in chunk
-        assert _JPEG in (await asyncio.wait_for(chunks.get(), timeout=1))["body"]
+        assert _JPEG in (await asyncio.wait_for(chunks.get(), timeout=EVENTUALLY))["body"]
         assert camera_routes._get_cached_snapshot(printer_id) == _JPEG
         assert calls[0]["identity"] == str(
             uuid.uuid5(uuid.NAMESPACE_URL, f"bamdude:printer:{printer_id}:external-camera")
@@ -104,7 +104,7 @@ async def test_worker_builtin_route_uses_stable_builtin_identity(media_runtime):
     )
     task, chunks, disconnect = serve(response, request)
     try:
-        assert _JPEG in (await asyncio.wait_for(chunks.get(), timeout=1))["body"]
+        assert _JPEG in (await asyncio.wait_for(chunks.get(), timeout=EVENTUALLY))["body"]
         assert calls[0]["identity"] == str(uuid.uuid5(uuid.NAMESPACE_URL, f"bamdude:printer:{printer_id}:builtin"))
         assert camera_routes.is_stream_active(printer_id)
         assert (await camera_routes.camera_status(printer_id, None))["source"] == "chamber_image"

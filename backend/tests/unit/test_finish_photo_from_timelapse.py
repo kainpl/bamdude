@@ -24,6 +24,7 @@ import pytest
 
 from backend.app import main as main_module
 from backend.app.main import _capture_finish_photo_from_timelapse
+from backend.tests.bounds import EVENTUALLY
 
 
 @asynccontextmanager
@@ -288,7 +289,7 @@ async def test_a_cancel_during_the_extraction_leaves_no_file(tmp_path: Path, pat
 
     with patch("backend.app.services.camera.extract_video_last_frame", new=slow_extract):
         task = asyncio.create_task(_capture_finish_photo_from_timelapse(archive_id=42))
-        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(started.wait(), EVENTUALLY)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

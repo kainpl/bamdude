@@ -489,7 +489,7 @@ async def test_worker_relays_latest_frames_for_an_external_live_lease():
             camera_type="snapshot",
             fps=5,
         )
-        assert (await asyncio.wait_for(queue.get(), timeout=3)).frame == _JPEG
+        assert (await asyncio.wait_for(queue.get(), timeout=EVENTUALLY)).frame == _JPEG
         await supervisor.unsubscribe(lease_id, queue)
         assert not supervisor._live_media_queues
     finally:
@@ -536,14 +536,14 @@ async def test_rejected_live_subscription_preserves_worker_raw_proxy_and_other_s
         raw_reader, raw_writer = await asyncio.open_connection("127.0.0.1", listen_port)
         raw_writer.write(b"before")
         await raw_writer.drain()
-        assert await asyncio.wait_for(raw_reader.readexactly(6), 3) == b"before"
+        assert await asyncio.wait_for(raw_reader.readexactly(6), EVENTUALLY) == b"before"
         _lease, queue = await supervisor.subscribe_external(
             identity=str(uuid.uuid4()),
             url=f"http://127.0.0.1:{source_port}/snapshot.jpg",
             camera_type="snapshot",
             fps=5,
         )
-        assert (await asyncio.wait_for(queue.get(), 3)).frame == _JPEG
+        assert (await asyncio.wait_for(queue.get(), EVENTUALLY)).frame == _JPEG
         queues_before = dict(supervisor._live_media_queues)
         with pytest.raises(CameraWorkerUnavailable, match="rejected.*subscription"):
             if kind == "builtin":
@@ -563,10 +563,10 @@ async def test_rejected_live_subscription_preserves_worker_raw_proxy_and_other_s
         assert supervisor.bootstrap.generation == generation
         raw_writer.write(b"after")
         await raw_writer.drain()
-        assert await asyncio.wait_for(raw_reader.readexactly(5), 3) == b"after"
+        assert await asyncio.wait_for(raw_reader.readexactly(5), EVENTUALLY) == b"after"
         while not queue.empty():
             queue.get_nowait()
-        assert (await asyncio.wait_for(queue.get(), 3)).frame == _JPEG
+        assert (await asyncio.wait_for(queue.get(), EVENTUALLY)).frame == _JPEG
         rejection = [r.getMessage() for r in caplog.records if "live subscription rejected:" in r.getMessage()]
         assert len(rejection) == 1
         assert f"kind={kind}" in rejection[0] and "reason=busy" in rejection[0]
@@ -608,7 +608,7 @@ async def test_normal_stop_joins_multiple_live_leases_and_shared_producer():
             )
             queues.append(queue)
         for queue in queues:
-            assert (await asyncio.wait_for(queue.get(), timeout=3)).frame == _JPEG
+            assert (await asyncio.wait_for(queue.get(), timeout=EVENTUALLY)).frame == _JPEG
     finally:
         await supervisor.stop()
         server.close()
@@ -648,7 +648,7 @@ async def test_worker_runtime_adapts_external_live_lease_to_mjpeg_and_releases_i
         disconnect_event=disconnect,
     )
     try:
-        chunk = await asyncio.wait_for(anext(stream), timeout=3)
+        chunk = await asyncio.wait_for(anext(stream), timeout=EVENTUALLY)
         assert b"Content-Type: image/jpeg" in chunk
         assert _JPEG in chunk
     finally:

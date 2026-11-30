@@ -259,7 +259,7 @@ async def test_negative_control_without_outer_abort_stays_waiting_for_client(
         await _entered(task, entered)
         viewer = scope["state"]["live_media_viewer"]
         viewer.handle.retire(4401)
-        async with asyncio.timeout(3):
+        async with asyncio.timeout(EVENTUALLY):
             while viewer.cleanup is None:
                 await asyncio.sleep(0)
         await asyncio.wait_for(viewer.cleanup, EVENTUALLY)
@@ -341,7 +341,7 @@ async def test_actual_camera_buffered_pipeline_retirement_and_cleanup(
     broadcaster = await camera_fanout.get_or_create_broadcaster(key, source)
     peer = await broadcaster.subscribe()
     if primed:
-        await asyncio.wait_for(peer.get(), 3)
+        await asyncio.wait_for(peer.get(), EVENTUALLY)
         assert broadcaster._last_chunk is not None
     scope = _scope(f"/api/v1/printers/{printer.id}/camera/stream", async_client, newline=newline)
     task, starts, entered, resume, disconnect = _backpressure(app, scope)
@@ -359,7 +359,7 @@ async def test_actual_camera_buffered_pipeline_retirement_and_cleanup(
             resume.set()
             # The locked resource remains owned even though no buffered chunk
             # may start another server-facing send after retirement.
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(EVENTUALLY):
                 while viewer.cleanup is None:
                     await asyncio.sleep(0)
             assert viewer.handle in coordinator.handles
@@ -375,7 +375,7 @@ async def test_actual_camera_buffered_pipeline_retirement_and_cleanup(
         assert broadcaster.subscriber_count == 1
         assert camera_light._lights[printer.id].refcount == 0
         assert not broadcaster.stopped
-        assert await asyncio.wait_for(peer.get(), 2)
+        assert await asyncio.wait_for(peer.get(), EVENTUALLY)
     finally:
         resume.set()
         if not task.done():
@@ -426,7 +426,7 @@ async def test_actual_camera_waiting_frame_cleanup_does_not_need_gc(
                 viewer.handle.retire(4401)
             else:
                 disconnect.set()
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(EVENTUALLY):
                 while viewer.cleanup is None:
                     await asyncio.sleep(0)
             task.cancel()
@@ -440,7 +440,7 @@ async def test_actual_camera_waiting_frame_cleanup_does_not_need_gc(
         assert broadcaster.subscriber_count == 1
         assert not starts
         frame.set()
-        assert await asyncio.wait_for(peer.get(), 2) == b"peer-frame"
+        assert await asyncio.wait_for(peer.get(), EVENTUALLY) == b"peer-frame"
     finally:
         resume.set()
         frame.set()

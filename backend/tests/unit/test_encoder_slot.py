@@ -95,7 +95,7 @@ async def test_a_holder_that_fails_still_frees_it_for_the_next():
 
     with pytest.raises(RuntimeError):
         await failing()
-    ticket = await asyncio.wait_for(slot.acquire(), 2)
+    ticket = await asyncio.wait_for(slot.acquire(), EVENTUALLY)
     assert ticket is not None
     slot.release(ticket)
 
@@ -113,7 +113,7 @@ class TestAnEncoderWhoseEndWasNotSeen:
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(slot.acquire(), 0.3)
         ended.set()  # the child really went
-        nxt = await asyncio.wait_for(slot.acquire(), 2)
+        nxt = await asyncio.wait_for(slot.acquire(), EVENTUALLY)
         assert nxt is not None
         slot.release(nxt)
         assert not slot.busy

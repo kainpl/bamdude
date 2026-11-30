@@ -19,6 +19,7 @@ import asyncio
 import pytest
 
 from backend.app.services.archive_download_retry import ArchiveDownloadRetryService
+from backend.tests.bounds import EVENTUALLY
 
 
 @pytest.mark.asyncio
@@ -71,6 +72,6 @@ class TestClaim:
         service = ArchiveDownloadRetryService()
 
         async with service.claim(7):
-            result = await asyncio.wait_for(service.retry_archive(7), timeout=1.0)
+            result = await asyncio.wait_for(service.retry_archive(7), timeout=EVENTUALLY)
 
         assert result == "in_progress"

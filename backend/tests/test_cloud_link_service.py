@@ -277,7 +277,7 @@ class TestItStopsWhatItStarted:
 
         # The stub never returns on its stop event: only a cancel ends it, and
         # the timeout is what fails if the service waits for the event instead.
-        await asyncio.wait_for(service.stop(), 2.0)
+        await asyncio.wait_for(service.stop(), EVENTUALLY)
 
         assert client.cancelled is True
         assert service.running is False
@@ -289,7 +289,7 @@ class TestItStopsWhatItStarted:
         await service.start()
         assert len(connections._internal_listeners) == 1
 
-        await asyncio.wait_for(service.stop(), 2.0)
+        await asyncio.wait_for(service.stop(), EVENTUALLY)
 
         assert connections._internal_listeners == []
 
@@ -306,7 +306,7 @@ class TestItStopsWhatItStarted:
 
         await service.start()
         assert len(connections._internal_listeners) == 1
-        await asyncio.wait_for(service.stop(), 2.0)
+        await asyncio.wait_for(service.stop(), EVENTUALLY)
 
         assert connections._internal_listeners == []
         assert link_tasks() == []
@@ -314,8 +314,8 @@ class TestItStopsWhatItStarted:
     async def test_stop_without_a_start_is_not_an_error(self, session_factory, connections, stub_client):
         service = make_service(session_factory, connections)
 
-        await asyncio.wait_for(service.stop(), 2.0)
-        await asyncio.wait_for(service.stop(), 2.0)
+        await asyncio.wait_for(service.stop(), EVENTUALLY)
+        await asyncio.wait_for(service.stop(), EVENTUALLY)
 
         assert service.running is False
 

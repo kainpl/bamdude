@@ -38,7 +38,7 @@ async def test_cleanup_stays_owned_at_contended_unsubscribe_and_repeated_cancel(
 
     req = request()
     task, chunks, disconnect = serve(live_media.mjpeg_response(req, prepare), req)
-    assert (await asyncio.wait_for(chunks.get(), 2))["body"] == b"frame"
+    assert (await asyncio.wait_for(chunks.get(), EVENTUALLY))["body"] == b"frame"
     await broadcaster._lock.acquire()
     viewer = req.state.live_media_viewer
     if retire:
@@ -46,7 +46,7 @@ async def test_cleanup_stays_owned_at_contended_unsubscribe_and_repeated_cancel(
     else:
         disconnect.set()
     try:
-        async with asyncio.timeout(2):
+        async with asyncio.timeout(EVENTUALLY):
             while viewer.cleanup is None:
                 await asyncio.sleep(0)
         assert not viewer.cleanup.done()
@@ -351,8 +351,8 @@ async def test_actual_file_close_keeps_slot_until_thread_finishes(tmp_path, medi
 
     response.payload.file = File()
     task, chunks, _ = serve(response, response.request)
-    await asyncio.wait_for(chunks.get(), 2)
-    async with asyncio.timeout(2):
+    await asyncio.wait_for(chunks.get(), EVENTUALLY)
+    async with asyncio.timeout(EVENTUALLY):
         while not closing.is_set():
             await asyncio.sleep(0)
     viewer = response.request.state.live_media_viewer
@@ -406,13 +406,13 @@ async def test_uvicorn_expected_retirement_abort_is_info_plus_transport_close(me
     serving = asyncio.create_task(server.serve(sockets=[listener]))
     writer = None
     try:
-        async with asyncio.timeout(3):
+        async with asyncio.timeout(EVENTUALLY):
             while not server.started:
                 await asyncio.sleep(0)
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         writer.write(b"GET /api/v1/archives/1/timelapse HTTP/1.1\r\nHost: localhost\r\n\r\n")
         await writer.drain()
-        body = await asyncio.wait_for(reader.read(), 3)  # EOF proves uvicorn closed it
+        body = await asyncio.wait_for(reader.read(), EVENTUALLY)  # EOF proves uvicorn closed it
         await asyncio.wait_for(served.wait(), EVENTUALLY)
         assert b"before" in body
         assert b"PRIVATE-AFTER" not in body

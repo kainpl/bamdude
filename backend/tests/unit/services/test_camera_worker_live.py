@@ -167,7 +167,7 @@ async def test_live_registry_waits_for_last_producer_cleanup_and_notifies_subscr
 
     _lease, ended_queue = await registry.subscribe("camera-b", ending_producer)
     release.set()
-    assert await asyncio.wait_for(ended_queue.get(), timeout=1) == LIVE_STREAM_ENDED
+    assert await asyncio.wait_for(ended_queue.get(), timeout=EVENTUALLY) == LIVE_STREAM_ENDED
 
 
 @pytest.mark.asyncio

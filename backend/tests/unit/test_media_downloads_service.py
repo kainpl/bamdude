@@ -409,7 +409,7 @@ class TestAdmission:
             await asyncio.sleep(0)
             monkeypatch.setattr(md, "JOB_LIFETIME_SECONDS", 0.05)
             waiting = await _create(runtime, _capture("other"))
-            await asyncio.wait_for(runtime.wait(waiting), 3)
+            await asyncio.wait_for(runtime.wait(waiting), EVENTUALLY)
             # It never got a slot, and its time ran out all the same.
             assert (waiting.phase, waiting.error, waiting.started) == (md.PHASE_FAILED, md.ERROR_TIME, None)
             assert not waiting.directory.exists()
@@ -429,7 +429,7 @@ class TestEarlyCancel:
         await asyncio.gather(job.task, return_exceptions=True)
         assert (job.phase, job.done.is_set(), job.directory.exists()) == (md.PHASE_CANCELLED, True, False)
         # An ordinary waiter returns, and a second cancel is a no-op.
-        await asyncio.wait_for(runtime.wait(job), 1)
+        await asyncio.wait_for(runtime.wait(job), EVENTUALLY)
         runtime.request_cancel(job)
         assert job.phase == md.PHASE_CANCELLED
         assert await runtime.quiesce(2)
@@ -443,7 +443,7 @@ class TestEarlyCancel:
             await asyncio.sleep(0.05)
             assert waiting.entered and waiting.phase == md.PHASE_QUEUED
             runtime.request_cancel(waiting)
-            await asyncio.wait_for(runtime.wait(waiting), 2)
+            await asyncio.wait_for(runtime.wait(waiting), EVENTUALLY)
             assert (waiting.phase, waiting.directory.exists()) == (md.PHASE_CANCELLED, False)
         finally:
             release.set()
@@ -1063,7 +1063,7 @@ class TestTheOrderHoldsToTheSlot:
             third = await _create(runtime, _capture("third"))
             await asyncio.sleep(0.05)
             runtime.request_cancel(second)
-            await asyncio.wait_for(runtime.wait(second), 2)
+            await asyncio.wait_for(runtime.wait(second), EVENTUALLY)
             assert started == ["first"] and third.phase == md.PHASE_QUEUED
             release.set()
             await asyncio.sleep(0.05)

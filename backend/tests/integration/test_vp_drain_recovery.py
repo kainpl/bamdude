@@ -14,6 +14,7 @@ from backend.app.services.virtual_printer.certificate import CertificateService
 from backend.app.services.virtual_printer.ftp_server import VirtualPrinterFTPServer
 from backend.app.services.virtual_printer.lifecycle import Activities, VPDrainRefused
 from backend.app.services.virtual_printer.mqtt_server import SimpleMQTTServer
+from backend.tests.bounds import EVENTUALLY
 
 LOOP = "127.0.0.1"
 CODE = "probe123"
@@ -393,7 +394,7 @@ async def test_non_object_json_publish_does_not_poison_mqtt_stop(tmp_path):
     r, w = await asyncio.open_connection(LOOP, port_of(mqtt._server), ssl=client_tls())
     w.write(_connect_packet(CODE))
     await w.drain()
-    assert await asyncio.wait_for(r.readexactly(4), 3) == bytes([0x20, 0x02, 0x00, 0x00])
+    assert await asyncio.wait_for(r.readexactly(4), EVENTUALLY) == bytes([0x20, 0x02, 0x00, 0x00])
     topic = b"device/01P00A000000000/request"
     w.write(_publish_packet(topic, b'{"pushing": {"command": "pushall"}}'))  # control: a normal command
     await w.drain()

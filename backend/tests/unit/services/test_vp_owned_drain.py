@@ -19,6 +19,7 @@ from backend.app.services.virtual_printer.lifecycle import Activities, VPDrainRe
 from backend.app.services.virtual_printer.manager import VirtualPrinterInstance, VirtualPrinterManager
 from backend.app.services.virtual_printer.mqtt_server import SimpleMQTTServer
 from backend.app.services.virtual_printer.tcp_proxy import TCPProxy, TLSProxy
+from backend.tests.bounds import EVENTUALLY
 
 
 @pytest.fixture(autouse=True)
@@ -94,11 +95,11 @@ async def test_real_idle_clients_stop_without_peer_eof_or_lock_join(tmp_path, pr
     port = service._server.sockets[0].getsockname()[1]
     reader, writer = await asyncio.open_connection("127.0.0.1", port, ssl=client_context())
     if protocol == "ftp":
-        assert (await asyncio.wait_for(reader.readline(), 3)).startswith(b"220")
+        assert (await asyncio.wait_for(reader.readline(), EVENTUALLY)).startswith(b"220")
     elif protocol == "mqtt":
         writer.write(connect_packet())
         await writer.drain()
-        assert await asyncio.wait_for(reader.readexactly(4), 3) == b"\x20\x02\x00\x00"
+        assert await asyncio.wait_for(reader.readexactly(4), EVENTUALLY) == b"\x20\x02\x00\x00"
     await eventual(lambda: len(service.connections.handlers) == 1)
     manager = VirtualPrinterManager()
     manager._instances[inst.id] = inst

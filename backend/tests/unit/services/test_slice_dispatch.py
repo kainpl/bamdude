@@ -63,7 +63,7 @@ class TestEnqueueRunComplete:
         j = svc.get(job.id)
         assert j.progress == {"stage": "slicing", "total_percent": 25}
         completion.set()
-        await asyncio.wait_for(svc._tasks.get(job.id, asyncio.sleep(0)), timeout=2.0)
+        await asyncio.wait_for(svc._tasks.get(job.id, asyncio.sleep(0)), timeout=EVENTUALLY)
 
 
 class TestEnqueueErrorPaths:
