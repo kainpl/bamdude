@@ -1,22 +1,23 @@
 """Disposable independent connections for queue transaction tests.
 
-An explicit PostgreSQL target uses a unique schema; default is temporary SQLite.
+An explicit PostgreSQL target uses the process's own schema, emptied for each test (``pg_test_schema``); default is
+temporary SQLite.
 """
 
 import asyncio
 import os
 import weakref
 from dataclasses import dataclass
-from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session, SessionTransaction
 
 from backend.app.core.config import settings
 from backend.app.core.credential_config import initialize_credential_config_anchor
-from backend.app.core.database import Base, _strip_tz_from_params, configure_sqlite_connection, import_all_models
+from backend.app.core.database import _strip_tz_from_params, configure_sqlite_connection, import_all_models
+from backend.tests import pg_test_schema
 from backend.tests.schema_image import closed_sqlite_threads_have_exited, load_schema
 
 
@@ -52,7 +53,8 @@ def descends_from(task, ancestor) -> bool:
 @pytest.fixture
 async def test_engine(monkeypatch, tmp_path, request):
     url = os.environ.get("DISPATCH_TEST_POSTGRES_URL", f"sqlite+aiosqlite:///{tmp_path / 'dispatch.sqlite'}")
-    schema = "dispatch_" + uuid4().hex if url.startswith("postgresql") else None
+    # PostgreSQL: this process's schema, emptied as a fresh build leaves it (pg_test_schema).
+    schema = await pg_test_schema.schema_for_test(url, "dispatch_") if url.startswith("postgresql") else None
     if schema:
         monkeypatch.setattr(settings, "database_url", url)
     options = (
@@ -61,7 +63,7 @@ async def test_engine(monkeypatch, tmp_path, request):
                 "server_settings": {
                     "search_path": schema,
                     "timezone": "UTC",
-                    "application_name": schema,
+                    "application_name": pg_test_schema.application_name(schema),
                 }
             }
         }
@@ -126,16 +128,12 @@ async def test_engine(monkeypatch, tmp_path, request):
         # A new file in tmp_path, written from the per-process schema image before anything connects.
         await load_schema(engine)
     async with engine.begin() as connection:
-        if schema:
-            await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-            await connection.run_sync(Base.metadata.create_all)
         # What ``init_db`` and conftest's engine create: a settings save without it is a 503.
         await initialize_credential_config_anchor(connection)
     monkeypatch.setattr("backend.app.core.database.async_session", async_sessionmaker(engine, expire_on_commit=False))
     yield engine
     if schema:
-        async with engine.begin() as connection:
-            await connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        # The schema stays for the next test, which empties it.
         await engine.dispose()
         await asyncio.sleep(0.1)
         return

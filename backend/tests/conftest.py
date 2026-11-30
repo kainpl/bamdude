@@ -1419,3 +1419,10 @@ async def library_worker(tmp_path, inprocess_library_worker):
 
 # The requires_cad lane: named skip without the STEP-preview bundle, failure under BAMDUDE_REQUIRE_CAD=1 (A1).
 from backend.tests.cad_lane import pytest_configure, pytest_runtest_setup  # noqa: E402, F401
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Drop the PostgreSQL test schemas this process built (``pg_test_schema``); none built, nothing to do."""
+    from backend.tests import pg_test_schema
+
+    pg_test_schema.drop_created_schemas()

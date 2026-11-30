@@ -21,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from backend.app.core.config import settings
 from backend.app.core.credential_config import initialize_credential_config_anchor
-from backend.app.core.database import Base, _strip_tz_from_params, import_all_models
+from backend.app.core.database import _strip_tz_from_params
+from backend.tests import pg_test_schema
 from backend.tests.integration.test_plug_meter_watch import *  # noqa: F403
 from backend.tests.integration.test_plug_meter_watch import _clean_buffer  # noqa: F401 -- autouse, not star-exported
 
@@ -37,7 +38,13 @@ pytestmark = [
 def _engine(url: str, schema: str, zone: str):
     engine = create_async_engine(
         url,
-        connect_args={"server_settings": {"search_path": schema, "timezone": zone, "application_name": schema}},
+        connect_args={
+            "server_settings": {
+                "search_path": schema,
+                "timezone": zone,
+                "application_name": pg_test_schema.application_name(schema),
+            }
+        },
     )
     event.listen(engine.sync_engine, "before_cursor_execute", _strip_tz_from_params, retval=True)
     return engine
@@ -46,18 +53,14 @@ def _engine(url: str, schema: str, zone: str):
 @pytest.fixture(params=["UTC", "Europe/Kyiv"])
 async def test_engine(request, monkeypatch):
     url = os.environ["DISPATCH_TEST_POSTGRES_URL"]
-    schema = "meter_" + uuid4().hex
+    # This process's schema, emptied as a fresh build leaves it (pg_test_schema).
+    schema = await pg_test_schema.schema_for_test(url, "meter_")
     monkeypatch.setattr(settings, "database_url", url)
     engine = _engine(url, schema, request.param)
-    import_all_models()
     async with engine.begin() as connection:
-        await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-        await connection.run_sync(Base.metadata.create_all)
         await initialize_credential_config_anchor(connection)
     monkeypatch.setattr("backend.app.core.database.async_session", async_sessionmaker(engine, expire_on_commit=False))
     yield engine
-    async with engine.begin() as connection:
-        await connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
     await engine.dispose()
     await asyncio.sleep(0.1)
 

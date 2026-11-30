@@ -13,7 +13,8 @@ CI provides it from a service container.
     TEST_POSTGRES_URL=postgresql://user:pass@host:5432/db pytest -m postgres
 
 The target database is WIPED (every table in the public schema) — point this at
-a scratch database, never at anything you care about.
+a scratch database, never at anything you care about. Under xdist each worker
+creates a database of its own next to it (``<name>_gw0``…) and drops it after.
 """
 
 import json
@@ -32,38 +33,135 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 RUNNER = "backend.tests.integration.postgres_scenario_runner"
 
 
+# The database an xdist worker was given (``_postgres_target``); None: the declared one.
+_WORKER_URL: str | None = None
+
+
+def _admin_sql(url: str, *statements: str) -> None:
+    import asyncio
+
+    import asyncpg
+
+    async def go():
+        conn = await asyncpg.connect(url, timeout=20)
+        try:
+            for statement in statements:
+                await conn.execute(statement)
+        finally:
+            await conn.close()
+
+    asyncio.run(go())
+
+
 @pytest.fixture(scope="session", autouse=True)
-def _serialize_shared_postgres_target():
-    """Keep xdist workers from wiping the same declared scratch DB at once.
+def _postgres_target():
+    """Each xdist worker on a database of its own, created next to the declared one and dropped after.
 
-    Individual scenarios still exercise independent sessions/processes inside
-    their own runner.  This only serializes the test module's deliberate
-    ``_wipe`` calls when a developer supplies one ``TEST_POSTGRES_URL`` to
-    several xdist workers.
+    Every scenario wipes its database, so workers sharing the declared scratch DB would wipe each other's; with a
+    database each they run side by side (CI: ``-n 4 --dist loadgroup``; tests that share a module or class fixture
+    carry one ``xdist_group``). A role that may not create databases shares the declared one, one worker at a time,
+    as before. Individual scenarios still exercise independent sessions and processes inside their own runner.
     """
-
+    global _WORKER_URL
     url = os.environ.get("TEST_POSTGRES_URL")
-    if not url or not os.environ.get("PYTEST_XDIST_WORKER"):
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if not url or not worker:
         yield
         return
 
-    from filelock import FileLock
+    import asyncpg
+    from sqlalchemy.engine import make_url
 
-    digest = sha256(url.encode("utf-8")).hexdigest()[:16]
-    lock = FileLock(str(Path(tempfile.gettempdir()) / f"bamdude-postgres-scenarios-{digest}.lock"))
-    with lock.acquire(timeout=1_200):
+    declared = make_url(url)
+    name = f"{declared.database}_{worker}"
+    try:
+        _admin_sql(url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)', f'CREATE DATABASE "{name}"')
+    except asyncpg.exceptions.InsufficientPrivilegeError:
+        from filelock import FileLock
+
+        digest = sha256(url.encode("utf-8")).hexdigest()[:16]
+        lock = FileLock(str(Path(tempfile.gettempdir()) / f"bamdude-postgres-scenarios-{digest}.lock"))
+        with lock.acquire(timeout=1_200):
+            yield
+        return
+    _WORKER_URL = declared.set(database=name).render_as_string(hide_password=False)
+    try:
         yield
+    finally:
+        _WORKER_URL = None
+        _admin_sql(url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 def _pg_url() -> str:
     url = os.environ.get("TEST_POSTGRES_URL")
     if not url:
         pytest.skip("TEST_POSTGRES_URL not set — no PostgreSQL server to test against")
-    return url
+    return _WORKER_URL or url
 
 
 def _async_url(url: str) -> str:
     return url.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+
+async def test_a_kept_test_schema_is_what_a_fresh_build_leaves(monkeypatch):
+    """``pg_test_schema``, which the PostgreSQL twins below run on: the next test finds no row and every sequence
+    back at its START; a schema a test changed, or one a lock still holds, is replaced by a new one, never reused."""
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from backend.tests import pg_test_schema
+
+    url = _async_url(_pg_url())
+    monkeypatch.setattr(pg_test_schema, "_KEPT", {})
+    monkeypatch.setattr(pg_test_schema, "_CREATED", {})
+    monkeypatch.setattr(pg_test_schema, "_LOCK_WAIT", "300ms")
+
+    def on(schema):
+        return create_async_engine(url, connect_args={"server_settings": {"search_path": schema}})
+
+    async def exists(schema) -> bool:
+        async with engine.connect() as connection:
+            return bool(
+                await connection.scalar(text("SELECT count(*) FROM pg_namespace WHERE nspname = :n"), {"n": schema})
+            )
+
+    first = await pg_test_schema.schema_for_test(url, "probe_")
+    engine = on(first)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("INSERT INTO settings (key, value) VALUES ('a', '1'), ('b', '2')"))
+        assert await pg_test_schema.schema_for_test(url, "probe_") == first
+        async with engine.connect() as connection:
+            assert await connection.scalar(text("SELECT count(*) FROM settings")) == 0
+            # pg_sequences shows no last value for a sequence that has not been called since it (re)started.
+            assert (
+                await connection.scalar(
+                    text("SELECT count(*) FROM pg_sequences WHERE schemaname = :s AND last_value IS NOT NULL"),
+                    {"s": first},
+                )
+                == 0
+            )
+            await connection.execute(text("ALTER TABLE settings ADD COLUMN probe integer"))
+            await connection.commit()
+
+        second = await pg_test_schema.schema_for_test(url, "probe_")
+        assert second != first and not await exists(first)
+
+        holder = on(second)
+        try:
+            async with holder.connect() as connection:
+                await connection.execute(text("LOCK TABLE settings IN SHARE MODE"))
+                third = await pg_test_schema.schema_for_test(url, "probe_")
+                assert third not in (first, second)
+                assert await exists(second), "a schema a lock still holds is left for the end of the session"
+                await connection.rollback()
+        finally:
+            await holder.dispose()
+    finally:
+        await engine.dispose()
+        stayed = await pg_test_schema.drop_created()
+    assert stayed == []
+    assert not await exists(second) and not await exists(third)
 
 
 # The full MCP suite can take over five minutes on the bundled Windows server.
@@ -389,10 +487,12 @@ def d4_fresh_verified(tmp_path_factory):
     return result
 
 
+@pytest.mark.xdist_group("d4")
 def test_d4_fresh_model_plan_has_no_accepted_drift_or_residual(d4_fresh_verified):
     assert d4_fresh_verified["differences"] == []
 
 
+@pytest.mark.xdist_group("d4")
 @pytest.mark.timeout(300)
 @pytest.mark.parametrize(
     "case",
@@ -422,6 +522,7 @@ def test_d4_historical_population_clears_full_durable_debt(tmp_path, case, d4_fr
     assert result["debt"] is None and len(result["phases"]) == 7
 
 
+@pytest.mark.xdist_group("g02")
 @pytest.mark.timeout(300)
 @pytest.mark.parametrize(
     "case",
@@ -507,6 +608,7 @@ class TestPrintStateRecovery:
         )
 
 
+@pytest.mark.xdist_group("TestFreshInstall")
 class TestFreshInstall:
     """A brand-new BamDude pointed at an empty PostgreSQL must come up."""
 
@@ -731,6 +833,7 @@ class TestFreshInstall:
         assert fk_targets == ["printer_tags", "printers"], fk_targets
 
 
+@pytest.mark.xdist_group("TestSqliteMigration")
 class TestSqliteMigration:
     """An existing SQLite install must carry its rows across."""
 
@@ -765,6 +868,7 @@ class TestSqliteMigration:
         )
 
 
+@pytest.mark.xdist_group("TestProductExportImport")
 class TestProductExportImport:
     """A product ZIP must round-trip on PostgreSQL, not only on SQLite.
 
@@ -802,6 +906,7 @@ class TestProductExportImport:
         assert result["cover_is_the_picture"] is True
 
 
+@pytest.mark.xdist_group("TestCyrillicSearch")
 class TestCyrillicSearch:
     """Upper-case Cyrillic must find its lower-case row on a real server.
 
@@ -1115,6 +1220,7 @@ class TestLockProtocol:
         assert won["trashed"] and won["project"] == r["order"], won
 
 
+@pytest.mark.xdist_group("TestProductPageReads")
 class TestProductPageReads:
     """WS-13 E9 A01–A03 on PostgreSQL (E13 K02): the product page's counters, its files and
     folders, and the orders list's lines of the product — until now proven on SQLite only."""
@@ -1155,6 +1261,7 @@ class TestStockJournalPages:
         assert r["products"] == ["Protocol lamp"], r
 
 
+@pytest.mark.xdist_group("TestStaleReadsBehindTheGates")
 class TestStaleReadsBehindTheGates:
     """WS-13 E1 implementation review, round 1 (V01–V03): another session's writer commits
     while this request waits; what the request writes or answers must describe the state

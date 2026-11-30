@@ -15,14 +15,14 @@ rule.
 
 import asyncio
 import os
-from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.app.core.config import settings
-from backend.app.core.database import Base, _strip_tz_from_params, import_all_models
+from backend.app.core.database import _strip_tz_from_params
+from backend.tests import pg_test_schema
 from backend.tests.integration.test_rebalance_assignment import *  # noqa: F403
 from backend.tests.integration.test_rebalance_assignment_recheck import *  # noqa: F403
 from backend.tests.integration.test_rebalance_companion_atomicity import *  # noqa: F403
@@ -42,19 +42,21 @@ pytestmark = [
 @pytest.fixture
 async def test_engine(monkeypatch):
     url = os.environ["DISPATCH_TEST_POSTGRES_URL"]
-    schema = "rebalance_" + uuid4().hex
+    # This process's schema, emptied as a fresh build leaves it (pg_test_schema).
+    schema = await pg_test_schema.schema_for_test(url, "rebalance_")
     monkeypatch.setattr(settings, "database_url", url)
     engine = create_async_engine(
-        url, connect_args={"server_settings": {"search_path": schema, "timezone": "UTC", "application_name": schema}}
+        url,
+        connect_args={
+            "server_settings": {
+                "search_path": schema,
+                "timezone": "UTC",
+                "application_name": pg_test_schema.application_name(schema),
+            }
+        },
     )
     event.listen(engine.sync_engine, "before_cursor_execute", _strip_tz_from_params, retval=True)
-    import_all_models()
-    async with engine.begin() as connection:
-        await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-        await connection.run_sync(Base.metadata.create_all)
     monkeypatch.setattr("backend.app.core.database.async_session", async_sessionmaker(engine, expire_on_commit=False))
     yield engine
-    async with engine.begin() as connection:
-        await connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
     await engine.dispose()
     await asyncio.sleep(0.1)
