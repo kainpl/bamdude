@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The H2C rack chips have to grow with the card, like everything beside them.
  *

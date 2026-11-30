@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Flattening the library folder tree for a picker.
  *

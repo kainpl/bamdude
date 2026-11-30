@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Every AMS slot names its colour with the slot's own material (upstream
  * 39010432, #2875) — the regular, HT and external slots, and the loaded

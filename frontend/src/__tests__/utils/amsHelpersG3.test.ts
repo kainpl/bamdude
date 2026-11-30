@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Tests for the AMS helpers touched by the G3 upstream port (v0.2.4.9 → v1.2.5):
  *

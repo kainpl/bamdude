@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import type { NozzleRackSlot } from '../../api/client';
 import type { RackGroupInfo } from '../../components/PrintModal/types';

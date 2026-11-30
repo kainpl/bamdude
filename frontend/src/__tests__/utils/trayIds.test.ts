@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `utils/trayIds.ts` answers the same table as its twin `backend/app/utils/tray_ids.py`
  * (`backend/tests/unit/test_tray_ids.py` reads the same file).

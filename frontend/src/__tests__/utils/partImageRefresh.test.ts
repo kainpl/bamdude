@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * How the cached part pictures follow a change (spec procurement-stock-images R6, R8; A16, A19).
  *

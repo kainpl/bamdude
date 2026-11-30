@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The Inventory's Color column sorts by colour, not by colour name.
  *

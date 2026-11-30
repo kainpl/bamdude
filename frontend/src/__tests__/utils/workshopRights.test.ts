@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The UI's copy of the server's filing policy (WS-13 E13 O21) — one function per action,
  * so no button composes the rule itself. The server stays the final word.

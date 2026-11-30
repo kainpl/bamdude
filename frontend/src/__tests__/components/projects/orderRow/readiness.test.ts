@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import type { OrderForecast } from '../../../../api/client';
 import { readiness } from '../../../../components/projects/orderRow/readiness';

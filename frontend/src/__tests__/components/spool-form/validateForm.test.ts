@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * A spool that already exists can be edited (#1905).
  *

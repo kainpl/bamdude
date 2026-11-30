@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The real PDF.js LEGACY build, with the options the viewer opens every
  * document with, parses a small hand-written PDF — and names an encrypted or

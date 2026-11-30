@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The grouping rule behind the pre-print filament check.
  *

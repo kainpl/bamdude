@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The one reading of a source's swap declaration on the wire (swap-source-lifecycle spec r4 §9).
  *

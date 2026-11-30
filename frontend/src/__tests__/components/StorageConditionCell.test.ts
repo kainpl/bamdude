@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { LocationHASensorReading, ZigbeeSensor } from '../../api/client';
 import { selectStorageCondition, storageConditionCandidates } from '../../utils/storageCondition';

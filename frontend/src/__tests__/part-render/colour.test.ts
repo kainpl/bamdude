@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The colour the part renderer paints a filament in (spec part-thumbnails §34): colour x lighting left black flat 0 in
  * every pixel -- a silhouette without its faces -- so a colour darker than OKLab lightness MIN_LIGHTNESS is raised to

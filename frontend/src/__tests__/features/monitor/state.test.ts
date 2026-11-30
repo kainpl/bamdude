@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { monitorPrinter } from '../../../features/monitor/fixtures';
 import { remainingSeconds, tileState } from '../../../features/monitor/state';

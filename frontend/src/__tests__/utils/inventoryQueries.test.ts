@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The shared inventory-mutation invalidation helper (final review, F3).
  *

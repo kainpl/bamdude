@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * "Recalculate Costs" says how many costs it kept from Spoolman (upstream
  * 39835437, #2591).

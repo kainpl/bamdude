@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 
 import processSchema from '../../data/slicer/process-schema.json';

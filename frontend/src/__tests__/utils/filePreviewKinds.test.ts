@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * What opens a library file, and which files get a generated thumbnail — both
  * decided by type, in one place each.

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /** A drying timer the printer holds but does not run is not a drying cycle (upstream #2896 / #3096). */
 import { describe, it, expect } from 'vitest';
 import { dryStartVerdict, isDryingParked, isDryingRunning } from '../../utils/amsDrying';

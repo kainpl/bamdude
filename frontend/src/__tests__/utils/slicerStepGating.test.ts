@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * A STEP gets the desktop handoff, never the sidecar.
  *

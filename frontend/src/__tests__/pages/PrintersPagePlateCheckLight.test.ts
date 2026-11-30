@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The plate check no longer switches the chamber light from the browser.
  *

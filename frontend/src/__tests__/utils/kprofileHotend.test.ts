@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * A direct rack's K-profile row names the PrintTool that measured it (N01 C).
  *

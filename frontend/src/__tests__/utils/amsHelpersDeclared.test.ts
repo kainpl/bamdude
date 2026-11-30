@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Strict checks read what the operator declared to the AMS (owner, 2026-09-30).
  *

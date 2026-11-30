@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Every dropdown is `components/Select.tsx` (vault: inv-one-select-primitive).
  *

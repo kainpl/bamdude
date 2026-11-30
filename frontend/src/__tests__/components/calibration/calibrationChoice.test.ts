@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Review I-2 (second round): a page acts on the calibration section's choice
  * only when it was decided on the catalogue answer, nozzle and slot the page

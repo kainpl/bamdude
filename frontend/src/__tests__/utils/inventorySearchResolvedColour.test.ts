@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The colour name on screen is a name you can search for (upstream e4a9ef45,
  * #3090).

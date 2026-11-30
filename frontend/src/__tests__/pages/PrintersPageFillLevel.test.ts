@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Tests for inventory fill level calculation logic.
  *

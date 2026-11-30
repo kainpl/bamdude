@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The Workshop renders its dates, times and prices from the curated settings copy (WS-13
  * E13 T17): an order clerk or a stock keeper is not a settings reader, and `GET /settings/`

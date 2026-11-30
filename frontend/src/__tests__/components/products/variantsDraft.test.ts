@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The variants manager's draft, as pure functions (WS-13 E10 D02–D04): read from the
  * product, written back as the batch's body, checked before any request. An inherited

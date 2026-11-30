@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Tray numbers are computed, split and labelled in one place: `utils/trayIds.ts`
  * (the twin of `backend/app/utils/tray_ids.py`, whose own guard is

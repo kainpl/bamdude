@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * A part's binding to variant options (spec product-part-variant-combinations, п. 5, 23):
  * the options of several groups — «and» between groups, «or» within one. These helpers only

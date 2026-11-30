@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Every Workshop page sits behind its own domain's read (WS-13 E13 O13): a caller who may not
  * read a section is sent home rather than shown a page whose every request is refused. The

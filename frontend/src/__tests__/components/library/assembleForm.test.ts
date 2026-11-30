@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The form of "Assemble project" as plain data: what a new form starts with, what a stored record turns into,
  * what is refused before the request, and the request itself.

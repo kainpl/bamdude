@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { LinePlan, PlanPartCount } from '../../../api/client';
 import { chosenPlate, parseCount, projectPlan, rowDistribution, splitIsOff } from '../../../components/projects/planMath';

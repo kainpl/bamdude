@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Unit tests for getMaintenanceWikiUrl — model-aware wiki URL resolver.
  *

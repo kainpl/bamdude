@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * One home for the slicing-setup controls (spec slicing-setup r5 G1, G4,
  * §11.1). The guard looks for interactive TRANSITIONS — a select whose options

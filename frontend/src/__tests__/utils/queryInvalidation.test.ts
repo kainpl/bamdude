@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * One place decides which caches an order mutation moves.
  *

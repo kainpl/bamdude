@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The two ETA orders both pages share.
  *

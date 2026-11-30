@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Tests for getEmptySlotKind — the empty-AMS-slot classification (#1694).
  *

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Tests for InlineMappingEditor auto-match and nozzle filtering logic.
  *

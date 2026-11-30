@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * What the print dialog knows about the spool bound to a slot (upstream
  * 5649f836d): the rate a print off it is charged and the grams left on it —

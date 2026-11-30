@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The round-robin deal behind the print dialog's «Total» quantity mode
  * (spec 2026-09-11 §3.1): one copy at a time over the picked printers, the

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Which products may be offered for binding.
  *

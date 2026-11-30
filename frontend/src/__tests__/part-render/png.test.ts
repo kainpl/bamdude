@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { inflateSync } from 'node:zlib';
 import { crc32, encodePng } from '../../part-render/png';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The "N items queued" toast counts queue entries, not requests.
  *

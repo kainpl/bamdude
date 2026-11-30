@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The feasibility verdict itself, away from the dialog that renders it.
  *

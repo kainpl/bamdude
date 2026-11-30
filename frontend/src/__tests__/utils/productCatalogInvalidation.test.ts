@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Every mutation that creates a product or changes its files refreshes the
  * catalog's server figures through ONE helper (spec workshop-product-catalog):

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The slice dialog records the colour each slot is printed in (upstream
  * 4f10d155, #2977) — wiring, read off the source like the other SliceModal

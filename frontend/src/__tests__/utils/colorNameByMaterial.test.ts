@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * A slot's colour is named with its material (upstream 39010432, #2875):
  * #FFFFFF is Jade White in PLA Basic and Ivory White in PLA Matte, and the flat

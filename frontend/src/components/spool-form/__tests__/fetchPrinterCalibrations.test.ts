@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `fetchPrinterCalibrations` — the fetch half of the PA-Profil nozzle fix (#2618).
  *

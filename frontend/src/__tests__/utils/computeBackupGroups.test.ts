@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * computeBackupGroups — the pairing rule behind the AMS Backup modal (#1762).
  *

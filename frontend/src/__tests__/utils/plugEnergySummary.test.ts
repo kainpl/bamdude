@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * "Plugs online" counts plugs that answer, not plugs that meter (upstream
  * 5a05e03c, #2859). A switch with no power sensor is online — the backend just

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Units and names beside the Statistics figures are the UI language's.
  *

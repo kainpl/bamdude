@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The slice dialog tells the panel and the backend what the file's own
  * settings are doing (upstream b1f5ec96, #2942).

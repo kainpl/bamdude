@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The slice dialog's side of matching presets on what they declare (upstream
  * e9daa212, #2982). The decisions live in `utils/slicePresetPicker` and are

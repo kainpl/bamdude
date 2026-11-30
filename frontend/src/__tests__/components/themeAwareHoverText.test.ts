@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `hover:text-white` follows the theme, like `text-white` does (upstream #1909).
  *

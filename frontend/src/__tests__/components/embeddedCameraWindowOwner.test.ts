@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The floating camera window has ONE owner, and it is the signed-in app shell.
  *

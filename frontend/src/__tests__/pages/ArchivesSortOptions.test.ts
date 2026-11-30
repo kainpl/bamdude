@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The archive list can be sorted by what a print consumed.
  *

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { formatMoney, getCurrencySymbol, SUPPORTED_CURRENCIES } from '../../utils/currency';
 

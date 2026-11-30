@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * A queued job whose source copy found the queue busy waits by itself and retries in a minute
  * (swap-source-lifecycle spec r4 §6, R2-4). The monitor shows it as an ordinary wait under its own

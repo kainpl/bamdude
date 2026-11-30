@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The Slice dialog's farm filters: which printer presets belong to an online
  * printer, and which filament presets are a loaded filament. The server says

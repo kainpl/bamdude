@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * One place builds every camera URL, so one place is where a wrong one shows up.
  *

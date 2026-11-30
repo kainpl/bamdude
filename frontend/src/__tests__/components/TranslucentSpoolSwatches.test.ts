@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * A clear or translucent spool is drawn as one wherever its swatch appears
  * (upstream 73912d4f, #2912).

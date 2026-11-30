@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { overlayColour, progressFill } from '../../utils/overlayOptions';
 

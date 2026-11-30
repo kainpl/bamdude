@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { mappingWithManualChoices, targetHasManualMapping } from '../../../components/PrintModal/mappingIntent';
 const base = { printerCount: 2, multiPlate: false, plateId: 1, manual: { 1: 0 }, byPlate: {}, storedPinned: false };

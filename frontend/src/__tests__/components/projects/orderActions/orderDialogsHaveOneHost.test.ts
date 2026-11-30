@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The order's dialogs have ONE host (WS-13 E6 B01): `orderActions/useOrderActions`.
  * A page, a view or a card that mounts one of them itself is a second way to open

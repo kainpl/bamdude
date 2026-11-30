@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 
 import { __resetColorCatalogForTests, setColorCatalog } from '../../utils/colors';

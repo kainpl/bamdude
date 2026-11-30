@@ -28,3 +28,7 @@ backend/app/data/step_runtime_*.json -text
 # their upstreams ship (a re-sync is diffed against them, as OFL.txt is).
 backend/app/data/step_probe/** -text
 backend/app/data/step_runtime_notices/** -text
+
+# Vitest writes a snapshot file with LF; a CRLF working copy made every run rewrite it, a
+# modified file with no change in it.
+*.snap text eol=lf

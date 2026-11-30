@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Every place a spool's colour NAME is shown or filtered on tells the resolver
  * when the name is only Spoolman's subtype (upstream e4a9ef45, #3090) — without

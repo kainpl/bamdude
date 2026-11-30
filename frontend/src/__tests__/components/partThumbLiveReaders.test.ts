@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Who may show a part's picture off its own answer (spec procurement-stock-images R7, consilium O5).
  *

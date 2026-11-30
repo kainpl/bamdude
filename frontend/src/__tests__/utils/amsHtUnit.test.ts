@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * An AMS-HT is a unit id 128-135, never "a unit that listed one tray"
  * (upstream cacaaf4da legs 4 and 6).

@@ -1,3 +1,4 @@
+// @vitest-environment node
 // Every icon the manifest, the service-worker precache list and index.html
 // name must exist under frontend/public — a renamed asset otherwise surfaces
 // only as a broken install icon on somebody's phone.

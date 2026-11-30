@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import type { PresetSource, UnifiedPreset, UnifiedPresetsResponse } from '../../../api/client';
 import { buildPresetField, type SoftFilter } from '../../../components/slicing-setup/presetSets';

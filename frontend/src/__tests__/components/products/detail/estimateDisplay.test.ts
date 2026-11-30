@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * How the side panel shows the estimate of one standard unit (WS-13 E9 B08, R06, R11).
  * The server's arithmetic is not repeated here: the table only chooses how to SHOW what

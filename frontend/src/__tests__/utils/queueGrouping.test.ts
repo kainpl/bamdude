@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Grouping a selection so the dialog is answered once per group.
  *

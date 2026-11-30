@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { pickEmbeddedFilament, pickFilamentForSlot, pickDefault, pickPrinterFallback, pickProcessForField } from '../../utils/slicePresetPicker';
 import { buildCompatibilityIndex } from '../../utils/slicerPrinterMatch';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The product page's five tabs in the address (WS-13 E9 C03): `?tab=` names one; the
  * standard one (`composition`) is never written; an unknown value reads as the standard

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The Settings page must not write its stale copy over a server-side change (#2716).
  *

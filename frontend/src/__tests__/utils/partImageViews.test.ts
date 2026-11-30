@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The views a part's picture lives in (spec part-thumbnails §12.3; plan E5, D12): the author's own
  * write refreshes what the server event refreshes for everybody, and every E5 surface's query sits

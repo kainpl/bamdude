@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The print dialog must pick the same spool the scheduler would.
  *

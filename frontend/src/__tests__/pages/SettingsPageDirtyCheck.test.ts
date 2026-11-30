@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Every setting the page SENDS must also be one the page can NOTICE changing.
  *

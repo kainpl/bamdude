@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * A link into another Workshop section goes through `SectionLink` (WS-13 E13 O19): each section's
  * route sends a reader without its read back to «/» without a word, so a raw link there is a door

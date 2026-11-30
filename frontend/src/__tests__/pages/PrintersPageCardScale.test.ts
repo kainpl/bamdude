@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The printer card's body type and icons scale with the card size.
  *

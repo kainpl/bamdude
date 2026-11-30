@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The print dialog names a slot after the spool assigned to it (upstream
  * d5c70477).

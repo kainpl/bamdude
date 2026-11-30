@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `scripts/check-browser-baseline.mjs` reads everything the bundle can emit.
  *

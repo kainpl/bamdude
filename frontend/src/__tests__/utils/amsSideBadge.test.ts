@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Which side badge an AMS card header gets (upstream 7a42e0a7). A switch inlet
  * binding outranks everything; a real extruder id outranks the unit-id guess;

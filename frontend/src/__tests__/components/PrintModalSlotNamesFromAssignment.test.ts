@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Both slot pickers of the print dialog name an assigned slot after its spool
  * (upstream d5c70477): the single-printer mapping panel and the per-printer

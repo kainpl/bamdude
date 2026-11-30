@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Presets are matched on what they declare, not on what they are named
  * (upstream e9daa212, #2982).

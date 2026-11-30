@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Configure Slot sends the K-profile that is selected WHEN THE CLICK RUNS
  * (upstream 5dd7bd21).

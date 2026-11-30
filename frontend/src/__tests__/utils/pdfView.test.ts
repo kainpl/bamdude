@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The PDF viewer's arithmetic: which scale a zoom mode means, where the pages
  * lie, which of them are on screen, and what a key does.

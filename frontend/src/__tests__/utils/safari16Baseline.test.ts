@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The app loads on iOS / Safari 16.0 (audit D12, upstream b3c67c69, #2971).
  *

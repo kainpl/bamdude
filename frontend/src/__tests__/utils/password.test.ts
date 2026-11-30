@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Tests for the password complexity util.
  *

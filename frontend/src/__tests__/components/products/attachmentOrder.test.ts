@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * One comparator, two components. The gallery and the attachments list render
  * different categories of the SAME column, and they used to sort it by

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * "Prefer lowest remaining filament" in the auto-matcher.
  *

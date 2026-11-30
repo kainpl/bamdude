@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * What each desktop slicer takes over its LINK handler (upstream e2493132).
  *

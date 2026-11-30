@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Tests for the spool grouping logic used in InventoryPage.
  *

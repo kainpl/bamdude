@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Statistics presets are LOCAL calendar days.
  *

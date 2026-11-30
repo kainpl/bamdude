@@ -364,6 +364,12 @@ Tests live in `frontend/src/__tests__/`, mirroring `src/`. Several of them scan
 source files to enforce a rule (the `*Ownership.test.ts` family); see
 [House rules](#house-rules).
 
+A test file runs in jsdom with the full setup (jest-dom, MSW, i18n) unless its
+first line is `// @vitest-environment node`. Give that line to a file that needs
+no DOM — a pure function, a source scan: jsdom and the setup cost about a second
+per file, often more than its tests. A marked file that reaches for the browser
+fails at once (`document is not defined`, `localStorage is not defined`).
+
 ### Whole pipeline
 
 `./test_frontend.sh`, `./test_backend.sh`, `./test_docker.sh`,

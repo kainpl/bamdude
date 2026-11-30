@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Whether the printer card offers its own "plate cleared" button.
  *

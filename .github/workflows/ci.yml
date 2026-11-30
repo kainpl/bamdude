@@ -491,9 +491,11 @@ jobs:
         working-directory: integrations/mcp-adapter
         run: npm test
       - name: Run tests
-        # The full suite took 588s on the 0.7.2 runner; keep headroom above
-        # that aggregate duration without changing Vitest's per-test limits.
-        timeout-minutes: 15
+        # The full suite took 588s on the 0.7.2 runner and 9-15 min at the end
+        # of 2026-11 — 859s on run 46326102806, 9 min on the same code a run
+        # earlier: runners vary that much. The bound names a hang, not a slow
+        # runner; Vitest's per-test limits are unchanged.
+        timeout-minutes: 25
         working-directory: frontend
         run: npm run test:run
 

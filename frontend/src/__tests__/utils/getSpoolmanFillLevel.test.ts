@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Tests for getSpoolmanFillLevel helper function.
  * This function is defined in PrintersPage.tsx but tested here for isolation.

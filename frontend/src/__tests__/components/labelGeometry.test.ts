@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The arithmetic between a mouse and a millimetre.
  *

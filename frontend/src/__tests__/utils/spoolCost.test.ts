@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The Filaments page shows the rate a print off the spool is charged
  * (upstream 2e30470df): a Spoolman spool's own price when it has one, else

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Every modal renders through `components/Modal.tsx`. A hand-rolled full-screen
  * overlay is how modals came to close on a click outside, each file copying the

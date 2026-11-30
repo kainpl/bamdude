@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * A calendar date (an order's deadline) is a DAY, not an instant (WS-13 E3,
  * review 1): read as UTC midnight it shows the previous day west of UTC, where

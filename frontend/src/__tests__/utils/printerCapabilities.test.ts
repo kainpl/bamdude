@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Unit tests for the per-model auto-calibration capability matrix — the
  * frontend mirror of backend `printer_models.py`. Gates the print dialog's

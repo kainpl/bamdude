@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
 
 // The parser itself runs out of memory: a ceiling-size plate that the heap cannot hold.

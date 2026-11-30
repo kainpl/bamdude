@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `installedNozzleDiameters` — which nozzles to ask the printer about (#2618).
  *

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * A CAPTCHA challenge gets a panel, not a toast.
  *

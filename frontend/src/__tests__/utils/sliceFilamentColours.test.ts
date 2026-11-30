@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The colour each filament slot is sliced in (upstream 4f10d155, #2977).
  *

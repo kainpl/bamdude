@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Tests for getPrinterImage — model → printer card image resolver.
  *

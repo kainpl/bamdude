@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The auto-queue list shows the order the distributor will place jobs in
  * (upstream f5cdc866, #3043).

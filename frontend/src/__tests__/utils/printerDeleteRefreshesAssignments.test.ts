@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * A deleted printer's slot assignments are read again (upstream 847baa347, adapted).
  *

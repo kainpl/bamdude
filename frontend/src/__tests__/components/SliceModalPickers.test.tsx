@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The dialog composes the slicing-setup family (spec slicing-setup r5 §7.1):
  * its pickers come from `components/slicing-setup/`, never from calibration,

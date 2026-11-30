@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The Filament Track Switch inlet recommendation, ported from BambuStudio
  * (MultiNozzleUtils::simulate_filament_change_time, SelectMachineDialog::
