@@ -348,6 +348,41 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install -r requirements-dev.txt
+      - name: Give the server's lock table room for four DDL workers
+        # The lock table is the server's, max_locks_per_transaction x
+        # max_connections (64 x 100 by default). Four workers each building a
+        # whole schema in one transaction (create_all, a G02 import, DROP
+        # SCHEMA CASCADE) ran out of it: "out of shared memory" (run
+        # 46416361305). The setting needs a restart; a service container takes
+        # no command-line flags, so ALTER SYSTEM and restart it.
+        env:
+          TEST_POSTGRES_URL: postgresql://bamdude:bamdude@localhost:5432/bamdude_ci
+        run: |
+          python - <<'PY'
+          import asyncio, os, asyncpg
+          async def main():
+              conn = await asyncpg.connect(os.environ["TEST_POSTGRES_URL"])
+              await conn.execute("ALTER SYSTEM SET max_locks_per_transaction = 512")
+              await conn.close()
+          asyncio.run(main())
+          PY
+          docker restart ${{ job.services.postgres.id }}
+          python - <<'PY'
+          import asyncio, os, time, asyncpg
+          async def main():
+              deadline = time.monotonic() + 120
+              while True:
+                  try:
+                      conn = await asyncpg.connect(os.environ["TEST_POSTGRES_URL"], timeout=5)
+                      break
+                  except (OSError, asyncpg.PostgresError):
+                      if time.monotonic() > deadline:
+                          raise
+                      await asyncio.sleep(1)
+              print("max_locks_per_transaction =", await conn.fetchval("SHOW max_locks_per_transaction"))
+              await conn.close()
+          asyncio.run(main())
+          PY
       - name: Run PostgreSQL scenarios
         # Serially the scenarios took 23-34 min. Each xdist worker gets a
         # database of its own (test_postgres_scenarios._postgres_target), tests
