@@ -14,6 +14,7 @@ import os
 import shutil
 import socket
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -69,6 +70,24 @@ def ftp_server(ftp_certs, ftp_root):
     server.stop()
 
 
+def _rmtree_once_the_server_is_done(path: str, attempts: int = 50) -> None:
+    """Remove a tree the mock server may still be writing into.
+
+    A test that injects a failure ends its client side first (a 426 after STOR); the server's
+    data thread can still write the file the next moment, and a single rmtree then meets a
+    directory that is not empty (red once in CI, 2026-11-30). It is retried only while that
+    happens — a quiet tree goes on the first try.
+    """
+    for attempt in range(attempts):
+        try:
+            shutil.rmtree(path)
+            return
+        except OSError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.1)
+
+
 @pytest.fixture(autouse=True)
 def _ftp_test_cleanup(request):
     """Reset server state between tests within a class.
@@ -91,7 +110,7 @@ def _ftp_test_cleanup(request):
     for entry in os.listdir(root):
         path = os.path.join(root, entry)
         if os.path.isdir(path):
-            shutil.rmtree(path)
+            _rmtree_once_the_server_is_done(path)
         else:
             os.remove(path)
     for d in BAMBU_DIRS:
