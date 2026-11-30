@@ -14,10 +14,10 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from backend.app.core import db_portable
 from backend.app.core.database import Base, import_all_models
 from backend.app.migrations.m002_bamdude_311 import upgrade
+from backend.tests.integration.postgres_shared_target import _serialize_shared_postgres_target  # noqa: F401
 from backend.tests.integration.test_postgres_scenarios import (
     _async_url,
     _pg_url,
-    _serialize_shared_postgres_target as _serialize_shared_postgres_target,
     _wipe,
 )
 

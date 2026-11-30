@@ -13,10 +13,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.app.migrations import m275_rack_queue_rows_review as m275
+from backend.tests.integration.postgres_shared_target import _serialize_shared_postgres_target  # noqa: F401
 from backend.tests.integration.test_postgres_scenarios import (
     _async_url,
     _pg_url,
-    _serialize_shared_postgres_target,  # noqa: F401
     _wipe,
 )
 

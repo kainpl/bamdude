@@ -29,10 +29,10 @@ from backend.app.core.schema_repair_state import (
     write_pending,
 )
 from backend.app.core.schema_residual_retry import retry_data_residuals
+from backend.tests.integration.postgres_shared_target import _serialize_shared_postgres_target  # noqa: F401
 from backend.tests.integration.test_postgres_scenarios import (
     _async_url,
     _pg_url,
-    _serialize_shared_postgres_target,  # noqa: F401
     _wipe,
 )
 

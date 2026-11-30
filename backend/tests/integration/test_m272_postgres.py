@@ -9,10 +9,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from backend.app.migrations import m272_spoolman_slot_rack_trays as m272
+from backend.tests.integration.postgres_shared_target import _serialize_shared_postgres_target  # noqa: F401
 from backend.tests.integration.test_postgres_scenarios import (
     _async_url,
     _pg_url,
-    _serialize_shared_postgres_target,  # noqa: F401
     _wipe,
 )
 

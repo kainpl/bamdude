@@ -21,11 +21,11 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
-from hashlib import sha256
 from pathlib import Path
 
 import pytest
+
+from backend.tests.integration.postgres_shared_target import declared_database_lock
 
 pytestmark = pytest.mark.postgres
 
@@ -77,11 +77,7 @@ def _postgres_target():
     try:
         _admin_sql(url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)', f'CREATE DATABASE "{name}"')
     except asyncpg.exceptions.InsufficientPrivilegeError:
-        from filelock import FileLock
-
-        digest = sha256(url.encode("utf-8")).hexdigest()[:16]
-        lock = FileLock(str(Path(tempfile.gettempdir()) / f"bamdude-postgres-scenarios-{digest}.lock"))
-        with lock.acquire(timeout=1_200):
+        with declared_database_lock(url):
             yield
         return
     _WORKER_URL = declared.set(database=name).render_as_string(hide_password=False)

@@ -7,11 +7,11 @@ import sys
 
 import pytest
 
+from backend.tests.integration.postgres_shared_target import _serialize_shared_postgres_target  # noqa: F401
 from backend.tests.integration.test_postgres_scenarios import (
     REPO_ROOT,
     _async_url,
     _pg_url,
-    _serialize_shared_postgres_target,  # noqa: F401
     _wipe,
 )
 
