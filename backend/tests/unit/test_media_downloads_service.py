@@ -12,6 +12,7 @@ import pytest
 
 from backend.app.services import media_downloads as md
 from backend.app.services.printer_file_lanes import PrinterFileRuntime
+from backend.tests.bounds import EVENTUALLY
 
 
 class TestNames:
@@ -713,7 +714,7 @@ class TestAuthorityDeadline:
             md.JobScope("printer", 1, descriptor), [md.Source("file", None)], as_zip=False, filename=None
         )
         try:
-            await asyncio.wait_for(entered.wait(), 3)
+            await asyncio.wait_for(entered.wait(), EVENTUALLY)
             await asyncio.wait_for(job.done.wait(), 5)
             assert (job.phase, job.error, job.artifact) == (md.PHASE_FAILED, md.ERROR_AUTHORITY, None)
             assert not job.directory.exists()
@@ -992,14 +993,14 @@ class TestTheOrderHoldsToTheSlot:
             ]
             await asyncio.gather(*ready_requests)
             if ready_first == "A":
-                await asyncio.wait_for(full.wait(), 3)
+                await asyncio.wait_for(full.wait(), EVENTUALLY)
             running = [j.capture.account_identity for j in runtime.jobs.values() if j.phase == md.PHASE_PREPARING]
             assert running == (["A", "A"] if ready_first == "A" else [])  # B waits behind A's admissions
             for gate in gates.values():
                 gate.set()
             answers = await asyncio.gather(*requests, return_exceptions=True)
             assert all(isinstance(a, md.DownloadJob) for a in answers), answers
-            await asyncio.wait_for(full.wait(), 3)
+            await asyncio.wait_for(full.wait(), EVENTUALLY)
             by_account = {
                 account: [j.phase for j in runtime.jobs.values() if j.capture.account_identity == account]
                 for account in "AB"
@@ -1039,7 +1040,7 @@ class TestTheOrderHoldsToTheSlot:
             gate.set()
             with pytest.raises(md.DownloadRefused):
                 await head
-            await asyncio.wait_for(full.wait(), 3)
+            await asyncio.wait_for(full.wait(), EVENTUALLY)
             assert behind.phase == md.PHASE_PREPARING
         finally:
             gate.set()
@@ -1438,7 +1439,7 @@ class TestTheDiskOutranksTheSource:
         monkeypatch.setattr(transport, "_on_lane", on_lane)
         destination = tmp_path / "0.part"
         transfer = asyncio.create_task(transport.download_to_file("/clip", destination))
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         transfer.cancel()
         with pytest.raises(asyncio.CancelledError):
             await transfer  # a cancel is a cancel: the disk's refusal does not turn it into an answer

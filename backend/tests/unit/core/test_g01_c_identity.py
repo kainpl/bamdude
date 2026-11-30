@@ -29,6 +29,7 @@ from backend.app.models.auth_session import AuthSession
 from backend.app.models.long_lived_token import LongLivedToken
 from backend.app.models.settings import Settings
 from backend.app.models.user import User
+from backend.tests.bounds import EVENTUALLY
 
 pytestmark = pytest.mark.asyncio
 
@@ -270,7 +271,7 @@ async def test_key_revoke_between_hash_and_authority_reread_never_returns_old_gr
 
     monkeypatch.setattr(auth, "_scan_api_key", slow_hash)
     attempt = asyncio.create_task(auth.resolve_api_key_authority(None, "bd_raw"))
-    await asyncio.wait_for(started.wait(), 2)
+    await asyncio.wait_for(started.wait(), EVENTUALLY)
     assert not auth_runtime._transactions, "hash work must not retain SQL transaction"
     async with sessions() as db:
         await db.execute(
@@ -279,7 +280,7 @@ async def test_key_revoke_between_hash_and_authority_reread_never_returns_old_gr
         await db.commit()
     release.set()
     with pytest.raises(auth.APIKeyValidationFailure):
-        await asyncio.wait_for(attempt, 2)
+        await asyncio.wait_for(attempt, EVENTUALLY)
 
 
 async def test_long_lived_hash_outcome_cannot_transfer_to_recreated_numeric_owner(sessions, monkeypatch):
@@ -304,14 +305,14 @@ async def test_long_lived_hash_outcome_cannot_transfer_to_recreated_numeric_owne
         await db.commit()
     async with sessions() as unused:
         attempt = asyncio.create_task(ll.verify_token(unused, "bblt_12345678_secret"))
-        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(started.wait(), EVENTUALLY)
         assert not auth_runtime._transactions
         async with sessions() as db:
             await db.execute(delete(User).where(User.id == user.id))
             db.add(User(id=user.id, username=user.username, role="admin", is_active=True))
             await db.commit()
         release.set()
-        assert await asyncio.wait_for(attempt, 2) is None
+        assert await asyncio.wait_for(attempt, EVENTUALLY) is None
 
 
 async def test_usage_audit_failures_are_throttled_separately_without_fabricating_authority(sessions, monkeypatch):
@@ -645,7 +646,7 @@ async def test_failed_audit_commit_rereads_full_authority_after_rollback(session
             else ll.verify_token(caller_db, "bblt_12345678_known")
         )
         try:
-            await asyncio.wait_for(rolled_back.wait(), 2)
+            await asyncio.wait_for(rolled_back.wait(), EVENTUALLY)
             assert not auth_runtime._transactions
             async with sessions() as mutation:
                 if change == "permissions":
@@ -666,20 +667,20 @@ async def test_failed_audit_commit_rereads_full_authority_after_rollback(session
             release.set()
             if family == "key" and change == "disable":
                 with pytest.raises(auth.APIKeyValidationFailure):
-                    await asyncio.wait_for(attempt, 2)
+                    await asyncio.wait_for(attempt, EVENTUALLY)
             elif family == "key":
-                authority = await asyncio.wait_for(attempt, 2)
+                authority = await asyncio.wait_for(attempt, EVENTUALLY)
                 assert not authority.owner_is_admin
                 with pytest.raises(HTTPException) as no_grant:
                     auth._check_apikey_permissions(authority.key, ["camera:view"], owner=authority.owner)
                 assert no_grant.value.status_code == 403
             else:
-                assert await asyncio.wait_for(attempt, 2) is None
+                assert await asyncio.wait_for(attempt, EVENTUALLY) is None
             assert audit_attempts == 1
         finally:
             release.set()
             if not attempt.done():
-                await asyncio.wait_for(attempt, 2)
+                await asyncio.wait_for(attempt, EVENTUALLY)
 
 
 @pytest.mark.parametrize("consume", [False, True])

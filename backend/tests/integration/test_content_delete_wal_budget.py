@@ -15,6 +15,7 @@ from backend.app.models.library_file_note import LibraryFileNote
 from backend.app.models.settings import Settings
 from backend.app.models.user import User
 from backend.app.services import user_content_delete as deletion
+from backend.tests.bounds import EVENTUALLY
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -97,7 +98,7 @@ async def test_both_caps_are_decided_before_writer_and_success_stays_under_one_s
             assert response.json()["detail"]["error"] == "user_content_delete_too_large"
             assert durations == [] and not entered.is_set()
         else:
-            await asyncio.wait_for(task, 3)
+            await asyncio.wait_for(task, EVENTUALLY)
             assert durations and max(durations) < 1.0, durations
             record_property("sqlite_writer_seconds", max(durations))
             print(f"C03 SQLite WAL max writer: {max(durations):.6f}s at {deletion.MAX_PARENTS}/{deletion.MAX_CHILDREN}")

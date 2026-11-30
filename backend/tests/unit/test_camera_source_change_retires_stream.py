@@ -17,6 +17,7 @@ import pytest_asyncio
 
 from backend.app.api.routes import camera
 from backend.app.services.external_camera import format_mjpeg_frame
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.unit.live_media_harness import media_runtime, request as make_request, serve  # noqa: F401
 
 FRAME_WAIT_SECONDS = 2.5
@@ -76,7 +77,7 @@ async def relay(media_runtime):  # noqa: F811
     yield view, events
     for task, disconnect in views:
         disconnect.set()
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, EVENTUALLY)
     await camera.shutdown_broadcaster(f"printer-{PID}")
     camera._active_worker_streams.pop(PID, None)
     camera._release_printer_frame_state(PID)

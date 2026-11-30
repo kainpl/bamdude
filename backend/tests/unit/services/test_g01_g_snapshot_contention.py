@@ -11,6 +11,7 @@ from aiohttp import web
 from PIL import Image
 
 from backend.app.services import camera_snapshot as snapshot, external_camera as camera
+from backend.tests.bounds import EVENTUALLY
 
 pytestmark = pytest.mark.asyncio
 
@@ -79,12 +80,12 @@ async def test_six_body_consumers_below_byte_budget_all_publish(monkeypatch, hol
     async with endpoint(handler) as url:
         tasks = [asyncio.create_task(camera._capture_snapshot(f"{url}/{index}", 3)) for index in range(6)]
         try:
-            await asyncio.wait_for(headers_ready.wait(), 2)
-            await asyncio.wait_for(bodies_ready.wait(), 2)
+            await asyncio.wait_for(headers_ready.wait(), EVENTUALLY)
+            await asyncio.wait_for(bodies_ready.wait(), EVENTUALLY)
             assert reached == 6 and reads == active == 6
             assert all(not task.done() for task in tasks)
             release.set()
-            results = await asyncio.wait_for(asyncio.gather(*tasks), 3)
+            results = await asyncio.wait_for(asyncio.gather(*tasks), EVENTUALLY)
             assert results == [data] * 6
             assert reached == 6 and peak == 6
         finally:
@@ -172,18 +173,18 @@ async def test_headers_and_body_and_decode_share_original_capture_budget(monkeyp
     async with endpoint(handler) as url:
         tasks = [asyncio.create_task(camera._capture_snapshot(f"{url}/hold/{i}", 5)) for i in range(4)]
         try:
-            await asyncio.wait_for(holders_ready.wait(), 2)
+            await asyncio.wait_for(holders_ready.wait(), EVENTUALLY)
             started = asyncio.get_running_loop().time()
             capture = asyncio.create_task(camera._capture_snapshot(f"{url}/target", 3))
             tasks.append(capture)
-            await asyncio.wait_for(target_request.wait(), 1)
+            await asyncio.wait_for(target_request.wait(), EVENTUALLY)
             await asyncio.sleep(0.08)
             release_headers.set()
-            await asyncio.wait_for(target_headers.wait(), 1)
+            await asyncio.wait_for(target_headers.wait(), EVENTUALLY)
             await asyncio.sleep(0.08)
             assert target_body.is_set()  # unrelated bodies cannot gate this request
             release_holders.set()
-            await asyncio.wait_for(target_body.wait(), 1)
+            await asyncio.wait_for(target_body.wait(), EVENTUALLY)
             await asyncio.sleep(0.08)
             release_body.set()
             assert await asyncio.wait_for(capture, 1) == target
@@ -244,7 +245,7 @@ async def test_third_png_waits_without_native_submission_then_all_three_decode(m
         assert calls == 2 and len(snapshot._DECODER_FUTURES) == 2
         assert all(not task.done() for task in tasks)
         release.set()
-        results = await asyncio.wait_for(asyncio.gather(*tasks), 3)
+        results = await asyncio.wait_for(asyncio.gather(*tasks), EVENTUALLY)
         assert calls == 3 and peak <= 2
         for result in results:
             assert result
@@ -253,7 +254,7 @@ async def test_third_png_waits_without_native_submission_then_all_three_decode(m
                 assert image.format == "JPEG" and image.size == (64, 48)
     finally:
         release.set()
-        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 3)
+        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), EVENTUALLY)
 
 
 async def test_native_wait_timeout_cancel_retains_two_futures_until_actual_completion(monkeypatch):
@@ -287,15 +288,15 @@ async def test_native_wait_timeout_cancel_retains_two_futures_until_actual_compl
 
         waiter = asyncio.create_task(cancelled_waiter())
         tasks.append(waiter)
-        await asyncio.wait_for(entered.wait(), 1)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         waiter.cancel()
         with pytest.raises(asyncio.CancelledError):
             await waiter
         assert calls == 2 and len(snapshot._DECODER_FUTURES) == 2
         release.set()
-        assert all(await asyncio.wait_for(asyncio.gather(*tasks[:2]), 3))
+        assert all(await asyncio.wait_for(asyncio.gather(*tasks[:2]), EVENTUALLY))
         assert await snapshot.decode_snapshot(data, 1)
         assert calls == 3
     finally:
         release.set()
-        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 3)
+        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), EVENTUALLY)

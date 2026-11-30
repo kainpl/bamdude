@@ -28,6 +28,7 @@ from backend.app.services.farm_startup_guard import farm_startup_guard
 from backend.app.services.git_backup import GitBackupService
 from backend.app.services.slice_dispatch import slice_dispatch
 from backend.app.services.virtual_printer.manager import VirtualPrinterInstance, VirtualPrinterManager
+from backend.tests.bounds import EVENTUALLY
 
 
 def _source_bytes(tmp_path):
@@ -118,7 +119,7 @@ async def test_zip_closes_g01_admission_then_proves_vp_before_any_other_join(
             events.append("published")
 
     uploading = asyncio.create_task(accepted_upload())
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     real_drain = manager.drain_for_restore
 
     async def drain():
@@ -163,14 +164,14 @@ async def test_zip_closes_g01_admission_then_proves_vp_before_any_other_join(
         routes.restore_backup(UploadFile(BytesIO(body.getvalue()), filename="backup.zip"), db_session)
     )
     try:
-        await asyncio.wait_for(draining.wait(), 3)
+        await asyncio.wait_for(draining.wait(), EVENTUALLY)
         assert not uploading.done()
         assert "g01-join" not in events
         if not timeout:
             release.set()
-            await asyncio.wait_for(uploading, 3)
+            await asyncio.wait_for(uploading, EVENTUALLY)
         with pytest.raises(HTTPException) as error:
-            await asyncio.wait_for(restoring, 3)
+            await asyncio.wait_for(restoring, EVENTUALLY)
         assert error.value.status_code == 409
         if timeout:
             assert "F22 boundary" not in error.value.detail

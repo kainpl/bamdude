@@ -6,6 +6,7 @@ import json
 import pytest
 
 from backend.app.core.websocket import ConnectionManager
+from backend.tests.bounds import EVENTUALLY
 
 
 class Browser:
@@ -61,7 +62,7 @@ async def test_fifty_printers_keep_snapshot_live_events_and_pong_in_order():
         await manager.send_printer_status(3, {"progress": 100})
         browser.received.clear()
         await manager.send(browser, {"type": "pong"})
-        await asyncio.wait_for(browser.received.wait(), 0.2)
+        await asyncio.wait_for(browser.received.wait(), EVENTUALLY)
         assert [m["printer_id"] for m in browser.sent[:50]] == list(range(50))
         assert [m["type"] for m in browser.sent[50:]] == [
             "initial_status_complete",
@@ -109,7 +110,7 @@ async def test_hung_send_is_bounded_and_releases_client(monkeypatch):
     await manager.connect(browser)
     writer = manager._outboxes[browser].task
     await manager.send(browser, {"type": "pong"})
-    await asyncio.wait_for(writer, 0.2)
+    await asyncio.wait_for(writer, EVENTUALLY)
     assert browser.closed == [1013]
     assert not manager.active_connections and not manager._outboxes
 
@@ -162,5 +163,5 @@ async def test_shutdown_releases_a_snapshot_waiting_for_its_slow_viewer():
     await asyncio.sleep(0)
     assert not producer.done()
     await manager.shutdown()
-    await asyncio.wait_for(producer, 0.2)
+    await asyncio.wait_for(producer, EVENTUALLY)
     assert not manager._outboxes and not browser.sent

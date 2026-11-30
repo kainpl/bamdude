@@ -11,6 +11,7 @@ import pytest
 from backend.app.services.virtual_printer import manager as vp_manager
 from backend.app.services.virtual_printer.mqtt_bridge import MQTTBridge
 from backend.app.services.virtual_printer.tcp_proxy import TCPProxy
+from backend.tests.bounds import EVENTUALLY
 
 
 @pytest.fixture
@@ -237,7 +238,7 @@ async def test_tcp_proxy_readiness_tracks_real_local_listener(monkeypatch):
     monkeypatch.setattr(asyncio, "open_connection", outgoing)
     task = asyncio.create_task(proxy.start())
     try:
-        await asyncio.wait_for(proxy.ready.wait(), timeout=2)
+        await asyncio.wait_for(proxy.ready.wait(), timeout=EVENTUALLY)
         assert proxy._server.is_serving()
         outgoing.assert_not_called()
     finally:

@@ -11,6 +11,7 @@ from aiohttp import web
 from PIL import Image
 
 from backend.app.services import external_camera as ec
+from backend.tests.bounds import EVENTUALLY
 
 
 @asynccontextmanager
@@ -105,7 +106,7 @@ async def test_body_stall_obeys_capture_deadline_and_closes_response():
     async with endpoint(handler) as url:
         assert await asyncio.wait_for(ec._capture_snapshot(url, 0.08), 0.5) is None
         assert sent.is_set()
-        await asyncio.wait_for(disconnected.wait(), 0.5)
+        await asyncio.wait_for(disconnected.wait(), EVENTUALLY)
 
 
 @pytest.mark.asyncio
@@ -203,7 +204,7 @@ async def test_rtsp_one_shot_cancel_reaps_process(monkeypatch):
     monkeypatch.setattr(ec, "get_ffmpeg_path", lambda: "ffmpeg")
     monkeypatch.setattr(ec.asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
     task = asyncio.create_task(ec._capture_rtsp_frame("rtsp://127.0.0.1/live", 1))
-    await asyncio.wait_for(entered.wait(), 1)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

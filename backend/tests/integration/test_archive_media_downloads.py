@@ -19,6 +19,7 @@ from backend.app.api.routes import media_downloads as routes
 from backend.app.services import media_downloads
 from backend.app.services.media_downloads import media_download_runtime
 from backend.app.services.printer_files.listing import ListingAnswer
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.integration.test_media_download_jobs import (  # noqa: F401 -- the fixture is autouse here too
     FakeTransport,
     _patient_authority,
@@ -288,7 +289,7 @@ class TestJobs:
         created = await async_client.post(archive_media.base, json={"remote": [remote]}, headers=headers)
         assert created.status_code == 202, created.text
         job = media_download_runtime.jobs[created.json()["job_id"]]
-        await asyncio.wait_for(archive_media.transport.entered.wait(), 3)
+        await asyncio.wait_for(archive_media.transport.entered.wait(), EVENTUALLY)
 
         group = (await db_session.execute(select(Group).where(Group.name == "grp-ch_loses"))).scalar_one()
         group.permissions = ["archives:read_all"]
@@ -296,7 +297,7 @@ class TestJobs:
         live_authority.invalidate()
         await asyncio.wait_for(archive_media.transport.cancel_seen.wait(), 6)
         archive_media.transport.worker_ended.set()
-        await asyncio.wait_for(job.done.wait(), 3)
+        await asyncio.wait_for(job.done.wait(), EVENTUALLY)
         assert (job.phase, job.error) == ("failed", "authority_lost")
 
 
@@ -411,7 +412,7 @@ class TestShownVideo:
         archive_media.transport.block()
         remote = {"printer_id": archive_media.printer.id, "storage": "external", "path": "/timelapse/hold.mp4"}
         assert (await async_client.post(archive_media.base, json={"remote": [remote]})).status_code == 202
-        await asyncio.wait_for(archive_media.transport.entered.wait(), 3)
+        await asyncio.wait_for(archive_media.transport.entered.wait(), EVENTUALLY)
         created = await async_client.post(archive_media.base, json={"assets": [archive_media.asset]})
         assert created.status_code == 202, created.text
         job = media_download_runtime.jobs[created.json()["job_id"]]

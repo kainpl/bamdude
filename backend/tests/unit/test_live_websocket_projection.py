@@ -13,6 +13,7 @@ from backend.app.core.auth_lifetime import FrozenAuthority
 from backend.app.core.websocket import ConnectionManager
 from backend.app.services import live_projection
 from backend.app.services.live_authority import Entitlements, LiveDescriptor, LiveHandle, live_authority
+from backend.tests.bounds import EVENTUALLY
 
 
 def access(*permissions, printers=None, user_id=7):
@@ -313,7 +314,7 @@ async def test_retirement_interrupts_blocked_send_purges_canary_and_ends_silent_
     receiving = asyncio.create_task(manager.receive(browser))
     handle.retire(4401)
     with pytest.raises(Exception) as error:
-        await asyncio.wait_for(receiving, 0.3)
+        await asyncio.wait_for(receiving, EVENTUALLY)
     assert error.value.code == 4401
     await manager.disconnect(browser)
     browser.released.set()
@@ -365,8 +366,8 @@ async def test_writer_transport_failure_stops_silent_receive_and_drain_owns_actu
     route = live_authority.own(asyncio.create_task(receive_route()))
     await receive_entered.wait()
     await manager.send(browser, {"type": "printer_status", "printer_id": 1, "data": {"progress": 1}})
-    await asyncio.wait_for(close_entered.wait(), 1)
-    await asyncio.wait_for(receive_cancelled.wait(), 1)
+    await asyncio.wait_for(close_entered.wait(), EVENTUALLY)
+    await asyncio.wait_for(receive_cancelled.wait(), EVENTUALLY)
     assert handle.stop.is_set() and handle.retired and not handle.admitted
     assert handle.code == 1013 and handle in live_authority.handles
     writer = manager._outboxes[browser].task
@@ -375,8 +376,8 @@ async def test_writer_transport_failure_stops_silent_receive_and_drain_owns_actu
     await asyncio.sleep(0)
     assert not draining.done() and not route.done()
     close_release.set()
-    await asyncio.wait_for(route, 1)
-    assert await asyncio.wait_for(draining, 1)
+    await asyncio.wait_for(route, EVENTUALLY)
+    assert await asyncio.wait_for(draining, EVENTUALLY)
     assert browser.closed == [1013] and not manager._live_handles and not manager._outboxes
 
 

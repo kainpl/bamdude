@@ -21,6 +21,7 @@ from backend.app.services import (
     farm_startup_guard as farm_module,
 )
 from backend.app.services.credential_rollout import CredentialRolloutRuntime
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.integration.queue_test_database import test_engine  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
@@ -163,12 +164,12 @@ async def test_notice_starts_after_asgi_delivery_even_with_operational_hold(monk
 
     task = asyncio.create_task(farm_module.FarmReadyMiddleware(application)({"type": "lifespan"}, None, server_send))
     try:
-        await asyncio.wait_for(delivered.wait(), 2)
+        await asyncio.wait_for(delivered.wait(), EVENTUALLY)
         await asyncio.sleep(0.06)
         assert not guard.ready and not auth_runtime.admitting and not attempted.is_set()
         release.set()
-        await asyncio.wait_for(task, 2)
-        await asyncio.wait_for(attempted.wait(), 2)
+        await asyncio.wait_for(task, EVENTUALLY)
+        await asyncio.wait_for(attempted.wait(), EVENTUALLY)
         assert not guard.allowed()
         assert auth_runtime.admitting
     finally:
@@ -191,7 +192,7 @@ async def test_owned_auth_operation_blocks_restore_without_cancelling_it():
 
     task = asyncio.create_task(callback())
     try:
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         assert not await runtime.quiesce_for_restore(0.01)
         assert not task.done()
         assert not runtime.admitting

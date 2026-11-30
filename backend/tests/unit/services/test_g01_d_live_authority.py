@@ -27,6 +27,7 @@ from backend.app.models.long_lived_token import LongLivedToken
 from backend.app.models.printer import Printer
 from backend.app.models.user import User
 from backend.app.services import live_authority as module
+from backend.tests.bounds import EVENTUALLY
 
 pytestmark = pytest.mark.asyncio
 
@@ -69,7 +70,7 @@ async def test_exact_logout_closes_only_that_sid_after_current_read(live):
             await stage_revoke_session(db, first.capture)
             await db.commit()
         assert b.deliverable()  # no other-device retire or invalidation by numeric owner
-        await asyncio.wait_for(a.stop.wait(), 3)
+        await asyncio.wait_for(a.stop.wait(), EVENTUALLY)
         assert a.code == 4401
         assert b.deliverable() and not b.retired
     finally:
@@ -178,13 +179,13 @@ async def test_narrowed_key_class_retires_old_socket_then_fresh_admission_gets_o
         await manager.connect(old, authority=desc.capture, live_handle=old_handle)
         assert old_handle.entitlements.printers is None
         await manager.send(old, {"type": "printer_status", "printer_id": printer_ids[1], "data": {"progress": 1}})
-        await asyncio.wait_for(old.delivered.wait(), 3)
+        await asyncio.wait_for(old.delivered.wait(), EVENTUALLY)
         async with factory() as db:
             await db.execute(update(APIKey).where(APIKey.id == key_id).values(printer_ids=[printer_ids[0]]))
             await db.commit()
         # Current durable scope changes the projection class. The old socket
         # must resync rather than silently purging some future printer events.
-        await asyncio.wait_for(old_handle.stop.wait(), 3)
+        await asyncio.wait_for(old_handle.stop.wait(), EVENTUALLY)
         assert old_handle.code == 1013 and not old_handle.deliverable()
         await manager.disconnect(old)
         assert old.closed == [1013]
@@ -265,7 +266,7 @@ async def test_admission_does_not_join_batch_started_before_its_accept(live, tes
     runtime.accepted(a)
     b = runtime.register(descriptor(first))  # nonadmitted while the old batch reads
     try:
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         async with test_engine.begin() as conn:
             # External SQL deliberately has no local ORM post-commit signal.
             await conn.execute(update(AuthSession).where(AuthSession.sid == first.sid).values(revoked_at=utcnow()))
@@ -319,7 +320,7 @@ async def test_cancellation_and_restore_timeout_do_not_detach_actual_check(live,
     monkeypatch.setattr(runtime, "_read", resistant)
     handle = runtime.register(descriptor(first))
     waiter = asyncio.create_task(runtime.admit(handle))
-    await asyncio.wait_for(entered.wait(), 3)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     waiter.cancel()
     with pytest.raises(asyncio.CancelledError):
         await waiter
@@ -394,7 +395,7 @@ async def test_long_lived_admission_and_recheck_preserve_the_verified_scope(live
                 .values(scope="monitor")
             )
             await db.commit()
-        await asyncio.wait_for(handle.stop.wait(), 3)
+        await asyncio.wait_for(handle.stop.wait(), EVENTUALLY)
         assert handle.code == 4401 and not handle.deliverable()
     finally:
         runtime.release(handle)
@@ -416,7 +417,7 @@ async def test_unrelated_signin_does_not_discard_a_current_viewers_inflight_batc
     handle = runtime.register(descriptor(first))
     admission = asyncio.create_task(runtime.admit(handle))
     try:
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         generation = handle.generation
         async with factory() as db:
             other = User(username="unrelated-login", role="admin", is_active=True)
@@ -555,7 +556,7 @@ async def test_new_metadata_demand_immediately_schedules_after_inflight_batch(li
 
     monkeypatch.setattr(runtime, "_read", held)
     runtime._wake.set()
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     demand = asyncio.create_task(runtime.resource_rows({("archive", 999)}))
     try:
         await asyncio.sleep(0)
@@ -643,9 +644,9 @@ async def test_actual_tick_naturally_expires_admitted_proof_and_keeps_cancel_res
 
         monkeypatch.setattr(runtime, "_read", resistant)
         runtime._wake.set()
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         actual = runtime._check
-        await asyncio.wait_for(cancelled.wait(), 2)
+        await asyncio.wait_for(cancelled.wait(), EVENTUALLY)
         assert actual in runtime.tasks and not actual.done()
         # Natural production proof expiry: no proof assignment, manual retire,
         # synthetic clock or delivery consumer can trigger the stop below.
@@ -657,7 +658,7 @@ async def test_actual_tick_naturally_expires_admitted_proof_and_keeps_cancel_res
         assert actual in runtime.tasks and not actual.done()
         assert not await runtime.drain(0)
         release.set()
-        await asyncio.wait_for(asyncio.shield(actual), 2)
+        await asyncio.wait_for(asyncio.shield(actual), EVENTUALLY)
         assert actual.done() and actual not in runtime.tasks
         runtime.release(handle)
         assert await runtime.drain(2)

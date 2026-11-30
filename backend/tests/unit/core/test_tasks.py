@@ -14,6 +14,7 @@ import logging
 import pytest
 
 from backend.app.core.tasks import active_task_count, spawn_background_task
+from backend.tests.bounds import EVENTUALLY
 
 
 @pytest.mark.asyncio
@@ -30,7 +31,7 @@ async def test_holds_strong_ref_until_completion():
     # Note: NOT storing the returned task -- this is exactly the
     # pattern the helper exists to support.
     spawn_background_task(work())
-    await asyncio.wait_for(finished.wait(), timeout=1.0)
+    await asyncio.wait_for(finished.wait(), timeout=EVENTUALLY)
 
 
 @pytest.mark.asyncio

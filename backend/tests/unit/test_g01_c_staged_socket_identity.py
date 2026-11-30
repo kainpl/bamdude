@@ -6,6 +6,7 @@ import pytest
 
 from backend.app.core.websocket import ConnectionManager
 from backend.app.services import notification_inbox
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.unit.test_websocket_delivery import Browser
 
 
@@ -23,7 +24,7 @@ async def test_staged_hint_matches_account_incarnation_and_uses_no_sql(monkeypat
     )
     try:
         await notification_inbox.dispatch_staged(batch)
-        await asyncio.wait_for(old.received.wait(), 1)
+        await asyncio.wait_for(old.received.wait(), EVENTUALLY)
         assert old.sent[0]["data"]["item"]["id"] == 12
         assert not replacement.sent and not key_only.sent and not foreign.sent
         # An immutable recipient without a relational id never means global.

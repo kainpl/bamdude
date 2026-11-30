@@ -14,6 +14,7 @@ from backend.app.api.routes import inventory
 from backend.app.core.auth_lifetime import stage_revoke_session
 from backend.app.core.auth_runtime import auth_runtime
 from backend.app.models.color_catalog import ColorCatalogEntry
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.unit.services.test_g01_d_live_authority import issue, live  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -113,7 +114,7 @@ async def test_cancelled_page_transaction_remains_restore_owned_until_actual_clo
 
     monkeypatch.setattr(AsyncSession, "commit", hold)
     task = asyncio.create_task(anext(response.body_iterator))
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     assert auth_runtime._transactions
     assert not await auth_runtime.quiesce_for_restore(timeout=0.02)
     task.cancel()

@@ -14,6 +14,7 @@ from backend.app.schemas.git_backup import RestoreCategory
 from backend.app.services import git_backup, virtual_printer
 from backend.app.services.farm_startup_guard import farm_startup_guard
 from backend.app.services.git_restore import GitRestoreService
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.integration.test_g01_e_backup_approval import backup  # noqa: F401
 from backend.tests.unit.test_g01_e_git_restore_actor import actor_restore  # noqa: F401
 
@@ -34,7 +35,7 @@ async def test_admitted_scheduled_export_is_joined_without_cancel_and_excludes_r
     exporting = asyncio.create_task(service.run_backup(cid, "scheduled"))
     service._scheduler_task = exporting
     try:
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         # Real ZIP entry refuses on the same guard before parsing or closing admission.
         with pytest.raises(HTTPException) as refused:
             await asyncio.wait_for(
@@ -50,7 +51,7 @@ async def test_admitted_scheduled_export_is_joined_without_cancel_and_excludes_r
         assert not await service.quiesce_for_restore(0.01)
         assert not exporting.done() and not exporting.cancelling()
         release.set()
-        result = await asyncio.wait_for(exporting, 3)
+        result = await asyncio.wait_for(exporting, EVENTUALLY)
         assert result["success"]
         assert await service.quiesce_for_restore(1)
         async with factory() as db:

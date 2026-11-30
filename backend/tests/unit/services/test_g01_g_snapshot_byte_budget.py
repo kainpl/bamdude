@@ -14,6 +14,7 @@ from aiohttp import web
 from PIL import Image
 
 from backend.app.services import camera_snapshot as snapshot, external_camera as camera
+from backend.tests.bounds import EVENTUALLY
 
 pytestmark = pytest.mark.asyncio
 
@@ -69,7 +70,7 @@ async def test_six_slow_valid_chunked_frames_do_not_delay_healthy_capture(monkey
     async with endpoint(handler) as url:
         tasks = [asyncio.create_task(camera._capture_snapshot(f"{url}/{i}", 5)) for i in range(6)]
         try:
-            await asyncio.wait_for(all_started.wait(), 1)
+            await asyncio.wait_for(all_started.wait(), EVENTUALLY)
             before = list(progress)
             assert await asyncio.wait_for(camera._capture_snapshot(f"{url}/healthy", 0.5), 0.5) == data
             assert completed == 0 and all(not task.done() for task in tasks)

@@ -15,6 +15,7 @@ import pytest
 
 from backend.app.services.bambu_mqtt import HMSError, PrinterState
 from backend.app.services.wled import WLEDManager, WLEDResponseError, effective_wled_status
+from backend.tests.bounds import EVENTUALLY
 
 
 def _state(state: str, **values) -> PrinterState:
@@ -372,7 +373,7 @@ async def test_identical_status_does_not_start_parallel_sends():
     manager.configure_printer(1, {"enabled": True, "base_url": "http://wled.local", "presets": {"printing": 3}})
     manager.handle_status(1, _state("RUNNING"))
     task = manager._runtime[1].send_task
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), EVENTUALLY)
 
     manager.handle_status(1, _state("RUNNING", progress=20))
     manager.handle_status(1, _state("RUNNING", progress=30))
@@ -488,7 +489,7 @@ async def test_manual_preset_invalidates_slow_automatic_send(monkeypatch):
     manager.configure_printer(1, {"enabled": True, "base_url": "http://wled.local", "presets": {"printing": 3}})
     manager.handle_status(1, _state("RUNNING"))
     old_task = manager._runtime[1].send_task
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), EVENTUALLY)
 
     assert await manager.test_preset(1, "http://wled.local", 11) is True
     release.set()
@@ -524,7 +525,7 @@ async def test_status_change_during_manual_send_restores_new_mapping(monkeypatch
     await manager._runtime[1].send_task
 
     manual_task = asyncio.create_task(manager.test_preset(1, "http://wled.local", 11))
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), EVENTUALLY)
     manager.handle_status(1, _state("PAUSE"))
     await manager._runtime[1].send_task
     assert manager._runtime[1].status == "paused"
@@ -622,7 +623,7 @@ async def test_late_automatic_send_cannot_confirm_over_offline(monkeypatch):
     )
     manager.handle_status(1, _state("RUNNING"))
     old_task = manager._runtime[1].send_task
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), EVENTUALLY)
     manager.handle_offline(1)
     await manager._runtime[1].send_task
     release.set()
@@ -654,7 +655,7 @@ async def test_late_old_send_cannot_confirm_over_new_state(monkeypatch):
     )
     manager.handle_status(1, _state("RUNNING"))
     old_task = manager._runtime[1].send_task
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), EVENTUALLY)
 
     manager.handle_status(1, _state("PAUSE"))
     assert old_task.cancelled() or old_task.cancelling()
@@ -863,7 +864,7 @@ async def test_late_finished_timeout_idle_cannot_confirm_over_new_printing(monke
     runtime.finished_task.cancel()
     old_timeout = asyncio.create_task(manager._finish_timeout(1, runtime.generation, "http://wled.local", 1, 0))
     runtime.finished_task = old_timeout
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), EVENTUALLY)
 
     manager.handle_status(1, _state("RUNNING"))
     await runtime.send_task

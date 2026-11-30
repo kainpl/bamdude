@@ -23,6 +23,7 @@ from backend.app.models.auth_ephemeral import AuthEphemeralToken, TokenType
 from backend.app.models.auth_session import AuthSession
 from backend.app.models.user import User
 from backend.app.models.user_totp import UserTOTP
+from backend.tests.bounds import EVENTUALLY
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -174,13 +175,13 @@ async def test_oidc_delayed_remote_attempt_is_drained_before_restore_can_reopen(
 
     monkeypatch.setattr(mfa.httpx, "AsyncClient", lambda **_: IdP())
     request = asyncio.create_task(async_client.get("/api/v1/auth/oidc/callback?code=code&state=owned-state"))
-    await asyncio.wait_for(started.wait(), 2)
+    await asyncio.wait_for(started.wait(), EVENTUALLY)
     assert not await auth_runtime.quiesce_for_restore(0.01)
     assert not auth_runtime.admitting
     # No transaction/checkout is kept across the IdP wait.
     assert not auth_runtime._transactions
     release.set()
-    response = await asyncio.wait_for(request, 2)
+    response = await asyncio.wait_for(request, EVENTUALLY)
     assert response.status_code == 302
     assert await auth_runtime.quiesce_for_restore(1)
     auth_runtime.open_admission()
@@ -232,7 +233,7 @@ async def test_ldap_verified_outcome_cannot_cross_account_generation_before_sync
         await stage_end_sessions(db_session, capture_account(user))
         await db_session.commit()
         release.set()
-        response = await asyncio.wait_for(request, 2)
+        response = await asyncio.wait_for(request, EVENTUALLY)
         assert response.status_code == 401, response.text
         assert "set-cookie" not in response.headers
         assert calls == expected_calls
@@ -240,7 +241,7 @@ async def test_ldap_verified_outcome_cannot_cross_account_generation_before_sync
     finally:
         release.set()
         if not request.done():
-            await asyncio.wait_for(request, 2)
+            await asyncio.wait_for(request, EVENTUALLY)
 
 
 async def test_forgot_password_confirm_changes_hash_and_epoch_atomically(async_client, db_session):
@@ -308,7 +309,7 @@ async def test_manual_ldap_door_rechecks_actor_after_owned_network_without_check
         await stage_end_sessions(db_session, capture_account(user))
         await db_session.commit()
         release.set()
-        response = await asyncio.wait_for(request, 2)
+        response = await asyncio.wait_for(request, EVENTUALLY)
         assert response.status_code == 401, response.text
         assert "Directory user" not in response.text
         await db_session.rollback()
@@ -316,7 +317,7 @@ async def test_manual_ldap_door_rechecks_actor_after_owned_network_without_check
     finally:
         release.set()
         if not request.done():
-            await asyncio.wait_for(request, 2)
+            await asyncio.wait_for(request, EVENTUALLY)
 
 
 @pytest.mark.parametrize("family", ["oidc", "reset", "pre_auth"])

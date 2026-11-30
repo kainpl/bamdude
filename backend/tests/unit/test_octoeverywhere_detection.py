@@ -16,6 +16,7 @@ from backend.app.services.octoeverywhere_detection import (
     MAX_IMAGE_BYTES,
     OctoEverywhereDetectionService,
 )
+from backend.tests.bounds import EVENTUALLY
 
 MODULE = "backend.app.services.octoeverywhere_detection"
 FAKE_JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\xff\xd9"
@@ -166,12 +167,12 @@ async def test_forget_printer_discards_late_decisions_and_cached_limits(
     await detector._poll_once(configuration)
     check = detector._checks[1]
     try:
-        await asyncio.wait_for(started.wait(), timeout=1)
+        await asyncio.wait_for(started.wait(), timeout=EVENTUALLY)
         # Add another printer after scheduling: this deletion must keep its state.
         detector._states[2] = other_state
         detector.forget_printer(1)
         release.set()
-        await asyncio.wait_for(asyncio.gather(check, return_exceptions=True), timeout=1)
+        await asyncio.wait_for(asyncio.gather(check, return_exceptions=True), timeout=EVENTUALLY)
         assert 1 not in detector._states
         assert 1 not in detector._checks
         assert detector._states[2] is other_state
@@ -1043,12 +1044,12 @@ class TestNotificationReminders:
         http_client.post.side_effect = process
         poll = asyncio.create_task(poll_once(detector, settings()))
         try:
-            await asyncio.wait_for(checking.wait(), timeout=1)
+            await asyncio.wait_for(checking.wait(), timeout=EVENTUALLY)
             assert detector._dispatch_action.await_count == 1
             assert detector._states[1].last_notification_at == 100
         finally:
             release.set()
-            await asyncio.wait_for(poll, timeout=1)
+            await asyncio.wait_for(poll, timeout=EVENTUALLY)
         assert detector._dispatch_action.await_count == 1
 
     async def test_autosave_cancels_check_without_duplicating_inflight_reminder(
@@ -1067,18 +1068,18 @@ class TestNotificationReminders:
         detector._dispatch_action.side_effect = notify
         poll = asyncio.create_task(poll_once(detector, settings()))
         try:
-            await asyncio.wait_for(sending.wait(), timeout=1)
+            await asyncio.wait_for(sending.wait(), timeout=EVENTUALLY)
             assert detector._states[1].last_notification_at == clock.return_value
             committed = tuple(detector._actions)
             detector._load_settings = AsyncMock(return_value=settings())
             await detector.refresh_settings()
-            await asyncio.wait_for(poll, timeout=1)
+            await asyncio.wait_for(poll, timeout=EVENTUALLY)
             assert not committed[0].done()
             clock.return_value += 40
             await poll_once(detector, settings())
             assert detector._dispatch_action.await_count == 2
             release.set()
-            await asyncio.wait_for(asyncio.gather(*committed), timeout=1)
+            await asyncio.wait_for(asyncio.gather(*committed), timeout=EVENTUALLY)
             assert detector._actions == set()
         finally:
             release.set()
@@ -1880,13 +1881,13 @@ class TestErrorCodes:
         http_client.post.side_effect = respond
         test = asyncio.create_task(detector.test_connection("secret-api-key"))
         try:
-            await asyncio.wait_for(started.wait(), timeout=1)
+            await asyncio.wait_for(started.wait(), timeout=EVENTUALLY)
             configuration = settings(api_key="replacement-key") if replace_key else settings()
             clock.return_value = 140
             await poll_once(detector, configuration)
             assert detector.get_status()["last_error_code"] == USAGE_LIMIT_ERROR
             release.set()
-            assert (await asyncio.wait_for(test, timeout=1))["ok"] is True
+            assert (await asyncio.wait_for(test, timeout=EVENTUALLY))["ok"] is True
             clock.return_value = 1000
             captures = detector._capture_frame.await_count
             await poll_once(detector, configuration)
@@ -1909,10 +1910,10 @@ class TestErrorCodes:
         http_client.post.side_effect = respond
         test = asyncio.create_task(detector.test_connection("secret-api-key"))
         try:
-            await asyncio.wait_for(started.wait(), timeout=1)
+            await asyncio.wait_for(started.wait(), timeout=EVENTUALLY)
             detector._apply_settings(settings(api_key="replacement-key"))
             release.set()
-            assert (await asyncio.wait_for(test, timeout=1))["ok"] is False
+            assert (await asyncio.wait_for(test, timeout=EVENTUALLY))["ok"] is False
             assert detector.get_status()["last_error_code"] is None
         finally:
             release.set()
@@ -2005,7 +2006,7 @@ class TestErrorCodes:
         await detector._poll_once(settings(action="pause_and_off"))
         checks = list(detector._checks.values())
         try:
-            await asyncio.wait_for(asyncio.gather(*checks, return_exceptions=True), timeout=1)
+            await asyncio.wait_for(asyncio.gather(*checks, return_exceptions=True), timeout=EVENTUALLY)
             assert canceled.is_set()
             assert detector.get_status()["last_error_code"] == USAGE_LIMIT_ERROR
             assert detector._states[2].frame_count == 0
@@ -2112,8 +2113,8 @@ class TestScheduling:
         http_client.post.side_effect = respond
         poll = asyncio.create_task(detector._poll_once(settings()))
         try:
-            await asyncio.wait_for(blocked.wait(), timeout=1)
-            await asyncio.wait_for(asyncio.shield(poll), timeout=1)
+            await asyncio.wait_for(blocked.wait(), timeout=EVENTUALLY)
+            await asyncio.wait_for(asyncio.shield(poll), timeout=EVENTUALLY)
             slow_check = detector._checks[1]
             context = detector._states[2].context
             assert detector._states[2].frame_count == 1
@@ -2163,7 +2164,7 @@ class TestScheduling:
         await detector._poll_once(settings(action="pause"))
         check = detector._checks[1]
         try:
-            await asyncio.wait_for(processing.wait(), timeout=1)
+            await asyncio.wait_for(processing.wait(), timeout=EVENTUALLY)
             configuration = settings(action="pause")
             if change in ("paused", "unknown", "finished"):
                 manager.get_all_statuses.return_value[1] = printer_status(
@@ -2176,7 +2177,7 @@ class TestScheduling:
             else:
                 configuration["enabled_printers"] = set()
             await detector._poll_once(configuration)
-            await asyncio.wait_for(asyncio.gather(check, return_exceptions=True), timeout=1)
+            await asyncio.wait_for(asyncio.gather(check, return_exceptions=True), timeout=EVENTUALLY)
 
             assert check.cancelled()
             assert detector._checks == {}
@@ -2201,12 +2202,12 @@ class TestScheduling:
         detector._capture_frame.side_effect = capture
         await detector._poll_once(settings())
         old_check = detector._checks[1]
-        await asyncio.wait_for(started.wait(), timeout=1)
+        await asyncio.wait_for(started.wait(), timeout=EVENTUALLY)
         manager.get_all_statuses.return_value[1] = printer_status(subtask_id="print-2")
         await detector._poll_once(settings())
         new_check = detector._checks[1]
         try:
-            await asyncio.wait_for(asyncio.gather(old_check, return_exceptions=True), timeout=1)
+            await asyncio.wait_for(asyncio.gather(old_check, return_exceptions=True), timeout=EVENTUALLY)
             assert old_check.cancelled()
             assert new_check is not old_check
             assert detector._checks[1] is new_check
@@ -2661,11 +2662,11 @@ class TestLifecycle:
         detector._poll_once = AsyncMock(side_effect=lambda configuration: polled.set())
         await detector.start()
         try:
-            await asyncio.wait_for(polled.wait(), timeout=1)
+            await asyncio.wait_for(polled.wait(), timeout=EVENTUALLY)
             detector._load_settings.assert_awaited_once()
             polled.clear()
             await detector.refresh_settings()
-            await asyncio.wait_for(polled.wait(), timeout=1)
+            await asyncio.wait_for(polled.wait(), timeout=EVENTUALLY)
             assert detector._load_settings.await_count == 2
             assert detector._poll_once.await_args.args == (updated,)
             assert detector._settings is updated
@@ -2700,7 +2701,7 @@ class TestLifecycle:
         detector._load_settings = AsyncMock(return_value=settings())
         detector._poll_once = AsyncMock(side_effect=lambda configuration: polled.set())
         await detector.start()
-        await asyncio.wait_for(polled.wait(), timeout=1)
+        await asyncio.wait_for(polled.wait(), timeout=EVENTUALLY)
         polled.clear()
         updated = settings(action="pause")
 
@@ -2716,11 +2717,11 @@ class TestLifecycle:
         refresh = asyncio.create_task(detector.refresh_settings())
         try:
             if failure == "cancel":
-                await asyncio.wait_for(loading.wait(), timeout=1)
+                await asyncio.wait_for(loading.wait(), timeout=EVENTUALLY)
                 refresh.cancel()
             with pytest.raises(RuntimeError if failure == "error" else asyncio.CancelledError):
                 await refresh
-            await asyncio.wait_for(polled.wait(), timeout=1)
+            await asyncio.wait_for(polled.wait(), timeout=EVENTUALLY)
             assert detector.get_status()["is_running"] is True
             assert detector._settings is updated
             assert detector._load_settings.await_count == 2
@@ -2737,7 +2738,7 @@ class TestLifecycle:
         detector._load_settings = AsyncMock(return_value=settings())
         detector._poll_once = AsyncMock(side_effect=lambda configuration: polled.set())
         await detector.start()
-        await asyncio.wait_for(polled.wait(), timeout=1)
+        await asyncio.wait_for(polled.wait(), timeout=EVENTUALLY)
 
         async def load_settings():
             loading.set()
@@ -2748,7 +2749,7 @@ class TestLifecycle:
 
         detector._load_settings = AsyncMock(side_effect=load_settings)
         refresh = asyncio.create_task(detector.refresh_settings())
-        await asyncio.wait_for(loading.wait(), timeout=1)
+        await asyncio.wait_for(loading.wait(), timeout=EVENTUALLY)
         detector.stop()
         if failure == "cancel":
             refresh.cancel()
@@ -2783,11 +2784,11 @@ class TestLifecycle:
         detector._load_settings = AsyncMock(side_effect=load_settings)
         refresh = asyncio.create_task(detector.refresh_settings())
         try:
-            await asyncio.wait_for(loading.wait(), timeout=1)
+            await asyncio.wait_for(loading.wait(), timeout=EVENTUALLY)
             await detector.refresh_settings()
         finally:
             release.set()
-            await asyncio.wait_for(refresh, timeout=1)
+            await asyncio.wait_for(refresh, timeout=EVENTUALLY)
         assert detector._settings is updated
 
     async def test_refresh_cancels_stale_settings_load_before_polling(self, detector, clock):
@@ -2805,7 +2806,7 @@ class TestLifecycle:
         detector._load_settings = AsyncMock(side_effect=load_old_settings)
         detector._poll_once = AsyncMock()
         await detector.start()
-        await asyncio.wait_for(loading.wait(), timeout=1)
+        await asyncio.wait_for(loading.wait(), timeout=EVENTUALLY)
         detector._load_settings = AsyncMock(return_value=settings(enabled=False))
         await detector.refresh_settings()
         assert cancelled.is_set()
@@ -2838,11 +2839,11 @@ class TestLifecycle:
         await asyncio.sleep(0)
         refresh = asyncio.create_task(detector.refresh_settings())
         try:
-            await asyncio.wait_for(loading.wait(), timeout=1)
+            await asyncio.wait_for(loading.wait(), timeout=EVENTUALLY)
             await detector.refresh_settings()
             replacement = detector._task
             release.set()
-            await asyncio.wait_for(refresh, timeout=1)
+            await asyncio.wait_for(refresh, timeout=EVENTUALLY)
             assert detector._task is replacement
             assert detector._settings is updated
             assert detector._loop.await_count == 2
@@ -2902,7 +2903,7 @@ class TestLifecycle:
             notify.side_effect = send_notification
             poll = asyncio.create_task(poll_once(detector, configuration))
             try:
-                await asyncio.wait_for(blocked.wait(), timeout=1)
+                await asyncio.wait_for(blocked.wait(), timeout=EVENTUALLY)
                 committed = tuple(detector._actions)
                 assert len(committed) == 1
                 assert detector._states[1].warning_fired is True
@@ -2916,7 +2917,7 @@ class TestLifecycle:
                     else:
                         manager.is_connected.return_value = False
                     await detector._poll_once(configuration)
-                await asyncio.wait_for(poll, timeout=1)
+                await asyncio.wait_for(poll, timeout=EVENTUALLY)
                 assert not committed[0].done()
 
                 # Resuming/reconnecting the same print, or the next autosaved
@@ -2927,7 +2928,7 @@ class TestLifecycle:
                 await poll_once(detector, configuration)
                 assert tuple(detector._actions) == committed
                 release.set()
-                await asyncio.wait_for(asyncio.gather(*committed), timeout=1)
+                await asyncio.wait_for(asyncio.gather(*committed), timeout=EVENTUALLY)
                 assert detector._actions == set()
                 lookup.assert_not_awaited()
                 assert pause.call_count == (action != "notify")
@@ -2976,10 +2977,10 @@ class TestLifecycle:
             httpx.Response(200, json=process_payload(PauseSuggested=True)),
         ]
         poll = asyncio.create_task(poll_once(detector, settings(action="pause")))
-        await asyncio.wait_for(started.wait(), timeout=1)
+        await asyncio.wait_for(started.wait(), timeout=EVENTUALLY)
         actions = tuple(detector._actions)
         detector.stop()
-        await asyncio.wait_for(asyncio.gather(poll, *actions, return_exceptions=True), timeout=1)
+        await asyncio.wait_for(asyncio.gather(poll, *actions, return_exceptions=True), timeout=EVENTUALLY)
         assert actions[0].cancelled()
         assert detector._actions == set()
 
@@ -3027,7 +3028,7 @@ class TestLifecycle:
             patch("backend.app.services.obico_actions._notify", new=AsyncMock()) as notify,
         ):
             poll = asyncio.create_task(poll_once(detector, settings(action="pause_and_off")))
-            await asyncio.wait_for(lookup_started.wait(), timeout=1)
+            await asyncio.wait_for(lookup_started.wait(), timeout=EVENTUALLY)
             if change == "print_ended":
                 detector.reset_printer(1)
             elif change == "account_blocked":
@@ -3040,7 +3041,7 @@ class TestLifecycle:
                     else settings(api_key="replacement-key")
                 )
                 await detector.refresh_settings()
-            await asyncio.wait_for(poll, timeout=1)
+            await asyncio.wait_for(poll, timeout=EVENTUALLY)
             assert lookup_cancelled.is_set()
             pause.assert_not_called()
             turn_off.assert_not_awaited()
@@ -3067,11 +3068,11 @@ class TestLifecycle:
 
         http_client.post.side_effect = respond
         poll = asyncio.create_task(poll_once(detector, settings()))
-        await asyncio.wait_for(processing.wait(), timeout=1)
+        await asyncio.wait_for(processing.wait(), timeout=EVENTUALLY)
         clock.return_value = 120
         detector._load_settings = AsyncMock(return_value=settings(api_key="replacement-key"))
         await detector.refresh_settings()
-        await asyncio.wait_for(poll, timeout=1)
+        await asyncio.wait_for(poll, timeout=EVENTUALLY)
         assert detector._states[1].next_check_at == 140
         assert detector._states[1].context is None
         await poll_once(detector, settings(api_key="replacement-key"))
@@ -3092,11 +3093,11 @@ class TestLifecycle:
         http_client.post.side_effect = pending_response
         clock.return_value = 160
         poll = asyncio.create_task(poll_once(detector, settings(poll_interval=30)))
-        await asyncio.wait_for(processing.wait(), timeout=1)
+        await asyncio.wait_for(processing.wait(), timeout=EVENTUALLY)
         clock.return_value = 165
         detector._load_settings = AsyncMock(return_value=settings(poll_interval=5))
         await detector.refresh_settings()
-        await asyncio.wait_for(poll, timeout=1)
+        await asyncio.wait_for(poll, timeout=EVENTUALLY)
         assert detector._states[1].next_check_at == 225
         clock.return_value = 224
         await poll_once(detector, settings(poll_interval=5))

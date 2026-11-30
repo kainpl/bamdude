@@ -21,6 +21,7 @@ import pytest
 
 from backend.app.services import layer_timelapse as lt, media_child, timelapse_processor
 from backend.app.services.encoder_slot import encoder_slot
+from backend.tests.bounds import EVENTUALLY
 
 FFMPEG = shutil.which("ffmpeg")
 FFPROBE = shutil.which("ffprobe")
@@ -684,7 +685,7 @@ class TestAFrameAnsweredAfterTheDrainIsDropped:
         session = _session()
         capture = asyncio.create_task(session.capture_layer(1))
         try:
-            await asyncio.wait_for(entered.wait(), 2)
+            await asyncio.wait_for(entered.wait(), EVENTUALLY)
             assert await lt.quiesce(0.1) is True  # nothing is written yet: drained is the truth
         finally:
             release.set()

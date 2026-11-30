@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from backend.app.services import camera_light
+from backend.tests.bounds import EVENTUALLY
 
 
 @dataclass
@@ -95,7 +96,7 @@ async def test_a_light_that_is_off_is_switched_on_confirmed_and_switched_off_aft
     await asyncio.sleep(0)
     assert not settled.done(), "settle must wait for the printer's report"
     await _report(1, True)
-    await asyncio.wait_for(settled, 1)
+    await asyncio.wait_for(settled, EVENTUALLY)
 
     camera_light.release(lease)
     await asyncio.sleep(0)
@@ -226,7 +227,7 @@ async def test_a_foreign_switch_while_we_wait_for_confirmation_releases_the_wait
     await asyncio.sleep(0)
     camera_light._lights[1].last_command_at -= camera_light.ATTRIBUTION_WINDOW_SECONDS + 1
     await _report(1, False)
-    await asyncio.wait_for(settled, 1)
+    await asyncio.wait_for(settled, EVENTUALLY)
     camera_light.release(lease)
 
 
@@ -396,7 +397,7 @@ async def test_an_operator_switch_releases_a_capture_waiting_for_our_confirmatio
     settled = asyncio.create_task(lease.settle())
     await asyncio.sleep(0)
     camera_light.note_operator_switch(1)
-    await asyncio.wait_for(settled, 1)
+    await asyncio.wait_for(settled, EVENTUALLY)
     assert lease.lit_since() is None
     camera_light.release(lease)
 

@@ -24,6 +24,7 @@ from backend.app.services import camera_fanout, live_authority
 from backend.app.services.connector_runtime import connector_runtime
 from backend.app.services.connector_submissions import STORAGE_EPOCH_KEY, server_identity
 from backend.tests.auth_helpers import bind_test_key
+from backend.tests.bounds import EVENTUALLY
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 JPEG = b"\xff\xd8oq2-frame\xff\xd9"
@@ -54,7 +55,7 @@ async def clean(monkeypatch, tmp_path):
     await camera_fanout.shutdown_all_broadcasters()
     # Timed-out checks remain owned until actual completion; no abandoned SQL at fixture teardown.
     if connector_runtime._requests:
-        await asyncio.wait_for(asyncio.gather(*connector_runtime._requests, return_exceptions=True), 3)
+        await asyncio.wait_for(asyncio.gather(*connector_runtime._requests, return_exceptions=True), EVENTUALLY)
     connector_runtime._reset_for_tests()
 
 
@@ -296,7 +297,7 @@ async def test_revoke_one_viewer_preserves_shared_upstream(async_client, db_sess
         bc = camera_fanout._broadcasters[f"printer-{printer.id}"]
         assert bc.subscriber_count == 2
         await change_authority(db_session, key, owner, group, printer, "disable")
-        await asyncio.wait_for(asyncio.shield(first), 2)
+        await asyncio.wait_for(asyncio.shield(first), EVENTUALLY)
         count = len(bodies)
 
         async def next_peer_frame():
@@ -337,7 +338,7 @@ async def test_check_timeout_closes_delivery_but_restore_still_owns_sql(
     monkeypatch.setattr(live_authority.LiveAuthority, "_read", blocked)
     try:
         async with streaming(async_client._transport.app, printer.id, raw, "key") as (task, bodies):
-            await asyncio.wait_for(entered.wait(), 2)
+            await asyncio.wait_for(entered.wait(), EVENTUALLY)
             actual = coordinator._check
             admitted = [handle for handle in coordinator.handles if handle.admitted and not handle.retired]
             assert len(admitted) == 1
@@ -350,7 +351,7 @@ async def test_check_timeout_closes_delivery_but_restore_still_owns_sql(
             # charged, without shrinking every healthy viewer's proof window.
             handle.proof_until = time.monotonic() - 0.01
             coordinator._wake.set()
-            await asyncio.wait_for(asyncio.shield(task), 2)
+            await asyncio.wait_for(asyncio.shield(task), EVENTUALLY)
             assert actual in coordinator.tasks and not actual.done()
             assert not await coordinator.drain(0)
             count = len(bodies)
@@ -375,7 +376,7 @@ async def test_database_failure_is_fail_closed_without_raw_error(
             "_read",
             AsyncMock(side_effect=RuntimeError("private-database-detail")),
         )
-        await asyncio.wait_for(asyncio.shield(task), 2)
+        await asyncio.wait_for(asyncio.shield(task), EVENTUALLY)
     assert "private-database-detail" not in caplog.text
 
 
@@ -401,7 +402,7 @@ async def test_revoke_after_handshake_before_first_frame_delivers_nothing(
         await asyncio.wait_for(entered.wait(), 5)
         await change_authority(db_session, key, owner, group, printer, "disable")
         release.set()
-        response = await asyncio.wait_for(task, 2)
+        response = await asyncio.wait_for(task, EVENTUALLY)
         # D admits before starting headers: a confirmed revoked credential is 401,
         # never an empty successful 200. No private media send may start.
         assert response.status_code == 401

@@ -14,6 +14,7 @@ from backend.app.services import (
     print_state_recovery_store as store,
     queue_ops,
 )
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.integration.test_print_recovery_key_authority import recovery_key  # noqa: F401
 from backend.tests.unit.services.test_terminal_queue_repair import telemetry  # noqa: F401
 
@@ -91,7 +92,7 @@ async def test_recovery_and_another_archive_claim_on_the_same_lane_finish(recove
         await asyncio.sleep(0.05)
         assert not second.done(), "the second writer must actually contend"
         release.set()
-        results = await asyncio.wait_for(asyncio.gather(first, second, return_exceptions=True), 3)
+        results = await asyncio.wait_for(asyncio.gather(first, second, return_exceptions=True), EVENTUALLY)
         assert not [value for value in results if isinstance(value, BaseException)], results
     finally:
         release.set()

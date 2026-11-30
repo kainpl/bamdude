@@ -23,6 +23,7 @@ from backend.app.models.printer import Printer
 from backend.app.models.printer_queue import PrinterQueue
 from backend.app.services import print_run_binding as prb
 from backend.app.services.printer_manager import printer_manager
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.integration.test_dispatch_without_original import clean_spool_state, sessions  # noqa: F401
 
 pytestmark = pytest.mark.integration
@@ -942,12 +943,12 @@ async def test_a_layer_callback_overtaken_by_a_deletion_reaches_no_macro(monkeyp
     old = prb.bind_print_run(printer_manager, printer_id=pid, archive_id=111, origin="external")
     life = printer_manager.printer_life(pid)
     task = asyncio.create_task(printer_manager._run_for_client(pid, life, callback(pid, 20, 19)))
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     if deleted:
         printer_deletion.finish(printer_deletion.begin(pid), committed=True)
         prb.bind_print_run(printer_manager, printer_id=pid, archive_id=222, origin="external")
     proceed.set()
-    await asyncio.wait_for(task, 2)
+    await asyncio.wait_for(task, EVENTUALLY)
 
     assert seen == ([] if deleted else [old])
 
@@ -1123,7 +1124,7 @@ async def test_a_status_callback_overtaken_at_its_relay_leaves_the_next_life_alo
     state.progress = 0
     life = printer_manager.printer_life(pid)
     task = asyncio.create_task(printer_manager._run_for_client(pid, life, main.on_printer_status_change(pid, state)))
-    await asyncio.wait_for(entered.wait(), 3)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     if deleted:
         printer_deletion.finish(printer_deletion.begin(pid), committed=True)
     # The next life's registrations (or, in the control, the state an ordinary IDLE edge moves on from).
@@ -1132,7 +1133,7 @@ async def test_a_status_callback_overtaken_at_its_relay_leaves_the_next_life_alo
     main._last_progress_milestone[pid] = 50
     macro_trigger._fired_layer_macros[pid] = {666}
     proceed.set()
-    await asyncio.wait_for(task, 3)
+    await asyncio.wait_for(task, EVENTUALLY)
     try:
         actual = (
             main._last_printer_state.get(pid),
@@ -1172,12 +1173,12 @@ async def test_an_old_pause_report_after_the_relay_opens_no_pause_on_the_next_ru
     state.state = "PAUSE"
     life = printer_manager.printer_life(pid)
     task = asyncio.create_task(printer_manager._run_for_client(pid, life, main.on_printer_status_change(pid, state)))
-    await asyncio.wait_for(entered.wait(), 3)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     if deleted:
         printer_deletion.finish(printer_deletion.begin(pid), committed=True)
     main._last_printer_state[pid] = "RUNNING"
     proceed.set()
-    await asyncio.wait_for(task, 3)
+    await asyncio.wait_for(task, EVENTUALLY)
 
     assert edges == ([] if deleted else [pid])
 

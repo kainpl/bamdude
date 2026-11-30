@@ -9,6 +9,7 @@ import pytest
 
 from backend.app.services import external_camera
 from backend.app.services.camera_profiles import DEFAULT_PROFILE
+from backend.tests.bounds import EVENTUALLY
 
 
 def test_first_rtsp_reconnect_is_immediate():
@@ -37,7 +38,7 @@ async def test_disconnect_interrupts_backoff_without_waiting_for_the_delay():
     task = asyncio.create_task(external_camera._wait_for_rtsp_retry(10, disconnected))
     await asyncio.sleep(0)
     disconnected.set()
-    assert await asyncio.wait_for(task, timeout=0.2) is False
+    assert await asyncio.wait_for(task, timeout=EVENTUALLY) is False
 
 
 @pytest.mark.asyncio

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from backend.app.models.settings import Settings
 from backend.app.schemas.git_backup import RestoreCategory
 from backend.app.services.git_restore import SETTINGS_PATH, GitRestoreService, _CategoryTally
+from backend.tests.bounds import EVENTUALLY
 
 
 async def apply(db, values, *, overwrite=True):
@@ -215,7 +216,7 @@ async def test_apply_waits_for_anchor_then_reclassifies_fresh_committed_destinat
 
             with patch("backend.app.core.credential_config.lock_credential_config", observed_lock):
                 task = asyncio.create_task(apply(restore, values))
-                await asyncio.wait_for(attempted.wait(), 2)
+                await asyncio.wait_for(attempted.wait(), EVENTUALLY)
                 await writer.commit()
                 tally = await asyncio.wait_for(task, 5)
             await restore.commit()

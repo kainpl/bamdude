@@ -12,6 +12,7 @@ from backend.app.api.routes import camera
 from backend.app.services import plate_detection as pd
 from backend.app.services.camera_runtime import CameraCaptureRequest
 from backend.app.services.external_camera import format_mjpeg_frame
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.unit.live_media_harness import media_runtime, request as make_request, serve  # noqa: F401
 
 # A frame's wait: a loaded CI runner delivered the first one at 1.96 s (CI 39126040756), past the 1 s it had.
@@ -66,7 +67,7 @@ async def live(monkeypatch, media_runtime):
     yield pid, start, observer, calls, capture, old
     for task, disconnect in responses:
         disconnect.set()
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, EVENTUALLY)
     await camera.shutdown_broadcaster(f"printer-{pid}")
     camera._active_worker_streams.pop(pid, None)
     camera._release_printer_frame_state(pid)

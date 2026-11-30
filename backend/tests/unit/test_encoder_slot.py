@@ -8,6 +8,7 @@ import threading
 import pytest
 
 from backend.app.services.encoder_slot import EncoderSlot
+from backend.tests.bounds import EVENTUALLY
 
 pytestmark = pytest.mark.asyncio
 
@@ -52,7 +53,7 @@ async def test_a_stopped_waiter_leaves_the_queue_and_holds_nothing():
     assert await waiter is None
     assert slot.waiting() == 1
     slot.release(first)
-    ticket = await asyncio.wait_for(behind, 2)  # the one behind is not stuck behind a waiter that left
+    ticket = await asyncio.wait_for(behind, EVENTUALLY)  # the one behind is not stuck behind a waiter that left
     assert ticket is not None and slot.busy
     slot.release(ticket)
     assert not slot.busy

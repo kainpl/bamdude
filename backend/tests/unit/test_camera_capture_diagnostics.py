@@ -9,6 +9,7 @@ import pytest
 
 from backend.app.services import camera
 from backend.app.utils.ffmpeg_output import NO_FFMPEG_OUTPUT, summarize_ffmpeg_stderr
+from backend.tests.bounds import EVENTUALLY
 
 _BANNER = (
     "ffmpeg version 7.1.4 Copyright FFmpeg developers\n"
@@ -127,7 +128,7 @@ async def test_follower_timeout_names_capture_that_keeps_running(capture_process
     capture_process.communicate.side_effect = communicate
     leader = asyncio.create_task(camera.capture_camera_frame_bytes("192.0.2.5", "code", "X1C"))
     try:
-        await asyncio.wait_for(started.wait(), timeout=1)
+        await asyncio.wait_for(started.wait(), timeout=EVENTUALLY)
         assert await camera.capture_camera_frame_bytes("192.0.2.5", "code", "X1C", timeout=0) is None
         assert not leader.done()
     finally:

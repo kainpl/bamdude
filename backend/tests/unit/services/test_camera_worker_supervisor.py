@@ -15,6 +15,7 @@ from PIL import Image
 
 from backend.app.services.camera_runtime import CameraCaptureRequest, WorkerCameraRuntime
 from backend.app.services.camera_worker_supervisor import CameraWorkerSupervisor, CameraWorkerUnavailable
+from backend.tests.bounds import EVENTUALLY
 
 
 def _jpeg_fixture():
@@ -64,14 +65,14 @@ async def test_shutdown_keeps_guardian_stdin_open_until_worker_exits(monkeypatch
     monkeypatch.setattr(supervisor, "request", reply)
     monkeypatch.setattr(supervisor, "_close_servers", close_servers)
     task = asyncio.create_task(supervisor.stop())
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     assert closed == []
     another = asyncio.create_task(supervisor.stop())
     task.cancel()
     exited.set()
     with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(task, 2)
-    await asyncio.wait_for(another, 2)
+        await asyncio.wait_for(task, EVENTUALLY)
+    await asyncio.wait_for(another, EVENTUALLY)
     assert closed == ["stdin"]
     assert supervisor.last_stop_outcome == "graceful"
 

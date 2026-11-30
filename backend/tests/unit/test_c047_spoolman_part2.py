@@ -33,6 +33,7 @@ from backend.app.services import (
     spoolman_usage_history as history,
 )
 from backend.app.services.spoolman_binding_fence import SpoolBeingDeleted
+from backend.tests.bounds import EVENTUALLY
 
 URL = "http://spoolman.test:7912"
 SERIAL = "01P00A000000001"
@@ -326,7 +327,7 @@ class TestBaseChanges:
             await asyncio.sleep(0.05)
             order.append("committed")
             spoolman_source.end_base_change()
-        await asyncio.wait_for(task, 1)
+        await asyncio.wait_for(task, EVENTUALLY)
         assert order == ["committed", "published"]
 
 
@@ -349,7 +350,7 @@ class TestTheCharge:
             waiting = asyncio.create_task(spoolman_charge.admit("test"))
             await asyncio.sleep(0.05)
             spoolman_source.close_charge_admission()
-        assert await asyncio.wait_for(waiting, 1) is None
+        assert await asyncio.wait_for(waiting, EVENTUALLY) is None
         assert spoolman_source.charges_open() == 0
         assert (
             await db_session.execute(select(Settings).where(Settings.key == history.SOURCE_SETTING))
@@ -550,7 +551,7 @@ class TestTheDoor:
         assert not await spoolman_delete.delete_runtime.quiesce_for_restore(timeout=0.05), "the drain sees it"
         released.set()
         (task,) = list(spoolman_delete.delete_runtime.tasks)
-        await asyncio.wait_for(task, 1)
+        await asyncio.wait_for(task, EVENTUALLY)
         assert client.deleted == [SPOOL]
 
     async def test_a_failed_close_keeps_the_confirmed_delete(self, db_session, client, monkeypatch):
@@ -646,7 +647,7 @@ class TestTheReplayOwnsItsRecord:
                 pass
 
         caller = asyncio.create_task(holder())
-        await asyncio.wait_for(paused.wait(), 2)
+        await asyncio.wait_for(paused.wait(), EVENTUALLY)
         writer = journal_state._replay_writers[printer.id]
         caller.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -658,7 +659,7 @@ class TestTheReplayOwnsItsRecord:
                 spoolman_source.begin_base_change()
         assert refused.value.reason == spoolman_source.PRINT_ACCOUNTING
         resume.set()
-        await asyncio.wait_for(writer, 2)
+        await asyncio.wait_for(writer, EVENTUALLY)
         assert not spoolman_activity.records_open()
         assert await _events(db_session) == [(None, 17)], "written once"
 
@@ -822,7 +823,7 @@ class TestTheAdmissionBeforeTheLane:
                     pass
             finally:
                 spoolman_source.end_base_change()
-        await asyncio.wait_for(waiting, 2)
+        await asyncio.wait_for(waiting, EVENTUALLY)
         claim.assert_awaited_once()
 
 
@@ -912,7 +913,7 @@ class TestTheAmsPassAdmission:
                 inner.assert_not_awaited()
             finally:
                 spoolman_source.end_base_change()
-        await asyncio.wait_for(waiting, 2)
+        await asyncio.wait_for(waiting, EVENTUALLY)
         inner.assert_awaited_once()
 
     async def test_the_spoolman_mode_pass_takes_no_admission(self, db_session, printer_factory, monkeypatch):
@@ -999,7 +1000,7 @@ class TestTheModeChangeWaitsForSlotWriters:
         await _spoolman(db_session)
         printer = await printer_factory()
         writer, entered, release = self._holding()
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         switch = asyncio.create_task(self._switch_off(db_session))
         await asyncio.sleep(0.1)
         assert not switch.done() and spoolman_source.mode_change_in_flight()
@@ -1010,17 +1011,17 @@ class TestTheModeChangeWaitsForSlotWriters:
         async with database.async_session() as db:
             await self._slot_row(db, printer.id)
         release.set()
-        await asyncio.wait_for(switch, 3)
+        await asyncio.wait_for(switch, EVENTUALLY)
         assert await self._rows() == []
-        await asyncio.wait_for(late_entered.wait(), 2)
+        await asyncio.wait_for(late_entered.wait(), EVENTUALLY)
         late_release.set()
-        await asyncio.wait_for(asyncio.gather(writer, late), 2)
+        await asyncio.wait_for(asyncio.gather(writer, late), EVENTUALLY)
 
     async def test_a_writer_that_does_not_finish_refuses_the_switch(self, db_session, monkeypatch):
         await _spoolman(db_session)
         monkeypatch.setattr(spoolman_source_changes, "SLOT_WRITES_WAIT_SECONDS", 0.1)
         writer, entered, release = self._holding()
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         try:
             with pytest.raises(HTTPException) as refused:
                 await self._switch_off(db_session)
@@ -1030,7 +1031,7 @@ class TestTheModeChangeWaitsForSlotWriters:
             assert not spoolman_source.mode_change_in_flight()
         finally:
             release.set()
-            await asyncio.wait_for(writer, 2)
+            await asyncio.wait_for(writer, EVENTUALLY)
         mode = await db_session.scalar(select(Settings.value).where(Settings.key == "spoolman_enabled"))
         assert mode == "true"
 
@@ -1041,7 +1042,7 @@ class TestTheModeChangeWaitsForSlotWriters:
 
         await _spoolman(db_session)
         writer, entered, release = self._holding()
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         loop = asyncio.get_running_loop()
         try:
             with pytest.raises(HTTPException) as refused:
@@ -1054,7 +1055,7 @@ class TestTheModeChangeWaitsForSlotWriters:
             assert loop.time() - started < 1
         finally:
             release.set()
-            await asyncio.wait_for(writer, 2)
+            await asyncio.wait_for(writer, EVENTUALLY)
 
     async def test_a_door_that_waits_before_its_anchor_then_decides_holding_the_writer(
         self, db_session, printer_factory
@@ -1066,7 +1067,7 @@ class TestTheModeChangeWaitsForSlotWriters:
         printer = await printer_factory()
         await self._slot_row(db_session, printer.id)
         writer, entered, release = self._holding()
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         waited = asyncio.Event()
 
         async def door():
@@ -1082,14 +1083,14 @@ class TestTheModeChangeWaitsForSlotWriters:
         await asyncio.sleep(0.1)
         assert not waited.is_set() and spoolman_source.mode_change_in_flight()
         release.set()
-        await asyncio.wait_for(asyncio.gather(running, writer), 3)
+        await asyncio.wait_for(asyncio.gather(running, writer), EVENTUALLY)
         assert await self._rows() == []
         assert not spoolman_source.mode_change_in_flight()
 
     async def test_no_change_of_the_mode_waits_for_nothing_before_the_anchor(self, db_session):
         await _spoolman(db_session)
         writer, entered, release = self._holding()
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         try:
             async with spoolman_source_changes.owning(db_session) as change:
                 await asyncio.wait_for(change.wait_before_anchor(db_session, enabled=True), 1)
@@ -1097,35 +1098,35 @@ class TestTheModeChangeWaitsForSlotWriters:
                 assert not spoolman_source.mode_change_in_flight()
         finally:
             release.set()
-            await asyncio.wait_for(writer, 2)
+            await asyncio.wait_for(writer, EVENTUALLY)
 
     async def test_a_print_that_finishes_while_the_switch_waits_refuses_it(self, db_session):
         await _spoolman(db_session)
         writer, entered, release = self._holding()
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         switch = asyncio.create_task(self._switch_off(db_session))
         await asyncio.sleep(0.05)
         spoolman_activity.enter_window()
         try:
             with pytest.raises(HTTPException) as refused:
-                await asyncio.wait_for(switch, 2)
+                await asyncio.wait_for(switch, EVENTUALLY)
             assert refused.value.detail["reason"] == "charge_window"
         finally:
             spoolman_activity.leave_window()
             release.set()
-            await asyncio.wait_for(writer, 2)
+            await asyncio.wait_for(writer, EVENTUALLY)
 
     async def test_a_base_change_alone_waits_for_no_slot_writer(self, db_session):
         await _spoolman(db_session)
         writer, entered, release = self._holding()
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         try:
             async with spoolman_source_changes.owning(db_session) as change:
                 assert await asyncio.wait_for(change.decide(db_session, url="http://b.test:7912"), 1)
                 await db_session.rollback()
         finally:
             release.set()
-            await asyncio.wait_for(writer, 2)
+            await asyncio.wait_for(writer, EVENTUALLY)
 
 
 # --- writers meet the fence (S27, S32, S37) -----------------------------------------

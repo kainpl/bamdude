@@ -17,6 +17,7 @@ from backend.app.services.slice_dispatch import (
     _SliceJobError,
     http_exception_to_job_error,
 )
+from backend.tests.bounds import EVENTUALLY
 
 
 class TestEnqueueRunComplete:
@@ -29,7 +30,7 @@ class TestEnqueueRunComplete:
 
         job = await svc.enqueue(kind="library_file", source_id=1, source_name="src.3mf", run=runner)
         # Run is fire-and-forget; wait for the spawned task to finish.
-        await asyncio.wait_for(svc._tasks[job.id], timeout=2.0) if job.id in svc._tasks else None
+        await asyncio.wait_for(svc._tasks[job.id], timeout=EVENTUALLY) if job.id in svc._tasks else None
         # Poll because completion happens on the event loop.
         for _ in range(50):
             j = svc.get(job.id)

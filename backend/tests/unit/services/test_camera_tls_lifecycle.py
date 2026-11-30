@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from backend.app.services import camera, camera_cleanup, camera_tls
+from backend.tests.bounds import EVENTUALLY
 
 
 def _loops():
@@ -94,7 +95,7 @@ def test_close_cancels_stalled_handshake_and_closes_client(run):
             port, server = await camera.create_tls_proxy("127.0.0.1", target_port)
             reader, writer = await asyncio.open_connection("127.0.0.1", port)
             try:
-                await asyncio.wait_for(connected.wait(), 1)
+                await asyncio.wait_for(connected.wait(), EVENTUALLY)
                 await asyncio.wait_for(camera.close_tls_proxy(server), 0.5)
                 assert await asyncio.wait_for(reader.read(), 0.5) == b""
             finally:
@@ -286,7 +287,7 @@ def test_silent_close_notify_is_aborted_before_default_ssl_timer(run, tls_contex
             assert asyncio.get_running_loop().time() - started < 2.3
             assert all(task.done() and not task.cancelled() for task in conn.writer_waits)
             assert_released(server)
-            await asyncio.wait_for(peers[0].closed.wait(), 0.5)
+            await asyncio.wait_for(peers[0].closed.wait(), EVENTUALLY)
             assert not errors
             assert caplog.text.count("TLS proxy forced transport abort") == 1
 

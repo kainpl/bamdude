@@ -12,6 +12,7 @@ from starlette.responses import FileResponse, Response
 
 from backend.app.services import live_media
 from backend.app.services.camera_fanout import MjpegBroadcaster, iter_subscriber
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.unit.live_media_harness import Handle, media_runtime, request, serve  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
@@ -55,7 +56,7 @@ async def test_cleanup_stays_owned_at_contended_unsubscribe_and_repeated_cancel(
         assert not viewer.cleanup.cancelled()
     finally:
         broadcaster._lock.release()
-    await asyncio.wait_for(asyncio.shield(viewer.cleanup), 2)
+    await asyncio.wait_for(asyncio.shield(viewer.cleanup), EVENTUALLY)
     await asyncio.gather(task, return_exceptions=True)
     assert broadcaster.subscriber_count == baseline
     assert light == [0]
@@ -84,10 +85,10 @@ async def test_cancel_before_body_start_does_not_acquire(media_runtime, status):
 
     req = request()
     task, _, _ = serve(live_media.mjpeg_response(req, prepare), req)
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     req.state.live_media_viewer.handle.retire()
     with pytest.raises(HTTPException) as caught:
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, EVENTUALLY)
     assert caught.value.status_code == status
     assert caught.value.headers == ({"Retry-After": "5"} if status == 503 else None)
     assert not acquired
@@ -111,7 +112,7 @@ async def test_refused_response_start_preserves_admission_status_and_retry(media
     req = request()
     task, chunks, _ = serve(live_media.mjpeg_response(req, prepare), req)
     with pytest.raises(HTTPException) as caught:
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, EVENTUALLY)
     assert caught.value.status_code == status
     assert caught.value.headers == ({"Retry-After": "5"} if status == 503 else None)
     assert chunks.empty()
@@ -157,7 +158,7 @@ async def test_fastapi_attached_background_runs_once_on_normal_body(media_runtim
     response = live_media.mjpeg_response(req, prepare)
     response.background = BackgroundTask(lambda: calls.append("done"))
     task, _, _ = serve(response, req)
-    await asyncio.wait_for(task, 2)
+    await asyncio.wait_for(task, EVENTUALLY)
     assert calls == ["done"]
 
 
@@ -205,7 +206,7 @@ async def test_if_range_mismatch_returns_full_body(tmp_path, media_runtime):
     path.write_bytes(b"whole-video")
     req = request(headers=[(b"range", b"bytes=0-2"), (b"if-range", b'"old"')])
     task, chunks, _ = serve(live_media.OwnedMediaResponse(FileResponse(path, headers={"ETag": '"current"'}), req), req)
-    await asyncio.wait_for(task, 2)
+    await asyncio.wait_for(task, EVENTUALLY)
     assert (await chunks.get())["body"] == b"whole-video"
 
 
@@ -317,11 +318,11 @@ async def test_outer_gate_blocks_buffered_chunks_when_client_resumes(media_runti
         await asyncio.Event().wait()
 
     task = asyncio.create_task(wrapped(req.scope, receive, send))
-    await asyncio.wait_for(entered.wait(), 2)
-    await asyncio.wait_for(produced.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
+    await asyncio.wait_for(produced.wait(), EVENTUALLY)
     req.scope["state"]["live_media_viewer"].handle.retire()
     resumed.set()
-    await asyncio.wait_for(task, 2)
+    await asyncio.wait_for(task, EVENTUALLY)
     assert starts == [b"0"]  # entered before retirement; every buffered successor refused
 
 
@@ -362,7 +363,7 @@ async def test_actual_file_close_keeps_slot_until_thread_finishes(tmp_path, medi
         assert not viewer.cleanup.done()
     finally:
         release.set()
-    await asyncio.wait_for(asyncio.shield(viewer.cleanup), 2)
+    await asyncio.wait_for(asyncio.shield(viewer.cleanup), EVENTUALLY)
     await asyncio.gather(task, return_exceptions=True)
     assert not media_runtime.handles
     assert response.payload.file is None
@@ -412,7 +413,7 @@ async def test_uvicorn_expected_retirement_abort_is_info_plus_transport_close(me
         writer.write(b"GET /api/v1/archives/1/timelapse HTTP/1.1\r\nHost: localhost\r\n\r\n")
         await writer.drain()
         body = await asyncio.wait_for(reader.read(), 3)  # EOF proves uvicorn closed it
-        await asyncio.wait_for(served.wait(), 3)
+        await asyncio.wait_for(served.wait(), EVENTUALLY)
         assert b"before" in body
         assert b"PRIVATE-AFTER" not in body
         assert "Live media delivery stopped: category=authority_retired" in caplog.text
@@ -422,5 +423,5 @@ async def test_uvicorn_expected_retirement_abort_is_info_plus_transport_close(me
             writer.close()
             await writer.wait_closed()
         server.should_exit = True
-        await asyncio.wait_for(serving, 3)
+        await asyncio.wait_for(serving, EVENTUALLY)
         listener.close()

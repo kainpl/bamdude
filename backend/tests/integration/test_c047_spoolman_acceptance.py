@@ -18,6 +18,7 @@ from sqlalchemy import select
 
 from backend.app.models.settings import Settings
 from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.unit.test_g01_e_git_restore_actor import actor_restore  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -254,7 +255,7 @@ async def test_authenticated_git_spools_holds_the_source_through_its_commit(acto
             return await keep_previous_spoolman_usage_source(db=db, _=None)
 
     concurrent = asyncio.create_task(keep())
-    await asyncio.wait_for(racing.wait(), 4)
+    await asyncio.wait_for(racing.wait(), EVENTUALLY)
     await asyncio.sleep(0.05)
     assert not concurrent.done(), "the racing change waits for the restore's commit"
     release.set()
@@ -727,7 +728,7 @@ async def test_a_writer_that_arrives_during_the_switch_asks_the_mode_again(
             await release.wait()
 
     holder = asyncio.create_task(in_flight())
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     with patch("backend.app.services.printer_manager.printer_manager") as pm:
         pm.get_client.return_value = MagicMock()
         pm.get_status.return_value = None
@@ -912,7 +913,7 @@ async def test_a_reset_in_spoolman_mode_waits_and_empties_the_spoolman_ledger(
     printer = await printer_factory()
     await _spoolman_slot(db_session, printer.id)
     writer, entered, release = _in_flight()
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
 
     reset = asyncio.create_task(async_client.post("/api/v1/settings/reset"))
     response = await _waits_for_the_writer(reset, release, writer)
@@ -929,7 +930,7 @@ async def test_the_general_settings_save_waits_for_a_writer_before_its_anchor(
     printer = await printer_factory()
     await _spoolman_slot(db_session, printer.id)
     writer, entered, release = _in_flight()
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
 
     save = asyncio.create_task(async_client.put("/api/v1/settings/", json={"spoolman_enabled": False}))
     response = await _waits_for_the_writer(save, release, writer)
@@ -954,7 +955,7 @@ async def test_a_git_settings_restore_waits_for_a_writer_before_its_anchor(  # n
         return_value=({SETTINGS_PATH: {"settings": {"spoolman_enabled": "false"}}}, "")
     )
     writer, entered, release = _in_flight()
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
 
     run = asyncio.create_task(
         service.run_restore(
@@ -993,7 +994,7 @@ async def test_a_combined_change_is_not_refused_for_a_writer_that_waits_for_it(
         "backend.app.services.location_service.maybe_sync_spoolman_locations", AsyncMock(return_value=0)
     )
     writer, entered, release = _in_flight()
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     base = spoolman_source.base_generation()
 
     async def combined():
@@ -1229,7 +1230,7 @@ async def test_a_save_its_caller_may_not_make_holds_no_slot_ledger_writer(db_ses
 
     monkeypatch.setattr(spoolman_source_changes.SourceChange, "_wait_for_slot_writers", recorded)
     writer, entered, release = _in_flight()
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), EVENTUALLY)
     try:
         with pytest.raises(HTTPException) as refused:
             async with database.async_session() as other:

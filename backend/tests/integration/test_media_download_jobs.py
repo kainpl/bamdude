@@ -19,6 +19,7 @@ from httpx import AsyncClient
 from backend.app.services import media_downloads
 from backend.app.services.media_downloads import media_download_runtime
 from backend.app.services.printer_files.base import TransferOutcome
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.integration.test_workshop_library_rights import _jwt, _key, _user
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
@@ -336,7 +337,7 @@ class TestRequest:
         printer_files.transport.block()
         url = f"/api/v1/printers/{printer_files.printer.id}/files/download"
         held = [asyncio.create_task(async_client.get(url, params={"path": f"/f{i}.txt"})) for i in range(3)]
-        await asyncio.wait_for(printer_files.transport.entered.wait(), 3)
+        await asyncio.wait_for(printer_files.transport.entered.wait(), EVENTUALLY)
         for _ in range(100):
             if sum(1 for job in media_download_runtime.jobs.values() if job.waiting) == 1:
                 break
@@ -356,11 +357,11 @@ class TestCancel:
         printer_files.transport.block()
         job = await _start(async_client, printer_files, ["/big.mp4"])
         url = f"{printer_files.base}/{job['job_id']}"
-        await asyncio.wait_for(printer_files.transport.entered.wait(), 3)
+        await asyncio.wait_for(printer_files.transport.entered.wait(), EVENTUALLY)
 
         asked = await async_client.delete(url)
         assert asked.status_code == 200 and asked.json()["phase"] == "cancelling"
-        await asyncio.wait_for(printer_files.transport.cancel_seen.wait(), 3)
+        await asyncio.wait_for(printer_files.transport.cancel_seen.wait(), EVENTUALLY)
         # The worker is still inside the transfer: not cancelled yet, scratch still owned.
         for _ in range(5):
             await asyncio.sleep(0.02)
@@ -470,7 +471,7 @@ class TestWhoMayRead:
         printer_files.transport.block()
         created = await async_client.post(printer_files.base, json={"paths": ["/a.txt"]}, headers=headers)
         job = media_download_runtime.jobs[created.json()["job_id"]]
-        await asyncio.wait_for(printer_files.transport.entered.wait(), 3)
+        await asyncio.wait_for(printer_files.transport.entered.wait(), EVENTUALLY)
 
         row = await db_session.get(User, user.id)
         row.is_active = False
@@ -478,7 +479,7 @@ class TestWhoMayRead:
         live_authority.invalidate()
         await asyncio.wait_for(printer_files.transport.cancel_seen.wait(), 6)
         printer_files.transport.worker_ended.set()
-        await asyncio.wait_for(job.done.wait(), 3)
+        await asyncio.wait_for(job.done.wait(), EVENTUALLY)
         assert (job.phase, job.error, job.artifact) == ("failed", "authority_lost", None)
         assert _scratch_entries(printer_files) == []
 
@@ -492,10 +493,10 @@ class TestRestore:
         printer_files.transport.block()
         running = await _start(async_client, printer_files, ["/b.txt"])
         job = media_download_runtime.jobs[running["job_id"]]
-        await asyncio.wait_for(printer_files.transport.entered.wait(), 3)
+        await asyncio.wait_for(printer_files.transport.entered.wait(), EVENTUALLY)
 
         drain = asyncio.create_task(media_download_runtime.quiesce(5))
-        await asyncio.wait_for(printer_files.transport.cancel_seen.wait(), 3)
+        await asyncio.wait_for(printer_files.transport.cancel_seen.wait(), EVENTUALLY)
         assert not drain.done()  # the worker has not ended: no proof yet
         printer_files.transport.worker_ended.set()
         assert await drain is True
@@ -512,7 +513,7 @@ class TestRestore:
         printer_files.transport.files["/a.txt"] = b"a"
         printer_files.transport.block()
         await _start(async_client, printer_files, ["/a.txt"])
-        await asyncio.wait_for(printer_files.transport.entered.wait(), 3)
+        await asyncio.wait_for(printer_files.transport.entered.wait(), EVENTUALLY)
         assert await media_download_runtime.quiesce(0.2) is False
         assert not media_download_runtime.admitting()
         with pytest.raises(RuntimeError):
@@ -632,7 +633,7 @@ class TestDelivery:
             viewer.handle.retire(4401)
             resume.set()
             await asyncio.wait_for(task, 5)
-            await asyncio.wait_for(viewer.cleanup, 3)
+            await asyncio.wait_for(viewer.cleanup, EVENTUALLY)
             assert len(starts) == 1  # the send already entered; nothing after the retirement
             assert viewer.cleanup_done
             # The reader's pin went with its cleanup.
@@ -731,7 +732,7 @@ class TestJobRequirements:
         printer_files.transport.files.update({"/hold.txt": b"h", "/a.txt": b"a"})
         printer_files.transport.block()
         await _start(async_client, printer_files, ["/hold.txt"])
-        await asyncio.wait_for(printer_files.transport.entered.wait(), 3)
+        await asyncio.wait_for(printer_files.transport.entered.wait(), EVENTUALLY)
         created = await async_client.post(printer_files.base, json={"paths": ["/a.txt"]}, headers=headers)
         assert created.status_code == 202, created.text
         job = media_download_runtime.jobs[created.json()["job_id"]]

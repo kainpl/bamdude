@@ -31,6 +31,7 @@ from backend.app.models.long_lived_token import LongLivedToken
 from backend.app.models.printer import Printer
 from backend.app.models.user import User
 from backend.app.services import live_authority as module, live_projection
+from backend.tests.bounds import EVENTUALLY
 
 pytestmark = pytest.mark.asyncio
 
@@ -423,7 +424,7 @@ async def _run_viewers(runtime, factory, engine, seed, repetitions, monkeypatch,
                 pending = runtime.register(seed["session"][1])
                 waiter = asyncio.create_task(runtime.admit(pending))
                 try:
-                    await asyncio.wait_for(entered.wait(), 3)
+                    await asyncio.wait_for(entered.wait(), EVENTUALLY)
                     actual = runtime._check
                     waiter.cancel()
                     await asyncio.gather(waiter, return_exceptions=True)

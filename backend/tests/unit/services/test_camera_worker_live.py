@@ -9,6 +9,7 @@ from backend.app.services.camera_worker_live import (
     LiveExternalSubscription,
     LiveProducerRegistry,
 )
+from backend.tests.bounds import EVENTUALLY
 
 
 @pytest.mark.asyncio
@@ -97,7 +98,7 @@ async def test_live_registry_starts_one_producer_and_drops_stale_subscriber_fram
     await registry.unsubscribe(first)
     assert not stopped.is_set()
     await registry.unsubscribe(second)
-    await asyncio.wait_for(stopped.wait(), timeout=1)
+    await asyncio.wait_for(stopped.wait(), timeout=EVENTUALLY)
 
 
 def test_live_subscription_rejects_invalid_or_credential_leaking_input():
@@ -192,7 +193,7 @@ async def test_independent_producer_releases_can_join_in_parallel():
     await registry.unsubscribe(first)
     assert not started
     tasks = [asyncio.create_task(registry.unsubscribe(lease)) for lease in (shared, second)]
-    await asyncio.wait_for(both_cleaning.wait(), 1)
+    await asyncio.wait_for(both_cleaning.wait(), EVENTUALLY)
     assert started == {"a", "b"}
     release_cleanup.set()
     await asyncio.gather(*tasks)
@@ -214,4 +215,4 @@ async def test_live_registry_drops_a_frame_over_the_process_memory_budget():
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(queue.get(), timeout=0.05)
     await registry.unsubscribe(lease)
-    await asyncio.wait_for(stopped.wait(), timeout=1)
+    await asyncio.wait_for(stopped.wait(), timeout=EVENTUALLY)

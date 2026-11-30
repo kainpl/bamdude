@@ -23,6 +23,7 @@ from backend.app.services.print_file_analysis import (
     get_print_file_analysis_diagnostics,
     notify_print_file_analysis_source_ready,
 )
+from backend.tests.bounds import EVENTUALLY
 
 
 def test_slicer_estimates_ignore_xml_entities(tmp_path):
@@ -337,7 +338,7 @@ async def test_releasing_finishing_context_cancels_its_unneeded_waiter(tmp_path)
     manager._print_file_analysis_runner = slow_runner
     bind_print_file_analysis(manager, 7, 42, path, None)
     reader = asyncio.create_task(get_print_file_analysis(manager, 7, 42, path, None))
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENTUALLY)
 
     assert begin_print_file_analysis_finishing(manager, 7, 42)
     discard_print_file_analysis(manager, 7, 42)

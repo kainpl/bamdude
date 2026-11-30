@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from backend.app.services import camera_fanout, live_media
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.unit.live_media_harness import request
 
 pytestmark = pytest.mark.asyncio
@@ -216,10 +217,10 @@ async def test_actual_outer_send_does_not_wait_for_client_resume(
             task.cancel("upstream caller cancellation")
         if "caller" in reason:
             with pytest.raises(asyncio.CancelledError):
-                await asyncio.wait_for(task, 3)
+                await asyncio.wait_for(task, EVENTUALLY)
         else:
-            await asyncio.wait_for(task, 3)
-        await asyncio.wait_for(viewer.cleanup, 3)
+            await asyncio.wait_for(task, EVENTUALLY)
+        await asyncio.wait_for(viewer.cleanup, EVENTUALLY)
         assert not resume.is_set(), "no client/transport cooperation was supplied"
         assert len(starts) == 1
         assert viewer.cleanup_done and viewer.delivery_done
@@ -261,12 +262,12 @@ async def test_negative_control_without_outer_abort_stays_waiting_for_client(
         async with asyncio.timeout(3):
             while viewer.cleanup is None:
                 await asyncio.sleep(0)
-        await asyncio.wait_for(viewer.cleanup, 3)
+        await asyncio.wait_for(viewer.cleanup, EVENTUALLY)
         assert not task.done()
         assert not await coordinator.drain(timeout=0.02)
         assert viewer.handle in coordinator.handles and not viewer.delivery_done
         resume.set()
-        await asyncio.wait_for(task, 3)
+        await asyncio.wait_for(task, EVENTUALLY)
         assert viewer.delivery_done and viewer.handle not in coordinator.handles
     finally:
         resume.set()
@@ -368,7 +369,7 @@ async def test_actual_camera_buffered_pipeline_retirement_and_cleanup(
         finally:
             broadcaster._lock.release()
         await asyncio.wait_for(task, 5)
-        await asyncio.wait_for(viewer.cleanup, 3)
+        await asyncio.wait_for(viewer.cleanup, EVENTUALLY)
         if reason == "retirement":
             assert len(starts) == 1
         assert broadcaster.subscriber_count == 1
@@ -434,7 +435,7 @@ async def test_actual_camera_waiting_frame_cleanup_does_not_need_gc(
             assert not viewer.cleanup.done()
         finally:
             broadcaster._lock.release()
-        await asyncio.wait_for(asyncio.shield(viewer.cleanup), 3)
+        await asyncio.wait_for(asyncio.shield(viewer.cleanup), EVENTUALLY)
         await asyncio.gather(task, return_exceptions=True)
         assert broadcaster.subscriber_count == 1
         assert not starts
@@ -498,7 +499,7 @@ async def test_actual_video_buffered_range_pipeline_retirement(
         viewer.handle.retire(4401)
         resume.set()
         await asyncio.wait_for(task, 5)
-        await asyncio.wait_for(viewer.cleanup, 3)
+        await asyncio.wait_for(viewer.cleanup, EVENTUALLY)
         assert len(starts) == 1
         assert viewer.cleanup_done
         assert viewer.handle not in coordinator.handles

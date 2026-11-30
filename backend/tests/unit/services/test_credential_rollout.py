@@ -15,6 +15,7 @@ from backend.app.models.notification_template import NotificationTemplate
 from backend.app.models.user import User
 from backend.app.models.user_notification import UserNotification
 from backend.app.services import credential_rollout as cr, notification_inbox as inbox, notification_service as ns
+from backend.tests.bounds import EVENTUALLY
 
 
 async def seed(db, *, admin=True, subscribed=None):
@@ -161,7 +162,7 @@ async def test_after_actual_admission_only_and_retry_single_flight_after_cleanup
         await asyncio.sleep(0.06)
         assert calls == []
         ready = True
-        await asyncio.wait_for(asyncio.shield(runtime._loop_task), 1)
+        await asyncio.wait_for(asyncio.shield(runtime._loop_task), EVENTUALLY)
         assert len(calls) == 2 and calls[1] - calls[0] >= 0.05
         assert await runtime.shutdown(0.1)
 
@@ -352,7 +353,7 @@ async def test_unproven_cleanup_halts_retries_and_refuses_restore_even_when_task
     runtime = cr.CredentialRolloutRuntime(retry_seconds=0.001)
     with patch.object(runtime, "_reconcile", new_callable=AsyncMock, side_effect=cr.CleanupUnproven()) as reconcile:
         runtime.start(lambda: True)
-        await asyncio.wait_for(asyncio.shield(runtime._loop_task), 1)
+        await asyncio.wait_for(asyncio.shield(runtime._loop_task), EVENTUALLY)
         assert reconcile.await_count == 1
         assert runtime.phase == "cleanup_unproven"
         assert not await runtime.quiesce_for_restore(0.1)

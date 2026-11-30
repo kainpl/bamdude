@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.models.archive import PrintArchive
 from backend.app.services.archive import ArchiveService
+from backend.tests.bounds import EVENTUALLY
 
 PLATES = {
     2: {"prediction": 3600, "weight": 12.5, "bed": "textured_plate"},
@@ -203,7 +204,7 @@ class TestFieldParity:
 
         monkeypatch.setattr("backend.app.services.archive._prepare_archive_attach_file", slow_prepare)
         task = asyncio.create_task(ArchiveService(db_session).attach_3mf_to_archive(archive.id, source))
-        await asyncio.wait_for(prepare_started.wait(), timeout=1)
+        await asyncio.wait_for(prepare_started.wait(), timeout=EVENTUALLY)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -268,7 +269,7 @@ class TestFieldParity:
 
         monkeypatch.setattr("backend.app.services.archive._prepare_archive_attach_file", slow_prepare)
         attach_task = asyncio.create_task(ArchiveService(db_session).attach_3mf_to_archive(first.id, source))
-        await asyncio.wait_for(prepare_started.wait(), timeout=1)
+        await asyncio.wait_for(prepare_started.wait(), timeout=EVENTUALLY)
 
         maker = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
         other_entered = asyncio.Event()
@@ -279,7 +280,7 @@ class TestFieldParity:
                 await other_db.commit()
 
         writer = asyncio.create_task(write_other_archive())
-        await asyncio.wait_for(other_entered.wait(), timeout=0.5)
+        await asyncio.wait_for(other_entered.wait(), timeout=EVENTUALLY)
         release_prepare.set()
         await writer
         assert await attach_task

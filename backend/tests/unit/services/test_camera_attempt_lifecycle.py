@@ -10,6 +10,7 @@ import pytest
 
 from backend.app.services import camera, camera_cleanup, camera_tls, external_camera
 from backend.app.services.camera_cleanup import CameraAttempt, CameraCleanupError
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.unit.services.test_camera_tls_lifecycle import (
     TLSPeer,
     eventually,
@@ -175,7 +176,7 @@ def test_cancellation_reaps_process_then_closes_proxy(run, tls_context, processe
             else:
                 stream = external_camera._stream_rtsp("rtsps://bblp:secret@127.0.0.1/live", 5)
                 task = asyncio.create_task(anext(stream))
-            await asyncio.wait_for(blocked.wait(), 2)
+            await asyncio.wait_for(blocked.wait(), EVENTUALLY)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -227,7 +228,7 @@ async def test_real_subprocess_is_reaped_on_cancellation():
             await asyncio.Event().wait()
 
     task = asyncio.create_task(capture())
-    await asyncio.wait_for(started.wait(), 3)
+    await asyncio.wait_for(started.wait(), EVENTUALLY)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

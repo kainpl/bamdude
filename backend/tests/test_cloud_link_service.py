@@ -45,6 +45,7 @@ from backend.app.models.cloud_link import CloudLinkAudit
 from backend.app.services.cloud_link import service as service_module
 from backend.app.services.cloud_link.service import CloudLinkService, cloud_link_service
 from backend.app.services.cloud_link.store import get_config, save_credentials, set_publish_set
+from backend.tests.bounds import EVENTUALLY
 
 # --------------------------------------------------------------- the fixtures
 
@@ -234,7 +235,7 @@ class TestItStartsExactlyOneLink:
         service = make_service(session_factory, connections)
 
         async with started(service):
-            await asyncio.wait_for(StubClient.instances[0].started.wait(), 2.0)
+            await asyncio.wait_for(StubClient.instances[0].started.wait(), EVENTUALLY)
 
             assert service.running is True
             assert len(StubClient.instances) == 1
@@ -257,7 +258,7 @@ class TestItStartsExactlyOneLink:
         service = make_service(session_factory, connections)
 
         async with started(service):
-            await asyncio.wait_for(StubClient.instances[0].started.wait(), 2.0)
+            await asyncio.wait_for(StubClient.instances[0].started.wait(), EVENTUALLY)
             await service.start()
 
             assert len(StubClient.instances) == 1
@@ -272,7 +273,7 @@ class TestItStopsWhatItStarted:
         service = make_service(session_factory, connections)
         await service.start()
         client = StubClient.instances[0]
-        await asyncio.wait_for(client.started.wait(), 2.0)
+        await asyncio.wait_for(client.started.wait(), EVENTUALLY)
 
         # The stub never returns on its stop event: only a cancel ends it, and
         # the timeout is what fails if the service waits for the event instead.
@@ -341,7 +342,7 @@ class TestItStopsWhatItStarted:
         service = make_service(session_factory, connections)
         await service.start()
         first = StubClient.instances[0]
-        await asyncio.wait_for(first.started.wait(), 2.0)
+        await asyncio.wait_for(first.started.wait(), EVENTUALLY)
 
         try:
             await asyncio.wait_for(service.restart(), 5.0)
@@ -363,7 +364,7 @@ class TestTheStatus:
         service = make_service(session_factory, connections)
 
         async with started(service):
-            await asyncio.wait_for(StubClient.instances[0].started.wait(), 2.0)
+            await asyncio.wait_for(StubClient.instances[0].started.wait(), EVENTUALLY)
             async with session_factory() as session:
                 status = await service.status(session)
 
@@ -399,7 +400,7 @@ class TestRequestSnapshot:
 
         async with started(service):
             client = StubClient.instances[0]
-            await asyncio.wait_for(client.started.wait(), 2.0)
+            await asyncio.wait_for(client.started.wait(), EVENTUALLY)
             async with session_factory() as session:
                 await set_publish_set(session, [7, 9])
 

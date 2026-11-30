@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from backend.app.core.config import settings as app_settings
 from backend.app.models.print_usage_event import EVENT_RUNOUT, EVENT_SPOOL_LOADED, KIND_PAUSE, PrintUsageEvent
 from backend.app.services.usage_projection import compute_usage_projection
+from backend.tests.bounds import EVENTUALLY
 
 
 async def _printer(db_session):
@@ -268,7 +269,7 @@ async def test_projection_wait_does_not_block_a_real_file_sqlite_writer(tmp_path
 
         async with sessions() as reader:
             projection = asyncio.create_task(compute_usage_projection(reader, printer_id, printer_manager=_pm()))
-            await asyncio.wait_for(entered.wait(), timeout=1)
+            await asyncio.wait_for(entered.wait(), timeout=EVENTUALLY)
             assert reader.in_transaction() is False
 
             async with sessions() as writer:

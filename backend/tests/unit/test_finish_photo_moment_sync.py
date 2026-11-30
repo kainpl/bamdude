@@ -28,6 +28,7 @@ import pytest
 from backend.app import main as main_module
 from backend.app.main import on_finish_photo_moment
 from backend.app.services.camera_metrics import CameraCaptureResult
+from backend.tests.bounds import EVENTUALLY
 
 
 def _captured(frame: bytes | None) -> CameraCaptureResult:
@@ -197,7 +198,7 @@ async def test_consumer_wait_unblocked_when_producer_completes(patched_env, monk
     await asyncio.sleep(0)  # let the producer register
 
     event = main_module._stage22_finish_in_flight[main_module._finish_photo_key(patched_env.id)]
-    await asyncio.wait_for(event.wait(), timeout=1.0)
+    await asyncio.wait_for(event.wait(), timeout=EVENTUALLY)
 
     assert main_module._stage22_finish_frames[main_module._finish_photo_key(patched_env.id)] == b"\xff\xd8frame"
     await producer

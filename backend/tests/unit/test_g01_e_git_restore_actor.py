@@ -18,6 +18,7 @@ from backend.app.schemas.git_backup import RestoreCategory
 from backend.app.services import git_restore
 from backend.app.services.git_restore import SETTINGS_PATH, GitRestoreService, _CategoryTally
 from backend.tests.auth_helpers import mint_test_session
+from backend.tests.bounds import EVENTUALLY
 
 
 @pytest.fixture
@@ -140,11 +141,11 @@ async def test_runtime_owns_delayed_remote_read_until_actual_restore_completion(
     service._read_categories = download
     task = asyncio.create_task(service.run_restore(cid, "HEAD", [RestoreCategory.SETTINGS], authority=capture))
     try:
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENTUALLY)
         assert not await auth_runtime.quiesce_for_restore(0.01)
         release.set()
         with pytest.raises(HTTPException) as refused:
-            await asyncio.wait_for(task, 3)
+            await asyncio.wait_for(task, EVENTUALLY)
         assert refused.value.status_code == 503
         assert await auth_runtime.quiesce_for_restore(1)
     finally:

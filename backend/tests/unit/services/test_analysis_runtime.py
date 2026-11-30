@@ -14,6 +14,7 @@ from backend.app.services.local_worker_broker import LocalWorkerBroker
 from backend.app.services.preview_protocol import PreviewError
 from backend.app.services.print_file_analysis import AnalysisResourceError, get_print_file_analysis
 from backend.app.services.printer_manager import PrinterManager
+from backend.tests.bounds import EVENTUALLY
 
 
 @pytest_asyncio.fixture
@@ -185,7 +186,7 @@ async def test_shutdown_owns_inflight_bootstrap(bootstrap_runtime, monkeypatch, 
                 # the owned startup and all of its resources must already end.
                 assert runtime.startup.done()
                 try:
-                    await asyncio.wait_for(asyncio.shield(start), 1)
+                    await asyncio.wait_for(asyncio.shield(start), EVENTUALLY)
                 except asyncio.CancelledError:
                     pass
         assert not runtime.ready and runtime.closed

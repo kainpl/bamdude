@@ -9,6 +9,7 @@ import pytest
 
 from backend.app.api.routes import camera as camera_routes
 from backend.app.services.external_camera import format_mjpeg_frame
+from backend.tests.bounds import EVENTUALLY
 from backend.tests.unit.live_media_harness import media_runtime, request as make_request, serve  # noqa: F401
 
 _JPEG = b"\xff\xd8worker-route-test\xff\xd9"
@@ -56,7 +57,7 @@ async def test_worker_external_route_keeps_http_fanout_and_buffers_frames(caplog
         )
     finally:
         disconnect.set()
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, EVENTUALLY)
         await camera_routes.shutdown_broadcaster(key)
         camera_routes._active_worker_streams.pop(printer_id, None)
         camera_routes._release_printer_frame_state(printer_id)
@@ -109,7 +110,7 @@ async def test_worker_builtin_route_uses_stable_builtin_identity(media_runtime):
         assert (await camera_routes.camera_status(printer_id, None))["source"] == "chamber_image"
     finally:
         disconnect.set()
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, EVENTUALLY)
         await camera_routes.shutdown_broadcaster(key)
         camera_routes._active_worker_streams.pop(printer_id, None)
         camera_routes._release_printer_frame_state(printer_id)
