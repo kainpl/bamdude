@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.tests.integration.postgres_shared_target import declared_database_lock
+from backend.tests.integration.postgres_shared_target import _postgres_target, worker_url  # noqa: F401
 
 pytestmark = pytest.mark.postgres
 
@@ -33,66 +33,13 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 RUNNER = "backend.tests.integration.postgres_scenario_runner"
 
 
-# The database an xdist worker was given (``_postgres_target``); None: the declared one.
-_WORKER_URL: str | None = None
-
-
-def _admin_sql(url: str, *statements: str) -> None:
-    import asyncio
-
-    import asyncpg
-
-    async def go():
-        conn = await asyncpg.connect(url, timeout=20)
-        try:
-            for statement in statements:
-                await conn.execute(statement)
-        finally:
-            await conn.close()
-
-    asyncio.run(go())
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _postgres_target():
-    """Each xdist worker on a database of its own, created next to the declared one and dropped after.
-
-    Every scenario wipes its database, so workers sharing the declared scratch DB would wipe each other's; with a
-    database each they run side by side (CI: ``-n 4 --dist loadgroup``; tests that share a module or class fixture
-    carry one ``xdist_group``). A role that may not create databases shares the declared one, one worker at a time,
-    as before. Individual scenarios still exercise independent sessions and processes inside their own runner.
-    """
-    global _WORKER_URL
-    url = os.environ.get("TEST_POSTGRES_URL")
-    worker = os.environ.get("PYTEST_XDIST_WORKER")
-    if not url or not worker:
-        yield
-        return
-
-    import asyncpg
-    from sqlalchemy.engine import make_url
-
-    declared = make_url(url)
-    name = f"{declared.database}_{worker}"
-    try:
-        _admin_sql(url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)', f'CREATE DATABASE "{name}"')
-    except asyncpg.exceptions.InsufficientPrivilegeError:
-        with declared_database_lock(url):
-            yield
-        return
-    _WORKER_URL = declared.set(database=name).render_as_string(hide_password=False)
-    try:
-        yield
-    finally:
-        _WORKER_URL = None
-        _admin_sql(url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
-
-
 def _pg_url() -> str:
-    url = os.environ.get("TEST_POSTGRES_URL")
+    """This worker's database (``postgres_shared_target._postgres_target``; CI runs ``-n 4 --dist loadgroup``, tests
+    that share a module or class fixture carry one ``xdist_group``), else the declared one."""
+    url = worker_url()
     if not url:
         pytest.skip("TEST_POSTGRES_URL not set — no PostgreSQL server to test against")
-    return _WORKER_URL or url
+    return url
 
 
 def _async_url(url: str) -> str:

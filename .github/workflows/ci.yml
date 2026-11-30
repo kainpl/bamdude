@@ -385,7 +385,7 @@ jobs:
           PY
       - name: Run PostgreSQL scenarios
         # Serially the scenarios took 23-34 min. Each xdist worker gets a
-        # database of its own (test_postgres_scenarios._postgres_target), tests
+        # database of its own (postgres_shared_target._postgres_target), tests
         # sharing a module or class fixture one xdist_group. The limit stays a
         # hang bound; per-scenario and subprocess watchdogs remain in force.
         timeout-minutes: 45

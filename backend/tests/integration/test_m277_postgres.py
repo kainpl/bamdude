@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from backend.app.migrations import helpers, m277_kprofile_rack_hotend as m277
-from backend.tests.integration.postgres_shared_target import _serialize_shared_postgres_target  # noqa: F401
+from backend.tests.integration.postgres_shared_target import _postgres_target  # noqa: F401
 from backend.tests.integration.test_postgres_scenarios import (
     _async_url,
     _pg_url,

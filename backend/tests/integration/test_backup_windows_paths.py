@@ -4,6 +4,7 @@ import os
 
 import pytest
 
+from backend.tests.integration.postgres_shared_target import _postgres_target  # noqa: F401
 from backend.tests.integration.test_portable_backup_postgres import run
 from backend.tests.integration.test_postgres_scenarios import _pg_url, _wipe
 

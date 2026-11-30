@@ -14,6 +14,7 @@ from sqlalchemy import Column, ForeignKey, Integer, MetaData, String, Table, eve
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from backend.app.core import db_portable
+from backend.tests.integration.postgres_shared_target import _postgres_target  # noqa: F401
 from backend.tests.integration.test_postgres_scenarios import REPO_ROOT, _async_url, _pg_url, _wipe
 
 pytestmark = pytest.mark.postgres
