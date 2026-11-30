@@ -44,7 +44,6 @@ from backend.tests.integration.test_connector_write_locks import (  # noqa: F401
     test_a_cancel_holds_its_row_from_the_check_to_the_write,
     test_a_resume_holds_its_row_from_the_check_to_the_write,
 )
-from backend.tests.integration.test_embedded_postgres_live import live_settings  # noqa: F401
 from backend.tests.integration.test_printer_status_batch_postgres import test_engine  # noqa: F401
 
 pytest.importorskip("embedded_postgres")

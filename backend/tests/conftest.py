@@ -1422,7 +1422,9 @@ from backend.tests.cad_lane import pytest_configure, pytest_runtest_setup  # noq
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """Drop the PostgreSQL test schemas this process built (``pg_test_schema``); none built, nothing to do."""
-    from backend.tests import pg_test_schema
+    """Drop the PostgreSQL test schemas this process built (``pg_test_schema``) and stop its bundled cluster
+    (``embedded_pg_cluster``); none built or started, nothing to do."""
+    from backend.tests import embedded_pg_cluster, pg_test_schema
 
     pg_test_schema.drop_created_schemas()
+    embedded_pg_cluster.stop_cluster()

@@ -6,7 +6,6 @@ import pytest
 from sqlalchemy import inspect, text
 
 from backend.app.migrations import helpers, m217_job_lineage as m217
-from backend.tests.integration.test_embedded_postgres_live import live_settings  # noqa: F401
 from backend.tests.integration.test_printer_status_batch_postgres import test_engine  # noqa: F401
 
 pytest.importorskip("embedded_postgres")

@@ -4,7 +4,6 @@ import pytest
 from sqlalchemy import event
 
 from backend.app.core.database import _strip_tz_from_params
-from backend.tests.integration.test_embedded_postgres_live import live_settings  # noqa: F401
 from backend.tests.integration.test_print_completion_effect_lifetime import (
     test_actual_completion_backgrounds_run_after_callback as exercise_completion,
     test_prepared_dispatch_first_start_notifies_once as exercise_start,

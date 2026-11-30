@@ -10,7 +10,6 @@ from sqlalchemy import event
 from backend.app.core.database import _strip_tz_from_params
 from backend.app.services import print_run_binding as prb
 from backend.app.services.printer_manager import printer_manager
-from backend.tests.integration.test_embedded_postgres_live import live_settings  # noqa: F401
 from backend.tests.integration.test_printer_deletion_runtime import (  # noqa: F401
     _delete,
     _no_network,

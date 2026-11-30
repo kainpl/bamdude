@@ -9,7 +9,6 @@ from sqlalchemy import event, update
 
 from backend.app.core.database import _strip_tz_from_params
 from backend.app.models.printer import Printer
-from backend.tests.integration.test_embedded_postgres_live import live_settings  # noqa: F401
 from backend.tests.integration.test_printer_status_batch_postgres import test_engine  # noqa: F401
 from backend.tests.integration.test_support_printer_identity import (  # noqa: F401
     _assert_one_machine_per_index,

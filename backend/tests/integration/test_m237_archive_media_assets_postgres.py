@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.migrations import helpers, m237_archive_media_assets as m237
 from backend.app.models.archive import PrintArchive
-from backend.tests.integration.test_embedded_postgres_live import live_settings  # noqa: F401
 from backend.tests.integration.test_printer_status_batch_postgres import test_engine  # noqa: F401
 
 pytest.importorskip("embedded_postgres")

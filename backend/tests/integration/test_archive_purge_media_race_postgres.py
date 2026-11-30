@@ -15,7 +15,6 @@ from backend.app.models.archive_media_asset import ArchiveMediaAsset
 from backend.app.services import archive_media
 from backend.app.services.archive_purge import ArchivePurgeService
 from backend.tests.integration.test_content_delete_protocol import wait_for_pg_lock
-from backend.tests.integration.test_embedded_postgres_live import live_settings  # noqa: F401
 from backend.tests.integration.test_printer_status_batch_postgres import test_engine  # noqa: F401
 
 pytest.importorskip("embedded_postgres")

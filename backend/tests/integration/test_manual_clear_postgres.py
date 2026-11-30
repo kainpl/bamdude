@@ -4,7 +4,6 @@ import pytest
 from sqlalchemy import event
 
 from backend.app.core.database import _strip_tz_from_params
-from backend.tests.integration.test_embedded_postgres_live import live_settings  # noqa: F401
 from backend.tests.integration.test_printer_status_batch_postgres import test_engine  # noqa: F401
 from backend.tests.unit.services.test_order_auto_eject import (
     held,  # noqa: F401

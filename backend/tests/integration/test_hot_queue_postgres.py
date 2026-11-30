@@ -15,7 +15,6 @@ from backend.app.models.printer_queue import PrinterQueue
 from backend.app.models.spool import Spool
 from backend.app.services import queue_virtual
 from backend.app.services.print_run_binding import bind_print_run, discard_print_run
-from backend.tests.integration.test_embedded_postgres_live import live_settings  # noqa: F401
 from backend.tests.integration.test_hot_queue_reads import (
     test_virtual_auxiliary_selects_are_batch_bounded as assert_batch_sql,
 )
