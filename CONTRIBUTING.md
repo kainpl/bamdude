@@ -126,8 +126,8 @@ jobs gate the merge. The same commands, locally:
 | Backend Lint | `ruff check backend/ && ruff format --check backend/` |
 | Backend Tests (unit) | `python -m pytest backend/tests/unit -n 4 --timeout=60 --timeout-method=thread` (from the repo root) |
 | Backend Tests (integration and other) | `python -m pytest backend/tests/ --ignore=backend/tests/unit -n 4 --timeout=60 --timeout-method=thread` (see [Testing](#testing)) |
-| PostgreSQL Scenarios | `TEST_POSTGRES_URL=postgresql://… pytest backend/tests/integration/test_postgres_scenarios.py` (see [Testing](#testing)) |
-| Backend Security | `pip-audit` |
+| PostgreSQL Scenarios | `TEST_POSTGRES_URL=postgresql://… pytest backend/tests/integration/test_postgres_scenarios.py -n 4 --dist loadgroup` (see [Testing](#testing)) |
+| Backend Security | `pip-audit -r requirements.lock --no-deps` (what ships, not your venv) |
 | Frontend Lint | `cd frontend && npm run lint && npm run i18n:check` |
 | Frontend Type Check | `cd frontend && npm run typecheck` |
 | Frontend Tests | `cd frontend && npm run test:run` |
@@ -154,8 +154,8 @@ image through HTTP.
 
 The platform smokes (STEP preview, part render, print analysis) run on Linux,
 Windows and macOS. A PR tests macOS on Apple Silicon only; Intel Mac and the
-STEP rows for Python 3.13 / 3.14 run when the PR touches `requirements*.txt`, a
-STEP or Node pin, runtime code or the smoke workflows — and on every push to
+STEP rows for Python 3.13 / 3.14 run when the PR touches `requirements*.txt`,
+`requirements.lock`, a STEP or Node pin, runtime code or the smoke workflows — and on every push to
 `dev`/`main` before a release. The `macOS Tier` job says which in its summary.
 
 ### Pre-commit hooks
@@ -366,6 +366,9 @@ and use the same command on development hosts and in CI.
   loadgroup`: under xdist each worker creates a database of its own next to the
   declared one (`<name>_gw0`, …) and drops it after, so the role needs
   `CREATEDB`; without it the workers share the declared database one at a time.
+  Four workers each building a whole schema in one transaction need room in the
+  server's lock table: on a server at its defaults set
+  `max_locks_per_transaction` to 512 (CI does it with `ALTER SYSTEM`).
 - PostgreSQL twins of SQLite test modules (`*_on_postgres.py` and friends) keep
   one schema per process and empty it for each test (`backend/tests/pg_test_schema.py`);
   the bundled-server twins share one cluster per process and get a database of
