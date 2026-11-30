@@ -107,7 +107,7 @@ import { SelectionBox } from '../components/SelectionBox';
 
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router';
 import { api, ApiError, discoveryApi, firmwareApi, macrosApi, withMediaToken, DEFAULT_BACKUP_COMPATIBILITY, DEFAULT_AUTO_STOCK_SPOOL } from '../api/client';
-import { invalidatePrinterFleet } from '../utils/printerFleetInvalidation';
+import { invalidateDeletedPrinterAssignments, invalidatePrinterFleet } from '../utils/printerFleetInvalidation';
 import { AutoStockSpoolFields } from '../components/AutoStockSpoolFields';
 import { BulkPrinterToolbar, type BulkAction } from '../components/BulkPrinterToolbar';
 import { BulkPrinterActionDialog } from '../components/BulkPrinterActionDialog';
@@ -2831,6 +2831,7 @@ const PrinterCard = memo(function PrinterCard({
       api.deletePrinter(printer.id, options.deleteArchives),
     onSuccess: () => {
       void invalidatePrinterFleet(queryClient);
+      invalidateDeletedPrinterAssignments(queryClient);
       queryClient.invalidateQueries({ queryKey: ['archives'] });
       queryClient.invalidateQueries({ queryKey: ['maintenanceOverview'] });
     },

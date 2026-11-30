@@ -4102,21 +4102,18 @@ export function SettingsPage() {
                   <label htmlFor="model_dispatch_order" className="block text-sm text-white mb-1">
                     {t('settings.dispatchOrderLabel')}
                   </label>
-                  <div className="relative">
-                    <select
-                      id="model_dispatch_order"
-                      aria-describedby="model-dispatch-order-help"
-                      value={localSettings.model_dispatch_order ?? 'fewest_hours'}
-                      onChange={(e) => updateSetting('model_dispatch_order', e.target.value as ModelDispatchOrder)}
-                      className="w-full px-3 py-2 pr-10 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:border-bambu-green focus:outline-none appearance-none"
-                    >
-                      <option value="fewest_hours">{t('settings.dispatchOrderFewestHours')}</option>
-                      <option value="most_hours">{t('settings.dispatchOrderMostHours')}</option>
-                      <option value="least_recently_used">{t('settings.dispatchOrderLeastRecentlyUsed')}</option>
-                      <option value="priority">{t('settings.dispatchOrderPriority')}</option>
-                    </select>
-                    <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-bambu-gray pointer-events-none" />
-                  </div>
+                  <Select
+                    id="model_dispatch_order"
+                    className="w-full"
+                    aria-describedby="model-dispatch-order-help"
+                    value={localSettings.model_dispatch_order ?? 'fewest_hours'}
+                    onChange={(e) => updateSetting('model_dispatch_order', e.target.value as ModelDispatchOrder)}
+                  >
+                    <option value="fewest_hours">{t('settings.dispatchOrderFewestHours')}</option>
+                    <option value="most_hours">{t('settings.dispatchOrderMostHours')}</option>
+                    <option value="least_recently_used">{t('settings.dispatchOrderLeastRecentlyUsed')}</option>
+                    <option value="priority">{t('settings.dispatchOrderPriority')}</option>
+                  </Select>
                 </div>
                 <p id="model-dispatch-order-help" className="text-xs text-bambu-gray">{t('settings.dispatchOrderHelp')}</p>
               </div>

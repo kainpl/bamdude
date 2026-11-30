@@ -15,3 +15,11 @@ export async function invalidatePrinterFleet(qc: QueryClient): Promise<void> {
   void qc.invalidateQueries({ queryKey: ['slicerLoadedFilaments'] });
   void qc.invalidateQueries({ queryKey: ['printers'] });
 }
+
+// A deleted printer's slot assignments went with it, in both inventory modes;
+// until these are read again its spools still show as loaded. Every delete
+// door calls it beside invalidatePrinterFleet.
+export function invalidateDeletedPrinterAssignments(qc: QueryClient): void {
+  void qc.invalidateQueries({ queryKey: ['spool-assignments'] });
+  void qc.invalidateQueries({ queryKey: ['spoolman-slot-assignments'] });
+}

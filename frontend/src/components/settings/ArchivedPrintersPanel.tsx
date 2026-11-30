@@ -13,7 +13,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { api, type Printer } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
-import { invalidatePrinterFleet } from '../../utils/printerFleetInvalidation';
+import { invalidateDeletedPrinterAssignments, invalidatePrinterFleet } from '../../utils/printerFleetInvalidation';
 
 export function ArchivedPrintersPanel() {
   const { t } = useTranslation();
@@ -43,6 +43,7 @@ export function ArchivedPrintersPanel() {
     mutationFn: (id: number) => api.deletePrinter(id),
     onSuccess: () => {
       invalidate();
+      invalidateDeletedPrinterAssignments(qc);
       showToast(t('printers.archive.toastDeleted'), 'success');
     },
     onError: (e: Error) => showToast(e.message || t('printers.archive.toastFailed'), 'error'),

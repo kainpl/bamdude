@@ -445,13 +445,15 @@ export function CameraTile({
       </div>
       {controls && (
         // Above the tile-wide live toggle, like the tile's other buttons. Shown on
-        // hover or focus where there is a pointer, always on a touch screen.
+        // hover or focus where there is a pointer, always on a touch screen: the
+        // hiding half hangs on `can-hover`, the project's one touch rule
+        // (touchReachableActions.test.ts).
         <div
           data-testid="camwall-tile-controls"
           className={`absolute right-2 top-8 z-20 ${
             controlsMode === 'always'
               ? ''
-              : 'opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100'
+              : 'can-hover:opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100'
           }`}
         >
           {controls}
