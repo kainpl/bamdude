@@ -708,7 +708,8 @@ class TestAuthorityDeadline:
             await asyncio.Event().wait()
 
         monkeypatch.setattr(monitor, "_read", slow)
-        assert la.CHECK_SECONDS == 1.0
+        # The production budget, set here: the tests' default is wider (conftest), and this check never completes.
+        monkeypatch.setattr(la, "CHECK_SECONDS", 1.0)
         descriptor = la.LiveDescriptor(FrozenAuthority("session", "review", 1), ("printers:files",))
         job = await runtime.create(
             md.JobScope("printer", 1, descriptor), [md.Source("file", None)], as_zip=False, filename=None

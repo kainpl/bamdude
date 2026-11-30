@@ -105,6 +105,24 @@ def _dialect_follows_the_test_database():
 
 
 @pytest.fixture(autouse=True)
+def _live_authority_budgets_for_a_loaded_runner(monkeypatch):
+    """The live-authority check and proof budgets with room for a loaded CI runner.
+
+    In production a check of a live view's authority has 1 s (``CHECK_SECONDS``) and its proof lasts 3 s
+    (``PROOF_SECONDS``); a check that misses them retires the view (1013), closed on doubt. On a loaded runner an
+    ordinary test's media request met that: the check ran late, the view was retired and the answer was a 503 or a
+    cut response - a different test in every integration run of 2026-11-30 (cover images, the library image view,
+    the 256-viewer load test). Here a check has 5 s and a proof 10 s, both still well inside ``bounds.EVENTUALLY``,
+    so a test waiting for a retirement still sees it. The recheck interval is left as it is: revocation tests count
+    on it. A test about the budgets themselves sets them (monkeypatch after this fixture wins).
+    """
+    from backend.app.services import live_authority
+
+    monkeypatch.setattr(live_authority, "CHECK_SECONDS", 5.0)
+    monkeypatch.setattr(live_authority, "PROOF_SECONDS", 10.0)
+
+
+@pytest.fixture(autouse=True)
 def mfa_encryption_isolation(monkeypatch, tmp_path):
     """Per-test isolation for MFA encryption state.
 

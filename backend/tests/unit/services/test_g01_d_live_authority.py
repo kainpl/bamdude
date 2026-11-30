@@ -624,6 +624,9 @@ async def test_admission_reports_confirmed_refusal_separately_from_uncertainty(l
 
 async def test_actual_tick_naturally_expires_admitted_proof_and_keeps_cancel_resistant_check_owned(live, monkeypatch):
     runtime, factory = live
+    # The production budgets, which this test is about; the tests' default is wider (conftest).
+    monkeypatch.setattr(module, "CHECK_SECONDS", 1.0)
+    monkeypatch.setattr(module, "PROOF_SECONDS", 3.0)
     issued, _ = await issue(factory)
     handle = runtime.register(descriptor(issued))
     entered, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
