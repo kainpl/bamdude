@@ -343,7 +343,17 @@ and use the same command on development hosts and in CI.
   authenticated clients, printer and MQTT stubs.
 - **PostgreSQL scenarios** run only with `TEST_POSTGRES_URL` set and **wipe every
   table in that database's public schema**. Point them at a throwaway database.
-  CI runs them against a fresh container on every push.
+  CI runs them against a fresh container on every push, with `-n 4 --dist
+  loadgroup`: under xdist each worker creates a database of its own next to the
+  declared one (`<name>_gw0`, …) and drops it after, so the role needs
+  `CREATEDB`; without it the workers share the declared database one at a time.
+- PostgreSQL twins of SQLite test modules (`*_on_postgres.py` and friends) keep
+  one schema per process and empty it for each test (`backend/tests/pg_test_schema.py`);
+  the bundled-server twins share one cluster per process and get a database of
+  their own from a template (`backend/tests/embedded_pg_cluster.py`).
+- A test waiting for something that does happen bounds the wait with
+  `backend.tests.bounds.EVENTUALLY`, not a second or two; a guard fails a new
+  short bound unless the short bound is what the test proves.
 - The addressed historical-schema gate is `-k g02_historical` in that same
   module. It also wipes public functions and sequences; use only a disposable
   database. Fixture provenance, exact drift rules and upgrade boundaries are
