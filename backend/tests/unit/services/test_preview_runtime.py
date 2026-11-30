@@ -985,7 +985,9 @@ async def test_mixed_parser_preview_keeps_http_and_loop_responsive(local_runtime
                 delivered.clear()
                 sent = time.perf_counter()
                 await sockets.broadcast({"type": "probe"})
-                await asyncio.wait_for(delivered.wait(), 0.2)
+                # The bound names a hang; the claim is the p95 and the max below, as for HTTP and the loop. Each
+                # delivery under 0.2 s failed on one slow sample of a loaded macOS runner (2026-11-30).
+                await asyncio.wait_for(delivered.wait(), 15)
                 ws_latencies.append(time.perf_counter() - sent)
                 await asyncio.sleep(0.02)
             _, *analyses = await asyncio.gather(*tasks)
@@ -1001,6 +1003,8 @@ async def test_mixed_parser_preview_keeps_http_and_loop_responsive(local_runtime
             )
             assert p95 < 0.2
             assert max(gaps) < 1
+            assert statistics.quantiles(ws_latencies, n=20)[18] < 0.2
+            assert max(ws_latencies) < 1
         finally:
             stopped.set()
             await asyncio.gather(sampling, heartbeat, return_exceptions=True)
