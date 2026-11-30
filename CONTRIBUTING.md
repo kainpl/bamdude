@@ -376,6 +376,10 @@ and use the same command on development hosts and in CI.
 - A test waiting for something that does happen bounds the wait with
   `backend.tests.bounds.EVENTUALLY`, not a second or two; a guard fails a new
   short bound unless the short bound is what the test proves.
+- Tests run the live-authority check with 5 s and its proof with 10 s, not
+  production's 1 s and 3 s (`conftest._live_authority_budgets_for_a_loaded_runner`):
+  a loaded runner retired ordinary views. A test about those budgets sets them
+  itself with `monkeypatch`.
 - The addressed historical-schema gate is `-k g02_historical` in that same
   module. It also wipes public functions and sequences; use only a disposable
   database. Fixture provenance, exact drift rules and upgrade boundaries are
