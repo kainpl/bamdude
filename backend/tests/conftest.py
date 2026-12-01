@@ -134,6 +134,26 @@ def _live_authority_budgets_for_a_loaded_runner():
 
 
 @pytest.fixture(autouse=True)
+def _log_handler_formatters_restored():
+    """Every formatter a test changes on the root's or uvicorn's handlers is put back.
+
+    ``main.lifespan`` wraps the formatter of each handler on the uvicorn loggers in ``CredentialSafeFormatter``
+    (``_protect_uvicorn_log_handlers``), which formats a copy of the record. pytest attaches its own capture handlers
+    - one pair for the whole worker, reset between tests - to every non-propagating logger as well, and uvicorn's
+    loggers are non-propagating once a test has run a real uvicorn server (its ``dictConfig``). From then on, a test
+    entering the lifespan wrapped pytest's handlers for the rest of the worker, and every later test read
+    ``caplog.records`` that were never formatted: ``record.message`` missing (25 OctoEverywhere tests, 2026-12-01).
+    """
+    root = logging.getLogger()
+    loggers = [root, *(logging.getLogger(name) for name in ("uvicorn", "uvicorn.error", "uvicorn.access"))]
+    saved = {handler: handler.formatter for logger in loggers for handler in logger.handlers}
+    yield
+    for handler, formatter in saved.items():
+        if handler.formatter is not formatter:
+            handler.setFormatter(formatter)
+
+
+@pytest.fixture(autouse=True)
 def mfa_encryption_isolation(monkeypatch, tmp_path):
     """Per-test isolation for MFA encryption state.
 
