@@ -3,10 +3,10 @@
 import io
 import zipfile
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from backend.app.api.routes.library import get_library_files_dir, save_3mf_bytes_to_library, store_library_upload
@@ -457,6 +457,7 @@ async def test_an_arrival_on_a_hidden_rows_vanished_file_is_the_accepted_corner(
     assert result.outcome == "created"
     assert result.file.id != hidden_id
     assert result.file.created_by_id == viewer.id
+    assert Path(result.file.file_path).resolve() == gone.resolve()
     assert gone.read_bytes() == content
     current = await db_session.get(LibraryFile, hidden_id, populate_existing=True)
     assert (current.file_path, current.created_by_id, current.filename) == (str(gone), owner.id, "clip.3mf")
