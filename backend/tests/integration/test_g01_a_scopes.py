@@ -407,13 +407,12 @@ async def test_timeline_scopes_printer_foreign_key_before_queue_limit(async_clie
 
 @pytest.mark.parametrize("door", ["upload", "generated"])
 @pytest.mark.parametrize("filed", ["in-the-share", "moved-to-root"])
-async def test_an_arrival_on_a_hidden_rows_vanished_file_is_the_accepted_corner(
+async def test_an_arrival_on_a_hidden_rows_vanished_file_takes_its_place(
     db_session, isolated_archive_dir, tmp_path, door, filed
 ):
-    """Owner, 2026-12-01 (review r3): a hidden row of the same content whose file had gone from the
-    share may name the very file an arrival is written to under the same name. The arrival becomes the
-    maker's own row and learns nothing; the hidden row is not touched in the database. Both rows then
-    point at one file with exactly their bytes — removing an external row never deletes the file."""
+    """Owner, 2026-12-01: the share is the truth. A hidden row of the same content whose file had gone
+    from the share is what a scan would purge; an arrival written to that very place purges it first, the
+    same way, and becomes the maker's own row — never a second row on one file. The maker learns nothing."""
     import hashlib
 
     from backend.app.models.library import LibraryFolder
@@ -440,7 +439,6 @@ async def test_an_arrival_on_a_hidden_rows_vanished_file_is_the_accepted_corner(
     db_session.add(hidden)
     await db_session.commit()
     await db_session.refresh(folder)
-    hidden_id = hidden.id
     kwargs = {
         "authority": Authority.user(viewer.id, capture=await mint_test_authority(db_session, username=viewer.username)),
         "created_by_id": viewer.id,
@@ -455,12 +453,11 @@ async def test_an_arrival_on_a_hidden_rows_vanished_file_is_the_accepted_corner(
             db_session, filename="clip.3mf", content=content, folder=folder, destination="unique", **kwargs
         )
     assert result.outcome == "created"
-    assert result.file.id != hidden_id
     assert result.file.created_by_id == viewer.id
     assert Path(result.file.file_path).resolve() == gone.resolve()
     assert gone.read_bytes() == content
-    current = await db_session.get(LibraryFile, hidden_id, populate_existing=True)
-    assert (current.file_path, current.created_by_id, current.filename) == (str(gone), owner.id, "clip.3mf")
+    # By owner, not id: SQLite hands the purged row's id to the next row.
+    assert list(await db_session.scalars(select(LibraryFile.created_by_id))) == [viewer.id]
 
 
 async def test_a_generated_name_counts_only_the_names_its_maker_can_see(db_session, isolated_archive_dir):

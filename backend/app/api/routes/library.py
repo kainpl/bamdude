@@ -139,6 +139,7 @@ from backend.app.services.library_preview import (
     generate as generate_library_preview,
     sliced_preview,
 )
+from backend.app.services.library_scan import retire_vanished_holders
 from backend.app.services.library_trash import library_trash_service
 from backend.app.services.line_composition import counted, default_options, standard_composition
 from backend.app.services.mesh_preview_types import (
@@ -894,6 +895,9 @@ async def save_3mf_bytes_to_library(
     else:
         file_path, is_external_upload = _resolve_upload_destination(folder, filename)
     await db.commit()
+    if is_external_upload:
+        # The share is the truth: a row whose file vanished from this very place goes first, as a scan would.
+        await retire_vanished_holders(file_path, authority=authority)
     from backend.app.services.library_file_runtime import UploadWritesClosed, upload_writes
 
     try:
@@ -3642,6 +3646,9 @@ async def slice_and_persist(
     # already has a PNG, so it only fills the blanks. Best-effort: returns the
     # bytes unchanged on any render error, so a slice never fails on a thumb.
     await db.commit()  # release destination lookup before file preparation
+    if out_is_external:
+        # The share is the truth: a row whose file vanished from this very place goes first, as a scan would.
+        await retire_vanished_holders(out_path, authority=ingest_authority)
     await preview_disk(out_path.write_bytes, sliced_bytes)
 
     prepared = await _prepare_library_source(out_path, out_filename)
@@ -4247,6 +4254,9 @@ async def store_library_upload(
     # reaches disk only after the checks pass (#1401).
     validate_print_file_upload(filename, content)
     await db.commit()
+    if is_external_upload:
+        # The share is the truth: a row whose file vanished from this very place goes first, as a scan would.
+        await retire_vanished_holders(file_path, authority=authority)
     # Off the event loop: written here, a large file held every request, socket push and MQTT callback for seconds
     # (a 505 MiB upload froze the server for ~2 s, OrcaBamDude P7 risk audit 2026-11-08).
     from backend.app.services.library_file_runtime import UploadWritesClosed, upload_writes
@@ -4258,9 +4268,8 @@ async def store_library_upload(
 
     from backend.app.services.library_file_runtime import get_library_file_runtime
 
-    file_hash = (await get_library_file_runtime().hash(file_path, root=file_path.parent))["digest"]
-
     try:
+        file_hash = (await get_library_file_runtime().hash(file_path, root=file_path.parent))["digest"]
         prepared = await _prepare_library_source(file_path, filename)
         metadata = prepared.metadata
         thumbnail_path = await _publish_prepared_thumbnail(prepared)

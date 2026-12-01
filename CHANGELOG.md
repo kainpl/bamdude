@@ -402,6 +402,10 @@
 
 ### Fixed
 
+- **A file written to a linked folder takes the place of an entry whose file had disappeared from there.** When a file the library listed in a linked (external) folder was gone from the share, a new upload, slice or assembly under the same name was written to that path while the old entry stayed and pointed at it too — and the next scan gave the old entry the new file. The old entry is now removed first, exactly as a scan removes a file that is gone; when the share cannot be read, nothing is removed and the file is not written.
+
+- **An upload that fails while its file is being checked no longer leaves the file behind** in the library's storage, where nothing pointed at it.
+
 - **Installing on Windows with Python 3.14 works again.** lxml 6.2.1 came out without a Windows build for Python 3.14, so a fresh install or an update there tried to compile it and failed; that one release is now skipped and 6.2.0 is installed instead.
 
 - **"Cleanup stored 3MF files" clears the age its preview counts.** On the Archives page the button ran with the age still being typed, while the count on it came from the age before; it now waits for the preview of the age in the field and clears that age.
