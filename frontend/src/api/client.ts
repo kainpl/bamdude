@@ -5433,6 +5433,8 @@ export interface AppSettings {
   pause_warning_minutes: number;
   // Minutes a completed print may stay unchecked before its one reminder (5…10080)
   outcome_reminder_after_minutes: number;
+  // Hours between repeated warnings about a plug whose energy counter stays stalled (0 = warn once)
+  plug_stall_reminder_hours?: number;
   // Inventory low stock threshold
   low_stock_threshold: number;
   // Session policy (#1706, adapted): admin ceiling on session lifetime in hours (default 720 = 30d)

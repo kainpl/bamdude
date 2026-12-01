@@ -322,6 +322,13 @@ class AppSettings(BaseModel):
     plug_power_sample_seconds: int = Field(
         default=60, description="How often plugs that do not report on their own are read for history"
     )
+    # The stalled-plug inbox warning repeats this often while its episode stays open; 0 = once per episode.
+    plug_stall_reminder_hours: int = Field(
+        default=24,
+        ge=0,
+        le=720,
+        description="Hours between repeated warnings about a plug whose energy counter stays stalled; 0 = warn once",
+    )
     printer_sensor_history_retention_days: int = Field(
         default=30, description="Number of days to keep printer heater (nozzle/bed/chamber) history data"
     )
@@ -1028,6 +1035,7 @@ class AppSettingsUpdate(BaseModel):
     plug_power_history_retention_days: int | None = Field(default=None, ge=1, le=365)
     sensor_history_retention_days: int | None = Field(default=None, ge=1, le=365)
     plug_power_sample_seconds: int | None = Field(default=None, ge=10, le=3600)
+    plug_stall_reminder_hours: int | None = Field(default=None, ge=0, le=720)
     printer_sensor_history_retention_days: int | None = Field(default=None, ge=1)
     prefer_lowest_filament: bool | None = None
     queue_shortest_first: bool | None = None

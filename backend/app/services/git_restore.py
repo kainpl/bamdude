@@ -410,6 +410,7 @@ _RESTORABLE_SETTING_KEYS = frozenset(
         "plug_power_history_retention_days",
         "sensor_history_retention_days",
         "plug_power_sample_seconds",
+        "plug_stall_reminder_hours",
         "printer_sensor_history_retention_days",
         "prefer_lowest_filament",
         "queue_shortest_first",

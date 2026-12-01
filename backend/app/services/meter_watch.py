@@ -58,6 +58,24 @@ MAX_POWER_ROWS = 200_000
 CHUNK_ROWS = 2_000
 
 EVENT = "plug_meter_stalled"
+#: How often the warning repeats while an episode stays open (owner, 2026-12-01); 0 = once per episode.
+REMINDER_SETTING = "plug_stall_reminder_hours"
+DEFAULT_REMINDER_HOURS = 24
+
+
+async def reminder_interval(db) -> timedelta | None:
+    """The repeat interval of an open episode's warning, or ``None`` for one warning per episode.
+
+    Total by construction: read from a background loop, where an exception is a watch that quietly stops.
+    """
+    from backend.app.api.routes.settings import get_setting
+
+    try:
+        raw = await get_setting(db, REMINDER_SETTING)
+        hours = DEFAULT_REMINDER_HOURS if raw is None or str(raw).strip() in ("", "None") else int(raw)
+    except (TypeError, ValueError):
+        hours = DEFAULT_REMINDER_HOURS
+    return timedelta(hours=hours) if hours > 0 else None
 
 
 class BudgetExceeded(Exception):
@@ -481,16 +499,30 @@ class MeterWatch:
                         )
                     )
                 ).scalar_one_or_none()
-                await self.apply(db, plug, detection, incident, now, history.counters)
+                await self.apply(
+                    db, plug, detection, incident, now, history.counters, remind_every=await reminder_interval(db)
+                )
                 plug.meter_watch_cursor = naive_utc(latest)
                 await db.commit()
         return True
 
-    async def apply(self, db, plug, detection: Detection, incident, now: datetime, counters=()) -> None:
+    async def apply(
+        self,
+        db,
+        plug,
+        detection: Detection,
+        incident,
+        now: datetime,
+        counters=(),
+        *,
+        remind_every: timedelta | None = None,
+    ) -> None:
         """Open, extend or close the plug's episode from one detection. The caller commits.
 
         ``counters`` are the points the detection read: the next rise after the episode closes it
-        (``rise_after``), whatever the window proves about the stretch before it.
+        (``rise_after``), whatever the window proves about the stretch before it. ``remind_every``: an
+        episode that stays open warns again once this long has passed since its last warning (the
+        sweep's setting; ``None`` = one warning per episode).
         """
         from backend.app.models.smart_plug_meter_incident import SmartPlugMeterIncident
 
@@ -508,6 +540,13 @@ class MeterWatch:
                     last = next((s for s in reversed(detection.suspicious) if s.total_kwh == incident.total_kwh), None)
                     if last is not None and as_utc(last.end) > as_utc(incident.flat_until):
                         incident.flat_until = naive_utc(last.end)
+                    if remind_every is not None:
+                        warned = as_utc(incident.notified_at or incident.opened_at)
+                        if as_utc(now) - warned >= remind_every:
+                            # Still stalled: the warning repeats, in the same transaction as its stamp.
+                            incident.notified_at = naive_utc(now)
+                            await db.flush()
+                            await _notify(db, plug, incident)
                     return
                 incident.status, incident.closed_at, incident.close_reason = "closed", naive_utc(now), "recovered"
                 await db.flush()  # the closed row leaves the one-active index before a new one may enter it
@@ -531,6 +570,7 @@ class MeterWatch:
                 "samples": series.integral.samples,
             },
             notified=True,
+            notified_at=naive_utc(now),
         )
         db.add(incident)
         await db.flush()

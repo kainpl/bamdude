@@ -550,6 +550,7 @@ def _parse_stored(key: str, value: str):
         "inbox_retention_days",
         "pause_warning_minutes",
         "outcome_reminder_after_minutes",
+        "plug_stall_reminder_hours",
         "printer_sensor_history_retention_days",
         "archive_3mf_retention_days",
         "log_retention_days",

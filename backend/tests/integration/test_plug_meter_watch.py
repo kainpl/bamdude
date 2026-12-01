@@ -1055,7 +1055,7 @@ async def test_a_racing_episode_is_adopted_not_doubled(db_session, factory, monk
     plug = await _plug(db_session)
     real_apply = watch.MeterWatch.apply
 
-    async def racing_apply(self, db, plug_, detection, incident, now_, counters=()):
+    async def racing_apply(self, db, plug_, detection, incident, now_, counters=(), **kwargs):
         await db.execute(
             text(
                 "INSERT INTO smart_plug_meter_incidents (plug_id, source_id, status, opened_at, flat_since, "
@@ -1064,7 +1064,7 @@ async def test_a_racing_episode_is_adopted_not_doubled(db_session, factory, monk
             {"p": plug_.id, "s": TOKEN, "t": _naive(now_), "n": True},
         )
         await db.commit()
-        await real_apply(self, db, plug_, detection, incident, now_, counters)
+        await real_apply(self, db, plug_, detection, incident, now_, counters, **kwargs)
 
     monkeypatch.setattr(watch.MeterWatch, "apply", racing_apply)
     integral = Integration(0.2, 3600, 3600, 60, 60, 0, 0, ())
@@ -1607,11 +1607,11 @@ async def test_review_r2_a_policy_change_cannot_land_between_the_check_and_the_c
     real_apply = watch.MeterWatch.apply
     route = {}
 
-    async def apply_while_the_route_tries(self, db, plug_, detection, incident, now_, counters=()):
+    async def apply_while_the_route_tries(self, db, plug_, detection, incident, now_, counters=(), **kwargs):
         route["task"] = asyncio.create_task(_change_policy(real_sessions, plug_.id, meter_min_expected_wh=500))
         await asyncio.sleep(0.2)
         route["blocked"] = not route["task"].done()
-        await real_apply(self, db, plug_, detection, incident, now_, counters)
+        await real_apply(self, db, plug_, detection, incident, now_, counters, **kwargs)
 
     monkeypatch.setattr(watch.MeterWatch, "apply", apply_while_the_route_tries)
     assert await MeterWatch()._evaluate_plug(real_sessions, plug.id, 60) is True
@@ -2004,3 +2004,56 @@ async def test_a_print_ending_after_the_recovery_opens_no_second_episode(db_sess
     # A stall the counter has not left yet is still opened from a print, as before.
     ongoing = Detection("suspicious", [series])
     assert await watch.open_incident_from_print(factory, plug, ongoing, now) is not None
+
+
+@pytest.mark.parametrize(("hours", "repeats"), [(None, True), ("24", True), ("0", False)])
+async def test_an_open_episode_warns_again_once_a_day(db_session, factory, hours, repeats):
+    """Owner, 2026-12-01: while the counter stays stalled the warning repeats every
+    ``plug_stall_reminder_hours`` (24 by default); 0 keeps one warning per episode."""
+    from backend.app.models.settings import Settings
+
+    if hours is not None:
+        db_session.add(Settings(key="plug_stall_reminder_hours", value=hours))
+    now = datetime.now(timezone.utc)
+    plug = await _plug(db_session)
+    await _user(db_session)
+    await _power(db_session, plug.id, now - timedelta(hours=3), now, 200.0)
+    for minutes in (180, 120, 90):
+        await _snapshot(db_session, plug.id, now - timedelta(minutes=minutes), 10.0)
+    assert await MeterWatch().sweep(factory, 60, force=True) == 1
+    incident = (await db_session.execute(select(SmartPlugMeterIncident))).scalar_one()
+    assert incident.notified_at is not None
+    assert await _inbox_rows(db_session) == 1
+
+    # A day later the counter still has not moved.
+    incident.notified_at = _naive(now - timedelta(hours=25))
+    await db_session.commit()
+    await _snapshot(db_session, plug.id, now - timedelta(minutes=60), 10.0)
+    assert await MeterWatch().sweep(factory, 60, force=True) == 1
+    assert await _inbox_rows(db_session) == (2 if repeats else 1)
+    await db_session.refresh(incident)
+    assert incident.status == "active"
+    if repeats:
+        assert now - incident.notified_at.replace(tzinfo=timezone.utc) < timedelta(minutes=5)
+
+    # The next point, minutes later: not a day since the last warning.
+    await _snapshot(db_session, plug.id, now - timedelta(minutes=30), 10.0)
+    assert await MeterWatch().sweep(factory, 60, force=True) == 1
+    assert await _inbox_rows(db_session) == (2 if repeats else 1)
+
+
+async def test_an_episode_from_before_m278_counts_its_first_warning_from_its_opening(db_session, factory):
+    """No ``notified_at`` (an episode opened before the column): its one warning went out at ``opened_at``."""
+    now = datetime.now(timezone.utc)
+    plug = await _plug(db_session)
+    await _user(db_session)
+    await _power(db_session, plug.id, now - timedelta(hours=3), now, 200.0)
+    for minutes in (180, 120, 90):
+        await _snapshot(db_session, plug.id, now - timedelta(minutes=minutes), 10.0)
+    assert await MeterWatch().sweep(factory, 60, force=True) == 1
+    incident = (await db_session.execute(select(SmartPlugMeterIncident))).scalar_one()
+    incident.notified_at, incident.opened_at = None, _naive(now - timedelta(hours=2))
+    await db_session.commit()
+    await _snapshot(db_session, plug.id, now - timedelta(minutes=60), 10.0)
+    assert await MeterWatch().sweep(factory, 60, force=True) == 1
+    assert await _inbox_rows(db_session) == 1

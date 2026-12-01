@@ -1398,6 +1398,7 @@ export function SettingsPage() {
       (baseline.bed_cooled_threshold ?? 35) !== (localSettings.bed_cooled_threshold ?? 35) ||
       (baseline.pause_warning_minutes ?? 5) !== (localSettings.pause_warning_minutes ?? 5) ||
       (baseline.outcome_reminder_after_minutes ?? 60) !== (localSettings.outcome_reminder_after_minutes ?? 60) ||
+      (baseline.plug_stall_reminder_hours ?? 24) !== (localSettings.plug_stall_reminder_hours ?? 24) ||
       baseline.ams_humidity_good !== localSettings.ams_humidity_good ||
       baseline.ams_humidity_fair !== localSettings.ams_humidity_fair ||
       baseline.ams_temp_good !== localSettings.ams_temp_good ||
@@ -1527,6 +1528,7 @@ export function SettingsPage() {
         bed_cooled_threshold: localSettings.bed_cooled_threshold,
         pause_warning_minutes: localSettings.pause_warning_minutes,
         outcome_reminder_after_minutes: localSettings.outcome_reminder_after_minutes,
+        plug_stall_reminder_hours: localSettings.plug_stall_reminder_hours,
         ams_humidity_good: localSettings.ams_humidity_good,
         ams_humidity_fair: localSettings.ams_humidity_fair,
         ams_temp_good: localSettings.ams_temp_good,
@@ -4962,6 +4964,33 @@ export function SettingsPage() {
               serve plugs, so this is where an operator looks for it, and the tab
               strip is already eleven entries long. */}
           <ZigbeeCoordinatorCard onAdoptSensor={setAdoptSensorDevice} />
+
+          {/* A stalled energy counter warns once per episode, then again this often while it stays stalled. */}
+          <Card className="mb-4">
+            <CardContent>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <label htmlFor="plug-stall-reminder-hours" className="block text-sm text-white">
+                    {t('settings.plugStallReminderHours')}
+                  </label>
+                  <p className="text-xs text-bambu-gray mt-1">{t('settings.plugStallReminderHoursHelp')}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <NumberInput
+                    id="plug-stall-reminder-hours"
+                    min={0}
+                    max={720}
+                    step={1}
+                    value={localSettings.plug_stall_reminder_hours ?? 24}
+                    onChange={(v) => updateSetting('plug_stall_reminder_hours', Math.round(v))}
+                    fallback={24}
+                    className="w-24 px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none text-center"
+                  />
+                  <span className="text-bambu-gray">{t('settings.plugStallReminderHoursUnit')}</span>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
 
           {/* Energy Summary Card */}
           {smartPlugs && smartPlugs.length > 0 && (

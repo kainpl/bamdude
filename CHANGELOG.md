@@ -230,6 +230,8 @@
 
 ### Changed
 
+- **A stalled plug keeps reminding you.** The in-app warning about a plug whose energy counter stopped used to come once per stall, however long the plug stayed hung. It now comes back every 24 hours until the counter moves again; *Repeat the stalled-plug warning every* on Settings → Smart Plugs changes the interval, and 0 keeps one warning per stall.
+
 - **Installs and updates put in place the exact versions that were tested.** `requirements.lock` pins every Python package for Linux, Windows and macOS, and Docker, `install.sh`, `update.sh`, the in-app update and the Windows installer install it instead of the newest release of the day, so a package published that morning can no longer break an install or an update (as `lxml` 6.2.1, without Windows builds for Python 3.14, did). A manual install or update runs `pip install -r requirements.lock`.
 
 - **The MCP card sits under the API keys.** In **Settings → API Keys** it is now at the bottom of the left column, below the keys, instead of across the top of the page; the credential reissue notice opens the left column.
