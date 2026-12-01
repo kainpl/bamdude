@@ -231,9 +231,18 @@ async def find_reusable_row(
     return None
 
 
-def first_visible(rows, access: LibraryReadAccess) -> LibraryFile | None:
-    """The first of ``rows`` the actor may see — the reuse rule for keys other than content (a source URL)."""
-    return next((row for row in rows if access.allows(row)), None)
+def visible_clause(access: LibraryReadAccess):
+    """``access`` as SQL over ``LibraryFile`` — the reuse rule for keys other than content (a source URL), so a
+    lookup (and its row lock) reaches only rows the actor may see."""
+    from sqlalchemy import false, true
+
+    from backend.app.models.library import owner_scope_clause
+
+    if access.scope == "all":
+        return true()
+    if access.scope == "own":
+        return owner_scope_clause(access.user_id)
+    return false()
 
 
 async def prepare_reuse(db, *, content_hash: str, access: LibraryReadAccess):

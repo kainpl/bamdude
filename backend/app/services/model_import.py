@@ -55,7 +55,7 @@ from sqlalchemy.orm import selectinload
 from backend.app.core.permissions import Permission
 from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.services.library_folder_access import FolderActor
-from backend.app.services.library_ingest import IngestResult, first_visible, read_access
+from backend.app.services.library_ingest import IngestResult, read_access, visible_clause
 from backend.app.services.model_providers.base import (
     ModelProvider,
     ProviderDownloadInfo,
@@ -326,11 +326,14 @@ async def import_resource(
     # Dedupe check upfront so we don't burn bandwidth re-downloading. Only an
     # import the caller may see counts: a hidden one of the same resource leaves
     # this import to become a row of the caller's own.
-    existing_row = first_visible(
-        (
-            await db.scalars(LibraryFile.active().where(LibraryFile.source_url == source_url).order_by(LibraryFile.id))
-        ).all(),
-        await read_access(db, authority=await fresh_authority()),
+    existing_row = await db.scalar(
+        LibraryFile.active()
+        .where(
+            LibraryFile.source_url == source_url,
+            visible_clause(await read_access(db, authority=await fresh_authority())),
+        )
+        .order_by(LibraryFile.id)
+        .limit(1)
     )
     if existing_row is not None:
         await guard(db, authority, permissions=(Permission.LIBRARY_UPLOAD.value,))

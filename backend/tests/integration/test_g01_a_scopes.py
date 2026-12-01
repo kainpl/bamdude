@@ -403,3 +403,57 @@ async def test_timeline_scopes_printer_foreign_key_before_queue_limit(async_clie
     response = await async_client.get(f"/api/v1/projects/{project.id}/timeline?limit=1", headers={"X-API-Key": key})
     assert response.status_code == 200, response.text
     assert [row["metadata"]["queue_item_id"] for row in response.json()] == [visible.id]
+
+
+@pytest.mark.parametrize("door", ["upload", "generated"])
+async def test_a_name_a_hidden_row_holds_on_a_share_stays_taken_with_its_file_gone(
+    db_session, isolated_archive_dir, tmp_path, door
+):
+    """Codex r1: skipping a hidden row must not let the arrival write into that row's path.
+    A row whose file vanished from the share still holds its name: an upload is told the name
+    is taken, generated output takes the next number, and the hidden row's file stays gone."""
+    import hashlib
+
+    from backend.app.models.library import LibraryFolder
+
+    share = tmp_path / "share"
+    share.mkdir()
+    folder = LibraryFolder(name="nas", is_external=True, external_path=str(share), external_readonly=False)
+    db_session.add(folder)
+    owner = await _user(db_session, "share-owner", ["library:read_all", "library:upload"])
+    viewer = await _user(db_session, "share-viewer", ["library:read_own", "library:upload"])
+    content = _3mf()
+    gone = share / "clip.3mf"
+    hidden = LibraryFile(
+        filename="clip.3mf",
+        file_path=str(gone),
+        file_type="3mf",
+        file_size=len(content),
+        file_hash=hashlib.sha256(content).hexdigest(),
+        folder_id=folder.id,
+        is_external=True,
+        created_by_id=owner.id,
+    )
+    db_session.add(hidden)
+    await db_session.commit()
+    await db_session.refresh(folder)
+    hidden_id = hidden.id
+    kwargs = {
+        "authority": Authority.user(viewer.id, capture=await mint_test_authority(db_session, username=viewer.username)),
+        "created_by_id": viewer.id,
+    }
+
+    if door == "upload":
+        with pytest.raises(HTTPException) as taken:
+            await store_library_upload(db_session, filename="clip.3mf", content=content, target_folder=folder, **kwargs)
+        assert taken.value.status_code == 409
+        assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 1
+    else:
+        result = await save_3mf_bytes_to_library(
+            db_session, filename="clip.3mf", content=content, folder=folder, destination="unique", **kwargs
+        )
+        assert result.outcome == "created" and result.file.id != hidden_id
+        assert result.file.filename == "clip (2).3mf"
+        assert (share / "clip (2).3mf").read_bytes() == content
+    assert not gone.exists()
+    assert (await db_session.get(LibraryFile, hidden_id, populate_existing=True)).file_path == str(gone)

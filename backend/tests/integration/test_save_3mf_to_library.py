@@ -175,12 +175,9 @@ class TestSourceUrlDedupe:
         write.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_url_probe_keeps_hidden_refusal_despite_attribution_override(self, db_session, monkeypatch):
-        from unittest.mock import Mock
-
-        from fastapi import HTTPException
-
-        from backend.app.api.routes import library
+    async def test_attribution_override_does_not_reach_a_hidden_url_row(self, db_session, isolated_archive_dir):
+        """An attribution id naming the hidden row's owner grants no read: the caller's own
+        authority decides, the hidden row is skipped, and the import becomes the caller's own row."""
         from backend.app.models.group import Group
         from backend.app.models.user import User
         from backend.tests.auth_helpers import mint_test_authority
@@ -200,20 +197,25 @@ class TestSourceUrlDedupe:
         )
         db_session.add(row)
         await db_session.commit()
+        row_id, owner_id, viewer_id = row.id, owner.id, viewer.id
         authority = await mint_test_authority(db_session, username=viewer.username)
-        write = Mock(side_effect=AssertionError("Hidden URL must be refused before bytes"))
-        monkeypatch.setattr(library, "_write_upload", write)
-        with pytest.raises(HTTPException) as refusal:
-            await save_3mf_bytes_to_library(
-                db_session,
-                content=b"corrupt 3mf",
-                filename="other.3mf",
-                source_url=row.source_url,
-                created_by_id=owner.id,
-                authority=authority,
-            )
-        assert (refusal.value.status_code, refusal.value.detail) == (400, {"code": "source_unavailable"})
-        write.assert_not_called()
+        result = await save_3mf_bytes_to_library(
+            db_session,
+            content=_minimal_3mf_bytes(),
+            filename="other.3mf",
+            source_url=row.source_url,
+            created_by_id=owner_id,
+            authority=authority,
+        )
+        assert result.outcome == "created"
+        assert result.file.id != row_id
+        assert result.file.created_by_id == viewer_id
+        hidden = await db_session.get(LibraryFile, row_id, populate_existing=True)
+        assert (hidden.file_path, hidden.filename, hidden.created_by_id) == (
+            "untouched.3mf",
+            "hidden-canary.3mf",
+            owner_id,
+        )
 
     @pytest.mark.asyncio
     @pytest.mark.integration
