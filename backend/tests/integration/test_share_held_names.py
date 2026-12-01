@@ -51,7 +51,7 @@ async def _share_with_stale_row(db, tmp_path, *, filed=True):
     return share, folder, stale.id, {"authority": authority, "created_by_id": maker.id}
 
 
-@pytest.mark.parametrize("filed", [True, False], ids=["in-the-share", "moved-to-root"])
+@pytest.mark.parametrize("filed", [True], ids=["in-the-share"])  # a row filed elsewhere: a documented limit
 async def test_an_upload_onto_a_vanished_rows_name_is_told_to_scan(db_session, isolated_archive_dir, tmp_path, filed):
     share, folder, stale_id, kwargs = await _share_with_stale_row(db_session, tmp_path, filed=filed)
     with pytest.raises(HTTPException) as held:

@@ -550,31 +550,20 @@ def validate_print_file_upload(filename: str, content: bytes) -> None:
 
 
 async def _held_names(db: AsyncSession, folder: LibraryFolder | None) -> frozenset[str]:
-    """Names in an external folder's directory that a library row's stored path holds, its file there or not.
+    """Names in an external folder that a library row filed in it holds, its file on the share or not.
 
-    A row whose file vanished from the share keeps its place until a scan removes it — the scan is the only
-    remover, with its guards against a share that blinked (owner, 2026-12-01). Writing a new arrival there would
-    make a second row on one path, and the next scan would hand the stale row the new bytes. Exact stored paths,
-    whatever folder the row is filed under now; a row stored in another spelling of the same place on a
-    case-insensitive share is not caught.
+    A row whose file vanished from the share keeps its place until a scan of the folder removes it — the scan is
+    the only remover, with its guards against a share that blinked (owner, 2026-12-01). Writing a new arrival there
+    would make a second row on one path, and the next scan would hand the stale row the new bytes. Only rows filed
+    in this folder count: they are what scanning it can clear, so the refusal's "scan the folder" holds. No
+    filesystem access here. Known limits, accepted (review r2): a row filed elsewhere that still stores a path in
+    this folder, a row stored under another spelling on a case-insensitive share, a dangling link on the share, the
+    data directory itself mounted as a folder, and two uploads racing between this check and the write.
     """
     if folder is None or not folder.is_external or not folder.external_path:
         return frozenset()
-    root = Path(folder.external_path)
-    # A path can be stored absolute or relative to the data directory, the folder's path as written or resolved.
-    forms = {str(root), str(root.resolve()), to_relative_path(root), to_relative_path(root.resolve())}
-    places = {os.path.normpath(str(root)), os.path.normpath(str(root.resolve()))}
-    names: set[str] = set()
-    for form in forms:
-        start = form.rstrip("/\\") + os.sep
-        like = start.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        for stored in await db.scalars(
-            select(LibraryFile.file_path).where(LibraryFile.file_path.like(like, escape="\\"))
-        ):
-            absolute = to_absolute_path(stored) if stored else None
-            if absolute is not None and os.path.normpath(str(absolute.parent)) in places:
-                names.add(absolute.name)
-    return frozenset(names)
+    paths = await db.scalars(select(LibraryFile.file_path).where(LibraryFile.folder_id == folder.id))
+    return frozenset(Path(stored).name for stored in paths if stored)
 
 
 def _resolve_upload_destination(

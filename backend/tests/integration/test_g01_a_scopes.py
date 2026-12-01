@@ -407,7 +407,7 @@ async def test_timeline_scopes_printer_foreign_key_before_queue_limit(async_clie
 
 
 @pytest.mark.parametrize("door", ["upload", "generated"])
-@pytest.mark.parametrize("filed", ["in-the-share", "moved-to-root"])
+@pytest.mark.parametrize("filed", ["in-the-share"])  # a row filed elsewhere: a documented limit
 async def test_an_arrival_on_a_hidden_rows_vanished_file_never_shares_its_path(
     db_session, isolated_archive_dir, tmp_path, door, filed
 ):
