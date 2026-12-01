@@ -13426,8 +13426,11 @@ export default {
   failureDetection: {
     evidence: {
       save: 'Save detection frames',
-      saveHint: 'Off by default. Save the original analysed JPEG locally, including in backups. Turning this off keeps existing frames.',
+      saveHint: 'Off by default. Saves the original JPEG of a check only when the ML model found something in it or its verdict is a warning or failure — not every frame checked. While nothing is found, the history stays empty even though detection runs. Saved frames are kept locally and go into backups. Turning this off keeps existing frames.',
       recent: 'Recent signals', saved: 'Saved frames',
+      emptyRecent: 'No signals yet. Only checks where the ML model found something, or whose verdict was a warning or failure, are listed here; a check that found nothing is not. An empty list says nothing about how the prints are going.',
+      emptySaved: 'No saved frames. Only checks where the ML model found something, or whose verdict was a warning or failure, are saved; a check that found nothing is not. An empty list says nothing about how the prints are going or whether saving works.',
+      savingOff: 'Saving detection frames is off: no new frames are saved. Frames saved earlier stay until they expire or are cleared.',
       retention: 'Up to 15 days, 1 GB and 10,000 events. When full, safe frames are removed first, then warnings, then the oldest failures. A full pinned store may skip new frames.',
       oldest: 'Oldest saved frame: {{date}}',
       storageWarning: 'Some frames could not be saved ({{count}} skipped). Live detection and its actions continue.',
@@ -13485,6 +13488,8 @@ export default {
     noActivePrints: 'No prints currently running.',
     notChecking: 'not checking',
     starting: 'starting',
+    framesChecked: 'checked: {{count}}',
+    framesCheckedHint: 'Frames checked during this print. Not every checked frame is saved: the detection history below shows which ones were.',
     historyTitle: 'Detection history',
     noHistory: 'No detections yet.',
     provider: 'Provider',

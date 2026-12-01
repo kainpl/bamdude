@@ -11,10 +11,12 @@ import { Modal } from './Modal';
 
 type Selection = { printer: number; id: string };
 
-export function ObicoHistoryPanel({ recent, printers, storage, onRefresh }: {
+export function ObicoHistoryPanel({ recent, printers, storage, saving, onRefresh }: {
   recent: ObicoDetectionEvent[];
   printers: { id: number; name: string }[];
   storage?: ObicoStatus['storage'];
+  /** The saved setting: false says no new frames are saved; unknown says nothing. */
+  saving?: boolean;
   onRefresh: () => void;
 }) {
   const { t } = useTranslation();
@@ -70,6 +72,7 @@ export function ObicoHistoryPanel({ recent, printers, storage, onRefresh }: {
           ? 'failureDetection.evidence.cleanupWarning' : 'failureDetection.evidence.storageWarning', { count: dropped })}
       </p>}
       {tab === 'saved' && <>
+        {saving === false && <p className="text-sm text-bambu-gray" role="status">{t('failureDetection.evidence.savingOff')}</p>}
         <p className="text-xs text-bambu-gray">{t('failureDetection.evidence.retention')}</p>
         {saved.data?.oldest_saved_at && <p className="text-xs text-bambu-gray">{t('failureDetection.evidence.oldest', {
           date: new Date(saved.data.oldest_saved_at).toLocaleString() })}</p>}
@@ -79,7 +82,8 @@ export function ObicoHistoryPanel({ recent, printers, storage, onRefresh }: {
         : tab === 'saved' && saved.isError ? <div role="alert" className="text-sm text-red-700 dark:text-red-400">
           {saved.error.message}<Button variant="ghost" onClick={refresh}>{t('common.refresh')}</Button>
         </div>
-        : !items.length ? <p className="text-sm text-bambu-gray">{t('failureDetection.noHistory')}</p>
+        : !items.length ? <p className="text-sm text-bambu-gray">{t(tab === 'recent'
+          ? 'failureDetection.evidence.emptyRecent' : 'failureDetection.evidence.emptySaved')}</p>
         : <div className="max-h-96 overflow-y-auto space-y-2">
           {items.map((event, index) => <div key={event.id ?? index} className="border-b border-bambu-dark-tertiary py-2 min-w-0">
             <div className="flex items-start justify-between gap-2">

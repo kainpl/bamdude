@@ -52,6 +52,16 @@ describe('FailureDetectionSettings — Test Connection', () => {
     expect(screen.queryByText(/0\.000/)).toBeNull();
   });
 
+  it('names the frame counter as frames checked, not frames saved', async () => {
+    vi.spyOn(api, 'getObicoStatus').mockResolvedValue({
+      is_running: true, last_error: null, thresholds: { low: 0.38, high: 0.78 }, history: [], enabled: true,
+      per_printer: { 1: { class: 'safe', frame_count: 42, score: 0.012, error: null } },
+    } as never);
+    render(<FailureDetectionSettings />);
+    const cell = await screen.findByText('safe (0.012, checked: 42)');
+    expect(cell.getAttribute('title')).toMatch(/Not every checked frame is saved/);
+  });
+
   it('tests opaque saved URLs and saved tokens by omission without saving a reconstructed URL', async () => {
     vi.spyOn(api, 'getSettings').mockResolvedValue({
       obico_enabled: true, obico_ml_url: '', obico_ml_url_opaque: true, obico_ml_url_configured: true,

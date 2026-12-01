@@ -425,9 +425,10 @@ export function ObicoSettings() {
                         return (
                           <div key={pid} className="flex justify-between gap-2">
                             <span className="text-white">{printer?.name ?? `Printer ${pid}`}</span>
-                            <span className={`font-mono text-right ${colorClass}`} title={info.error ?? undefined}>
+                            <span className={`font-mono text-right ${colorClass}`}
+                              title={info.error ?? (verdict ? t('failureDetection.framesCheckedHint') : undefined)}>
                               {verdict
-                                ? `${info.class} (${info.score.toFixed(3)}, ${info.frame_count}f)`
+                                ? `${info.class} (${info.score.toFixed(3)}, ${t('failureDetection.framesChecked', { count: info.frame_count })})`
                                 : info.class === 'error'
                                   ? t('failureDetection.notChecking')
                                   : t('failureDetection.starting')}
@@ -444,7 +445,8 @@ export function ObicoSettings() {
         </Card>
 
         <ObicoHistoryPanel recent={status?.history ?? []} printers={printers ?? []}
-          storage={status?.storage} onRefresh={() => { void refetchStatus(); }} />
+          storage={status?.storage} saving={settings?.obico_save_detections}
+          onRefresh={() => { void refetchStatus(); }} />
       </div>
     </div>
   );

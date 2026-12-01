@@ -154,4 +154,22 @@ describe('saved Obico evidence', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Recent signals' }));
     expect(screen.getByText('Frame not saved')).toBeInTheDocument();
   });
+
+  it('explains that an empty history lists only checks that found something', async () => {
+    vi.mocked(api.getObicoHistory).mockResolvedValue({ items: [], next_cursor: null, saved_count: 0, total_count: 0,
+      oldest_saved_at: null });
+    render(<ObicoHistoryPanel recent={[]} printers={[]} saving onRefresh={vi.fn()} />);
+    expect(screen.getByText(/a check that found nothing is not/)).toHaveTextContent(/No signals yet/);
+    fireEvent.click(screen.getByRole('tab', { name: 'Saved frames' }));
+    expect(await screen.findByText(/No saved frames/)).toHaveTextContent(/says nothing about .* whether saving works/);
+    expect(screen.queryByText(/Saving detection frames is off/)).toBeNull();
+  });
+
+  it('says on the saved tab that saving is off, and nothing when the setting is unknown', async () => {
+    const { rerender } = render(<ObicoHistoryPanel recent={[]} printers={[]} saving={false} onRefresh={vi.fn()} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Saved frames' }));
+    expect(await screen.findByText(/Saving detection frames is off/)).toBeInTheDocument();
+    rerender(<ObicoHistoryPanel recent={[]} printers={[]} onRefresh={vi.fn()} />);
+    expect(screen.queryByText(/Saving detection frames is off/)).toBeNull();
+  });
 });

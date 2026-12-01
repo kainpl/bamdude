@@ -248,6 +248,8 @@
 
 - **A full backup restore never turns OctoEverywhere on by itself.** If the restored backup had OctoEverywhere on, it is off after the restore, and every administrator gets an inbox notice to turn it on again if this is the same farm; the key and the other settings are kept. Obico restores as it was.
 
+- **Obico's history says which frames it keeps.** Only a check where the ML model found something, or whose verdict is a warning or failure, appears in *Recent signals* and is saved with *Save detection frames*; a check that found nothing is not, so the history can stay empty while detection runs. The setting's hint and the empty history now say so, the *Saved frames* tab says when saving is off, and the per-print counter on the status card reads *checked: N* — frames checked, not frames saved.
+
 - **Preset lists follow the selected slicer.** Slice and filament calibration use the cloud for the slicer shown in their controls. Assemble project and filament family creation from an existing preset have a slicer switch that starts from the preferred slicer. Local profiles remain available alongside the selected cloud.
 
 - **The cloud preset editor offers material types for your preferred slicer.** Bambu Studio and OrcaSlicer have their own choices. An imported type stays selected even if the other slicer's list omits it.
