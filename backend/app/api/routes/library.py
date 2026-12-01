@@ -549,23 +549,7 @@ def validate_print_file_upload(filename: str, content: bytes) -> None:
         )
 
 
-async def _names_held_in(db: AsyncSession, folder: LibraryFolder | None) -> frozenset[str]:
-    """Names on an external folder that a library row already holds, its file on the share or not.
-
-    A row whose file vanished from the mount still owns its path: writing a new
-    arrival there would give two rows one file (and, when the row is hidden from
-    the writer, repair somebody else's file with the writer's bytes). So a name a
-    row holds is taken, exactly as a name a file on the share holds.
-    """
-    if folder is None or not folder.is_external:
-        return frozenset()
-    paths = (await db.scalars(select(LibraryFile.file_path).where(LibraryFile.folder_id == folder.id))).all()
-    return frozenset(Path(path).name for path in paths if path)
-
-
-def _resolve_upload_destination(
-    target_folder: LibraryFolder | None, filename: str, held: frozenset[str] = frozenset()
-) -> tuple[Path, bool]:
+def _resolve_upload_destination(target_folder: LibraryFolder | None, filename: str) -> tuple[Path, bool]:
     """Resolve the on-disk destination for an uploaded file.
 
     Non-external target: returns ``(<library_files_dir>/<uuid><ext>, False)``.
@@ -573,10 +557,9 @@ def _resolve_upload_destination(
     (preserves the real filename so the file is recognisable on the mount);
     returns ``(dest, True)``. Raises ``HTTPException`` for read-only external
     folders (403), missing/inaccessible/non-writable external paths (400), and
-    filename collisions on the external mount (409) — a file on the share or a
-    name a library row holds (``held``, from :func:`_names_held_in`). See
-    upstream #1112 — previously uploads to writable external folders were
-    silently misrouted to the internal library dir.
+    filename collisions on the external mount (409). See upstream #1112 —
+    previously uploads to writable external folders were silently misrouted to
+    the internal library dir.
     """
     if target_folder is not None and target_folder.is_external:
         if target_folder.external_readonly:
@@ -603,7 +586,7 @@ def _resolve_upload_destination(
             dest.relative_to(ext_dir.resolve())
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid filename") from None
-        if dest.exists() or dest.name in held:
+        if dest.exists():
             raise HTTPException(
                 status_code=409,
                 detail=f"A file named {filename!r} already exists in the external folder",
@@ -613,9 +596,8 @@ def _resolve_upload_destination(
     return get_library_files_dir() / f"{uuid.uuid4().hex}{ext}", False
 
 
-def _unique_external_name(ext_dir: Path, filename: str, held: frozenset[str] = frozenset()) -> str:
-    """``filename``, or the first free ``<stem> (n)<suffix>`` variant — free on the share and of every
-    library row (``held``, see :func:`_names_held_in`).
+def _unique_external_name(ext_dir: Path, filename: str) -> str:
+    """``filename``, or the first free ``<stem> (n)<suffix>`` variant.
 
     Splits on the COMPOUND extension, so re-slicing ``Bidoof.3mf`` yields
     ``Bidoof (2).gcode.3mf`` rather than ``Bidoof.gcode (2).3mf``.
@@ -638,18 +620,14 @@ def _unique_external_name(ext_dir: Path, filename: str, held: frozenset[str] = f
     # safe_join_under rather than ``ext_dir / candidate``: the filename derives
     # from a name read out of a 3MF, so even the first probe must not be able to
     # stat its way outside the mount.
-    while (candidate in held or safe_join_under(ext_dir, candidate, http=False).exists()) and counter < 1000:
+    while safe_join_under(ext_dir, candidate, http=False).exists() and counter < 1000:
         candidate = f"{stem} ({counter}){suffix}"
         counter += 1
     return candidate
 
 
 def _resolve_slice_destination(
-    target_folder: LibraryFolder | None,
-    out_filename: str,
-    *,
-    managed_suffix: str = ".gcode.3mf",
-    held: frozenset[str] = frozenset(),
+    target_folder: LibraryFolder | None, out_filename: str, *, managed_suffix: str = ".gcode.3mf"
 ) -> tuple[Path, bool, str | None]:
     """Where a slice result should be written: ``(path, is_external, reason)``.
 
@@ -685,7 +663,7 @@ def _resolve_slice_destination(
         return managed, False, "external_not_writable"
 
     try:
-        dest = safe_join_under(ext_dir, _unique_external_name(ext_dir, out_filename, held), http=False)
+        dest = safe_join_under(ext_dir, _unique_external_name(ext_dir, out_filename), http=False)
     except PathTraversalError:
         # The name reached us from a 3MF on disk, so this is defensive rather
         # than expected — but a name that escapes the mount must land in managed
@@ -739,18 +717,22 @@ def _stored_file_path(abs_path: Path, is_external: bool) -> str:
     return str(abs_path) if is_external else to_relative_path(abs_path)
 
 
-async def _free_row_name(db, folder_id: int | None, filename: str) -> str:
-    """``filename``, or the first ``<stem> (n)<suffix>`` no active file of that folder carries.
+async def _free_row_name(db, folder_id: int | None, filename: str, access) -> str:
+    """``filename``, or the first ``<stem> (n)<suffix>`` no active file of that folder carries that ``access`` sees.
 
     A managed file's name on disk is a UUID, so two rows of one folder may share a display name; a file BamDude
-    generates must not add a second "jar.3mf" beside the first, which the operator could not tell apart.
+    generates must not add a second "jar.3mf" beside the first, which the operator could not tell apart. Only
+    names the actor can see count: a "(2)" for a hidden file would tell them that file exists.
     """
     stem, suffix = Path(filename).stem, Path(filename).suffix
     in_folder = LibraryFile.folder_id.is_(None) if folder_id is None else LibraryFile.folder_id == folder_id
     taken = set(
         await db.scalars(
             select(LibraryFile.filename).where(
-                LibraryFile.deleted_at.is_(None), in_folder, LibraryFile.filename.startswith(stem, autoescape=True)
+                LibraryFile.deleted_at.is_(None),
+                in_folder,
+                LibraryFile.filename.startswith(stem, autoescape=True),
+                visible_clause(access),
             )
         )
     )
@@ -905,12 +887,12 @@ async def save_3mf_bytes_to_library(
     fallback_reason = None
     if destination == "unique":
         file_path, is_external_upload, fallback_reason = _resolve_slice_destination(
-            folder, filename, managed_suffix=Path(filename).suffix, held=await _names_held_in(db, folder)
+            folder, filename, managed_suffix=Path(filename).suffix
         )
         if is_external_upload:
             filename = file_path.name  # the free name it got on the share
     else:
-        file_path, is_external_upload = _resolve_upload_destination(folder, filename, await _names_held_in(db, folder))
+        file_path, is_external_upload = _resolve_upload_destination(folder, filename)
     await db.commit()
     from backend.app.services.library_file_runtime import UploadWritesClosed, upload_writes
 
@@ -925,9 +907,8 @@ async def save_3mf_bytes_to_library(
 
     from backend.app.services.library_file_runtime import get_library_file_runtime
 
-    file_hash = (await get_library_file_runtime().hash(file_path, root=file_path.parent))["digest"]
-
     try:
+        file_hash = (await get_library_file_runtime().hash(file_path, root=file_path.parent))["digest"]
         prepared = await _prepare_library_source(file_path, filename)
         metadata: dict = prepared.metadata
         thumbnail_path = await _publish_prepared_thumbnail(prepared)
@@ -975,7 +956,13 @@ async def save_3mf_bytes_to_library(
     # boolean the caller was invited to render as a badge while a second row was
     # created anyway.
     try:
-        reusable = await find_reusable_row(db, content_hash=file_hash, access=access, presence=presence)
+        reusable = await find_reusable_row(
+            db,
+            content_hash=file_hash,
+            access=access,
+            presence=presence,
+            written=file_path if is_external_upload else None,
+        )
     except BaseException:
         await db.rollback()
         await _discard_ingest_stage(file_path, thumbnail_path)
@@ -1021,7 +1008,7 @@ async def save_3mf_bytes_to_library(
         swap_compatible, origin = swap_compatibility.classify_external_name(filename), "classifier"
     if destination == "unique" and not is_external_upload:
         try:
-            filename = await _free_row_name(db, folder.id if folder is not None else None, filename)
+            filename = await _free_row_name(db, folder.id if folder is not None else None, filename, access)
         except BaseException:
             await db.rollback()
             await _discard_ingest_stage(file_path, thumbnail_path)
@@ -3636,9 +3623,7 @@ async def slice_and_persist(
     if folder_id is not None:
         folder_result = await db.execute(select(LibraryFolder).where(LibraryFolder.id == folder_id))
         target_folder = folder_result.scalar_one_or_none()
-    out_path, out_is_external, external_fallback = _resolve_slice_destination(
-        target_folder, out_filename, held=await _names_held_in(db, target_folder)
-    )
+    out_path, out_is_external, external_fallback = _resolve_slice_destination(target_folder, out_filename)
     if out_is_external:
         # _unique_external_name may have suffixed it; the library row has to
         # show the name the file actually has on the share, or the two drift.
@@ -3710,6 +3695,7 @@ async def slice_and_persist(
             content_hash=sliced_hash,
             presence=presence,
             access=await read_access(db, user_id=current_user_id, authority=ingest_authority),
+            written=out_path if out_is_external else None,
         )
     except BaseException:
         out_path.unlink(missing_ok=True)
@@ -4257,9 +4243,7 @@ async def store_library_upload(
     file_type = detect_file_type(filename)
     folder_id = target_folder.id if target_folder else None
 
-    file_path, is_external_upload = _resolve_upload_destination(
-        target_folder, filename, await _names_held_in(db, target_folder)
-    )
+    file_path, is_external_upload = _resolve_upload_destination(target_folder, filename)
 
     # Validation sniffs magic bytes, so it runs on the bytes in hand; the file
     # reaches disk only after the checks pass (#1401).
@@ -4312,6 +4296,7 @@ async def store_library_upload(
             content_hash=file_hash,
             presence=presence,
             access=await read_access(db, user_id=created_by_id, authority=authority),
+            written=file_path if is_external_upload else None,
         )
     except BaseException:
         await db.rollback()

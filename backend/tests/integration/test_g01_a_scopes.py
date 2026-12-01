@@ -406,12 +406,14 @@ async def test_timeline_scopes_printer_foreign_key_before_queue_limit(async_clie
 
 
 @pytest.mark.parametrize("door", ["upload", "generated"])
-async def test_a_name_a_hidden_row_holds_on_a_share_stays_taken_with_its_file_gone(
-    db_session, isolated_archive_dir, tmp_path, door
+@pytest.mark.parametrize("filed", ["in-the-share", "moved-to-root"])
+async def test_an_arrival_that_lands_on_a_hidden_rows_missing_file_is_refused_and_removed(
+    db_session, isolated_archive_dir, tmp_path, door, filed
 ):
-    """Codex r1: skipping a hidden row must not let the arrival write into that row's path.
-    A row whose file vanished from the share still holds its name: an upload is told the name
-    is taken, generated output takes the next number, and the hidden row's file stays gone."""
+    """Codex r1/r2: a hidden row of the same content whose file had gone from the share holds that
+    very path. The arrival that just landed there is refused as the taken name (as before rows were
+    skipped) and what it wrote is removed, so the hidden row stays exactly as it was. Decided by the
+    stored file itself, not the row's folder — a row filed elsewhere still holds its path."""
     import hashlib
 
     from backend.app.models.library import LibraryFolder
@@ -422,6 +424,7 @@ async def test_a_name_a_hidden_row_holds_on_a_share_stays_taken_with_its_file_go
     db_session.add(folder)
     owner = await _user(db_session, "share-owner", ["library:read_all", "library:upload"])
     viewer = await _user(db_session, "share-viewer", ["library:read_own", "library:upload"])
+    await db_session.flush()
     content = _3mf()
     gone = share / "clip.3mf"
     hidden = LibraryFile(
@@ -430,7 +433,7 @@ async def test_a_name_a_hidden_row_holds_on_a_share_stays_taken_with_its_file_go
         file_type="3mf",
         file_size=len(content),
         file_hash=hashlib.sha256(content).hexdigest(),
-        folder_id=folder.id,
+        folder_id=folder.id if filed == "in-the-share" else None,
         is_external=True,
         created_by_id=owner.id,
     )
@@ -443,17 +446,64 @@ async def test_a_name_a_hidden_row_holds_on_a_share_stays_taken_with_its_file_go
         "created_by_id": viewer.id,
     }
 
-    if door == "upload":
-        with pytest.raises(HTTPException) as taken:
+    with pytest.raises(HTTPException) as taken:
+        if door == "upload":
             await store_library_upload(db_session, filename="clip.3mf", content=content, target_folder=folder, **kwargs)
-        assert taken.value.status_code == 409
-        assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 1
-    else:
-        result = await save_3mf_bytes_to_library(
-            db_session, filename="clip.3mf", content=content, folder=folder, destination="unique", **kwargs
-        )
-        assert result.outcome == "created" and result.file.id != hidden_id
-        assert result.file.filename == "clip (2).3mf"
-        assert (share / "clip (2).3mf").read_bytes() == content
+        else:
+            await save_3mf_bytes_to_library(
+                db_session, filename="clip.3mf", content=content, folder=folder, destination="unique", **kwargs
+            )
+    assert taken.value.status_code == 409
     assert not gone.exists()
+    assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 1
     assert (await db_session.get(LibraryFile, hidden_id, populate_existing=True)).file_path == str(gone)
+
+
+async def test_a_generated_name_counts_only_the_names_its_maker_can_see(db_session, isolated_archive_dir):
+    """Codex r2: a "(2)" for a hidden file of the same name would tell the maker it exists."""
+    owner = await _user(db_session, "name-owner", ["library:read_all", "library:upload"])
+    viewer = await _user(db_session, "name-maker", ["library:read_own", "library:upload"])
+    await save_3mf_bytes_to_library(db_session, content=_3mf(b"<theirs/>"), filename="jar.3mf", created_by_id=owner.id)
+    kwargs = {
+        "authority": Authority.user(viewer.id, capture=await mint_test_authority(db_session, username=viewer.username)),
+        "created_by_id": viewer.id,
+    }
+    first = await save_3mf_bytes_to_library(
+        db_session, content=_3mf(b"<mine/>"), filename="jar.3mf", destination="unique", **kwargs
+    )
+    assert first.file.filename == "jar.3mf"
+    second = await save_3mf_bytes_to_library(
+        db_session, content=_3mf(b"<mine too/>"), filename="jar.3mf", destination="unique", **kwargs
+    )
+    assert second.file.filename == "jar (2).3mf"
+
+
+async def test_a_failed_hash_leaves_no_file_behind_for_a_hidden_source_address(
+    db_session, isolated_archive_dir, monkeypatch
+):
+    """Codex r2: a hidden-only source address no longer stops the request before the write, so the
+    hash after the write sits inside the clean-up of what was written."""
+    owner = await _user(db_session, "url-owner", ["library:read_all", "library:upload"])
+    viewer = await _user(db_session, "url-viewer", ["library:read_own", "library:upload"])
+    await save_3mf_bytes_to_library(
+        db_session, content=_3mf(), filename="theirs.3mf", created_by_id=owner.id, source_url="https://x.invalid/m"
+    )
+    before = {p for p in get_library_files_dir().rglob("*") if p.is_file()}
+
+    class Broken:
+        async def hash(self, path, **kwargs):
+            raise RuntimeError("file service unavailable")
+
+    monkeypatch.setattr("backend.app.services.library_file_runtime.get_library_file_runtime", lambda: Broken())
+    with pytest.raises(RuntimeError):
+        await save_3mf_bytes_to_library(
+            db_session,
+            content=_3mf(b"<other/>"),
+            filename="mine.3mf",
+            source_url="https://x.invalid/m",
+            created_by_id=viewer.id,
+            authority=Authority.user(
+                viewer.id, capture=await mint_test_authority(db_session, username=viewer.username)
+            ),
+        )
+    assert {p for p in get_library_files_dir().rglob("*") if p.is_file()} == before
