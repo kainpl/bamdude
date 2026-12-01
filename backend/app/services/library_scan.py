@@ -843,6 +843,8 @@ async def remove_vanished(
     It is also what makes an interrupted scan safe: rows go on disk absence, not
     on "this walk did not reach it".
     """
+    from backend.app.api.routes.library import to_absolute_path
+    from backend.app.core.database import async_session
 
     if not found_paths and len(known) >= EMPTY_WALK_GUARD:
         logger.warning(
@@ -864,18 +866,6 @@ async def remove_vanished(
     doomed = [candidate for candidate, present in zip(absent_candidates, presence, strict=True) if not present]
     if not doomed and not folders_emptied:
         return False
-
-    await _purge_vanished_rows(doomed, counters, authority=authority)
-    await _remove_vanished_folders(root, folder_ids, counters, authority=authority)
-    return False
-
-
-async def _purge_vanished_rows(doomed: list[tuple[int, str]], counters: dict[str, int], *, authority=None) -> None:
-    """Purge rows whose file is gone — ``(row id, its absolute path as checked)``. The one way a vanished row
-    leaves the library: the scan's pass and an arrival that takes a vanished row's place both come here.
-    A row that moved since its path was checked is not removed (409)."""
-    from backend.app.api.routes.library import to_absolute_path
-    from backend.app.core.database import async_session
 
     for start in range(0, len(doomed), BATCH_SIZE):
         chunk = doomed[start : start + BATCH_SIZE]
@@ -909,16 +899,9 @@ async def _purge_vanished_rows(doomed: list[tuple[int, str]], counters: dict[str
             await queue_source_release.recount_released_queues(db)
             counters["files_removed"] += len(proofs)
 
-
-async def _remove_vanished_folders(root: Path | None, folder_ids: dict[str, int], counters, *, authority=None) -> None:
-    """Subfolder rows whose directory is gone, deepest first so a parent is only
-    considered once its children have left."""
-    from backend.app.core.database import async_session
-
+    # Subfolder rows whose directory is gone, deepest first so a parent is only
+    # considered once its children have left.
     if root is not None:
-        from backend.app.services.library_file_runtime import get_library_file_runtime
-
-        runtime = get_library_file_runtime()
         folder_presence = {}
         paths = [str(root / rel) for rel in folder_ids if rel]
         for start in range(0, len(paths), 32):
@@ -975,58 +958,6 @@ async def _remove_vanished_folders(root: Path | None, folder_ids: dict[str, int]
             await finish(db)
             counters["folders_removed"] += removed
 
-
-def _place(path) -> str:
-    """Where ``path`` is on disk, compared as a share may compare it: links resolved, case folded."""
-    return os.path.normcase(os.path.realpath(str(path))).casefold()
-
-
-async def retire_vanished_holders(destination: Path, *, authority=None) -> int:
-    """Before an arrival is written to ``destination`` on a share, remove the rows a scan would remove there.
-
-    The share is the truth (owner, 2026-12-01). A row whose stored path is this
-    very place — links resolved, case folded, whatever folder the row is filed
-    under — and whose file is gone from the disk is what the next scan purges as
-    vanished. Left in place, the arrival would become a second row on one path,
-    and the next scan would hand the stale row the new bytes. So it is purged
-    now, the same way (:func:`_purge_vanished_rows`). A row whose file IS there
-    is not stale and is left alone; a failed stat raises, and the arrival is
-    not written. Returns how many rows went.
-    """
-    from backend.app.api.routes.library import to_absolute_path
-    from backend.app.core.database import async_session
-
-    name = Path(destination).name
-    pattern = "%" + name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    async with async_session() as db:
-        rows = (
-            await db.execute(
-                select(LibraryFile.id, LibraryFile.file_path).where(LibraryFile.file_path.ilike(pattern, escape="\\"))
-            )
-        ).all()
-        await db.commit()
-    here = _place(destination)
-    holders = []
-    for row_id, stored in rows:
-        absolute = to_absolute_path(stored)
-        if absolute is not None and _place(absolute) == here:
-            holders.append((row_id, str(absolute)))
-    if not holders:
-        return 0
-    doomed = [holder for holder in holders if await asyncio.to_thread(_gone, holder[1])]
-    if doomed:
-        await _purge_vanished_rows(doomed, {"files_removed": 0}, authority=authority)
-        logger.info("Removed %d library row(s) whose file had vanished before writing %s", len(doomed), destination)
-    return len(doomed)
-
-
-def _gone(path: str) -> bool:
-    """Absent for certain. ``os.path.lexists`` answers False on ANY error — a share that blinked would read as
-    empty — so only "no such file" is absence; every other failure is raised and nothing is removed."""
-    try:
-        os.lstat(path)
-    except FileNotFoundError:
-        return True
     return False
 
 

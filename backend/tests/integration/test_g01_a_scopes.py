@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from backend.app.api.routes.library import get_library_files_dir, save_3mf_bytes_to_library, store_library_upload
@@ -407,12 +408,12 @@ async def test_timeline_scopes_printer_foreign_key_before_queue_limit(async_clie
 
 @pytest.mark.parametrize("door", ["upload", "generated"])
 @pytest.mark.parametrize("filed", ["in-the-share", "moved-to-root"])
-async def test_an_arrival_on_a_hidden_rows_vanished_file_takes_its_place(
+async def test_an_arrival_on_a_hidden_rows_vanished_file_never_shares_its_path(
     db_session, isolated_archive_dir, tmp_path, door, filed
 ):
-    """Owner, 2026-12-01: the share is the truth. A hidden row of the same content whose file had gone
-    from the share is what a scan would purge; an arrival written to that very place purges it first, the
-    same way, and becomes the maker's own row — never a second row on one file. The maker learns nothing."""
+    """Owner, 2026-12-01: a row whose file vanished from a share keeps its place until a scan clears it — also
+    a hidden row of the same content. An upload under its name is told to scan the folder; generated output
+    takes the next free name. Nothing is deleted and no two rows share a path."""
     import hashlib
 
     from backend.app.models.library import LibraryFolder
@@ -439,25 +440,25 @@ async def test_an_arrival_on_a_hidden_rows_vanished_file_takes_its_place(
     db_session.add(hidden)
     await db_session.commit()
     await db_session.refresh(folder)
+    hidden_id = hidden.id
     kwargs = {
         "authority": Authority.user(viewer.id, capture=await mint_test_authority(db_session, username=viewer.username)),
         "created_by_id": viewer.id,
     }
 
     if door == "upload":
-        result = await store_library_upload(
-            db_session, filename="clip.3mf", content=content, target_folder=folder, **kwargs
-        )
+        with pytest.raises(HTTPException) as held:
+            await store_library_upload(db_session, filename="clip.3mf", content=content, target_folder=folder, **kwargs)
+        assert held.value.status_code == 409
     else:
         result = await save_3mf_bytes_to_library(
             db_session, filename="clip.3mf", content=content, folder=folder, destination="unique", **kwargs
         )
-    assert result.outcome == "created"
-    assert result.file.created_by_id == viewer.id
-    assert Path(result.file.file_path).resolve() == gone.resolve()
-    assert gone.read_bytes() == content
-    # By owner, not id: SQLite hands the purged row's id to the next row.
-    assert list(await db_session.scalars(select(LibraryFile.created_by_id))) == [viewer.id]
+        assert (result.outcome, result.file.filename) == ("created", "clip (2).3mf")
+        assert Path(result.file.file_path).resolve() == (share / "clip (2).3mf").resolve()
+    assert not gone.exists()
+    current = await db_session.get(LibraryFile, hidden_id, populate_existing=True)
+    assert (current.file_path, current.created_by_id) == (str(gone), owner.id)
 
 
 async def test_a_generated_name_counts_only_the_names_its_maker_can_see(db_session, isolated_archive_dir):

@@ -139,7 +139,6 @@ from backend.app.services.library_preview import (
     generate as generate_library_preview,
     sliced_preview,
 )
-from backend.app.services.library_scan import retire_vanished_holders
 from backend.app.services.library_trash import library_trash_service
 from backend.app.services.line_composition import counted, default_options, standard_composition
 from backend.app.services.mesh_preview_types import (
@@ -550,7 +549,37 @@ def validate_print_file_upload(filename: str, content: bytes) -> None:
         )
 
 
-def _resolve_upload_destination(target_folder: LibraryFolder | None, filename: str) -> tuple[Path, bool]:
+async def _held_names(db: AsyncSession, folder: LibraryFolder | None) -> frozenset[str]:
+    """Names in an external folder's directory that a library row's stored path holds, its file there or not.
+
+    A row whose file vanished from the share keeps its place until a scan removes it — the scan is the only
+    remover, with its guards against a share that blinked (owner, 2026-12-01). Writing a new arrival there would
+    make a second row on one path, and the next scan would hand the stale row the new bytes. Exact stored paths,
+    whatever folder the row is filed under now; a row stored in another spelling of the same place on a
+    case-insensitive share is not caught.
+    """
+    if folder is None or not folder.is_external or not folder.external_path:
+        return frozenset()
+    root = Path(folder.external_path)
+    # A path can be stored absolute or relative to the data directory, the folder's path as written or resolved.
+    forms = {str(root), str(root.resolve()), to_relative_path(root), to_relative_path(root.resolve())}
+    places = {os.path.normpath(str(root)), os.path.normpath(str(root.resolve()))}
+    names: set[str] = set()
+    for form in forms:
+        start = form.rstrip("/\\") + os.sep
+        like = start.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        for stored in await db.scalars(
+            select(LibraryFile.file_path).where(LibraryFile.file_path.like(like, escape="\\"))
+        ):
+            absolute = to_absolute_path(stored) if stored else None
+            if absolute is not None and os.path.normpath(str(absolute.parent)) in places:
+                names.add(absolute.name)
+    return frozenset(names)
+
+
+def _resolve_upload_destination(
+    target_folder: LibraryFolder | None, filename: str, held: frozenset[str] = frozenset()
+) -> tuple[Path, bool]:
     """Resolve the on-disk destination for an uploaded file.
 
     Non-external target: returns ``(<library_files_dir>/<uuid><ext>, False)``.
@@ -592,13 +621,20 @@ def _resolve_upload_destination(target_folder: LibraryFolder | None, filename: s
                 status_code=409,
                 detail=f"A file named {filename!r} already exists in the external folder",
             )
+        if dest.name in held:
+            raise HTTPException(
+                status_code=409,
+                detail=f"A file named {filename!r} in this folder belongs to a library entry whose file is missing "
+                "from the share. Scan the folder to clear it, then upload again",
+            )
         return dest, True
     ext = os.path.splitext(filename)[1].lower()
     return get_library_files_dir() / f"{uuid.uuid4().hex}{ext}", False
 
 
-def _unique_external_name(ext_dir: Path, filename: str) -> str:
-    """``filename``, or the first free ``<stem> (n)<suffix>`` variant.
+def _unique_external_name(ext_dir: Path, filename: str, held: frozenset[str] = frozenset()) -> str:
+    """``filename``, or the first free ``<stem> (n)<suffix>`` variant — free on the share and of every library row
+    (``held``, :func:`_held_names`).
 
     Splits on the COMPOUND extension, so re-slicing ``Bidoof.3mf`` yields
     ``Bidoof (2).gcode.3mf`` rather than ``Bidoof.gcode (2).3mf``.
@@ -621,14 +657,18 @@ def _unique_external_name(ext_dir: Path, filename: str) -> str:
     # safe_join_under rather than ``ext_dir / candidate``: the filename derives
     # from a name read out of a 3MF, so even the first probe must not be able to
     # stat its way outside the mount.
-    while safe_join_under(ext_dir, candidate, http=False).exists() and counter < 1000:
+    while (candidate in held or safe_join_under(ext_dir, candidate, http=False).exists()) and counter < 1000:
         candidate = f"{stem} ({counter}){suffix}"
         counter += 1
     return candidate
 
 
 def _resolve_slice_destination(
-    target_folder: LibraryFolder | None, out_filename: str, *, managed_suffix: str = ".gcode.3mf"
+    target_folder: LibraryFolder | None,
+    out_filename: str,
+    *,
+    managed_suffix: str = ".gcode.3mf",
+    held: frozenset[str] = frozenset(),
 ) -> tuple[Path, bool, str | None]:
     """Where a slice result should be written: ``(path, is_external, reason)``.
 
@@ -664,7 +704,7 @@ def _resolve_slice_destination(
         return managed, False, "external_not_writable"
 
     try:
-        dest = safe_join_under(ext_dir, _unique_external_name(ext_dir, out_filename), http=False)
+        dest = safe_join_under(ext_dir, _unique_external_name(ext_dir, out_filename, held), http=False)
     except PathTraversalError:
         # The name reached us from a 3MF on disk, so this is defensive rather
         # than expected — but a name that escapes the mount must land in managed
@@ -888,16 +928,13 @@ async def save_3mf_bytes_to_library(
     fallback_reason = None
     if destination == "unique":
         file_path, is_external_upload, fallback_reason = _resolve_slice_destination(
-            folder, filename, managed_suffix=Path(filename).suffix
+            folder, filename, managed_suffix=Path(filename).suffix, held=await _held_names(db, folder)
         )
         if is_external_upload:
             filename = file_path.name  # the free name it got on the share
     else:
-        file_path, is_external_upload = _resolve_upload_destination(folder, filename)
+        file_path, is_external_upload = _resolve_upload_destination(folder, filename, await _held_names(db, folder))
     await db.commit()
-    if is_external_upload:
-        # The share is the truth: a row whose file vanished from this very place goes first, as a scan would.
-        await retire_vanished_holders(file_path, authority=authority)
     from backend.app.services.library_file_runtime import UploadWritesClosed, upload_writes
 
     try:
@@ -913,6 +950,16 @@ async def save_3mf_bytes_to_library(
 
     try:
         file_hash = (await get_library_file_runtime().hash(file_path, root=file_path.parent))["digest"]
+    except BaseException:
+        await db.rollback()
+        if not is_external_upload:
+            # Managed storage: a UUID path only this upload wrote. On a share the path may hold another
+            # process's file by the time the hash fails, so it is left there — a file on the share, which the
+            # next scan reads like any other.
+            await _discard_ingest_stage(file_path)
+        raise
+
+    try:
         prepared = await _prepare_library_source(file_path, filename)
         metadata: dict = prepared.metadata
         thumbnail_path = await _publish_prepared_thumbnail(prepared)
@@ -1070,7 +1117,7 @@ def _resolve_source_disk_path(file: LibraryFile) -> Path | None:
     return to_absolute_path(file.file_path)
 
 
-def _move_file_bytes(file: LibraryFile, target_folder: LibraryFolder | None) -> str:
+def _move_file_bytes(file: LibraryFile, target_folder: LibraryFolder | None, held: frozenset[str] = frozenset()) -> str:
     """Physically relocate ``file``'s bytes to match ``target_folder``.
 
     Used by the move endpoint when source/target straddle the
@@ -1113,6 +1160,12 @@ def _move_file_bytes(file: LibraryFile, target_folder: LibraryFolder | None) -> 
             raise _MoveSkip("invalid_filename", f"unsafe filename: {file.filename!r}") from None
         if dest.exists():
             raise _MoveSkip("name_collision", f"a file named {file.filename!r} already exists in target")
+        if dest.name in held:
+            # A row whose file vanished from the share still holds this place until a scan clears it.
+            raise _MoveSkip(
+                "name_collision",
+                f"a library entry whose file is missing from the share holds {file.filename!r}; scan the folder",
+            )
         try:
             shutil.copy2(src, dest)
         except OSError as e:
@@ -3626,7 +3679,9 @@ async def slice_and_persist(
     if folder_id is not None:
         folder_result = await db.execute(select(LibraryFolder).where(LibraryFolder.id == folder_id))
         target_folder = folder_result.scalar_one_or_none()
-    out_path, out_is_external, external_fallback = _resolve_slice_destination(target_folder, out_filename)
+    out_path, out_is_external, external_fallback = _resolve_slice_destination(
+        target_folder, out_filename, held=await _held_names(db, target_folder)
+    )
     if out_is_external:
         # _unique_external_name may have suffixed it; the library row has to
         # show the name the file actually has on the share, or the two drift.
@@ -3646,9 +3701,6 @@ async def slice_and_persist(
     # already has a PNG, so it only fills the blanks. Best-effort: returns the
     # bytes unchanged on any render error, so a slice never fails on a thumb.
     await db.commit()  # release destination lookup before file preparation
-    if out_is_external:
-        # The share is the truth: a row whose file vanished from this very place goes first, as a scan would.
-        await retire_vanished_holders(out_path, authority=ingest_authority)
     await preview_disk(out_path.write_bytes, sliced_bytes)
 
     prepared = await _prepare_library_source(out_path, out_filename)
@@ -4248,15 +4300,14 @@ async def store_library_upload(
     file_type = detect_file_type(filename)
     folder_id = target_folder.id if target_folder else None
 
-    file_path, is_external_upload = _resolve_upload_destination(target_folder, filename)
+    file_path, is_external_upload = _resolve_upload_destination(
+        target_folder, filename, await _held_names(db, target_folder)
+    )
 
     # Validation sniffs magic bytes, so it runs on the bytes in hand; the file
     # reaches disk only after the checks pass (#1401).
     validate_print_file_upload(filename, content)
     await db.commit()
-    if is_external_upload:
-        # The share is the truth: a row whose file vanished from this very place goes first, as a scan would.
-        await retire_vanished_holders(file_path, authority=authority)
     # Off the event loop: written here, a large file held every request, socket push and MQTT callback for seconds
     # (a 505 MiB upload froze the server for ~2 s, OrcaBamDude P7 risk audit 2026-11-08).
     from backend.app.services.library_file_runtime import UploadWritesClosed, upload_writes
@@ -4270,6 +4321,16 @@ async def store_library_upload(
 
     try:
         file_hash = (await get_library_file_runtime().hash(file_path, root=file_path.parent))["digest"]
+    except BaseException:
+        await db.rollback()
+        if not is_external_upload:
+            # Managed storage: a UUID path only this upload wrote. On a share the path may hold another
+            # process's file by the time the hash fails, so it is left there — a file on the share, which the
+            # next scan reads like any other.
+            await _discard_ingest_stage(file_path)
+        raise
+
+    try:
         prepared = await _prepare_library_source(file_path, filename)
         metadata = prepared.metadata
         thumbnail_path = await _publish_prepared_thumbnail(prepared)
@@ -6804,6 +6865,7 @@ async def move_files(
 
     target_product_ids = [p.id for p in target_product_rows]
     target_is_external = target_folder is not None and target_folder.is_external
+    held = await _held_names(db, target_folder) if target_is_external else frozenset()
 
     # A move replaces each file's product links with the target's, so a batch in
     # which any file the loop below would move ends with a different set asks
@@ -6871,7 +6933,7 @@ async def move_files(
 
         # Otherwise relocate the bytes, then update the DB row to match.
         try:
-            new_file_path = _move_file_bytes(file, target_folder)
+            new_file_path = _move_file_bytes(file, target_folder, held)
         except _MoveSkip as e:
             skipped += 1
             skipped_reasons.append({"file_id": file_id, "code": e.code, "reason": e.reason})

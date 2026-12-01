@@ -209,9 +209,9 @@ async def find_reusable_row(
     bytes, so a caller limited to their own files neither learns that somebody
     else holds the same content nor is handed somebody else's row.
 
-    A hidden row whose file vanished from the very place on a share an arrival
-    is written to never meets it here: the writer purges such rows before the
-    write (``library_scan.retire_vanished_holders`` — the share is the truth).
+    A hidden row whose file vanished from a share still holds its name there:
+    the writers treat that name as taken (``routes/library._held_names``), so an
+    arrival never lands on such a row's path.
     """
     rows = await _rows_with_hash(db, content_hash)
     if not rows:

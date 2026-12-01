@@ -402,7 +402,7 @@
 
 ### Fixed
 
-- **A file written to a linked folder takes the place of an entry whose file had disappeared from there.** When a file the library listed in a linked (external) folder was gone from the share, a new upload, slice or assembly under the same name was written to that path while the old entry stayed and pointed at it too — and the next scan gave the old entry the new file. The old entry is now removed first, exactly as a scan removes a file that is gone; when the share cannot be read, nothing is removed and the file is not written.
+- **A file written to a linked folder no longer lands on the name of an entry whose file disappeared.** When a file the library listed in a linked (external) folder was gone from the share, a new upload, slice, assembly or move under the same name was written to that path while the old entry stayed and pointed at it too — and the next scan gave the old entry the new file. That name now stays taken until the folder is scanned: an upload says so and asks for a scan, a slice or an assembly takes the next free name, a move skips the file. Only a scan removes entries whose file is gone.
 
 - **An upload that fails while its file is being checked no longer leaves the file behind** in the library's storage, where nothing pointed at it.
 
