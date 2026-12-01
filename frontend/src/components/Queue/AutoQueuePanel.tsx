@@ -64,7 +64,7 @@ export function AutoQueuePanel() {
   const [editTarget, setEditTarget] = useState<{ item: AutoQueueItem; batchCount: number } | null>(null);
   const dragCounterRef = useRef(0);
 
-  const { data: items } = useQuery({
+  const { data: items, isError: itemsUnavailable } = useQuery({
     ...farmQueryResumeOptions,
     queryKey: ['auto-queue', 'pending,failed'],
     queryFn: ({ signal }) => farmRead('auto-queue-pending-failed', signal,
@@ -355,7 +355,13 @@ export function AutoQueuePanel() {
         )}
       </div>
 
-      {isEmpty && (
+      {/* Not received yet, or the read failed: not the same as an empty queue. */}
+      {items === undefined ? (
+        <p role={itemsUnavailable ? 'alert' : 'status'}
+          className={`text-xs ${itemsUnavailable ? 'text-amber-700 dark:text-amber-400' : 'text-bambu-gray italic'}`}>
+          {t(itemsUnavailable ? 'autoQueue.listUnavailable' : 'autoQueue.listLoading')}
+        </p>
+      ) : isEmpty && (
         <p className="text-xs text-bambu-gray italic">{t('autoQueue.emptyHint')}</p>
       )}
 

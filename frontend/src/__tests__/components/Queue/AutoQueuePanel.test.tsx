@@ -316,3 +316,24 @@ describe('AutoQueuePanel - the copy of the file the router will print', () => {
     ).toBeInTheDocument();
   });
 });
+
+describe('AutoQueuePanel — a list it does not have is not an empty queue', () => {
+  it('says it is loading until the list arrives', async () => {
+    vi.mocked(api.getAutoQueue).mockReturnValue(new Promise(() => {}));
+    render(<AutoQueuePanel />);
+    expect(await screen.findByText('Loading the auto-queue…')).toBeInTheDocument();
+    expect(screen.queryByText('Drop a sliced file here to route it via auto-queue.')).toBeNull();
+  });
+
+  it('says the list could not be loaded instead of showing an empty queue', async () => {
+    vi.mocked(api.getAutoQueue).mockRejectedValue(new ApiError('Forbidden', 403));
+    render(<AutoQueuePanel />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('This is not an empty queue.');
+    expect(screen.queryByText('Drop a sliced file here to route it via auto-queue.')).toBeNull();
+  });
+
+  it('shows the empty hint only for a list that arrived empty', async () => {
+    render(<AutoQueuePanel />);
+    expect(await screen.findByText('Drop a sliced file here to route it via auto-queue.')).toBeInTheDocument();
+  });
+});

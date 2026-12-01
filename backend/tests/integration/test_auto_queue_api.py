@@ -28,16 +28,22 @@ from backend.tests.unit.services.test_product_composition import counting_statem
 @pytest.mark.asyncio
 @pytest.mark.integration
 async def test_pending_summary_counts_only_unassigned_rows(async_client: AsyncClient, db_session):
+    """Stopped jobs are counted apart: they are not waiting work, and they must not vanish from the menu."""
     from backend.app.models.auto_queue import AutoQueueItem
 
     db_session.add_all(
-        [AutoQueueItem(status="pending"), AutoQueueItem(status="pending"), AutoQueueItem(status="assigned")]
+        [
+            AutoQueueItem(status="pending"),
+            AutoQueueItem(status="pending"),
+            AutoQueueItem(status="assigned"),
+            AutoQueueItem(status="failed"),
+        ]
     )
     await db_session.commit()
 
     response = await async_client.get("/api/v1/auto-queue/summary")
     assert response.status_code == 200, response.text
-    assert response.json() == {"pending_count": 2}
+    assert response.json() == {"pending_count": 2, "failed_count": 1}
 
 
 @pytest.mark.asyncio

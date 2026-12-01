@@ -69,7 +69,7 @@ from backend.app.services.filament_preview import printer_routing_preview, routi
 from backend.app.services.queue_counters import lock_auto_rows
 from backend.app.services.queue_source_descriptor import source_storage_state
 from backend.app.services.queue_times import filaments_for_row
-from backend.app.services.source_io import SOURCE_FAILURES, SourceUnavailable
+from backend.app.services.source_io import SOURCE_FAILURES, SOURCE_WAITS, SourceUnavailable
 from backend.app.utils.model_compatibility import model_compatibility
 from backend.app.utils.printer_models import normalize_model_name
 
@@ -391,9 +391,19 @@ async def auto_queue_pending_summary(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.QUEUE_READ),
 ):
-    """Count unassigned work without loading rows or archive-backed history."""
-    count = await db.scalar(select(func.count(AutoQueueItem.id)).where(AutoQueueItem.status == "pending"))
-    return AutoQueuePendingSummaryResponse(pending_count=int(count or 0))
+    """Count unassigned work, and the jobs stopped until Retry, without loading rows or archive-backed history."""
+    counts = dict(
+        (
+            await db.execute(
+                select(AutoQueueItem.status, func.count(AutoQueueItem.id))
+                .where(AutoQueueItem.status.in_(("pending", "failed")))
+                .group_by(AutoQueueItem.status)
+            )
+        ).all()
+    )
+    return AutoQueuePendingSummaryResponse(
+        pending_count=int(counts.get("pending") or 0), failed_count=int(counts.get("failed") or 0)
+    )
 
 
 @router.get("/stats", response_model=AutoQueueStatsResponse)
@@ -894,7 +904,10 @@ async def retry_auto_queue_item(
     if item.status != "failed":
         raise HTTPException(409, routing_detail("source_retry_not_failed"))
     requirements = await read_item_requirements(db, item)
-    if requirements.status != "ok":
+    # A source that is only slow right now is a wait, not a refusal: the job goes back under that reason and the
+    # router asks again (source_io: final only once it keeps timing out).
+    waiting = requirements.status != "ok" and requirements.reason in SOURCE_WAITS
+    if requirements.status != "ok" and not waiting:
         raise HTTPException(409, routing_detail(requirements.reason))
     result = await db.execute(
         update(AutoQueueItem)
@@ -905,7 +918,7 @@ async def retry_auto_queue_item(
             AutoQueueItem.status == "failed",
             AutoQueueItem.cancelled_at.is_(None),
         )
-        .values(status="pending", waiting_reason=None)
+        .values(status="pending", waiting_reason=routing_detail(requirements.reason)["message"] if waiting else None)
     )
     if not result.rowcount:
         raise HTTPException(409, routing_detail("source_retry_not_failed"))

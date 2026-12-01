@@ -263,3 +263,5 @@ class AutoQueueStatsResponse(BaseModel):
 
 class AutoQueuePendingSummaryResponse(BaseModel):
     pending_count: int
+    # Jobs stopped until Retry: the menu marks them, the pending count does not include them.
+    failed_count: int = 0

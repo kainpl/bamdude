@@ -71,6 +71,8 @@ async def test_auto_queue_skips_bad_source_and_requires_explicit_retry(
 
     monkeypatch.setattr(SourceIdentity, "of", stat)
     monkeypatch.setattr(source_io, "SOURCE_IO_TIMEOUT", 0.2 if failure == "timeout" else 5)
+    # The timeout that has lasted its grace: the one this test is about (a fresh one is a wait, below).
+    monkeypatch.setattr(source_io, "SOURCE_TIMEOUT_GRACE", 0)
 
     @asynccontextmanager
     async def session():
@@ -108,6 +110,68 @@ async def test_auto_queue_skips_bad_source_and_requires_explicit_retry(
     assert retry.status_code == 200, retry.text
     assert retry.json()["status"] == "pending"
     assert retry.json()["waiting_reason"] is None
+
+
+async def test_auto_queue_waits_for_a_slow_source_and_fails_it_only_after_the_grace(
+    committing_client, db_session, tmp_path, printer_factory, monkeypatch
+):
+    """One check that did not answer in time is a wait for every copy of the file, not their failure (2026-12-01:
+    twenty AutoQueue copies stopped on one 5-second hiccup of a local disk). It fails once it has lasted the grace."""
+    source, printer, queue, mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
+    path = Path(source.file_path)
+    data = path.read_bytes()
+    good_path = tmp_path / "healthy.3mf"
+    good_path.write_bytes(data)
+    healthy = LibraryFile(filename=good_path.name, file_path=str(good_path), file_size=len(data), file_type="gcode")
+    db_session.add(healthy)
+    await db_session.flush()
+    copies = [AutoQueueItem(library_file_id=source.id, target_model="P1P", position=n, plate_id=15) for n in (1, 2, 3)]
+    good = AutoQueueItem(library_file_id=healthy.id, target_model="P1P", position=4, plate_id=15)
+    db_session.add_all([*copies, good])
+    await db_session.commit()
+    original = SourceIdentity.of
+    release = Event()
+
+    def stat(file, *, sha256=None):
+        if file == path:
+            release.wait(10)
+        return original(file, sha256=sha256)
+
+    monkeypatch.setattr(SourceIdentity, "of", stat)
+    monkeypatch.setattr(source_io, "SOURCE_IO_TIMEOUT", 0.2)
+
+    @asynccontextmanager
+    async def session():
+        yield db_session
+
+    monkeypatch.setattr("backend.app.services.auto_queue_scheduler.async_session", session)
+    scheduler = AutoQueueScheduler()
+    try:
+        await asyncio.wait_for(scheduler.tick(), timeout=5)
+        for copy in copies:
+            await db_session.refresh(copy)
+            assert copy.status == "pending"
+            assert "did not answer in time" in copy.waiting_reason
+        await db_session.refresh(good)
+        assert good.status == "assigned"
+
+        # Still not answering, and now for longer than the grace: every copy is a visible failure with Retry.
+        monkeypatch.setattr(source_io, "SOURCE_TIMEOUT_GRACE", 0)
+        await asyncio.wait_for(scheduler.tick(), timeout=5)
+        for copy in copies:
+            await db_session.refresh(copy)
+            assert copy.status == "failed"
+            assert "10 minutes" in copy.waiting_reason
+    finally:
+        release.set()
+        while any(key[:2] == ("identity", str(path)) for key in list(source_io._running)):
+            await asyncio.sleep(0.001)
+        monkeypatch.setattr(SourceIdentity, "of", original)
+        source_io._timing_out.clear()
+
+    retry = await committing_client.post(f"/api/v1/auto-queue/{copies[0].id}/retry")
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["status"] == "pending"
 
 
 async def test_printer_queue_marks_missing_file_failed_and_starts_next_item(

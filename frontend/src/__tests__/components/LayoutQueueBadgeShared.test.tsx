@@ -72,6 +72,21 @@ describe('sidebar queue summary', () => {
     expect(document.querySelector('[title="Queue count unavailable. Open the queue for details."]')).toHaveTextContent('!');
   });
 
+  it('marks stopped AutoQueue jobs with the queue red dot, outside the pending count', async () => {
+    server.use(http.get('/api/v1/auto-queue/summary', () => HttpResponse.json({ pending_count: 0, failed_count: 20 })));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(<QueryClientProvider client={client}><Layout /></QueryClientProvider>);
+    const dot = await waitFor(() => {
+      const found = document.querySelector('[data-testid="nav-attention-queue"]');
+      expect(found).not.toBeNull();
+      return found!;
+    }, { timeout: 3000 });
+    expect(dot).toHaveClass('bg-red-500');
+    expect(dot).toHaveAttribute('aria-label', 'AutoQueue jobs stopped until Retry: 20');
+    // Not waiting work: the pending badge stays away.
+    expect(document.querySelector('a[href="/queue"] .bg-yellow-500')).toBeNull();
+  });
+
   it('keeps the navigation name in a collapsed status-error tooltip', async () => {
     localStorage.setItem('sidebarExpanded', 'false');
     server.use(

@@ -22,6 +22,8 @@ ROUTINE_REASONS = frozenset(
         "placement_conflict",
         "swap_request_refused",
         "source_check_busy",
+        # The file did not answer one check in time; final only after it keeps timing out (source_io).
+        "source_slow",
         "source_copy_busy",
         # A direct rack (H3C, P3C) that is moving: it stops by itself.
         "rack_busy",

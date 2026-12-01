@@ -358,6 +358,8 @@ export function Layout() {
   const pendingQueueCount = (canReadQueue && !queueSummary) || (canReadAutoQueue && !autoQueueSummary)
     ? null
     : (queueSummary?.pending_count ?? 0) + (autoQueueSummary?.pending_count ?? 0);
+  // Stopped AutoQueue jobs leave the pending count; they light the queue's red dot instead, so they are not missed.
+  const autoQueueFailed = autoQueueSummary?.failed_count ?? 0;
 
   // The inbox belongs to whoever holds the permission; with auth off nothing is gated.
   const inboxVisible = !authEnabled || hasPermission('notifications:inbox');
@@ -1118,13 +1120,17 @@ export function Layout() {
                 const showInboxBadge = id === 'notifications' && unreadCount > 0;
                 const badgeCount = showQueueBadge ? (queueBadgeUnavailable ? '!' : pendingQueueCount) : showInboxBadge ? unreadCount : 0;
                 const showBadge = showQueueBadge || showInboxBadge;
-                const severity = id === 'queue' ? queueStatus.data?.attention
+                const severity = id === 'queue' ? (autoQueueFailed > 0 ? 'error' : queueStatus.data?.attention)
                   : id === 'maintenance' ? maintenanceAttention.data?.total_due ? 'error'
                     : maintenanceAttention.data?.total_warning ? 'paused' : 'none'
                   : id === 'printers' && needsClearPlate ? 'paused' : 'none';
                 const dotTitle = id === 'printers' ? t('queueOperator.plateClear')
                   : id === 'maintenance' ? t(severity === 'error' ? 'queueOperator.maintenanceDue' : 'queueOperator.maintenanceWarning')
-                  : t(severity === 'error' ? 'queueOperator.queueError' : 'queueOperator.queuePaused');
+                  : [
+                    queueStatus.data?.attention === 'error' ? t('queueOperator.queueError')
+                      : queueStatus.data?.attention === 'paused' ? t('queueOperator.queuePaused') : null,
+                    autoQueueFailed > 0 ? t('queueOperator.autoQueueFailed', { count: autoQueueFailed }) : null,
+                  ].filter(Boolean).join(' · ');
                 const stale = id === 'queue' ? queueStatus.isError : id === 'maintenance' && maintenanceAttention.isError;
 
                 return (

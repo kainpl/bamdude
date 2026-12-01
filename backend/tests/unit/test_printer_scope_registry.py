@@ -191,7 +191,9 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/system/database"): "the installation's database health",
     ("GET", "/api/v1/system/db-pool"): "the installation's connection pool",
     ("GET", "/api/v1/system/storage-usage"): "the installation's disk usage",
-    ("GET", "/api/v1/auto-queue/summary"): "the count of rows still waiting, which belong to no printer (12.3)",
+    ("GET", "/api/v1/auto-queue/summary"): (
+        "the counts of rows still waiting or stopped before placement, which belong to no printer (12.3)"
+    ),
     ("POST", "/api/v1/auto-queue/"): "a new job: the gate reads its archive_id and any printer it names",
     (
         "POST",

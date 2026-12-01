@@ -46,7 +46,7 @@ from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
 
 from backend.app.services.archive import ThreeMFParser
-from backend.app.services.source_io import SOURCE_FAILURES, SourceUnavailable, source_probe
+from backend.app.services.source_io import SOURCE_FAILURES, SOURCE_WAITS, SourceUnavailable, source_probe
 from backend.app.utils.printer_models import is_dual_nozzle_model, normalize_model_name
 from backend.app.utils.threemf_tools import extract_nozzle_mapping_from_3mf, extract_rack_plan_from_3mf
 
@@ -526,7 +526,8 @@ class PrintRequirementsCache:
             if result.reason in SOURCE_FAILURES:
                 self._unavailable[str(path)] = result
                 return result
-            if result.reason == "source_check_busy":
+            if result.reason in SOURCE_WAITS:
+                # Not now (no free checker, or the check did not answer in time yet): the caller waits.
                 return result
             if result.source_identity != identity:
                 return PrintRequirements(status="unavailable", reason="source_changed", source_identity=identity)

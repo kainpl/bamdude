@@ -91,6 +91,7 @@ export default {
     state: { idle: 'Очікує', printing: 'Друкує', paused: 'На паузі', error: 'Помилка', unknown: 'Недоступно' },
     stale: 'Останній відомий стан; оновлення не вдалося',
     queuePaused: 'Черга принтера на паузі', queueError: 'У черзі принтера помилка',
+    autoQueueFailed: 'Авточерга: зупинено до «Повторити» — {{count}}',
     plateClear: 'Принтер очікує очищення столу',
     maintenanceDue: 'Обслуговування прострочене', maintenanceWarning: 'Скоро обслуговування',
     lessThanMinute: '<1 хв', hoursMinutes: '{{hours}} год {{minutes}} хв', minutes: '{{minutes}} хв',
@@ -2792,6 +2793,8 @@ export default {
     assigned: 'Елемент авто-черги призначено',
     batchCancelled: 'Скасовано {{count}} елементів партії',
     emptyHint: 'Перетягніть нарізаний файл сюди, щоб надіслати через авто-чергу.',
+    listLoading: 'Завантаження авто-черги…',
+    listUnavailable: 'Не вдалося отримати список авто-черги; спроба повториться сама. Це не порожня черга.',
     dropToAuto: 'Відпустіть, щоб додати в авто-чергу',
     dropToAutoHint: 'Принтер вибирає роутер у момент диспатчу.',
     stats: {

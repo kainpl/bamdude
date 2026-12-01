@@ -91,6 +91,7 @@ export default {
     state: { idle: 'Idle', printing: 'Printing', paused: 'Paused', error: 'Error', unknown: 'Unavailable' },
     stale: 'Last known state; refresh failed',
     queuePaused: 'A printer queue is paused', queueError: 'A printer queue has an error',
+    autoQueueFailed: 'AutoQueue jobs stopped until Retry: {{count}}',
     plateClear: 'A printer is waiting for its plate to be cleared',
     maintenanceDue: 'Maintenance overdue', maintenanceWarning: 'Maintenance due soon',
     lessThanMinute: '<1m', hoursMinutes: '{{hours}}h {{minutes}}m', minutes: '{{minutes}}m',
@@ -2769,6 +2770,8 @@ export default {
     assigned: 'Auto-queue item assigned',
     batchCancelled: '{{count}} batch items cancelled',
     emptyHint: 'Drop a sliced file here to route it via auto-queue.',
+    listLoading: 'Loading the auto-queue…',
+    listUnavailable: 'The auto-queue list could not be loaded; it is retried automatically. This is not an empty queue.',
     dropToAuto: 'Drop to add to auto-queue',
     dropToAutoHint: 'Router picks the printer at dispatch time.',
     stats: {

@@ -8206,6 +8206,8 @@ export interface AutoQueueStats {
 
 export interface AutoQueuePendingSummary {
   pending_count: number;
+  /** Jobs stopped until Retry; not part of pending_count. */
+  failed_count?: number;
 }
 
 export interface AutoQueueItemCreate {

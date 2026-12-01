@@ -14130,6 +14130,10 @@ async def lifespan(app: FastAPI):
             from backend.app.services.live_authority import live_authority
 
             live_authority.start()
+            from backend.app.core.loop_watchdog import loop_watchdog
+
+            # A blocked event loop is logged with the stack that blocked it (core/loop_watchdog.py).
+            loop_watchdog.start()
             try:
                 yield
             finally:
@@ -14144,6 +14148,7 @@ async def lifespan(app: FastAPI):
                 await connector_runtime.shutdown()
                 await mcp_runtime.shutdown()
                 farm_startup_guard.close_admission()
+                await loop_watchdog.stop()
     except SchemaRepairPending as exc:
         from backend.app.core import schema_repair_maintenance
 
