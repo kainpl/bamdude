@@ -38,6 +38,13 @@ What the rules are:
 * **They belong to the library row.** Trashing the file keeps them (restore
   brings them back); they are not copied to an archive, and another row with
   the same bytes has none.
+* **A full restore owns them while it replaces the storage** (:data:`photo_writes`).
+  It closes admission first -- a new add or delete answers 503 -- then waits for
+  the work already admitted (an add's write, commit and clean-up; a delete's
+  commit and unlink; a removal after a purge's commit) to end, or the restore is
+  refused before anything is replaced. A removal whose purge commits after the
+  closure is skipped: the storage it would touch is being replaced. Admission
+  reopens only with a new process, as the library's uploads do.
 """
 
 from __future__ import annotations
@@ -47,6 +54,7 @@ import io
 import logging
 import re
 from collections.abc import Iterable
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -154,6 +162,52 @@ _STATE = "library_file_photos_after_commit"
 _tasks: set[asyncio.Task] = set()
 _SHUTDOWN_GRACE_SECONDS = 5.0
 
+RESTORE_CLOSED = "Library photos are unavailable while storage is being restored"
+
+
+class _PhotoWriteOwner:
+    """Admission of photo disk work, closed by a full restore before it replaces the storage."""
+
+    def __init__(self) -> None:
+        self.closed = False
+        self.active = 0
+
+    def reopen(self) -> None:
+        """A new process (lifespan start, tests): admission open again."""
+        if self.active or _tasks:
+            raise RuntimeError("library photo work is still running")
+        self.closed = False
+
+    @asynccontextmanager
+    async def admit(self):
+        """One add or delete, from its first file operation to its last. No await between the check and the count."""
+        if self.closed:
+            raise HTTPException(503, RESTORE_CLOSED)
+        self.active += 1
+        try:
+            yield
+        finally:
+            self.active -= 1
+
+    async def quiesce(self, seconds: float = 30.0) -> bool:
+        """Close admission, then wait for admitted work and started removals. False when they did not end in time
+        -- the restore refuses then; nothing is cancelled and admission stays closed."""
+        self.closed = True
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + seconds
+        while self.active or _tasks:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            if _tasks:
+                await asyncio.wait(set(_tasks), timeout=min(remaining, 0.25))
+            else:
+                await asyncio.sleep(min(remaining, 0.05))
+        return True
+
+
+photo_writes = _PhotoWriteOwner()
+
 
 class _Pending:
     def __init__(self) -> None:
@@ -191,6 +245,10 @@ def _committed(session) -> None:
         return  # a savepoint released: its notes stay with the transaction around it
     state = session.info.pop(_STATE, None)
     if state is None or not state.paths:
+        return
+    if photo_writes.closed:
+        # A restore is replacing the storage: these files are its to replace, not ours to remove.
+        logger.info("Library photo files of a purge left to the restore that is replacing the storage")
         return
     try:
         loop = asyncio.get_running_loop()
@@ -400,76 +458,77 @@ async def add_photo(
     if int(await db.scalar(count) or 0) >= MAX_PHOTOS_PER_FILE:
         raise full
 
-    directory = photos_dir(library_file_id)
-    stem = uuid4().hex
-    files = _files_of(directory, stem)
-    sent = False
-    try:
+    async with photo_writes.admit():
+        directory = photos_dir(library_file_id)
+        stem = uuid4().hex
+        files = _files_of(directory, stem)
+        sent = False
         try:
-            ext, stored_bytes, width, height = await _decoded(content, directory, stem)
-        except _Refused as refused:
-            if refused.reason == "bytes":
-                raise HTTPException(
-                    413, f"Saved again without its metadata, the photo would be larger than {MAX_PHOTO_BYTES} bytes"
-                ) from refused
-            if refused.reason == "pixels":
-                raise HTTPException(422, f"The photo may have at most {MAX_PHOTO_PIXELS} pixels") from refused
-            raise HTTPException(422, "The photo must be a PNG, JPEG or WebP picture") from refused
-        # ⚠️ The cap is decided HERE, under the file row's lock and after the slow
-        # decode: counted before it, parallel uploads each saw room for one more.
-        # The lock is held only for the count, the insert and the commit.
-        if not await _lock_file(db, library_file_id):
-            raise HTTPException(404, "File not found")  # purged while its photo was decoded
-        if int(await db.scalar(count) or 0) >= MAX_PHOTOS_PER_FILE:
-            raise full
-        photo = LibraryFilePhoto(
-            library_file_id=library_file_id,
-            stored_name=f"{stem}.{ext}",
-            original_name=_display_name(original_name),
-            content_type=MEDIA_TYPES[ext],
-            file_size=stored_bytes,
-            width=width,
-            height=height,
-            caption=None,
-            uploaded_by_id=user_id,
-            uploaded_by_name=(user_name or None) and user_name[:150],
-            created_at=datetime.now(timezone.utc).replace(tzinfo=None),
-        )
-        db.add(photo)
-        await db.flush()  # a row the database refuses is refused here, before the commit
-        stored_name = photo.stored_name
-        sent = True
-        await _commit(db)
-    except BaseException as error:
-        landed: LibraryFilePhoto | None = None
-        known = not sent  # nothing was committed before the commit was asked for
-        try:
-            await db.rollback()
-            if sent:
-                # ⚠️ The commit raised: it may have landed all the same (a connection
-                # lost after the server committed). Ask, instead of deleting the
-                # files of a row that may be durable.
-                landed = await _read_back(db, library_file_id, stored_name)
-                known = True
-        except BaseException:
+            try:
+                ext, stored_bytes, width, height = await _decoded(content, directory, stem)
+            except _Refused as refused:
+                if refused.reason == "bytes":
+                    raise HTTPException(
+                        413, f"Saved again without its metadata, the photo would be larger than {MAX_PHOTO_BYTES} bytes"
+                    ) from refused
+                if refused.reason == "pixels":
+                    raise HTTPException(422, f"The photo may have at most {MAX_PHOTO_PIXELS} pixels") from refused
+                raise HTTPException(422, "The photo must be a PNG, JPEG or WebP picture") from refused
+            # ⚠️ The cap is decided HERE, under the file row's lock and after the slow
+            # decode: counted before it, parallel uploads each saw room for one more.
+            # The lock is held only for the count, the insert and the commit.
+            if not await _lock_file(db, library_file_id):
+                raise HTTPException(404, "File not found")  # purged while its photo was decoded
+            if int(await db.scalar(count) or 0) >= MAX_PHOTOS_PER_FILE:
+                raise full
+            photo = LibraryFilePhoto(
+                library_file_id=library_file_id,
+                stored_name=f"{stem}.{ext}",
+                original_name=_display_name(original_name),
+                content_type=MEDIA_TYPES[ext],
+                file_size=stored_bytes,
+                width=width,
+                height=height,
+                caption=None,
+                uploaded_by_id=user_id,
+                uploaded_by_name=(user_name or None) and user_name[:150],
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            )
+            db.add(photo)
+            await db.flush()  # a row the database refuses is refused here, before the commit
+            stored_name = photo.stored_name
+            sent = True
+            await _commit(db)
+        except BaseException as error:
+            landed: LibraryFilePhoto | None = None
+            known = not sent  # nothing was committed before the commit was asked for
+            try:
+                await db.rollback()
+                if sent:
+                    # ⚠️ The commit raised: it may have landed all the same (a connection
+                    # lost after the server committed). Ask, instead of deleting the
+                    # files of a row that may be durable.
+                    landed = await _read_back(db, library_file_id, stored_name)
+                    known = True
+            except BaseException:
+                logger.warning(
+                    "Photo of library file %s: the outcome of its commit is not known (%s); its files are kept",
+                    library_file_id,
+                    type(error).__name__,
+                )
+            if landed is None:
+                if known:
+                    await disk(_unlink_all, files)
+                    await disk(_remove_folder_if_empty, directory)
+                raise
+            if not isinstance(error, Exception):
+                raise  # a cancellation is still a cancellation; the photo stands
             logger.warning(
-                "Photo of library file %s: the outcome of its commit is not known (%s); its files are kept",
+                "Photo of library file %s was committed although its commit raised %s",
                 library_file_id,
                 type(error).__name__,
             )
-        if landed is None:
-            if known:
-                await disk(_unlink_all, files)
-                await disk(_remove_folder_if_empty, directory)
-            raise
-        if not isinstance(error, Exception):
-            raise  # a cancellation is still a cancellation; the photo stands
-        logger.warning(
-            "Photo of library file %s was committed although its commit raised %s",
-            library_file_id,
-            type(error).__name__,
-        )
-        photo = landed
+            photo = landed
     await db.refresh(photo)
     await _announce(library_file_id)
     return photo
@@ -487,10 +546,11 @@ async def delete_photo(db, photo: LibraryFilePhoto) -> None:
     """Remove one photo: the row first, its files once the row is gone for good."""
     library_file_id = photo.library_file_id
     paths = [p for p in (photo_file(photo), photo_file(photo, small=True)) if p is not None]
-    await db.delete(photo)
-    await _commit(db)
-    await disk(_unlink_all, paths)
-    await disk(_remove_folder_if_empty, photos_dir(library_file_id))
+    async with photo_writes.admit():
+        await db.delete(photo)
+        await _commit(db)
+        await disk(_unlink_all, paths)
+        await disk(_remove_folder_if_empty, photos_dir(library_file_id))
     await _announce(library_file_id)
 
 

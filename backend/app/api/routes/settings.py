@@ -1593,13 +1593,19 @@ async def _quiesce_part_render() -> None:
 
 async def _quiesce_library_previews() -> None:
     """STEP spec §4.3: every library preview writer -- the STEP jobs, a handed-off attach, the legacy STL/OBJ
-    and sliced-source publications -- is closed and proven quiet before the storage guard and any file work,
-    or the restore ends here with nothing replaced."""
+    and sliced-source publications -- and the library's upload and photo writers are closed and proven quiet
+    before the storage guard and any file work, or the restore ends here with nothing replaced."""
     from backend.app.services import library_preview_jobs
     from backend.app.services.library_file_runtime import upload_writes
 
     if not await upload_writes.quiesce():
         raise HTTPException(409, "Library upload writers have not stopped; retry restore after they finish")
+    from backend.app.services.library_file_photos import photo_writes
+
+    # A photo's write, its commit and its clean-up, and a purge's removal after its commit: all on the storage
+    # this restore replaces.
+    if not await photo_writes.quiesce():
+        raise HTTPException(409, "Library photo writers have not stopped; retry restore after they finish")
     if not await library_preview_jobs.quiesce_library_previews_for_restore():
         raise HTTPException(409, {"error": "preview_quiesce_unproven", "message": PREVIEW_QUIESCE_UNPROVEN})
 

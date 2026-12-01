@@ -1552,5 +1552,7 @@
   "This slot's filament is being read": "Філамент цього лотка зараз читається",
   "This tool cannot take filament": "Цей інструмент не бере філамент",
   "Unable to read filament information.\nFilament is currently loaded in the feeding inlet. Please pull it out first and try again.": "Не вдалося прочитати відомості про філамент.\nУ вхідному отворі вже є філамент. Спершу витягніть його й спробуйте ще раз.",
-  "A file named {} in this folder belongs to a library entry whose file is missing from the share. Scan the folder to clear it, then upload again": "Файл з назвою {} у цій теці належить записові бібліотеки, чий файл зник із шару. Проскануйте теку, щоб прибрати цей запис, і завантажте файл знову"
+  "A file named {} in this folder belongs to a library entry whose file is missing from the share. Scan the folder to clear it, then upload again": "Файл з назвою {} у цій теці належить записові бібліотеки, чий файл зник із шару. Проскануйте теку, щоб прибрати цей запис, і завантажте файл знову",
+  "Library photo writers have not stopped; retry restore after they finish": "Записувачі фото бібліотеки ще не зупинилися; повторіть відновлення після їх завершення",
+  "Library photos are unavailable while storage is being restored": "Фото бібліотеки недоступні, поки відновлюється сховище"
 }
