@@ -1976,3 +1976,31 @@ async def test_a29_reading_the_database_before_the_memory_would_lose_the_reading
     assert rows == [] and memory == []
     async with real_sessions() as db:  # it did land: the reader only looked in the wrong order
         assert await db.scalar(select(func.count()).select_from(SmartPlugPowerHistory)) == 1
+
+
+async def test_a_print_ending_after_the_recovery_opens_no_second_episode(db_session, factory):
+    """Farm 2026-11-27: the sweep closed an episode on the counter's rise; a print that ended 17 minutes later
+    still saw the frozen stretch in its look-back and reopened it, with a second warning. A flat run the
+    counter has already left is over: the print's energy is still estimated, but no episode opens."""
+    from backend.app.services import meter_watch as watch
+    from backend.app.services.meter_detector import Detection, FlatSeries
+    from backend.app.services.power_integrator import Integration
+
+    now = datetime.now(timezone.utc)
+    plug = await _plug(db_session)
+    series = FlatSeries(
+        now - timedelta(hours=3), now - timedelta(minutes=20), 10.0, Integration(0.2, 3600, 3600, 60, 60, 0, 0, ())
+    )
+    recovered = Detection("moving", [series], recovered_at=now - timedelta(minutes=17))
+
+    assert await watch.open_incident_from_print(factory, plug, recovered, now) is None
+    assert (await db_session.execute(select(func.count()).select_from(SmartPlugMeterIncident))).scalar_one() == 0
+    assert (
+        await db_session.execute(
+            select(func.count()).select_from(UserNotification).where(UserNotification.event_type == EVENT)
+        )
+    ).scalar_one() == 0
+
+    # A stall the counter has not left yet is still opened from a print, as before.
+    ongoing = Detection("suspicious", [series])
+    assert await watch.open_incident_from_print(factory, plug, ongoing, now) is not None

@@ -569,6 +569,12 @@ async def open_incident_from_print(session_factory, plug, detection: Detection, 
 
     if not detection.suspicious:
         return None
+    if detection.recovered_at is not None and as_utc(detection.recovered_at) > as_utc(detection.suspicious[-1].end):
+        # The counter already rose after the last flat run: that stall is over, whatever the print's energy
+        # still has to estimate. The sweep closes an episode on that rise (W6); opening one here would warn
+        # again about a stall that has ended (farm, 2026-11-27: a print that ended 17 minutes after the
+        # recovery reopened its episode and sent a second warning).
+        return None
     # Read once: after a refused flush the session's objects are expired and must not be touched.
     plug_id, basis = plug.id, watch_basis(plug)
     async with source_guard(), session_factory() as db:
