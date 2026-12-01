@@ -1,16 +1,14 @@
-"""TA29 (G03 B): the historical upgrade through m041 with a pending upload, pinned as the baseline found it.
+"""TA29 (G03 B): the historical upgrade through m041 with a pending upload.
 
-m041 drains ``pending_uploads`` into the library by constructing ``LibraryFile`` through the CURRENT model,
-on a database that is still at m040. The INSERT names every column the model fills by default, and columns
-added after m040 with a Python default — ``skip_objects_supported`` (m114) among them — do not exist yet, so
-the drain fails and the upgrade stops there. That was already so before m253 (an existing defect outside
-G03, recorded in its own TaskNote); m253's ``recovery_identity`` adds one more such column and must not change
-the outcome: the drain fails with or without it.
+m041 drained ``pending_uploads`` into the library by constructing ``LibraryFile`` through the CURRENT model, on
+a database still at m040: the INSERT named columns later migrations added (``skip_objects_supported`` m114,
+``recovery_identity`` m250, ...), and the upgrade stopped there. Fixed as an owner-approved exception to the
+frozen-migration rule (2026-12-01): the row goes in through a lightweight table of the columns the database has.
+The drain now completes on a database at m040, with or without the later columns.
 """
 
 import pytest
 from sqlalchemy import Column, MetaData, Table, text
-from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.schema import CreateTable
 
@@ -63,6 +61,13 @@ async def _drain(tmp_path, monkeypatch, missing: set[str]):
                 "file_size INTEGER, status VARCHAR(20), archived_at DATETIME)"
             )
         )
+        # Part B (the legacy archived purge) reads it; no archived rows, so it has nothing to do.
+        await conn.execute(
+            text(
+                "CREATE TABLE print_archives (id INTEGER PRIMARY KEY, file_path VARCHAR(500), "
+                "thumbnail_path VARCHAR(500), status VARCHAR(20))"
+            )
+        )
         await conn.execute(
             text(
                 "INSERT INTO pending_uploads (id, filename, file_path, file_size, status) "
@@ -72,22 +77,27 @@ async def _drain(tmp_path, monkeypatch, missing: set[str]):
         )
         await m041.upgrade(conn)
     try:
-        with pytest.raises(OperationalError) as refused:
-            await m041.seed(async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False))
-        return str(refused.value.orig)
+        await m041.seed(async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False))
+        async with engine.connect() as conn:
+            library = (await conn.execute(text("SELECT id, filename, file_size, file_tags FROM library_files"))).all()
+            pending = (
+                await conn.execute(text("SELECT status, archived_to_library_id FROM pending_uploads WHERE id = 1"))
+            ).one()
+        return library, pending, upload
     finally:
         await engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_a_database_at_m040_with_a_pending_upload_stops_at_m041(tmp_path, monkeypatch):
-    message = await _drain(tmp_path, monkeypatch, set(AFTER_M040))
-    assert "has no column named" in message
-
-
-@pytest.mark.asyncio
-async def test_it_stopped_there_before_m253_too(tmp_path, monkeypatch):
-    """The same database with ``recovery_identity`` already present: the drain still fails, on a column of
-    an earlier migration — the outcome is the baseline's, not m253's."""
-    message = await _drain(tmp_path, monkeypatch, set(AFTER_M040) - {"recovery_identity"})
-    assert "has no column named" in message and "recovery_identity" not in message
+@pytest.mark.parametrize(
+    "missing",
+    [set(AFTER_M040), set(AFTER_M040) - {"recovery_identity"}, set()],
+    ids=["at-m040", "recovery-identity-present", "every-column-present"],
+)
+async def test_a_pending_upload_drains_into_the_library_on_a_database_at_m040(tmp_path, monkeypatch, missing):
+    library, pending, upload = await _drain(tmp_path, monkeypatch, missing)
+    assert len(library) == 1
+    library_id, filename, size, _tags = library[0]
+    assert (filename, size) == ("cube.stl", 20)
+    assert pending == ("archived", library_id)
+    assert not upload.exists()

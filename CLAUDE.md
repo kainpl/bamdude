@@ -71,7 +71,7 @@ Startup: `init_db()` → legacy `bambuddy.db` rename → claim existing import-r
 - Each `mNNN_*.py` has `version`, `name`, `async def upgrade(conn)` (DDL), optional `seed(session_factory)` (DML) and an optional repeat-safe `replay(conn)` for DEBUG. Helpers in `helpers.py` (`add_column`, `column_exists`, `table_exists`, `recreate_table`). Rationale lives in the docstring. Two files with one `version` fail `test_migration_versions_are_unique.py` — renumber the unreleased one.
 - **Adding a column = TWO places:** the model (fresh installs via `create_all`) + a new migration via `add_column()`.
 - Seeds name historical columns: INSERT through a lightweight `table`/`column` definition, never the ORM or `Model.__table__`.
-- G02 B's historical PG repair uses a frozen literal whitelist, never reconciliation against live models; residuals stay named. m043/m127's PG missing-table arms are the only released-DDL exception.
+- G02 B's historical PG repair uses a frozen literal whitelist, never reconciliation against live models; residuals stay named. m043/m127's PG missing-table arms are the only released-DDL exception; m041's pending drain (a seed) was amended to insert through a lightweight table of the columns present (owner, 2026-12-01).
 
 ## Key Invariants
 

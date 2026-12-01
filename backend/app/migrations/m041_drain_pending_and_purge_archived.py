@@ -85,6 +85,13 @@ Schema change:
 — audit trail for which library row an approved pending upload
 landed at. Useful if anyone ever wants to trace a pre-0.4.2 pending
 into the post-migration library.
+
+Amended after release (owner, 2026-12-01 — an exception to the frozen-migration
+rule): Part A used to build the library row through the CURRENT ``LibraryFile``
+model. On a database still at m040 that INSERT named columns later migrations
+added, and the upgrade stopped here ("no column named ..."). The row now goes in
+through a lightweight table of the columns the database actually has, the NOT
+NULL ones the model used to fill given explicitly. Nothing else changed.
 """
 
 from __future__ import annotations
@@ -140,6 +147,32 @@ async def seed(session_factory):  # noqa: PLR0915 - migrations bundle two indepe
 # --------------------------------------------------------------------------
 
 
+#: Columns of ``library_files`` whose values are JSON (lists / dicts) rather than scalars.
+_JSON_COLUMNS = {"file_tags", "file_metadata"}
+
+
+async def _library_columns(db) -> set[str]:
+    """The ``library_files`` columns this database has now -- read from the database, never the model."""
+    from sqlalchemy import inspect
+
+    connection = await db.connection()
+    return await connection.run_sync(lambda sync: {c["name"] for c in inspect(sync).get_columns("library_files")})
+
+
+async def _insert_library_row(db, present: set[str], values: dict) -> int:
+    """INSERT one ``library_files`` row through a lightweight table of the columns that exist, returning its id."""
+    from sqlalchemy import JSON, Integer, column, insert, table
+
+    kept = {name: value for name, value in values.items() if name in present}
+    target = table(
+        "library_files",
+        column("id", Integer),
+        *(column(name, JSON) if name in _JSON_COLUMNS else column(name) for name in kept),
+    )
+    result = await db.execute(insert(target).values(**kept).returning(target.c.id))
+    return result.scalar_one()
+
+
 async def _drain_pending_uploads(db) -> None:
     """Save each pending upload's temp file into the library + mark archived.
 
@@ -173,9 +206,10 @@ async def _drain_pending_uploads(db) -> None:
         get_library_thumbnails_dir,
         to_relative_path,
     )
-    from backend.app.models.library import LibraryFile
     from backend.app.services.archive import ThreeMFParser
     from backend.app.services.library_helpers import compute_file_tags, detect_file_type
+
+    library_columns = await _library_columns(db)
 
     saved = 0
     discarded = 0
@@ -286,25 +320,31 @@ async def _drain_pending_uploads(db) -> None:
             swap_compatible=False,
         )
 
-        # Use the ORM so model-side defaults (is_external,
-        # swap_compatible, print_count, file_tags fallback, …) apply
-        # without us having to mirror the column list by hand. Raw text()
-        # INSERTs would have to enumerate every NOT NULL column or hit
-        # an IntegrityError on the booleans that lack server_default.
-        new_lib = LibraryFile(
-            folder_id=None,
-            filename=filename,
-            file_path=to_relative_path(dest_path),
-            file_type=file_type,
-            file_tags=tags,
-            file_size=dest_path.stat().st_size,
-            file_hash=file_hash,
-            thumbnail_path=thumbnail_rel,
-            file_metadata=metadata,
+        # Through a lightweight table of the columns this database HAS, never the current model (exception
+        # to the frozen-migration rule, owner 2026-12-01): at m040 the model's later columns do not exist
+        # yet, and an ORM INSERT names them -- the upgrade stopped here with "no column named ...". The
+        # NOT NULL columns the model used to fill are given here, each only when the table has it.
+        now = datetime.now(timezone.utc)
+        new_lib_id = await _insert_library_row(
+            db,
+            library_columns,
+            {
+                "folder_id": None,
+                "filename": filename,
+                "file_path": to_relative_path(dest_path),
+                "file_type": file_type,
+                "file_tags": tags,
+                "file_size": dest_path.stat().st_size,
+                "file_hash": file_hash,
+                "thumbnail_path": thumbnail_rel,
+                "file_metadata": metadata,
+                "is_external": False,
+                "print_count": 0,
+                "swap_compatible": False,
+                "created_at": now,
+                "updated_at": now,
+            },
         )
-        db.add(new_lib)
-        await db.flush()  # populate new_lib.id without committing the txn yet
-        new_lib_id = new_lib.id
 
         await db.execute(
             text(
