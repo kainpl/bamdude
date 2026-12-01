@@ -38,6 +38,7 @@ UNAVAILABLE_REASONS = {
     "start_missing",
     "storage_replaced",
     "clock_before_source",
+    "end_not_read",
 }
 QUALITY_REASONS = {"state_unknown", "invalid_input", "batch_unknown", "buffer_loss"}
 INTEGRAL_REASONS = {"no_samples", "coverage", "edge_head", "edge_tail"}

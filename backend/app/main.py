@@ -1043,11 +1043,17 @@ async def _get_plug_energy(plug, db, *, force_read: bool = False) -> dict | None
     to have removed.
     """
     service = await smart_plug_manager.get_service_for_plug(plug, db)
+    fresh = True
     if force_read and getattr(service, "reads_from_a_cache", False):
         # No timeout of our own: this runs in a background task, and the driver
         # already bounds the wait and shares one read between callers.
-        await service.refresh(plug)
-    return await service.get_energy(plug)
+        fresh = bool(await service.refresh(plug))
+    energy = await service.get_energy(plug)
+    if energy and not fresh:
+        # The forced read did not land in time: what comes back is the last cached report, not the plug's
+        # reading now. Said so (``stale``) rather than passed off as fresh -- the print it closes is approximate.
+        energy = {**energy, "stale": True}
+    return energy
 
 
 async def _record_print_energy(
@@ -1150,8 +1156,24 @@ async def _record_print_energy(
                 return
             logger.info("[ENERGY-BG] Energy response: %s", energy)
             if not energy or energy.get("total") is None:
-                logger.warning("[ENERGY-BG] No 'total' in energy response")
+                # The start was read, so the plug has a counter: no answer now is a read that failed, not a
+                # plug without one. Said so on the archive instead of leaving it silently without a figure --
+                # not final, so a later writer for this print may still replace it.
+                logger.warning("[ENERGY-BG] Archive %s: the plug gave no counter reading at the end", archive_id)
+                await _write_print_energy(
+                    db,
+                    archive_id,
+                    kind="unavailable",
+                    kwh=None,
+                    cost_per_kwh=None,
+                    approximate=approximate,
+                    record={"version": 1, "kind": "unavailable", "unavailable_reason": "end_not_read"},
+                    expected_identity=expected_identity,
+                    expected_epoch=epoch,
+                )
                 return
+            # A cache-backed driver that could not refresh in time answered with its last report.
+            stale_end = bool(energy.get("stale"))
             read_at = datetime.now(timezone.utc)
 
             # Recorded before the sanity check below, not after: a counter
@@ -1321,8 +1343,9 @@ async def _record_print_energy(
                 kind=kind,
                 kwh=kwh,
                 cost_per_kwh=cost_per_kwh,
-                approximate=approximate,
-                record=record,
+                # A stale end reading is a counter difference over a window that is not exactly the print's.
+                approximate=approximate or stale_end,
+                record={**record, "stale_end": True} if stale_end and isinstance(record, dict) else record,
                 plug_id=plug.id,
                 expected_source=token_before,
                 expected_identity=expected_identity,
@@ -1442,7 +1465,7 @@ async def _write_print_energy(
         archive_id,
         kwh,
         kind,
-        " (approximate — recovered print)" if approximate else "",
+        " (approximate)" if approximate else "",
     )
 
 

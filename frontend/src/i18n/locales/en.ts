@@ -2052,6 +2052,7 @@ export default {
         source_changed: 'The plug was reconfigured or replaced during this print, so its two readings do not belong to one meter.',
         clock_before_source: 'The server clock went back: this print\'s last reading is dated before the plug\'s measurement began, so it is not used.',
         insufficient_budget: 'There was too much power history to evaluate for this print.',
+        end_not_read: 'The plug gave no energy reading when the print ended.',
         other: 'There is no reliable energy figure for this print.',
       },
     },

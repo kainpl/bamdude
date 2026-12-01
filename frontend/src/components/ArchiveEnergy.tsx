@@ -8,12 +8,14 @@ const KNOWN_REASONS = new Set([
   'source_changed',
   'clock_before_source',
   'insufficient_budget',
+  'end_not_read',
 ]);
 
 /**
  * An archive's energy, as the server says it was obtained (spec plug-meter-watchdog W11) — never
- * read off the number: an estimate and a recovered window carry «≈», a figure the server could
- * not trust says so instead of reading as a zero.
+ * read off the number: an estimate and an approximate window carry «≈» in the warning colour, so
+ * they stand out from measured prints of the same size; a figure the server could not trust says
+ * so instead of reading as a zero.
  */
 export function ArchiveEnergyFact({
   archive,
@@ -46,7 +48,7 @@ export function ArchiveEnergyFact({
         ? t('archives.energy.approximate', { kwh })
         : t('archives.energy.measured', { kwh });
   return (
-    <span className={className} title={title}>
+    <span className={approximate ? `${className} text-status-warning` : className} title={title}>
       <Zap className={iconClassName} />
       {approximate ? '≈ ' : ''}
       {currency}

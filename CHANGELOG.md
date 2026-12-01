@@ -404,6 +404,8 @@
 
 ### Fixed
 
+- **Prints whose energy is not a real measurement stand out in the archive.** A print on a stalled plug, whose energy was estimated from the power history, showed only a small «≈» before its cost and read like any measured print. Estimated and approximate figures are now shown in amber. A Zigbee plug that did not answer the fresh read at the end of a print in time used to have its last report taken as the end reading without a word; such a print is now marked approximate. A plug that gave no reading at all at the end left the print silently without a figure; it now says the energy is unknown, with the reason.
+
 - **A plug whose counter came back is not reported stalled a second time.** When a print ended shortly after the plug's counter had started moving again, the print still saw the frozen stretch before it and opened the stall again, with a second warning, which the next check closed minutes later. A stall the counter has already left now opens nothing; the print's energy is still estimated from the power history.
 
 - **A file written to a linked folder no longer lands on the name of an entry whose file disappeared.** When a file the library listed in a linked (external) folder was gone from the share, a new upload, slice, assembly or move under the same name was written to that path while the old entry stayed and pointed at it too — and the next scan gave the old entry the new file. That name now stays taken until the folder is scanned: an upload says so and asks for a scan, a slice or an assembly takes the next free name, a move skips the file. Only a scan removes entries whose file is gone.

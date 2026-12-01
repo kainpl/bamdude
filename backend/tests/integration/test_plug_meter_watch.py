@@ -2057,3 +2057,78 @@ async def test_an_episode_from_before_m278_counts_its_first_warning_from_its_ope
     await _snapshot(db_session, plug.id, now - timedelta(minutes=60), 10.0)
     assert await MeterWatch().sweep(factory, 60, force=True) == 1
     assert await _inbox_rows(db_session) == 1
+
+
+def _end_answer(answer):
+    async def fake(plug, db, *, force_read=False):
+        return answer
+
+    return patch.object(main, "_get_plug_energy", side_effect=fake)
+
+
+async def test_a_stale_end_reading_marks_the_print_approximate(db_session, printer_factory, factory):
+    """A cache-backed plug whose forced read did not land answers with its last report: the counter
+    difference is kept, but the print says it is approximate (owner, 2026-12-01)."""
+    from backend.app.services.meter_watch import energy_wire_fields
+
+    printer, plug, start, end = await _print(db_session, printer_factory)
+    await _power(db_session, plug.id, start - timedelta(minutes=1), end + timedelta(minutes=1), 200.0)
+    await _snapshot(db_session, plug.id, start, 10.0)
+    await _snapshot(db_session, plug.id, start + timedelta(minutes=30), 10.1)
+    archive = await _archive(db_session, printer.id, plug, start, end, 10.0)
+
+    with _end_answer({"total": 10.19, "stale": True}):
+        await main._record_print_energy(archive.id, printer.id)
+
+    await db_session.refresh(archive)
+    assert archive.energy_kwh == pytest.approx(0.19)
+    assert archive.extra_data["energy_provenance"]["stale_end"] is True
+    assert energy_wire_fields(archive.extra_data, archive.energy_kwh)["energy_status"] == "approximate"
+
+
+@pytest.mark.parametrize("answer", [None, {"power": 12.0}], ids=["no-answer", "no-total"])
+async def test_an_end_the_plug_did_not_answer_is_unknown_and_not_final(db_session, printer_factory, factory, answer):
+    """No counter at the end of a print whose start was read: said so on the archive, not left blank --
+    and not final, so a later writer for the print may still replace it."""
+    from backend.app.services.meter_watch import energy_wire_fields
+
+    printer, plug, start, end = await _print(db_session, printer_factory)
+    archive = await _archive(db_session, printer.id, plug, start, end, 10.0)
+
+    with _end_answer(answer):
+        await main._record_print_energy(archive.id, printer.id)
+
+    await db_session.refresh(archive)
+    assert archive.energy_kwh is None
+    wire = energy_wire_fields(archive.extra_data, archive.energy_kwh)
+    assert (wire["energy_status"], wire["energy_reason"]) == ("unavailable", "end_not_read")
+    assert not archive.extra_data["energy_provenance"].get("final")
+
+    with _end_reading(10.2):
+        await main._record_print_energy(archive.id, printer.id)
+    await db_session.refresh(archive)
+    assert archive.energy_kwh == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize(("landed", "stale"), [(True, False), (False, True)])
+async def test_a_forced_read_that_does_not_land_is_said_to_be_stale(monkeypatch, landed, stale):
+    from types import SimpleNamespace
+
+    from backend.app.services.smart_plug_manager import smart_plug_manager
+
+    class CachedDriver:
+        reads_from_a_cache = True
+
+        async def refresh(self, plug):
+            return landed
+
+        async def get_energy(self, plug):
+            return {"total": 5.0, "power": 1.0}
+
+    async def service(plug, db):
+        return CachedDriver()
+
+    monkeypatch.setattr(smart_plug_manager, "get_service_for_plug", service)
+    energy = await main._get_plug_energy(SimpleNamespace(id=1), None, force_read=True)
+    assert energy["total"] == 5.0
+    assert bool(energy.get("stale")) is stale
