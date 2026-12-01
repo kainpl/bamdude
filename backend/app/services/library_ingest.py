@@ -201,15 +201,21 @@ async def find_reusable_row(
     on somebody's mount, which may be unplugged or read-only; writing there is
     not ours to do, and a mount that is not currently attached is not an error
     to be corrected from here. A managed sibling behind it still counts.
+
+    ⚠️ **Only rows the actor may see take part** (owner, 2026-12-01). A row hidden
+    from ``access`` does not exist for this arrival: it is not returned, its
+    missing bytes are not restored from this arrival, and nothing is refused
+    about it. The arrival becomes a row of its own with its own copy of the
+    bytes, so a caller limited to their own files neither learns that somebody
+    else holds the same content nor is handed somebody else's row.
     """
     rows = await _rows_with_hash(db, content_hash)
     if not rows:
         return None
 
     for candidate in sorted(rows, key=lambda r: (bool(r.is_external), r.id)):
-        # Refuse the canonical hidden row before probing/repairing its bytes.
-        # Skipping it would create a duplicate or let another caller adopt it.
-        access.ensure(candidate)
+        if not access.allows(candidate):
+            continue
         if presence is None:
             present = _file_present(candidate)
         else:
@@ -225,16 +231,18 @@ async def find_reusable_row(
     return None
 
 
+def first_visible(rows, access: LibraryReadAccess) -> LibraryFile | None:
+    """The first of ``rows`` the actor may see — the reuse rule for keys other than content (a source URL)."""
+    return next((row for row in rows if access.allows(row)), None)
+
+
 async def prepare_reuse(db, *, content_hash: str, access: LibraryReadAccess):
-    """Probe bytes outside the final account guard, while refusing hidden rows before any probe."""
+    """Probe bytes outside the final account guard — of the rows the actor may see, as ``find_reusable_row`` asks."""
     import asyncio
     from types import SimpleNamespace
 
     rows = await _rows_with_hash(db, content_hash)
-    probes = []
-    for row in rows:
-        access.ensure(row)
-        probes.append((row.id, row.file_path, row.file_hash))
+    probes = [(row.id, row.file_path, row.file_hash) for row in rows if access.allows(row)]
     await db.commit()
     result = {}
     for key in probes:

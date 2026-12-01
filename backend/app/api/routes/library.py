@@ -132,7 +132,7 @@ from backend.app.services.library_helpers import (
     sliced_source_refusal,
     sync_system_tags,
 )
-from backend.app.services.library_ingest import IngestResult, find_reusable_row, read_access
+from backend.app.services.library_ingest import IngestResult, find_reusable_row, first_visible, read_access
 from backend.app.services.library_preview import (
     PauseBudget as PreviewPauseBudget,
     Source as PreviewSource,
@@ -837,12 +837,18 @@ async def save_3mf_bytes_to_library(
     if source_url:
         # URL reuse needs no incoming bytes. This read is only a probe: it may
         # neither repair storage nor authorize the answer after a later await.
+        # Like content reuse, it looks only at rows the actor may see: a hidden
+        # import of the same address leaves this one to become a row of its own.
         try:
-            probe = await db.scalar(
-                LibraryFile.active().where(LibraryFile.source_url == source_url).order_by(LibraryFile.id).limit(1)
+            probe = first_visible(
+                (
+                    await db.scalars(
+                        LibraryFile.active().where(LibraryFile.source_url == source_url).order_by(LibraryFile.id)
+                    )
+                ).all(),
+                await read_access(db, user_id=created_by_id, authority=authority),
             )
             if probe is not None:
-                (await read_access(db, user_id=created_by_id, authority=authority)).ensure(probe)
                 await db.commit()
                 folder, principal = await _guard_ingest(db, authority, folder)
                 from backend.app.services.cloud_credentials import guard_snapshot
@@ -851,17 +857,20 @@ async def save_3mf_bytes_to_library(
                     await guard_snapshot(db, credential)
                 if publication_check is not None:
                     await publication_check(db, principal)
-                current = await db.scalar(
-                    LibraryFile.active()
-                    .where(LibraryFile.source_url == source_url)
-                    .order_by(LibraryFile.id)
-                    .limit(1)
-                    .with_for_update()
-                    .execution_options(populate_existing=True)
+                current = first_visible(
+                    (
+                        await db.scalars(
+                            LibraryFile.active()
+                            .where(LibraryFile.source_url == source_url)
+                            .order_by(LibraryFile.id)
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                    ).all(),
+                    await read_access(db, user_id=created_by_id, authority=authority),
                 )
                 if current is None:
                     raise HTTPException(409, {"code": "source_changed"})
-                (await read_access(db, user_id=created_by_id, authority=authority)).ensure(current)
                 if commit:
                     await db.commit()
                 return IngestResult(file=current, outcome="deduped", superseded_name=filename)
@@ -923,11 +932,15 @@ async def save_3mf_bytes_to_library(
             await publication_check(db, principal)
         access = await read_access(db, user_id=created_by_id, authority=authority)
         if source_url:
-            existing_by_url = await db.scalar(
-                LibraryFile.active().where(LibraryFile.source_url == source_url).order_by(LibraryFile.id).limit(1)
+            existing_by_url = first_visible(
+                (
+                    await db.scalars(
+                        LibraryFile.active().where(LibraryFile.source_url == source_url).order_by(LibraryFile.id)
+                    )
+                ).all(),
+                access,
             )
             if existing_by_url is not None:
-                access.ensure(existing_by_url)
                 if commit:
                     await db.commit()
                 await _discard_ingest_stage(file_path, thumbnail_path)
@@ -4565,7 +4578,6 @@ async def extract_zip_file(
 
             upload_user_id = current_user.id if current_user else None
             for zip_path in file_list:
-                file_path = None
                 pending_folders = {}
                 new_folder_count = 0
                 try:
@@ -4638,16 +4650,8 @@ async def extract_zip_file(
                         step_results.append((extracted_files[-1], library_file))
 
                 except Exception as e:
-                    hidden_source = (
-                        isinstance(e, HTTPException)
-                        and e.status_code == 400
-                        and e.detail == {"code": "source_unavailable"}
-                    )
-                    if hidden_source and file_path is not None:
-                        file_path.unlink(missing_ok=True)
                     logger.error("Failed to extract %s: %s", zip_path, e)
-                    error = "source_unavailable" if hidden_source else str(e)
-                    errors.append(ZipExtractError(filename=os.path.basename(zip_path), error=error))
+                    errors.append(ZipExtractError(filename=os.path.basename(zip_path), error=str(e)))
                     # Rollback the failed file but continue with others
                     await db.rollback()
 

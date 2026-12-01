@@ -95,7 +95,9 @@ async def test_key_disabled_after_preparation_commits_no_upload_or_repair(db_ses
     assert not list(library.get_library_files_dir().glob("*.3mf"))
 
 
-async def test_hidden_duplicate_is_refused_before_presence_probe(db_session, monkeypatch, prepared_worker):
+async def test_hidden_duplicate_is_never_probed_and_the_upload_gets_its_own_row(
+    db_session, monkeypatch, prepared_worker
+):
     key, authority = await actor(db_session, read=False)
     payload = content()
     db_session.add(
@@ -113,13 +115,11 @@ async def test_hidden_duplicate_is_refused_before_presence_probe(db_session, mon
         raise AssertionError("Hidden byte presence must not be probed")
 
     monkeypatch.setattr(library_ingest, "_file_present", forbidden_probe)
-    with pytest.raises(HTTPException) as exc:
-        await library.store_library_upload(
-            db_session, filename="incoming.3mf", content=payload, target_folder=None, authority=authority
-        )
-    assert exc.value.status_code == 400
-    assert exc.value.detail == {"code": "source_unavailable"}
-    assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 1
+    result = await library.store_library_upload(
+        db_session, filename="incoming.3mf", content=payload, target_folder=None, authority=authority
+    )
+    assert (result.outcome, result.file.filename) == ("created", "incoming.3mf")
+    assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 2
 
 
 async def test_captured_upload_publishes_under_its_current_owner(db_session, prepared_worker):

@@ -56,7 +56,7 @@
 
   Authorized API-key managers can explicitly set `printer_ids: null` to allow all printers; `[]` allows none, and omitting `printer_ids` preserves the current scope.
 
-- Library imports refuse hidden matching files without revealing or repairing them. Workshop print summaries preserve permitted counts and status while hiding private file names and links. History clearing, debug logging and plate-reference changes require write permissions.
+- A file you send to the library is no longer matched to another user's file you cannot see. Uploading, a ZIP, a product import, slicing or a MakerWorld / model-source import whose content (or source address) somebody else already keeps privately used to hand you their entry; it now becomes your own file, with its own copy, and theirs is neither shown, changed nor repaired. Restoring your own file from the trash no longer asks about, or names, such a file. Workshop print summaries preserve permitted counts and status while hiding private file names and links. History clearing, debug logging and plate-reference changes require write permissions.
 
 - Account email credentials are inserted by protected code-owned blocks, outside editable template variables. Live and historical logs redact credential fields and encoded or multiline secrets before search, truncation and support export, while preserving useful firmware and OID diagnostics.
 

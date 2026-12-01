@@ -27,7 +27,11 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.mark.parametrize("present", [True, False])
-async def test_hidden_dedupe_is_refused_before_even_probing_or_repairing_bytes(db_session, monkeypatch, present):
+async def test_a_hidden_match_does_not_exist_for_dedupe_and_its_bytes_are_never_probed(
+    db_session, monkeypatch, present
+):
+    """Owner, 2026-12-01: reuse looks only at rows the actor may see. A hidden row is
+    neither returned, nor probed, nor repaired, nor refused about."""
     row = LibraryFile(
         filename="private-canary.3mf",
         file_path="private-canary.3mf",
@@ -41,17 +45,19 @@ async def test_hidden_dedupe_is_refused_before_even_probing_or_repairing_bytes(d
     presence = Mock(return_value=present)
     monkeypatch.setattr("backend.app.services.library_ingest._file_present", presence)
 
-    with pytest.raises(HTTPException) as refusal:
-        await find_reusable_row(db_session, content_hash="same", access=LibraryReadAccess("own", 8))
-
-    assert (refusal.value.status_code, refusal.value.detail) == (400, {"code": "source_unavailable"})
+    assert await find_reusable_row(db_session, content_hash="same", access=LibraryReadAccess("own", 8)) is None
+    assert await find_reusable_row(db_session, content_hash="same", access=LibraryReadAccess("none")) is None
     presence.assert_not_called()
     assert row.file_path == "private-canary.3mf"
-    assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 1
+    # The owner and a reader of the whole library still reuse it.
+    assert (await find_reusable_row(db_session, content_hash="same", access=LibraryReadAccess("own", 7)))[
+        0
+    ].id == row.id
+    assert (await find_reusable_row(db_session, content_hash="same", access=LibraryReadAccess("all")))[0].id == row.id
 
 
 @pytest.mark.parametrize("writer", ["upload", "source-url", "hash"])
-async def test_shared_ingest_refuses_hidden_match_without_row_or_file_side_effects(
+async def test_shared_ingest_gives_a_hidden_match_its_own_row_and_leaves_the_hidden_one_alone(
     db_session, isolated_archive_dir, writer
 ):
     owner = await _user(db_session, "private-owner", ["library:read_all", "library:upload"])
@@ -70,23 +76,78 @@ async def test_shared_ingest_refuses_hidden_match_without_row_or_file_side_effec
         "authority": Authority.user(viewer.id, capture=await mint_test_authority(db_session, username=viewer.username)),
         "created_by_id": viewer.id,
     }
-    with pytest.raises(HTTPException) as refusal:
-        if writer == "upload":
-            await store_library_upload(db_session, filename="mine.3mf", content=content, target_folder=None, **kwargs)
-        else:
-            await save_3mf_bytes_to_library(
-                db_session,
-                filename="mine.3mf",
-                content=content,
-                source_url="https://example.invalid/private-source" if writer == "source-url" else None,
-                **kwargs,
-            )
-    assert refusal.value.detail == {"code": "source_unavailable"}
-    assert {p for p in get_library_files_dir().rglob("*") if p.is_file()} == before
+    if writer == "upload":
+        result = await store_library_upload(
+            db_session, filename="mine.3mf", content=content, target_folder=None, **kwargs
+        )
+    else:
+        result = await save_3mf_bytes_to_library(
+            db_session,
+            filename="mine.3mf",
+            content=content,
+            source_url="https://example.invalid/private-source" if writer == "source-url" else None,
+            **kwargs,
+        )
+    assert result.outcome == "created"
+    assert result.file.id != original.file.id
+    assert (result.file.filename, result.file.created_by_id) == ("mine.3mf", viewer.id)
+    # Its own copy of the bytes, not a pointer at the hidden row's file.
+    assert result.file.file_path != original.file.file_path
+    assert len({p for p in get_library_files_dir().rglob("*") if p.is_file()} - before) >= 1
     await db_session.refresh(original.file)
     assert original.file.filename == "secret-canary.3mf"
     assert original.file.created_by_id == owner_id
-    assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 1
+    assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 2
+
+    # The second arrival from the same user reuses the user's own row.
+    again = await store_library_upload(db_session, filename="again.3mf", content=content, target_folder=None, **kwargs)
+    assert (again.outcome, again.file.id) == ("deduped", result.file.id)
+    if writer == "source-url":
+        by_url = await save_3mf_bytes_to_library(
+            db_session,
+            filename="third.3mf",
+            content=_3mf(b"<other bytes/>"),
+            source_url="https://example.invalid/private-source",
+            **kwargs,
+        )
+        assert (by_url.outcome, by_url.file.id) == ("deduped", result.file.id)
+
+
+async def test_a_hidden_twin_does_not_hold_back_restoring_ones_own_file(async_client, db_session):
+    """The trash asks before recreating a duplicate — of a file the restorer can see. Another
+    user's private twin is not a question to ask, and naming it would describe a hidden file."""
+    from datetime import datetime, timezone
+
+    owner = await _user(db_session, "twin-owner", ["library:read_all"])
+    viewer = await _user(db_session, "twin-restorer", ["library:read_own", "library:delete_own"])
+    db_session.add(
+        LibraryFile(
+            filename="hidden-twin-canary.3mf",
+            file_path="files/hidden-twin-canary.3mf",
+            file_type="3mf",
+            file_size=10,
+            file_hash="same-bytes",
+            created_by_id=owner.id,
+        )
+    )
+    mine = LibraryFile(
+        filename="mine.3mf",
+        file_path="files/mine.3mf",
+        file_type="3mf",
+        file_size=10,
+        file_hash="same-bytes",
+        created_by_id=viewer.id,
+        deleted_at=datetime.now(timezone.utc),
+    )
+    db_session.add(mine)
+    await db_session.commit()
+
+    response = await async_client.post(f"/api/v1/library/trash/{mine.id}/restore", headers=await _jwt(viewer.username))
+
+    assert response.status_code == 200, response.text
+    assert "hidden-twin-canary" not in response.text
+    await db_session.refresh(mine)
+    assert mine.deleted_at is None
 
 
 @pytest.mark.parametrize("credential", ["jwt", "header", "bearer"])
@@ -104,16 +165,15 @@ async def test_http_upload_cannot_disclose_hidden_dedupe_receipt(
     response = await async_client.post(
         "/api/v1/library/files", files={"file": ("mine.3mf", content, "application/octet-stream")}, headers=headers
     )
-    assert response.status_code == 400, response.text
-    assert response.json() == {"detail": {"code": "source_unavailable"}}
+    assert response.status_code == 200, response.text
     assert "hidden-name-canary" not in response.text
-    assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 1
+    assert response.json()["id"] != hidden.file.id
+    assert response.json().get("duplicate_of") is None
+    assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 2
     assert (await db_session.get(LibraryFile, hidden.file.id)).created_by_id is None
 
 
-async def test_zip_partial_import_reports_neutral_refusal_and_keeps_visible_success(
-    async_client, db_session, isolated_archive_dir
-):
+async def test_zip_import_files_a_hidden_match_as_the_users_own(async_client, db_session, isolated_archive_dir):
     viewer = await _user(db_session, "zip-uploader", ["library:upload", "library:read_own"])
     hidden_bytes = _3mf(b"<private/>")
     await save_3mf_bytes_to_library(db_session, content=hidden_bytes, filename="hidden.3mf")
@@ -128,9 +188,10 @@ async def test_zip_partial_import_reports_neutral_refusal_and_keeps_visible_succ
     )
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["extracted"] == 1
-    assert body["errors"] == [{"filename": "denied.3mf", "error": "source_unavailable"}]
-    assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 2
+    assert body["extracted"] == 2
+    assert body["errors"] == []
+    assert "hidden.3mf" not in response.text
+    assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 3
 
 
 @pytest.mark.parametrize(

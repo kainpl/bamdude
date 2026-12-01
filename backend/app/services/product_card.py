@@ -1137,17 +1137,11 @@ async def import_zip(
             # ⚠️ The digest is COMPUTED, never read out of the manifest — the
             # manifest is the sender's word and the library row it picks is a
             # real file somebody else's product may already be printing.
-            try:
-                reusable = await find_reusable_row(
-                    db,
-                    content_hash=digest,
-                    access=await read_access(db, user_id=getattr(user, "id", None), authority=authority),
-                )
-            except HTTPException as exc:
-                if exc.status_code != 400:
-                    raise
-                notes.append(_note("import_file_refused", name=filename or member, detail="source_unavailable"))
-                continue
+            reusable = await find_reusable_row(
+                db,
+                content_hash=digest,
+                access=await read_access(db, user_id=getattr(user, "id", None), authority=authority),
+            )
             if reusable is not None and reusable[1]:
                 row = reusable[0]
             else:

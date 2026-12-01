@@ -414,23 +414,29 @@ class TestImport:
         assert sum("/raw/" in path for path in fake.paths()) == downloads
 
     async def test_a_file_someone_else_imported_is_not_handed_to_a_user_who_cannot_see_it(self, async_client, fake):
+        """Owner, 2026-12-01: the user gets an import of their own — never the hidden row."""
         await connect(async_client)
-        await async_client.post(f"{API}/import", json={"model_id": MODEL, "file_id": STL_FILE})
+        theirs = (await async_client.post(f"{API}/import", json={"model_id": MODEL, "file_id": STL_FILE})).json()
         headers = await limited("mf-own", ["manyfold:view", "manyfold:import", "library:upload", "library:read_own"])
+        model = (await async_client.get(f"{API}/models/{MODEL}", headers=headers)).json()
+        assert model["already_imported"] == {}
         response = await async_client.post(
             f"{API}/import", json={"model_id": MODEL, "file_id": STL_FILE}, headers=headers
         )
-        assert response.status_code in (400, 403, 404), response.text
-        assert "library_file_id" not in response.text
+        assert response.status_code == 200, response.text
+        assert response.json()["library_file_id"] != theirs["library_file_id"]
+        assert response.json()["was_existing"] is False
         model = (await async_client.get(f"{API}/models/{MODEL}", headers=headers)).json()
-        assert model["already_imported"] == {}
+        assert list(model["already_imported"]) == [STL_FILE]
+        assert model["already_imported"][STL_FILE]["library_file_id"] == response.json()["library_file_id"]
 
     async def test_a_hidden_duplicate_is_answered_exactly_as_an_upload_of_the_same_bytes_is(self, async_client, fake):
         """Review MB-M9: the import follows the library's own rule for a duplicate the caller cannot see.
 
-        An ordinary upload of bytes another user's hidden file already holds is refused by the
-        library's shared writer (``find_reusable_row``: it neither hands the hidden row over nor
-        makes a second copy). The import answers the same way — same status, same body, no id.
+        Owner, 2026-12-01: reuse looks only at rows the caller may see. An ordinary upload of bytes
+        another user's hidden file already holds becomes the caller's own row, and the import of the
+        resource that user imported privately lands on the caller's row too — never on the hidden
+        one, and without naming it.
         """
         await connect(async_client)
         mine = (await async_client.post(f"{API}/import", json={"model_id": MODEL, "file_id": STL_FILE})).json()
@@ -441,9 +447,10 @@ class TestImport:
         imported = await async_client.post(
             f"{API}/import", json={"model_id": MODEL, "file_id": STL_FILE}, headers=headers
         )
-        assert upload.status_code == 400, upload.text
-        assert (imported.status_code, imported.json()) == (upload.status_code, upload.json())
-        assert str(mine["library_file_id"]) not in imported.text and "clip" not in imported.text
+        assert upload.status_code == 200, upload.text
+        assert imported.status_code == 200, imported.text
+        assert upload.json()["id"] != mine["library_file_id"]
+        assert imported.json()["library_file_id"] == upload.json()["id"]
         # A different file of the same model, which nobody imported, is theirs to import.
         other = await async_client.post(
             f"{API}/import", json={"model_id": MODEL, "file_id": SUPPORTED_FILE}, headers=headers
