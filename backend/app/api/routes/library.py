@@ -961,7 +961,6 @@ async def save_3mf_bytes_to_library(
             content_hash=file_hash,
             access=access,
             presence=presence,
-            written=file_path if is_external_upload else None,
         )
     except BaseException:
         await db.rollback()
@@ -3695,7 +3694,6 @@ async def slice_and_persist(
             content_hash=sliced_hash,
             presence=presence,
             access=await read_access(db, user_id=current_user_id, authority=ingest_authority),
-            written=out_path if out_is_external else None,
         )
     except BaseException:
         out_path.unlink(missing_ok=True)
@@ -4296,7 +4294,6 @@ async def store_library_upload(
             content_hash=file_hash,
             presence=presence,
             access=await read_access(db, user_id=created_by_id, authority=authority),
-            written=file_path if is_external_upload else None,
         )
     except BaseException:
         await db.rollback()

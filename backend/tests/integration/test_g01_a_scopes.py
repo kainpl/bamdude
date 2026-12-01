@@ -407,13 +407,13 @@ async def test_timeline_scopes_printer_foreign_key_before_queue_limit(async_clie
 
 @pytest.mark.parametrize("door", ["upload", "generated"])
 @pytest.mark.parametrize("filed", ["in-the-share", "moved-to-root"])
-async def test_an_arrival_that_lands_on_a_hidden_rows_missing_file_is_refused_and_removed(
+async def test_an_arrival_on_a_hidden_rows_vanished_file_is_the_accepted_corner(
     db_session, isolated_archive_dir, tmp_path, door, filed
 ):
-    """Codex r1/r2: a hidden row of the same content whose file had gone from the share holds that
-    very path. The arrival that just landed there is refused as the taken name (as before rows were
-    skipped) and what it wrote is removed, so the hidden row stays exactly as it was. Decided by the
-    stored file itself, not the row's folder — a row filed elsewhere still holds its path."""
+    """Owner, 2026-12-01 (review r3): a hidden row of the same content whose file had gone from the
+    share may name the very file an arrival is written to under the same name. The arrival becomes the
+    maker's own row and learns nothing; the hidden row is not touched in the database. Both rows then
+    point at one file with exactly their bytes — removing an external row never deletes the file."""
     import hashlib
 
     from backend.app.models.library import LibraryFolder
@@ -446,17 +446,20 @@ async def test_an_arrival_that_lands_on_a_hidden_rows_missing_file_is_refused_an
         "created_by_id": viewer.id,
     }
 
-    with pytest.raises(HTTPException) as taken:
-        if door == "upload":
-            await store_library_upload(db_session, filename="clip.3mf", content=content, target_folder=folder, **kwargs)
-        else:
-            await save_3mf_bytes_to_library(
-                db_session, filename="clip.3mf", content=content, folder=folder, destination="unique", **kwargs
-            )
-    assert taken.value.status_code == 409
-    assert not gone.exists()
-    assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 1
-    assert (await db_session.get(LibraryFile, hidden_id, populate_existing=True)).file_path == str(gone)
+    if door == "upload":
+        result = await store_library_upload(
+            db_session, filename="clip.3mf", content=content, target_folder=folder, **kwargs
+        )
+    else:
+        result = await save_3mf_bytes_to_library(
+            db_session, filename="clip.3mf", content=content, folder=folder, destination="unique", **kwargs
+        )
+    assert result.outcome == "created"
+    assert result.file.id != hidden_id
+    assert result.file.created_by_id == viewer.id
+    assert gone.read_bytes() == content
+    current = await db_session.get(LibraryFile, hidden_id, populate_existing=True)
+    assert (current.file_path, current.created_by_id, current.filename) == (str(gone), owner.id, "clip.3mf")
 
 
 async def test_a_generated_name_counts_only_the_names_its_maker_can_see(db_session, isolated_archive_dir):

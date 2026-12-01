@@ -187,21 +187,8 @@ def _file_present(row: LibraryFile) -> bool:
     return bool(absolute) and Path(absolute).is_file()
 
 
-def _is_the_written_file(row: LibraryFile, written: Path) -> bool:
-    """Whether ``row``'s stored path is the very file the arrival was just written to (same file on the share)."""
-    import os
-
-    from backend.app.api.routes.library import to_absolute_path
-
-    try:
-        stored = to_absolute_path(row.file_path)
-        return bool(stored) and os.path.samefile(stored, written)
-    except OSError:
-        return False
-
-
 async def find_reusable_row(
-    db: AsyncSession, *, content_hash: str, access: LibraryReadAccess, presence=None, written: Path | None = None
+    db: AsyncSession, *, content_hash: str, access: LibraryReadAccess, presence=None
 ) -> tuple[LibraryFile, bool] | None:
     """The row a new arrival with this content should become, plus whether its
     bytes are on disk. ``None`` when the arrival must become a row of its own.
@@ -222,13 +209,11 @@ async def find_reusable_row(
     bytes, so a caller limited to their own files neither learns that somebody
     else holds the same content nor is handed somebody else's row.
 
-    ⚠️ **Except its own path.** ``written`` is the file the arrival was just
-    written to on an external share. When a hidden row of the same content holds
-    that very file — its own file had gone from the share and the arrival took
-    its name — the arrival cannot become a second row on one file, so it is
-    refused as the taken name it is (409); the caller removes what it wrote, which
-    leaves the hidden row exactly as it was. Before rows were skipped, this same
-    arrival was refused too.
+    Accepted corner (owner, 2026-12-01): on a share, a hidden row of the same
+    content whose own file had vanished can name the very file an arrival is
+    written to under the same name. Both rows then point at one file holding
+    exactly their bytes; removing an external row never deletes the file on the
+    share, so nothing is lost and the arrival learns nothing about the other row.
     """
     rows = await _rows_with_hash(db, content_hash)
     if not rows:
@@ -236,12 +221,6 @@ async def find_reusable_row(
 
     for candidate in sorted(rows, key=lambda r: (bool(r.is_external), r.id)):
         if not access.allows(candidate):
-            if written is not None and candidate.is_external and _is_the_written_file(candidate, written):
-                from fastapi import HTTPException
-
-                raise HTTPException(
-                    status_code=409, detail=f"A file named {written.name!r} already exists in the external folder"
-                )
             continue
         if presence is None:
             present = _file_present(candidate)
