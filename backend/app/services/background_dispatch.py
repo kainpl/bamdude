@@ -3329,6 +3329,7 @@ class BackgroundDispatchService:
                     "swap_mode_start",
                     f"Running swap start macro on {printer_name}...",
                     record=self._start_effect_recorder(db, archive),
+                    before_send=lambda: self._before_swap_start(db, job, printer_name),
                 )
 
                 # Tick swap_mode_start off the pending checklist now that
@@ -3811,12 +3812,15 @@ class BackgroundDispatchService:
         status_message: str,
         *,
         record=None,
+        before_send=None,
     ):
         """Execute a swap macro if the job's options request it for *event*.
 
         Raises ``RuntimeError`` on failure so the dispatch job aborts. ``record``
         is told the start macro's outcome: ``possibly_fired`` before the command
-        may leave, ``fired`` once the printer confirmed it.
+        may leave, ``fired`` once the printer confirmed it. ``before_send`` is
+        awaited only when a macro will really be sent, before anything is: a
+        refusal it raises leaves the plate as it was (:meth:`_before_swap_start`).
         """
         opts = job.options if isinstance(job.options, dict) else {}
         if not opts.get("execute_swap_macros"):
@@ -3840,6 +3844,8 @@ class BackgroundDispatchService:
             )
             return
 
+        if before_send is not None:
+            await before_send()
         await self._set_active_message(job, status_message, phase="swapping")
         if event == "swap_mode_start":
             # From the moment the command may leave, it may have happened.
@@ -3853,6 +3859,28 @@ class BackgroundDispatchService:
             job.swap_start_effect = "fired"
             if record is not None:
                 await record("fired")
+
+    async def _before_swap_start(self, db, job: PrintDispatchJob, printer_name: str) -> None:
+        """What already stands against the start is found before the plate is swapped.
+
+        The swap start macro is a physical act, and a refusal after it fails the attempt and halts the queue
+        (``swap_start_may_have_run``). So the checks that do not depend on the swap run once before it too: the
+        cancel, the queue's claim, and the prepared plan against the live slots (``settle_plan`` then
+        ``final_guard``). A refusal here comes before anything physical: the row goes back to pending as for any
+        other deferral. The final checks after the macro stay as they are -- fresh just before the start, the
+        plate photo after the swap -- and this guard's refreshed result is not kept, so they see what they saw.
+        """
+        self._raise_if_cancel_requested(job)
+        await self._verify_routing_claim(db, job)
+        await settle_plan(
+            job.routing_guard,
+            job.printer_id,
+            raise_if_cancelled=lambda: self._raise_if_cancel_requested(job),
+            on_wait=lambda _reason: self._set_active_message(
+                job, f"Waiting for a filament slot on {printer_name}...", phase="starting"
+            ),
+        )
+        await final_guard(job.routing_guard, job.printer_id)
 
     async def _run_print_library_file(self, job: PrintDispatchJob):
         from backend.app.main import register_expected_print, withdraw_expected_print
@@ -4368,6 +4396,7 @@ class BackgroundDispatchService:
                     "swap_mode_start",
                     f"Running swap start macro on {printer_name}...",
                     record=self._start_effect_recorder(db, archive),
+                    before_send=lambda: self._before_swap_start(db, job, printer_name),
                 )
 
                 # Tick swap_mode_start off the pending checklist now that

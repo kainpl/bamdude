@@ -148,7 +148,7 @@ async def test_a_refusal_after_the_swap_start_ran_fails_instead_of_waiting(
         db_session, test_engine, tmp_path, printer_factory, monkeypatch
     )
 
-    async def the_start_macro_ran(job, printer, event, message, *, record=None):
+    async def the_start_macro_ran(job, printer, event, message, *, record=None, before_send=None):
         if event == "swap_mode_start":
             job.swap_start_effect = "fired"
             if record is not None:
@@ -187,6 +187,44 @@ async def test_the_same_refusal_without_a_swap_start_waits_and_returns_its_attem
     assert row.started_at is None  # a proven no-effect deferral gives the whole claim back
     status, _message, extra = await execution_archive(db_session)
     assert status == "cancelled" and extra["dispatch_aborted"] is True
+    assert (await db_session.get(PrinterQueue, queue_id)).status == "idle"
+
+
+async def test_a_refusal_known_before_the_swap_start_sends_no_macro_and_waits(
+    db_session, test_engine, tmp_path, printer_factory, monkeypatch, sessions
+):
+    """The plan already does not hold when the swap start macro is due: the refusal comes before the plate moves,
+    so the row waits and gets its attempt back -- not the failed row and halted queue of a refusal after it."""
+    from types import SimpleNamespace
+
+    import backend.app.services.background_dispatch as bd
+    from backend.app.services.filament_routing import RoutingDeferred
+
+    queue_id, mqtt, item_id, service, scheduler, spawned = await a_job_and_its_dispatch(
+        db_session, test_engine, tmp_path, printer_factory, monkeypatch
+    )
+    # The real runner of the macro (the rig replaces it with a no-op): its pre-check is what is tested.
+    real = bd.BackgroundDispatchService._run_swap_macro_if_needed.__get__(service)
+
+    async def with_a_start_macro(job, printer, event, message, **kwargs):
+        job.options = {**job.options, "execute_swap_macros": True, "swap_macro_events": ["swap_mode_start"]}
+        return await real(job, printer, event, message, **kwargs)
+
+    monkeypatch.setattr(service, "_run_swap_macro_if_needed", with_a_start_macro)
+    monkeypatch.setattr(
+        "backend.app.services.macro_executor.find_swap_macro",
+        AsyncMock(return_value=SimpleNamespace(gcode="M400", name="Swap start")),
+    )
+    sent = AsyncMock(return_value=(True, "ok"))
+    monkeypatch.setattr(bd.printer_manager, "execute_macro_and_wait", sent)
+    monkeypatch.setattr(bd, "settle_plan", AsyncMock(side_effect=RoutingDeferred("feed_settle_timeout")))
+
+    await one_tick(scheduler, spawned)
+
+    sent.assert_not_awaited()
+    mqtt._client.publish.assert_not_called()
+    row = await reread(db_session, PrintQueueItem, item_id)
+    assert row.status == "pending" and row.dispatch_attempts == 0 and row.error_code is None
     assert (await db_session.get(PrinterQueue, queue_id)).status == "idle"
 
 
@@ -242,7 +280,7 @@ async def test_a_swap_start_refusal_keeps_the_proof_of_dispatch_through_a_retry(
         db_session, test_engine, tmp_path, printer_factory, monkeypatch, kind
     )
 
-    async def the_start_macro(job, printer, event, message, *, record=None):
+    async def the_start_macro(job, printer, event, message, *, record=None, before_send=None):
         if event == "swap_mode_start":
             job.swap_start_effect = effect
             if record is not None:
@@ -618,7 +656,7 @@ async def test_a_refusal_that_ends_the_job_tells_the_operator_once_with_its_clas
     )
     if refusal == "swap_start_ran":
 
-        async def the_start_macro_ran(job, printer, event, message, *, record=None):
+        async def the_start_macro_ran(job, printer, event, message, *, record=None, before_send=None):
             if event == "swap_mode_start":
                 job.swap_start_effect = "fired"
                 if record is not None:

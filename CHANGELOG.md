@@ -410,6 +410,8 @@
 
 ### Fixed
 
+- **On a plate-swap printer, a start that cannot happen is found before the plate is swapped.** The swap start macro ran before the last checks of a start — that the queue still holds the printer and that the filament plan matches the loaded slots — so a job that could not start anyway swapped the plate first, then failed and halted the printer's queue. Those checks now also run before the macro: such a job goes back to the queue with the plate untouched. They still run again right before the print starts, with the plate photo after the swap.
+
 - **One slow answer from a file no longer stops every queued copy of it.** A check of a job's file that did not answer within 5 seconds failed the job at once, and every other job of the same file with it: one short stall of a local disk stopped twenty AutoQueue copies until each was retried by hand. Such a job now waits, says *The source file did not answer in time* and is checked again on the next pass, in AutoQueue and in printer queues alike; it fails, with Retry, only once the file has kept not answering for 10 minutes. A file that is missing or unreadable still fails at once. A check that answered in time is no longer thrown away because the server itself woke up late. *Retry* on a job whose file is only slow puts it back in the queue under that reason.
 
 - **Upgrading a very old install with pending uploads no longer stops at start-up.** An install older than 0.4.2 that still had uploads waiting for review stopped its upgrade at the step that moves them into the library, with "no column named …". That step now writes only the columns such an old database has.
