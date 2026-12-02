@@ -3915,7 +3915,7 @@ class BackgroundDispatchService:
             # bookkeeping may run on a session a failed write before it rolled back.
             library_identity = job.library_identity
             submission_id = _ensure_submission_id(job)
-            remote_filename = dispatch_upload_filename(library_filename)
+            remote_filename = await _calibration_task_file(db, job) or dispatch_upload_filename(library_filename)
 
             file_path = job.source.path if job.source is not None else Path(settings.base_dir) / lib_file.file_path
             await require_source_file(file_path)
@@ -5206,6 +5206,29 @@ class BackgroundDispatchService:
 background_dispatch = BackgroundDispatchService()
 
 
+async def _calibration_task_file(db, job) -> str | None:
+    """The printer-side name of a calibration whose name IS its instruction, else None.
+
+    Bambu Studio's newer automatic Flow Dynamics method is a print the printer
+    measures, and Studio sends it as ``auto_pa_line_calib_mode.gcode.3mf`` (subtask
+    ``auto_pa_line_calib_mode``; captured off an X2D, 2026-12-03). Every other print
+    keeps ``dispatch_upload_filename``, which renames such names away so a user file
+    is never mistaken for the printer's own run. Our tracking knows this one as ours
+    through its expected-print registration (``main._printers_own_job``).
+    """
+    options = getattr(job, "options", None) or {}
+    session_id = options.get("calibration_session_id")
+    if not options.get("is_calibration") or session_id is None:
+        return None
+    from backend.app.models.calibration_session import CalibrationSession
+    from backend.app.services.auto_pa_gate import AUTO_PA_TASK_FILE
+
+    session = await db.get(CalibrationSession, session_id)
+    if session is not None and session.cali_mode == "auto_pa_line" and session.method == "auto":
+        return AUTO_PA_TASK_FILE
+    return None
+
+
 async def enqueue_calibration_print(
     *,
     printer_id: int,
@@ -5219,6 +5242,7 @@ async def enqueue_calibration_print(
     print_options: dict | None = None,
     swap_macros: dict | None = None,
     calibration_session_id: int | None = None,
+    tray_ids: list[int] | None = None,
 ) -> int:
     """Enqueue a Filament Calibration print job (m062 / Plan 1).
 
@@ -5238,6 +5262,10 @@ async def enqueue_calibration_print(
     library print is available here too. ``None`` falls back to a
     calibration-safe default (bed_levelling on, everything else off,
     swap macros disabled).
+
+    ``tray_ids`` is the AMS mapping of a calibration that prints several
+    filaments (Studio's newer automatic PA), in filament order; otherwise the
+    one ``tray_id``.
 
     Returns the new ``PrintQueueItem.id``.
 
@@ -5286,7 +5314,7 @@ async def enqueue_calibration_print(
             calibration_session_id=calibration_session_id,
             library_file_id=library_file_id,
             created_by_id=user_id,
-            ams_mapping=_json.dumps([tray_id]),
+            ams_mapping=_json.dumps(list(tray_ids) if tray_ids else [tray_id]),
             bed_levelling=bool(opts.get("bed_levelling", True)),
             flow_cali=bool(opts.get("flow_cali", False)),
             layer_inspect=bool(opts.get("layer_inspect", False)),

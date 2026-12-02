@@ -112,12 +112,15 @@ export function CalibrationPresetPage({
   const { t } = useTranslation();
 
   // ---------------- Preset / slicer picker state ----------------
-  // Manual modes (PA Tower and beyond) need the same preset triplet
-  // the verification flow asks for — production dispatch slices
-  // through the same sidecar. AUTO modes (AUTO_PA_LINE / FLOW_RATE)
-  // ignore these fields server-side, but we still render the picker
-  // for consistency (operator picks once, server discards).
-  const needsPresetPicker = method !== 'auto';
+  // Manual modes (PA Tower and beyond) slice through the sidecar and need
+  // the preset triplet. So does Auto PA on a printer that runs Bambu
+  // Studio's newer method (`pa_auto_method === 'new_auto'`): it is a sliced
+  // print the printer measures, one filament per run, picked like a manual
+  // mode's. The classic automatic runs (Auto PA elsewhere, Auto Flow) slice
+  // nothing.
+  const isNewAutoPa =
+    method === 'auto' && caliMode === 'auto_pa_line' && capabilities?.pa_auto_method === 'new_auto';
+  const needsPresetPicker = method !== 'auto' || isNewAutoPa;
 
   // The printer model drives the per-model print-options preference below.
   const printerQuery = useQuery<Printer>({
@@ -566,7 +569,7 @@ export function CalibrationPresetPage({
     // Asked again at the click: the presets must be the current catalogue's
     // and the printer proven now (review I-2).
     if (!presetShapeOk) return;
-    if (method === 'auto' && isDual) {
+    if (method === 'auto' && isDual && !isNewAutoPa) {
       const filaments: CalibFilamentIn[] = [];
       for (const ex of extruderList) {
         const f = buildFilament(perExtruder[ex.id] ?? DEFAULT_PER_EXTRUDER, ex.id);
@@ -606,7 +609,7 @@ export function CalibrationPresetPage({
 
   const canStart = (() => {
     const filamentsOk = (() => {
-      if (method === 'auto' && isDual) {
+      if (method === 'auto' && isDual && !isNewAutoPa) {
         return extruderList.some(
           (ex) => buildFilament(perExtruder[ex.id] ?? DEFAULT_PER_EXTRUDER, ex.id) != null,
         );

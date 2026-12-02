@@ -123,8 +123,11 @@ async def test_auto_pa_refusals_are_coded_409s(async_client, printer_factory):
     """Bambu Studio's method rule and pre-start checks answer 409 ``{error, message}`` and send nothing."""
     url_for = lambda p: f"/api/v1/printers/{p.id}/calibration/sessions"  # noqa: E731
     cases = [
-        # Studio's newer method (fun bit 40) — not sent the classic command.
-        ("X2D", {"is_support_new_auto_cali": True}, "auto_pa_new_method"),
+        # Studio's newer method (fun bit 40) slices a print: it needs the presets,
+        # and is not sent the classic command.
+        ("X2D", {"is_support_new_auto_cali": True}, "auto_pa_presets_required"),
+        # ...and is not ported to a nozzle rack yet.
+        ("H2C", {"is_support_new_auto_cali": True}, "auto_pa_new_method"),
         # Neither X1 series nor i3: Studio's classic branch does nothing there.
         ("P1S", {}, "auto_pa_not_supported"),
         # A Studio pre-start check.

@@ -11138,13 +11138,19 @@ class BambuMQTTClient:
         if not isinstance(filaments, list):
             return
         results: list = []
+        # Studio's newer automatic method answers ``tray_id: -1`` (seen on an X2D,
+        # 2026-12-03); ``DevCalib::ParsePAResult`` re-derives it from ams/slot then.
+        new_auto = getattr(self.state, "is_support_new_auto_cali", False) is True
         for f in filaments:
             if not isinstance(f, dict):
                 continue
             try:
+                tray_id = int(f.get("tray_id", 0))
+                if new_auto and "tray_id" in f:
+                    tray_id = self.tray_layout().global_tray_id(int(f.get("ams_id", 0)), int(f.get("slot_id", 0)))
                 results.append(
                     ExtrusionCaliResult(
-                        tray_id=int(f.get("tray_id", 0)),
+                        tray_id=tray_id,
                         ams_id=int(f.get("ams_id", 0)),
                         slot_id=int(f.get("slot_id", 0)),
                         extruder_id=int(f.get("extruder_id", 0)),

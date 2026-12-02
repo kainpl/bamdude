@@ -10730,6 +10730,8 @@ export interface CalibCapabilities {
   vfa_tower: boolean;
   retraction_tower: boolean;
   pa_auto: boolean;
+  /** Bambu Studio's automatic PA method here: `auto` (the printer runs it) or `new_auto` (a sliced print it measures). */
+  pa_auto_method?: 'auto' | 'new_auto' | null;
   flow_auto: boolean;
   dual_extruder: boolean;
   extruders: Array<{ id: number; name: string }>;

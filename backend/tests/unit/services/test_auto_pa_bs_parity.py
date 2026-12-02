@@ -159,8 +159,16 @@ def _cap_state(**kw):
 def test_method_is_studios_rule(model, pa, bit40, method):
     state = _cap_state(is_support_pa_calibration=pa, is_support_new_auto_cali=bit40)
     assert auto_pa_gate.auto_pa_method(state, model) == method
-    # Only the classic method is offered for now.
-    assert compute_calibration_supports(state, model)["pa_auto"] is (method == "auto")
+    caps = compute_calibration_supports(state, model)
+    assert caps["pa_auto"] is (method is not None)
+    assert caps["pa_auto_method"] == method
+
+
+def test_newer_method_not_offered_on_a_rack_yet():
+    state = _cap_state(is_support_new_auto_cali=True)
+    assert compute_calibration_supports(state, "H2C")["pa_auto"] is False  # nozzle rack
+    assert compute_calibration_supports(state, "X2D", direct_rack=True)["pa_auto"] is False
+    assert compute_calibration_supports(state, "X2D")["pa_auto_method"] == "new_auto"
 
 
 def test_auto_pa_mode_is_in_production():

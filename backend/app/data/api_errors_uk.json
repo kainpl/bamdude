@@ -24,6 +24,7 @@
   "A cell must be at least {} mm on each side.": "Кожна сторона комірки має бути не менша за {} мм.",
   "A client secret is required for an enabled OIDC provider": "Для ввімкненого OIDC-провайдера потрібен секрет клієнта",
   "Automatic Flow Dynamics calibration is not supported for a TPU nozzle.": "Автоматичне калібрування динаміки потоку не підтримується для сопла TPU.",
+  "Bambu Studio's newer automatic Flow Dynamics method slices a print: pick a printer, process and filament preset for each filament.": "Новіший автоматичний метод калібрування динаміки потоку в Bambu Studio нарізає друк: оберіть пресет принтера, процесу й філаменту для кожного філаменту.",
   "Calibration builder not registered for '{}': {}": "Для режиму калібрування «{}» не зареєстровано побудову моделі: {}",
   "Line not found": "Позицію не знайдено",
   "The extruder selected for calibration does not exist on this printer.": "Екструдера, обраного для калібрування, на цьому принтері немає.",

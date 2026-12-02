@@ -33,6 +33,8 @@ class CalibCapabilities(BaseModel):
     vfa_tower: bool
     retraction_tower: bool
     pa_auto: bool
+    # Bambu Studio's automatic PA method for this printer: "auto" (classic) or "new_auto" (a sliced print).
+    pa_auto_method: Literal["auto", "new_auto"] | None = None
     flow_auto: bool
     dual_extruder: bool
     extruders: list[ExtruderInfo]

@@ -46,6 +46,42 @@ NOT_SUPPORT_AUTO_PA_FILAMENTS = frozenset({"GFU03", "GFU04"})  # TPU 90A, TPU 85
 #: Results a printer outside the X1 series keeps per nozzle diameter (BS ``MAX_PA_HISTORY_RESULTS_NUMS``).
 MAX_PA_HISTORY_RESULTS = 16
 
+#: Studio's newer method sends its print under this task name (``get_calib_mode_name``,
+#: ``Calib_Auto_PA_Line``): file ``auto_pa_line_calib_mode.gcode.3mf``, subtask
+#: ``auto_pa_line_calib_mode`` — captured off the owner's X2D on 2026-12-03, and the name the
+#: printer reports the run under (``utils/print_jobs.INTERNAL_JOB_NAMES``).
+AUTO_PA_TASK_NAME = "auto_pa_line_calib_mode"
+AUTO_PA_TASK_FILE = f"{AUTO_PA_TASK_NAME}.gcode.3mf"
+
+#: Slots per AMS row in Studio's preset page: one model object per position (``MAX_SLOT_NUM``).
+_SLOTS_PER_AMS = 4
+
+
+def new_auto_model_index(*, extruder_count: int, extruder_id: int, slot_position: int) -> int:
+    """The ``auto_pa_line_*`` model object a tray prints on — Studio's combobox position.
+
+    ``CalibrationPresetPage::create_ams_items_sizer`` numbers the four slot rows of
+    the shown AMS 0..3 and, on a two-extruder printer, the MAIN extruder's rows
+    4..7 (``MAIN_EXTRUDER_ID`` is physical 0). The external spool sits in row 0.
+    """
+    base = _SLOTS_PER_AMS if extruder_count == 2 and extruder_id == 0 else 0
+    return base + max(0, min(slot_position, _SLOTS_PER_AMS - 1))
+
+
+def new_auto_asset(extruder_count: int) -> str:
+    """``auto_pa_line_dual.3mf`` (8 objects) or ``auto_pa_line_single.3mf`` (4) — a printer
+    without a nozzle rack. A direct rack's ``auto_pa_line_single_all.3mf`` is not offered yet."""
+    return "auto_pa_line_dual.3mf" if extruder_count >= 2 else "auto_pa_line_single.3mf"
+
+
+def new_auto_unsupported_layout(model: str | None, direct_rack: bool) -> bool:
+    """Studio's newer method on a nozzle rack (H2C) or a direct rack (H3C, P3C) — model indices
+    by ``assign_rack_model_indices`` and per-slot nozzle maps — is not ported yet."""
+    from backend.app.utils.printer_models import is_nozzle_rack_model
+
+    return direct_rack or is_nozzle_rack_model(model)
+
+
 #: BS ``extruder_type`` per LOGICAL extruder, from the machine profiles in
 #: ``resources/profiles/BBL/machine``. Every other Bambu machine inherits
 #: ``Direct Drive`` from ``fdm_bbl_3dp_00*_common``; the X2D's deputy is a Bowden.
@@ -74,6 +110,10 @@ AUTO_PA_MESSAGES = {
         "Check the nozzle settings and start the calibration again."
     ),
     "auto_pa_not_supported": "This printer does not support automatic Flow Dynamics calibration.",
+    "auto_pa_presets_required": (
+        "Bambu Studio's newer automatic Flow Dynamics method slices a print: pick a printer, process "
+        "and filament preset for each filament."
+    ),
     "auto_pa_new_method": (
         "This printer runs automatic Flow Dynamics calibration with Bambu Studio's newer method, "
         "which BamDude does not support yet."

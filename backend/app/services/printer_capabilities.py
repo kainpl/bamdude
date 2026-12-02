@@ -12,7 +12,7 @@ response keeps it cheap to serialize and the frontend hides rows with
 
 from typing import TypedDict
 
-from backend.app.services.auto_pa_gate import auto_pa_method
+from backend.app.services.auto_pa_gate import auto_pa_method, new_auto_unsupported_layout
 from backend.app.services.bambu_mqtt import PrinterState
 from backend.app.services.calibration_mode_registry import mode_state_map
 from backend.app.utils.printer_configs import (
@@ -198,7 +198,7 @@ def _as_float(value: object) -> float | None:
         return None
 
 
-def compute_calibration_supports(state: PrinterState, printer_model: str | None) -> dict:
+def compute_calibration_supports(state: PrinterState, printer_model: str | None, *, direct_rack: bool = False) -> dict:
     """Per-model capability matrix for Filament Calibration wizard.
 
     Auto PA follows Bambu Studio's method rule (``auto_pa_gate.auto_pa_method``);
@@ -214,7 +214,7 @@ def compute_calibration_supports(state: PrinterState, printer_model: str | None)
 
     Per-mode lifecycle state (``mode_state``) is projected from
     ``calibration_mode_registry.MODE_STATE`` — the wizard reads it to
-    render disabled / verification / production rows. Capability booleans
+    render disabled / production rows. Capability booleans
     (``pa_manual`` etc.) stay as-is for backwards compatibility; the
     frontend ANDs them with ``mode_state`` to decide whether the row is
     interactive.
@@ -225,6 +225,9 @@ def compute_calibration_supports(state: PrinterState, printer_model: str | None)
     # ``_apply_series_calibration_clamps``), and a base that overrode them would
     # re-enable exactly what Bambu refuses to believe.
     auto_base = filament_calibration_availability(printer_model, getattr(state, "firmware_version", None))
+    pa_method = auto_pa_method(state, printer_model)
+    if pa_method == "new_auto" and new_auto_unsupported_layout(printer_model, direct_rack):
+        pa_method = None
 
     return {
         # Manual paths
@@ -238,8 +241,11 @@ def compute_calibration_supports(state: PrinterState, printer_model: str | None)
         # printer's live ``is_support_pa_calibration`` shows the button, ``fun``
         # bit 40 picks the newer method (a sliced print it measures), otherwise the
         # classic ``extrusion_cali`` runs on the X1 series or an i3 printer only.
-        # The newer method is not offered yet.
-        "pa_auto": auto_pa_method(state, printer_model) == "auto",
+        # The newer method is not offered on a nozzle rack or a direct rack yet.
+        "pa_auto": pa_method is not None,
+        # Which one — ``auto`` (the printer runs it) or ``new_auto`` (a sliced
+        # print it measures, so the wizard asks for presets as a manual mode does).
+        "pa_auto_method": pa_method,
         # Auto flow: model base + push flag — printer-side, no asset / slice needed.
         "flow_auto": auto_base["flow_auto"] and bool(getattr(state, "is_support_auto_flow_calibration", False)),
         # Layout

@@ -13,6 +13,7 @@ Studio ships under.
 | `pressure_advance/pa_pattern.3mf` | `resources/calib/pressure_advance/pa_pattern.3mf` | AGPL-3.0 |
 | `pressure_advance/auto_pa_line_single.3mf` | `resources/calib/pressure_advance/auto_pa_line_single.3mf` | AGPL-3.0 |
 | `pressure_advance/auto_pa_line_dual.3mf` | `resources/calib/pressure_advance/auto_pa_line_dual.3mf` | AGPL-3.0 |
+| `pressure_advance/auto_pa_line_single_all.3mf` | `resources/calib/pressure_advance/auto_pa_line_single_all.3mf` | AGPL-3.0 |
 | `pressure_advance/tower.stl` | `resources/calib/pressure_advance/tower.stl` | AGPL-3.0 |
 | `pressure_advance/tower_with_seam.stl` | `resources/calib/pressure_advance/tower_with_seam.stl` | AGPL-3.0 |
 | `pressure_advance/pressure_advance_test.stl` | `resources/calib/pressure_advance/pressure_advance_test.stl` | AGPL-3.0 |
