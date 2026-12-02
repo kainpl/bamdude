@@ -14,7 +14,7 @@ New to the farm: Bambu Lab H3C and P3C support; *Assemble project* lays STL, OBJ
 > - **Rebuild the slicer containers** if you run them: `cd slicer-api && docker compose --profile all build --no-cache && docker compose --profile all up -d`. The Slice dialog says when they are older than BamDude needs.
 > - **The first start runs 63 database migrations** (m216–m278). A large farm database can take a few minutes; let it finish.
 
-Thanks to @UVCXanth for twelve pull requests in this release, and to @mikeburbey for the X2D preheat fix.
+Thanks to @UVCXanth for eleven pull requests in this release, and to @mikeburbey for the X2D preheat fix.
 
 ### Security
 
