@@ -21,6 +21,7 @@ from backend.app.services.library_preview_jobs import Authority
 from backend.tests.auth_helpers import mint_test_authority
 from backend.tests.integration.test_library_dedup import _3mf, isolated_archive_dir  # noqa: F401
 from backend.tests.integration.test_workshop_library_rights import _user
+from backend.tests.library_uploads import staged_upload
 
 pytestmark = pytest.mark.integration
 
@@ -56,7 +57,7 @@ async def test_an_upload_onto_a_vanished_rows_name_is_told_to_scan(db_session, i
     share, folder, stale_id, kwargs = await _share_with_stale_row(db_session, tmp_path, filed=filed)
     with pytest.raises(HTTPException) as held:
         await store_library_upload(
-            db_session, filename="clip.3mf", content=_3mf(b"<new/>"), target_folder=folder, **kwargs
+            db_session, filename="clip.3mf", staged=staged_upload(_3mf(b"<new/>")), target_folder=folder, **kwargs
         )
     assert held.value.status_code == 409
     assert "Scan the folder" in held.value.detail
@@ -89,7 +90,7 @@ async def test_a_failed_hash_leaves_no_file_behind(db_session, isolated_archive_
 
     monkeypatch.setattr("backend.app.services.library_file_runtime.get_library_file_runtime", lambda: Broken())
     with pytest.raises(RuntimeError):
-        await store_library_upload(db_session, filename="model.3mf", content=_3mf(), target_folder=None)
+        await store_library_upload(db_session, filename="model.3mf", staged=staged_upload(_3mf()), target_folder=None)
     assert {p for p in get_library_files_dir().rglob("*") if p.is_file()} == before
     assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 0
 

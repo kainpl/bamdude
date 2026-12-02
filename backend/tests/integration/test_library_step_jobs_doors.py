@@ -19,6 +19,7 @@ from backend.app.api.routes import library
 from backend.app.services import library_preview_jobs as jobs_module
 from backend.app.services.library_preview_jobs import Authority
 from backend.tests.auth_helpers import bind_test_key, mint_test_authority
+from backend.tests.library_uploads import staged_upload
 
 pytestmark = pytest.mark.integration
 
@@ -181,7 +182,9 @@ async def test_a_zip_queues_its_steps_only_after_its_own_stl_pictures(async_clie
 @pytest.mark.asyncio
 async def test_a_door_without_a_descriptor_saves_the_file_but_asks_for_nothing(db_session, jobs, caplog):
     caplog.set_level(logging.WARNING, logger="backend.app.api.routes.library")
-    result = await library.store_library_upload(db_session, filename="bare.step", content=BOX, target_folder=None)
+    result = await library.store_library_upload(
+        db_session, filename="bare.step", staged=staged_upload(BOX), target_folder=None
+    )
     assert result.outcome == "created"
     assert result.thumbnail_job["error_code"] == "authority_missing" and not jobs._receipts
     assert "authority_missing" in caplog.text
@@ -208,7 +211,7 @@ async def test_the_telegram_scene_passes_its_chat_as_the_authority(db_session, j
     monkeypatch.setattr(scene, "get_language", AsyncMock(return_value="en"))
 
     async def download(file_id, destination):
-        destination.write(BOX)
+        destination.write_bytes(BOX)  # the scene downloads into its staging file
 
     callback = SimpleNamespace(
         data="libup:folder:0",
@@ -236,7 +239,7 @@ async def test_a_product_import_passes_the_importer_as_the_authority(db_session,
     result = await _ingest_into_library(
         db_session,
         filename="imported.step",
-        content=BOX,
+        staged=staged_upload(BOX),
         target_folder=None,
         user=user,
         authority=authority,

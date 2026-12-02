@@ -41,6 +41,7 @@ from backend.tests.integration.test_dispatch_without_original import (
     drain,
     scheduler_with_captured_dispatch,
 )
+from backend.tests.library_uploads import staged_upload
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
@@ -195,7 +196,7 @@ async def upload(farm, tmp_path, name: str, tag: str) -> int:
 
     content = a_3mf(tmp_path / f"src-{tag}.3mf", tag)
     async with farm.factory() as db:
-        result = await store_library_upload(db, filename=name, content=content, target_folder=None)
+        result = await store_library_upload(db, filename=name, staged=staged_upload(content), target_folder=None)
         return result.file.id
 
 

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import errno
 import hashlib
 import json
 import logging
@@ -713,6 +714,30 @@ def _write_upload(path: Path, content: bytes) -> None:
     """Write an upload's bytes; a worker thread's job (``store_library_upload``), never the event loop's."""
     with open(path, "wb") as f:
         f.write(content)
+
+
+#: One read of a received upload while it is copied to its staging file: memory per upload, whatever its size.
+SPOOL_CHUNK_BYTES = 1024 * 1024
+
+
+def spool_upload(source, target: Path) -> int:
+    """Copy a received upload (a binary stream) into a staging file; returns its size. A worker thread's job.
+
+    The library takes every upload from a file on disk (``store_library_upload``): an upload is never held whole
+    in memory, whatever its size (OrcaBamDude P7, 2026-11-08: two 505 MiB connector uploads took ~1 GiB).
+    """
+    size = 0
+    with open(target, "wb") as out:
+        while chunk := source.read(SPOOL_CHUNK_BYTES):
+            out.write(chunk)
+            size += len(chunk)
+    return size
+
+
+def _file_head(path: Path) -> bytes:
+    """The first bytes of a staged upload: what the magic-byte check reads (``validate_print_file_upload``)."""
+    with open(path, "rb") as handle:
+        return handle.read(16)
 
 
 def _adopt_staged(path: Path, staged: Path) -> int:
@@ -4249,7 +4274,7 @@ async def store_library_upload(
     db: AsyncSession,
     *,
     filename: str,
-    content: bytes,
+    staged: Path,
     target_folder: LibraryFolder | None,
     generate_stl_thumbnails: bool = True,
     created_by_id: int | None = None,
@@ -4284,6 +4309,12 @@ async def store_library_upload(
 
     A NEW STEP/STP file asks for its picture in the background after the commit, with ``authority`` — the door's
     explicit actor descriptor (spec §5); a deduplicated or restored file asks for nothing.
+
+    ``staged`` is the upload already on disk, in a file the caller wrote OUTSIDE library storage (a staging file:
+    ``model_import.new_staging_file`` under ``staging()``, or a door's own). The upload is never held whole in
+    memory (OrcaBamDude P7, 2026-11-08: two 505 MiB connector uploads took ~1 GiB): the magic-byte check reads its
+    first bytes, and the file is moved to its library path -- a rename on one filesystem, a copy otherwise -- by the
+    owned initial write (``upload_writes``). The caller's staging block removes whatever is left of it.
     """
     ext = os.path.splitext(filename)[1].lower()
     file_type = detect_file_type(filename)
@@ -4293,16 +4324,16 @@ async def store_library_upload(
         target_folder, filename, await _held_names(db, target_folder)
     )
 
-    # Validation sniffs magic bytes, so it runs on the bytes in hand; the file
-    # reaches disk only after the checks pass (#1401).
-    validate_print_file_upload(filename, content)
+    # Validation sniffs magic bytes, so it reads the staged file's first bytes; the file
+    # reaches its library path only after the checks pass (#1401).
+    validate_print_file_upload(filename, await asyncio.to_thread(_file_head, staged))
     await db.commit()
     # Off the event loop: written here, a large file held every request, socket push and MQTT callback for seconds
     # (a 505 MiB upload froze the server for ~2 s, OrcaBamDude P7 risk audit 2026-11-08).
     from backend.app.services.library_file_runtime import UploadWritesClosed, upload_writes
 
     try:
-        await upload_writes.run(_write_upload, file_path, content)
+        content_size = await upload_writes.run(_adopt_staged, file_path, staged)
     except UploadWritesClosed as exc:
         raise HTTPException(503, "Library uploads are unavailable while storage is being restored") from exc
 
@@ -4370,7 +4401,7 @@ async def store_library_upload(
         # keeps its name, folder, notes, tags, products and print history; the
         # hash matched, so the content is identical — a restore, not a swap.
         existing.file_path = _stored_file_path(file_path, False)
-        existing.file_size = len(content)
+        existing.file_size = content_size
         existing.fs_modified_at = None
         await db.commit()
         await db.refresh(existing)
@@ -4391,7 +4422,7 @@ async def store_library_upload(
         file_path=_stored_file_path(file_path, is_external_upload),
         file_type=file_type,
         skip_objects_supported=skip_objects_supported_from_metadata(metadata if metadata else None),
-        file_size=len(content),
+        file_size=content_size,
         file_hash=file_hash,
         thumbnail_path=thumbnail_path,
         file_metadata=_without_print_name(metadata) if metadata else None,
@@ -4408,7 +4439,7 @@ async def store_library_upload(
     await db.commit()
     # A mesh, or a PDF (its first page): one picture rendered by the preview child, attached by main. A PDF has
     # no smallest usable size of a mesh's kind.
-    pictured = (ext in (".stl", ".obj") and len(content) >= MIN_USABLE_STL_BYTES) or is_pdf_preview(file_type)
+    pictured = (ext in (".stl", ".obj") and content_size >= MIN_USABLE_STL_BYTES) or is_pdf_preview(file_type)
     if pictured and generate_stl_thumbnails:
         # Ingest is durable, including product/folder inheritance. No checked-out
         # connection during admission, file transfer or rendering.
@@ -4506,15 +4537,24 @@ async def upload_file(
         # folder-permission rejections (403 read-only, 400 missing
         # path, 409 collision) still surface before any "bad file
         # format" 400 — preserves existing error ordering / tests.
-        result = await store_library_upload(
-            db,
-            filename=filename,
-            content=await file.read(),
-            target_folder=target_folder,
-            generate_stl_thumbnails=generate_stl_thumbnails,
-            created_by_id=current_user.id if current_user else None,
-            authority=await request_authority(request, current_user),
-        )
+        from backend.app.services.model_import import new_staging_file, staging, storage_full
+
+        async with staging(await asyncio.to_thread(new_staging_file)) as staged:
+            try:
+                await asyncio.to_thread(spool_upload, file.file, staged)
+            except OSError as exc:
+                if exc.errno == errno.ENOSPC:
+                    raise storage_full() from exc
+                raise
+            result = await store_library_upload(
+                db,
+                filename=filename,
+                staged=staged,
+                target_folder=target_folder,
+                generate_stl_thumbnails=generate_stl_thumbnails,
+                created_by_id=current_user.id if current_user else None,
+                authority=await request_authority(request, current_user),
+            )
         library_file = result.file
 
         return FileUploadResponse(
@@ -4585,12 +4625,19 @@ async def extract_zip_file(
         if target_folder.is_external and target_folder.external_readonly:
             raise HTTPException(status_code=403, detail="Cannot extract ZIP to a read-only external folder")
 
-    # Save ZIP to temp file
-    try:
+    # Save ZIP to temp file -- streamed, in a worker thread: the archive is never held whole in memory.
+    def _receive_zip() -> str:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".zip") as tmp:
-            content = await file.read()
-            tmp.write(content)
-            tmp_path = tmp.name
+            try:
+                shutil.copyfileobj(file.file, tmp, SPOOL_CHUNK_BYTES)
+            except BaseException:
+                tmp.close()
+                os.unlink(tmp.name)
+                raise
+            return tmp.name
+
+    try:
+        tmp_path = await asyncio.to_thread(_receive_zip)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save ZIP file: {str(e)}")
 
@@ -4646,7 +4693,6 @@ async def extract_zip_file(
                 pending_folders = {}
                 new_folder_count = 0
                 try:
-                    file_content = await asyncio.to_thread(zf.read, zip_path)
                     await guard(db, authority, permissions=(Permission.LIBRARY_UPLOAD.value,))
                     # Determine target folder (use zip_folder_id as base if create_folder_from_zip was used)
                     target_folder_id = zip_folder_id
@@ -4694,16 +4740,26 @@ async def extract_zip_file(
                         )
                     filename = os.path.basename(zip_path)
                     file_type = detect_file_type(filename)
-                    result = await store_library_upload(
-                        db,
-                        filename=filename,
-                        content=file_content,
-                        target_folder=per_file_folder,
-                        generate_stl_thumbnails=generate_stl_thumbnails and not is_cad_preview(file_type),
-                        created_by_id=upload_user_id,
-                        authority=authority,
-                        preview_pause_budget=picture_pause,
-                    )
+                    from backend.app.services.model_import import new_staging_file, staging
+
+                    # The member is inflated straight into a staging file, never into memory.
+                    async with staging(await asyncio.to_thread(new_staging_file)) as staged:
+
+                        def _extract(member=zip_path, target=staged) -> int:
+                            with zf.open(member) as source:
+                                return spool_upload(source, target)
+
+                        await asyncio.to_thread(_extract)
+                        result = await store_library_upload(
+                            db,
+                            filename=filename,
+                            staged=staged,
+                            target_folder=per_file_folder,
+                            generate_stl_thumbnails=generate_stl_thumbnails and not is_cad_preview(file_type),
+                            created_by_id=upload_user_id,
+                            authority=authority,
+                            preview_pause_budget=picture_pause,
+                        )
                     library_file = result.file
                     if result.outcome == "deduped":
                         skipped_duplicates += 1

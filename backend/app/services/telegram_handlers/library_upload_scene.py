@@ -21,7 +21,7 @@ again — the button's data comes back from the client.
 
 from __future__ import annotations
 
-from io import BytesIO
+import asyncio
 from typing import TYPE_CHECKING
 
 from aiogram import F, Router
@@ -161,13 +161,9 @@ def _chat_authority(tg_chat, authority_type):
 @router.callback_query(F.data.startswith("libup:folder:"), LibraryUploadState.choosing_folder)
 async def cb_folder_chosen(callback: CallbackQuery, state: FSMContext, tg_chat: TelegramChat | None = None) -> None:
     """Folder picked — now fetch the bytes and store them."""
-    from fastapi import HTTPException
-    from sqlalchemy import select
 
-    from backend.app.api.routes.library import store_library_upload
     from backend.app.core.database import async_session
     from backend.app.models.library import LibraryFolder
-    from backend.app.services.library_preview_jobs import Authority
 
     lang = await get_language()
     data = await state.get_data()
@@ -195,13 +191,29 @@ async def cb_folder_chosen(callback: CallbackQuery, state: FSMContext, tg_chat: 
 
     await callback.message.edit_text(escape_md(t(lang, NS, "library.upload.saving", name=file_name)))
 
-    buf = BytesIO()
-    try:
-        await callback.bot.download(file_id, destination=buf)
-    except Exception as e:  # noqa: BLE001 — any transport failure reads the same to the operator
-        await callback.message.edit_text(escape_md(t(lang, NS, "library.upload.download_failed", error=str(e))))
-        await state.clear()
-        return
+    from backend.app.services.model_import import new_staging_file, staging
+
+    # Downloaded straight into a staging file: the library takes it from disk, never whole from memory.
+    async with staging(await asyncio.to_thread(new_staging_file)) as staged:
+        try:
+            await callback.bot.download(file_id, destination=staged)
+        except Exception as e:  # noqa: BLE001 — any transport failure reads the same to the operator
+            await callback.message.edit_text(escape_md(t(lang, NS, "library.upload.download_failed", error=str(e))))
+            await state.clear()
+            return
+        await _store_downloaded(callback, state, lang, tg_chat, folder_id, file_name, staged)
+
+
+async def _store_downloaded(callback, state, lang, tg_chat, folder_id, file_name, staged) -> None:
+    """The downloaded file into the library, through the one ingest door."""
+    from fastapi import HTTPException
+    from sqlalchemy import select
+
+    from backend.app.api.routes.library import store_library_upload
+    from backend.app.core.database import async_session
+    from backend.app.models.library import LibraryFolder
+    from backend.app.services.library_folder_access import can_write_folder
+    from backend.app.services.library_preview_jobs import Authority
 
     async with async_session() as db:
         folder = (await db.execute(select(LibraryFolder).where(LibraryFolder.id == folder_id))).scalar_one_or_none()
@@ -214,7 +226,7 @@ async def cb_folder_chosen(callback: CallbackQuery, state: FSMContext, tg_chat: 
             result = await store_library_upload(
                 db,
                 filename=file_name,
-                content=buf.getvalue(),
+                staged=staged,
                 target_folder=folder,
                 authority=_chat_authority(tg_chat, Authority),
             )

@@ -384,7 +384,6 @@ async def _ingest(request: Request, actor: ConnectorActor, filename: str, cap: i
     try:
         try:
             await _receive(request, staging, cap)
-            content = await asyncio.to_thread(staging.read_bytes)
         except OSError as exc:
             if exc.errno == errno.ENOSPC:
                 raise HTTPException(507, {"error": "storage_full", "message": STORAGE_FULL}) from exc
@@ -395,7 +394,8 @@ async def _ingest(request: Request, actor: ConnectorActor, filename: str, cap: i
                 result = await store_library_upload(
                     db,
                     filename=filename,
-                    content=content,
+                    # The received file itself: the ingest moves it into the library, never reads it whole.
+                    staged=staging,
                     target_folder=None,
                     created_by_id=key.user_id,
                     authority=Authority.api_key(key.id, capture=actor.capture),
@@ -410,7 +410,6 @@ async def _ingest(request: Request, actor: ConnectorActor, filename: str, cap: i
                     raise HTTPException(507, {"error": "storage_full", "message": STORAGE_FULL}) from exc
                 raise
             file_id, outcome, superseded = result.file.id, result.outcome, result.superseded_name
-        del content
         # Visibility before anything about the row is answered (B2/B7): fresh rights, the row as it is now.
         async with database.async_session() as db:
             try:

@@ -23,6 +23,7 @@ from backend.app.services.library_preview_jobs import Authority
 from backend.tests.auth_helpers import mint_test_authority
 from backend.tests.integration.test_library_dedup import _3mf, isolated_archive_dir  # noqa: F401
 from backend.tests.integration.test_workshop_library_rights import _jwt, _key, _user
+from backend.tests.library_uploads import staged_upload
 
 pytestmark = pytest.mark.integration
 
@@ -79,7 +80,7 @@ async def test_shared_ingest_gives_a_hidden_match_its_own_row_and_leaves_the_hid
     }
     if writer == "upload":
         result = await store_library_upload(
-            db_session, filename="mine.3mf", content=content, target_folder=None, **kwargs
+            db_session, filename="mine.3mf", staged=staged_upload(content), target_folder=None, **kwargs
         )
     else:
         result = await save_3mf_bytes_to_library(
@@ -101,7 +102,9 @@ async def test_shared_ingest_gives_a_hidden_match_its_own_row_and_leaves_the_hid
     assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 2
 
     # The second arrival from the same user reuses the user's own row.
-    again = await store_library_upload(db_session, filename="again.3mf", content=content, target_folder=None, **kwargs)
+    again = await store_library_upload(
+        db_session, filename="again.3mf", staged=staged_upload(content), target_folder=None, **kwargs
+    )
     assert (again.outcome, again.file.id) == ("deduped", result.file.id)
     if writer == "source-url":
         by_url = await save_3mf_bytes_to_library(
@@ -448,7 +451,9 @@ async def test_an_arrival_on_a_hidden_rows_vanished_file_never_shares_its_path(
 
     if door == "upload":
         with pytest.raises(HTTPException) as held:
-            await store_library_upload(db_session, filename="clip.3mf", content=content, target_folder=folder, **kwargs)
+            await store_library_upload(
+                db_session, filename="clip.3mf", staged=staged_upload(content), target_folder=folder, **kwargs
+            )
         assert held.value.status_code == 409
     else:
         result = await save_3mf_bytes_to_library(

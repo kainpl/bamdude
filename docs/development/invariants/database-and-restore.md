@@ -100,6 +100,14 @@ Only lifespan startup reopens admission. This owner adds no database or queue
 spool lock and covers the initial raw write, not the whole ingest transaction.
 Vault: `40-invariants/inv-library-upload-write-is-restore-owned.md`.
 
+## A library upload is taken from a file on disk, never held whole in memory (2026-12-02)
+
+`store_library_upload` takes `staged: Path` -- the upload already written to a staging file outside library storage -- not bytes. The magic-byte check (`validate_print_file_upload`) reads its first bytes; the file reaches its library path through `_adopt_staged` (a rename on one filesystem, a copy otherwise) inside the owned initial write (`upload_writes`); its size comes from the disk. Every door writes such a file first, in a worker thread and in bounded chunks: the browser upload and the ZIP's own temp file through `spool_upload` (`SPOOL_CHUNK_BYTES`), each ZIP member through `ZipFile.open` (never `ZipFile.read`), the Telegram scene's download straight into it, a product import's member inflated and hashed in one pass (`product_card._stage_and_hash_member`), the slicer connector's own received file as it is. The staging block (`model_import.staging`) removes what is left, refused or not.
+
+**Why.** Two 505 MiB connector uploads took about 1 GiB of server memory (OrcaBamDude P7, 2026-11-08); on 2026-12-02 two 500 MiB browser uploads raised the server tree's RSS by 1008 MiB before and by 0 after (`research-artifacts/library-upload-streaming-2026-12-02`).
+
+**Do not** add a `content: bytes` door or read an upload whole on the way in (`await file.read()`, `Path.read_bytes`, `ZipFile.read` of a member). The import's per-member ceiling and the connector's upload ceiling stay as product limits; they are no longer memory bounds. Guard: `tests/integration/test_library_upload_streamed.py`. Vault: `inv-library-ingest-is-the-one-door`.
+
 ## Restore owns VP retirement until actual completion
 
 The canonical restore

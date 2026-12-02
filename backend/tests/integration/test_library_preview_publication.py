@@ -13,6 +13,7 @@ from backend.app.core.config import settings
 from backend.app.core.database import Base, import_all_models
 from backend.app.models.library import LibraryFile
 from backend.app.services.library_preview import Source, attach
+from backend.tests.library_uploads import staged_upload
 
 
 @pytest.fixture
@@ -176,12 +177,20 @@ async def test_upload_commits_before_preview_and_off_dedup_never_render(publicat
     monkeypatch.setattr(library, "generate_library_preview", held_render)
     content = trimesh.creation.box().export(file_type="stl")
     async with publication_db() as db:
-        first = await library.store_library_upload(db, filename="cube.stl", content=content, target_folder=None)
+        first = await library.store_library_upload(
+            db, filename="cube.stl", staged=staged_upload(content), target_folder=None
+        )
         assert first.outcome == "created"
-        duplicate = await library.store_library_upload(db, filename="copy.stl", content=content, target_folder=None)
+        duplicate = await library.store_library_upload(
+            db, filename="copy.stl", staged=staged_upload(content), target_folder=None
+        )
         assert duplicate.outcome == "deduped"
         await library.store_library_upload(
-            db, filename="other.stl", content=content + b"\n", target_folder=None, generate_stl_thumbnails=False
+            db,
+            filename="other.stl",
+            staged=staged_upload(content + b"\n"),
+            target_folder=None,
+            generate_stl_thumbnails=False,
         )
     assert calls == [first.file.id]
 
@@ -211,7 +220,7 @@ async def test_telegram_and_product_import_use_committed_shared_preview(publicat
     content = trimesh.creation.box().export(file_type="stl")
 
     async def download(file_id, destination):
-        destination.write(content)
+        destination.write_bytes(content)  # the scene downloads into its staging file
 
     callback = SimpleNamespace(
         data="libup:folder:0",
@@ -227,7 +236,7 @@ async def test_telegram_and_product_import_use_committed_shared_preview(publicat
     assert "saved" in callback.message.edit_text.call_args.args[0].lower()
     async with publication_db() as db:
         result = await _ingest_into_library(
-            db, filename="product.stl", content=content + b"\n", target_folder=None, user=None
+            db, filename="product.stl", staged=staged_upload(content + b"\n"), target_folder=None, user=None
         )
         assert result.outcome == "created"
     assert calls == ["telegram.stl", "product.stl"]

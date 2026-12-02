@@ -761,9 +761,9 @@ async def test_a_file_whose_bytes_are_gone_is_left_out_of_the_export(committing_
 async def test_no_member_of_the_archive_is_inflated_on_the_event_loop(committing_client, monkeypatch, exported):
     """Inflating and hashing a member is the expensive half of an import.
 
-    A 3MF member may be two hundred megabytes (``import_member_limit``), and
-    ``ZipFile.read`` decompresses the whole of it into a buffer and then it is
-    hashed — one full pass each. On the event loop that is the farm's
+    A 3MF member may be two hundred megabytes (``import_member_limit``): it is
+    inflated (a library file streamed into its staging file through
+    ``ZipFile.open``, an attachment read by ``ZipFile.read``) and hashed. On the event loop that is the farm's
     websockets, MQTT callbacks and every other request stopped for the duration.
     Threading only the WRITE, which is what the cover path used to do, buys
     nothing: the read was already the long part.
@@ -774,13 +774,22 @@ async def test_no_member_of_the_archive_is_inflated_on_the_event_loop(committing
     data, _, _ = exported
     loop_thread = threading.current_thread()
     reads: list[tuple[str, bool]] = []
-    original = zipfile.ZipFile.read
+    original_read, original_open = zipfile.ZipFile.read, zipfile.ZipFile.open
+
+    def record(name):
+        reads.append((name.filename if isinstance(name, zipfile.ZipInfo) else str(name), threading.current_thread()))
 
     def recording(self, name, pwd=None):
-        reads.append((name.filename if isinstance(name, zipfile.ZipInfo) else str(name), threading.current_thread()))
-        return original(self, name, pwd)
+        record(name)
+        return original_read(self, name, pwd)
+
+    def recording_open(self, name, mode="r", pwd=None, **kwargs):
+        if mode == "r":
+            record(name)
+        return original_open(self, name, mode, pwd, **kwargs)
 
     monkeypatch.setattr(zipfile.ZipFile, "read", recording)
+    monkeypatch.setattr(zipfile.ZipFile, "open", recording_open)
     assert (await _import(committing_client, data)).status_code == 200
 
     payload = [(name, thread) for name, thread in reads if name.startswith(("files/", "attachments/"))]

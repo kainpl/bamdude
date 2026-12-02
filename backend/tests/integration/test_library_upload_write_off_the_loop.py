@@ -1,9 +1,10 @@
-"""A library upload writes its bytes off the event loop (P7 risk audit, 2026-11-08).
+"""A library upload reaches its library path off the event loop (P7 risk audit, 2026-11-08).
 
 ``store_library_upload`` is the one ingest of the browser's library upload and the slicer connector. It used to write
 the whole body with a synchronous ``open(...).write`` on the loop: a 505 MiB file froze the whole server for about two
-seconds (every request, socket push and MQTT callback), measured on a stand with the connector's cap at 512 MiB. The
-test makes that write slow and counts what the loop does meanwhile.
+seconds (every request, socket push and MQTT callback), measured on a stand with the connector's cap at 512 MiB. It
+now takes the upload from a staging file and moves it in (``_adopt_staged``, a copy across filesystems). The test makes
+that move slow and counts what the loop does meanwhile.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import pytest
 
 from backend.app.api.routes import library
 from backend.app.core.config import settings as app_settings
+from backend.tests.library_uploads import staged_upload
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
@@ -38,29 +40,15 @@ def isolated_archive_dir(tmp_path: Path, monkeypatch):
 
 
 async def test_the_upload_write_lets_the_event_loop_run(db_session, isolated_archive_dir, monkeypatch):
-    real_open = open
+    real_adopt = library._adopt_staged
     writes = []
 
-    class SlowFile:
-        def __init__(self, handle):
-            self.handle = handle
+    def slow_adopt(path, staged):
+        time.sleep(SLOW_WRITE)  # a large file copied across filesystems on a busy disk
+        writes.append(staged)
+        return real_adopt(path, staged)
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            self.handle.close()
-
-        def write(self, data):
-            time.sleep(SLOW_WRITE)  # a large file on a busy disk
-            writes.append(len(data))
-            return self.handle.write(data)
-
-    def slow_open(path, mode="r", *args, **kwargs):
-        handle = real_open(path, mode, *args, **kwargs)
-        return SlowFile(handle) if "w" in mode else handle
-
-    monkeypatch.setattr(library, "open", slow_open, raising=False)
+    monkeypatch.setattr(library, "_adopt_staged", slow_adopt)
     ticks = 0
     done = asyncio.Event()
 
@@ -75,7 +63,7 @@ async def test_the_upload_write_lets_the_event_loop_run(db_session, isolated_arc
     try:
         started = time.monotonic()
         result = await library.store_library_upload(
-            db_session, filename="large.3mf", content=_3mf(), target_folder=None
+            db_session, filename="large.3mf", staged=staged_upload(_3mf()), target_folder=None
         )
         elapsed = time.monotonic() - started
     finally:

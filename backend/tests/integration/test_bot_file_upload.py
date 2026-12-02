@@ -60,7 +60,7 @@ def _callback(data: str, content: bytes | None = None) -> MagicMock:
     async def _download(_file_id, destination):
         if content is None:
             raise RuntimeError("file is too big or unavailable")
-        destination.write(content)
+        destination.write_bytes(content)  # the scene downloads into its staging file
 
     cb.bot = MagicMock()
     cb.bot.download = AsyncMock(side_effect=_download)

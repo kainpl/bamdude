@@ -17,6 +17,7 @@ import pytest
 
 from backend.app.api.routes.library import save_3mf_bytes_to_library, store_library_upload
 from backend.app.core.config import settings as app_settings
+from backend.tests.library_uploads import staged_upload
 
 
 def _3mf(payload: bytes = b"<model/>") -> bytes:
@@ -41,9 +42,11 @@ class TestTheUploadPath:
     @pytest.mark.integration
     async def test_a_second_upload_of_the_same_bytes_reuses_the_row(self, db_session, isolated_archive_dir):
         content = _3mf()
-        first = await store_library_upload(db_session, filename="original.3mf", content=content, target_folder=None)
+        first = await store_library_upload(
+            db_session, filename="original.3mf", staged=staged_upload(content), target_folder=None
+        )
         second = await store_library_upload(
-            db_session, filename="a-different-name.3mf", content=content, target_folder=None
+            db_session, filename="a-different-name.3mf", staged=staged_upload(content), target_folder=None
         )
 
         assert first.outcome == "created"
@@ -56,8 +59,12 @@ class TestTheUploadPath:
     @pytest.mark.integration
     async def test_different_bytes_still_get_their_own_row(self, db_session, isolated_archive_dir):
         """The guard against a dedup that deduplicates everything."""
-        first = await store_library_upload(db_session, filename="a.3mf", content=_3mf(b"<a/>"), target_folder=None)
-        second = await store_library_upload(db_session, filename="b.3mf", content=_3mf(b"<b/>"), target_folder=None)
+        first = await store_library_upload(
+            db_session, filename="a.3mf", staged=staged_upload(_3mf(b"<a/>")), target_folder=None
+        )
+        second = await store_library_upload(
+            db_session, filename="b.3mf", staged=staged_upload(_3mf(b"<b/>")), target_folder=None
+        )
 
         assert second.outcome == "created"
         assert second.file.id != first.file.id
@@ -70,10 +77,12 @@ class TestTheUploadPath:
         from backend.app.api.routes.library import get_library_files_dir
 
         content = _3mf()
-        await store_library_upload(db_session, filename="original.3mf", content=content, target_folder=None)
+        await store_library_upload(
+            db_session, filename="original.3mf", staged=staged_upload(content), target_folder=None
+        )
         before = sorted(p.name for p in get_library_files_dir().rglob("*") if p.is_file())
 
-        await store_library_upload(db_session, filename="again.3mf", content=content, target_folder=None)
+        await store_library_upload(db_session, filename="again.3mf", staged=staged_upload(content), target_folder=None)
         after = sorted(p.name for p in get_library_files_dir().rglob("*") if p.is_file())
 
         assert after == before, "the deduped upload must clean up the bytes it wrote"

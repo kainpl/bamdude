@@ -196,10 +196,17 @@ def _write_member(target: Path, data: bytes) -> None:
 # (one shared file handle, one seek position), and this is safe precisely
 # because the calls are sequential and the coroutine awaits each one before it
 # makes the next. Never fan these out with ``gather``.
-def _read_and_hash_member(zf: zipfile.ZipFile, name: str) -> tuple[bytes, str]:
-    """A library member and the SHA-256 of what was actually inflated."""
-    data = zf.read(name)
-    return data, hashlib.sha256(data).hexdigest()
+def _stage_and_hash_member(zf: zipfile.ZipFile, name: str, target: Path) -> str:
+    """A library member inflated straight into a staging file; the SHA-256 of what was actually inflated.
+
+    Chunk by chunk: the member is never held whole in memory (the library ingest takes it from disk).
+    """
+    digest = hashlib.sha256()
+    with zf.open(name) as source, open(target, "wb") as out:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+            out.write(chunk)
+    return digest.hexdigest()
 
 
 def _read_and_write_member(zf: zipfile.ZipFile, name: str, target: Path) -> bytes:
@@ -1114,13 +1121,11 @@ async def import_zip(
             if member not in names:
                 notes.append(_note("import_file_missing", name=filename or member))
                 continue
-            # ⚠️ The one place a library member is materialised whole:
-            # ``store_library_upload`` takes ``content: bytes``. Teaching the
-            # library ingest to take a stream is a change to every upload path
-            # in the product and is deliberately out of this pass, so the size
-            # is read off the ZIP directory and refused BEFORE anything is
-            # inflated. A member over the cap is skipped like a refused file —
-            # its parts simply stay unbound and the rest of the import lands.
+            # The import's per-file ceiling, read off the ZIP directory BEFORE
+            # anything is inflated. A member over it is skipped like a refused
+            # file — its parts simply stay unbound and the rest of the import
+            # lands. (The member itself is inflated into a staging file below,
+            # never into memory.)
             declared = zf.getinfo(member).file_size
             if declared > import_member_limit():
                 notes.append(
@@ -1133,45 +1138,48 @@ async def import_zip(
                     )
                 )
                 continue
-            data, digest = await asyncio.to_thread(_read_and_hash_member, zf, member)
-            # ⚠️ The digest is COMPUTED, never read out of the manifest — the
-            # manifest is the sender's word and the library row it picks is a
-            # real file somebody else's product may already be printing.
-            reusable = await find_reusable_row(
-                db,
-                content_hash=digest,
-                access=await read_access(db, user_id=getattr(user, "id", None), authority=authority),
-            )
-            if reusable is not None and reusable[1]:
-                row = reusable[0]
-            else:
-                if not resolved:
-                    from backend.app.services.domain_authority import guard
+            from backend.app.services.model_import import new_staging_file, staging
 
-                    await guard(db, authority, permissions=("library:upload",))
-                    destination = await _import_destination(db, None, product_name, folder_actor)
-                    await db.commit()
-                    resolved = True
-                try:
-                    row = (
-                        await _ingest_into_library(
-                            db,
-                            filename=filename or f"{digest[:12]}.3mf",
-                            content=data,
-                            target_folder=destination,
-                            user=user,
-                            authority=authority,
-                        )
-                    ).file
-                except HTTPException as e:
-                    # 400 is the library saying THIS FILE is unacceptable — one
-                    # bad member must not cost the whole import. Anything else
-                    # (a read-only destination, a folder that vanished) is about
-                    # the request, not the file, and belongs to the caller.
-                    if e.status_code != 400:
-                        raise
-                    notes.append(_note("import_file_refused", name=filename or member, detail=str(e.detail)))
-                    continue
+            async with staging(await asyncio.to_thread(new_staging_file)) as staged:
+                digest = await asyncio.to_thread(_stage_and_hash_member, zf, member, staged)
+                # ⚠️ The digest is COMPUTED, never read out of the manifest — the
+                # manifest is the sender's word and the library row it picks is a
+                # real file somebody else's product may already be printing.
+                reusable = await find_reusable_row(
+                    db,
+                    content_hash=digest,
+                    access=await read_access(db, user_id=getattr(user, "id", None), authority=authority),
+                )
+                if reusable is not None and reusable[1]:
+                    row = reusable[0]
+                else:
+                    if not resolved:
+                        from backend.app.services.domain_authority import guard
+
+                        await guard(db, authority, permissions=("library:upload",))
+                        destination = await _import_destination(db, None, product_name, folder_actor)
+                        await db.commit()
+                        resolved = True
+                    try:
+                        row = (
+                            await _ingest_into_library(
+                                db,
+                                filename=filename or f"{digest[:12]}.3mf",
+                                staged=staged,
+                                target_folder=destination,
+                                user=user,
+                                authority=authority,
+                            )
+                        ).file
+                    except HTTPException as e:
+                        # 400 is the library saying THIS FILE is unacceptable — one
+                        # bad member must not cost the whole import. Anything else
+                        # (a read-only destination, a folder that vanished) is about
+                        # the request, not the file, and belongs to the caller.
+                        if e.status_code != 400:
+                            raise
+                        notes.append(_note("import_file_refused", name=filename or member, detail=str(e.detail)))
+                        continue
             file_ids.append(row.id)
             hash_by_file[row.id] = digest
             source_proofs[row.id] = LibraryIdentity.capture(row)
@@ -1431,9 +1439,9 @@ def _variants_of(raw_part: dict, option_by_pair: dict[tuple[str, str], int]) -> 
 
 
 async def _ingest_into_library(
-    db: AsyncSession, *, filename: str, content: bytes, target_folder: Any, user: Any, authority: Any = None
+    db: AsyncSession, *, filename: str, staged: Path, target_folder: Any, user: Any, authority: Any = None
 ):
-    """The library's own upload path, called with the import's bytes.
+    """The library's own upload path, called with the import's member in its staging file.
 
     The function-local ``store_library_upload`` import is the same concession
     :func:`resolve_disk_path` makes above: the helper still lives in
@@ -1448,7 +1456,7 @@ async def _ingest_into_library(
     return await store_library_upload(
         db,
         filename=filename,
-        content=content,
+        staged=staged,
         target_folder=target_folder,
         created_by_id=getattr(user, "id", None),
         authority=authority,  # the importer (user or API key) — no privileged import actor

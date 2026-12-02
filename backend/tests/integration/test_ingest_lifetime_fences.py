@@ -16,6 +16,7 @@ from backend.app.models.library import LibraryFile
 from backend.app.models.user import User
 from backend.app.services import library_ingest
 from backend.app.services.library_preview_jobs import Authority
+from backend.tests.library_uploads import staged_upload
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
@@ -86,7 +87,7 @@ async def test_key_disabled_after_preparation_commits_no_upload_or_repair(db_ses
     monkeypatch.setattr(library_ingest, "prepare_reuse", revoke_after_prepare)
     with pytest.raises(HTTPException) as exc:
         await library.store_library_upload(
-            db_session, filename="incoming.3mf", content=payload, target_folder=None, authority=authority
+            db_session, filename="incoming.3mf", staged=staged_upload(payload), target_folder=None, authority=authority
         )
     assert exc.value.status_code == 401
     saved = await db_session.get(LibraryFile, old_id, populate_existing=True)
@@ -116,7 +117,7 @@ async def test_hidden_duplicate_is_never_probed_and_the_upload_gets_its_own_row(
 
     monkeypatch.setattr(library_ingest, "_file_present", forbidden_probe)
     result = await library.store_library_upload(
-        db_session, filename="incoming.3mf", content=payload, target_folder=None, authority=authority
+        db_session, filename="incoming.3mf", staged=staged_upload(payload), target_folder=None, authority=authority
     )
     assert (result.outcome, result.file.filename) == ("created", "incoming.3mf")
     assert await db_session.scalar(select(func.count()).select_from(LibraryFile)) == 2
@@ -126,7 +127,7 @@ async def test_captured_upload_publishes_under_its_current_owner(db_session, pre
     key, authority = await actor(db_session)
     owner_id = key.user_id
     saved = await library.store_library_upload(
-        db_session, filename="model.3mf", content=content(), target_folder=None, authority=authority
+        db_session, filename="model.3mf", staged=staged_upload(content()), target_folder=None, authority=authority
     )
     assert saved.outcome == "created"
     assert saved.file.created_by_id == owner_id

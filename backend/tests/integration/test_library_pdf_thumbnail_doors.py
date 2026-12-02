@@ -12,6 +12,7 @@ from backend.app.core.database import Base, import_all_models
 from backend.app.models.library import LibraryFile
 from backend.app.services import library_preview, preview_protocol, preview_runtime
 from backend.tests import pdf_fixtures
+from backend.tests.library_uploads import staged_upload
 from backend.tests.preview_support import started
 
 RUNTIME_LOG = "backend.app.services.preview_runtime"
@@ -55,7 +56,7 @@ async def test_an_uploaded_pdf_gets_its_first_page_as_its_thumbnail(library_db, 
 
     async with library_db() as db:
         result = await library.store_library_upload(
-            db, filename="manual.pdf", content=pdf_fixtures.page_pdf(), target_folder=None
+            db, filename="manual.pdf", staged=staged_upload(pdf_fixtures.page_pdf()), target_folder=None
         )
         assert result.outcome == "created" and result.file.file_type == "pdf"
     async with library_db() as db:
@@ -70,7 +71,7 @@ async def test_an_upload_succeeds_although_its_thumbnail_failed(library_db, real
     caplog.set_level(logging.INFO, logger=RUNTIME_LOG)
     async with library_db() as db:
         result = await library.store_library_upload(
-            db, filename="broken.pdf", content=pdf_fixtures.BROKEN_PDF, target_folder=None
+            db, filename="broken.pdf", staged=staged_upload(pdf_fixtures.BROKEN_PDF), target_folder=None
         )
         assert result.outcome == "created"
     async with library_db() as db:
@@ -93,7 +94,7 @@ async def test_no_thumbnail_is_asked_when_the_upload_opted_out(library_db, monke
         result = await library.store_library_upload(
             db,
             filename="manual.pdf",
-            content=pdf_fixtures.page_pdf(),
+            staged=staged_upload(pdf_fixtures.page_pdf()),
             target_folder=None,
             generate_stl_thumbnails=False,
         )

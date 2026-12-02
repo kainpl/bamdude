@@ -116,13 +116,11 @@ MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 MAX_IMPORT_BYTES = 2 * 1024**3
 
 # One MEMBER of that archive, and a much smaller number than the archive itself.
-# ⚠️ This is a memory bound and the archive ceiling is not: ``import_zip`` hands
-# a library member to ``store_library_upload``, whose signature is ``content:
-# bytes`` — so whatever passes this gate is materialised whole. Teaching the
-# library ingest to take a stream would remove the need for the cap and is a
-# change to every upload path in the product (browser, Telegram, virtual
-# printer), deliberately out of this pass. 200 MB clears a plated
-# multi-material 3MF with room to spare.
+# The import's per-file ceiling: a member is inflated into a staging file and
+# handed to ``store_library_upload`` from disk, never held whole in memory
+# (2026-12-02), so this is no longer a memory bound — it stays the size a
+# product card's file may have. 200 MB clears a plated multi-material 3MF with
+# room to spare.
 MAX_IMPORT_MEMBER_BYTES = 200 * 1024 * 1024
 
 # The MANIFEST's own ceiling, and it is neither of the two above.
