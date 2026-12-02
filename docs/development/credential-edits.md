@@ -1,6 +1,6 @@
 # Editing integration credentials
 
-This contract is in development after stable 0.7.3. It covers notification
+This contract ships in 0.7.4. It covers notification
 providers, application integrations, SMTP, smart plugs, Git backup, OIDC and
 external-camera endpoints. Printer MQTT access codes keep their separate
 existing printer-editor contract.

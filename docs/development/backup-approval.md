@@ -1,7 +1,7 @@
 # Git backup approval and partial restore
 
-Accepted and integrated on the fixes development branch after 0.7.3. Existing
-schedules require the administrator save described below after upgrading.
+Ships in 0.7.4. Existing schedules require the administrator save described
+below after upgrading.
 
 Git backups may contain integration credentials and other private farm data.
 An active administrator with Git backup permission must explicitly save the

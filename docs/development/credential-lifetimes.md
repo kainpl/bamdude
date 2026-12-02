@@ -1,7 +1,6 @@
 # Credential lifetimes
 
-This independently accepted contract is implemented in `feature/v0.7.3-fixes`.
-It is not included in the stable 0.7.3 release.
+This contract ships in 0.7.4.
 
 Accounts have an immutable identity, independent of username and numeric row
 id. A browser session has its own server-side record and records the actual

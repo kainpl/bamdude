@@ -1,7 +1,7 @@
 # Live access and revocation
 
-This is the accepted G01 D implementation contract in the current fixes line,
-after stable 0.7.3. Credential identity and the upgrade/reissue procedure remain
+This is the G01 D implementation contract; it ships in 0.7.4. Credential
+identity and the upgrade/reissue procedure remain
 in [credential lifetimes](credential-lifetimes.md).
 
 ## Selecting a credential
