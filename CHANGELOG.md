@@ -22,6 +22,8 @@ Thanks to @UVCXanth for eleven pull requests in this release, and to @mikeburbey
 
 - Updated i18next to 26.3.4 to address [GHSA-6jcc-5g8w-32mx](https://github.com/advisories/GHSA-6jcc-5g8w-32mx).
 
+- Updated React Router to 8.5.3 to address [GHSA-2rq8-3rm6-2w8f](https://github.com/advisories/GHSA-2rq8-3rm6-2w8f), [GHSA-qhgm-jj2j-75wj](https://github.com/advisories/GHSA-qhgm-jj2j-75wj) and [GHSA-mjj8-rxh9-q8f5](https://github.com/advisories/GHSA-mjj8-rxh9-q8f5).
+
 - The part thumbnail renderer uses Node.js 24.22.3 on 64-bit platforms and 22.23.5 on 32-bit ARM. Both updates include Node.js security fixes.
 
 - **Removing a user from Administrators takes effect on their next request.** This also clears their legacy admin role. BamDude refuses changes that would leave no active administrator.
