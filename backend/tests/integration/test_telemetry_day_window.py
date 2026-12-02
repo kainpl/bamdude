@@ -243,7 +243,14 @@ async def test_a_dst_day_has_its_real_bounds(db_session, printer_factory, clock,
     payload = await telemetry._build_payload(db_session)
 
     assert payload["snapshot_date"] == now[:10]
-    assert payload["usage"] == _usage(int(counted))
+    if payload["usage"] != _usage(int(counted)):
+        # A CI-only flake on PostgreSQL (release 0.7.4: ``havana-midnight-twice-end-1us`` counted nothing, once): say
+        # what the bounds and the stored rows were, so the next one explains itself.
+        from sqlalchemy import select
+
+        bounds = timezones.day_bounds(date.fromisoformat(now[:10]), timezones.server_timezone())
+        rows = (await db_session.execute(select(PrintArchive.created_at, PrintArchive.status))).all()
+        pytest.fail(f"usage {payload['usage']} != {_usage(int(counted))}; bounds {bounds}; rows {rows}")
 
 
 async def test_the_clock_is_read_once_even_when_it_crosses_midnight_mid_build(

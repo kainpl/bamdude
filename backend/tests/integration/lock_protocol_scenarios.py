@@ -1357,7 +1357,10 @@ async def scenario_print_exits() -> dict:
     out: dict[str, dict] = {"order": s["order"], "other": other_id}
     for first, second in (("remove", "patch"), ("patch", "remove"), ("add", "trash"), ("trash", "add")):
         archive_id = await a_print()
-        result = await duel(doors[first](archive_id), doors[second](archive_id), a_on="lock_order")
+        try:
+            result = await duel(doors[first](archive_id), doors[second](archive_id), a_on="lock_order")
+        except Exception as exc:
+            raise RuntimeError(f"print_exits {first} then {second}: {exc}") from exc
         async with async_session() as db:
             row = await db.get(PrintArchive, archive_id)
             result.update(project=row.project_id, trashed=row.deleted_at is not None)

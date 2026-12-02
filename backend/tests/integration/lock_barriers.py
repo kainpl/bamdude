@@ -122,6 +122,22 @@ async def waiting_on_lock(engine, pid: int) -> bool:
     return kind == "Lock"
 
 
+async def backend_state(engine, pid: int) -> dict:
+    """What PostgreSQL says ``pid`` is doing -- for a failure message, so a B that neither stopped nor waited on a
+    lock says where it was (a CI-only flake of ``print_exits``, release 0.7.4)."""
+    async with engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT state, wait_event_type, wait_event, left(query, 300) AS query FROM pg_stat_activity "
+                    "WHERE pid = :pid"
+                ),
+                {"pid": pid},
+            )
+        ).first()
+    return dict(row._mapping) if row is not None else {}
+
+
 async def first_of(hold: Hold, engine, pid_future: asyncio.Future, *, timeout: float = 15.0) -> str:
     """``"barrier"`` when B stopped at its barrier, ``"waiting"`` when PostgreSQL
     shows it waiting on a lock — whichever comes first. Never waits for a barrier
@@ -135,7 +151,10 @@ async def first_of(hold: Hold, engine, pid_future: asyncio.Future, *, timeout: f
         if await waiting_on_lock(engine, pid):
             return "waiting"
         if loop.time() > deadline:
-            raise TimeoutError("B neither reached its barrier nor waited on a lock")
+            raise TimeoutError(
+                f"B neither reached its barrier nor waited on a lock: trail={hold.trail}, "
+                f"backend={await backend_state(engine, pid)}"
+            )
         await asyncio.sleep(0.02)
 
 
