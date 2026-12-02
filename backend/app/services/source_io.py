@@ -173,6 +173,10 @@ async def source_probe(key, operation, *args, **kwargs):
         wrapped = asyncio.wrap_future(future)
         wrapped.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
         done, _ = await asyncio.wait({wrapped}, timeout=remaining)
+        # The loop's timer may fire up to a clock tick early (~15 ms on Windows): a timeout is only a timeout once
+        # the deadline has really passed, or a check answering in that gap would end its streak as "in time".
+        while not done and not future.done() and (remaining := probe.deadline - time.monotonic()) > 0:
+            done, _ = await asyncio.wait({wrapped}, timeout=remaining)
         if not done:
             if future.done():
                 # The answer is here and the loop woke after the deadline: it stands. When the
