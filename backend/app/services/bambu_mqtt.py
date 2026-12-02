@@ -2130,6 +2130,11 @@ class PrinterState:
     # Capability flags from printer push.func bitfield + cfg overrides
     is_support_pa_calibration: bool = False
     is_support_auto_flow_calibration: bool = False
+    # ``fun`` bit 40 — BS ``DevCalib::ParseSupportNewAutoCalib``. When set, Bambu
+    # Studio's automatic Flow Dynamics (PA) calibration takes ``CALI_METHOD_NEW_AUTO``
+    # (a sliced print the printer measures) and never the classic ``extrusion_cali``
+    # mode 0 (``PressureAdvanceWizard::on_cali_action``).
+    is_support_new_auto_cali: bool = False
     # Whether the device accepts USER filament presets on AMS slots (BS reads
     # home_flag bit 22 / a literal ``support_user_preset`` push field / fun
     # bit 11). Gates sending custom P* family ids in slot assignment.
@@ -4326,10 +4331,8 @@ class BambuMQTTClient:
             #
             # Both query commands are guarded, not just the one upstream fixed:
             # ``extrusion_cali_query_result`` publishes ``nozzle_diameter`` too
-            # (see its payload), so its reply carries the same echo. It has no
-            # caller today — Auto PA is parked for want of a lidar printer — but
-            # a guard that covers only the reachable half is a trap set for
-            # whoever wires it up.
+            # (see its payload), so its reply carries the same echo — the
+            # automatic PA calibration reads its result through it.
             #
             # Neither reply carries status telemetry, so nothing is lost by
             # skipping the state update. The nozzle comes from push_status
@@ -6613,6 +6616,7 @@ class BambuMQTTClient:
         if _fun_bits is not None:
             self.state.is_support_auto_flow_calibration = bool((_fun_bits >> 6) & 0x1)
             self.state.is_support_pa_calibration = bool((_fun_bits >> 7) & 0x1)
+            self.state.is_support_new_auto_cali = bool((_fun_bits >> 40) & 0x1)
             self._apply_series_calibration_clamps()
 
         # Room left for a timelapse, as the camera reports it. BS keeps these in
@@ -14136,22 +14140,52 @@ class BambuMQTTClient:
         cali_mode: int,
         filaments: list[dict],
     ) -> tuple[bool, str | None]:
-        """Start PA calibration. MQTT ``print.command=extrusion_cali``.
+        """Start PA calibration — Bambu Studio's ``command_start_pa_calibration``.
 
-        cali_mode: 0=auto (X1 lidar), 1=manual. ``filaments`` is the
-        full BS payload (one dict per tray, see CalibrationService).
+        ``print.command=extrusion_cali``, ``mode`` 0 = automatic, 1 = manual; the
+        top-level ``nozzle_diameter`` is the first filament's, through BS's
+        ``to_string_nozzle_diameter``. Each filament carries exactly BS's eleven
+        keys — ``tray_id``, ``extruder_id``, ``bed_temp``, ``filament_id``,
+        ``setting_id``, ``nozzle_temp``, ``ams_id``, ``slot_id``, ``nozzle_id``,
+        ``nozzle_diameter`` and ``max_volumetric_speed`` as ``std::to_string(float)``
+        (six decimals). Whatever else the caller keeps on its dicts (the flow
+        ratio, a rack hotend) stays out of the command.
         """
         if not self._client or not self.state.connected:
             return False, None
+        from backend.app.services.calibration_constants import to_string_nozzle_diameter
+
+        def bs_float(value) -> str:
+            try:
+                return f"{float(value):f}"
+            except (TypeError, ValueError):
+                return str(value)
+
+        entries = [
+            {
+                "tray_id": f.get("tray_id"),
+                "extruder_id": f.get("extruder_id", 0),
+                "bed_temp": f.get("bed_temp"),
+                "filament_id": f.get("filament_id", ""),
+                "setting_id": f.get("setting_id") or "",
+                "nozzle_temp": f.get("nozzle_temp"),
+                "ams_id": f.get("ams_id"),
+                "slot_id": f.get("slot_id"),
+                "nozzle_id": f.get("nozzle_id", ""),
+                "nozzle_diameter": f.get("nozzle_diameter") or to_string_nozzle_diameter(float(nozzle_diameter)),
+                "max_volumetric_speed": bs_float(f.get("max_volumetric_speed", "")),
+            }
+            for f in filaments
+        ]
         self._sequence_id += 1
         seq = str(self._sequence_id)
         payload = {
             "print": {
                 "command": "extrusion_cali",
                 "sequence_id": seq,
-                "nozzle_diameter": str(nozzle_diameter),
+                "nozzle_diameter": to_string_nozzle_diameter(float(nozzle_diameter)),
                 "mode": cali_mode,
-                "filaments": filaments,
+                "filaments": entries,
             }
         }
         self._client.publish(self.topic_publish, json.dumps(payload), qos=1)

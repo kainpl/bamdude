@@ -11060,6 +11060,12 @@ export default {
         "Returns the composed 3MF BEFORE it's handed to the slicer - useful for inspecting the per-layer M900 commands and per-object overrides that BamDude packs.",
       bakeSuccess: 'Downloaded {{filename}}',
     },
+    historyFull: {
+      title: 'Calibration history is full',
+      message:
+        'This printer already holds 16 Flow Dynamics results for this nozzle. You can delete old results first, or continue: the calibration runs, but the printer keeps no new history entry.',
+      confirm: 'Continue anyway',
+    },
     autoSave: {
       heading: 'Review auto-calibration results',
       instruction:

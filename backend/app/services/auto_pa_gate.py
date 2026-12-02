@@ -1,0 +1,197 @@
+"""Bambu Studio's checks before an automatic Flow Dynamics (pressure advance) calibration.
+
+Auto PA is decided by the printer — we have no lidar machine to accept it on, so
+the port is parity with Bambu Studio's code, check for check, in its order:
+
+1. ``CalibUtils::check_tpu_volume_type_before_cali`` — a TPU nozzle volume type
+   (``nvtTPUHighFlow`` / ``nvtTPU285``) is refused.
+2. ``CalibUtils::check_printable_status_before_cali`` (the ``X1CCalibInfos``
+   overload ``calib_PA`` calls), per filament: TPU 90A / 85A
+   (``not_support_auto_pa_cali_filaments``); an extruder the printer does not
+   have; a Bowden extruder; a 0.2 mm nozzle; the selected diameter not the fitted
+   one; a nozzle whose flow type was never set; the selected volume type not the
+   fitted one (Hybrid passes).
+3. ``PressureAdvanceWizard::on_cali_start``: outside the X1 series, a printer
+   holds 16 results per nozzle diameter. With 16 already there Studio asks
+   whether to go on — the calibration runs, but the printer keeps no new
+   history entry. Here that question is the ``pa_history_full`` refusal and the
+   caller's ``allow_full_pa_history`` the answer.
+
+Each refusal is a code with an English sentence (translated at the API boundary)
+and the extruder it is about, so a dual-extruder printer can say which.
+
+⚠️ A direct-connected rack (H3C, P3C) is asked about its hotend by
+``filament_routing.calibration_hotend_refusal`` before this runs; the fitted
+diameter and flow checks here are skipped for it, because the hotend a tray leads
+to is the rack's, not ``state.nozzles``.
+"""
+
+from __future__ import annotations
+
+from backend.app.services.calibration_constants import NozzleVolumeType
+
+#: BS ``not_support_auto_pa_cali_filaments`` — too soft for the automatic measurement.
+NOT_SUPPORT_AUTO_PA_FILAMENTS = frozenset({"GFU03", "GFU04"})  # TPU 90A, TPU 85A
+
+#: Results a printer outside the X1 series keeps per nozzle diameter (BS ``MAX_PA_HISTORY_RESULTS_NUMS``).
+MAX_PA_HISTORY_RESULTS = 16
+
+#: BS ``extruder_type`` per LOGICAL extruder, from the machine profiles in
+#: ``resources/profiles/BBL/machine``. Every other Bambu machine inherits
+#: ``Direct Drive`` from ``fdm_bbl_3dp_00*_common``; the X2D's deputy is a Bowden.
+#: Keyed by the short model name (``printer_models.normalize_model_name``).
+_EXTRUDER_TYPES: dict[str, tuple[str, ...]] = {
+    "X2D": ("Direct Drive", "Bowden"),
+}
+
+_TPU_VOLUME_TYPES = frozenset({NozzleVolumeType.TPU_HIGH_FLOW.value, NozzleVolumeType.TPU285.value})
+
+AUTO_PA_MESSAGES = {
+    "auto_pa_tpu_nozzle": "Automatic Flow Dynamics calibration is not supported for a TPU nozzle.",
+    "auto_pa_soft_tpu": "TPU 90A and TPU 85A are too soft for automatic Flow Dynamics calibration.",
+    "auto_pa_extruder_mismatch": ("The extruder selected for calibration does not exist on this printer."),
+    "auto_pa_bowden": "A Bowden extruder does not support automatic Flow Dynamics calibration.",
+    "auto_pa_nozzle_0_2": "A 0.2 mm nozzle does not support automatic Flow Dynamics calibration.",
+    "auto_pa_nozzle_diameter_mismatch": (
+        "The selected nozzle diameter does not match the nozzle fitted on the printer. "
+        "Check the nozzle settings and start the calibration again."
+    ),
+    "auto_pa_nozzle_not_set": (
+        "The printer's nozzle information has not been set. Set it on the printer before calibrating."
+    ),
+    "auto_pa_nozzle_type_mismatch": (
+        "The selected nozzle type does not match the nozzle fitted on the printer. "
+        "Check the nozzle settings and start the calibration again."
+    ),
+    "auto_pa_new_method": (
+        "This printer runs automatic Flow Dynamics calibration with Bambu Studio's newer method, "
+        "which BamDude does not support yet."
+    ),
+    "pa_history_full": (
+        "This printer already holds 16 Flow Dynamics results for this nozzle. Delete old results first, "
+        "or continue — the calibration runs, but the printer keeps no new history entry."
+    ),
+}
+
+
+class AutoPaRefused(Exception):
+    """A Bambu Studio pre-start check refusing the automatic PA calibration.
+
+    A plain exception, not a frozen dataclass: raising writes ``__traceback__``.
+    """
+
+    def __init__(self, code: str, extruder_id: int | None = None) -> None:
+        self.code = code
+        self.extruder_id = extruder_id
+        super().__init__(code)
+
+    @property
+    def message(self) -> str:
+        return AUTO_PA_MESSAGES[self.code]
+
+    def detail(self) -> dict:
+        body: dict = {"error": self.code, "message": self.message}
+        if self.extruder_id is not None:
+            body["extruder_id"] = self.extruder_id
+        return body
+
+
+def to_logical_extruder_id(total: int, physical: int) -> int:
+    """BS ``DevExtder::to_logical_extruder_id``: on two extruders physical 1 is logical 0."""
+    if total == 2:
+        return 0 if physical == 1 else 1
+    if total == 1:
+        return 0
+    return physical + 1
+
+
+def extruder_type(model: str | None, total: int, physical: int) -> str:
+    """BS ``CalibUtils::get_extruder_type`` — Direct Drive unless the machine profile says otherwise."""
+    from backend.app.utils.printer_models import normalize_model_name
+
+    short = (normalize_model_name(model) or model or "").strip().upper().replace(" ", "").replace("-", "")
+    types = _EXTRUDER_TYPES.get(short)
+    logical = to_logical_extruder_id(total, physical)
+    if types and 0 <= logical < len(types):
+        return types[logical]
+    return "Direct Drive"
+
+
+def fitted_volume_type(nozzle) -> str | None:
+    """The fitted nozzle's volume type as BS reads it, or None for "not set".
+
+    BS's ``DevNozzle::m_nozzle_flow`` starts as ``S_FLOW`` and only ``N/A`` (and a
+    cutter) turn it into ``NONE_FLOWTYPE``; a long material name such as the X1's
+    ``hardened_steel`` leaves it standard. ``_parse_nozzle_type`` reports ``N/A``
+    as the material ``undefine``.
+    """
+    if getattr(nozzle, "nozzle_type", "") == "undefine":
+        return None
+    return getattr(nozzle, "nozzle_flow", "") or NozzleVolumeType.STANDARD.value
+
+
+def check_auto_pa_start(
+    *,
+    state,
+    model: str | None,
+    extruder_count: int,
+    nozzle_diameter: float,
+    nozzle_volume_type: str,
+    filaments: list[dict],
+    direct_rack: bool,
+) -> None:
+    """Raise ``AutoPaRefused`` for the first of Studio's checks a start fails.
+
+    ``filaments`` carry ``filament_id`` and ``extruder_id`` (physical).
+    """
+    if nozzle_volume_type in _TPU_VOLUME_TYPES:
+        raise AutoPaRefused("auto_pa_tpu_nozzle")
+
+    for f in filaments:
+        if f.get("filament_id") in NOT_SUPPORT_AUTO_PA_FILAMENTS:
+            raise AutoPaRefused("auto_pa_soft_tpu")
+
+    for f in filaments:
+        extruder_id = int(f.get("extruder_id") or 0)
+        named = extruder_id if extruder_count > 1 else None
+        if extruder_id >= extruder_count or extruder_id < 0:
+            raise AutoPaRefused("auto_pa_extruder_mismatch", named)
+        if extruder_type(model, extruder_count, extruder_id) == "Bowden":
+            raise AutoPaRefused("auto_pa_bowden", named)
+        if abs(nozzle_diameter - 0.2) < 1e-6:
+            raise AutoPaRefused("auto_pa_nozzle_0_2", named)
+        if direct_rack:
+            continue
+        nozzles = getattr(state, "nozzles", None) or []
+        nozzle = nozzles[extruder_id] if extruder_id < len(nozzles) else None
+        try:
+            fitted = float(getattr(nozzle, "nozzle_diameter", "") or "nan")
+        except ValueError:
+            fitted = float("nan")
+        # A diameter the printer never reported is not a mismatch we can prove.
+        if fitted == fitted and abs(fitted - nozzle_diameter) > 1e-6:
+            raise AutoPaRefused("auto_pa_nozzle_diameter_mismatch", named)
+        volume = fitted_volume_type(nozzle)
+        if volume is None:
+            raise AutoPaRefused("auto_pa_nozzle_not_set", named)
+        if volume != nozzle_volume_type and nozzle_volume_type != NozzleVolumeType.HYBRID.value:
+            raise AutoPaRefused("auto_pa_nozzle_type_mismatch", named)
+
+
+def check_pa_history_room(*, state, model: str | None, nozzle_diameter: float, allow_full: bool) -> None:
+    """Studio's 16-results question, outside the X1 series (``printer_series`` from the mirrored config)."""
+    if allow_full:
+        return
+    from backend.app.utils.printer_configs import printer_series
+
+    if printer_series(model) == "series_x1":
+        return
+    held = 0
+    for kp in getattr(state, "kprofiles", None) or []:
+        try:
+            if abs(float(kp.nozzle_diameter) - nozzle_diameter) < 1e-6:
+                held += 1
+        except (TypeError, ValueError):
+            continue
+    if held >= MAX_PA_HISTORY_RESULTS:
+        raise AutoPaRefused("pa_history_full")

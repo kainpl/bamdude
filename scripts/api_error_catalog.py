@@ -136,6 +136,9 @@ FORWARDED_MESSAGE_MAPS = frozenset(
         # answer with (services/printer_manager.first_drying_blocking_reason).
         "DIRECT_RACK_MESSAGES",
         "DRYING_BLOCKING_REASONS",
+        # Bambu Studio's checks before an automatic Flow Dynamics (PA) calibration
+        # (services/auto_pa_gate, answered by the calibration session route).
+        "AUTO_PA_MESSAGES",
     }
 )
 

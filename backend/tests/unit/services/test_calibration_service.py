@@ -35,6 +35,10 @@ def mock_client():
     c.state.connected = True
     c.state.is_support_pa_calibration = True
     c.state.is_support_auto_flow_calibration = True
+    c.state.is_support_new_auto_cali = False
+    c.state.nozzles = []
+    c.state.kprofiles = []
+    c.model = "X1C"
     c.state.extrusion_cali_status = "idle"
     c.state.extrusion_cali_results = []
     c.extrusion_cali_start = MagicMock(return_value=(True, "SEQ-CALI-1"))

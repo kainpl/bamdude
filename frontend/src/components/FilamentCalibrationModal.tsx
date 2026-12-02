@@ -14,6 +14,7 @@ import { CalibrationAutoSavePage } from './calibration/CalibrationAutoSavePage';
 import { CalibrationTowerFinishPage } from './calibration/CalibrationTowerFinishPage';
 import { CalibrationFinishPage } from './calibration/CalibrationFinishPage';
 import { ResumeBanner } from './calibration/ResumeBanner';
+import { ConfirmModal } from './ConfirmModal';
 import { Modal } from './Modal';
 
 interface Props {
@@ -189,6 +190,17 @@ export function FilamentCalibrationModal({ isOpen, onClose, printerId }: Props) 
           />
         )}
       </div>
+      {cali.historyFullPending && (
+        <ConfirmModal
+          title={t('filamentCali.historyFull.title')}
+          message={t('filamentCali.historyFull.message')}
+          confirmText={t('filamentCali.historyFull.confirm')}
+          variant="warning"
+          isLoading={cali.isStarting}
+          onConfirm={cali.confirmHistoryFull}
+          onCancel={cali.dismissHistoryFull}
+        />
+      )}
     </Modal>
   );
 }

@@ -143,6 +143,9 @@ class StartSessionIn(BaseModel):
     # job kind, swap macros opt-in by operator).
     print_options: CalibPrintOptionsIn = CalibPrintOptionsIn()
     swap_macros: CalibSwapMacrosIn = CalibSwapMacrosIn()
+    # Automatic PA only: the operator's "continue anyway" to the ``pa_history_full``
+    # refusal (Bambu Studio's 16-results question outside the X1 series).
+    allow_full_pa_history: bool = False
 
     @model_validator(mode="after")
     def _require_preset_shape_for_sidecar_modes(self) -> StartSessionIn:

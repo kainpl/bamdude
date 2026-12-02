@@ -233,7 +233,12 @@ def compute_calibration_supports(state: PrinterState, printer_model: str | None)
         "vfa_tower": True,
         "retraction_tower": True,
         # Auto paths (model base + push flag) — printer-side, no asset / slice needed
-        "pa_auto": auto_base["pa_auto"] and bool(getattr(state, "is_support_pa_calibration", False)),
+        # A printer advertising ``fun`` bit 40 takes Bambu Studio's newer automatic
+        # method (a sliced print it measures) and never the classic
+        # ``extrusion_cali``, so the classic row is not offered there.
+        "pa_auto": auto_base["pa_auto"]
+        and bool(getattr(state, "is_support_pa_calibration", False))
+        and not bool(getattr(state, "is_support_new_auto_cali", False)),
         "flow_auto": auto_base["flow_auto"] and bool(getattr(state, "is_support_auto_flow_calibration", False)),
         # Layout
         "dual_extruder": is_dual_nozzle_model(printer_model),

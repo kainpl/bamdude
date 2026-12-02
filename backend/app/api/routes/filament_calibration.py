@@ -36,7 +36,7 @@ from backend.app.schemas.filament_calibration import (
     PACalibHistoryEntryOut,
     StartSessionIn,
 )
-from backend.app.services import direct_rack_gate
+from backend.app.services import auto_pa_gate, direct_rack_gate
 from backend.app.services.calib_3mf_builder import build_calibration_3mf
 from backend.app.services.calibration_constants import CaliMode
 from backend.app.services.calibration_mode_registry import ModeState, get_mode_state
@@ -211,7 +211,22 @@ async def start_session(
             bed_type=body.bed_type,
             print_options=body.print_options.model_dump(),
             swap_macros=body.swap_macros.model_dump(),
+            allow_full_pa_history=body.allow_full_pa_history,
         )
+    except auto_pa_gate.AutoPaRefused as e:
+        try:
+            await _audit(
+                db,
+                printer_id=printer_id,
+                user=user,
+                action="start_session",
+                payload=body.model_dump(),
+                result="error",
+                error=e.code,
+            )
+        except Exception:
+            pass
+        raise HTTPException(409, e.detail()) from e
     except SlicerSidecarRequiredError as e:
         # Audit the rejected start so the trail still shows what the user tried.
         try:

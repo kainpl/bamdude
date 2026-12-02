@@ -27,7 +27,7 @@ matrix row is green the same phase commit flips it ``VERIFICATION`` →
 toggles, no settings, no env vars. The ``VERIFICATION`` branch stays in
 the codebase permanently as the initial state for any future mode.
 
-The auto-paths (lidar-driven MQTT calibration) skip ``VERIFICATION``
+The auto-paths (calibrations the printer measures itself) skip ``VERIFICATION``
 entirely — there's nothing to download. They go ``DISABLED`` →
 ``PRODUCTION`` direct when their UI plumbing lands (Phase 8).
 """
@@ -138,7 +138,12 @@ MODE_STATE: dict[CaliMode, ModeState] = {
     # matched on both passes (filament_flow_ratio baseline, layer_height,
     # process patch, 12-key per-object override union).
     CaliMode.FLOW_RATE: ModeState.PRODUCTION,
-    CaliMode.AUTO_PA_LINE: ModeState.DISABLED,
+    # Classic automatic PA (``extrusion_cali`` mode 0) — PRODUCTION 2026-12-02 by
+    # parity with Bambu Studio, no lidar printer to accept it on: the command is
+    # ``command_start_pa_calibration`` key for key, Studio's pre-start checks run
+    # in ``auto_pa_gate``, and a printer with ``fun`` bit 40 (Studio's newer
+    # method) is refused rather than sent the classic command.
+    CaliMode.AUTO_PA_LINE: ModeState.PRODUCTION,
     # Phase 9 — PRODUCTION (2026-05-15). Operator verified the slice in
     # OrcaSlicer: pattern centres on the printer's real bed bbox (model
     # → bbox fallback for cloud-preset deltas without ``printable_area``),

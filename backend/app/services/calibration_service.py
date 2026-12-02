@@ -727,6 +727,7 @@ class CalibrationService:
         bed_type=None,  # Literal[...] | None
         print_options: dict | None = None,  # CalibPrintOptionsIn dict from route
         swap_macros: dict | None = None,  # CalibSwapMacrosIn dict from route
+        allow_full_pa_history: bool = False,  # the operator's answer to ``pa_history_full``
     ) -> CalibrationSession:
         # Per-mode lifecycle gate (W2). DISABLED rejects outright;
         # VERIFICATION rejects start_calibration but the wizard can still
@@ -783,6 +784,38 @@ class CalibrationService:
         client = printer_manager.get_client(printer_id)
         if not client or not client.state.connected:
             raise ValueError("Printer not online")
+
+        if method == CaliMethod.AUTO and cali_mode == CaliMode.AUTO_PA_LINE:
+            # Bambu Studio's own checks before an automatic Flow Dynamics run, in
+            # its order (``auto_pa_gate``). A printer advertising ``fun`` bit 40
+            # gets Studio's newer method, never the classic ``extrusion_cali``.
+            from backend.app.services import auto_pa_gate
+            from backend.app.utils.printer_models import is_dual_nozzle_model
+
+            model = getattr(client, "model", None)
+            if getattr(client.state, "is_support_new_auto_cali", False):
+                raise auto_pa_gate.AutoPaRefused("auto_pa_new_method")
+            default_extruder = extruder_id
+            auto_pa_gate.check_auto_pa_start(
+                state=client.state,
+                model=model,
+                extruder_count=2 if is_dual_nozzle_model(model) else 1,
+                nozzle_diameter=nozzle_diameter,
+                nozzle_volume_type=nozzle_volume_type,
+                filaments=[
+                    {
+                        "filament_id": f.filament_id,
+                        "extruder_id": f.extruder_id_override
+                        if f.extruder_id_override is not None
+                        else default_extruder,
+                    }
+                    for f in filaments
+                ],
+                direct_rack=rack_layout.direct_rack,
+            )
+            auto_pa_gate.check_pa_history_room(
+                state=client.state, model=model, nozzle_diameter=nozzle_diameter, allow_full=allow_full_pa_history
+            )
 
         # Build BS-shape filaments payload — used for both AUTO and MANUAL
         nozzle_id = generate_nozzle_id(NozzleVolumeType(nozzle_volume_type), nozzle_diameter)

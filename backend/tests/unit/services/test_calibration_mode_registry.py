@@ -86,6 +86,9 @@ _EXPECTED_NON_DISABLED: dict[CaliMode, ModeState] = {
     # Verification signed off against the Orca-desktop reference: every
     # flow-rate-relevant CONFIG_BLOCK key matched on both passes.
     CaliMode.FLOW_RATE: ModeState.PRODUCTION,
+    # Phase 8 (classic automatic PA) — PRODUCTION 2026-12-02 by parity with
+    # Bambu Studio (no lidar printer to accept it on): test_auto_pa_bs_parity.
+    CaliMode.AUTO_PA_LINE: ModeState.PRODUCTION,
 }
 
 

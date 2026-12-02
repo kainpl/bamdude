@@ -20,7 +20,10 @@ def _mock_client(*, online: bool = True, pa_auto: bool = True):
     c.state.connected = online
     c.state.is_support_pa_calibration = pa_auto
     c.state.is_support_auto_flow_calibration = pa_auto
+    c.state.is_support_new_auto_cali = False
     c.state.nozzles = []
+    c.state.kprofiles = []
+    c.model = "X1C"
     c.state.extrusion_cali_results = []
     c.state.extrusion_cali_history = []
     c.extrusion_cali_start = MagicMock(return_value=(True, "SEQ-1"))
@@ -92,6 +95,71 @@ async def test_post_session_auto(async_client, printer_factory):
     body = r.json()
     assert body["status"] == "running"
     assert body["method"] == "auto"
+
+
+_AUTO_PA_BODY = {
+    "cali_mode": "auto_pa_line",
+    "method": "auto",
+    "nozzle_diameter": 0.4,
+    "nozzle_volume_type": "standard",
+    "extruder_id": 0,
+    "filaments": [
+        {
+            "ams_id": 0,
+            "slot_id": 0,
+            "tray_id": 0,
+            "filament_id": "GFG00",
+            "filament_setting_id": "GFG00_60@BBL",
+            "bed_temp": 60,
+            "nozzle_temp": 220,
+            "max_volumetric_speed": 12.0,
+        }
+    ],
+}
+
+
+@pytest.mark.asyncio
+async def test_auto_pa_refusals_are_coded_409s(async_client, printer_factory):
+    """Bambu Studio's pre-start checks answer 409 ``{error, message}`` and send nothing."""
+    from backend.app.services.bambu_mqtt import KProfile
+
+    p = await printer_factory(model="P1S")
+    newer = _mock_client()
+    newer.state.is_support_new_auto_cali = True
+    full = _mock_client()
+    full.model = "P1S"
+    full.state.kprofiles = [
+        KProfile(
+            slot_id=0,
+            extruder_id=0,
+            nozzle_id="HS00-0.4",
+            nozzle_diameter="0.4",
+            filament_id="GFA00",
+            name=f"k{i}",
+            k_value="0.02",
+        )
+        for i in range(16)
+    ]
+    url = f"/api/v1/printers/{p.id}/calibration/sessions"
+    with (
+        patch("backend.app.api.routes.filament_calibration.printer_manager") as pm,
+        patch("backend.app.services.calibration_service.printer_manager") as pm2,
+    ):
+        pm.get_client.return_value = pm2.get_client.return_value = newer
+        r = await async_client.post(url, json=_AUTO_PA_BODY)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "auto_pa_new_method"
+        newer.extrusion_cali_start.assert_not_called()
+
+        pm.get_client.return_value = pm2.get_client.return_value = full
+        r = await async_client.post(url, json=_AUTO_PA_BODY)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "pa_history_full"
+        full.extrusion_cali_start.assert_not_called()
+
+        r = await async_client.post(url, json={**_AUTO_PA_BODY, "allow_full_pa_history": True})
+        assert r.status_code == 200, r.text
+        full.extrusion_cali_start.assert_called_once()
 
 
 @pytest.mark.asyncio

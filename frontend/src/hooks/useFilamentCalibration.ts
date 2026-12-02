@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type {
   AutoResultEditIn,
   BedType,
@@ -129,6 +129,9 @@ interface WizardInput {
     execute: boolean;
     events: Array<'swap_mode_start' | 'swap_mode_change_table'>;
   };
+  // Automatic PA: set when the operator answered Bambu Studio's 16-results
+  // question (`pa_history_full`) with "continue anyway".
+  allow_full_pa_history?: boolean;
 }
 
 export function useFilamentCalibration(printerId: number, enabled: boolean) {
@@ -138,6 +141,9 @@ export function useFilamentCalibration(printerId: number, enabled: boolean) {
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [savedRows, setSavedRows] = useState<FilamentCalibrationOut[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // A start refused with `pa_history_full`, held while the operator decides
+  // whether to run it anyway (Bambu Studio asks the same question).
+  const [historyFullInput, setHistoryFullInput] = useState<WizardInput | null>(null);
 
   const capQuery = useQuery<CalibCapabilities>({
     queryKey: ['calibration', 'capabilities', printerId],
@@ -202,6 +208,7 @@ export function useFilamentCalibration(printerId: number, enabled: boolean) {
         ...(body.bed_type ? { bed_type: body.bed_type } : {}),
         ...(body.print_options ? { print_options: body.print_options } : {}),
         ...(body.swap_macros ? { swap_macros: body.swap_macros } : {}),
+        ...(body.allow_full_pa_history ? { allow_full_pa_history: true } : {}),
       }),
     onSuccess: (session) => {
       setSessionId(session.id);
@@ -209,7 +216,13 @@ export function useFilamentCalibration(printerId: number, enabled: boolean) {
       setErrorMsg(null);
       qc.invalidateQueries({ queryKey: ['calibration', 'active', printerId] });
     },
-    onError: (e: Error) => setErrorMsg(e.message),
+    onError: (e: Error, body) => {
+      if (e instanceof ApiError && e.code === 'pa_history_full') {
+        setHistoryFullInput(body);
+        return;
+      }
+      setErrorMsg(e.message);
+    },
   });
 
   const submitManualMutation = useMutation({
@@ -334,6 +347,7 @@ export function useFilamentCalibration(printerId: number, enabled: boolean) {
     setSessionId(null);
     setSavedRows([]);
     setErrorMsg(null);
+    setHistoryFullInput(null);
   };
 
   return useMemo(
@@ -352,6 +366,13 @@ export function useFilamentCalibration(printerId: number, enabled: boolean) {
       isStarting: startMutation.isPending,
       isSubmitting: submitManualMutation.isPending,
       startSession: (body: WizardInput) => startMutation.mutateAsync(body),
+      historyFullPending: historyFullInput !== null,
+      confirmHistoryFull: () => {
+        const body = historyFullInput;
+        setHistoryFullInput(null);
+        if (body) startMutation.mutate({ ...body, allow_full_pa_history: true });
+      },
+      dismissHistoryFull: () => setHistoryFullInput(null),
       submitManualResult: (body: ManualResultIn) => submitManualMutation.mutateAsync(body),
       submitAutoResult: (body: { results: AutoResultEditIn[] }) =>
         submitAutoMutation.mutateAsync(body),
@@ -368,6 +389,7 @@ export function useFilamentCalibration(printerId: number, enabled: boolean) {
       sessionId,
       savedRows,
       errorMsg,
+      historyFullInput,
       startMutation.isPending,
       submitManualMutation.isPending,
       submitAutoMutation.isPending,

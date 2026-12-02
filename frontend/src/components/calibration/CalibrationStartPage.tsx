@@ -56,8 +56,10 @@ export function CalibrationStartPage({ capabilities, onPick }: Props) {
 
   const renderRow = (r: OptionRow) => {
     const supported = capabilities ? Boolean(capabilities[r.capKey]) : false;
-    // Auto modes need lidar hardware (X1 family / H2D Pro). On printers
-    // without lidar the rows just clutter the list — hide them entirely
+    // Auto modes run only where the printer itself can measure — the server
+    // answers that per printer (`pa_auto` / `flow_auto`, from the model config
+    // and the printer's live flags, as Bambu Studio does). Elsewhere the rows
+    // just clutter the list — hide them entirely
     // instead of greying them out. Manual modes always render so the
     // operator can see what's available across the wizard.
     if (r.method === 'auto' && !supported) {
