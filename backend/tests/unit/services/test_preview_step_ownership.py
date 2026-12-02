@@ -382,27 +382,35 @@ async def _mesh_window(runtime, path) -> tuple[float, float]:
     """One attempt with no short deadline, measured on THIS machine: when its converter begins meshing, and when the
     aggregate-RSS watchdog ends it (``resource_limit`` at ``mesh``, the service kept). Both move with the machine's
     speed — 2.2 s and 4.2 s idle here, the watchdog at 2.7 s on a GitHub macOS arm64 runner — so a fixed deadline
-    meant to land while it meshes lands after the watchdog on a faster one."""
-    mesh_at = []
+    meant to land while it meshes lands after the watchdog on a faster one.
 
-    async def watch(started: float):
-        while not mesh_at:
-            for marker in (runtime.staging / "service").glob("*/stage"):
-                try:
-                    if marker.read_text(encoding="ascii") == "mesh":
-                        mesh_at.append(time.monotonic() - started)
-                        break
-                except OSError:
-                    pass
-            await asyncio.sleep(0.005)
+    A measuring attempt that ends as ``timeout`` before any stage — its converter never started — measured nothing,
+    and is taken again, at most three times: on a loaded GitHub Windows runner one did so after 5.8 s with no short
+    deadline (release 0.7.4, 2026-12-02), a control step of the run outlasting its own bound. Any other outcome is the
+    failure it always was."""
+    for _ in range(3):
+        mesh_at = []
 
-    started = time.monotonic()
-    watcher = asyncio.create_task(watch(started))
-    try:
-        result = await _attempt_outcome(runtime, path)
-    finally:
-        watcher.cancel()
-    ended = time.monotonic() - started
+        async def watch(started: float, seen=mesh_at):
+            while not seen:
+                for marker in (runtime.staging / "service").glob("*/stage"):
+                    try:
+                        if marker.read_text(encoding="ascii") == "mesh":
+                            seen.append(time.monotonic() - started)
+                            break
+                    except OSError:
+                        pass
+                await asyncio.sleep(0.005)
+
+        started = time.monotonic()
+        watcher = asyncio.create_task(watch(started))
+        try:
+            result = await _attempt_outcome(runtime, path)
+        finally:
+            watcher.cancel()
+        ended = time.monotonic() - started
+        if result != ("timeout", None, {}) or mesh_at:
+            break
     assert result == ("resource_limit", "mesh", {}) and mesh_at, result  # the watchdog ends it mid-mesh
     return mesh_at[0], ended
 
