@@ -3,6 +3,7 @@
 ### Security
 
 - The MCP adapter for AI clients updates cross-spawn to 7.1.2, past its Windows command-injection advisory for batch files.
+- The bundled NATS server moves to NATS 2.15.3 (embedded-nats 2.15.3.0), built with Go 1.26.11: the Go standard-library security fixes the image scan flagged, plus upstream's bug fixes and newer dependencies.
 
 ## [0.7.4] - 2026-12-02
 
