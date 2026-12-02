@@ -10792,7 +10792,7 @@ export interface StartSessionIn {
     execute: boolean;
     events: Array<'swap_mode_start' | 'swap_mode_change_table'>;
   };
-  /** Automatic PA only: the operator's "continue anyway" to a `pa_history_full` refusal. */
+  /** Manual PA Line / PA Pattern: the operator's "continue anyway" to a `pa_history_full` refusal. */
   allow_full_pa_history?: boolean;
 }
 

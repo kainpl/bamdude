@@ -1,7 +1,15 @@
-"""Bambu Studio's checks before an automatic Flow Dynamics (pressure advance) calibration.
+"""Bambu Studio's rules for an automatic Flow Dynamics (pressure advance) calibration.
 
 Auto PA is decided by the printer — we have no lidar machine to accept it on, so
-the port is parity with Bambu Studio's code, check for check, in its order:
+the port is parity with Bambu Studio's code.
+
+The method (``auto_pa_method``): ``PressureAdvanceWizard::on_cali_action`` takes
+``CALI_METHOD_NEW_AUTO`` when ``fun`` bit 40 is set and ``CALI_METHOD_AUTO``
+otherwise, and ``on_cali_start`` runs the classic one only on the X1 series or an
+i3 (bed-slinger) printer — anywhere else it does nothing. The button itself shows
+on the printer's live ``is_support_pa_calibration`` alone.
+
+The checks before it starts, in Studio's order:
 
 1. ``CalibUtils::check_tpu_volume_type_before_cali`` — a TPU nozzle volume type
    (``nvtTPUHighFlow`` / ``nvtTPU285``) is refused.
@@ -11,11 +19,13 @@ the port is parity with Bambu Studio's code, check for check, in its order:
    have; a Bowden extruder; a 0.2 mm nozzle; the selected diameter not the fitted
    one; a nozzle whose flow type was never set; the selected volume type not the
    fitted one (Hybrid passes).
-3. ``PressureAdvanceWizard::on_cali_start``: outside the X1 series, a printer
-   holds 16 results per nozzle diameter. With 16 already there Studio asks
-   whether to go on — the calibration runs, but the printer keeps no new
-   history entry. Here that question is the ``pa_history_full`` refusal and the
-   caller's ``allow_full_pa_history`` the answer.
+
+``check_pa_history_room`` is Studio's 16-results question — asked in its MANUAL
+pressure-advance branch (PA Line, PA Pattern), not the automatic one: outside the
+X1 series a printer holds 16 results per nozzle diameter, and with 16 already
+there Studio asks whether to go on — the calibration runs, but the printer keeps
+no new history entry. Here that question is the ``pa_history_full`` refusal and
+the caller's ``allow_full_pa_history`` the answer.
 
 Each refusal is a code with an English sentence (translated at the API boundary)
 and the extruder it is about, so a dual-extruder printer can say which.
@@ -63,6 +73,7 @@ AUTO_PA_MESSAGES = {
         "The selected nozzle type does not match the nozzle fitted on the printer. "
         "Check the nozzle settings and start the calibration again."
     ),
+    "auto_pa_not_supported": "This printer does not support automatic Flow Dynamics calibration.",
     "auto_pa_new_method": (
         "This printer runs automatic Flow Dynamics calibration with Bambu Studio's newer method, "
         "which BamDude does not support yet."
@@ -94,6 +105,19 @@ class AutoPaRefused(Exception):
         if self.extruder_id is not None:
             body["extruder_id"] = self.extruder_id
         return body
+
+
+def auto_pa_method(state, model: str | None) -> str | None:
+    """``"new_auto"``, ``"auto"`` (classic) or None — Bambu Studio's choice for this printer."""
+    if not bool(getattr(state, "is_support_pa_calibration", False)):
+        return None
+    if bool(getattr(state, "is_support_new_auto_cali", False)):
+        return "new_auto"
+    from backend.app.utils.printer_configs import printer_arch, printer_series
+
+    if printer_series(model) == "series_x1" or printer_arch(model) == "i3":
+        return "auto"
+    return None
 
 
 def to_logical_extruder_id(total: int, physical: int) -> int:

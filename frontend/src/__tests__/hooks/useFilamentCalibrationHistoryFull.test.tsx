@@ -1,5 +1,5 @@
 /**
- * Automatic PA's 16-results question (Bambu Studio `PressureAdvanceWizard::on_cali_start`):
+ * Bambu Studio's 16-results question, asked in its manual PA branch (`PressureAdvanceWizard::on_cali_start`):
  * a `pa_history_full` refusal is held for the operator instead of shown as an error,
  * and "continue anyway" resends the same start with `allow_full_pa_history`.
  */
@@ -30,8 +30,8 @@ import { useFilamentCalibration } from '../../hooks/useFilamentCalibration';
 const start = api.startCalibrationSession as unknown as ReturnType<typeof vi.fn>;
 
 const body = {
-  cali_mode: 'auto_pa_line' as const,
-  method: 'auto' as const,
+  cali_mode: 'pa_line' as const,
+  method: 'manual' as const,
   nozzle_diameter: 0.4,
   nozzle_volume_type: 'standard' as const,
   extruder_id: 0,
@@ -43,7 +43,7 @@ function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
 }
 
-describe('automatic PA history full', () => {
+describe('PA history full', () => {
   beforeEach(() => start.mockReset());
 
   it('holds the refusal for the operator, then resends with allow_full_pa_history', async () => {

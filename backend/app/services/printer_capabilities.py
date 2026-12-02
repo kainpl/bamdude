@@ -12,6 +12,7 @@ response keeps it cheap to serialize and the frontend hides rows with
 
 from typing import TypedDict
 
+from backend.app.services.auto_pa_gate import auto_pa_method
 from backend.app.services.bambu_mqtt import PrinterState
 from backend.app.services.calibration_mode_registry import mode_state_map
 from backend.app.utils.printer_configs import (
@@ -200,8 +201,9 @@ def _as_float(value: object) -> float | None:
 def compute_calibration_supports(state: PrinterState, printer_model: str | None) -> dict:
     """Per-model capability matrix for Filament Calibration wizard.
 
-    auto_* gates: model must have lidar AND the printer state must report
-    support flag. Manual paths universally available. Tower modes universal
+    Auto PA follows Bambu Studio's method rule (``auto_pa_gate.auto_pa_method``);
+    auto flow is the model base AND the printer's support flag. Manual paths
+    universally available. Tower modes universal
     (just a print). Dual-extruder for H2D family.
 
     Slicer-sidecar availability is checked at the *entry-point* layer
@@ -232,13 +234,13 @@ def compute_calibration_supports(state: PrinterState, printer_model: str | None)
         "vol_speed_tower": True,
         "vfa_tower": True,
         "retraction_tower": True,
-        # Auto paths (model base + push flag) — printer-side, no asset / slice needed
-        # A printer advertising ``fun`` bit 40 takes Bambu Studio's newer automatic
-        # method (a sliced print it measures) and never the classic
-        # ``extrusion_cali``, so the classic row is not offered there.
-        "pa_auto": auto_base["pa_auto"]
-        and bool(getattr(state, "is_support_pa_calibration", False))
-        and not bool(getattr(state, "is_support_new_auto_cali", False)),
+        # Auto PA is Bambu Studio's rule alone (``auto_pa_gate.auto_pa_method``): the
+        # printer's live ``is_support_pa_calibration`` shows the button, ``fun``
+        # bit 40 picks the newer method (a sliced print it measures), otherwise the
+        # classic ``extrusion_cali`` runs on the X1 series or an i3 printer only.
+        # The newer method is not offered yet.
+        "pa_auto": auto_pa_method(state, printer_model) == "auto",
+        # Auto flow: model base + push flag — printer-side, no asset / slice needed.
         "flow_auto": auto_base["flow_auto"] and bool(getattr(state, "is_support_auto_flow_calibration", False)),
         # Layout
         "dual_extruder": is_dual_nozzle_model(printer_model),

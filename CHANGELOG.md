@@ -2,7 +2,8 @@
 
 ### Added
 
-- **Automatic Flow Dynamics (pressure advance) calibration.** The Filament Calibration wizard offers the printer-measured PA calibration wherever the printer reports it can run it, the way Bambu Studio does: the same command, and Studio's own checks before it starts — a TPU nozzle or TPU 90A/85A, a Bowden extruder, a 0.2 mm nozzle, or a nozzle that does not match what is fitted is refused with the reason. Outside the X1 series a printer keeps 16 results per nozzle; with 16 already there the wizard asks whether to run anyway. Printers that use Bambu Studio's newer automatic method are not offered it yet.
+- **Automatic Flow Dynamics (pressure advance) calibration.** The Filament Calibration wizard offers the printer-measured PA calibration on the printers Bambu Studio runs its classic method on — the X1 series and the A1 family, when the printer reports it can — with the same command and Studio's own checks before it starts: a TPU nozzle or TPU 90A/85A, a Bowden extruder, a 0.2 mm nozzle, or a nozzle that does not match what is fitted is refused with the reason. Printers that use Bambu Studio's newer automatic method are not offered it yet.
+- **Manual PA Line and PA Pattern ask before a full history.** Outside the X1 series a printer keeps 16 pressure-advance results per nozzle; with 16 already there the wizard asks whether to run anyway, as Bambu Studio does — the calibration runs, but the printer keeps no new history entry.
 
 ### Changed
 

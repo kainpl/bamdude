@@ -145,10 +145,22 @@ def _cap_state(**kw):
     )
 
 
-def test_classic_row_offered_only_without_bit_40():
-    assert compute_calibration_supports(_cap_state(), "X1C")["pa_auto"] is True
-    # Studio takes CALI_METHOD_NEW_AUTO there and never sends the classic command.
-    assert compute_calibration_supports(_cap_state(is_support_new_auto_cali=True), "X1C")["pa_auto"] is False
+@pytest.mark.parametrize(
+    ("model", "pa", "bit40", "method"),
+    [
+        ("X1C", True, False, "auto"),  # classic: X1 series
+        ("A1", True, False, "auto"),  # classic: an i3 printer
+        ("X2D", True, True, "new_auto"),  # bit 40 picks Studio's newer method
+        ("X1C", True, True, "new_auto"),
+        ("H2D", True, False, None),  # neither X1 nor i3: Studio's classic branch does nothing
+        ("X1C", False, False, None),  # the button shows on the live flag alone
+    ],
+)
+def test_method_is_studios_rule(model, pa, bit40, method):
+    state = _cap_state(is_support_pa_calibration=pa, is_support_new_auto_cali=bit40)
+    assert auto_pa_gate.auto_pa_method(state, model) == method
+    # Only the classic method is offered for now.
+    assert compute_calibration_supports(state, model)["pa_auto"] is (method == "auto")
 
 
 def test_auto_pa_mode_is_in_production():

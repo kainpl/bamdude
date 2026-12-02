@@ -913,6 +913,7 @@
   "Could not connect to WLED": "Не вдалося з'єднатися з WLED",
   "Could not activate WLED preset": "Не вдалося ввімкнути пресет WLED",
   "This printer already holds 16 Flow Dynamics results for this nozzle. Delete old results first, or continue — the calibration runs, but the printer keeps no new history entry.": "Принтер уже зберігає 16 результатів динаміки потоку для цього сопла. Спершу видаліть старі результати або продовжте: калібрування пройде, але новий запис в історії принтера не з'явиться.",
+  "This printer does not support automatic Flow Dynamics calibration.": "Цей принтер не підтримує автоматичне калібрування динаміки потоку.",
   "This printer runs automatic Flow Dynamics calibration with Bambu Studio's newer method, which BamDude does not support yet.": "Цей принтер виконує автоматичне калібрування динаміки потоку новішим методом Bambu Studio, який BamDude поки не підтримує.",
   "TPU 90A and TPU 85A are too soft for automatic Flow Dynamics calibration.": "TPU 90A і TPU 85A надто м'які для автоматичного калібрування динаміки потоку.",
   "WLED returned HTTP {}": "WLED відповів HTTP {}",

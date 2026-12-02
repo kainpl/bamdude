@@ -129,8 +129,8 @@ interface WizardInput {
     execute: boolean;
     events: Array<'swap_mode_start' | 'swap_mode_change_table'>;
   };
-  // Automatic PA: set when the operator answered Bambu Studio's 16-results
-  // question (`pa_history_full`) with "continue anyway".
+  // Manual PA Line / PA Pattern: set when the operator answered Bambu Studio's
+  // 16-results question (`pa_history_full`) with "continue anyway".
   allow_full_pa_history?: boolean;
 }
 

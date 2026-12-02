@@ -1922,3 +1922,81 @@ async def test_flow_pass_reslice_uses_the_effective_plate(service, db_session, p
         await service._start_flow_rate_stage2(db=db_session, parent=orca_only)
     assert refused.value.status_code == 422
     assert seen["builder"] == [(2, "Engineering Plate")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "mode", "method", "asks"),
+    [
+        # Bambu Studio asks its 16-results question in the MANUAL PA branch, outside the X1 series...
+        ("P1S", CaliMode.PA_LINE, CaliMethod.MANUAL, True),
+        ("P1S", CaliMode.PA_PATTERN, CaliMethod.MANUAL, True),
+        ("X1C", CaliMode.PA_LINE, CaliMethod.MANUAL, False),
+        # ...and never before the automatic one.
+        ("X1C", CaliMode.AUTO_PA_LINE, CaliMethod.AUTO, False),
+    ],
+)
+async def test_pa_history_question_is_studios_manual_branch(
+    service, db_session, printer_factory, mock_client, model, mode, method, asks
+):
+    from backend.app.services.auto_pa_gate import AutoPaRefused
+    from backend.app.services.bambu_mqtt import KProfile
+    from backend.app.services.calibration_mode_registry import ModeState
+
+    printer = await printer_factory(model=model)
+    mock_client.model = model
+    mock_client.state.kprofiles = [
+        KProfile(
+            slot_id=0,
+            extruder_id=0,
+            nozzle_id="HS00-0.4",
+            nozzle_diameter="0.4",
+            filament_id="GFA00",
+            name=f"k{i}",
+            k_value="0.02",
+        )
+        for i in range(16)
+    ]
+    reached = AsyncMock(side_effect=RuntimeError("reached the print"))
+    with (
+        patch("backend.app.services.calibration_service.printer_manager") as pm,
+        patch("backend.app.services.calibration_service.get_mode_state", return_value=ModeState.PRODUCTION),
+        patch.object(service, "_run_calibration_print", reached),
+    ):
+        pm.get_client.return_value = mock_client
+        kwargs = {
+            "db": db_session,
+            "printer_id": printer.id,
+            "cali_mode": mode,
+            "method": method,
+            "nozzle_diameter": 0.4,
+            "nozzle_volume_type": "standard",
+            "extruder_id": 0,
+            "filaments": [
+                CalibFilamentInput(
+                    ams_id=0,
+                    slot_id=0,
+                    tray_id=0,
+                    filament_id="GFG00",
+                    filament_setting_id="GFG00_60@BBL",
+                    bed_temp=60,
+                    nozzle_temp=220,
+                    max_volumetric_speed=12.0,
+                )
+            ],
+            "user_id": None,
+        }
+        if asks:
+            with pytest.raises(AutoPaRefused) as exc:
+                await service.start_calibration(**kwargs)
+            assert exc.value.code == "pa_history_full"
+            reached.assert_not_called()
+            # "Continue anyway" goes on to the print.
+            with pytest.raises(RuntimeError, match="reached the print"):
+                await service.start_calibration(**kwargs, allow_full_pa_history=True)
+        elif method == CaliMethod.MANUAL:
+            with pytest.raises(RuntimeError, match="reached the print"):
+                await service.start_calibration(**kwargs)
+        else:
+            session = await service.start_calibration(**kwargs)
+            assert session.status == "running"
