@@ -10984,13 +10984,13 @@ export default {
         'A flat one-layer comb of V-shaped walls at stepped K values, plus a numbered tab. Pick the cleanest column - K = the number next to it. The Bambu / Orca default for direct-drive printers.',
       paTower: 'PA Tower (manual, tower)',
       paTowerDesc: 'A vertical tower with stepped PA.',
-      paAuto: 'Auto PA (X1 lidar)',
-      paAutoDesc: 'Printer prints + scans + computes K automatically. Requires lidar.',
+      paAuto: 'Auto PA',
+      paAutoDesc: 'The printer prints, measures and computes K by itself.',
       flowRate: 'Flow Rate (manual, coarse + fine)',
       flowRateDesc:
         'Two-stage 9-block test. Coarse picks best block from −20 % to +20 %; fine refines around it.',
-      flowAuto: 'Auto Flow Rate (X1 lidar)',
-      flowAutoDesc: 'Printer scans printed lines and reports flow ratio.',
+      flowAuto: 'Auto Flow Rate',
+      flowAutoDesc: 'The printer measures printed lines and reports the flow ratio.',
       tempTower: 'Temperature Tower',
       tempTowerDesc:
         'Print a tower stepping through nozzle temperatures. Manually pick the cleanest step.',
@@ -11069,8 +11069,8 @@ export default {
     autoSave: {
       heading: 'Review auto-calibration results',
       instruction:
-        'Printer scanned the printed lines with its lidar. Pick the rows you want to apply and adjust values if needed.',
-      waiting: 'Waiting for lidar results…',
+        'The printer measured the printed lines. Pick the rows you want to apply and adjust values if needed.',
+      waiting: 'Waiting for the printer’s results…',
       apply: 'Apply',
       flowRatio: 'Flow ratio',
       name: 'Save as',
