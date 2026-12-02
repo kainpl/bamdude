@@ -392,6 +392,26 @@ class HMSErrorResponse(BaseModel):
     full_code: str = ""
 
 
+def hms_error_responses(errors) -> list[HMSErrorResponse]:
+    """A printer's HMS faults (``PrinterState.hms_errors`` / ``hms_muted``) as API rows.
+
+    Shared by the printer status route and the API-key status route, so a fault reads the same to the UI and to an
+    API-key client (upstream #2919).
+    """
+    return [
+        HMSErrorResponse(
+            code=e.code,
+            attr=e.attr,
+            module=e.module,
+            severity=e.severity,
+            actions=e.actions,
+            job_id=e.job_id,
+            full_code=e.full_code,
+        )
+        for e in (errors or [])
+    ]
+
+
 class HmsMuteBody(BaseModel):
     """Hide / un-hide one ``hms[]`` entry on one printer (services/hms_mute).
 

@@ -120,6 +120,121 @@ class TestWebhookRead:
         assert rows[printer.id]["printing"] == 0
 
 
+async def _status(client: AsyncClient, raw: str, printer_id: int, state):
+    from unittest.mock import MagicMock, patch
+
+    with patch("backend.app.api.routes.webhook.printer_manager.get_status", MagicMock(return_value=state)):
+        return await client.get(f"/api/v1/webhook/printer/{printer_id}/status", headers={"X-API-Key": raw})
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+class TestWebhookPrinterStatusFields:
+    """What an external client (a phone's Live Activity, a home automation) needs from the API-key status: the
+    printer's serial, layers, the job id, the estimate in seconds and the live HMS faults (upstream #2919)."""
+
+    async def test_no_live_status_still_names_the_printer_and_reports_nothing_else(
+        self, async_client: AsyncClient, printer_factory
+    ):
+        printer = await printer_factory(name="Quiet")
+        raw = await _key(async_client, name="r", can_read_status=True)
+        with _NoJWT(async_client) as client:
+            body = (await _status(client, raw, printer.id, None)).json()
+        assert body["serial_number"] == printer.serial_number
+        assert body["connected"] is False
+        for name in ("remaining_seconds", "layer_num", "total_layers", "subtask_id"):
+            assert body[name] is None, name
+        assert body["hms_errors"] == []
+
+    async def test_a_running_print_reports_layers_job_and_seconds(self, async_client: AsyncClient, printer_factory):
+        from backend.app.services.bambu_mqtt import PrinterState
+
+        printer = await printer_factory(name="Busy")
+        raw = await _key(async_client, name="r", can_read_status=True)
+        state = PrinterState(
+            connected=True,
+            state="RUNNING",
+            current_print="bench.3mf",
+            progress=62.0,
+            remaining_time=107,
+            layer_num=88,
+            total_layers=240,
+            subtask_id="512345678",
+        )
+        with _NoJWT(async_client) as client:
+            body = (await _status(client, raw, printer.id, state)).json()
+        assert body["serial_number"] == printer.serial_number
+        assert (body["layer_num"], body["total_layers"]) == (88, 240)
+        assert body["subtask_id"] == "512345678"
+        assert body["remaining_time"] == 107  # minutes, for existing clients
+        assert body["remaining_seconds"] == 107 * 60
+        assert body["hms_errors"] == []
+
+    async def test_a_paused_print_says_why_in_the_printer_routes_shape(
+        self, async_client: AsyncClient, printer_factory
+    ):
+        """A runout pause carries its HMS fault, in the one shape GET /printers/{id}/status uses."""
+        from backend.app.schemas.printer import hms_error_responses
+        from backend.app.services.bambu_mqtt import HMSError, PrinterState
+
+        printer = await printer_factory(name="Paused")
+        raw = await _key(async_client, name="r", can_read_status=True)
+        runout = HMSError(
+            code="0x20008",
+            attr=0x07008000,
+            module=0x07,
+            severity=2,
+            actions=["RESUME_PRINTING"],
+            job_id="512345678",
+            full_code="0700800000020008",
+        )
+        state = PrinterState(connected=True, state="PAUSE", subtask_id="512345678", hms_errors=[runout])
+        with _NoJWT(async_client) as client:
+            body = (await _status(client, raw, printer.id, state)).json()
+        assert body["hms_errors"] == [e.model_dump() for e in hms_error_responses([runout])]
+        assert body["hms_errors"][0]["actions"] == ["RESUME_PRINTING"]
+
+    @pytest.mark.parametrize(
+        ("raw_id", "expected"), [(512345678, "512345678"), ("0", None), ("", None), (" ", None), (0, None)]
+    )
+    async def test_the_job_id_is_text_or_none(self, async_client: AsyncClient, printer_factory, raw_id, expected):
+        """Stored as the printer sent it -- a number must not 500 the poll; "0" / "" is a print with no id."""
+        from backend.app.services.bambu_mqtt import PrinterState
+
+        printer = await printer_factory(name="Ids")
+        raw = await _key(async_client, name="r", can_read_status=True)
+        with _NoJWT(async_client) as client:
+            response = await _status(
+                client, raw, printer.id, PrinterState(connected=True, state="RUNNING", subtask_id=raw_id)
+            )
+        assert response.status_code == 200, response.text
+        assert response.json()["subtask_id"] == expected
+
+    async def test_an_idle_printer_reports_zeros_not_nulls(self, async_client: AsyncClient, printer_factory):
+        from backend.app.services.bambu_mqtt import PrinterState
+
+        printer = await printer_factory(name="Idle")
+        raw = await _key(async_client, name="r", can_read_status=True)
+        with _NoJWT(async_client) as client:
+            body = (await _status(client, raw, printer.id, PrinterState(connected=True, state="IDLE"))).json()
+        assert (body["remaining_time"], body["remaining_seconds"]) == (0, 0)
+        assert (body["layer_num"], body["total_layers"]) == (0, 0)
+        assert body["subtask_id"] is None
+
+    async def test_the_serial_is_only_for_a_key_allowed_on_the_printer(
+        self, async_client: AsyncClient, printer_factory
+    ):
+        from backend.app.services.bambu_mqtt import PrinterState
+
+        printer = await printer_factory(name="Mine")
+        other = await printer_factory(name="Theirs")
+        raw = await _key(async_client, name="scoped", can_read_status=True, printer_ids=[other.id])
+        with _NoJWT(async_client) as client:
+            response = await _status(client, raw, printer.id, PrinterState(connected=True))
+        assert response.status_code in (403, 404)
+        assert printer.serial_number not in response.text
+
+
 @pytest.mark.asyncio
 @pytest.mark.integration
 class TestWebhookControl:

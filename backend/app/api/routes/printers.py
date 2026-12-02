@@ -45,7 +45,6 @@ from backend.app.schemas.printer import (
     DiagnosticRequest,
     FilaSwitchResponse,
     HmsActionBody,
-    HMSErrorResponse,
     HmsMuteBody,
     ModelCompatibilityResponse,
     MQTTRecordingRequest,
@@ -65,6 +64,7 @@ from backend.app.schemas.printer import (
     WLEDPreset,
     WLEDPresetListRequest,
     WLEDPresetTestRequest,
+    hms_error_responses,
 )
 from backend.app.schemas.timelapse import TimelapseStorage
 from backend.app.services import (
@@ -1725,32 +1725,9 @@ async def _build_printer_status(
     if state.state in ("RUNNING", "PAUSE") and state.gcode_file:
         cover_url = f"/api/v1/printers/{printer_id}/camera-cover"
 
-    # Convert HMS errors to response format
-    hms_errors = [
-        HMSErrorResponse(
-            code=e.code,
-            attr=e.attr,
-            module=e.module,
-            severity=e.severity,
-            actions=e.actions,
-            job_id=e.job_id,
-            full_code=e.full_code,
-        )
-        for e in (state.hms_errors or [])
-    ]
+    hms_errors = hms_error_responses(state.hms_errors)
     # Stack entries the operator hid on this printer (services/hms_mute).
-    hms_muted = [
-        HMSErrorResponse(
-            code=e.code,
-            attr=e.attr,
-            module=e.module,
-            severity=e.severity,
-            actions=e.actions,
-            job_id=e.job_id,
-            full_code=e.full_code,
-        )
-        for e in (getattr(state, "hms_muted", None) or [])
-    ]
+    hms_muted = hms_error_responses(getattr(state, "hms_muted", None))
 
     raw_data = state.raw_data or {}
     ams_exists = isinstance(raw_data.get("ams"), list)

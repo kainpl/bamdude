@@ -12,6 +12,7 @@ from backend.app.models.api_key import APIKey
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
 from backend.app.models.printer_queue import PrinterQueue
+from backend.app.schemas.printer import HMSErrorResponse, hms_error_responses
 from backend.app.services.print_control import stop_print_by_user
 from backend.app.services.printer_manager import printer_manager
 
@@ -24,11 +25,34 @@ router = APIRouter(prefix="/webhook", tags=["webhook"])
 class PrinterStatusResponse(BaseModel):
     id: int
     name: str
+    # The printer's own serial, so a client can tell printers apart by what they report rather than by our row id
+    # (upstream #2919).
+    serial_number: str
     connected: bool
     state: str | None
     current_print: str | None
     progress: float | None
+    # Minutes, as the printer reports it. Kept for existing clients; remaining_seconds is the same estimate in
+    # seconds, the unit the notification pipeline uses.
     remaining_time: int | None
+    remaining_seconds: int | None = None
+    # The same pair GET /printers/{id}/status shows (layer_projection.resolve_layer_pair): the observed print's own
+    # counters, a missing total filled only from the print's file.
+    layer_num: int | None = None
+    total_layers: int | None = None
+    # Bambu's id for the running job: a new value marks a new print, even two prints of one file back to back.
+    # None when the job has none -- Bambu reports "0" or "" for a print started on the printer.
+    subtask_id: str | None = None
+    # Live HMS faults, in the shape GET /printers/{id}/status uses: a filament runout told apart from a user pause.
+    hms_errors: list[HMSErrorResponse] = []
+
+
+def _job_id(subtask_id) -> str | None:
+    """The printer's job id as text, or None when the job has none (stored as the printer sent it: maybe a number)."""
+    if subtask_id is None:
+        return None
+    value = str(subtask_id).strip()
+    return None if value in ("", "0") else value
 
 
 class QueueStatusResponse(BaseModel):
@@ -222,15 +246,34 @@ async def webhook_get_printer_status(
         raise HTTPException(status_code=404, detail="Printer not found")
 
     status = printer_manager.get_status(printer_id)
+    if status is None:
+        return PrinterStatusResponse(
+            id=printer.id,
+            name=printer.name,
+            serial_number=printer.serial_number,
+            connected=False,
+            state=None,
+            current_print=None,
+            progress=None,
+            remaining_time=None,
+        )
+    from backend.app.services.layer_projection import resolve_layer_pair
 
+    layers = resolve_layer_pair(printer_manager, printer_id, status)
     return PrinterStatusResponse(
         id=printer.id,
         name=printer.name,
-        connected=status.connected if status else False,
-        state=status.state if status else None,
-        current_print=status.current_print if status else None,
-        progress=status.progress if status else None,
-        remaining_time=status.remaining_time if status else None,
+        serial_number=printer.serial_number,
+        connected=status.connected,
+        state=status.state,
+        current_print=status.current_print,
+        progress=status.progress,
+        remaining_time=status.remaining_time,
+        remaining_seconds=status.remaining_time * 60 if status.remaining_time is not None else None,
+        layer_num=layers.layer_num,
+        total_layers=layers.total_layers,
+        subtask_id=_job_id(status.subtask_id),
+        hms_errors=hms_error_responses(status.hms_errors),
     )
 
 
