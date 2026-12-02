@@ -41,7 +41,6 @@ function isTowerCaliMode(m: CaliMode | undefined): boolean {
 export type WizardStep =
   | 'start'
   | 'preset'
-  | 'verifyDownload'
   | 'running'
   | 'manualSave'
   | 'coarseSave'

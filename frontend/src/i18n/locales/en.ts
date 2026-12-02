@@ -11004,24 +11004,16 @@ export default {
         'Step through retraction lengths to find the minimum that stops stringing.',
       notSupported: 'Not supported on this printer',
       notImplemented: 'Not yet implemented in this build',
-      verificationModePill: 'Verification',
-      verificationModeTooltip:
-        'This mode is in verification - confirming the page will offer a "Download sliced 3MF" button so you can compare against your slicer\'s reference output before BamDude wires it to the printer.',
     },
-    verifyDownload: {
-      heading: 'Verification - download sliced 3MF',
-      intro:
-        "Verification mode runs the calibration through your slicer sidecar and returns the sliced .gcode.3mf as a download. Open it in Bambu Studio or OrcaSlicer and compare against your reference output before BamDude wires this mode to dispatch real prints.",
+    spec: {
       loadingPresets: 'Loading presets…',
       specHeadings: {
         paLine: 'PA Line parameters',
         paPattern: 'PA Pattern parameters',
         paTower: 'PA Tower parameters',
-        flowRate: 'Flow Rate parameters',
         tempTower: 'Temperature Tower parameters',
         volSpeedTower: 'Max Volumetric Speed Tower parameters',
         vfaTower: 'VFA Tower parameters',
-        retractionTower: 'Retraction Tower parameters',
       },
       startK: 'Start K',
       endK: 'End K',
@@ -11035,30 +11027,7 @@ export default {
       startTemp: 'Start temp (°C)',
       endTemp: 'End temp (°C)',
       tempHint: 'Temperature descends 5 °C every 10 mm band. Start must be ≥ End + 5.',
-      startLength: 'Start length (mm)',
-      endLength: 'End length (mm)',
-      stepLength: 'Step (mm)',
-      flowRatePass: 'Pass',
-      flowRatePass1: 'Pass 1 (coarse)',
-      flowRatePass2: 'Pass 2 (fine)',
-      flowRateBaselinePass1: 'Baseline flow ratio (from your filament)',
-      flowRateBaselinePass2: 'Pass 1 result (your measured flow ratio)',
-      flowRateBaselinePass1Hint:
-        'The 9 test blocks print at this value ± per-block modifier. Defaults to your filament profile\'s current value; type 1.0 to test from a fresh baseline without editing the profile.',
-      flowRateBaselinePass2Hint:
-        'Enter the ratio you read off the pass-1 print. The 10 fine blocks refine downward from here ({"-9%"} → 0%).',
       layerHeight: 'Layer height (mm)',
-      nozzleDia: 'Nozzle diameter (mm)',
-      paPatternFixedRangeNote:
-        'Verification stage uses the BS-shipped K sweep (0.0 → 0.08 step 0.005) baked into the scaffold. Custom ranges land in the production phase.',
-      download: 'Download sliced 3MF',
-      downloading: 'Slicing…',
-      success: 'Downloaded {{filename}}',
-      bake: 'Download pre-slice 3MF',
-      baking: 'Baking…',
-      bakeTooltip:
-        "Returns the composed 3MF BEFORE it's handed to the slicer - useful for inspecting the per-layer M900 commands and per-object overrides that BamDude packs.",
-      bakeSuccess: 'Downloaded {{filename}}',
     },
     historyFull: {
       title: 'Calibration history is full',

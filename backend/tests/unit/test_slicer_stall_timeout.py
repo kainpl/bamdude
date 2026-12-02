@@ -259,11 +259,13 @@ class TestTheContractsAroundIt:
 
     def test_every_slice_path_reads_the_setting(self) -> None:
         """A construction site left on the default is a path where the user's
-        number silently does not apply — and there are five of them."""
+        number silently does not apply. (The calibration routes' own slice and
+        bake doors were removed on 2026-12-02; the calibration slice runs in
+        the service.)"""
         import inspect
 
-        from backend.app.api.routes import filament_calibration, library
+        from backend.app.api.routes import library
         from backend.app.services import calibration_service
 
-        for module in (library, filament_calibration, calibration_service):
+        for module in (library, calibration_service):
             assert "get_stall_timeout_seconds" in inspect.getsource(module), module.__name__

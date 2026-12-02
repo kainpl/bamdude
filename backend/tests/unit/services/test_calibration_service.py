@@ -478,41 +478,6 @@ async def test_start_calibration_rejects_disabled_mode(
             )
 
 
-@pytest.mark.asyncio
-async def test_start_calibration_rejects_verification_mode(
-    service,
-    db_session,
-    printer_factory,
-    mock_client,
-):
-    """MODE_STATE VERIFICATION → CalibModeVerificationOnlyError; wizard must
-    route the request through ``POST .../calibration/slice-only`` instead."""
-    from backend.app.services.calibration_mode_registry import ModeState
-    from backend.app.services.calibration_service import CalibModeVerificationOnlyError
-
-    printer = await printer_factory(model="P1S")
-    with (
-        patch("backend.app.services.calibration_service.printer_manager") as pm,
-        patch(
-            "backend.app.services.calibration_service.get_mode_state",
-            return_value=ModeState.VERIFICATION,
-        ),
-    ):
-        pm.get_client.return_value = mock_client
-        with pytest.raises(CalibModeVerificationOnlyError):
-            await service.start_calibration(
-                db=db_session,
-                printer_id=printer.id,
-                cali_mode=CaliMode.PA_TOWER,
-                method=CaliMethod.MANUAL,
-                nozzle_diameter=0.4,
-                nozzle_volume_type="standard",
-                extruder_id=0,
-                filaments=[CalibFilamentInput(0, 0, 0, "GFG00", "GFG00_60@BBL", 60, 220, 12.0)],
-                user_id=None,
-            )
-
-
 # ---------- submit_manual_result ----------
 
 

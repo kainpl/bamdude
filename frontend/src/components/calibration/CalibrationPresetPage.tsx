@@ -659,12 +659,12 @@ export function CalibrationPresetPage({
           {isPaTower && (
             <div className="space-y-2 border border-bambu-dark-tertiary rounded p-3">
               <h4 className="text-sm font-medium text-bambu-gray">
-                {t('filamentCali.verifyDownload.specHeadings.paTower')}
+                {t('filamentCali.spec.specHeadings.paTower')}
               </h4>
               <div className="grid grid-cols-2 gap-2">
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.startK')}
+                    {t('filamentCali.spec.startK')}
                   </span>
                   <NumberInput
                     step="0.001"
@@ -676,7 +676,7 @@ export function CalibrationPresetPage({
                 </label>
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.endK')}
+                    {t('filamentCali.spec.endK')}
                   </span>
                   <NumberInput
                     step="0.001"
@@ -688,7 +688,7 @@ export function CalibrationPresetPage({
                 </label>
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.stepK')}
+                    {t('filamentCali.spec.stepK')}
                   </span>
                   <NumberInput
                     step="0.001"
@@ -700,7 +700,7 @@ export function CalibrationPresetPage({
                 </label>
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.layerHeight')}
+                    {t('filamentCali.spec.layerHeight')}
                   </span>
                   <NumberInput
                     step="0.05"
@@ -717,12 +717,12 @@ export function CalibrationPresetPage({
           {isPaPattern && (
             <div className="space-y-2 border border-bambu-dark-tertiary rounded p-3">
               <h4 className="text-sm font-medium text-bambu-gray">
-                {t('filamentCali.verifyDownload.specHeadings.paPattern')}
+                {t('filamentCali.spec.specHeadings.paPattern')}
               </h4>
               <div className="grid grid-cols-3 gap-2">
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.startK')}
+                    {t('filamentCali.spec.startK')}
                   </span>
                   <NumberInput
                     step="0.001"
@@ -734,7 +734,7 @@ export function CalibrationPresetPage({
                 </label>
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.endK')}
+                    {t('filamentCali.spec.endK')}
                   </span>
                   <NumberInput
                     step="0.001"
@@ -746,7 +746,7 @@ export function CalibrationPresetPage({
                 </label>
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.stepK')}
+                    {t('filamentCali.spec.stepK')}
                   </span>
                   <NumberInput
                     step="0.001"
@@ -763,12 +763,12 @@ export function CalibrationPresetPage({
           {isPaLine && (
             <div className="space-y-2 border border-bambu-dark-tertiary rounded p-3">
               <h4 className="text-sm font-medium text-bambu-gray">
-                {t('filamentCali.verifyDownload.specHeadings.paLine')}
+                {t('filamentCali.spec.specHeadings.paLine')}
               </h4>
               <div className="grid grid-cols-3 gap-2">
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.startK')}
+                    {t('filamentCali.spec.startK')}
                   </span>
                   <NumberInput
                     step="0.001"
@@ -780,7 +780,7 @@ export function CalibrationPresetPage({
                 </label>
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.endK')}
+                    {t('filamentCali.spec.endK')}
                   </span>
                   <NumberInput
                     step="0.001"
@@ -792,7 +792,7 @@ export function CalibrationPresetPage({
                 </label>
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.stepK')}
+                    {t('filamentCali.spec.stepK')}
                   </span>
                   <NumberInput
                     step="0.001"
@@ -818,12 +818,12 @@ export function CalibrationPresetPage({
           {isVolSpeed && (
             <div className="space-y-2 border border-bambu-dark-tertiary rounded p-3">
               <h4 className="text-sm font-medium text-bambu-gray">
-                {t('filamentCali.verifyDownload.specHeadings.volSpeedTower')}
+                {t('filamentCali.spec.specHeadings.volSpeedTower')}
               </h4>
               <div className="grid grid-cols-3 gap-2">
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.startVol')}
+                    {t('filamentCali.spec.startVol')}
                   </span>
                   <NumberInput
                     step="0.5"
@@ -835,7 +835,7 @@ export function CalibrationPresetPage({
                 </label>
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.endVol')}
+                    {t('filamentCali.spec.endVol')}
                   </span>
                   <NumberInput
                     step="0.5"
@@ -847,7 +847,7 @@ export function CalibrationPresetPage({
                 </label>
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.stepVol')}
+                    {t('filamentCali.spec.stepVol')}
                   </span>
                   <NumberInput
                     step="0.1"
@@ -864,12 +864,12 @@ export function CalibrationPresetPage({
           {isVfa && (
             <div className="space-y-2 border border-bambu-dark-tertiary rounded p-3">
               <h4 className="text-sm font-medium text-bambu-gray">
-                {t('filamentCali.verifyDownload.specHeadings.vfaTower')}
+                {t('filamentCali.spec.specHeadings.vfaTower')}
               </h4>
               <div className="grid grid-cols-3 gap-2">
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.startSpeed')}
+                    {t('filamentCali.spec.startSpeed')}
                   </span>
                   <NumberInput
                     step="1"
@@ -881,7 +881,7 @@ export function CalibrationPresetPage({
                 </label>
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.endSpeed')}
+                    {t('filamentCali.spec.endSpeed')}
                   </span>
                   <NumberInput
                     step="1"
@@ -893,7 +893,7 @@ export function CalibrationPresetPage({
                 </label>
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.stepSpeed')}
+                    {t('filamentCali.spec.stepSpeed')}
                   </span>
                   <NumberInput
                     step="1"
@@ -910,12 +910,12 @@ export function CalibrationPresetPage({
           {isTemp && (
             <div className="space-y-2 border border-bambu-dark-tertiary rounded p-3">
               <h4 className="text-sm font-medium text-bambu-gray">
-                {t('filamentCali.verifyDownload.specHeadings.tempTower')}
+                {t('filamentCali.spec.specHeadings.tempTower')}
               </h4>
               <div className="grid grid-cols-2 gap-2">
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.startTemp')}
+                    {t('filamentCali.spec.startTemp')}
                   </span>
                   <NumberInput
                     step="5"
@@ -927,7 +927,7 @@ export function CalibrationPresetPage({
                 </label>
                 <label className="block">
                   <span className="text-xs text-bambu-gray">
-                    {t('filamentCali.verifyDownload.endTemp')}
+                    {t('filamentCali.spec.endTemp')}
                   </span>
                   <NumberInput
                     step="5"
@@ -938,7 +938,7 @@ export function CalibrationPresetPage({
                   />
                 </label>
               </div>
-              <p className="text-xs text-bambu-gray">{t('filamentCali.verifyDownload.tempHint')}</p>
+              <p className="text-xs text-bambu-gray">{t('filamentCali.spec.tempHint')}</p>
             </div>
           )}
         </section>

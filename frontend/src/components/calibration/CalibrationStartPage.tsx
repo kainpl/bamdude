@@ -68,23 +68,13 @@ export function CalibrationStartPage({ capabilities, onPick }: Props) {
     const state = resolveModeState(capabilities, r.mode);
     // A row is interactive only when the per-printer capability flag AND
     // the global mode_state agree it's usable. 'disabled' blocks the
-    // click outright; 'verification' lets the click through so the
-    // confirm page can render the "Download sliced 3MF" button.
+    // click outright.
     const interactive = supported && state !== 'disabled';
     const reason = !supported
       ? t('filamentCali.start.notSupported')
       : state === 'disabled'
         ? t('filamentCali.start.notImplemented')
         : '';
-    const pill =
-      state === 'verification' ? (
-        <span
-          className="text-[10px] font-semibold uppercase tracking-wide bg-yellow-500/20 text-yellow-700 dark:text-yellow-300 px-1.5 py-0.5 rounded"
-          title={t('filamentCali.start.verificationModeTooltip')}
-        >
-          {t('filamentCali.start.verificationModePill')}
-        </span>
-      ) : null;
 
     return (
       <button
@@ -102,7 +92,6 @@ export function CalibrationStartPage({ capabilities, onPick }: Props) {
         <div className="flex items-center justify-between gap-2">
           <span className="font-medium text-white flex items-center gap-2">
             {t(`filamentCali.start.${r.labelKey}`)}
-            {pill}
           </span>
           {!interactive && reason && (
             <span className="text-xs text-bambu-gray">{reason}</span>

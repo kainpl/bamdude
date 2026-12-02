@@ -1,4 +1,4 @@
-"""PA Line calibration builder (W2 Phase 9 — VERIFICATION).
+"""PA Line calibration builder (W2 Phase 9).
 
 PA Line is BS's classic Pressure Advance test: a vertical column of K
 rows, each row a slow/fast/slow extrusion segment at a stepped K value.
@@ -177,7 +177,7 @@ def build_pa_line_3mf(asset: CalibAsset, spec_dict: dict) -> bytes:
     object_overrides: list[ObjectOverride] = []
 
     logger.debug(
-        "build_pa_line_3mf: VERIFICATION, start=%s end=%s step=%s -> %d rows",
+        "build_pa_line_3mf: start=%s end=%s step=%s -> %d rows",
         spec.start,
         spec.end,
         spec.step,

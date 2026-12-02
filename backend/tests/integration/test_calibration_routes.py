@@ -62,7 +62,7 @@ async def test_post_session_auto(async_client, printer_factory):
     with (
         patch("backend.app.api.routes.filament_calibration.printer_manager") as pm,
         patch("backend.app.services.calibration_service.printer_manager") as pm2,
-        # Mode-gating (DISABLED/VERIFICATION → 409) has its own coverage in
+        # Mode-gating (DISABLED → 409) has its own coverage in
         # test_calibration_mode_registry.py; here we exercise the auto
         # session-start route mechanics regardless of the live registry.
         patch("backend.app.services.calibration_service.get_mode_state", return_value=ModeState.PRODUCTION),
@@ -493,7 +493,7 @@ async def test_audit_row_written_on_start_session(async_client, printer_factory,
 
 # --- The calibration plate (spec slicing-setup r5 §8.2) ---------------------
 #
-# The three calibration doors (start, slice-only, bake-only) take the six-plate
+# The calibration session door takes the six-plate
 # BedType, check it against the slicer the request resolves to BEFORE the
 # builder runs, and hand one effective plate — the nested ``spec.bed_type``
 # when it is set, else the top-level one — to both the 3MF builder and the CLI.
@@ -519,7 +519,6 @@ _OLD_PLATES = ["Cool Plate", "Engineering Plate", "High Temp Plate", "Textured P
 @pytest.fixture
 def calib_slice(monkeypatch):
     """Record what the builder and the CLI are handed; the slice stops there."""
-    from backend.app.api.routes import filament_calibration as route
     from backend.app.services import calib_3mf_builder, calibration_service, preset_resolver, slicer_api, slicer_routing
 
     seen: dict = {"preferred": "bambu_studio", "builder": [], "cli": []}
@@ -554,66 +553,50 @@ def calib_slice(monkeypatch):
             seen["cli"].append(kw.get("bed_type"))
             raise slicer_api.SlicerApiError("stopped by the test")
 
-    for mod in (route, slicer_routing):
-        monkeypatch.setattr(mod, "any_sidecar_online", online)
-        monkeypatch.setattr(mod, "resolve_sidecar_url", resolve)
-    for mod in (route, calib_3mf_builder):
-        monkeypatch.setattr(mod, "build_calibration_3mf", build)
-    for mod in (route, preset_resolver):
-        monkeypatch.setattr(mod, "resolve_preset_ref", preset)
-    for mod in (route, slicer_api):
-        monkeypatch.setattr(mod, "SlicerApiService", Svc)
-        monkeypatch.setattr(mod, "get_stall_timeout_seconds", stall)
-    monkeypatch.setattr(route, "get_mode_state", lambda mode: ModeState.VERIFICATION)
+    monkeypatch.setattr(slicer_routing, "any_sidecar_online", online)
+    monkeypatch.setattr(slicer_routing, "resolve_sidecar_url", resolve)
+    monkeypatch.setattr(calib_3mf_builder, "build_calibration_3mf", build)
+    monkeypatch.setattr(preset_resolver, "resolve_preset_ref", preset)
+    monkeypatch.setattr(slicer_api, "SlicerApiService", Svc)
+    monkeypatch.setattr(slicer_api, "get_stall_timeout_seconds", stall)
     monkeypatch.setattr(calibration_service, "get_mode_state", lambda mode: ModeState.PRODUCTION)
     client = _mock_client()
     monkeypatch.setattr(calibration_service.printer_manager, "get_client", lambda pid: client)
     return seen
 
 
-async def _door(async_client, printer_id: int, door: str, **fields):
-    if door == "start":
-        body = {
-            "cali_mode": "pa_tower",
-            "method": "manual",
-            "nozzle_diameter": 0.4,
-            "nozzle_volume_type": "standard",
-            "filaments": [_FILAMENT],
-            **_PRESETS,
-            **fields,
-        }
-        return await async_client.post(f"/api/v1/printers/{printer_id}/calibration/sessions", json=body)
-    body = {"cali_mode": "pa_tower", **fields}
-    if door == "slice":
-        body.update(_PRESETS)
-    return await async_client.post(f"/api/v1/printers/{printer_id}/calibration/{door}-only", json=body)
+async def _start(async_client, printer_id: int, **fields):
+    body = {
+        "cali_mode": "pa_tower",
+        "method": "manual",
+        "nozzle_diameter": 0.4,
+        "nozzle_volume_type": "standard",
+        "filaments": [_FILAMENT],
+        **_PRESETS,
+        **fields,
+    }
+    return await async_client.post(f"/api/v1/printers/{printer_id}/calibration/sessions", json=body)
 
 
 @pytest.mark.asyncio
-async def test_textured_cool_plate_accepted_with_orca_on_start_slice_and_bake(
-    async_client, printer_factory, calib_slice
-):
+async def test_textured_cool_plate_accepted_with_orca(async_client, printer_factory, calib_slice):
     p = await printer_factory(model="X1C")
-    for door in ("start", "slice", "bake"):
-        calib_slice["builder"].clear()
-        calib_slice["cli"].clear()
-        r = await _door(async_client, p.id, door, slicer="orcaslicer", bed_type="Textured Cool Plate")
-        assert r.status_code != 422, (door, r.text)
-        assert calib_slice["builder"] == ["Textured Cool Plate"], door
-        assert calib_slice["cli"] == ([] if door == "bake" else ["Textured Cool Plate"]), door
+    r = await _start(async_client, p.id, slicer="orcaslicer", bed_type="Textured Cool Plate")
+    assert r.status_code != 422, r.text
+    assert calib_slice["builder"] == ["Textured Cool Plate"]
+    assert calib_slice["cli"] == ["Textured Cool Plate"]
 
 
 @pytest.mark.asyncio
 async def test_textured_cool_plate_refused_for_bambu_explicit_and_default(async_client, printer_factory, calib_slice):
     p = await printer_factory(model="X1C")
-    for door in ("start", "slice", "bake"):
-        explicit = await _door(async_client, p.id, door, slicer="bambu_studio", bed_type="Textured Cool Plate")
-        assert explicit.status_code == 422, (door, explicit.text)
-        assert "OrcaSlicer" in explicit.text
-        default = await _door(async_client, p.id, door, bed_type="Textured Cool Plate")
-        assert default.status_code == 422, (door, default.text)
-        nested = await _door(async_client, p.id, door, spec={"bed_type": "Textured Cool Plate"})
-        assert nested.status_code == 422, (door, nested.text)
+    explicit = await _start(async_client, p.id, slicer="bambu_studio", bed_type="Textured Cool Plate")
+    assert explicit.status_code == 422, explicit.text
+    assert "OrcaSlicer" in explicit.text
+    default = await _start(async_client, p.id, bed_type="Textured Cool Plate")
+    assert default.status_code == 422, default.text
+    nested = await _start(async_client, p.id, spec={"bed_type": "Textured Cool Plate"})
+    assert nested.status_code == 422, nested.text
 
 
 @pytest.mark.asyncio
@@ -621,9 +604,8 @@ async def test_refusal_calls_no_builder_no_slice_and_writes_no_session(
     async_client, printer_factory, calib_slice, db_session
 ):
     p = await printer_factory(model="X1C")
-    for door in ("start", "slice", "bake"):
-        r = await _door(async_client, p.id, door, slicer="bambu_studio", bed_type="Textured Cool Plate")
-        assert r.status_code == 422, (door, r.text)
+    r = await _start(async_client, p.id, slicer="bambu_studio", bed_type="Textured Cool Plate")
+    assert r.status_code == 422, r.text
     assert calib_slice["builder"] == []
     assert calib_slice["cli"] == []
     sessions = (await db_session.execute(select(CalibrationSession).where(CalibrationSession.printer_id == p.id))).all()
@@ -634,21 +616,19 @@ async def test_refusal_calls_no_builder_no_slice_and_writes_no_session(
 async def test_spec_and_top_level_conflict_same_value_to_builder_and_cli(async_client, printer_factory, calib_slice):
     p = await printer_factory(model="X1C")
     for nested, top in (("Engineering Plate", "Cool Plate"), ("Cool Plate", "Engineering Plate")):
-        for door in ("start", "slice"):
-            calib_slice["builder"].clear()
-            calib_slice["cli"].clear()
-            await _door(async_client, p.id, door, slicer="bambu_studio", bed_type=top, spec={"bed_type": nested})
-            assert calib_slice["builder"] == [nested], (door, nested)
-            assert calib_slice["cli"] == [nested], (door, nested)
+        calib_slice["builder"].clear()
+        calib_slice["cli"].clear()
+        await _start(async_client, p.id, slicer="bambu_studio", bed_type=top, spec={"bed_type": nested})
+        assert calib_slice["builder"] == [nested], nested
+        assert calib_slice["cli"] == [nested], nested
 
 
 @pytest.mark.asyncio
 async def test_invalid_nested_plate_is_refused(async_client, printer_factory, calib_slice):
     p = await printer_factory(model="X1C")
-    for door in ("start", "slice", "bake"):
-        r = await _door(async_client, p.id, door, slicer="orcaslicer", spec={"bed_type": "Glass Plate"})
-        assert r.status_code == 422, (door, r.text)
-        assert "Unknown bed plate" in r.text
+    r = await _start(async_client, p.id, slicer="orcaslicer", spec={"bed_type": "Glass Plate"})
+    assert r.status_code == 422, r.text
+    assert "Unknown bed plate" in r.text
     assert calib_slice["builder"] == []
 
 
@@ -661,7 +641,7 @@ async def test_missing_or_empty_nested_plate_uses_top_level(async_client, printe
         fields = {"slicer": "bambu_studio", "bed_type": "High Temp Plate"}
         if spec is not None:
             fields["spec"] = spec
-        await _door(async_client, p.id, "slice", **fields)
+        await _start(async_client, p.id, **fields)
         assert calib_slice["builder"] == ["High Temp Plate"], spec
         assert calib_slice["cli"] == ["High Temp Plate"], spec
 
@@ -673,6 +653,6 @@ async def test_five_old_plates_unchanged(async_client, printer_factory, calib_sl
         for slicer in ("bambu_studio", "orcaslicer"):
             calib_slice["builder"].clear()
             calib_slice["cli"].clear()
-            r = await _door(async_client, p.id, "slice", slicer=slicer, bed_type=plate)
+            r = await _start(async_client, p.id, slicer=slicer, bed_type=plate)
             assert r.status_code != 422, (plate, slicer, r.text)
             assert calib_slice["builder"] == [plate] and calib_slice["cli"] == [plate], (plate, slicer)

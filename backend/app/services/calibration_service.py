@@ -61,14 +61,6 @@ class CalibModeNotImplementedError(Exception):
     belt-and-suspenders for API callers."""
 
 
-class CalibModeVerificationOnlyError(Exception):
-    """Raised when ``start_calibration`` is asked to dispatch a mode whose
-    ``MODE_STATE`` entry is ``VERIFICATION``. The wizard should route the
-    request to ``POST .../calibration/slice-only`` instead so the operator
-    gets the sliced 3MF as a download to validate locally. Routes
-    translate this to 409 with error_code='mode_verification_only'."""
-
-
 # Tower modes are print-and-eyeball — no slicer-applied result, so the
 # dispatch on-complete handler flips the session straight to "saved"
 # instead of "awaiting_user_input". The operator may still record a
@@ -439,7 +431,7 @@ class CalibrationService:
         print_options = dispatch_args.get("print_options")
         swap_macros = dispatch_args.get("swap_macros")
 
-        # Preset-selection contract mirrors /slice-only: the full PresetRef
+        # Preset-selection contract: the full PresetRef
         # triplet must be present. The route's StartSessionIn validator
         # already enforces this for non-AUTO methods, but re-check at the
         # service level too so direct internal callers don't slip past.
@@ -729,21 +721,11 @@ class CalibrationService:
         swap_macros: dict | None = None,  # CalibSwapMacrosIn dict from route
         allow_full_pa_history: bool = False,  # manual PA Line / Pattern: the answer to ``pa_history_full``
     ) -> CalibrationSession:
-        # Per-mode lifecycle gate (W2). DISABLED rejects outright;
-        # VERIFICATION rejects start_calibration but the wizard can still
-        # call /slice-only to fetch the sliced 3MF for operator validation.
-        # See backend/app/services/calibration_mode_registry.py.
+        # Per-mode lifecycle gate (calibration_mode_registry): DISABLED rejects outright.
         state = get_mode_state(cali_mode)
         if state == ModeState.DISABLED:
             raise CalibModeNotImplementedError(
                 f"Calibration mode '{cali_mode.value}' is not implemented in this build yet."
-            )
-        if state == ModeState.VERIFICATION:
-            raise CalibModeVerificationOnlyError(
-                f"Calibration mode '{cali_mode.value}' is in verification mode — "
-                f"download the sliced 3MF via /printers/{{id}}/calibration/slice-only "
-                f"and validate against your slicer's reference output before this "
-                f"mode can dispatch to the printer."
             )
 
         # A direct-connected rack (H3C, P3C): a calibration — the automatic flow

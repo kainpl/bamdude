@@ -8,6 +8,7 @@
 ### Changed
 
 - The Docker image and native installs no longer carry the ruff linter, which BamDude never used at runtime.
+- The Filament Calibration wizard's sign-off downloads are gone — the `POST /printers/{id}/calibration/slice-only` and `/bake-only` endpoints and the "verification" mode state that offered a sliced 3MF to compare with the desktop slicer. Every calibration mode prints through the wizard.
 
 ### Security
 
