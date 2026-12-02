@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Security
+
+- The MCP adapter for AI clients updates cross-spawn to 7.1.2, past its Windows command-injection advisory for batch files.
+
 ## [0.7.4] - 2026-12-02
 
 Images: `ghcr.io/kainpl/bamdude:0.7.4` / `kainpl/bamdude:0.7.4` (`:latest` tracks this release).
