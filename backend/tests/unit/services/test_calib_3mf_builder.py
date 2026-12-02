@@ -30,7 +30,7 @@ _REGISTERED: set[CaliMode] = {
 )
 def test_builder_unregistered_modes_raise_not_implemented(mode):
     """Each phase commit registers a real builder for its mode in the
-    same diff it flips MODE_STATE to VERIFICATION. Until then, asking
+    same diff it flips MODE_STATE to PRODUCTION. Until then, asking
     for a build is a loud failure rather than silently passing through
     the raw asset."""
     with pytest.raises(NotImplementedError, match="MODE_STATE"):

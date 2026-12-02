@@ -111,7 +111,7 @@ def build_temp_3mf(asset: CalibAsset, spec_dict: dict) -> bytes:
 
     spec = CalibTempSpec.model_validate(spec_dict)
     # BS Temp_Calibration_Dlg rules (calib_dlg.cpp on_start). Raised as
-    # plain ValueError so the slice-only route surfaces them as 409.
+    # plain ValueError so the session route answers them as a refusal.
     if spec.start > 350:
         raise ValueError("temp: start must be <= 350 °C")
     if spec.end < 180:

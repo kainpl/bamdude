@@ -79,17 +79,22 @@ class TestThePrinterStillHasTheLastWord:
         assert caps["flow_auto"] is False
 
     def test_the_two_rows_are_gated_separately(self) -> None:
-        """The H2 family is exactly this case: BS clamps its auto flow off while
-        leaving auto PA alone."""
-        caps = compute_calibration_supports(_state(is_support_auto_flow_calibration=False), "H2D")
+        """Each row follows its own flag: BS clamps the H2 family's auto flow off
+        while leaving its PA flag alone."""
+        caps = compute_calibration_supports(_state(is_support_auto_flow_calibration=False), "X1C")
 
         assert caps["pa_auto"] is True
         assert caps["flow_auto"] is False
 
-    def test_a_reporting_printer_of_an_incapable_model_is_still_refused(self) -> None:
-        caps = compute_calibration_supports(_state(), "A1 mini")
-
-        assert caps["pa_auto"] is False
+    def test_auto_pa_is_studios_start_page_rule(self) -> None:
+        """Auto PA is not the model base: BS's PA start page shows the button on
+        the X1 series or an i3 printer when the printer reports
+        ``is_support_pa_calibration`` (``CalibrationPAStartPage::update``), and
+        ``on_cali_start`` runs the classic method only there. So an A1 mini that
+        reports it gets it, though its config names neither lidar nor auto flow;
+        an H2D without ``fun`` bit 40 does not (``auto_pa_gate.auto_pa_method``)."""
+        assert compute_calibration_supports(_state(), "A1 mini")["pa_auto"] is True
+        assert compute_calibration_supports(_state(), "H2D")["pa_auto"] is False
 
 
 class TestTheManualRowsStayUniversal:

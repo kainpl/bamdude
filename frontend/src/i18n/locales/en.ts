@@ -10984,13 +10984,13 @@ export default {
         'A flat one-layer comb of V-shaped walls at stepped K values, plus a numbered tab. Pick the cleanest column - K = the number next to it. The Bambu / Orca default for direct-drive printers.',
       paTower: 'PA Tower (manual, tower)',
       paTowerDesc: 'A vertical tower with stepped PA.',
-      paAuto: 'Auto PA (X1 lidar)',
-      paAutoDesc: 'Printer prints + scans + computes K automatically. Requires lidar.',
+      paAuto: 'Auto PA',
+      paAutoDesc: 'The printer prints, measures and computes K by itself.',
       flowRate: 'Flow Rate (manual, coarse + fine)',
       flowRateDesc:
         'Two-stage 9-block test. Coarse picks best block from −20 % to +20 %; fine refines around it.',
-      flowAuto: 'Auto Flow Rate (X1 lidar)',
-      flowAutoDesc: 'Printer scans printed lines and reports flow ratio.',
+      flowAuto: 'Auto Flow Rate',
+      flowAutoDesc: 'The printer measures printed lines and reports the flow ratio.',
       tempTower: 'Temperature Tower',
       tempTowerDesc:
         'Print a tower stepping through nozzle temperatures. Manually pick the cleanest step.',
@@ -11004,24 +11004,16 @@ export default {
         'Step through retraction lengths to find the minimum that stops stringing.',
       notSupported: 'Not supported on this printer',
       notImplemented: 'Not yet implemented in this build',
-      verificationModePill: 'Verification',
-      verificationModeTooltip:
-        'This mode is in verification - confirming the page will offer a "Download sliced 3MF" button so you can compare against your slicer\'s reference output before BamDude wires it to the printer.',
     },
-    verifyDownload: {
-      heading: 'Verification - download sliced 3MF',
-      intro:
-        "Verification mode runs the calibration through your slicer sidecar and returns the sliced .gcode.3mf as a download. Open it in Bambu Studio or OrcaSlicer and compare against your reference output before BamDude wires this mode to dispatch real prints.",
+    spec: {
       loadingPresets: 'Loading presets…',
       specHeadings: {
         paLine: 'PA Line parameters',
         paPattern: 'PA Pattern parameters',
         paTower: 'PA Tower parameters',
-        flowRate: 'Flow Rate parameters',
         tempTower: 'Temperature Tower parameters',
         volSpeedTower: 'Max Volumetric Speed Tower parameters',
         vfaTower: 'VFA Tower parameters',
-        retractionTower: 'Retraction Tower parameters',
       },
       startK: 'Start K',
       endK: 'End K',
@@ -11035,36 +11027,19 @@ export default {
       startTemp: 'Start temp (°C)',
       endTemp: 'End temp (°C)',
       tempHint: 'Temperature descends 5 °C every 10 mm band. Start must be ≥ End + 5.',
-      startLength: 'Start length (mm)',
-      endLength: 'End length (mm)',
-      stepLength: 'Step (mm)',
-      flowRatePass: 'Pass',
-      flowRatePass1: 'Pass 1 (coarse)',
-      flowRatePass2: 'Pass 2 (fine)',
-      flowRateBaselinePass1: 'Baseline flow ratio (from your filament)',
-      flowRateBaselinePass2: 'Pass 1 result (your measured flow ratio)',
-      flowRateBaselinePass1Hint:
-        'The 9 test blocks print at this value ± per-block modifier. Defaults to your filament profile\'s current value; type 1.0 to test from a fresh baseline without editing the profile.',
-      flowRateBaselinePass2Hint:
-        'Enter the ratio you read off the pass-1 print. The 10 fine blocks refine downward from here ({"-9%"} → 0%).',
       layerHeight: 'Layer height (mm)',
-      nozzleDia: 'Nozzle diameter (mm)',
-      paPatternFixedRangeNote:
-        'Verification stage uses the BS-shipped K sweep (0.0 → 0.08 step 0.005) baked into the scaffold. Custom ranges land in the production phase.',
-      download: 'Download sliced 3MF',
-      downloading: 'Slicing…',
-      success: 'Downloaded {{filename}}',
-      bake: 'Download pre-slice 3MF',
-      baking: 'Baking…',
-      bakeTooltip:
-        "Returns the composed 3MF BEFORE it's handed to the slicer - useful for inspecting the per-layer M900 commands and per-object overrides that BamDude packs.",
-      bakeSuccess: 'Downloaded {{filename}}',
+    },
+    historyFull: {
+      title: 'Calibration history is full',
+      message:
+        'This printer already holds 16 Flow Dynamics results for this nozzle. You can delete old results first, or continue: the calibration runs, but the printer keeps no new history entry.',
+      confirm: 'Continue anyway',
     },
     autoSave: {
       heading: 'Review auto-calibration results',
       instruction:
-        'Printer scanned the printed lines with its lidar. Pick the rows you want to apply and adjust values if needed.',
-      waiting: 'Waiting for lidar results…',
+        'The printer measured the printed lines. Pick the rows you want to apply and adjust values if needed.',
+      waiting: 'Waiting for the printer’s results…',
       apply: 'Apply',
       flowRatio: 'Flow ratio',
       name: 'Save as',

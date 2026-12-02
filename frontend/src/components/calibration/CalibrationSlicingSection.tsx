@@ -520,7 +520,7 @@ export function CalibrationSlicingSection({
         </div>
       ) : (
         <div className="p-3 bg-bambu-dark rounded text-sm text-bambu-gray">
-          {t('filamentCali.verifyDownload.loadingPresets', 'Loading presets…')}
+          {t('filamentCali.spec.loadingPresets', 'Loading presets…')}
         </div>
       )}
     </div>

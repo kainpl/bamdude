@@ -56,8 +56,10 @@ export function CalibrationStartPage({ capabilities, onPick }: Props) {
 
   const renderRow = (r: OptionRow) => {
     const supported = capabilities ? Boolean(capabilities[r.capKey]) : false;
-    // Auto modes need lidar hardware (X1 family / H2D Pro). On printers
-    // without lidar the rows just clutter the list — hide them entirely
+    // Auto modes run only where the printer itself can measure — the server
+    // answers that per printer (`pa_auto` / `flow_auto`, from the model config
+    // and the printer's live flags, as Bambu Studio does). Elsewhere the rows
+    // just clutter the list — hide them entirely
     // instead of greying them out. Manual modes always render so the
     // operator can see what's available across the wizard.
     if (r.method === 'auto' && !supported) {
@@ -66,23 +68,13 @@ export function CalibrationStartPage({ capabilities, onPick }: Props) {
     const state = resolveModeState(capabilities, r.mode);
     // A row is interactive only when the per-printer capability flag AND
     // the global mode_state agree it's usable. 'disabled' blocks the
-    // click outright; 'verification' lets the click through so the
-    // confirm page can render the "Download sliced 3MF" button.
+    // click outright.
     const interactive = supported && state !== 'disabled';
     const reason = !supported
       ? t('filamentCali.start.notSupported')
       : state === 'disabled'
         ? t('filamentCali.start.notImplemented')
         : '';
-    const pill =
-      state === 'verification' ? (
-        <span
-          className="text-[10px] font-semibold uppercase tracking-wide bg-yellow-500/20 text-yellow-700 dark:text-yellow-300 px-1.5 py-0.5 rounded"
-          title={t('filamentCali.start.verificationModeTooltip')}
-        >
-          {t('filamentCali.start.verificationModePill')}
-        </span>
-      ) : null;
 
     return (
       <button
@@ -100,7 +92,6 @@ export function CalibrationStartPage({ capabilities, onPick }: Props) {
         <div className="flex items-center justify-between gap-2">
           <span className="font-medium text-white flex items-center gap-2">
             {t(`filamentCali.start.${r.labelKey}`)}
-            {pill}
           </span>
           {!interactive && reason && (
             <span className="text-xs text-bambu-gray">{reason}</span>

@@ -10720,7 +10720,7 @@ export type CaliMethod = 'auto' | 'manual';
 // plain High Flow — the letters read backwards from what you would guess.
 export type NozzleVolumeType = 'standard' | 'high_flow' | 'tpu_high_flow' | 'hybrid' | 'e3d_high_flow';
 
-export type CalibModeState = 'disabled' | 'verification' | 'production';
+export type CalibModeState = 'disabled' | 'production';
 
 export interface CalibCapabilities {
   pa_manual: boolean;
@@ -10730,6 +10730,8 @@ export interface CalibCapabilities {
   vfa_tower: boolean;
   retraction_tower: boolean;
   pa_auto: boolean;
+  /** Bambu Studio's automatic PA method here: `auto` (the printer runs it) or `new_auto` (a sliced print it measures). */
+  pa_auto_method?: 'auto' | 'new_auto' | null;
   flow_auto: boolean;
   dual_extruder: boolean;
   extruders: Array<{ id: number; name: string }>;
@@ -10740,7 +10742,7 @@ export interface CalibCapabilities {
     flow_type: string | null;
   }>;
   // Per-mode lifecycle state — key is CaliMode, value is one of
-  // 'disabled' / 'verification' / 'production'. Server mirrors the
+  // 'disabled' / 'production'. Server mirrors the
   // MODE_STATE registry; frontend ANDs this with the capability flags
   // above to decide whether a row is interactive.
   mode_state: Record<string, CalibModeState>;
@@ -10766,7 +10768,7 @@ export interface StartSessionIn {
   nozzle_volume_type: NozzleVolumeType;
   extruder_id?: number;
   filaments: CalibFilamentIn[];
-  // Preset / slicer fields (mirror CalibSliceOnlyIn). Required for
+  // Preset / slicer fields. Required for
   // manual modes that route through the slicer-sidecar pipeline
   // (PA Tower and beyond); ignored by AUTO modes (AUTO_PA_LINE,
   // FLOW_RATE fire MQTT directly).
@@ -10792,30 +10794,8 @@ export interface StartSessionIn {
     execute: boolean;
     events: Array<'swap_mode_start' | 'swap_mode_change_table'>;
   };
-}
-
-export interface CalibBakeOnlyIn {
-  cali_mode: CaliMode;
-  spec?: Record<string, number | string | boolean>;
-  extruder_count?: number;
-  pass_n?: number;
-  // The plate is checked against this slicer (none = the preferred one).
-  slicer?: 'orcaslicer' | 'bambu_studio';
-  bed_type?: BedType;
-}
-
-export interface CalibSliceOnlyIn {
-  cali_mode: CaliMode;
-  spec?: Record<string, number | string | boolean>;
-  extruder_count?: number;
-  pass_n?: number;
-  // Requires printer_preset + process_preset + filament_presets. The
-  // server's validator rejects bodies that don't carry the full triplet.
-  printer_preset?: PresetRef;
-  process_preset?: PresetRef;
-  filament_presets?: PresetRef[];
-  slicer?: 'orcaslicer' | 'bambu_studio';
-  bed_type?: BedType;
+  /** Manual PA Line / PA Pattern: the operator's "continue anyway" to a `pa_history_full` refusal. */
+  allow_full_pa_history?: boolean;
 }
 
 export interface CalibrationSessionOut {
@@ -11801,68 +11781,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  bakeCalibrationForVerification: async (
-    printerId: number,
-    body: CalibBakeOnlyIn,
-  ): Promise<{ blob: Blob; filename: string }> => {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
-    const response = await fetch(`${API_BASE}/printers/${printerId}/calibration/bake-only`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      const message = typeof err === 'object' && err
-        ? (err.detail?.message ?? err.detail?.detail ?? err.detail ?? err.message ?? `HTTP ${response.status}`)
-        : `HTTP ${response.status}`;
-      throw new Error(String(message));
-    }
-    let filename = `calibration_${body.cali_mode}.bake.3mf`;
-    const dispo = response.headers.get('Content-Disposition');
-    if (dispo) {
-      const utf8Match = dispo.match(/filename\*=UTF-8''([^;]+)/i);
-      if (utf8Match) filename = decodeURIComponent(utf8Match[1]);
-      else {
-        const plain = dispo.match(/filename="?([^"]+)"?/);
-        if (plain) filename = plain[1];
-      }
-    }
-    const blob = await response.blob();
-    return { blob, filename };
-  },
-  sliceCalibrationForVerification: async (
-    printerId: number,
-    body: CalibSliceOnlyIn,
-  ): Promise<{ blob: Blob; filename: string }> => {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
-    const response = await fetch(`${API_BASE}/printers/${printerId}/calibration/slice-only`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      const message = typeof err === 'object' && err
-        ? (err.detail?.message ?? err.detail?.detail ?? err.detail ?? err.message ?? `HTTP ${response.status}`)
-        : `HTTP ${response.status}`;
-      throw new Error(String(message));
-    }
-    let filename = `calibration_${body.cali_mode}.gcode.3mf`;
-    const dispo = response.headers.get('Content-Disposition');
-    if (dispo) {
-      const utf8Match = dispo.match(/filename\*=UTF-8''([^;]+)/i);
-      if (utf8Match) filename = decodeURIComponent(utf8Match[1]);
-      else {
-        const plain = dispo.match(/filename="?([^"]+)"?/);
-        if (plain) filename = plain[1];
-      }
-    }
-    const blob = await response.blob();
-    return { blob, filename };
-  },
   getCalibrationSession: (sessionId: number) =>
     request<CalibrationSessionOut>(`/calibration/sessions/${sessionId}`),
   cancelCalibrationSession: (sessionId: number) =>

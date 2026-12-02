@@ -51,9 +51,8 @@ Two patcher variants share the g-code rewrite:
   ``Z_HEIGHT`` would shift by a layer. New modes: try regular first,
   switch to precise only if a verification slice-diff shows a mismatch.
 
-NOTE for the PRODUCTION promotion of either mode: the production
-dispatch path slices independently of ``/slice-only`` — it must call the
-matching patcher on its sliced 3MF too, or dispatched towers print flat.
+The dispatch path must call the matching patcher on its sliced 3MF, or
+dispatched towers print flat.
 """
 
 from __future__ import annotations

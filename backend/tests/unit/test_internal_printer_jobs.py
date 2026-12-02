@@ -80,19 +80,19 @@ class TestWhereItIsAsked:
 
     def test_print_start_skips_it_and_says_nothing(self):
         source = self._source(main._on_print_start_impl)
-        guard = source.index("if is_internal_printer_job(filename, subtask_name):")
+        guard = source.index("if _printers_own_job(printer_id, filename, subtask_name):")
         branch = source[guard : source.index("return", guard)]
         assert "_send_print_start_notification" not in branch
         assert 'startswith("/usr/")' not in source
 
     def test_the_adoption_of_a_running_print_skips_it(self):
         source = self._source(main._adopt_running_print)
-        assert "if is_internal_printer_job(filename, subtask_name):" in source
+        assert "if _printers_own_job(printer_id, filename, subtask_name):" in source
         assert 'startswith("/usr/")' not in source
 
     def test_its_completion_sends_no_no_archive_notification(self):
         source = self._source(main._on_print_complete_impl)
         notify = source.index("_notify_completion_without_archive(printer_id, data)")
         branch = source[source.rindex("if not archive_id:", 0, notify) : notify]
-        guard = branch.index("if is_internal_printer_job(filename, subtask_name):")
+        guard = branch.index("if _printers_own_job(printer_id, filename, subtask_name):")
         assert "return" in branch[guard:], "the internal job must return before the no-archive notice"
