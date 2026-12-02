@@ -1442,6 +1442,28 @@ def _print_error_severity(error: int) -> int:
     return HMS_LEVEL_COMMON
 
 
+@dataclass
+class SetupAttempt:
+    """A start this client watched from PREPARE/SLICING that has not reached RUNNING yet.
+
+    A print can end in preparation: it pauses (AMS, filament, a calibration fault) and is
+    cancelled, or the printer rejects it. It never reports RUNNING, so the RUNNING-based
+    completion rules cannot see it, and the latch of the previous print blocks #1111. While
+    an attempt is armed it alone decides completion on each frame, from its own frames —
+    never from ``PrinterState``, whose counters still describe the previous print.
+
+    ``run_id`` comes only from the attempt's own status frames (an echo before it, an ack or
+    an id of an earlier print is never its address); ``last_state`` is its last PREPARE /
+    SLICING / PAUSE status. Vault: ``pause-before-running-spec-r7``.
+    """
+
+    run_id: str | None = None
+    last_state: str = "PREPARE"
+    filename: str | None = None
+    subtask_name: str | None = None
+    total_layers: int | None = None
+
+
 @dataclass(frozen=True)
 class DryingCycleEnd:
     """What was seen of one AMS drying cycle, reported when it ends (upstream 84f320b85).
@@ -2821,6 +2843,11 @@ class BambuMQTTClient:
         self._pending_start_total: int | None = None
         self._pending_start_total_blocked = False
         self._retired_run_id = None
+        # A start watched from PREPARE/SLICING that has not reached RUNNING (``SetupAttempt``),
+        # and the ids of attempts consumed since the last observed RUNNING start: the printer
+        # repeats a terminal with its id until the next print begins.
+        self._setup_attempt: SetupAttempt | None = None
+        self._consumed_attempt_ids: set[str] = set()
         self._start_observation = None
         self._unproven_observation = None
         self._inflight_recovery_pending = False
@@ -3094,6 +3121,8 @@ class BambuMQTTClient:
         self._pending_start_total = prior._pending_start_total
         self._pending_start_total_blocked = prior._pending_start_total_blocked
         self._retired_run_id = prior._retired_run_id
+        self._setup_attempt = replace(prior._setup_attempt) if prior._setup_attempt else None
+        self._consumed_attempt_ids = set(prior._consumed_attempt_ids)
         self._start_observation = prior._start_observation
         self._unproven_observation = prior._unproven_observation
         self._inflight_recovery_pending = prior._inflight_recovery_pending
@@ -6552,6 +6581,123 @@ class BambuMQTTClient:
         if slots:
             self.state.extruder_slots = slots
 
+    def _setup_attempt_frame(self, data: dict, previous_run_id: str | None):
+        """Read one frame for the armed setup attempt; consume it on its terminal or D1.
+
+        Returns None (no decision: an ack, a frame without its own state, another print's
+        frame, a status of the attempt) or ``(status, attempt)`` once the attempt ended,
+        ``status`` None for PREPARE/SLICING -> IDLE, which closes nothing (owner, D1).
+        The outcome follows the attempt's own last status, not ``_previous_gcode_state``.
+        """
+        from backend.app.services.print_observation import run_id
+
+        attempt = self._setup_attempt
+        if attempt is None or not is_printer_status_frame(data):
+            return None
+        packet_id = run_id(data.get("subtask_id"))
+        if packet_id and packet_id != attempt.run_id:
+            if attempt.run_id is not None:
+                return None
+            if packet_id in (previous_run_id, self._retired_run_id) or packet_id in self._consumed_attempt_ids:
+                return None
+            attempt.run_id = packet_id
+        if data.get("gcode_file"):
+            attempt.filename = data["gcode_file"]
+        if data.get("subtask_name"):
+            attempt.subtask_name = data["subtask_name"]
+        if "total_layer_num" in data:
+            try:
+                total = int(data["total_layer_num"])
+            except (TypeError, ValueError):
+                total = 0
+            attempt.total_layers = total if total > 0 else None
+        state = data.get("gcode_state")
+        if state in ("PREPARE", "SLICING", "PAUSE"):
+            attempt.last_state = state
+            return None
+        if state not in ("FAILED", "FINISH", "IDLE"):
+            # RUNNING is the start window's to judge; one that is no start keeps the last status.
+            return None
+        if state == "FAILED":
+            status = "failed"
+        elif state == "FINISH":
+            status = "completed"
+        else:
+            status = "aborted" if attempt.last_state == "PAUSE" else None
+        self._setup_attempt = None
+        if attempt.run_id is not None:
+            self._consumed_attempt_ids.add(attempt.run_id)
+            if self._pending_start_id == attempt.run_id:
+                self._pending_start_id = None
+        return status, attempt
+
+    def _hms_errors_payload(self) -> list[dict]:
+        """The frame's HMS errors as the completion event carries them."""
+        return [
+            {
+                "code": e.code,
+                "attr": e.attr,
+                "module": e.module,
+                "severity": e.severity,
+                "full_code": e.full_code,
+            }
+            for e in self.state.hms_errors or []
+        ]
+
+    def _complete_setup_attempt(self, status: str, attempt: SetupAttempt, data: dict) -> None:
+        """Report a setup attempt's end once, with the attempt's own identity and figures.
+
+        It never printed a layer: its counters are zero, never the previous print's that the
+        live state still holds. Everything after the event is the ordinary terminal's path.
+        """
+        cancelled_on_printer = bool(status == "failed" and self._cancel_echo_seen and not self.state.hms_errors)
+        self._cancel_echo_seen = False
+        logger.info(
+            "[%s] PRINT COMPLETE detected before the first RUNNING - status: %s, file: %s, subtask: %s, id: %s",
+            self.serial_number,
+            status,
+            attempt.filename,
+            attempt.subtask_name,
+            attempt.run_id,
+        )
+        if status == "completed" and self.on_finish_photo_moment:
+            self.on_finish_photo_moment(
+                {
+                    "trigger": "finish_state",
+                    "filename": attempt.filename,
+                    "subtask_name": attempt.subtask_name,
+                    "subtask_id": attempt.run_id,
+                    "timelapse_was_active": False,
+                }
+            )
+        self._completion_triggered = True
+        self._was_running = False
+        self._timelapse_during_print = False
+        self.state.current_project_url = None
+        self.on_print_complete(
+            {
+                "status": status,
+                "filename": attempt.filename,
+                "subtask_name": attempt.subtask_name,
+                "subtask_id": attempt.run_id,
+                "raw_data": data,
+                "timelapse_was_active": False,
+                "cancelled_on_printer": cancelled_on_printer,
+                "hms_errors": self._hms_errors_payload(),
+                "ams_mapping": self._captured_ams_mapping,
+                "last_progress": 0.0,
+                "last_layer_num": 0,
+                **terminal_snapshot_fields(
+                    layer_num=0,
+                    total_layers=attempt.total_layers or 0,
+                    progress=0.0,
+                    progress_counts_start=progress_includes_start_sequence(self.model),
+                ),
+            }
+        )
+        self._captured_ams_mapping = None
+        self._captured_print_param = None
+
     def _update_state(self, data: dict):
         """Update printer state from message data."""
         _previous_state = self.state.state
@@ -6753,6 +6899,11 @@ class BambuMQTTClient:
         if "subtask_id" in data:
             self.state.subtask_id = data["subtask_id"]
 
+        # A start watched from PREPARE/SLICING and not yet RUNNING decides this frame's
+        # completion alone, before anything below moves the start window or a latch.
+        attempt_frame = self._setup_attempt is not None
+        attempt_terminal = self._setup_attempt_frame(data, previous_run_id) if attempt_frame else None
+
         # Connect-edge print reconciliation — the first full status after each
         # fresh connect. A print that finished while BamDude was stopped or
         # disconnected arrives here with no RUNNING history, so live completion
@@ -6818,7 +6969,14 @@ class BambuMQTTClient:
             self._inflight_recovery_pending = False
             self._inflight_recovery_scheduled = False
         packet_run_id = run_id(data.get("subtask_id"))
-        if self._pending_start_state and packet_run_id and packet_run_id != previous_run_id:
+        if (
+            self._pending_start_state
+            and packet_run_id
+            and packet_run_id != previous_run_id
+            # The printer repeats a consumed attempt's terminal with its id until the next
+            # print begins: that id is no candidate for the next start.
+            and packet_run_id not in self._consumed_attempt_ids
+        ):
             if self._pending_start_id is not None and packet_run_id != self._pending_start_id:
                 self._pending_start_total = None
             self._pending_start_id = packet_run_id
@@ -6847,14 +7005,31 @@ class BambuMQTTClient:
             # window, never the cached denominator of the completed print.
             pending_total = int(data["total_layer_num"])
             self._pending_start_total = pending_total if pending_total > 0 else None
+        if (
+            self._setup_attempt is None
+            and self._pending_start_state is not None
+            and is_printer_status_frame(data)
+            and data.get("gcode_state") in ("PREPARE", "SLICING")
+        ):
+            # A start watched from its preparation: arm it. The cancel echo of the
+            # previous print must not become this attempt's reason.
+            self._setup_attempt = SetupAttempt(last_state=data["gcode_state"])
+            self._cancel_echo_seen = False
+            self._setup_attempt_frame(data, previous_run_id)
         observed_start = bool(self.state.state == "RUNNING" and current_file and self._pending_start_state is not None)
         current_run_id = self._pending_start_id if observed_start else run_id(self.state.subtask_id)
         if self._retired_run_id and current_run_id == self._retired_run_id:
             current_run_id = None
         if observed_start or (self.state.state in ("RUNNING", "PAUSE") and self._retired_run_id):
             self.state.subtask_id = current_run_id
+        # While the start window is open only an observed start is a boundary: an id
+        # alone (a RUNNING without its file, e.g. the first frame after a reconnect) is not.
         changed_run_id = bool(
-            self.state.state == "RUNNING" and previous_run_id and current_run_id and previous_run_id != current_run_id
+            self.state.state == "RUNNING"
+            and previous_run_id
+            and current_run_id
+            and previous_run_id != current_run_id
+            and self._pending_start_state is None
         )
         new_print_boundary = observed_start or changed_run_id
         verdict = "same_run"
@@ -6870,7 +7045,14 @@ class BambuMQTTClient:
             verdict = "file_change_unproven"
             self._layer_identity_revision += 1
             self._run_id_unresolved = True
-        elif not self._run_id_unresolved and current_run_id and self.state.state in ("RUNNING", "PAUSE"):
+        elif (
+            not self._run_id_unresolved
+            and current_run_id
+            and self.state.state in ("RUNNING", "PAUSE")
+            # A PAUSE (or a file-less RUNNING) in an open start window belongs to the next
+            # print: learning its id here would make it the previous id of its own start.
+            and self._pending_start_state is None
+        ):
             self._last_known_run_id = current_run_id
             self._retired_run_id = None
         observation = PrintObservation(
@@ -6885,6 +7067,9 @@ class BambuMQTTClient:
         self._layer_frame_observation = observation
         if observed_start:
             self._pending_start_state = self._pending_start_id = None
+            # The start is observed: the ordinary lifecycle takes the attempt over.
+            self._setup_attempt = None
+            self._consumed_attempt_ids.clear()
         # First PAUSE is as much an in-flight run as RUNNING. Fence detectors
         # before this packet's HMS, including when its filename arrives later.
         if (
@@ -6985,6 +7170,9 @@ class BambuMQTTClient:
             total_for_finish = self.state.total_layers or 0
             if (
                 not new_print_boundary
+                # An armed setup attempt takes its photo only at its own FINISH.
+                and not attempt_frame
+                and self._setup_attempt is None
                 and total_for_finish > 0
                 and new_layer >= total_for_finish
                 and old_layer < total_for_finish
@@ -7142,6 +7330,8 @@ class BambuMQTTClient:
             # (prev != 22) so the trigger fires once per stage entry.
             if (
                 not new_print_boundary
+                and not attempt_frame
+                and self._setup_attempt is None
                 and incoming_stg_for_finish_photo == 22
                 and prev_stg_for_finish_photo != 22
                 and self._was_running
@@ -8561,8 +8751,11 @@ class BambuMQTTClient:
         # Detect print completion (FINISH = success, FAILED = error, IDLE = aborted)
         # Use _was_running flag in addition to _previous_gcode_state for more robust detection
         # This handles cases where server restarts during a print
+        # While a setup attempt is armed its decision (``_setup_attempt_frame``) is the only
+        # one: none of the rules below sees the attempt, and each could close it wrongly.
         should_trigger_completion = (
-            self.state.state in ("FINISH", "FAILED")
+            not attempt_frame
+            and self.state.state in ("FINISH", "FAILED")
             and not self._completion_triggered
             and self.on_print_complete
             and (
@@ -8579,7 +8772,8 @@ class BambuMQTTClient:
         )
         # For IDLE, only trigger if we just came from RUNNING (explicit abort/cancel)
         if (
-            self.state.state == "IDLE"
+            not attempt_frame
+            and self.state.state == "IDLE"
             and self._previous_gcode_state in ("RUNNING", "PAUSE")
             and self._was_running
             and not self._completion_triggered
@@ -8590,7 +8784,8 @@ class BambuMQTTClient:
         # Log when we FIRST see a terminal state but DON'T trigger completion (diagnostics)
         # Only log on the transition (prev != current) to avoid flooding logs every MQTT update
         if (
-            not should_trigger_completion
+            not attempt_frame
+            and not should_trigger_completion
             and self.state.state in ("FINISH", "FAILED")
             and self._previous_gcode_state != self.state.state
         ):
@@ -8649,20 +8844,7 @@ class BambuMQTTClient:
             self._was_running = False
             self._timelapse_during_print = False  # Reset for next print
             # Include HMS errors for failure reason detection
-            hms_errors_data = (
-                [
-                    {
-                        "code": e.code,
-                        "attr": e.attr,
-                        "module": e.module,
-                        "severity": e.severity,
-                        "full_code": e.full_code,
-                    }
-                    for e in self.state.hms_errors
-                ]
-                if self.state.hms_errors
-                else []
-            )
+            hms_errors_data = self._hms_errors_payload()
             # The storage answer belonged to the print that just ended. Left
             # standing it would answer for the next one — which may well be a
             # screen-started print this topic never announces, on a printer
@@ -8694,6 +8876,8 @@ class BambuMQTTClient:
             )
             self._captured_ams_mapping = None
             self._captured_print_param = None
+        elif attempt_terminal is not None and attempt_terminal[0] is not None and self.on_print_complete:
+            self._complete_setup_attempt(*attempt_terminal, data)
 
         if self.state.state in ("IDLE", "FINISH", "FAILED"):
             self._run_id_unresolved = False

@@ -4,6 +4,10 @@
 
 - The Docker image and native installs no longer carry the ruff linter, which BamDude never used at runtime.
 
+### Fixed
+
+- **A print that ends while it is still being prepared is closed.** When a print paused during preparation (an AMS or filament problem, a calibration fault) and was then cancelled, or failed during preparation after an earlier print, BamDude never saw the end: the queue row and the archive stayed *printing*, and the printer took no next job until BamDude reconnected to it. Such a print now ends as *failed*, *cancelled* (cancelled after the pause) or *completed* (the printer reports it finished). A failed or cancelled one charges no filament. A print that goes from preparation straight back to idle still closes nothing, as before.
+
 ### Security
 
 - The MCP adapter for AI clients updates cross-spawn to 7.1.2, past its Windows command-injection advisory for batch files.
