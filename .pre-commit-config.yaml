@@ -3,8 +3,9 @@
 
 repos:
   # Ruff - Fast Python linter and formatter
+  # Keep `rev` equal to the ruff pin in requirements-dev.txt — CI lints with that pin.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.11
+    rev: v0.15.15
     hooks:
       # Linter
       - id: ruff

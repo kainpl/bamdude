@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- The Docker image and native installs no longer carry the ruff linter, which BamDude never used at runtime.
+
 ### Security
 
 - The MCP adapter for AI clients updates cross-spawn to 7.1.2, past its Windows command-injection advisory for batch files.

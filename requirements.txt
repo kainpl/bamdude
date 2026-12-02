@@ -204,7 +204,6 @@ certifi>=2026.10.18
 # Chrome/Firefox TLS impersonation — needed for bambulab.com firmware check
 # because Cloudflare blocks plain httpx via TLS fingerprinting.
 curl_cffi>=0.15.0
-ruff>=0.2.0
 
 # 12.3.0 has over forty advisories (decoders, TIFF/PDF/GIF/EPS paths and the
 # bundled libopenjp2), all fixed in 13.0.0.

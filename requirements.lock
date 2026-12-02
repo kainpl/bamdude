@@ -306,8 +306,6 @@ rpds-py==2026.9.1
     # via
     #   jsonschema
     #   referencing
-ruff==0.17.6
-    # via -r requirements.txt
 scipy==1.18.1
     # via -r requirements.txt
 serialx==1.15.1
