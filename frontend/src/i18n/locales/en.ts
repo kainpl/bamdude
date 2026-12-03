@@ -11097,6 +11097,8 @@ export default {
     },
     preset: {
       heading: 'Choose filament + settings',
+      newAutoPrintOptions:
+        'This calibration prints with the options Bambu Studio sends for it: bed levelling, flow calibration and first-layer inspection on, nozzle offset calibration where the printer has it, no timelapse.',
       nozzleSection: 'Nozzle',
       nozzleDia: 'Diameter',
       nozzleType: 'Type',

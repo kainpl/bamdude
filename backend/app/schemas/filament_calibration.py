@@ -5,10 +5,13 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from backend.app.schemas.calibration_mode import CalibrationMode
 from backend.app.schemas.slicer import BedType, PresetRef
+from backend.app.schemas.timelapse import TimelapseStorage
 from backend.app.services.calibration_constants import CaliMethod, CaliMode
+from backend.app.utils.temperature_limits import MAX_CHAMBER_TEMP_C
 
 # ---------- Capabilities ----------
 
@@ -49,24 +52,29 @@ class CalibCapabilities(BaseModel):
 
 
 class CalibPrintOptionsIn(BaseModel):
-    """Per-job print toggles, mirrors PrintModal/types.ts ``PrintOptions``.
+    """Per-job print options — the same set ``PrintQueueItemCreate`` takes
+    (PrintModal/types.ts ``PrintOptions``), the off / on / auto modes included.
 
-    Forwarded onto ``PrintQueueItem`` so the scheduler builds dispatch
-    options identically to a regular print. Defaults match the
-    BS-recommended values for a calibration test print: levelling on,
-    AUTO flow-cali off (gcode M900 K changes drive the K sweep), AI
-    layer inspection off, timelapse off, mesh-mode fast-check on,
-    operator g-code injection off.
+    Forwarded onto ``PrintQueueItem`` the way ``queue_add`` writes them, so the
+    scheduler builds dispatch options identically to a regular print. Defaults
+    are those of a calibration test print: levelling on, flow calibration off
+    (gcode M900 K changes drive the K sweep), AI layer inspection off, timelapse
+    off, mesh-mode fast-check on, operator g-code injection off, preheat from
+    Settings. A bool for a mode is still read (the wizard sent bools before).
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    bed_levelling: bool = True
-    flow_cali: bool = False
+    bed_levelling: CalibrationMode = "on"
+    flow_cali: CalibrationMode = "off"
     layer_inspect: bool = False
     timelapse: bool = False
+    timelapse_storage: TimelapseStorage | None = None
+    nozzle_offset_cali: CalibrationMode = "on"
     mesh_mode_fast_check: bool = True
     gcode_injection: bool = False
+    preheat_override: Literal["inherit", "on", "off"] = "inherit"
+    preheat_chamber_target_override: int | None = Field(default=None, ge=0, le=MAX_CHAMBER_TEMP_C)
 
 
 class CalibSwapMacrosIn(BaseModel):

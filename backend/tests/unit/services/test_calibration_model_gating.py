@@ -124,7 +124,7 @@ class TestExtruderLayout:
         caps = compute_calibration_supports(_state(), model)
 
         assert caps["dual_extruder"] is True
-        assert [e["name"] for e in caps["extruders"]] == ["Right", "Left"]
+        assert [e["name"] for e in caps["extruders"]] == ["Left", "Right"]  # left first, as the printer lays them out
 
     @pytest.mark.parametrize("model", ["X1C", "P1S", "A1", "P2S"])
     def test_a_single_nozzle_machine_gets_one_unnamed_extruder(self, model: str) -> None:

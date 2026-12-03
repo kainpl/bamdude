@@ -5279,8 +5279,12 @@ async def enqueue_calibration_print(
 
     from backend.app.models.print_queue import PrintQueueItem
     from backend.app.models.printer_queue import PrinterQueue
+    from backend.app.schemas.calibration_mode import coerce_calibration_mode, mode_to_bool
 
     opts = print_options or {}
+    bed_mode = coerce_calibration_mode(opts.get("bed_levelling", "on"))
+    flow_mode = coerce_calibration_mode(opts.get("flow_cali", "off"))
+    nozzle_mode = coerce_calibration_mode(opts.get("nozzle_offset_cali", "on"))
     swap = swap_macros or {}
     swap_events = swap.get("events") or []
     execute_swap = bool(swap.get("execute") and swap_events)
@@ -5315,13 +5319,21 @@ async def enqueue_calibration_print(
             library_file_id=library_file_id,
             created_by_id=user_id,
             ams_mapping=_json.dumps(list(tray_ids) if tray_ids else [tray_id]),
-            bed_levelling=bool(opts.get("bed_levelling", True)),
-            flow_cali=bool(opts.get("flow_cali", False)),
+            # Written as ``queue_add`` writes a regular print's options: the
+            # legacy bool beside its off / on / auto mode.
+            bed_levelling=mode_to_bool(bed_mode),
+            bed_levelling_mode=bed_mode,
+            flow_cali=mode_to_bool(flow_mode),
+            flow_cali_mode=flow_mode,
             layer_inspect=bool(opts.get("layer_inspect", False)),
             timelapse=bool(opts.get("timelapse", False)),
             timelapse_storage=opts.get("timelapse_storage"),
+            nozzle_offset_cali=mode_to_bool(nozzle_mode),
+            nozzle_offset_cali_mode=nozzle_mode,
             mesh_mode_fast_check=bool(opts.get("mesh_mode_fast_check", True)),
             gcode_injection=bool(opts.get("gcode_injection", False)),
+            preheat_override=opts.get("preheat_override") or "inherit",
+            preheat_chamber_target_override=opts.get("preheat_chamber_target_override"),
             execute_swap_macros=execute_swap,
             swap_macro_events=_json.dumps(swap_events) if execute_swap else None,
         )

@@ -9,6 +9,7 @@
 
 - The Docker image and native installs no longer carry the ruff linter, which BamDude never used at runtime.
 - The Filament Calibration wizard's sign-off downloads are gone — the `POST /printers/{id}/calibration/slice-only` and `/bake-only` endpoints and the "verification" mode state that offered a sliced 3MF to compare with the desktop slicer. Every calibration mode prints through the wizard.
+- **A calibration print takes the same print options as any other print.** The wizard's options panel follows the printer model as the print dialog does — the off / on / auto choices, nozzle offset calibration on two-nozzle printers — and the timelapse storage and preheat choices now reach the print instead of being dropped. On a two-nozzle printer the left extruder is listed first.
 
 ### Security
 

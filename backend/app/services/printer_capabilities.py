@@ -182,7 +182,8 @@ def compute_printer_supports(state: PrinterState, printer_model: str | None) -> 
 
 def _list_extruders(model: str | None) -> list[dict]:
     if is_dual_nozzle_model(model):
-        return [{"id": 0, "name": "Right"}, {"id": 1, "name": "Left"}]
+        # Left first, as the printer and Bambu Studio lay the two out.
+        return [{"id": 1, "name": "Left"}, {"id": 0, "name": "Right"}]
     return [{"id": 0, "name": "Main"}]
 
 

@@ -9,6 +9,7 @@ import type {
   CaliMode,
   CalibCapabilities,
   CalibFilamentIn,
+  CalibPrintOptions,
   CalibrationSessionOut,
   FilamentCalibrationOut,
   ManualResultIn,
@@ -116,14 +117,7 @@ interface WizardInput {
   // Per-job dispatcher toggles (mirror PrintModal types). Forwarded
   // to PrintQueueItem so swap macros / bed-levelling / etc. run for
   // the calibration print the same way they do for a library job.
-  print_options?: {
-    bed_levelling: boolean;
-    flow_cali: boolean;
-    layer_inspect: boolean;
-    timelapse: boolean;
-    mesh_mode_fast_check: boolean;
-    gcode_injection: boolean;
-  };
+  print_options?: CalibPrintOptions;
   swap_macros?: {
     execute: boolean;
     events: Array<'swap_mode_start' | 'swap_mode_change_table'>;

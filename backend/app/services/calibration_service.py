@@ -699,15 +699,17 @@ class CalibrationService:
         await db.refresh(session)
 
         if auto_pa:
-            # Studio's calibration send (``CalibUtils::send_to_print`` → ``set_print_config``):
-            # bed levelling, flow calibration and first-layer inspection on, no timelapse.
+            # Studio's calibration send (``CalibUtils::send_to_print`` → ``set_print_config``,
+            # captured off an X2D): bed levelling, flow calibration and first-layer
+            # inspection on, nozzle offset calibration auto where supported, no timelapse.
             # The trays go in the order the filaments were numbered (model index).
             print_options = {
                 **(print_options or {}),
-                "bed_levelling": True,
-                "flow_cali": True,
+                "bed_levelling": "on",
+                "flow_cali": "on",
                 "layer_inspect": True,
                 "timelapse": False,
+                "nozzle_offset_cali": "auto",
             }
             ordered = sorted(filaments_payload, key=lambda fp: fp.get("model_index", 0))
             tray_ids = [int(fp["tray_id"]) for fp in ordered]

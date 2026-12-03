@@ -13,6 +13,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { api } from '../../api/client';
 import { PrintOptionsPanel } from '../PrintModal/PrintOptions';
+import { autoCalibrationCaps, hasNozzleOffset } from '../../utils/printerCapabilities';
 import { SwapMacrosPanel } from '../PrintModal/SwapMacros';
 import {
   DEFAULT_PRINT_OPTIONS,
@@ -26,6 +27,7 @@ import type {
   BedType,
   CalibCapabilities,
   CalibFilamentIn,
+  CalibPrintOptions,
   CaliMethod,
   CaliMode,
   NozzleVolumeType,
@@ -62,14 +64,7 @@ interface Props {
     filament_presets?: PresetRef[];
     slicer?: 'orcaslicer' | 'bambu_studio';
     bed_type?: BedType;
-    print_options?: {
-      bed_levelling: boolean;
-      flow_cali: boolean;
-      layer_inspect: boolean;
-      timelapse: boolean;
-      mesh_mode_fast_check: boolean;
-      gcode_injection: boolean;
-    };
+    print_options?: CalibPrintOptions;
     swap_macros?: {
       execute: boolean;
       events: Array<'swap_mode_start' | 'swap_mode_change_table'>;
@@ -129,6 +124,10 @@ export function CalibrationPresetPage({
     staleTime: 60_000,
   });
   const printerModel = printerQuery.data?.model ?? null;
+  // The same model gates the print dialog applies to its options panel.
+  const showDualNozzleOptions =
+    printerQuery.data?.nozzle_count === 2 || hasNozzleOffset(printerModel);
+  const autoCaps = useMemo(() => autoCalibrationCaps(printerModel), [printerModel]);
 
   // Nozzle the operator is calibrating (defaults to the printer's first
   // installed nozzle). The slicing section proves the printer preset for this
@@ -464,26 +463,22 @@ export function CalibrationPresetPage({
       filament_presets?: PresetRef[];
       slicer?: 'orcaslicer' | 'bambu_studio';
       bed_type?: BedType;
-      // The calibration StartSession has no 'auto' concept and forbids extra
-      // keys — send ONLY the six bool fields it accepts (no nozzle_offset_cali /
-      // preheat_*), converting the tri-state (auto/on -> run, off -> skip).
-      print_options?: {
-        bed_levelling: boolean;
-        flow_cali: boolean;
-        layer_inspect: boolean;
-        timelapse: boolean;
-        mesh_mode_fast_check: boolean;
-        gcode_injection: boolean;
-      };
+      // The same options a queued print takes, the off / on / auto modes
+      // included — the server writes them onto the queue row as queue_add does.
+      print_options?: CalibPrintOptions;
       swap_macros?: { execute: boolean; events: Array<'swap_mode_start' | 'swap_mode_change_table'> };
     } = {};
     extras.print_options = {
-      bed_levelling: printOptions.bed_levelling !== 'off',
-      flow_cali: printOptions.flow_cali !== 'off',
+      bed_levelling: printOptions.bed_levelling,
+      flow_cali: printOptions.flow_cali,
       layer_inspect: printOptions.layer_inspect,
       timelapse: printOptions.timelapse,
+      timelapse_storage: printOptions.timelapse_storage,
+      nozzle_offset_cali: printOptions.nozzle_offset_cali,
       mesh_mode_fast_check: printOptions.mesh_mode_fast_check,
       gcode_injection: printOptions.gcode_injection,
+      preheat_override: printOptions.preheat_override,
+      preheat_chamber_target_override: printOptions.preheat_chamber_target_override,
     };
     extras.swap_macros = {
       execute: swapMacros.execute,
@@ -1058,7 +1053,16 @@ export function CalibrationPresetPage({
       )}
 
       <div className="pt-2 border-t border-bambu-dark-tertiary">
-        <PrintOptionsPanel options={printOptions} onChange={setPrintOptions} />
+        {isNewAutoPa ? (
+          <p className="text-xs text-bambu-gray">{t('filamentCali.preset.newAutoPrintOptions')}</p>
+        ) : (
+          <PrintOptionsPanel
+            options={printOptions}
+            onChange={setPrintOptions}
+            showDualNozzleOptions={showDualNozzleOptions}
+            autoCaps={autoCaps}
+          />
+        )}
         <SwapMacrosPanel options={swapMacros} onChange={setSwapMacros} />
       </div>
 

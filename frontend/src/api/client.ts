@@ -10761,6 +10761,20 @@ export interface CalibFilamentIn {
   extruder_id?: number | null;
 }
 
+/** A calibration print's options — the set a regular queued print takes (PrintModal ``PrintOptions``). */
+export interface CalibPrintOptions {
+  bed_levelling: CalibrationMode;
+  flow_cali: CalibrationMode;
+  layer_inspect: boolean;
+  timelapse: boolean;
+  timelapse_storage: TimelapseStorage | null;
+  nozzle_offset_cali: CalibrationMode;
+  mesh_mode_fast_check: boolean;
+  gcode_injection: boolean;
+  preheat_override: 'inherit' | 'on' | 'off';
+  preheat_chamber_target_override: number | null;
+}
+
 export interface StartSessionIn {
   cali_mode: CaliMode;
   method: CaliMethod;
@@ -10782,14 +10796,7 @@ export interface StartSessionIn {
   // SwapMacrosOptions — the calibration backend forwards both onto the
   // resulting PrintQueueItem so the dispatcher fires swap macros / sets bed-
   // levelling / etc. just like a regular library job.
-  print_options?: {
-    bed_levelling: boolean;
-    flow_cali: boolean;
-    layer_inspect: boolean;
-    timelapse: boolean;
-    mesh_mode_fast_check: boolean;
-    gcode_injection: boolean;
-  };
+  print_options?: CalibPrintOptions;
   swap_macros?: {
     execute: boolean;
     events: Array<'swap_mode_start' | 'swap_mode_change_table'>;
