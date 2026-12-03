@@ -22,12 +22,16 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Loader2, FileWarning } from 'lucide-react';
 
+import { metricLayers, metricColors, detailedLayers, detailedColors, DETAIL_COLORS, DETAIL_NAMES } from '../lib/gcodeMetricColors';
 import { getAuthToken } from '../api/client';
+import { Select } from './Select';
 import {
   parseGcodeToolpath,
   layersByFilament,
   filterLayersByType,
   ToolpathType,
+  METRICS,
+  type ToolpathMetric,
   type ParsedToolpath,
 } from '../lib/gcodeToolpath';
 // Typed by the sibling toolpathRenderer.d.ts.
@@ -51,17 +55,7 @@ interface GcodeToolpathViewerProps {
   className?: string;
 }
 
-/**
- * The colour modes worth offering.
- *
- * Upstream also exposes speed, fan and temperature, but its own implementation
- * derives those from *settings* rather than the toolpath, because its slicing
- * kernel doesn't expose them per segment. Reading them out of the G-code would
- * give real values -- `F`, `M106` and `M104` are right there in the file -- so
- * they are left out until the parser carries them, rather than shipped as
- * plausible-looking guesses.
- */
-const VIEW_MODES = ['filament', 'feature', 'height', 'width'] as const;
+const VIEW_MODES = ['filament', 'feature', 'height', 'width', 'detail', ...METRICS] as const;
 type ViewMode = (typeof VIEW_MODES)[number];
 
 /** Feature rows for the legend, in the order the slicer lists them. */
@@ -137,10 +131,14 @@ export function GcodeToolpathViewer({
   // Hidden types, tracked separately per colour space: in filament view a
   // "type" is a filament slot, in every other view it is a feature.
   const [hiddenFeatures, setHiddenFeatures] = useState<ReadonlySet<number>>(new Set());
+  const [hiddenDetails, setHiddenDetails] = useState<ReadonlySet<number>>(new Set());
   const [hiddenFilaments, setHiddenFilaments] = useState<ReadonlySet<number>>(new Set());
 
   const filamentView = viewMode === 'filament';
-  const hidden = filamentView ? hiddenFilaments : hiddenFeatures;
+  const detailView = viewMode === 'detail';
+  const metricView = (METRICS as readonly string[]).includes(viewMode);
+  const metricSourceRef = useRef<import('../lib/gcodeToolpath').ToolpathLayer[]>([]);
+  const hidden = filamentView ? hiddenFilaments : detailView ? hiddenDetails : hiddenFeatures;
   // A stable key so the toolpath effect re-runs on a change of contents rather
   // than on every new Set identity.
   const hiddenKey = [...hidden].sort((a, b) => a - b).join(',');
@@ -153,6 +151,7 @@ export function GcodeToolpathViewer({
       return next;
     };
     if (filamentView) setHiddenFilaments(update);
+    else if (detailView) setHiddenDetails(update);
     else setHiddenFeatures(update);
   };
   const [showTravel, setShowTravel] = useState(false);
@@ -222,7 +221,7 @@ export function GcodeToolpathViewer({
       .then((gcode) => {
         if (cancelled) return;
         framedRef.current = false;
-        const result = parseGcodeToolpath(gcode);
+        const result = parseGcodeToolpath(gcode, { metrics: true });
         setParsed(result);
         setLayerRange([0, Math.max(0, result.layers.length - 1)]);
         setLoading(false);
@@ -324,9 +323,10 @@ export function GcodeToolpathViewer({
 
     // Filament and feature colouring merge adjacent vertices differently, so
     // they genuinely produce different vertex streams and cannot share a mesh.
-    const keyed = filamentView ? layersByFilament(parsed.layers) : parsed.layers;
+    const keyed = filamentView ? layersByFilament(parsed.layers) : detailView ? detailedLayers(parsed.layers) : parsed.layers;
     const sourceLayers = filterLayersByType(keyed, hidden);
-    const data = buildSegmentData(sourceLayers, parsed.defaultWidth);
+    metricSourceRef.current = sourceLayers;
+    const data = buildSegmentData(metricView ? metricLayers(sourceLayers) : sourceLayers, parsed.defaultWidth);
     const handle = makeToolpath(THREE, data);
     segmentDataRef.current = data;
     handleRef.current = handle;
@@ -379,7 +379,7 @@ export function GcodeToolpathViewer({
     };
     // hiddenKey rather than the Set, whose identity changes on every toggle.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parsed, filamentView, volume, hiddenKey]);
+  }, [parsed, filamentView, metricView, detailView, volume, hiddenKey]);
 
   // --- Controls drive the existing handle rather than rebuilding it ---------
   useEffect(() => {
@@ -406,19 +406,23 @@ export function GcodeToolpathViewer({
       return { color: colors, min: 0, max: 0, unit: '', cont: false };
     }
 
+    if (detailView) return detailedColors(data);
+    if (metricView) return metricColors(data, metricSourceRef.current, viewMode as ToolpathMetric, layerRange);
+
     // feature / height / width never consult the settings context, so an empty
     // one is honest here; speed / fan / temp would not be, which is why they
     // are not offered.
-    return computeColors(data, viewMode, {});
+    return computeColors(data, viewMode as 'feature' | 'height' | 'width', {});
     // toolpathGeneration is a dependency so a rebuilt mesh gets recoloured.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewMode, parsed, filamentView, filamentColors, toolpathGeneration]);
+  }, [viewMode, parsed, filamentView, metricView, detailView, filamentColors, toolpathGeneration, layerRange]);
 
   useEffect(() => {
     if (colorResult) handleRef.current?.setColors(colorResult.color);
   }, [colorResult]);
 
   const layerCount = parsed?.layers.length ?? 0;
+  const metricViewLabel = (mode: ViewMode) => t(`gcodeMetrics.${mode}`);
 
   if (notSliced) {
     return (
@@ -453,24 +457,14 @@ export function GcodeToolpathViewer({
         <>
           {/* Colour mode + travel toggle */}
           <div className="absolute left-3 top-3 flex flex-col gap-2 rounded border border-bambu-dark-tertiary bg-bambu-dark/85 p-2">
-            <div className="flex overflow-hidden rounded border border-bambu-dark-tertiary">
-              {VIEW_MODES.filter((mode) => mode !== 'filament' || hasFilamentColors).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => {
-                    modeChosenRef.current = true;
-                    setViewMode(mode);
-                  }}
-                  className={`px-2 py-1 text-xs transition-colors ${
-                    viewMode === mode ? 'bg-bambu-green text-white' : 'text-bambu-gray hover:text-white'
-                  }`}
-                >
-                  {t(`gcodeViewer.view.${mode}`, mode)}
-                </button>
-              ))}
-            </div>
-
+            <label className="flex flex-col gap-1 text-xs text-bambu-gray">
+              {t('gcodeMetrics.coloring')}
+              <Select size="sm" tone="raised" className="max-w-52" value={viewMode} onChange={(event) => { modeChosenRef.current = true; setViewMode(event.target.value as ViewMode); }}>
+                {VIEW_MODES.filter((mode) => mode !== 'filament' || hasFilamentColors).map((mode) => <option key={mode} value={mode}>{metricViewLabel(mode)}</option>)}
+              </Select>
+            </label>
+            {metricView && <p className="max-w-52 text-[0.65rem] text-bambu-gray">{t('gcodeMetrics.commanded')}</p>}
+            {metricView && colorResult && 'missing' in colorResult && (colorResult.missing as number) > 0 && <p className="max-w-52 text-[0.65rem] text-bambu-gray">{t('gcodeMetrics.unknown')}</p>}
             <label className="flex cursor-pointer items-center gap-2 text-xs text-bambu-gray">
               <input
                 type="checkbox"
@@ -509,6 +503,13 @@ export function GcodeToolpathViewer({
                     </li>
                   );
                 })}
+              </ul>
+            ) : detailView ? (
+              <ul className="max-h-52 overflow-y-auto text-[0.7rem] text-bambu-gray">
+                {DETAIL_NAMES.slice(1).map((name, index) => <li key={name}><button type="button" aria-pressed={!hidden.has(index + 1)} className="flex items-center gap-1.5 py-0.5" onClick={() => toggleHidden(index + 1)}>
+                  <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: `#${DETAIL_COLORS[index + 1].toString(16).padStart(6, '0')}`, opacity: hidden.has(index + 1) ? 0.2 : 1 }} />
+                  <span className={hidden.has(index + 1) ? 'line-through opacity-50' : ''}>{t(`gcodeMetrics.features.${name}`)}</span>
+                </button></li>)}
               </ul>
             ) : viewMode === 'feature' ? (
               <ul className="flex flex-col gap-0.5">
