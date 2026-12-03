@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import shutil
+import struct
 import sys
 import time
 from collections import OrderedDict
@@ -31,6 +33,7 @@ from backend.app.services.preview_protocol import (
     TERMINAL_LIMIT,
     TTL_SECONDS,
     VERSION,
+    VIEW_MESH_RESERVE_SECONDS,
     Command,
     PreviewError,
     closed_why,
@@ -94,6 +97,27 @@ async def _require_picture(root: Path, operation: str, result: dict) -> None:
     """A PNG child that said ok left a picture: one that exits 0 without it is named, never left to the publish."""
     if not await disk((root / "preview.png").is_file):
         raise PreviewError("render_failed", why="png_missing", by=operation, exit_code=result.get("exit"))
+
+
+def view_mesh_mismatch(path: Path, converted: dict) -> str | None:
+    """None when ``path`` is exactly the mesh the converter said it wrote — its size, the count in its header and
+    its SHA-256 equal ``stl_bytes``, ``triangles`` and ``stl_sha256`` of the converter's result — else the closed
+    reason (spec §4.3). The converter's triangle count was already checked against CAD_TRIANGLES by ``step``."""
+    triangles, size, sha = converted.get("triangles"), converted.get("stl_bytes"), converted.get("stl_sha256")
+    actual = path.stat().st_size
+    if type(size) is not int or actual != size or actual != 84 + 50 * triangles:
+        return "stl_bytes"
+    checksum = hashlib.sha256()
+    with path.open("rb") as stream:
+        header = stream.read(84)
+        if len(header) != 84 or struct.unpack_from("<I", header, 80)[0] != triangles:
+            return "stl_count"
+        checksum.update(header)
+        while block := stream.read(1024 * 1024):
+            checksum.update(block)
+    if not isinstance(sha, str) or checksum.hexdigest() != sha:
+        return "stl_sha256"
+    return None
 
 
 class _CadUnavailable(Exception):
@@ -327,9 +351,10 @@ class Service:
             return None
         return found.site
 
-    async def step(self, root: Path, command: Command, store, progress: dict) -> None:
+    async def step(self, root: Path, command: Command, store, progress: dict) -> dict:
         """STEP: conversion child, its proven end, then the PNG child — one slot, one attempt id, one absolute
-        deadline; the PNG never starts while the converter lives."""
+        deadline; the PNG never starts while the converter lives. Returns the converter's own numbers for the mesh
+        it wrote (``triangles``, ``stl_bytes``, ``stl_sha256``): the view mesh is bound to them."""
         deadline = command.deadline_monotonic_ns
         ref = command.manifest[0]
         await get(store, ref, root / "input.step", deadline)
@@ -367,6 +392,27 @@ class Service:
         progress["stage"] = "png"
         png = await self.render(root, "cad_png", deadline, rss_limit=STEP_WATCHDOG_BYTES, job_memory=JOB_COMMIT_BYTES)
         await _require_picture(root, "cad_png", png)
+        return {"triangles": triangles, "stl_bytes": result.get("stl_bytes"), "stl_sha256": result.get("stl_sha256")}
+
+    async def view_mesh(self, root: Path, command: Command, converted: dict, publish) -> dict:
+        """Offer the STEP attempt's mesh.stl as ``view_mesh``, after its picture. Optional (spec §4.5): a mesh
+        that is not the converter's, a deadline inside the reserve, a failed or oversized upload — each leaves the
+        picture's ok as it is and names the reason (``view_mesh_dropped``, a closed token) for main's log. A cancel
+        is never swallowed here."""
+        deadline = command.deadline_monotonic_ns
+        try:
+            if remaining(deadline) <= VIEW_MESH_RESERVE_SECONDS:
+                return {"view_mesh_dropped": "deadline_reserve"}
+            why = await disk(view_mesh_mismatch, root / "mesh.stl", converted)
+            if why is not None:
+                return {"view_mesh_dropped": why}
+            await disk(os.replace, root / "mesh.stl", root / "view_mesh.stl")
+            await publish("view_mesh", "stl", deadline - int(VIEW_MESH_RESERVE_SECONDS * 1e9))
+        except PreviewError as exc:
+            return {"view_mesh_dropped": exc.outcome}
+        except Exception as exc:
+            return {"view_mesh_dropped": closed_why(type(exc).__name__) or "service"}
+        return {"view_mesh": {"triangles": converted["triangles"], "stl_sha256": converted["stl_sha256"]}}
 
     async def pdf(self, root: Path, command: Command) -> None:
         """A PDF's first page: one disposable child under the PDF budgets — the input's size before the child
@@ -396,14 +442,16 @@ class Service:
                     await get(transfer_store, ref, root / f"{ref.role}.{ref.kind}", deadline)
             outputs = []
 
-            async def publish(role, kind):
+            extra = {}
+
+            async def publish(role, kind, until=None):
                 nonlocal total
                 path = root / f"{role}.{kind}"
-                ref = await disk(describe, path, command.attempt_id, role, kind, deadline)
-                total += ref.size
-                if total > ATTEMPT_BYTES:
+                ref = await disk(describe, path, command.attempt_id, role, kind, until or deadline)
+                if total + ref.size > ATTEMPT_BYTES:
                     raise PreviewError("resource_limit")
-                await put(transfer_store, path, ref, deadline)
+                total += ref.size
+                await put(transfer_store, path, ref, until or deadline)
                 outputs.append(ref.wire())
 
             if any(x.role == "sliced" for x in command.manifest):
@@ -429,8 +477,9 @@ class Service:
                 await self.render(root, "plates", deadline)
                 await publish("output", "3mf")
             elif command.kind == "step":
-                await self.step(root, command, transfer_store, progress)
+                converted = await self.step(root, command, transfer_store, progress)
                 await publish("preview", "png")
+                extra = await self.view_mesh(root, command, converted, publish)
             elif command.kind == "pdf":
                 await self.pdf(root, command)
                 await publish("preview", "png")
@@ -438,7 +487,7 @@ class Service:
                 mesh = next(x for x in command.manifest if x.role == "mesh")
                 await _require_picture(root, "mesh", await self.render(root, "mesh", deadline, mesh.kind))
                 await publish("preview", "png")
-            reply = {"outcome": "ok", "manifest": outputs}
+            reply = {"outcome": "ok", "manifest": outputs, **extra}
             return reply
         except asyncio.CancelledError:
             reply = {"outcome": "canceled"}

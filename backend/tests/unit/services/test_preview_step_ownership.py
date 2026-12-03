@@ -22,7 +22,7 @@ import psutil
 import pytest
 
 from backend.app import step_runtime
-from backend.app.services.preview_protocol import C_CANCEL_SECONDS, Command
+from backend.app.services.preview_protocol import C_CANCEL_SECONDS, VERSION, Command
 from backend.app.services.preview_runtime import PreviewRuntime
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -34,7 +34,7 @@ CONVERTER = "backend.app.services.step_thumbnail"
 def _step_command(attempt: str, seq: int = 1, *, seconds: float = 60) -> Command:
     return Command.parse(
         {
-            "protocol_version": 2,
+            "protocol_version": VERSION,
             "app_generation": GEN,
             "service_epoch": EPOCH,
             "attempt_id": attempt,

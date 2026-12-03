@@ -9,7 +9,7 @@ import re
 import time
 from dataclasses import asdict, dataclass
 
-VERSION = 2  # one constant for Command, ready and launch; 2 = STEP role/kind + cad descriptor
+VERSION = 3  # one constant for Command, ready and launch; 2 = STEP role/kind + cad descriptor; 3 = view_mesh
 QUEUE_LIMIT = 8
 QUEUE_SECONDS = 10
 ACTIVE_SECONDS = 120
@@ -39,6 +39,9 @@ FACE_LIMIT = 200_000
 STEP_INPUT_BYTES = 9 * 1024**2
 CAD_FACE_OCCURRENCES = 6_000
 CAD_TRIANGLES = 180_000
+# A STEP attempt's view mesh (its converter's mesh.stl) is an OPTIONAL output: its upload in the service and its
+# download in main end this long before the attempt's deadline, so the picture's reply never waits on it.
+VIEW_MESH_RESERVE_SECONDS = 2 * CONTROL_SECONDS
 STEP_WATCHDOG_BYTES = 800 * 1024**2
 JOB_COMMIT_BYTES = 1024**3
 STEP_DATA_LIMIT_BYTES = 1024**3
@@ -60,7 +63,7 @@ JSON_BYTES = 16 * 1024
 LOG_BYTES = 64 * 1024
 TTL_SECONDS = 900
 TERMINAL_LIMIT = 256
-ROLES = frozenset({"mesh", "sliced", "source_png", "document", "preview", "checkpoint", "output"})
+ROLES = frozenset({"mesh", "sliced", "source_png", "document", "preview", "checkpoint", "output", "view_mesh"})
 OPERATIONS = frozenset({"ready", "run", "status", "cancel", "checkpoint-receipt", "shutdown"})
 KINDS = frozenset({"stl", "obj", "3mf", "png", "step", "stp", "pdf"})
 CAD_KINDS = frozenset({"step", "stp"})
@@ -203,6 +206,7 @@ class Artifact:
             "preview": {"png"},
             "checkpoint": {"3mf"},
             "output": {"3mf"},
+            "view_mesh": {"stl"},
         }
         if obj.kind not in allowed[obj.role]:
             raise PreviewError("protocol_error")
@@ -252,6 +256,8 @@ class Command:
         step = any(x.role == "mesh" and x.kind in CAD_KINDS for x in manifest)
         if step and any(x.role == "sliced" for x in manifest):
             raise PreviewError("protocol_error")  # STEP never rides a slicing attempt
+        if any(x.role == "view_mesh" for x in manifest):
+            raise PreviewError("protocol_error")  # an output of a STEP attempt, never anyone's input
         if any(x.role == "document" for x in manifest) and len(manifest) != 1:
             raise PreviewError("protocol_error")  # a document is an attempt of its own
         cad = data["cad"]
@@ -283,6 +289,20 @@ class Command:
     @property
     def subject(self) -> str:
         return f"bamdude.preview.{self.app_generation}.{self.service_epoch}"
+
+
+def view_mesh_claim(value) -> tuple[int, str] | None:
+    """The service's claim for a STEP attempt's view mesh — the converter's own triangle count and the SHA-256 of
+    the bytes it wrote — or None unless it is exactly ``{"triangles": 0 < int <= CAD_TRIANGLES, "stl_sha256":
+    lower-case hex}``. Main binds the artifact it receives to this claim (spec §4.3–4.4)."""
+    if not isinstance(value, dict) or set(value) != {"triangles", "stl_sha256"}:
+        return None
+    triangles, sha = value["triangles"], value["stl_sha256"]
+    if type(triangles) is not int or not 0 < triangles <= CAD_TRIANGLES:
+        return None
+    if not isinstance(sha, str) or not _SHA.fullmatch(sha):
+        return None
+    return triangles, sha
 
 
 def attempt_kind(manifest) -> str:

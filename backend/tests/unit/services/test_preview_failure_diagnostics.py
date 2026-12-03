@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.app.services.preview_protocol import STEP_WATCHDOG_BYTES, Command, PreviewError
+from backend.app.services.preview_protocol import STEP_WATCHDOG_BYTES, VERSION, Command, PreviewError
 
 ROOT = Path(__file__).resolve().parents[4]
 CRASH = 0xC0000005
@@ -186,7 +186,7 @@ async def test_a_stage_marker_renamed_under_the_poll_leaves_the_step_to_finish(t
 def _command(attempt: str = "a" * 32) -> Command:
     return Command.parse(
         {
-            "protocol_version": 2,
+            "protocol_version": VERSION,
             "app_generation": "g",
             "service_epoch": "e",
             "attempt_id": attempt,

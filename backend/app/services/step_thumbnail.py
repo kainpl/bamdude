@@ -55,6 +55,10 @@ MODES = {
     "thumbnail": (STEP_INPUT_BYTES, CAD_FACE_OCCURRENCES, CAD_TRIANGLES, STEP_DATA_LIMIT_BYTES),
     "print": (STEP_PRINT_INPUT_BYTES, CAD_PRINT_FACE_OCCURRENCES, CAD_PRINT_TRIANGLES, STEP_PRINT_DATA_LIMIT_BYTES),
 }
+#: what a STEP view mesh is made by (spec §5): the thumbnail mode's recipe — deflection max(0.1 mm, diagonal/1000),
+#: ANGULAR, the triangle cap. A view mesh is current only for <file_hash>|<this>; change it with any change of the
+#: thumbnail mode that changes its mesh, and every view mesh made before reads as stale.
+VIEW_MESH_RECIPE = "thumbnail-1"
 FAULTS = frozenset({"drop_triangulation", "static_unit_m", "access_violation", "interrupt_write"})  # test seams (S3)
 
 # Measured allowlist (addendum §3, 35/40 real files + 34/34 fixtures). Anything else refuses.
