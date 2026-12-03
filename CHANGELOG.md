@@ -41,7 +41,7 @@ New to the farm: Bambu Lab H3C and P3C support; *Assemble project* lays STL, OBJ
 > - **Everyone signs in again, and API keys are replaced.** Sessions, API keys and long-lived camera/monitor tokens now belong to accounts that cannot be recreated. Old API keys (including Bambuddy's `bb_…` keys) and long-lived tokens are retired at the first start; reissue a key for each integration with only the printers and rights it needs. See the [credential lifetime and replacement guide](docs/development/credential-lifetimes.md).
 > - **Scheduled Git backups wait for an administrator.** They pause until an administrator reviews and saves them under *Settings → Backup*.
 > - **Rebuild the slicer containers** if you run them: `cd slicer-api && docker compose --profile all build --no-cache && docker compose --profile all up -d`. The Slice dialog says when they are older than BamDude needs.
-> - **The first start runs 63 database migrations** (m216–m278). A large farm database can take a few minutes; let it finish.
+> - **The first start runs 62 database migrations** (m216–m278). A large farm database can take a few minutes; let it finish.
 
 Thanks to @UVCXanth for eleven pull requests in this release, and to @mikeburbey for the X2D preheat fix.
 
