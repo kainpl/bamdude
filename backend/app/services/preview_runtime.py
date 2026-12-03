@@ -38,19 +38,23 @@ from backend.app.services.preview_protocol import (
     QUARANTINE_ATTEMPTS,
     QUEUE_LIMIT,
     QUEUE_SECONDS,
+    ROLES,
     STAGES,
     STAGING_BYTES,
     STARTUP_SECONDS,
     TTL_SECONDS,
     VERSION,
+    VIEW_MESH_RESERVE_SECONDS,
     Artifact,
     Command,
     PreviewError,
+    closed_why,
     decode,
     encode,
     proves_end,
     remaining,
     reply_diagnostics,
+    view_mesh_claim,
 )
 from backend.app.services.worker_staging import (
     abandoned_attempts,
@@ -93,6 +97,9 @@ class PreviewResult:
     # A publication lease was taken at the hand-off: the ONLY right to attach a library picture. A usable result
     # (ok, or a timeout's checkpoint) without it publishes nothing (Codex A3-R1).
     publishable: bool = False
+    # A STEP attempt's optional view mesh (spec §4.4): the service's claim (triangles, stl_sha256), present exactly
+    # when files["view_mesh"] is — the downloaded bytes are the claim's own (digest == stl_sha256, 84 + 50·N bytes).
+    view_mesh: tuple[int, str] | None = None
 
 
 class PublicationDeferred(Revoked):
@@ -853,7 +860,7 @@ class PreviewRuntime:
 
         async def cleanup():
             if self.store and self.nc.is_connected:
-                for role in ("mesh", "sliced", "source_png", "document", "preview", "checkpoint", "output"):
+                for role in sorted(ROLES):  # every object an attempt can name, the view mesh included
                     try:
                         await self.store.delete(f"{attempt_id}_{role}")
                     except Exception:
@@ -923,16 +930,25 @@ class PreviewRuntime:
                     command = self._command("run", manifest, attempt_id, deadline, cad)
                     logger.info("Preview attempt start attempt=%s kind=%s%s", attempt_id, kind, owner)
 
-                    async def receive_files(items):
+                    async def receive_files(items, *, final: bool = False, claim=None):
                         if revoked:
                             raise PreviewError("canceled")
                         refs = [Artifact.parse(item, attempt_id) for item in items]
-                        if len({r.role for r in refs}) != len(refs) or any(
-                            r.role not in {"preview", "checkpoint", "output"} for r in refs
-                        ):
+                        # the view mesh is a STEP attempt's final output only — never a checkpoint's (spec §4.4)
+                        allowed = {"preview", "checkpoint", "output"} | (
+                            {"view_mesh"} if final and kind == "step" else set()
+                        )
+                        if len({r.role for r in refs}) != len(refs) or any(r.role not in allowed for r in refs):
                             raise PreviewError("protocol_error")
+                        view = next((r for r in refs if r.role == "view_mesh"), None)
+                        refs = [r for r in refs if r is not view]
                         if sum(x.size for x in [*manifest, *refs]) > ATTEMPT_BYTES:
                             raise PreviewError("resource_limit")
+                        await receive_required(refs)
+                        if view is not None:
+                            await receive_view_mesh(view, claim, refs)
+
+                    async def receive_required(refs):
                         for ref in refs:
                             if ref.role in result.files:
                                 continue
@@ -941,6 +957,37 @@ class PreviewRuntime:
                             if revoked:
                                 raise PreviewError("canceled")
                             result.files[ref.role] = path
+
+                    async def receive_view_mesh(view, claim, refs):
+                        """Optional (spec §4.5): any failure drops the mesh and keeps the picture; a revoke or a
+                        cancel is never swallowed. Downloaded only inside the reserve before the deadline."""
+                        claimed = view_mesh_claim(claim)
+                        reserve_ns = int(VIEW_MESH_RESERVE_SECONDS * 1e9)
+                        if claimed is None or claimed[1] != view.digest or view.size != 84 + 50 * claimed[0]:
+                            why = "claim"
+                        elif sum(x.size for x in [*manifest, *refs, view]) > ATTEMPT_BYTES:
+                            why = "resource_limit"
+                        elif deadline - time.monotonic_ns() <= reserve_ns:
+                            why = "deadline_reserve"
+                        else:
+                            path = root / "view_mesh.stl"
+                            try:
+                                await get(transfer_store, view, path, deadline - reserve_ns, revoke=ticket.revoke)
+                            except Revoked:
+                                raise
+                            except Exception as exc:
+                                logger.warning(
+                                    "Preview view_mesh_dropped why=download by=main attempt=%s error=%s",
+                                    attempt_id,
+                                    type(exc).__name__,
+                                )
+                                return
+                            if revoked:
+                                raise PreviewError("canceled")
+                            result.files["view_mesh"] = path
+                            result.view_mesh = claimed
+                            return
+                        logger.warning("Preview view_mesh_dropped why=%s by=main attempt=%s", why, attempt_id)
 
                     async def checkpoint_work(message):
                         try:
@@ -973,7 +1020,15 @@ class PreviewRuntime:
                     if result.outcome in {"unavailable", "timeout", "protocol_error"}:
                         raise PreviewError(result.outcome)
                     if result.outcome == "ok":
-                        await receive_files(reply.get("manifest", []))
+                        dropped = reply.get("view_mesh_dropped")
+                        if dropped is not None:
+                            # the service's log is a bounded child buffer: its reason is logged here (closed form)
+                            logger.warning(
+                                "Preview view_mesh_dropped why=%s by=service attempt=%s",
+                                closed_why(dropped) or "unknown",
+                                attempt_id,
+                            )
+                        await receive_files(reply.get("manifest", []), final=True, claim=reply.get("view_mesh"))
                         # The point of no return, under the arbiter's gate: a revoke that came first wins, the
                         # ready output is discarded and the attempt ends preempted without any restart.
                         if publication is not None:
@@ -1081,6 +1136,8 @@ class PreviewRuntime:
                         self.uncertain = True
             if canceled:
                 raise asyncio.CancelledError
+            if "view_mesh" not in result.files:
+                result.view_mesh = None  # the claim and its file travel together: a cleared result has neither
             # every result is handed to the caller from here: a broker loss no longer cancels the caller's task
             self.result_handed_off = True
             yield result  # main validates/publishes while permit and staging still owned
