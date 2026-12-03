@@ -10,7 +10,7 @@ A 3MF can come from anywhere, so :func:`load` trusts nothing: anything that is n
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 RECORD_MEMBER = "Metadata/bamdude_assembly.json"
 RECORD_VERSION = 1
@@ -35,6 +35,7 @@ class PrinterInput:
     nozzle: int
     model: str  # display only
     bed_type: str | None = None  # absent in older records
+    process_overrides: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,19 @@ def load(data: bytes) -> AssemblyRecord:
     bed_type = printer_raw.get("bed_type")
     if bed_type is not None and not isinstance(bed_type, str):
         raise _fail("the printer's bed type is not text")
+    overrides = printer_raw.get("process_overrides", {})
+    if (
+        not isinstance(overrides, dict)
+        or len(overrides) > 32
+        or any(
+            not isinstance(k, str)
+            or len(k) > 80
+            or not isinstance(v, (str, int, float, bool))
+            or (isinstance(v, str) and len(v) > 100)
+            for k, v in overrides.items()
+        )
+    ):
+        raise _fail("process overrides are invalid")
     printer = PrinterInput(
         _ref(printer_raw.get("printer")),
         _ref(printer_raw.get("process")),
@@ -133,6 +147,7 @@ def load(data: bytes) -> AssemblyRecord:
         printer_raw["nozzle"],
         printer_raw["model"],
         bed_type,
+        overrides,
     )
 
     spacing = layout_raw.get("spacing")

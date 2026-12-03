@@ -2,6 +2,7 @@
 
 ### Added
 
+- **Set process parameters for a whole assembly batch.** Choose layer height, walls, infill, brim or supports once for the selected printers. Unchecked fields use each printer's chosen process. The resulting projects retain those choices for slicing and editing the assembly. A fixed outer brim override reserves clearance at bed edges and excluded areas while preserving the chosen gap between models.
 - **Automatic Flow Dynamics (pressure advance) calibration.** The Filament Calibration wizard offers the printer-measured PA calibration wherever Bambu Studio does, with Studio's own checks before it starts: a TPU nozzle or TPU 90A/85A, a Bowden extruder, a 0.2 mm nozzle, or a nozzle that does not match what is fitted is refused with the reason. On the X1 series and the A1 family it is the printer's own run. Printers that report Bambu Studio's newer method (the X2D among them) get it as a short calibration print the printer measures: pick the presets as for a manual mode, one filament per run, and the result arrives on the review page when the print ends. Printers with a nozzle rack (H2C, H3C, P3C) are not offered the newer method yet.
 - **Manual PA Line and PA Pattern ask before a full history.** Outside the X1 series a printer keeps 16 pressure-advance results per nozzle; with 16 already there the wizard asks whether to run anyway, as Bambu Studio does — the calibration runs, but the printer keeps no new history entry.
 

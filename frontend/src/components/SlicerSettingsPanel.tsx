@@ -16,8 +16,9 @@
  * before this panel existed.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useSlicerSettingLabels } from '../hooks/useSlicerSettingLabels';
 import { Search, RotateCcw, Loader2, ChevronDown } from 'lucide-react';
 
 import { disabledKeys, type ToggleRules } from '../lib/slicerToggle';
@@ -129,10 +130,9 @@ export default function SlicerSettingsPanel({
   presetValuesResolved = true,
   presetValuesReason,
 }: Props) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
+  const localize = useSlicerSettingLabels();
   const [data, setData] = useState<SlicerData | null>(null);
-  const [uk, setUk] = useState<Record<string, string>>({});
-  const language = i18n.resolvedLanguage ?? i18n.language;
   const [mode, setMode] = useState<OptionMode>('simple');
   const [page, setPage] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -157,22 +157,6 @@ export default function SlicerSettingsPanel({
       cancelled = true;
     };
   }, []);
-
-  useEffect(() => {
-    if (language?.split('-')[0] !== 'uk') return;
-    let cancelled = false;
-    import('../data/slicer/process-uk.json').then((catalog) => {
-      if (!cancelled) setUk(catalog.default ?? catalog);
-    }).catch(() => {
-      // A display-only translation cannot prevent editing or discard values.
-      if (!cancelled) setUk({});
-    });
-    return () => { cancelled = true; };
-  }, [language]);
-
-  const localize = useCallback((source: string) =>
-    language?.split('-')[0] === 'uk' ? (uk[source] ?? source) : source,
-  [uk, language]);
 
   // What this slice will actually run with, in the precedence the rows display:
   // the picked preset underneath, the designer's value for each key that is

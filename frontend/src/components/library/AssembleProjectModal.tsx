@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { BatchProcessPanel } from './BatchProcessPanel';
 import { NumberInput } from '../NumberInput';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -418,9 +419,10 @@ function progressLine(t: ReturnType<typeof useTranslation>['t'], progress: Assem
   return t(`fileManager.assemble.progress.${progress.stage}`);
 }
 
-function reasonText(t: ReturnType<typeof useTranslation>['t'], reason: string): string {
+function reasonText(t: ReturnType<typeof useTranslation>['t'], reason: string, args?: Record<string, string | number>): string {
   return t(`fileManager.assemble.reason.${reason}`, {
     defaultValue: t('fileManager.assemble.reason.unknown', { reason }),
+    ...args,
   });
 }
 
@@ -450,7 +452,7 @@ function PrinterSummary({
       {!good && (
         <div className="text-sm text-red-300">
           <p>
-            {reasonText(t, row.reason)}
+            {reasonText(t, row.reason, row.reason_args)}
             {row.detail ? `: ${row.detail}` : ''}
           </p>
           {row.parts.length > 0 && (
@@ -1009,6 +1011,9 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
             />
           ))}
         </section>
+
+        {issues.includes('process') && <p role="alert" className="text-sm text-red-300">{t('batchProcess.invalid')}</p>}
+        <BatchProcessPanel values={form.processOverrides ?? {}} onChange={(processOverrides) => update((current) => ({ ...current, processOverrides }))} />
 
         <section className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <label className="block text-xs text-bambu-gray">

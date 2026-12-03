@@ -31,6 +31,7 @@ describe('SliceModal — the file\'s own settings', () => {
   });
 
   it('keeps BamDude\'s default: the designer\'s intent starts ticked', () => {
-    expect(modalSource).toContain('setDesignKeys(defaultDesignKeys(designOverrides))');
+    // Additional assembly context must not disconnect the file's defaults.
+    expect(modalSource).toContain('setDesignKeys(defaultDesignKeys(designOverrides');
   });
 });

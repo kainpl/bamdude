@@ -303,3 +303,22 @@ def test_two_plates_that_hold_the_same_parts_are_still_two_different_files(tmp_p
     assert len(files) == 2
     digests = {hashlib.sha256((root / entry["member"]).read_bytes()).hexdigest() for entry in files}
     assert len(digests) == 2
+
+
+def test_default_auto_brim_override_preserves_the_packer_spacing(tmp_path, monkeypatch):
+    import platenest
+
+    actual = platenest.pack
+    measured = []
+
+    def capture(parts, zone, options, **kwargs):
+        measured.append(options.spacing)
+        return actual(parts, zone, options, **kwargs)
+
+    monkeypatch.setattr(platenest, "pack", capture)
+    printer = _printer("p0", 64)
+    printer["record_printer"]["process_overrides"] = {"brim_type": "auto_brim"}
+    root = stage(tmp_path, [("lid", 2)], [printer], layout={"spacing": 1.25})
+    (root / printer["settings"]).write_text('{"brim_type":"auto_brim","brim_width":"24"}', encoding="utf-8")
+    assert run(root)["outcome"] == "ok"
+    assert measured == [1.25]

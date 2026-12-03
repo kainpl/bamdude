@@ -35,8 +35,20 @@ from backend.app.schemas.assembly import MAX_SOURCE_BYTES, AssemblyLayout, Assem
 from backend.app.services.assembly import record as rec
 from backend.app.services.assembly.presets import PresetUnresolved, flatten
 from backend.app.services.assembly.runtime import AssemblyFailed, assembly_staging, run_assembly
-from backend.app.services.assembly.settings import compose_project_settings
-from backend.app.services.assembly.zone import GeometryUnknown, OriginUnsupported, printer_geometry, work_zone
+from backend.app.services.assembly.settings import (
+    LayerHeightLimitsUnknown,
+    LayerHeightOutOfRange,
+    ProcessValueUnsupported,
+    compose_project_settings,
+)
+from backend.app.services.assembly.zone import (
+    BrimLeavesNoArea,
+    GeometryUnknown,
+    OriginUnsupported,
+    printer_geometry,
+    reserve_overridden_brim,
+    work_zone,
+)
 from backend.app.services.library_identity import LibraryIdentity
 from backend.app.services.preview_artifacts import disk
 from backend.app.utils.filename import safe_path_component
@@ -86,6 +98,7 @@ class Plan:
     # N56: whether the acting user sees every library folder — with ``owner_id``, who
     # the result's folder is asked for when it is published.
     sees_all_folders: bool = False
+    slicer: str | None = None
 
 
 @dataclass
@@ -97,6 +110,7 @@ class Row:
     status: str = "ok"  # ok | failed | partial
     reason: str = ""
     detail: str = ""
+    reason_args: dict[str, str | float] = field(default_factory=dict)
     zone: object = None
     bed_size: tuple = ()
     settings: bytes = b""
@@ -108,9 +122,9 @@ class Row:
     fill_counts: dict = field(default_factory=dict)
     fill_limited: list = field(default_factory=list)
 
-    def fail(self, reason: str, detail: str = "") -> None:
+    def fail(self, reason: str, detail: str = "", **reason_args: str | float) -> None:
         self.status = "partial" if self.files else "failed"
-        self.reason, self.detail = reason, detail
+        self.reason, self.detail, self.reason_args = reason, detail, reason_args
 
     def result(self) -> dict:
         return {
@@ -119,6 +133,7 @@ class Row:
             "status": self.status,
             "reason": self.reason,
             "detail": self.detail,
+            **({"reason_args": self.reason_args} if self.reason_args else {}),
             "parts": self.parts,
             "files": self.files,
             "plates": self.plates,
@@ -193,6 +208,7 @@ async def _prepare_rows(plan: Plan) -> tuple[list[Row], list]:
                     await db.commit()
                     continue
                 row.bed_size = geometry.bed_size
+                overrides = request.process_overrides.model_dump(exclude_none=True)
                 row.settings = compose_project_settings(
                     process,
                     filament,
@@ -200,7 +216,11 @@ async def _prepare_rows(plan: Plan) -> tuple[list[Row], list]:
                     nozzle=request.nozzle,
                     nozzle_count=len(geometry.nozzles),
                     bed_type=request.bed_type,
+                    overrides=overrides,
+                    slicer=plan.slicer,
                 )
+                if "brim_type" in overrides or "brim_width" in overrides:
+                    row.zone = reserve_overridden_brim(row.zone, json.loads(row.settings), overrides)
                 await db.commit()  # the walker cached the parents it fetched
             except PresetUnresolved as error:
                 await db.rollback()
@@ -213,6 +233,18 @@ async def _prepare_rows(plan: Plan) -> tuple[list[Row], list]:
             except GeometryUnknown as error:
                 await db.rollback()
                 row.fail("origin_unsupported" if isinstance(error, OriginUnsupported) else "geometry_unknown")
+            except LayerHeightLimitsUnknown:
+                await db.rollback()
+                row.fail("layer_height_limits_unknown")
+            except LayerHeightOutOfRange as error:
+                await db.rollback()
+                row.fail("layer_height_out_of_range", minimum=error.minimum, maximum=error.maximum, value=error.value)
+            except BrimLeavesNoArea:
+                await db.rollback()
+                row.fail("brim_leaves_no_area")
+            except ProcessValueUnsupported as error:
+                await db.rollback()
+                row.fail("process_value_unsupported", field=error.field, value=error.value)
             except Exception as error:  # a malformed preset must fail its own row, by name, not the whole job
                 await db.rollback()
                 logger.warning("Assembly preset unusable: error=%s", type(error).__name__)
@@ -268,6 +300,7 @@ def _stage(root: Path, plan: Plan, rows: list[Row]) -> None:
                     "nozzle": row.request.nozzle,
                     "model": row.model or "",
                     "bed_type": row.request.bed_type,
+                    "process_overrides": row.request.process_overrides.model_dump(exclude_none=True),
                 },
             }
         )
