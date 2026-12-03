@@ -100,6 +100,12 @@ def _gate(kind: str, row, actor: Actor, rights: Rights, *, update: bool = True) 
     """Visible (read), then updatable, then in a state a declaration may be made in. Invisible is a 404."""
     if row is None or getattr(row, "deleted_at", None) is not None:
         raise HTTPException(404, _NOT_FOUND[kind])
+    if kind == "archive":
+        from backend.app.services import archive_listing
+
+        # A calibration print's row is the run's identity, not an archive entry (``archive_listing``).
+        if not archive_listing.is_listed(row):
+            raise HTTPException(404, _NOT_FOUND[kind])
     mine = _mine(row, actor)
     if not (rights.read_all or mine):
         raise HTTPException(404, _NOT_FOUND[kind])

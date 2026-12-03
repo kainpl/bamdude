@@ -202,13 +202,13 @@ def test_main_starts_the_analysis_where_it_binds_the_archive(tmp_path, monkeypat
     monkeypatch.setattr(main.app_settings, "base_dir", tmp_path)
     monkeypatch.setattr(print_file_analysis, "start_print_file_analysis", lambda *args: started.append(args[1:]))
     (tmp_path / "job.3mf").write_bytes(b"fixture")
-    archive = SimpleNamespace(id=42, file_path="job.3mf", plate_index=1)
+    archive = SimpleNamespace(id=42, file_path="job.3mf", plate_index=1, is_calibration=False)
 
     main._bind_print_file_analysis_context(7, archive)
     assert started == [(7, 42)]
 
     # A late 3MF: the attach paths start it too.
-    late = SimpleNamespace(id=43, file_path=None, plate_index=1)
+    late = SimpleNamespace(id=43, file_path=None, plate_index=1, is_calibration=False)
     main._bind_print_file_analysis_context(8, late)
     late.file_path = "job.3mf"
     main._notify_print_file_analysis_source_ready(8, late)

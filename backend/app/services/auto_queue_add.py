@@ -39,7 +39,7 @@ from backend.app.models.user import User
 from backend.app.schemas.auto_queue import AutoQueueItemCreate
 from backend.app.schemas.calibration_mode import mode_to_bool
 from backend.app.schemas.order_print_options import OrderPrintOptions
-from backend.app.services import queue_sources
+from backend.app.services import archive_listing, queue_sources
 from backend.app.services.filament_intake import routing_detail
 from backend.app.services.filament_policy import feed_policy
 from backend.app.services.filament_requirements import PrintRequirementsCache
@@ -101,7 +101,8 @@ async def add_items_to_auto_queue(
     if data.archive_id:
         result = await db.execute(select(PrintArchive).where(PrintArchive.id == data.archive_id))
         archive = result.scalar_one_or_none()
-        if not archive:
+        # A calibration print's row is not an archive entry (``archive_listing``): nothing to print from.
+        if not archive_listing.is_listed(archive):
             raise HTTPException(400, "Archive not found")
 
     library_file = None

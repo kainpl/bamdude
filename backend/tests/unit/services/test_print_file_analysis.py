@@ -47,7 +47,7 @@ def test_main_lifecycle_wiring_waits_for_the_late_archive_file(tmp_path, monkeyp
     from backend.app import main
 
     manager = _Manager()
-    archive = SimpleNamespace(id=42, file_path=None, plate_index=1)
+    archive = SimpleNamespace(id=42, file_path=None, plate_index=1, is_calibration=False)
     monkeypatch.setattr(main, "printer_manager", manager)
     monkeypatch.setattr(main.app_settings, "base_dir", tmp_path)
 

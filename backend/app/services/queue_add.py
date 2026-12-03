@@ -34,7 +34,7 @@ from backend.app.models.queue_source import QueueSource
 from backend.app.models.user import User
 from backend.app.schemas.calibration_mode import mode_to_bool
 from backend.app.schemas.print_queue import PrintQueueItemCreate
-from backend.app.services import queue_sources
+from backend.app.services import archive_listing, queue_sources
 from backend.app.services.filament_intake import (
     item_descriptor,
     require_source_requirements,
@@ -157,7 +157,8 @@ async def add_items_to_printer_queue(
     if data.archive_id:
         result = await db.execute(select(PrintArchive).where(PrintArchive.id == data.archive_id))
         archive = result.scalar_one_or_none()
-        if not archive:
+        # A calibration print's row is not an archive entry (``archive_listing``): nothing to print from.
+        if not archive_listing.is_listed(archive):
             raise HTTPException(400, "Archive not found")
         ensure_source_visible(current_user, archive=archive)
 
@@ -842,7 +843,7 @@ async def add_next_block_to_printer_queue(
         archive = (
             await db.execute(select(PrintArchive).where(PrintArchive.id == first.archive_id))
         ).scalar_one_or_none()
-        if archive is None:
+        if not archive_listing.is_listed(archive):
             raise HTTPException(400, "Archive not found")
         if (
             current_user is not None

@@ -66,8 +66,7 @@ async def test_only_a_completed_live_unmarked_print_is_unchecked(async_client, a
         "failed": False,
         "cancelled": False,
         "running": False,
-        "calibration": False,
-    }
+    }  # a calibration print's row is not an archive entry at all (``archive_listing``)
     # The filter is the same predicate in SQL, and the total follows it.
     filtered = await async_client.get("/api/v1/archives/?outcome=unchecked&per_page=200")
     assert {row["print_name"] for row in filtered.json()["data"]} == {"fresh"}

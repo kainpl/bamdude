@@ -24,7 +24,7 @@ from backend.app.core.tasks import spawn_background_task
 from backend.app.core.timezones import day_bounds, server_timezone
 from backend.app.models.archive import PrintArchive
 from backend.app.models.printer import Printer
-from backend.app.services import swap_compatibility
+from backend.app.services import archive_listing, swap_compatibility
 from backend.app.services.archive_parts import seed_archive_parts
 from backend.app.services.library_helpers import skip_objects_supported_from_metadata
 from backend.app.services.threemf_parser_core import (  # noqa: F401 - stable archive re-exports
@@ -495,6 +495,9 @@ async def find_archive_for_sd_file(
         )
         .where(PrintArchive.printer_id == printer_id)
         .where(PrintArchive.deleted_at.is_(None))
+        # A calibration print's row is not an archive entry (``archive_listing``): its card file shows
+        # no archive (Auto PA's fixed name is also what a Bambu Studio run leaves on the card).
+        .where(archive_listing.listed_archive_clause())
         .where(or_(possible_upload_match, and_(legacy_match, has_attachment)))
         .order_by(PrintArchive.created_at.desc())
     )
@@ -781,6 +784,8 @@ class ArchiveService:
         if among is not None and not among:
             return set(), set()
         scope = [effective_hash.in_(among)] if among is not None and len(among) <= _DUPLICATE_SCOPE_LIMIT else []
+        # A calibration print's row is not an archive entry (``archive_listing``): no badge from or for it.
+        scope.append(archive_listing.listed_archive_clause())
         # N62: a copy on a printer the caller cannot see is not a duplicate they are shown.
         if (in_scope := printer_scope_where(printer_scope, PrintArchive.printer_id)) is not None:
             scope.append(in_scope)
@@ -829,7 +834,8 @@ class ArchiveService:
         reach (N62) and, for ``archives:read_own``, their own prints.
         """
         duplicates = []
-        visible = []
+        # A calibration print's row is not an archive entry (``archive_listing``).
+        visible = [archive_listing.listed_archive_clause()]
         if (in_scope := printer_scope_where(printer_scope, PrintArchive.printer_id)) is not None:
             visible.append(in_scope)
         if visible_to_user_id is not None:
@@ -2089,7 +2095,6 @@ class ArchiveService:
         hide_failed: bool = False,
         hide_duplicates: bool = False,
         tag: str | None = None,
-        kind: str | None = None,
         sort_by: str = "date-desc",
         limit: int | None = 50,
         offset: int = 0,
@@ -2122,7 +2127,8 @@ class ArchiveService:
 
         # Trashed archives never appear in the main listing — they live in
         # the archive trash bin until restored or hard-deleted by the sweeper.
-        filters = [PrintArchive.deleted_at.is_(None)]
+        # A calibration print's row is not an archive entry (``archive_listing``).
+        filters = [PrintArchive.deleted_at.is_(None), archive_listing.listed_archive_clause()]
 
         # Ownership scoping (security #2) — only the caller's own runs.
         if visible_to_user_id is not None:
@@ -2228,14 +2234,6 @@ class ArchiveService:
         if tag:
             filters.append(PrintArchive.tags.ilike(f"%{tag}%"))
 
-        # Calibration kind filter. Archive is print-history-only (m062+), so
-        # the old "gcode vs source-only" split lost meaning — every row has a
-        # print attached. Now we split on the calibration flag the wizard sets.
-        if kind == "calibration":
-            filters.append(PrintArchive.is_calibration.is_(True))
-        elif kind == "regular":
-            filters.append(PrintArchive.is_calibration.is_(False))
-
         # Hide duplicates: collapse reprints of the same *source* file to one row.
         if hide_duplicates:
             # A duplicate is a reprint of the same source 3MF, so we key on the
@@ -2339,7 +2337,8 @@ class ArchiveService:
 
     async def get_filter_options(self, printer_scope: frozenset[int] | None = None) -> dict:
         """Get distinct filter values for archive dropdowns — of the prints the caller reaches (N62)."""
-        visible = []
+        # A calibration print's row is not an archive entry (``archive_listing``).
+        visible = [archive_listing.listed_archive_clause()]
         if (in_scope := printer_scope_where(printer_scope, PrintArchive.printer_id)) is not None:
             visible.append(in_scope)
         # Materials

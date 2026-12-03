@@ -48,7 +48,7 @@ from backend.app.schemas.archive import (
 from backend.app.schemas.plate_objects import PlateObjectsResponse
 from backend.app.schemas.project import StockMovedOut
 from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRefreshRequest
-from backend.app.services import archive_outcome, meter_watch, part_stock, swap_compatibility
+from backend.app.services import archive_listing, archive_outcome, meter_watch, part_stock, swap_compatibility
 from backend.app.services.archive import ArchiveService, resolve_display_stem
 from backend.app.services.archive_defects import DefectsWrite, record_defects
 from backend.app.services.archive_write_scope import archive_write_scope, locked_print
@@ -104,6 +104,8 @@ def _ensure_archive_visible(
     can't leak through a less-guarded sibling.
 
     - Missing or soft-deleted (``deleted_at``) → 404.
+    - A calibration print's row (``services/archive_listing``) → 404: it is the
+      run's identity, not an archive entry, for every caller.
     - ``can_read_all=True`` (caller has ARCHIVES_READ_ALL) → returned.
     - Otherwise the caller has _OWN only: a row they don't own → 404 (NOT 403 —
       403 leaks "this id exists"; 404 is indistinguishable from a bad id, which
@@ -114,7 +116,7 @@ def _ensure_archive_visible(
     the trash list shows each deleted print with its picture — never past the
     ownership rule.
     """
-    if not archive or (archive.deleted_at is not None and not include_trashed):
+    if not archive_listing.is_listed(archive) or (archive.deleted_at is not None and not include_trashed):
         raise HTTPException(404, "Archive not found")
     if can_read_all:
         return archive
@@ -345,7 +347,12 @@ async def last_print_by_printer(
     wanted = {pid for pid in ids if in_request_scope(request, pid)}
     if not wanted:
         return {}
-    conditions = [PrintArchive.deleted_at.is_(None), PrintArchive.printer_id.in_(wanted)]
+    # A calibration print's row is not an archive entry (``archive_listing``): the last print is the last listed one.
+    conditions = [
+        PrintArchive.deleted_at.is_(None),
+        archive_listing.listed_archive_clause(),
+        PrintArchive.printer_id.in_(wanted),
+    ]
     if user is not None and not can_read_all:
         conditions.append(PrintArchive.created_by_id == user.id)
     newest = (
@@ -399,7 +406,6 @@ async def list_archives(
     hide_failed: bool = Query(False),
     hide_duplicates: bool = Query(False),
     tag: str | None = Query(None),
-    kind: str | None = Query(None, description="'calibration' or 'regular' — filters by PrintArchive.is_calibration"),
     outcome: str | None = Query(None, description="'unchecked' — completed prints whose result nobody has checked yet"),
     sort_by: str = Query(
         "date-desc",
@@ -445,7 +451,6 @@ async def list_archives(
         hide_failed=hide_failed,
         hide_duplicates=hide_duplicates,
         tag=tag,
-        kind=kind,
         sort_by=sort_by,
         limit=None if all else per_page,
         offset=offset,
@@ -502,7 +507,12 @@ async def list_archives(
                 PrintArchive.created_at,
                 eff_hash_col.label("effective_hash"),
                 func.lower(PrintArchive.print_name).label("print_name_lower"),
-            ).where(or_(*duplicate_group_conditions), *([group_scope] if group_scope is not None else []))
+            ).where(
+                or_(*duplicate_group_conditions),
+                # A calibration print's row is never the original a copy points at (``archive_listing``).
+                archive_listing.listed_archive_clause(),
+                *([group_scope] if group_scope is not None else []),
+            )
         )
 
         duplicate_groups_by_hash: dict[str, list[tuple[int, datetime]]] = defaultdict(list)
@@ -703,6 +713,7 @@ async def search_archives(
                     | (PrintArchive.filament_type.ilike(like_pattern))
                 ),
                 PrintArchive.deleted_at.is_(None),
+                archive_listing.listed_archive_clause(),
             )
             .order_by(PrintArchive.created_at.desc())
         )
@@ -730,7 +741,12 @@ async def search_archives(
     query = (
         select(PrintArchive)
         .options(selectinload(PrintArchive.project))
-        .where(PrintArchive.id.in_(matched_ids), PrintArchive.deleted_at.is_(None))
+        .where(
+            PrintArchive.id.in_(matched_ids),
+            PrintArchive.deleted_at.is_(None),
+            # A calibration print's row is not an archive entry (``archive_listing``).
+            archive_listing.listed_archive_clause(),
+        )
     )
 
     # Apply additional filters
@@ -884,15 +900,22 @@ async def compare_archives(
     # Verify the caller may see every archive in the comparison — one not-owned
     # id would otherwise leak its full detail block. Raise the same 404 the
     # single-archive endpoint returns on the first miss.
-    if user is not None and not can_read_all:
-        existing = await db.execute(
-            select(PrintArchive.id, PrintArchive.created_by_id, PrintArchive.deleted_at).where(PrintArchive.id.in_(ids))
-        )
-        owners_by_id = {row.id: row for row in existing.all()}
-        for archive_id in ids:
-            row = owners_by_id.get(archive_id)
-            if row is None or row.deleted_at is not None or row.created_by_id != user.id:
-                raise HTTPException(404, "Archive not found")
+    # A calibration print's row is not an archive entry for anybody (``archive_listing``).
+    existing = await db.execute(
+        select(
+            PrintArchive.id,
+            PrintArchive.created_by_id,
+            PrintArchive.deleted_at,
+            archive_listing.unlisted_column(),
+        ).where(PrintArchive.id.in_(ids))
+    )
+    owners_by_id = {row.id: row for row in existing.all()}
+    for archive_id in ids:
+        row = owners_by_id.get(archive_id)
+        if not archive_listing.is_listed(row):
+            raise HTTPException(404, "Archive not found")
+        if user is not None and not can_read_all and (row.deleted_at is not None or row.created_by_id != user.id):
+            raise HTTPException(404, "Archive not found")
 
     service = ArchiveComparisonService(db)
     try:
@@ -1028,6 +1051,7 @@ async def no_3mf_warning(
     conditions = [
         PrintArchive.created_at >= cutoff,
         PrintArchive.deleted_at.is_(None),
+        archive_listing.listed_archive_clause(),
         PrintArchive.extra_data.isnot(None),
     ]
     if user is not None and not can_read_all:
@@ -1064,7 +1088,11 @@ async def get_all_tags(
     """
     user, can_read_all = auth_result
     # Query all archives with non-null tags
-    tag_conditions = [PrintArchive.tags.isnot(None), PrintArchive.deleted_at.is_(None)]
+    tag_conditions = [
+        PrintArchive.tags.isnot(None),
+        PrintArchive.deleted_at.is_(None),
+        archive_listing.listed_archive_clause(),
+    ]
     if user is not None and not can_read_all:
         tag_conditions.append(PrintArchive.created_by_id == user.id)
     if (in_scope := printer_scope_where(request_printer_scope(request), PrintArchive.printer_id)) is not None:
@@ -1113,7 +1141,11 @@ async def rename_tag(
     # the same tag on another team's prints stays as it is.
     in_scope = printer_scope_where(request_printer_scope(request), PrintArchive.printer_id)
     result = await db.execute(
-        select(PrintArchive).where(PrintArchive.tags.isnot(None), *([in_scope] if in_scope is not None else []))
+        select(PrintArchive).where(
+            PrintArchive.tags.isnot(None),
+            archive_listing.listed_archive_clause(),
+            *([in_scope] if in_scope is not None else []),
+        )
     )
     archives = list(result.scalars().all())
 
@@ -1153,7 +1185,11 @@ async def delete_tag(
     # Find all archives containing the tag
     in_scope = printer_scope_where(request_printer_scope(request), PrintArchive.printer_id)
     result = await db.execute(
-        select(PrintArchive).where(PrintArchive.tags.isnot(None), *([in_scope] if in_scope is not None else []))
+        select(PrintArchive).where(
+            PrintArchive.tags.isnot(None),
+            archive_listing.listed_archive_clause(),
+            *([in_scope] if in_scope is not None else []),
+        )
     )
     archives = list(result.scalars().all())
 
@@ -1489,7 +1525,7 @@ async def _update_archive_locked(
         .with_for_update()
         .execution_options(populate_existing=True),
     )
-    if not archive:
+    if not archive_listing.is_listed(archive):
         raise HTTPException(404, "Archive not found")
     _refuse_a_moved_print(archive, locked)
 
@@ -1779,7 +1815,7 @@ async def mark_archive_outcome_checked(
             .with_for_update()
             .execution_options(populate_existing=True),
         )
-        if not archive or archive.deleted_at is not None:
+        if not archive_listing.is_listed(archive) or archive.deleted_at is not None:
             raise HTTPException(404, "Archive not found")
         if not can_modify_all and (user is None or archive.created_by_id != user.id):
             raise HTTPException(403, "You can only update your own archives")
@@ -1911,7 +1947,7 @@ async def retry_archive_download(
 
     result = await db.execute(select(PrintArchive).where(PrintArchive.id == archive_id))
     archive = result.scalar_one_or_none()
-    if not archive:
+    if not archive_listing.is_listed(archive):
         raise HTTPException(404, "Archive not found")
     if archive.file_path:
         return {"status": "already_has_file", "recovered": False, "message": "Archive already has a file"}
@@ -2093,7 +2129,7 @@ async def _delete_archive_locked(
         .with_for_update()
         .execution_options(populate_existing=True),
     )
-    if not archive:
+    if not archive_listing.is_listed(archive):
         raise HTTPException(404, "Archive not found")
     _refuse_a_moved_print(archive, locked)
     if plan is not None:
@@ -2574,7 +2610,7 @@ async def scan_timelapse(
     # the attach at the end runs in its own fresh short session.
     async with async_session() as db:
         archive = await ArchiveService(db).get_archive(archive_id)
-        if not archive:
+        if not archive_listing.is_listed(archive):
             raise HTTPException(404, "Archive not found")
         archive_identity = archive.recovery_identity
         started_from = await archive_media.primary_token(db, archive)
@@ -2770,7 +2806,7 @@ async def select_timelapse(
     # readable after close (expire_on_commit=False), the attach reopens one.
     async with async_session() as db:
         archive = await ArchiveService(db).get_archive(archive_id)
-        if not archive:
+        if not archive_listing.is_listed(archive):
             raise HTTPException(404, "Archive not found")
         archive_identity = archive.recovery_identity
         started_from = await archive_media.primary_token(db, archive)
@@ -2854,7 +2890,7 @@ async def upload_timelapse(
     epoch = queue_sources.current_epoch()
     service = ArchiveService(db)
     archive = await service.get_archive(archive_id)
-    if not archive:
+    if not archive_listing.is_listed(archive):
         raise HTTPException(404, "Archive not found")
     archive_identity = archive.recovery_identity
     started_from = await archive_media.primary_token(db, archive)
@@ -4030,7 +4066,7 @@ async def reprint_archive(
     # Get archive
     service = ArchiveService(db)
     archive = await service.get_archive(archive_id)
-    if not archive:
+    if not archive_listing.is_listed(archive):
         raise HTTPException(404, "Archive not found")
 
     # Ownership check

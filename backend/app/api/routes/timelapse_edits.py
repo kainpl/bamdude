@@ -76,11 +76,12 @@ async def _shown_video(db, archive_id: int):
     import os
     import stat
 
-    from backend.app.services import archive_media
+    from backend.app.services import archive_listing, archive_media
     from backend.app.services.archive import ArchiveService
 
     archive = await ArchiveService(db).get_archive(archive_id)
-    if not archive or not (archive.timelapse_path or "").strip():
+    # A calibration print's row is not an archive entry (``archive_listing``): no video of it to edit.
+    if not archive_listing.is_listed(archive) or not (archive.timelapse_path or "").strip():
         raise HTTPException(404, "Timelapse not found")
     path = await asyncio.to_thread(archive_media.contained, settings.base_dir, archive.timelapse_path)
 
