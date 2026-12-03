@@ -627,6 +627,23 @@ async def _provision_step_preview(app_dir: Path) -> str:
     return code
 
 
+async def _run_npm(npm_path: str, cwd: Path, *args: str) -> bool:
+    """One npm step of the frontend build; a failure is logged with its output and answers False."""
+    process = await asyncio.create_subprocess_exec(
+        npm_path,
+        *args,
+        cwd=str(cwd),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await process.communicate()
+    if process.returncode != 0:
+        tail = stderr.decode(errors="replace")[-2000:] if stderr else "no output"
+        logger.warning("npm %s in %s failed (exit %s): %s", " ".join(args), cwd.name, process.returncode, tail)
+        return False
+    return True
+
+
 async def _perform_update(target_ref: str):
     """Perform the actual update by checking out a specific git tag.
 
@@ -845,29 +862,19 @@ async def _perform_update(target_ref: str):
                 "error": None,
             }
 
-            # npm install
-            process = await asyncio.create_subprocess_exec(
-                npm_path,
-                "install",
-                cwd=str(frontend_dir),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            await process.communicate()
-
-            # npm run build
-            process = await asyncio.create_subprocess_exec(
-                npm_path,
-                "run",
-                "build",
-                cwd=str(frontend_dir),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, stderr = await process.communicate()
-
-            if process.returncode != 0:
-                logger.warning("Frontend build warning: %s", stderr.decode() if stderr else "unknown")
+            # The same steps as install/update.sh: `npm ci` installs exactly the
+            # tested package-lock.json (never rewrites it, so the next update's
+            # git reset meets a clean tree), then the AI client packages, whose
+            # failure only disables them in Settings.
+            if await _run_npm(npm_path, frontend_dir, "ci") and await _run_npm(npm_path, frontend_dir, "run", "build"):
+                mcp_dir = app_dir / "integrations" / "mcp-adapter"
+                if (mcp_dir / "package.json").is_file():
+                    if await _run_npm(npm_path, mcp_dir, "ci", "--ignore-scripts") and await _run_npm(
+                        npm_path, mcp_dir, "run", "build"
+                    ):
+                        logger.info("AI client packages built")
+                    else:
+                        logger.warning("AI client package build failed; unavailable packages are disabled in Settings")
         else:
             logger.info("npm not found or frontend dir missing - using pre-built static files")
 

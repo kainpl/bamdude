@@ -1,6 +1,6 @@
 """A Bambuddy database in the data directory survives the boot, untouched.
 
-Until 0.5.6 ``run_all_migrations`` ended by renaming the legacy database to
+Until 0.6.0 ``run_all_migrations`` ended by renaming the legacy database to
 ``.db.bak`` and **unlinking** its ``-wal`` / ``-shm`` sidecars. That existed for
 one reason, stated in its own comment: "prevent re-import on next start". With
 the importer removed on 2026-09-05 the reason is gone, and what was left behind

@@ -5,7 +5,7 @@ Runner logic:
 2. Ensure _migrations table
 3. Run all pending migrations sequentially (m000, m001, m002...)
 
-m000 is inert since 0.5.6 (the Bambuddy import was removed); the version-0 record is kept for the
+m000 is inert since 0.6.0 (the Bambuddy import was removed); the version-0 record is kept for the
 bootstrap, and the per-boot notice about a Bambuddy file lives in run_all_migrations, not in m000.
 m001 is baseline - FTS5 + seeds for BamDude 3.0.1.
 m002+ are incremental upgrades between BamDude versions.
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 # sentence in one place is what stops the two paths telling a user different
 # stories about what happened to their database.
 FOREIGN_BAMBUDDY_NOTICE = (
-    "Found a Bambuddy database at %s. Importing Bambuddy data was removed in 0.5.6 — "
+    "Found a Bambuddy database at %s. Importing Bambuddy data was removed in 0.6.0 — "
     "BamDude and Bambuddy have diverged too far for a one-time import; the file is left "
     "untouched. See https://docs.bamdude.top/getting-started/upgrading/"
 )
@@ -43,8 +43,9 @@ async def _warn_if_foreign_bambuddy_file(data_dir) -> None:
     true is to re-check on every start.
 
     Silent for BamDude's own 3.0.1-era ``bambuddy.db``: ``run_all_migrations``
-    has already renamed that one to ``bamdude.db`` above, and calling it foreign
-    would tell a BamDude user their own database was ignored.
+    has already renamed that one to ``bamdude.db`` above (or named it as unused
+    beside a ``bamdude.db`` that holds data), and calling it foreign would tell a
+    BamDude user their own database was ignored.
     """
     path = _find_legacy_database(data_dir)
     if path and not await _is_bamdude_301(path):
@@ -247,28 +248,16 @@ async def run_all_migrations(engine, session_factory) -> bool:
     5. Name an upstream Bambuddy database in the log, if one is sitting there
 
     A Bambuddy database found in the data directory is left exactly where it is:
-    the import was removed in 0.5.6, and step 5 only reports it.
+    the import was removed in 0.6.0, and step 5 only reports it.
     """
     from backend.app.core.config import settings
     from backend.app.core.database import Base
     from backend.app.core.db_dialect import is_sqlite
 
     if is_sqlite():
-        legacy_path = _find_legacy_database(settings.data_dir)
-
         # BamDude 3.0.1 upgrade: rename bambuddy.db → bamdude.db
         # Must check BEFORE create_all (engine may create empty bamdude.db on connect)
-        if legacy_path and await _is_bamdude_301(legacy_path):
-            db_path = Path(settings.data_dir) / "bamdude.db"
-            logger.info("Found BamDude 3.0.1 database: %s - renaming to bamdude.db", legacy_path)
-            await engine.dispose()
-            if db_path.exists():
-                db_path.unlink()
-            legacy_path.rename(db_path)
-            for suffix in ("-wal", "-shm"):
-                wal = legacy_path.parent / (legacy_path.name + suffix)
-                if wal.exists():
-                    wal.rename(db_path.parent / (db_path.name + suffix))
+        await _adopt_bamdude_301_database(settings.data_dir, engine)
 
     from backend.app.core.schema_repair import claim, retry_residuals
     from backend.app.core.schema_repair_state import SchemaRepairPending, fail_attempt
@@ -364,6 +353,62 @@ async def _has_existing_data(engine) -> bool:
             result = await conn.execute(text("SELECT COUNT(*) FROM printers"))
             count = result.scalar() or 0
             return count > 0
+    except Exception:
+        return False
+
+
+async def _adopt_bamdude_301_database(data_dir, engine) -> None:
+    """Rename a ``bambuddy.db`` written by BamDude 3.0.1 to ``bamdude.db``.
+
+    Runs before ``create_all``. The only ``bamdude.db`` it replaces is an empty
+    one (no table, WAL included), which is what the engine leaves behind when it
+    connects first. A ``bamdude.db`` that holds anything is a live database (a
+    later install, a restore, a file copied back) and wins: both files stay as
+    they are and every start names the one not in use, because the old rename
+    unlinked it and took the user's current data with it.
+    """
+    legacy_path = _find_legacy_database(data_dir)
+    if not legacy_path or not await _is_bamdude_301(legacy_path):
+        return
+
+    db_path = Path(data_dir) / "bamdude.db"
+    await engine.dispose()  # no pooled handle may keep a file open across the rename
+    if db_path.exists() and not await _sqlite_has_no_tables(db_path):
+        logger.warning(
+            "Found a BamDude 3.0.1 database at %s next to %s, which already holds data. "
+            "%s is in use; %s is left untouched - remove it once you no longer need it.",
+            legacy_path,
+            db_path,
+            db_path.name,
+            legacy_path.name,
+        )
+        return
+
+    logger.info("Found BamDude 3.0.1 database: %s - renaming to bamdude.db", legacy_path)
+    for suffix in ("", "-wal", "-shm"):
+        stale = db_path.parent / (db_path.name + suffix)
+        if stale.exists():
+            stale.unlink()
+    legacy_path.rename(db_path)
+    for suffix in ("-wal", "-shm"):
+        wal = legacy_path.parent / (legacy_path.name + suffix)
+        if wal.exists():
+            wal.rename(db_path.parent / (db_path.name + suffix))
+
+
+async def _sqlite_has_no_tables(db_path: Path) -> bool:
+    """True only for a file SQLite reads as a database without a single table.
+
+    Read through SQLite (not by size) so tables still in the ``-wal`` count; a
+    file it cannot read is not called empty, so it is never deleted.
+    """
+    import aiosqlite
+
+    try:
+        async with aiosqlite.connect(str(db_path)) as db:
+            cursor = await db.execute("SELECT count(*) FROM sqlite_master")
+            row = await cursor.fetchone()
+            return row is not None and row[0] == 0
     except Exception:
         return False
 

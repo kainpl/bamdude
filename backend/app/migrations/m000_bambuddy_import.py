@@ -1,4 +1,4 @@
-"""Version-0 record — once the Bambuddy 2.2.2 import, inert since 0.5.6.
+"""Version-0 record — once the Bambuddy 2.2.2 import, inert since 0.6.0.
 
 This migration used to import an upstream Bambuddy 2.2.2 database found in the
 data directory into a fresh BamDude install. Removed on 2026-09-05: BamDude

@@ -2836,7 +2836,7 @@ export function SettingsPage() {
                           </p>
                           <div className="relative">
                             <code className="block text-xs bg-bambu-dark p-2 pr-9 rounded text-bambu-green font-mono whitespace-pre-wrap break-all">
-                              {`# docker-compose.yml\nimage: kainpl/bamdude:${updateCheck.is_prerelease ? updateCheck.latest_version : (updateCheck.latest_version ?? 'latest')}\n\n# then\n${composeCdPrefix}docker compose pull && docker compose up -d`}
+                              {`# docker-compose.yml\nimage: ghcr.io/kainpl/bamdude:${updateCheck.is_prerelease ? updateCheck.latest_version : (updateCheck.latest_version ?? 'latest')}\n\n# then\n${composeCdPrefix}docker compose pull && docker compose up -d`}
                             </code>
                             <CopyButton
                               value={`${composeCdPrefix}docker compose pull && docker compose up -d`}

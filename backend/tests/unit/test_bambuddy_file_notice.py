@@ -40,7 +40,7 @@ def _sqlite_with(path, table: str) -> None:
 def _expected(path) -> str:
     """Spelled out rather than formatted from the constant, so editing the constant fails here."""
     return (
-        f"Found a Bambuddy database at {path}. Importing Bambuddy data was removed in 0.5.6 — "
+        f"Found a Bambuddy database at {path}. Importing Bambuddy data was removed in 0.6.0 — "
         "BamDude and Bambuddy have diverged too far for a one-time import; the file is left "
         "untouched. See https://docs.bamdude.top/getting-started/upgrading/"
     )
