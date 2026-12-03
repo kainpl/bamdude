@@ -35,6 +35,10 @@ def mock_client():
     c.state.connected = True
     c.state.is_support_pa_calibration = True
     c.state.is_support_auto_flow_calibration = True
+    c.state.is_support_new_auto_cali = False
+    c.state.nozzles = []
+    c.state.kprofiles = []
+    c.model = "X1C"
     c.state.extrusion_cali_status = "idle"
     c.state.extrusion_cali_results = []
     c.extrusion_cali_start = MagicMock(return_value=(True, "SEQ-CALI-1"))
@@ -461,41 +465,6 @@ async def test_start_calibration_rejects_disabled_mode(
     ):
         pm.get_client.return_value = mock_client
         with pytest.raises(CalibModeNotImplementedError):
-            await service.start_calibration(
-                db=db_session,
-                printer_id=printer.id,
-                cali_mode=CaliMode.PA_TOWER,
-                method=CaliMethod.MANUAL,
-                nozzle_diameter=0.4,
-                nozzle_volume_type="standard",
-                extruder_id=0,
-                filaments=[CalibFilamentInput(0, 0, 0, "GFG00", "GFG00_60@BBL", 60, 220, 12.0)],
-                user_id=None,
-            )
-
-
-@pytest.mark.asyncio
-async def test_start_calibration_rejects_verification_mode(
-    service,
-    db_session,
-    printer_factory,
-    mock_client,
-):
-    """MODE_STATE VERIFICATION → CalibModeVerificationOnlyError; wizard must
-    route the request through ``POST .../calibration/slice-only`` instead."""
-    from backend.app.services.calibration_mode_registry import ModeState
-    from backend.app.services.calibration_service import CalibModeVerificationOnlyError
-
-    printer = await printer_factory(model="P1S")
-    with (
-        patch("backend.app.services.calibration_service.printer_manager") as pm,
-        patch(
-            "backend.app.services.calibration_service.get_mode_state",
-            return_value=ModeState.VERIFICATION,
-        ),
-    ):
-        pm.get_client.return_value = mock_client
-        with pytest.raises(CalibModeVerificationOnlyError):
             await service.start_calibration(
                 db=db_session,
                 printer_id=printer.id,
@@ -1918,3 +1887,169 @@ async def test_flow_pass_reslice_uses_the_effective_plate(service, db_session, p
         await service._start_flow_rate_stage2(db=db_session, parent=orca_only)
     assert refused.value.status_code == 422
     assert seen["builder"] == [(2, "Engineering Plate")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "mode", "method", "asks"),
+    [
+        # Bambu Studio asks its 16-results question in the MANUAL PA branch, outside the X1 series...
+        ("P1S", CaliMode.PA_LINE, CaliMethod.MANUAL, True),
+        ("P1S", CaliMode.PA_PATTERN, CaliMethod.MANUAL, True),
+        ("X1C", CaliMode.PA_LINE, CaliMethod.MANUAL, False),
+        # ...and never before the automatic one.
+        ("X1C", CaliMode.AUTO_PA_LINE, CaliMethod.AUTO, False),
+    ],
+)
+async def test_pa_history_question_is_studios_manual_branch(
+    service, db_session, printer_factory, mock_client, model, mode, method, asks
+):
+    from backend.app.services.auto_pa_gate import AutoPaRefused
+    from backend.app.services.bambu_mqtt import KProfile
+    from backend.app.services.calibration_mode_registry import ModeState
+
+    printer = await printer_factory(model=model)
+    mock_client.model = model
+    mock_client.state.kprofiles = [
+        KProfile(
+            slot_id=0,
+            extruder_id=0,
+            nozzle_id="HS00-0.4",
+            nozzle_diameter="0.4",
+            filament_id="GFA00",
+            name=f"k{i}",
+            k_value="0.02",
+        )
+        for i in range(16)
+    ]
+    reached = AsyncMock(side_effect=RuntimeError("reached the print"))
+    with (
+        patch("backend.app.services.calibration_service.printer_manager") as pm,
+        patch("backend.app.services.calibration_service.get_mode_state", return_value=ModeState.PRODUCTION),
+        patch.object(service, "_run_calibration_print", reached),
+    ):
+        pm.get_client.return_value = mock_client
+        kwargs = {
+            "db": db_session,
+            "printer_id": printer.id,
+            "cali_mode": mode,
+            "method": method,
+            "nozzle_diameter": 0.4,
+            "nozzle_volume_type": "standard",
+            "extruder_id": 0,
+            "filaments": [
+                CalibFilamentInput(
+                    ams_id=0,
+                    slot_id=0,
+                    tray_id=0,
+                    filament_id="GFG00",
+                    filament_setting_id="GFG00_60@BBL",
+                    bed_temp=60,
+                    nozzle_temp=220,
+                    max_volumetric_speed=12.0,
+                )
+            ],
+            "user_id": None,
+        }
+        if asks:
+            with pytest.raises(AutoPaRefused) as exc:
+                await service.start_calibration(**kwargs)
+            assert exc.value.code == "pa_history_full"
+            reached.assert_not_called()
+            # "Continue anyway" goes on to the print.
+            with pytest.raises(RuntimeError, match="reached the print"):
+                await service.start_calibration(**kwargs, allow_full_pa_history=True)
+        elif method == CaliMethod.MANUAL:
+            with pytest.raises(RuntimeError, match="reached the print"):
+                await service.start_calibration(**kwargs)
+        else:
+            session = await service.start_calibration(**kwargs)
+            assert session.status == "running"
+
+
+@pytest.mark.asyncio
+async def test_newer_auto_pa_prints_with_studios_object_and_tray_colour(
+    service, db_session, printer_factory, mock_client
+):
+    """``fun`` bit 40 (an X2D): the run is a print — the presets are kept, each filament gets its
+    template object (Studio's combobox position) and its tray colour; no classic command goes out."""
+    from backend.app.schemas.filament_calibration import PresetRef
+    from backend.app.services.calibration_mode_registry import ModeState
+
+    printer = await printer_factory(model="X2D")
+    mock_client.model = "X2D"
+    mock_client.state.is_support_new_auto_cali = True
+    mock_client.state.raw_data = {"ams": {"ams": [{"id": "0", "tray": [{"id": "2", "tray_color": "FF8800FF"}]}]}}
+    reached = AsyncMock(side_effect=RuntimeError("reached the print"))
+    ref = PresetRef(source="standard", id="x")
+    with (
+        patch("backend.app.services.calibration_service.printer_manager") as pm,
+        patch("backend.app.services.calibration_service.get_mode_state", return_value=ModeState.PRODUCTION),
+        patch.object(service, "_run_calibration_print", reached),
+    ):
+        pm.get_client.return_value = mock_client
+        with pytest.raises(RuntimeError, match="reached the print"):
+            await service.start_calibration(
+                db=db_session,
+                printer_id=printer.id,
+                cali_mode=CaliMode.AUTO_PA_LINE,
+                method=CaliMethod.AUTO,
+                nozzle_diameter=0.4,
+                nozzle_volume_type="standard",
+                extruder_id=1,
+                filaments=[CalibFilamentInput(0, 2, 2, "GFG99", "", 70, 250, 12.0)],
+                user_id=None,
+                printer_preset=ref,
+                process_preset=ref,
+                filament_presets=[ref],
+            )
+    mock_client.extrusion_cali_start.assert_not_called()
+    payload = reached.call_args.kwargs["filaments_payload"][0]
+    assert payload["model_index"] == 2  # deputy extruder, slot 2
+    assert payload["color"] == "#FF8800"
+    assert reached.call_args.kwargs["method"] == CaliMethod.AUTO
+
+
+@pytest.mark.asyncio
+async def test_finished_newer_auto_pa_asks_for_its_result_until_it_arrives(db_session, printer_factory, mock_client):
+    """Studio's calibration page asks ``extrusion_cali_get_result`` on every update after FINISH; the
+    session waits in ``running`` until the measurement is in."""
+    from backend.app.models.archive import PrintArchive
+    from backend.app.models.calibration_session import CalibrationSession
+    from backend.app.services.calibration_service import reconcile_session_status
+
+    printer = await printer_factory(model="X2D")
+    session = CalibrationSession(
+        printer_id=printer.id,
+        cali_mode="auto_pa_line",
+        method="auto",
+        nozzle_diameter=0.4,
+        nozzle_volume_type="standard",
+        extruder_id=1,
+        filaments_json="[]",
+        status="running",
+        dispatch_args_json="{}",
+    )
+    db_session.add(session)
+    await db_session.commit()
+    db_session.add(
+        PrintArchive(
+            filename="auto_pa_line_calib_mode.gcode.3mf",
+            file_path="",
+            file_size=0,
+            status="completed",
+            calibration_session_id=session.id,
+            printer_id=printer.id,
+        )
+    )
+    await db_session.commit()
+    mock_client.state.extrusion_cali_status = "printing"
+    mock_client.extrusion_cali_query_result = MagicMock(return_value=(True, "SEQ"))
+    with patch("backend.app.services.calibration_service.printer_manager") as pm:
+        pm.get_client.return_value = mock_client
+        assert await reconcile_session_status(db_session, session) is False
+        assert session.status == "running"
+        mock_client.extrusion_cali_query_result.assert_called_once_with(nozzle_diameter="0.4")
+        mock_client.state.extrusion_cali_status = "completed"
+        assert await reconcile_session_status(db_session, session) is True
+    assert session.status == "awaiting_user_input"

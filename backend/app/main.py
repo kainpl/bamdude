@@ -1744,6 +1744,25 @@ def expected_print_archive(printer_id: int, remote_path: str) -> int | None:
     return None
 
 
+def _printers_own_job(printer_id: int, filename: str | None, subtask_name: str | None) -> bool:
+    """The printer's own calibration run (``utils/print_jobs``) — unless it is OUR print.
+
+    Bambu Studio's newer automatic Flow Dynamics calibration is a print we send under
+    Studio's own task name, ``auto_pa_line_calib_mode`` (``background_dispatch.
+    _calibration_task_file``), because that name is what the printer measures by. It
+    is ours when our dispatch registered it as the next print or binds the run now;
+    the same name started from Bambu Studio stays the printer's own job.
+    """
+    if not is_internal_printer_job(filename, subtask_name):
+        return False
+    if any(expected_print_archive(printer_id, name) is not None for name in (filename, subtask_name) if name):
+        return False
+    from backend.app.services.print_run_binding import current_print_run
+
+    run = current_print_run(printer_manager, printer_id)
+    return not (run is not None and run.origin == "dispatch")
+
+
 def printer_has_expected_print(printer_id: int) -> bool:
     """Whether any dispatch has registered a print that has not started yet on this printer."""
     return any(key[0] == printer_id for key in tuple(_expected_prints))
@@ -5353,7 +5372,7 @@ async def on_print_start(printer_id: int, data: dict):
         notify_live_activities.print_started(printer_id, printer_manager.get_status(printer_id), data)
     except Exception:
         logging.getLogger(__name__).exception("Notify Live Activity start hook failed for printer %s", printer_id)
-    if is_internal_printer_job(data.get("filename", ""), data.get("subtask_name", "")):
+    if _printers_own_job(printer_id, data.get("filename", ""), data.get("subtask_name", "")):
         logging.getLogger(__name__).info(
             "[CALLBACK] Skipping archive - internal printer job detected: filename=%s, subtask=%s",
             data.get("filename", ""),
@@ -5691,7 +5710,7 @@ async def _on_print_start_impl(printer_id: int, data: dict):
             printer
             and printer.plate_detection_enabled
             and (not _plate_bound or _plate_bound.origin != "dispatch")
-            and not is_internal_printer_job(data.get("filename", ""), data.get("subtask_name", ""))
+            and not _printers_own_job(printer_id, data.get("filename", ""), data.get("subtask_name", ""))
         ):
             await db.commit()  # Release the connection during camera I/O.
             await _check_plate_at_print_start(printer, db, may_run=owns_start)
@@ -5761,7 +5780,7 @@ async def _on_print_start_impl(printer_id: int, data: dict):
         # 9c938843 / a4a1f4c5 / 164382b3). No "Print started" either: the event
         # describes the printer calibrating itself, and its completion is
         # silenced in on_print_complete for the same reason.
-        if is_internal_printer_job(filename, subtask_name):
+        if _printers_own_job(printer_id, filename, subtask_name):
             logger.info(
                 "[CALLBACK] Skipping archive - internal printer job detected: filename=%s, subtask=%s",
                 filename,
@@ -7604,7 +7623,7 @@ async def _adopt_running_print(printer_id: int, data: dict, logger, *, still_cur
         # anything: the printer's own calibration run is not the user's print
         # (utils/print_jobs — by path OR by name), and a print we cannot even
         # name is not adoptable.
-        if is_internal_printer_job(filename, subtask_name):
+        if _printers_own_job(printer_id, filename, subtask_name):
             logger.info(
                 "[ADOPT] Printer %s is running an internal printer job (%s / %s) — not archived",
                 printer_id,
@@ -10774,7 +10793,7 @@ async def _on_print_complete_impl(
         # The printer's own calibration run has no archive by design and is no
         # print anybody asked to hear about: no no-archive notice for it
         # (upstream 9c938843). Everything above has already run.
-        if is_internal_printer_job(filename, subtask_name):
+        if _printers_own_job(printer_id, filename, subtask_name):
             logger.info(
                 "[CALLBACK] Internal printer job completed, no notification: filename=%s, subtask=%s",
                 filename,

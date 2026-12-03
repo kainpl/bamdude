@@ -5,10 +5,13 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from backend.app.schemas.calibration_mode import CalibrationMode
 from backend.app.schemas.slicer import BedType, PresetRef
+from backend.app.schemas.timelapse import TimelapseStorage
 from backend.app.services.calibration_constants import CaliMethod, CaliMode
+from backend.app.utils.temperature_limits import MAX_CHAMBER_TEMP_C
 
 # ---------- Capabilities ----------
 
@@ -33,12 +36,14 @@ class CalibCapabilities(BaseModel):
     vfa_tower: bool
     retraction_tower: bool
     pa_auto: bool
+    # Bambu Studio's automatic PA method for this printer: "auto" (classic) or "new_auto" (a sliced print).
+    pa_auto_method: Literal["auto", "new_auto"] | None = None
     flow_auto: bool
     dual_extruder: bool
     extruders: list[ExtruderInfo]
     nozzles: list[NozzleInfo]
     # Per-mode lifecycle: key is CaliMode.value, value is ModeState.value
-    # ("disabled" / "verification" / "production"). See
+    # ("disabled" / "production"). See
     # backend/app/services/calibration_mode_registry.py for the contract.
     mode_state: dict[str, str]
 
@@ -47,24 +52,29 @@ class CalibCapabilities(BaseModel):
 
 
 class CalibPrintOptionsIn(BaseModel):
-    """Per-job print toggles, mirrors PrintModal/types.ts ``PrintOptions``.
+    """Per-job print options — the same set ``PrintQueueItemCreate`` takes
+    (PrintModal/types.ts ``PrintOptions``), the off / on / auto modes included.
 
-    Forwarded onto ``PrintQueueItem`` so the scheduler builds dispatch
-    options identically to a regular print. Defaults match the
-    BS-recommended values for a calibration test print: levelling on,
-    AUTO flow-cali off (gcode M900 K changes drive the K sweep), AI
-    layer inspection off, timelapse off, mesh-mode fast-check on,
-    operator g-code injection off.
+    Forwarded onto ``PrintQueueItem`` the way ``queue_add`` writes them, so the
+    scheduler builds dispatch options identically to a regular print. Defaults
+    are those of a calibration test print: levelling on, flow calibration off
+    (gcode M900 K changes drive the K sweep), AI layer inspection off, timelapse
+    off, mesh-mode fast-check on, operator g-code injection off, preheat from
+    Settings. A bool for a mode is still read (the wizard sent bools before).
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    bed_levelling: bool = True
-    flow_cali: bool = False
+    bed_levelling: CalibrationMode = "on"
+    flow_cali: CalibrationMode = "off"
     layer_inspect: bool = False
     timelapse: bool = False
+    timelapse_storage: TimelapseStorage | None = None
+    nozzle_offset_cali: CalibrationMode = "on"
     mesh_mode_fast_check: bool = True
     gcode_injection: bool = False
+    preheat_override: Literal["inherit", "on", "off"] = "inherit"
+    preheat_chamber_target_override: int | None = Field(default=None, ge=0, le=MAX_CHAMBER_TEMP_C)
 
 
 class CalibSwapMacrosIn(BaseModel):
@@ -102,10 +112,7 @@ class StartSessionIn(BaseModel):
     """Body for ``POST /printers/{id}/calibration/sessions`` (production
     dispatch).
 
-    Preset-selection shape mirrors :class:`CalibSliceOnlyIn` so the
-    same frontend picker drives both verification (download the bake)
-    and production (dispatch to printer) flows — the only UX
-    difference is the action button. Modes whose dispatcher routes
+    Modes whose dispatcher routes
     through the slicer sidecar (PA Tower and all subsequent manual
     modes) consume these fields to build + slice the per-mode 3MF;
     Auto modes (AUTO_PA_LINE / FLOW_RATE) ignore them entirely (they
@@ -119,7 +126,7 @@ class StartSessionIn(BaseModel):
     extruder_id: int = 0
     filaments: list[CalibFilamentIn]
 
-    # --- Preset / slicer fields (mirror CalibSliceOnlyIn) ---
+    # --- Preset / slicer fields ---
     # Optional spec passthrough for per-mode knobs (e.g. PA Tower's
     # start/end/step). Opaque to the route; per-mode builder validates.
     spec: dict[str, float | int | bool | str] | None = None
@@ -143,6 +150,10 @@ class StartSessionIn(BaseModel):
     # job kind, swap macros opt-in by operator).
     print_options: CalibPrintOptionsIn = CalibPrintOptionsIn()
     swap_macros: CalibSwapMacrosIn = CalibSwapMacrosIn()
+    # Manual PA Line / PA Pattern: the operator's "continue anyway" to the
+    # ``pa_history_full`` refusal (Bambu Studio's 16-results question outside the
+    # X1 series, asked in its manual pressure-advance branch).
+    allow_full_pa_history: bool = False
 
     @model_validator(mode="after")
     def _require_preset_shape_for_sidecar_modes(self) -> StartSessionIn:
@@ -150,86 +161,10 @@ class StartSessionIn(BaseModel):
         if self.method == CaliMethod.AUTO:
             return self
         # Manual modes that route through the sidecar pipeline need
-        # the full PresetRef triplet. Same contract as CalibSliceOnlyIn.
+        # the full PresetRef triplet.
         if not self.printer_preset or not self.process_preset or not self.filament_presets:
             raise ValueError("Manual calibration needs all of 'printer_preset' + 'process_preset' + 'filament_presets'")
         return self
-
-
-# ---------- Slice-only (verification mode) ----------
-
-
-class CalibSliceOnlyIn(BaseModel):
-    """Body for ``POST /printers/{id}/calibration/slice-only``.
-
-    Verification-mode slice-and-download has no AMS slot or save-row
-    bookkeeping (nothing dispatches, nothing persists) — the operator
-    only needs to tell the sidecar which presets to slice against, plus
-    the per-mode :class:`CalibrationSpec` knobs. ``spec`` is opaque to
-    the route; the per-mode builder in ``calib_3mf_builder`` validates
-    it against ``backend.app.schemas.calibration_spec``.
-
-    Mirrors :class:`backend.app.schemas.slicer.SliceRequest`'s preset
-    shape:
-
-    - **Manual path** — ``printer_preset`` / ``process_preset`` /
-      ``filament_presets`` carry source-aware :class:`PresetRef`
-      pointers; the route resolves each through
-      :mod:`backend.app.services.preset_resolver` and ships the JSON
-      triplet to the sidecar's ``slice_with_profiles``.
-
-    The triplet is required; the validator enforces it.
-    """
-
-    cali_mode: CaliMode
-    spec: dict[str, float | int | bool | str] | None = None
-    extruder_count: int = 1
-    pass_n: int = 1
-
-    # Manual path
-    printer_preset: PresetRef | None = None
-    process_preset: PresetRef | None = None
-    filament_presets: list[PresetRef] = []
-
-    # Optional per-job slicer override — matches SliceRequest.slicer.
-    slicer: Literal["orcaslicer", "bambu_studio"] | None = None
-    # Bed plate override — SliceRequest.bed_type values (the six plates; the
-    # OrcaSlicer-only one is refused for Bambu Studio once the slicer is known).
-    bed_type: BedType | None = None
-
-    @model_validator(mode="after")
-    def _require_one_preset_shape(self) -> CalibSliceOnlyIn:
-        if not self.printer_preset or not self.process_preset or not self.filament_presets:
-            raise ValueError("slice-only body needs all of 'printer_preset' + 'process_preset' + 'filament_presets'")
-        return self
-
-
-# ---------- Bake-only (pre-slicer inspection) ----------
-
-
-class CalibBakeOnlyIn(BaseModel):
-    """Body for ``POST /printers/{id}/calibration/bake-only``.
-
-    Returns the calibration 3MF *before* it's handed to the slicer
-    sidecar — same artefact ``slice-only`` would have sent, but stops
-    one step earlier. Useful for inspecting what BamDude actually puts
-    on the wire: ``Metadata/custom_gcode_per_layer.xml`` lines, per-
-    object overrides in ``model_settings.config``, project-settings
-    patch, the trimmed scaffold geometry. The operator can unzip the
-    returned file and diff against BS's own calibration plate.
-
-    No bundle / preset triplet needed — presets are sidecar-side and
-    not embedded in our composed 3MF.
-    """
-
-    cali_mode: CaliMode
-    spec: dict[str, float | int | bool | str] | None = None
-    extruder_count: int = 1
-    pass_n: int = 1
-    # The slicer the plate is checked against (the bake itself is not sliced);
-    # none = the preferred slicer, as for the other two doors.
-    slicer: Literal["orcaslicer", "bambu_studio"] | None = None
-    bed_type: BedType | None = None
 
 
 # ---------- Submit ----------

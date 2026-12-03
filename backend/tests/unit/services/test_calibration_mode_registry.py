@@ -14,7 +14,6 @@ from backend.app.services.calibration_mode_registry import (
 def test_mode_state_values():
     """Enum values must be the exact strings the frontend + JSON contract reads."""
     assert ModeState.DISABLED.value == "disabled"
-    assert ModeState.VERIFICATION.value == "verification"
     assert ModeState.PRODUCTION.value == "production"
 
 
@@ -52,20 +51,20 @@ _EXPECTED_NON_DISABLED: dict[CaliMode, ModeState] = {
     # Phase 6 (Vol Speed Tower) — promoted to PRODUCTION 2026-05-17.
     # Geometry + 4-level overrides bake into the 3MF; the per-layer
     # outer-wall speed ramp is applied post-slice by
-    # calib_speed_ramp_patcher on both the dispatch and /slice-only paths.
+    # calib_speed_ramp_patcher on the dispatch path.
     CaliMode.VOL_SPEED_TOWER: ModeState.PRODUCTION,
     # Phase 5 (VFA Tower) — promoted to PRODUCTION 2026-05-18. Geometry +
     # 4-level overrides bake into the 3MF; the per-layer outer-wall speed
     # ramp (banded per 5 mm) is applied post-slice by the *precise* patcher
-    # calib_speed_ramp_patcher.patch_vfa_ramp on both the dispatch and
-    # /slice-only paths. Verification signed off: re-sliced output matched
+    # calib_speed_ramp_patcher.patch_vfa_ramp on the dispatch
+    # path. Verification signed off: re-sliced output matched
     # the Orca-desktop reference 0 feedrate mismatches on all 425 layers.
     CaliMode.VFA_TOWER: ModeState.PRODUCTION,
     # Phase 3 (Temp Tower) — promoted to PRODUCTION 2026-05-19. The builder
     # bakes the temperature tower (two-plane mesh cut to the operator's
     # [start, end] slab) + 4-level overrides; the per-layer M104 ramp is
     # inserted post-slice by calib_speed_ramp_patcher.patch_temp_tower on
-    # both the dispatch and /slice-only paths. Verification signed off:
+    # the dispatch path. Verification signed off:
     # re-sliced output carried the M104 ramp bit-identical to the
     # reference at every band boundary across all 250 layers.
     CaliMode.TEMP_TOWER: ModeState.PRODUCTION,
@@ -73,7 +72,7 @@ _EXPECTED_NON_DISABLED: dict[CaliMode, ModeState] = {
     # builder mesh-cuts the two-pillar tower + bakes overrides; the
     # per-layer retraction-length ramp is re-created post-slice by
     # calib_speed_ramp_patcher.patch_retraction_tower (scales every
-    # retraction move) on both the dispatch and /slice-only paths.
+    # retraction move) on the dispatch path.
     # Verification signed off: re-sliced output matched the Orca-desktop
     # engine reference with 0 mismatches on all 107 layers, both backends.
     CaliMode.RETRACTION_TOWER: ModeState.PRODUCTION,
@@ -86,6 +85,9 @@ _EXPECTED_NON_DISABLED: dict[CaliMode, ModeState] = {
     # Verification signed off against the Orca-desktop reference: every
     # flow-rate-relevant CONFIG_BLOCK key matched on both passes.
     CaliMode.FLOW_RATE: ModeState.PRODUCTION,
+    # Phase 8 (classic automatic PA) — PRODUCTION 2026-12-02 by parity with
+    # Bambu Studio (no lidar printer to accept it on): test_auto_pa_bs_parity.
+    CaliMode.AUTO_PA_LINE: ModeState.PRODUCTION,
 }
 
 

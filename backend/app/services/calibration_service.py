@@ -61,14 +61,6 @@ class CalibModeNotImplementedError(Exception):
     belt-and-suspenders for API callers."""
 
 
-class CalibModeVerificationOnlyError(Exception):
-    """Raised when ``start_calibration`` is asked to dispatch a mode whose
-    ``MODE_STATE`` entry is ``VERIFICATION``. The wizard should route the
-    request to ``POST .../calibration/slice-only`` instead so the operator
-    gets the sliced 3MF as a download to validate locally. Routes
-    translate this to 409 with error_code='mode_verification_only'."""
-
-
 # Tower modes are print-and-eyeball — no slicer-applied result, so the
 # dispatch on-complete handler flips the session straight to "saved"
 # instead of "awaiting_user_input". The operator may still record a
@@ -439,7 +431,7 @@ class CalibrationService:
         print_options = dispatch_args.get("print_options")
         swap_macros = dispatch_args.get("swap_macros")
 
-        # Preset-selection contract mirrors /slice-only: the full PresetRef
+        # Preset-selection contract: the full PresetRef
         # triplet must be present. The route's StartSessionIn validator
         # already enforces this for non-AUTO methods, but re-check at the
         # service level too so direct internal callers don't slip past.
@@ -496,12 +488,19 @@ class CalibrationService:
                 spec_with_bed.setdefault("bed_size_x", size_x)
                 spec_with_bed.setdefault("bed_size_y", size_y)
 
+        # Studio's newer automatic PA builds its template only once the presets
+        # are read (``calib_auto_pa_line``): the object speeds come from them.
+        auto_pa = cali_mode == CaliMode.AUTO_PA_LINE
         try:
-            bake_bytes = build_calibration_3mf(
-                cali_mode=cali_mode,
-                spec=spec_with_bed,
-                extruder_count=1,
-                pass_n=pass_n,
+            bake_bytes = (
+                b""
+                if auto_pa
+                else build_calibration_3mf(
+                    cali_mode=cali_mode,
+                    spec=spec_with_bed,
+                    extruder_count=1,
+                    pass_n=pass_n,
+                )
             )
         except NotImplementedError as exc:
             raise CalibModeNotImplementedError(
@@ -511,7 +510,7 @@ class CalibrationService:
         # leads to (Studio's ``init_multi_extruder_params_for_cali``) — the tray still
         # decides the PrintTool, and the hotend's spec was checked at the start.
         pinned = filaments_payload[0] if filaments_payload else {}
-        if pinned.get("nozzle_pos") is not None:
+        if pinned.get("nozzle_pos") is not None and not auto_pa:
             from backend.app.services.calib_3mf_writer import pin_direct_rack_nozzle
 
             bake_bytes = pin_direct_rack_nozzle(
@@ -585,6 +584,19 @@ class CalibrationService:
                 elif cali_mode == CaliMode.RETRACTION_TOWER:
                     process_json = apply_retraction_process_overrides(process_json)
                     printer_json = apply_retraction_printer_overrides(printer_json)
+                elif auto_pa:
+                    bake_bytes, process_json = await _bake_auto_pa_line(
+                        db=db,
+                        svc=svc,
+                        printer_id=printer_id,
+                        printer_json=printer_json,
+                        process_json=process_json,
+                        filament_jsons=filament_jsons,
+                        filaments_payload=filaments_payload,
+                        nozzle_diameter=nozzle_diameter,
+                        nozzle_volume_type=nozzle_volume_type,
+                        bed_type=effective,
+                    )
                 elif cali_mode == CaliMode.FLOW_RATE:
                     process_json = apply_flow_rate_process_overrides(process_json, nozzle_diameter=nozzle_diameter)
                     if baseline_flow_ratio is not None and baseline_flow_ratio > 0:
@@ -687,6 +699,23 @@ class CalibrationService:
         await db.commit()
         await db.refresh(session)
 
+        if auto_pa:
+            # Studio's calibration send (``CalibUtils::send_to_print`` → ``set_print_config``,
+            # captured off an X2D): bed levelling, flow calibration and first-layer
+            # inspection on, nozzle offset calibration auto where supported, no timelapse.
+            # The trays go in the order the filaments were numbered (model index).
+            print_options = {
+                **(print_options or {}),
+                "bed_levelling": "on",
+                "flow_cali": "on",
+                "layer_inspect": True,
+                "timelapse": False,
+                "nozzle_offset_cali": "auto",
+            }
+            ordered = sorted(filaments_payload, key=lambda fp: fp.get("model_index", 0))
+            tray_ids = [int(fp["tray_id"]) for fp in ordered]
+        else:
+            tray_ids = None
         await background_dispatch.enqueue_calibration_print(
             printer_id=printer_id,
             asset_path="",  # legacy field, library_file_id is the truth
@@ -695,11 +724,21 @@ class CalibrationService:
             ams_id=ams_id,
             slot_id=slot_id,
             tray_id=tray_id,
+            tray_ids=tray_ids,
             library_file_id=library_file_id,
             print_options=print_options,
             swap_macros=swap_macros,
             calibration_session_id=session.id,
         )
+        if auto_pa:
+            # The run ends as a print; its result is asked for once it finishes
+            # (``reconcile_session_status``), as Studio's calibration page does.
+            client = printer_manager.get_client(printer_id)
+            if client is not None:
+                client.state.extrusion_cali_kind = "pa"
+                client.state.extrusion_cali_nozzle = str(nozzle_diameter)
+                client.state.extrusion_cali_status = "printing"
+                client.state.extrusion_cali_results = []
 
         # The session's link to the job and the queue's counters were written with the job, in its lane
         # transaction (G03 B, A7/F5); this session reads them back.
@@ -727,22 +766,13 @@ class CalibrationService:
         bed_type=None,  # Literal[...] | None
         print_options: dict | None = None,  # CalibPrintOptionsIn dict from route
         swap_macros: dict | None = None,  # CalibSwapMacrosIn dict from route
+        allow_full_pa_history: bool = False,  # manual PA Line / Pattern: the answer to ``pa_history_full``
     ) -> CalibrationSession:
-        # Per-mode lifecycle gate (W2). DISABLED rejects outright;
-        # VERIFICATION rejects start_calibration but the wizard can still
-        # call /slice-only to fetch the sliced 3MF for operator validation.
-        # See backend/app/services/calibration_mode_registry.py.
+        # Per-mode lifecycle gate (calibration_mode_registry): DISABLED rejects outright.
         state = get_mode_state(cali_mode)
         if state == ModeState.DISABLED:
             raise CalibModeNotImplementedError(
                 f"Calibration mode '{cali_mode.value}' is not implemented in this build yet."
-            )
-        if state == ModeState.VERIFICATION:
-            raise CalibModeVerificationOnlyError(
-                f"Calibration mode '{cali_mode.value}' is in verification mode — "
-                f"download the sliced 3MF via /printers/{{id}}/calibration/slice-only "
-                f"and validate against your slicer's reference output before this "
-                f"mode can dispatch to the printer."
             )
 
         # A direct-connected rack (H3C, P3C): a calibration — the automatic flow
@@ -784,6 +814,59 @@ class CalibrationService:
         if not client or not client.state.connected:
             raise ValueError("Printer not online")
 
+        pa_method: str | None = None
+        if method == CaliMethod.AUTO and cali_mode == CaliMode.AUTO_PA_LINE:
+            # Bambu Studio's method for this printer and its own checks before an
+            # automatic Flow Dynamics run, in its order (``auto_pa_gate``). A
+            # printer advertising ``fun`` bit 40 gets Studio's newer method — a
+            # sliced print it measures — never the classic ``extrusion_cali``.
+            from backend.app.services import auto_pa_gate
+            from backend.app.utils.printer_models import is_dual_nozzle_model
+
+            model = getattr(client, "model", None)
+            pa_method = auto_pa_gate.auto_pa_method(client.state, model)
+            if pa_method is None:
+                raise auto_pa_gate.AutoPaRefused("auto_pa_not_supported")
+            if pa_method == "new_auto":
+                if auto_pa_gate.new_auto_unsupported_layout(model, rack_layout.direct_rack):
+                    raise auto_pa_gate.AutoPaRefused("auto_pa_new_method")
+                if not (
+                    printer_preset is not None
+                    and process_preset is not None
+                    and filament_presets
+                    and len(filament_presets) == len(filaments)
+                ):
+                    raise auto_pa_gate.AutoPaRefused("auto_pa_presets_required")
+            default_extruder = extruder_id
+            auto_pa_gate.check_auto_pa_start(
+                state=client.state,
+                model=model,
+                extruder_count=2 if is_dual_nozzle_model(model) else 1,
+                nozzle_diameter=nozzle_diameter,
+                nozzle_volume_type=nozzle_volume_type,
+                filaments=[
+                    {
+                        "filament_id": f.filament_id,
+                        "extruder_id": f.extruder_id_override
+                        if f.extruder_id_override is not None
+                        else default_extruder,
+                    }
+                    for f in filaments
+                ],
+                direct_rack=rack_layout.direct_rack,
+            )
+        elif method == CaliMethod.MANUAL and cali_mode in (CaliMode.PA_LINE, CaliMode.PA_PATTERN):
+            # Studio's 16-results question lives in its MANUAL pressure-advance
+            # branch (PA Line, PA Pattern) — outside the X1 series.
+            from backend.app.services import auto_pa_gate
+
+            auto_pa_gate.check_pa_history_room(
+                state=client.state,
+                model=getattr(client, "model", None),
+                nozzle_diameter=nozzle_diameter,
+                allow_full=allow_full_pa_history,
+            )
+
         # Build BS-shape filaments payload — used for both AUTO and MANUAL
         nozzle_id = generate_nozzle_id(NozzleVolumeType(nozzle_volume_type), nozzle_diameter)
         filaments_payload = [
@@ -811,10 +894,24 @@ class CalibrationService:
             for f in filaments
         ]
 
+        if pa_method == "new_auto":
+            from backend.app.services.auto_pa_gate import new_auto_model_index
+            from backend.app.utils.printer_models import is_dual_nozzle_model
+
+            extruder_count = 2 if is_dual_nozzle_model(getattr(client, "model", None)) else 1
+            for fp, f in zip(filaments_payload, filaments, strict=True):
+                fp["model_index"] = new_auto_model_index(
+                    extruder_count=extruder_count, extruder_id=int(fp["extruder_id"] or 0), slot_position=f.slot_id
+                )
+                fp["color"] = _tray_colour(client.state, f.ams_id, f.slot_id)
+            indexes = [fp["model_index"] for fp in filaments_payload]
+            if len(set(indexes)) != len(indexes):
+                raise ValueError("Two filaments would print on the same calibration object")
+
         sequence_id: str | None = None
         print_queue_item_id: int | None = None
 
-        if method == CaliMethod.AUTO and cali_mode == CaliMode.AUTO_PA_LINE:
+        if method == CaliMethod.AUTO and cali_mode == CaliMode.AUTO_PA_LINE and pa_method == "auto":
             ok, sequence_id = client.extrusion_cali_start(
                 nozzle_diameter=nozzle_diameter,
                 cali_mode=0,
@@ -1385,6 +1482,140 @@ def _resolved_rack_hotend(client, fil: dict) -> tuple[int | None, str | None]:
     return int(pos), sn
 
 
+async def _effective_values(svc, profile_json: str, category: str) -> dict:
+    """A preset's effective values as the sidecar resolves them (a Standard pick is only an
+    ``inherits`` stub here), falling back to the JSON itself."""
+    try:
+        own = json.loads(profile_json)
+    except (ValueError, TypeError):
+        own = {}
+    own = own if isinstance(own, dict) else {}
+    try:
+        resolved = await svc.resolve_profile(profile_json, category)
+    except Exception:  # noqa: BLE001 — the values only tune a speed; the slice still runs
+        logger.warning("auto PA: could not resolve the %s preset's values; using the preset as sent", category)
+        return own
+    return {**(resolved.values or {}), **own} if resolved.values else own
+
+
+async def _bake_auto_pa_line(
+    *,
+    db: AsyncSession,
+    svc,
+    printer_id: int,
+    printer_json: str,
+    process_json: str,
+    filament_jsons: list[str],
+    filaments_payload: list[dict],
+    nozzle_diameter: float,
+    nozzle_volume_type: str,
+    bed_type: str | None,
+) -> tuple[bytes, str]:
+    """Studio's newer automatic PA template (``calib_auto_pa_line``) and its process overrides."""
+    from backend.app.models.printer import Printer as PrinterModel
+    from backend.app.services import auto_pa_gate
+    from backend.app.services.calib_auto_pa_line import (
+        AutoPaFilament,
+        apply_auto_pa_process_overrides,
+        build_auto_pa_line_3mf,
+        filament_max_volumetric_speed,
+        object_outer_wall_speeds,
+    )
+    from backend.app.services.calib_pa_line import bed_bbox_for_model, parse_bed_bbox_from_printer_json
+    from backend.app.utils.printer_models import is_dual_nozzle_model
+
+    printer_row = await db.get(PrinterModel, printer_id)
+    model = printer_row.model if printer_row else None
+    extruder_count = 2 if is_dual_nozzle_model(model) else 1
+    # Studio reads these from the full config it built out of the presets; a Standard
+    # preset is a stub here, so its values come from the sidecar that will slice it.
+    process = await _effective_values(svc, process_json, "process")
+    try:
+        printer = json.loads(printer_json)
+    except (ValueError, TypeError):
+        printer = {}
+    physical_map = [int(v) for v in (printer.get("physical_extruder_map") or []) if str(v).isdigit()] or list(
+        range(extruder_count)
+    )
+    overridden_json = apply_auto_pa_process_overrides(process_json, nozzle_diameter=nozzle_diameter)
+    overridden = json.loads(overridden_json)
+    line_width = float(overridden["line_width"])
+    layer_height = float(overridden["layer_height"])
+    # Each filament's max volumetric speed comes from its own preset, as Studio's
+    # ``get_preset_info`` reads it (the wizard's numbers are defaults for a sliced mode).
+    for fp, fj in zip(filaments_payload, filament_jsons, strict=False):
+        filament = await _effective_values(svc, fj, "filament")
+        extruder_id = int(fp.get("extruder_id") or 0)
+        value = filament_max_volumetric_speed(
+            filament if isinstance(filament, dict) else {},
+            extruder_type=auto_pa_gate.extruder_type(model, extruder_count, extruder_id),
+            volume_type=nozzle_volume_type,
+        )
+        if value:
+            fp["max_volumetric_speed"] = value
+    ordered = sorted(filaments_payload, key=lambda fp: fp["model_index"])
+    # Studio's ``find_optimal_PA_speed`` reads filament 0's max volumetric speed for every object.
+    first_speed = float(ordered[0].get("max_volumetric_speed") or 0) if ordered else 0.0
+    filaments: list[AutoPaFilament] = []
+    speeds: dict[int, list[str]] = {}
+    for fp in ordered:
+        extruder_id = int(fp.get("extruder_id") or 0)
+        speeds[fp["model_index"]] = object_outer_wall_speeds(
+            process,
+            logic_extruder_id=auto_pa_gate.to_logical_extruder_id(extruder_count, extruder_id),
+            extruder_type=auto_pa_gate.extruder_type(model, extruder_count, extruder_id),
+            volume_type=nozzle_volume_type,
+            max_volumetric_speed=first_speed,
+            line_width=line_width,
+            layer_height=layer_height,
+        )
+        filaments.append(
+            AutoPaFilament(
+                model_index=fp["model_index"],
+                extruder_id=extruder_id,
+                color=fp.get("color") or "#000000",
+                filament_id=fp.get("filament_id") or "",
+                max_volumetric_speed=float(fp.get("max_volumetric_speed") or 0),
+            )
+        )
+    option_keys: set[str] = set()
+    for fj in filament_jsons:
+        option_keys.update(await _effective_values(svc, fj, "filament"))
+    bed = parse_bed_bbox_from_printer_json(printer_json) or bed_bbox_for_model(model) or (0.0, 0.0, 256.0, 256.0)
+    bake = build_auto_pa_line_3mf(
+        asset_path=ASSET_ROOT / "pressure_advance" / auto_pa_gate.new_auto_asset(extruder_count),
+        filaments=filaments,
+        outer_wall_speeds=speeds,
+        extruder_count=extruder_count,
+        physical_extruder_map=physical_map,
+        nozzle_volume_type=nozzle_volume_type,
+        bed_bbox=bed,
+        bed_type=bed_type,
+        filament_option_keys=option_keys,
+    )
+    return bake, overridden_json
+
+
+def _tray_colour(state, ams_id: int, slot_id: int) -> str:
+    """The tray's colour as ``#RRGGBB`` (Studio's ``get_tray_filament_colour``), ``#000000`` if unknown."""
+    ams = (getattr(state, "raw_data", None) or {}).get("ams") or {}
+    units = ams.get("ams") if isinstance(ams, dict) else None
+    trays: list = []
+    for unit in units or []:
+        if isinstance(unit, dict) and str(unit.get("id")) == str(ams_id):
+            trays = unit.get("tray") or []
+    if not trays:
+        external = (getattr(state, "raw_data", None) or {}).get("vt_tray")
+        trays = [external] if isinstance(external, dict) else []
+        slot_id = int(trays[0].get("id", slot_id)) if trays and str(trays[0].get("id")) == str(ams_id) else slot_id
+    for tray in trays:
+        if isinstance(tray, dict) and str(tray.get("id")) == str(slot_id):
+            colour = str(tray.get("tray_color") or "")
+            if len(colour) >= 6:
+                return "#" + colour[:6].upper()
+    return "#000000"
+
+
 async def reconcile_session_status(db: AsyncSession, session: CalibrationSession) -> bool:
     """Lazy-flip running → awaiting_user_input | saved | failed | cancelled.
 
@@ -1412,7 +1643,10 @@ async def reconcile_session_status(db: AsyncSession, session: CalibrationSession
     try:
         client = printer_manager.get_client(session.printer_id)
         new_status: str | None = None
-        if session.method == "auto":
+        # Studio's newer automatic PA is a print (it carries the print's dispatch
+        # args); the classic automatic runs are not.
+        printed = session.method != "auto" or bool(session.dispatch_args_json)
+        if not printed:
             if client and getattr(client.state, "extrusion_cali_status", "idle") == "completed":
                 new_status = "saved" if is_tower_mode(session.cali_mode) else "awaiting_user_input"
         else:
@@ -1471,6 +1705,20 @@ async def reconcile_session_status(db: AsyncSession, session: CalibrationSession
                     # never "gone" -- and is not asked here.
                     new_status = "cancelled"
 
+        if printed and session.method == "auto" and new_status == "awaiting_user_input":
+            # The print finished; its measurement is asked for until it arrives, as
+            # Studio's calibration page does (``emit_get_PA_calib_results`` on every
+            # update after FINISH).
+            if client is None or getattr(client.state, "extrusion_cali_status", "idle") != "completed":
+                if client is not None:
+                    from backend.app.services.calibration_constants import to_string_nozzle_diameter
+
+                    client.state.extrusion_cali_kind = "pa"
+                    client.state.extrusion_cali_nozzle = str(session.nozzle_diameter)
+                    client.extrusion_cali_query_result(
+                        nozzle_diameter=to_string_nozzle_diameter(float(session.nozzle_diameter))
+                    )
+                new_status = None
         if new_status and new_status != session.status:
             session.status = new_status
             await db.commit()

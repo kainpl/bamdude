@@ -3915,7 +3915,7 @@ class BackgroundDispatchService:
             # bookkeeping may run on a session a failed write before it rolled back.
             library_identity = job.library_identity
             submission_id = _ensure_submission_id(job)
-            remote_filename = dispatch_upload_filename(library_filename)
+            remote_filename = await _calibration_task_file(db, job) or dispatch_upload_filename(library_filename)
 
             file_path = job.source.path if job.source is not None else Path(settings.base_dir) / lib_file.file_path
             await require_source_file(file_path)
@@ -5206,6 +5206,29 @@ class BackgroundDispatchService:
 background_dispatch = BackgroundDispatchService()
 
 
+async def _calibration_task_file(db, job) -> str | None:
+    """The printer-side name of a calibration whose name IS its instruction, else None.
+
+    Bambu Studio's newer automatic Flow Dynamics method is a print the printer
+    measures, and Studio sends it as ``auto_pa_line_calib_mode.gcode.3mf`` (subtask
+    ``auto_pa_line_calib_mode``; captured off an X2D, 2026-12-03). Every other print
+    keeps ``dispatch_upload_filename``, which renames such names away so a user file
+    is never mistaken for the printer's own run. Our tracking knows this one as ours
+    through its expected-print registration (``main._printers_own_job``).
+    """
+    options = getattr(job, "options", None) or {}
+    session_id = options.get("calibration_session_id")
+    if not options.get("is_calibration") or session_id is None:
+        return None
+    from backend.app.models.calibration_session import CalibrationSession
+    from backend.app.services.auto_pa_gate import AUTO_PA_TASK_FILE
+
+    session = await db.get(CalibrationSession, session_id)
+    if session is not None and session.cali_mode == "auto_pa_line" and session.method == "auto":
+        return AUTO_PA_TASK_FILE
+    return None
+
+
 async def enqueue_calibration_print(
     *,
     printer_id: int,
@@ -5219,6 +5242,7 @@ async def enqueue_calibration_print(
     print_options: dict | None = None,
     swap_macros: dict | None = None,
     calibration_session_id: int | None = None,
+    tray_ids: list[int] | None = None,
 ) -> int:
     """Enqueue a Filament Calibration print job (m062 / Plan 1).
 
@@ -5239,6 +5263,10 @@ async def enqueue_calibration_print(
     calibration-safe default (bed_levelling on, everything else off,
     swap macros disabled).
 
+    ``tray_ids`` is the AMS mapping of a calibration that prints several
+    filaments (Studio's newer automatic PA), in filament order; otherwise the
+    one ``tray_id``.
+
     Returns the new ``PrintQueueItem.id``.
 
     G03 B, A7/A15/A25: the insert puts a row ahead of every pending one (position 0), so it runs in a fresh
@@ -5251,8 +5279,12 @@ async def enqueue_calibration_print(
 
     from backend.app.models.print_queue import PrintQueueItem
     from backend.app.models.printer_queue import PrinterQueue
+    from backend.app.schemas.calibration_mode import coerce_calibration_mode, mode_to_bool
 
     opts = print_options or {}
+    bed_mode = coerce_calibration_mode(opts.get("bed_levelling", "on"))
+    flow_mode = coerce_calibration_mode(opts.get("flow_cali", "off"))
+    nozzle_mode = coerce_calibration_mode(opts.get("nozzle_offset_cali", "on"))
     swap = swap_macros or {}
     swap_events = swap.get("events") or []
     execute_swap = bool(swap.get("execute") and swap_events)
@@ -5286,14 +5318,22 @@ async def enqueue_calibration_print(
             calibration_session_id=calibration_session_id,
             library_file_id=library_file_id,
             created_by_id=user_id,
-            ams_mapping=_json.dumps([tray_id]),
-            bed_levelling=bool(opts.get("bed_levelling", True)),
-            flow_cali=bool(opts.get("flow_cali", False)),
+            ams_mapping=_json.dumps(list(tray_ids) if tray_ids else [tray_id]),
+            # Written as ``queue_add`` writes a regular print's options: the
+            # legacy bool beside its off / on / auto mode.
+            bed_levelling=mode_to_bool(bed_mode),
+            bed_levelling_mode=bed_mode,
+            flow_cali=mode_to_bool(flow_mode),
+            flow_cali_mode=flow_mode,
             layer_inspect=bool(opts.get("layer_inspect", False)),
             timelapse=bool(opts.get("timelapse", False)),
             timelapse_storage=opts.get("timelapse_storage"),
+            nozzle_offset_cali=mode_to_bool(nozzle_mode),
+            nozzle_offset_cali_mode=nozzle_mode,
             mesh_mode_fast_check=bool(opts.get("mesh_mode_fast_check", True)),
             gcode_injection=bool(opts.get("gcode_injection", False)),
+            preheat_override=opts.get("preheat_override") or "inherit",
+            preheat_chamber_target_override=opts.get("preheat_chamber_target_override"),
             execute_swap_macros=execute_swap,
             swap_macro_events=_json.dumps(swap_events) if execute_swap else None,
         )

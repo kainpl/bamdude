@@ -45,8 +45,8 @@ def test_h2d_dual_extruder():
     caps = compute_calibration_supports(_state(pa=True), "H2D")
     assert caps["dual_extruder"] is True
     assert len(caps["extruders"]) == 2
-    assert caps["extruders"][0]["id"] == 0
-    assert caps["extruders"][1]["id"] == 1
+    # Left (physical 1) first, as the printer lays them out.
+    assert [e["id"] for e in caps["extruders"]] == [1, 0]
 
 
 def test_x1c_single_extruder():

@@ -32,8 +32,7 @@ class CalibTowerSpec(BaseModel):
     ``layer_height`` is duplicated here from the user-picked process preset
     because the per-Z custom-gcode list must know layer boundaries to inject
     M900 / M104 / retraction commands at the right `top_z`. We can't infer
-    it from the sidecar's chosen preset without an extra round-trip, and
-    verification mode needs the operator to be explicit anyway.
+    it from the sidecar's chosen preset without an extra round-trip.
     """
 
     start: float = Field(..., description="First sweep value (M900 K, temp °C, mm/s, mm³/s, ...)")
@@ -72,8 +71,8 @@ class CalibTempSpec(BaseModel):
     This schema is the loosest superset; the BS ``Temp_Calibration_Dlg``
     rules (``start <= 350``, ``end >= 180``, ``start >= end + 5``) are
     enforced in ``calib_temp.build_temp_3mf`` as plain ``ValueError``s, so
-    the slice-only route surfaces them as ``409 mode rejected`` — same
-    pattern as ``build_vfa_3mf``.
+    the session route answers them as a refusal — same pattern as
+    ``build_vfa_3mf``.
     """
 
     start: float = Field(..., description="Bottom-band nozzle temperature °C (the hotter end)")

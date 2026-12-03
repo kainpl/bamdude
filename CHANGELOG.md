@@ -1,8 +1,15 @@
 ## [Unreleased]
 
+### Added
+
+- **Automatic Flow Dynamics (pressure advance) calibration.** The Filament Calibration wizard offers the printer-measured PA calibration wherever Bambu Studio does, with Studio's own checks before it starts: a TPU nozzle or TPU 90A/85A, a Bowden extruder, a 0.2 mm nozzle, or a nozzle that does not match what is fitted is refused with the reason. On the X1 series and the A1 family it is the printer's own run. Printers that report Bambu Studio's newer method (the X2D among them) get it as a short calibration print the printer measures: pick the presets as for a manual mode, one filament per run, and the result arrives on the review page when the print ends. Printers with a nozzle rack (H2C, H3C, P3C) are not offered the newer method yet.
+- **Manual PA Line and PA Pattern ask before a full history.** Outside the X1 series a printer keeps 16 pressure-advance results per nozzle; with 16 already there the wizard asks whether to run anyway, as Bambu Studio does — the calibration runs, but the printer keeps no new history entry.
+
 ### Changed
 
 - The Docker image and native installs no longer carry the ruff linter, which BamDude never used at runtime.
+- The Filament Calibration wizard's sign-off downloads are gone — the `POST /printers/{id}/calibration/slice-only` and `/bake-only` endpoints and the "verification" mode state that offered a sliced 3MF to compare with the desktop slicer. Every calibration mode prints through the wizard.
+- **A calibration print takes the same print options as any other print.** The wizard's options panel follows the printer model as the print dialog does — the off / on / auto choices, nozzle offset calibration on two-nozzle printers — and the timelapse storage and preheat choices now reach the print instead of being dropped. On a two-nozzle printer the left extruder is listed first.
 
 ### Fixed
 

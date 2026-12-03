@@ -5,7 +5,6 @@ import { useToast } from '../contexts/ToastContext';
 import { useFilamentCalibration } from '../hooks/useFilamentCalibration';
 import { CalibrationStartPage } from './calibration/CalibrationStartPage';
 import { CalibrationPresetPage } from './calibration/CalibrationPresetPage';
-import { CalibrationVerifyDownloadPage } from './calibration/CalibrationVerifyDownloadPage';
 import { CalibrationRunningPage } from './calibration/CalibrationRunningPage';
 import { CalibrationManualSavePage } from './calibration/CalibrationManualSavePage';
 import { CalibrationCoarseSavePage } from './calibration/CalibrationCoarseSavePage';
@@ -14,6 +13,7 @@ import { CalibrationAutoSavePage } from './calibration/CalibrationAutoSavePage';
 import { CalibrationTowerFinishPage } from './calibration/CalibrationTowerFinishPage';
 import { CalibrationFinishPage } from './calibration/CalibrationFinishPage';
 import { ResumeBanner } from './calibration/ResumeBanner';
+import { ConfirmModal } from './ConfirmModal';
 import { Modal } from './Modal';
 
 interface Props {
@@ -69,24 +69,7 @@ export function FilamentCalibrationModal({ isOpen, onClose, printerId }: Props) 
             capabilities={cali.capabilities}
             onPick={(mode, method) => {
               cali.setInput({ cali_mode: mode, method });
-              // VERIFICATION-state modes (W2 sign-off pipeline) skip the
-              // AMS slot / temps preset step — nothing dispatches, the
-              // operator only picks a bundle + presets and downloads
-              // the sliced 3MF to compare against BS reference output.
-              const state = cali.capabilities?.mode_state?.[mode] ?? 'disabled';
-              cali.setStep(state === 'verification' ? 'verifyDownload' : 'preset');
-            }}
-          />
-        )}
-
-        {cali.step === 'verifyDownload' && cali.input.cali_mode && (
-          <CalibrationVerifyDownloadPage
-            printerId={printerId}
-            caliMode={cali.input.cali_mode}
-            onBack={() => cali.setStep('start')}
-            onDone={() => {
-              cali.setSessionId(null);
-              cali.setStep('start');
+              cali.setStep('preset');
             }}
           />
         )}
@@ -189,6 +172,17 @@ export function FilamentCalibrationModal({ isOpen, onClose, printerId }: Props) 
           />
         )}
       </div>
+      {cali.historyFullPending && (
+        <ConfirmModal
+          title={t('filamentCali.historyFull.title')}
+          message={t('filamentCali.historyFull.message')}
+          confirmText={t('filamentCali.historyFull.confirm')}
+          variant="warning"
+          isLoading={cali.isStarting}
+          onConfirm={cali.confirmHistoryFull}
+          onCancel={cali.dismissHistoryFull}
+        />
+      )}
     </Modal>
   );
 }
