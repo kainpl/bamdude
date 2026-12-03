@@ -14280,6 +14280,8 @@ class BambuMQTTClient:
         n_coef: float | str | None = None,
         nozzle_pos: int | None = None,
         nozzle_sn: str | None = None,
+        ams_id: int = 0,
+        slot_id: int = 0,
     ) -> bool:
         """Directly set K value (pressure advance) for a tray.
 
@@ -14307,7 +14309,12 @@ class BambuMQTTClient:
 
         On a direct rack the row also names its unit and slot (BS62 fills them,
         ``CalibrationWizardSavePage.cpp:1053-1061``): a rack slot ``{32 | 33, k}``,
-        an input ``{v, 0}``. Elsewhere they stay 0 / 0, as BS70 sends them.
+        an input ``{v, 0}``. Elsewhere they are the caller's ``ams_id`` / ``slot_id``
+        — an automatic result's own, as Studio forwards the printer's answer; 0 / 0
+        otherwise (``PACalibResult``'s defaults, which a manual save leaves).
+        ``slot_id`` always goes out and ``cali_idx`` only when it names a row
+        (``>= 0``), as ``command_set_pa_calibration`` builds them (X2D capture,
+        2026-12-03).
 
         Returns:
             True if command was sent, False otherwise
@@ -14328,7 +14335,7 @@ class BambuMQTTClient:
         wire_tray_id = tray_id
         if 0 <= tray_id <= 253 and (_a2l := a2l_lite_wire_ids(regular_slot_key(tray_id)[0], tray_id)) is not None:
             wire_tray_id = _a2l[2]
-        wire_ams_id, wire_slot_id = 0, 0
+        wire_ams_id, wire_slot_id = ams_id, slot_id
         if layout.direct_rack:
             if layout.is_external(tray_id):
                 wire_ams_id, wire_slot_id = tray_id, 0
@@ -14344,7 +14351,7 @@ class BambuMQTTClient:
 
         filament_entry = {
             "ams_id": wire_ams_id,
-            "cali_idx": cali_idx,
+            **({"cali_idx": cali_idx} if cali_idx is not None and cali_idx >= 0 else {}),
             "extruder_id": extruder_id,
             "filament_id": filament_id,
             "k_value": f"{k_value:.6f}",
@@ -14354,7 +14361,7 @@ class BambuMQTTClient:
             "nozzle_id": nozzle_id,
             "setting_id": setting_id,
             "tray_id": wire_tray_id,
-            **({"slot_id": wire_slot_id} if layout.direct_rack else {}),
+            "slot_id": wire_slot_id,
             **_nozzle_pos_fields(nozzle_pos, nozzle_sn),
         }
 

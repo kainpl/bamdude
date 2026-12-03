@@ -1260,6 +1260,7 @@ class CalibrationService:
                     ),
                     filament=filament,
                     apply=bool(edit.get("apply", True)),
+                    result=base,
                 )
             saved.append(row)
         return saved
@@ -1272,6 +1273,7 @@ class CalibrationService:
         payload: ResultPayload,
         filament: dict | None = None,
         apply: bool = True,
+        result=None,
     ) -> FilamentCalibration:
         """Persist a calibration result row, push to printer history, auto-bind.
 
@@ -1298,7 +1300,10 @@ class CalibrationService:
         and selected it on the slot.
 
         ``filament`` is the session filament the result is for (an automatic run
-        names each row's tray); the first one when not given.
+        names each row's tray); the first one when not given. ``result`` is the
+        printer's automatic answer (``ExtrusionCaliResult``): Studio writes it back
+        with the printer's own ``setting_id``, unit, slot, extruder and hotend
+        (``CaliPASaveAutoPanel`` → ``command_set_pa_calibration``).
         """
         fil = filament or json.loads(session.filaments_json)[0]
         client = printer_manager.get_client(session.printer_id)
@@ -1360,20 +1365,37 @@ class CalibrationService:
         push_value = payload.pa_k_value
         slot_selected = False
         if client and client.state.connected and push_value is not None:
+            wire = {
+                "setting_id": fil.get("setting_id") or "",
+                "extruder_id": int(fil.get("extruder_id", session.extruder_id) or 0),
+                "nozzle_pos": rack_pos,
+                "nozzle_sn": rack_sn,
+                "ams_id": 0,
+                "slot_id": 0,
+            }
+            if result is not None:
+                # The printer's own answer, as Studio forwards it (X2D: setting_id "",
+                # nozzle_pos 1, nozzle_sn "N/A"); a direct rack keeps its resolved hotend.
+                own_pos = getattr(result, "nozzle_pos_id", -1)
+                wire.update(
+                    setting_id=getattr(result, "setting_id", "") or "",
+                    extruder_id=int(getattr(result, "extruder_id", wire["extruder_id"])),
+                    ams_id=int(getattr(result, "ams_id", 0)),
+                    slot_id=int(getattr(result, "slot_id", 0)),
+                )
+                if rack_pos is None and isinstance(own_pos, int) and own_pos >= 0:
+                    wire.update(nozzle_pos=own_pos, nozzle_sn=getattr(result, "nozzle_sn", "") or "")
             client.extrusion_cali_set(
                 tray_id=fil["tray_id"],
                 k_value=push_value,
                 nozzle_diameter=str(session.nozzle_diameter),
                 nozzle_temp=fil.get("nozzle_temp", 220),
                 filament_id=fil["filament_id"],
-                setting_id=fil.get("setting_id") or "",
                 name=payload.name,
                 cali_idx=new_row.cali_idx if new_row.cali_idx is not None else -1,
                 nozzle_id=new_row.nozzle_id,
-                extruder_id=int(fil.get("extruder_id", session.extruder_id) or 0),
                 n_coef=(payload.pa_n_coef or 0.0) if payload.source == "auto" else "0.0",
-                nozzle_pos=rack_pos,
-                nozzle_sn=rack_sn,
+                **wire,
             )
 
             # Q3 fix: MANUAL path doesn't ship cali_idx — printer auto-assigns

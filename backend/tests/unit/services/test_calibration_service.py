@@ -988,6 +988,8 @@ async def test_an_unapplied_auto_result_is_still_written_to_the_printer(
             k_value=0.01943,
             n_coef=0.75,
             confidence=0,
+            nozzle_pos_id=1,
+            nozzle_sn="N/A",
         )
     ]
     mock_client.get_kprofiles = AsyncMock(
@@ -1005,6 +1007,10 @@ async def test_an_unapplied_auto_result_is_still_written_to_the_printer(
     assert len(rows) == 1 and rows[0].is_active is False
     mock_client.extrusion_cali_set.assert_called_once()
     mock_client.extrusion_cali_sel.assert_not_called()
+    # Written back as Studio does: the printer's own setting id, unit, slot and hotend.
+    sent = mock_client.extrusion_cali_set.call_args.kwargs
+    assert sent["setting_id"] == "" and (sent["ams_id"], sent["slot_id"], sent["extruder_id"]) == (0, 0, 1)
+    assert (sent["nozzle_pos"], sent["nozzle_sn"]) == (1, "N/A")
     await db_session.refresh(bound)
     assert bound.is_active is True
 

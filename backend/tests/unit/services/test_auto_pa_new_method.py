@@ -271,6 +271,44 @@ def test_the_command_is_studios_calibration_task():
     assert client.state.dispatched_subtask == "auto_pa_line_calib_mode"
 
 
+def test_the_k_write_is_studios_command_set_pa_calibration():
+    """Studio's save of the X2D's automatic result (capture 2026-12-03): the printer's own
+    unit, slot, hotend and setting id; ``slot_id`` always, ``cali_idx`` only for a row."""
+    client = _client()
+    client.extrusion_cali_set(
+        tray_id=0,
+        k_value=0.02,
+        filament_id="GFG99",
+        setting_id="",
+        name="Main Nozzle_Std_Brand PETG",
+        cali_idx=-1,
+        nozzle_id="HS00-0.4",
+        extruder_id=1,
+        n_coef=0.75,
+        nozzle_pos=1,
+        nozzle_sn="N/A",
+    )
+    entry = json.loads(client._client.publish.call_args.args[1])["print"]["filaments"][0]
+    assert entry == {
+        "ams_id": 0,
+        "extruder_id": 1,
+        "filament_id": "GFG99",
+        "k_value": "0.020000",
+        "n_coef": "0.750000",
+        "name": "Main Nozzle_Std_Brand PETG",
+        "nozzle_diameter": "0.4",
+        "nozzle_id": "HS00-0.4",
+        "nozzle_pos": 1,
+        "nozzle_sn": "N/A",
+        "setting_id": "",
+        "slot_id": 0,
+        "tray_id": 0,
+    }
+    client.extrusion_cali_set(tray_id=6, k_value=0.02, cali_idx=3, ams_id=1, slot_id=2)
+    entry = json.loads(client._client.publish.call_args.args[1])["print"]["filaments"][0]
+    assert (entry["cali_idx"], entry["ams_id"], entry["slot_id"]) == (3, 1, 2)
+
+
 def test_other_prints_keep_their_own_task_fields():
     client = _client()
     client.start_print(auto_pa_gate.AUTO_PA_TASK_FILE)  # not a calibration dispatch
