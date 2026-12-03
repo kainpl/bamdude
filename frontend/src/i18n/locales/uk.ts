@@ -3950,6 +3950,14 @@ export default {
     defaultView: 'Вигляд за замовчуванням',
     defaultViewDescription: 'Сторінка, яка відображається при відкритті додатку',
     currentVersion: 'Поточна версія',
+    licences: {
+      open: 'Ліцензії',
+      title: 'Ліцензії',
+      bamdude: 'Ліцензія BamDude',
+      thirdParty: 'Сторонні ліцензії',
+      notShipped: 'Ця установка не містить цього файла. Його несуть інсталятор Windows і Docker-образ; копія, запущена з вихідного коду, має лише ліцензію BamDude.',
+      loadFailed: 'Не вдалося завантажити файл.',
+    },
     // Notifications
     bedCooledThreshold: 'Поріг охолодження столу',
     pauseWarningMinutes: 'Випередження попередження про паузу',

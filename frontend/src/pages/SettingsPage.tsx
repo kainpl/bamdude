@@ -18,6 +18,7 @@ import type { AppSettings, AppSettingsUpdate, APIKey, CameraLightPolicy, SmartPl
 import { Card, CardContent, CardHeader } from '../components/Card';
 import { WLEDSettings } from '../components/WLEDSettings';
 import { LoadingBlock } from '../components/LoadingBlock';
+import { LicencesModal } from '../components/LicencesModal';
 import { CopyButton } from '../components/CopyButton';
 import { Button } from '../components/Button';
 import { Select } from '../components/Select';
@@ -418,6 +419,7 @@ export function SettingsPage() {
   const [showClearStorageConfirm, setShowClearStorageConfirm] = useState(false);
   const [showBulkPlugConfirm, setShowBulkPlugConfirm] = useState<'on' | 'off' | null>(null);
   const [showReleaseNotes, setShowReleaseNotes] = useState(false);
+  const [showLicences, setShowLicences] = useState(false);
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
   const [changePasswordData, setChangePasswordData] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [changePasswordLoading, setChangePasswordLoading] = useState(false);
@@ -2720,6 +2722,13 @@ export function SettingsPage() {
                   <div>
                     <p className="text-white">{t('settings.currentVersion')}</p>
                     <p className="text-sm text-bambu-gray">v{versionInfo?.version || '...'}</p>
+                    <button
+                      type="button"
+                      onClick={() => setShowLicences(true)}
+                      className="text-sm text-bambu-gray hover:text-white underline transition-colors"
+                    >
+                      {t('settings.licences.open')}
+                    </button>
                   </div>
                   <Button
                     variant="secondary"
@@ -7063,6 +7072,8 @@ export function SettingsPage() {
           onCancel={() => setShowBulkPlugConfirm(null)}
         />
       )}
+
+      {showLicences && <LicencesModal onClose={() => setShowLicences(false)} />}
 
       {/* Release Notes Modal */}
       {showReleaseNotes && updateCheck?.release_notes && (

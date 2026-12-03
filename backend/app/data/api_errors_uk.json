@@ -31,6 +31,7 @@
   "The printer's nozzle information has not been set. Set it on the printer before calibrating.": "Дані про сопло на принтері не задано. Задайте їх на принтері перед калібруванням.",
   "The selected nozzle diameter does not match the nozzle fitted on the printer. Check the nozzle settings and start the calibration again.": "Обраний діаметр сопла не збігається із соплом, встановленим на принтері. Перевірте налаштування сопла й запустіть калібрування знову.",
   "The selected nozzle type does not match the nozzle fitted on the printer. Check the nozzle settings and start the calibration again.": "Обраний тип сопла не збігається із соплом, встановленим на принтері. Перевірте налаштування сопла й запустіть калібрування знову.",
+  "This installation does not include this file.": "Ця установка не містить цього файла.",
   "This order is closed": "Це замовлення закрито",
   "Part stock changed. Review the current values and confirm again": "Залишки деталей змінилися. Перевірте поточні значення й підтвердьте ще раз.",
   "A completed order's lines cannot be reconfigured": "Позиції завершеного замовлення не можна переналаштувати",

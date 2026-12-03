@@ -14607,6 +14607,9 @@ export const api = {
 
   // Updates
   getVersion: () => request<VersionInfo>('/updates/version'),
+  /** BamDude's LICENSE or the installation's THIRD_PARTY_NOTICES.txt; 404 `notices_not_shipped` when it has none. */
+  getLicenceText: (kind: 'license' | 'third-party') =>
+    request<{ name: string; text: string }>(`/about/licenses/${kind}`),
   checkForUpdates: () => request<UpdateCheckResult>('/updates/check'),
   applyUpdate: (tagName?: string) =>
     request<{ success: boolean; message: string; target_ref?: string; status?: UpdateStatus; is_docker?: boolean; is_ha_addon?: boolean; is_windows_installer?: boolean }>('/updates/apply', {

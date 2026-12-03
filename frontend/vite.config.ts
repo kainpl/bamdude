@@ -61,6 +61,10 @@ export default defineConfig({
         target: 'safari16',
         outDir: '../static',
         emptyOutDir: true,
+        // The licences of the npm packages in the bundle, beside it: the
+        // installer and the Docker image put them into THIRD_PARTY_NOTICES.txt
+        // (scripts/third_party_notices.py), which fails without this file.
+        license: { fileName: 'third-party-licenses.md' },
         chunkSizeWarningLimit: 3000,
         rollupOptions: {
             output: {

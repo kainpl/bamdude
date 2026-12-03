@@ -3908,6 +3908,14 @@ export default {
     defaultView: 'Default View',
     defaultViewDescription: 'Page to show when opening the app',
     currentVersion: 'Current Version',
+    licences: {
+      open: 'Licences',
+      title: 'Licences',
+      bamdude: 'BamDude licence',
+      thirdParty: 'Third-party licences',
+      notShipped: 'This installation does not include this file. The Windows installer and the Docker image carry it; a copy run from the source code has only the BamDude licence.',
+      loadFailed: 'Could not load the file.',
+    },
     // Notifications
     bedCooledThreshold: 'Bed Cooled Threshold',
     pauseWarningMinutes: 'Pause heads-up lead time',
