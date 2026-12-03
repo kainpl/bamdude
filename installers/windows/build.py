@@ -12,9 +12,10 @@ Steps:
     4. Install ``requirements.lock`` into the embedded Python
     5. Build the React frontend (``frontend/npm run build``)
     6. Stage backend source + frontend bundle
-    7. Download NSSM
-    8. Download ffmpeg static build for Windows
-    9. Print "ready for ISCC" message
+    7. Stage the vendored NSSM
+    8. Download the pinned ffmpeg build (checked against its sha256)
+    9. Write LICENSE and THIRD_PARTY_NOTICES.txt into the install root
+   10. Print "ready for ISCC" message
 
 After this script succeeds, run::
 
@@ -26,6 +27,7 @@ to produce the final installer .exe under ``build/output/``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -75,9 +77,15 @@ PYTHON_EMBED_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/python-{
 #   f689ee9af94b00e9e3f0bb072b34caaf207f32dcb4f5782fc9ca351df9a06c97
 NSSM_VERSION = "2.24"
 
-# ffmpeg static build. BtbN's gyan-equivalent build is the most reliable
-# automated source. Pin to a release tag so builds are reproducible.
-FFMPEG_URL = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+# ffmpeg: the win64-gpl build of BtbN/FFmpeg-Builds for the FFmpeg 8.1.4 release (BtbN autobuild-2026-12-03-12-48,
+# commit 451e14d68f79cb7aa7916ff7f50961fc306ffb1f). GPL because timelapses are encoded with libx264. Served from
+# BamDude's own release, not BtbN's: BtbN deletes its dated builds, and a moving "latest" is not a build anyone can
+# name the source of. The sha256 is checked on every build, a cached archive included. licensing/components.json
+# names the same version and where its source is; a new pin changes both (test_windows_ffmpeg_pin.py).
+FFMPEG_VERSION = "8.1.4"
+FFMPEG_ARCHIVE = "ffmpeg-n8.1.4-win64-gpl-8.1.zip"
+FFMPEG_URL = f"https://github.com/kainpl/bamdude/releases/download/ffmpeg-win64-n{FFMPEG_VERSION}/{FFMPEG_ARCHIVE}"
+FFMPEG_SHA256 = "c20a76695d3f14e1a2fb5923782522d58ebda1937ec97c077ae39a5b388aa517"
 
 # get-pip.py for bootstrapping pip into the embedded distribution
 GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
@@ -155,6 +163,28 @@ def download(url: str, dest: Path) -> Path:
         time.sleep(pause)
 
     raise AssertionError("unreachable")  # pragma: no cover
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def download_verified(url: str, dest: Path, sha256: str) -> Path:
+    """``download`` for a pinned archive: a cached copy with other bytes is fetched again, a fetched one with other
+    bytes stops the build."""
+    if dest.exists() and sha256_of(dest) != sha256:
+        log(f"cached {dest.name} is not the pinned archive - downloading it again")
+        dest.unlink()
+    download(url, dest)
+    actual = sha256_of(dest)
+    if actual != sha256:
+        dest.unlink()
+        raise RuntimeError(f"{dest.name}: sha256 {actual} is not the pinned {sha256}")
+    return dest
 
 
 def unzip(zip_path: Path, dest: Path) -> None:
@@ -447,17 +477,47 @@ def stage_nssm() -> None:
 def stage_ffmpeg() -> None:
     target = STAGING / "bin"
     target.mkdir(parents=True, exist_ok=True)
-    zip_path = download(FFMPEG_URL, DOWNLOADS / "ffmpeg-win64-gpl.zip")
+    zip_path = download_verified(FFMPEG_URL, DOWNLOADS / FFMPEG_ARCHIVE, FFMPEG_SHA256)
+    # Extracted afresh from the verified archive every time: a directory left by an earlier pin is not this one.
     extract = DOWNLOADS / "ffmpeg-extracted"
-    if not extract.exists():
-        unzip(zip_path, extract)
-    src = next(extract.rglob("bin/ffmpeg.exe"))
-    log(f"staging ffmpeg.exe from {src}")
-    shutil.copy(src, target / "ffmpeg.exe")
-    # ffprobe is used by some camera/timelapse paths
-    ffprobe = next(extract.rglob("bin/ffprobe.exe"), None)
-    if ffprobe is not None:
-        shutil.copy(ffprobe, target / "ffprobe.exe")
+    if extract.exists():
+        shutil.rmtree(extract)
+    unzip(zip_path, extract)
+    # ffprobe is used by the camera and timelapse paths: both are required.
+    for exe in ("ffmpeg.exe", "ffprobe.exe"):
+        src = next(extract.rglob(f"bin/{exe}"), None)
+        if src is None:
+            raise RuntimeError(f"{FFMPEG_ARCHIVE} has no bin/{exe}")
+        log(f"staging {exe} from {src}")
+        shutil.copy(src, target / exe)
+
+
+def stage_notices(python_dir: Path) -> None:
+    """BamDude's LICENSE and THIRD_PARTY_NOTICES.txt into the install root ({app}).
+
+    The notices are written by the embedded Python itself, over its own site-packages, after everything else is
+    staged: they name what the payload carries (scripts/third_party_notices.py). A package without a licence text
+    stops the build there."""
+    shutil.copy(REPO_ROOT / "LICENSE", STAGING / "LICENSE")
+    subprocess.run(
+        [
+            str(python_dir / "python.exe"),
+            str(REPO_ROOT / "scripts" / "third_party_notices.py"),
+            "--platform",
+            "windows",
+            "--payload-root",
+            str(STAGING),
+            "--site-packages",
+            str(python_dir / "Lib" / "site-packages"),
+            "--frontend-licences",
+            str(STAGING / "app" / "static" / "third-party-licenses.md"),
+            "--bamdude-version",
+            _resolve_installer_version(),
+            "--out",
+            str(STAGING / "THIRD_PARTY_NOTICES.txt"),
+        ],
+        check=True,
+    )
 
 
 def stage_render_runtime() -> None:
@@ -805,6 +865,8 @@ def main(argv: list[str] | None = None) -> int:
     if problems:
         raise RuntimeError(f"the CAD payload is not exact: {', '.join(problems[:10])}")
     _report_sizes(bundle)
+    # Before the version include: the notices are installed too, and the longest-path bound counts every staged file.
+    stage_notices(python_dir)
     write_version_file()
 
     log("")

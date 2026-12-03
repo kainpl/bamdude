@@ -179,6 +179,10 @@ Source: "build\staging\bin\*"; DestDir: "{app}\bin"; Flags: recursesubdirs ignor
 Source: "service\*"; DestDir: "{app}\service"; Flags: recursesubdirs ignoreversion
 ; Version stamp
 Source: "build\staging\VERSION"; DestDir: "{app}"; Flags: ignoreversion
+; BamDude's licence and the third-party notices (scripts/third_party_notices.py),
+; at the install root where a person looks for them; Settings shows the same files.
+Source: "build\staging\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "build\staging\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; App icon — used by UninstallDisplayIcon (Add/Remove Programs) and the
 ; Start Menu / desktop shortcuts. Lives at the install root so the
 ; UninstallDisplayIcon path stays stable when the [Files] tree changes.
