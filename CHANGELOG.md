@@ -9,6 +9,7 @@
 
 ### Changed
 
+- **The filament catalog follows Bambu Studio 02.09.02.62.** BamDude's list of Bambu filaments and their presets gains the H3C and P3C presets (320 in all), Bambu PLA Palette, Bambu TPU 75A (2.85 mm) and Generic TPU (2.85 mm); the one preset Studio dropped (Bambu PLA Glow on the X2D's 0.2 mm nozzle) is gone.
 - The Docker image and native installs no longer carry the ruff linter, which BamDude never used at runtime.
 - The Filament Calibration wizard's sign-off downloads are gone — the `POST /printers/{id}/calibration/slice-only` and `/bake-only` endpoints and the "verification" mode state that offered a sliced 3MF to compare with the desktop slicer. Every calibration mode prints through the wizard.
 - **A calibration print takes the same print options as any other print.** The wizard's options panel follows the printer model as the print dialog does — the off / on / auto choices, nozzle offset calibration on two-nozzle printers — and the preheat choices now reach the print instead of being dropped. On a two-nozzle printer the left extruder is listed first.

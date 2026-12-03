@@ -27,7 +27,7 @@ Current sources:
 
 | File | Source | Tag |
 |---|---|---|
-| `bambu.json` | BambuStudio | v02.08.02.61 |
+| `bambu.json` | BambuStudio | v02.09.02.62 |
 | `orca.json` | OrcaSlicer | v2.4.2 |
 | `orca_filament_ids.json` | OrcaSlicer | v2.5.0 |
 

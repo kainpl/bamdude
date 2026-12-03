@@ -190,9 +190,12 @@ def test_shipped_bambu_catalog_golden():
     preset = next(p for p in data["presets"] if p["setting_id"] == "GFSG99_00")
     assert preset["filament_id"] == "GFG99"
     assert "Bambu Lab A1 mini 0.4 nozzle" in preset["compatible_printers"]
-    # 2026-08-22 cross-validation: the live Bambu cloud public listing carries
-    # exactly 1928 filament rows — the distilled count matches it.
-    assert len(data["presets"]) == 1928
+    # 2026-08-22 cross-validation: the live Bambu cloud public listing carried
+    # exactly 1928 filament rows at v02.08.02.61 — the distilled count matched it.
+    # v02.09.02.62 (2026-12-03) adds 320 presets, almost all for H3C and P3C, and
+    # drops one (Bambu PLA Glow @BBL X2D 0.2 nozzle). A count change means a
+    # re-distill: pin the new count here only together with that catalog.
+    assert len(data["presets"]) == 2247
 
 
 def test_shipped_orca_catalog_golden():
