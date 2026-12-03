@@ -765,8 +765,12 @@ def _patch_project_settings_for_calibration(
         data = {}
     for key in _IDENTITY_KEYS_TO_STRIP:
         data.pop(key, None)
-    if patch:
-        data.update(patch)
+    for key, value in (patch or {}).items():
+        # ``None`` removes the base's key (a value the slicer must compute itself).
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
     if bed_type:
         data["curr_bed_type"] = bed_type
     data["compatible_printers"] = []

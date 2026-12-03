@@ -587,6 +587,7 @@ class CalibrationService:
                 elif auto_pa:
                     bake_bytes, process_json = await _bake_auto_pa_line(
                         db=db,
+                        svc=svc,
                         printer_id=printer_id,
                         printer_json=printer_json,
                         process_json=process_json,
@@ -1481,9 +1482,26 @@ def _resolved_rack_hotend(client, fil: dict) -> tuple[int | None, str | None]:
     return int(pos), sn
 
 
+async def _effective_values(svc, profile_json: str, category: str) -> dict:
+    """A preset's effective values as the sidecar resolves them (a Standard pick is only an
+    ``inherits`` stub here), falling back to the JSON itself."""
+    try:
+        own = json.loads(profile_json)
+    except (ValueError, TypeError):
+        own = {}
+    own = own if isinstance(own, dict) else {}
+    try:
+        resolved = await svc.resolve_profile(profile_json, category)
+    except Exception:  # noqa: BLE001 — the values only tune a speed; the slice still runs
+        logger.warning("auto PA: could not resolve the %s preset's values; using the preset as sent", category)
+        return own
+    return {**(resolved.values or {}), **own} if resolved.values else own
+
+
 async def _bake_auto_pa_line(
     *,
     db: AsyncSession,
+    svc,
     printer_id: int,
     printer_json: str,
     process_json: str,
@@ -1509,10 +1527,9 @@ async def _bake_auto_pa_line(
     printer_row = await db.get(PrinterModel, printer_id)
     model = printer_row.model if printer_row else None
     extruder_count = 2 if is_dual_nozzle_model(model) else 1
-    try:
-        process = json.loads(process_json)
-    except (ValueError, TypeError):
-        process = {}
+    # Studio reads these from the full config it built out of the presets; a Standard
+    # preset is a stub here, so its values come from the sidecar that will slice it.
+    process = await _effective_values(svc, process_json, "process")
     try:
         printer = json.loads(printer_json)
     except (ValueError, TypeError):
@@ -1527,10 +1544,7 @@ async def _bake_auto_pa_line(
     # Each filament's max volumetric speed comes from its own preset, as Studio's
     # ``get_preset_info`` reads it (the wizard's numbers are defaults for a sliced mode).
     for fp, fj in zip(filaments_payload, filament_jsons, strict=False):
-        try:
-            filament = json.loads(fj)
-        except (ValueError, TypeError):
-            filament = {}
+        filament = await _effective_values(svc, fj, "filament")
         extruder_id = int(fp.get("extruder_id") or 0)
         value = filament_max_volumetric_speed(
             filament if isinstance(filament, dict) else {},
@@ -1564,6 +1578,9 @@ async def _bake_auto_pa_line(
                 max_volumetric_speed=float(fp.get("max_volumetric_speed") or 0),
             )
         )
+    option_keys: set[str] = set()
+    for fj in filament_jsons:
+        option_keys.update(await _effective_values(svc, fj, "filament"))
     bed = parse_bed_bbox_from_printer_json(printer_json) or bed_bbox_for_model(model) or (0.0, 0.0, 256.0, 256.0)
     bake = build_auto_pa_line_3mf(
         asset_path=ASSET_ROOT / "pressure_advance" / auto_pa_gate.new_auto_asset(extruder_count),
@@ -1574,6 +1591,7 @@ async def _bake_auto_pa_line(
         nozzle_volume_type=nozzle_volume_type,
         bed_bbox=bed,
         bed_type=bed_type,
+        filament_option_keys=option_keys,
     )
     return bake, overridden_json
 

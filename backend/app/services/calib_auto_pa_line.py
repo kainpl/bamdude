@@ -19,6 +19,15 @@ ports what Studio does to the model and the configuration before slicing:
 The flush volume matrix is NOT computed here: Studio's own CLI recomputes it with
 the same ``FlushVolCalculator`` when the 3MF carries none (``BambuStudio.cpp``), so
 the template's matrix is dropped instead.
+
+⚠️ **The template's ``project_settings.config`` is not used.** It is an 8-filament
+A1 / H2D project; Studio discards it too (``construct_full_config`` builds the
+config from the presets). Its per-filament lists (``filament_is_support`` and
+eighty-odd others) disagree with the calibrated filament count, and the CLI refuses
+such a file (``filament_is_support's count 8 not equal to filament_colour's size 1``,
+seen on the owner's X2D). The project base is the writer's single-filament default
+(the ``pa_pattern`` scaffold, as for the bare Flow Rate templates); with more than
+one filament, every list whose key is a filament preset option is repeated per filament.
 """
 
 from __future__ import annotations
@@ -238,9 +247,37 @@ def _model_bbox_xy(zf: zipfile.ZipFile) -> tuple[float, float, float, float]:
     return min(xs), max(xs), min(ys), max(ys)
 
 
-def _prepare_template(template: bytes, *, printable_ids: set[str], shift: tuple[float, float]) -> bytes:
-    """Per-item ``printable`` and the plate-centring shift; object-level ``extruder``
-    removed (re-set per calibrated object); the template's flush matrix dropped."""
+def _plate_filament_maps(text: str, filament_map: list[str]) -> str:
+    """The plate's own filament map, set to the calibrated one.
+
+    Studio slices on a fresh plate, so the map comes from its full config alone. The
+    CLI instead reads the plate's ``filament_maps`` from ``model_settings.config``
+    and prefers it in Manual mode — the dual template ships ``1 1 1 1 2 2 2 2``,
+    which would send a right-extruder filament to the left one.
+    """
+
+    def plate(m: re.Match) -> str:
+        body = m.group(0)
+        body = re.sub(r'\n\s*<metadata key="filament_maps?" value="[^"]*"/>', "", body)
+        body = re.sub(r'\n\s*<metadata key="filament_map_mode" value="[^"]*"/>', "", body)
+        anchor = re.search(r'\n(\s*)<metadata key="plater_id"[^>]*/>', body)
+        if anchor is None:
+            return body
+        indent = anchor.group(1)
+        rows = (
+            f'\n{indent}<metadata key="filament_map_mode" value="Manual"/>'
+            f'\n{indent}<metadata key="filament_maps" value="{" ".join(filament_map)}"/>'
+        )
+        return body[: anchor.end()] + rows + body[anchor.end() :]
+
+    return re.sub(r"<plate>.*?</plate>", plate, text, flags=re.DOTALL)
+
+
+def _prepare_template(
+    template: bytes, *, printable_ids: set[str], shift: tuple[float, float], filament_map: list[str]
+) -> bytes:
+    """Per-item ``printable`` and the plate-centring shift; every ``extruder`` row
+    removed (objects' re-set per calibrated object); the plate's filament map set to ours."""
     out = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(template)) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
         for name in src.namelist():
@@ -261,17 +298,27 @@ def _prepare_template(template: bytes, *, printable_ids: set[str], shift: tuple[
                 data = _ITEM.sub(item, text).encode("utf-8")
             elif name == "Metadata/model_settings.config":
                 text = data.decode("utf-8")
-                # Object-level rows sit before the first <part>; parts carry none here.
-                text = re.sub(
-                    r'\n\s*<metadata key="extruder" value="[^"]*"/>(?=\s*\n\s*<metadata face_count)', "", text
-                )
-                data = text.encode("utf-8")
+                # Studio sets each calibrated object's extruder and erases its parts' own
+                # (the template's parts name 1 / 2); the object rows are re-set by override.
+                text = re.sub(r'\n\s*<metadata key="extruder" value="[^"]*"/>', "", text)
+                data = _plate_filament_maps(text, filament_map).encode("utf-8")
             elif name == "Metadata/project_settings.config":
-                settings = json.loads(data.decode("utf-8"))
-                settings.pop("flush_volumes_matrix", None)
-                data = json.dumps(settings, indent=4).encode("utf-8")
+                # Not carried: the writer composes the single-filament default base.
+                continue
             dst.writestr(name, data)
     return out.getvalue()
+
+
+def _repeat_filament_lists(count: int, filament_option_keys) -> dict:
+    """The single-filament base's filament-option lists, one block per filament."""
+    from backend.app.services.calib_3mf_writer import _read_pa_pattern_project_settings
+
+    base = json.loads(_read_pa_pattern_project_settings())
+    return {
+        key: list(value) * count
+        for key, value in base.items()
+        if key in filament_option_keys and isinstance(value, list)
+    }
 
 
 def build_auto_pa_line_3mf(
@@ -284,6 +331,7 @@ def build_auto_pa_line_3mf(
     nozzle_volume_type: str,
     bed_bbox: tuple[float, float, float, float],
     bed_type: str | None = None,
+    filament_option_keys: set[str] | frozenset[str] = frozenset(),
 ) -> bytes:
     """Bake the ``auto_pa_line_*`` template for the calibrated filaments.
 
@@ -304,19 +352,6 @@ def build_auto_pa_line_3mf(
         origin_x + size_x / 2 - (min_x + max_x) / 2,
         origin_y + size_y / 2 - (min_y + max_y) / 2,
     )
-    printable_ids = {object_ids[f.model_index] for f in ordered}
-    prepared = _prepare_template(template, printable_ids=printable_ids, shift=shift)
-
-    overrides = [
-        ObjectOverride(
-            object_id=int(object_ids[f.model_index]),
-            config={
-                "extruder": str(number),
-                "outer_wall_speed": ",".join(outer_wall_speeds.get(f.model_index, [])) or "200",
-            },
-        )
-        for number, f in enumerate(ordered, start=1)
-    ]
 
     def extruder_index(physical: int) -> int:
         for index, value in enumerate(physical_extruder_map):
@@ -331,6 +366,20 @@ def build_auto_pa_line_3mf(
         filament_map.append(str(idx + 1))
         if idx < len(volumes):
             volumes[idx] = nozzle_volume_name(nozzle_volume_type)
+
+    printable_ids = {object_ids[f.model_index] for f in ordered}
+    prepared = _prepare_template(template, printable_ids=printable_ids, shift=shift, filament_map=filament_map)
+
+    overrides = [
+        ObjectOverride(
+            object_id=int(object_ids[f.model_index]),
+            config={
+                "extruder": str(number),
+                "outer_wall_speed": ",".join(outer_wall_speeds.get(f.model_index, [])) or "200",
+            },
+        )
+        for number, f in enumerate(ordered, start=1)
+    ]
     project_patch = {
         "filament_map_mode": "Manual",
         "filament_map": filament_map,
@@ -339,7 +388,12 @@ def build_auto_pa_line_3mf(
         "filament_ids": [f.filament_id for f in ordered],
         "multi_nozzle_diameter_mode": "0",
         "filament_diameter_map": [""] * len(ordered),
+        # The base's one-filament matrix would stand for N filaments on one extruder;
+        # absent, the CLI computes it with Studio's own calculator.
+        "flush_volumes_matrix": None,
     }
+    if len(ordered) > 1:
+        project_patch = {**_repeat_filament_lists(len(ordered), filament_option_keys), **project_patch}
     return write_calibration_3mf(
         geometry_bytes=prepared,
         geometry_kind="3mf",

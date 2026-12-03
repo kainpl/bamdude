@@ -160,6 +160,25 @@ def test_calibrated_object_gets_its_filament_and_speed():
     assert project["filament_map"] == ["1", "2"]  # physical 1 -> index 0, physical 0 -> index 1
     # The CLI recomputes the flush matrix with Studio's own calculator when none is given.
     assert "flush_volumes_matrix" not in project
+    # The CLI prefers the plate's own map in Manual mode; the template's 8-entry map is replaced.
+    plate = re.search(r"<plate>(.*?)</plate>", settings, re.S).group(1)
+    assert re.findall(r'key="filament_maps?" value="([^"]*)"', plate) == ["1 2"]
+    assert plate.count('key="filament_map_mode" value="Manual"') == 1
+    # Studio erases the parts' own extruder (the template's parts name 1 / 2).
+    for part in re.findall(r"<part .*?</part>", settings, re.S):
+        assert 'key="extruder"' not in part
+
+
+def test_one_filament_extruder_by_plate_map():
+    # The right extruder (physical 0 -> index 1) of the dual template: the plate map is "2".
+    z = _build(filaments=[AutoPaFilament(4, 0, "#FF0000", "GFG99", 12.0)], outer_wall_speeds={4: ["147", "200"]})
+    settings = z.read("Metadata/model_settings.config").decode()
+    plate = re.search(r"<plate>(.*?)</plate>", settings, re.S).group(1)
+    assert re.findall(r'key="filament_maps" value="([^"]*)"', plate) == ["2"]
+    project = json.loads(z.read("Metadata/project_settings.config"))
+    assert project["filament_map"] == ["2"]
+    assert len(project["filament_colour"]) == 1
+    assert "flush_volumes_matrix" not in project
 
 
 def test_single_template_and_object_range():
