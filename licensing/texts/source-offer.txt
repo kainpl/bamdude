@@ -1,0 +1,16 @@
+Source code of GPL and LGPL components
+--------------------------------------
+
+Some components of this distribution are licensed under the GNU General
+Public License (version 2 or 3) or the GNU Lesser General Public License and
+are distributed here in binary form. Where to get the complete corresponding
+source code of each is written beside it in this file.
+
+In addition, for at least three years after this version of BamDude was last
+distributed, the BamDude project will give any third party, on request, a
+complete machine-readable copy of the corresponding source code of those
+components, on a medium customarily used for software interchange, for a
+charge no more than the cost of physically performing that distribution.
+To ask, open an issue at https://github.com/kainpl/bamdude/issues naming the
+BamDude version, the distribution (Windows installer, or Docker image and its
+architecture) and the component.

@@ -1,0 +1,136 @@
+{
+  "_comment": "Third-party components BamDude ships that no package database describes. Read by scripts/third_party_notices.py. 'texts' are files under licensing/; 'payload_texts' are globs under the distribution's own root (the Windows staging tree, or / in the Docker image), per platform where they differ. 'version_from' is 'python' (the interpreter running the generator) or 'node' (backend/app/data/render_runtime.json).",
+  "components": [
+    {
+      "name": "Python",
+      "version_from": "python",
+      "license": "PSF-2.0 (and the licences of the parts Python includes, in the same file)",
+      "platforms": ["windows", "docker"],
+      "where": {"windows": "python\\", "docker": "/usr/local (from the python:3.12-slim-trixie base image)"},
+      "source": "https://www.python.org/downloads/source/ (the release of the same version)",
+      "payload_texts": {"windows": ["python/LICENSE.txt"], "docker": ["usr/local/lib/python3.*/LICENSE.txt"]}
+    },
+    {
+      "name": "Node.js",
+      "version_from": "node",
+      "license": "MIT (and the licences of the parts Node.js includes, in the same file)",
+      "platforms": ["windows", "docker"],
+      "where": {"windows": "app\\runtime\\node\\", "docker": "/app/runtime/node/"},
+      "source": "https://nodejs.org/dist/ (node-<version>.tar.xz of the same version)",
+      "payload_texts": ["app/runtime/node/**/LICENSE"]
+    },
+    {
+      "name": "FFmpeg",
+      "version": "8.1.4",
+      "license": "GPL-3.0-or-later (a build with GPL libraries; libx264 among them)",
+      "platforms": ["windows"],
+      "where": {"windows": "bin\\ffmpeg.exe, bin\\ffprobe.exe"},
+      "source": "FFmpeg 8.1.4: https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz (git tag n8.1.4 of https://git.ffmpeg.org/ffmpeg.git). The binaries are the win64-gpl build of BtbN/FFmpeg-Builds, autobuild-2026-12-03-12-48, commit 451e14d68f79cb7aa7916ff7f50961fc306ffb1f: https://github.com/BtbN/FFmpeg-Builds/tree/451e14d68f79cb7aa7916ff7f50961fc306ffb1f - its scripts.d/ names the exact source of every library built in. BamDude's copy of that archive: https://github.com/kainpl/bamdude/releases/tag/ffmpeg-win64-n8.1.4",
+      "texts": ["texts/GPL-3.0.txt"]
+    },
+    {
+      "name": "NSSM",
+      "version": "2.24",
+      "license": "Public domain",
+      "platforms": ["windows"],
+      "where": {"windows": "bin\\nssm.exe"},
+      "source": "https://nssm.cc/release/nssm-2.24.zip (source included)",
+      "texts": ["texts/NSSM.txt"]
+    },
+    {
+      "name": "Microsoft Visual C++ runtime",
+      "version": "2015-2022 Redistributable",
+      "license": "Microsoft Software License Terms (Distributable Code)",
+      "platforms": ["windows"],
+      "where": {"windows": "python\\vcruntime140.dll, python\\vcruntime140_1.dll, python\\msvcp140.dll"},
+      "source": "Not open source.",
+      "texts": ["texts/Microsoft-VC-Runtime.txt"]
+    },
+    {
+      "name": "Inno Setup",
+      "version": "6",
+      "license": "Inno Setup License",
+      "platforms": ["windows"],
+      "where": {"windows": "the installer and unins000.exe"},
+      "source": "https://github.com/jrsoftware/issrc",
+      "texts": ["texts/InnoSetup.txt"]
+    },
+    {
+      "name": "Tailscale",
+      "version": "as in the Debian package list below",
+      "license": "BSD-3-Clause",
+      "platforms": ["docker"],
+      "where": {"docker": "/usr/bin/tailscale, /usr/sbin/tailscaled (from pkgs.tailscale.com, not from Debian)"},
+      "source": "https://github.com/tailscale/tailscale (the tag v<version> of the package's version)",
+      "texts": ["texts/Tailscale-BSD-3-Clause.txt"]
+    },
+    {
+      "name": "Inter (font)",
+      "version": "as shipped",
+      "license": "OFL-1.1",
+      "platforms": ["windows", "docker"],
+      "where": {"windows": "app\\static\\fonts\\", "docker": "/app/static/fonts/"},
+      "source": "https://github.com/rsms/inter",
+      "texts": ["texts/Inter-OFL-1.1.txt"]
+    },
+    {
+      "name": "Arimo (font)",
+      "version": "as shipped",
+      "license": "OFL-1.1",
+      "platforms": ["windows", "docker"],
+      "where": {"windows": "app\\backend\\app\\data\\fonts\\", "docker": "/app/backend/app/data/fonts/"},
+      "source": "https://github.com/googlefonts/Arimo",
+      "payload_texts": ["app/backend/app/data/fonts/OFL.txt"]
+    },
+    {
+      "name": "Bambu Studio and OrcaSlicer resources",
+      "version": "the tags recorded in each folder's README",
+      "license": "AGPL-3.0 (the licence of BamDude itself; see LICENSE)",
+      "platforms": ["windows", "docker"],
+      "where": {"windows": "app\\backend\\app\\data\\ (printers, calib_assets, hms, filament_catalog), app\\static\\img\\addons\\", "docker": "/app/backend/app/data/ (printers, calib_assets, hms, filament_catalog), /app/static/img/addons/"},
+      "source": "https://github.com/bambulab/BambuStudio and https://github.com/SoftFever/OrcaSlicer; BamDude's copies are in https://github.com/kainpl/bamdude",
+      "note": "Printer configurations, calibration models and G-code, HMS message texts, the filament catalogue and the add-on images are copied or derived from these projects."
+    },
+    {
+      "name": "HMS messages from Bambu Lab's HMS service",
+      "version": "as imported",
+      "license": "No licence stated",
+      "platforms": ["windows", "docker"],
+      "where": {"windows": "app\\backend\\app\\data\\hms\\ and hms_actions.json", "docker": "/app/backend/app/data/hms/ and hms_actions.json"},
+      "source": "Bambu Lab's public HMS service",
+      "note": "For the printer models Bambu Studio does not cover, the HMS message texts and action names come from Bambu Lab's public HMS service, together with BamDude's Ukrainian translations of them."
+    },
+    {
+      "name": "three-slicer toolpath renderer",
+      "version": "0.1.1",
+      "license": "AGPL-3.0-or-later (see LICENSE)",
+      "platforms": ["windows", "docker"],
+      "where": {"windows": "app\\backend\\app\\data\\part_render\\part-render.mjs and the web interface", "docker": "/app/backend/app/data/part_render/part-render.mjs and the web interface"},
+      "source": "https://github.com/kimgh06/Web_Three_Slicer, itself a port of OrcaSlicer's libvgcode (https://github.com/SoftFever/OrcaSlicer)"
+    },
+    {
+      "name": "STEP preview component (OCP, Open CASCADE and the libraries they carry)",
+      "version": "see its own notices",
+      "license": "see its own notices",
+      "platforms": ["windows", "docker"],
+      "where": {"windows": "app\\runtime\\step-preview\\", "docker": "/app/runtime/step-preview/"},
+      "source": "Its notices list the source of every part; the source bundle is attached to every BamDude release as bamdude-step-preview-sources-<id>.tar.",
+      "note": "Notices: app/backend/app/data/step_runtime_notices.json and app/backend/app/data/step_runtime_notices/."
+    },
+    {
+      "name": "AI client packages",
+      "version": "BamDude's own",
+      "license": "AGPL-3.0 (see LICENSE)",
+      "platforms": ["windows", "docker"],
+      "where": {"windows": "app\\integrations\\ai-plugins\\dist\\", "docker": "/app/integrations/ai-plugins/dist/"},
+      "source": "https://github.com/kainpl/bamdude",
+      "note": "Each archive carries THIRD_PARTY_NOTICES.json with the licences of the npm packages bundled into it."
+    }
+  ],
+  "package_texts": {
+    "_comment": "Licence texts for Python packages that ship none of their own (or only a pointer to one).",
+    "certifi": ["texts/MPL-2.0.txt"],
+    "zigpy-ziggurat": ["texts/Apache-2.0.txt"]
+  },
+  "debian_not_from_debian": ["tailscale"]
+}

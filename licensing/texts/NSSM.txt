@@ -1,0 +1,5 @@
+NSSM - the Non-Sucking Service Manager, version 2.24
+https://nssm.cc/
+
+NSSM is public domain. You may unconditionally use it and/or its source code
+for any purpose you wish.

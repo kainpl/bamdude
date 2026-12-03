@@ -1,0 +1,9 @@
+Microsoft Visual C++ Runtime
+
+vcruntime140.dll, vcruntime140_1.dll and msvcp140.dll beside python.exe are
+files of the Microsoft Visual C++ 2015-2022 Redistributable. They are
+Distributable Code under the Microsoft Software License Terms for Microsoft
+Visual Studio, which allow them to be distributed with an application:
+https://visualstudio.microsoft.com/license-terms/
+https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files
+Copyright (c) Microsoft Corporation. All rights reserved.
