@@ -6611,7 +6611,28 @@ export interface AssemblyPart {
 }
 
 /** One printer model the project is assembled for: its three presets and the nozzle. */
+export type AssemblyProcessOverrides = {
+  layer_height?: number;
+  wall_loops?: number;
+  top_shell_layers?: number;
+  bottom_shell_layers?: number;
+  top_shell_thickness?: number;
+  bottom_shell_thickness?: number;
+  sparse_infill_pattern?: string;
+  sparse_infill_density?: number;
+  brim_type?: string;
+  brim_width?: number;
+  enable_support?: boolean;
+  support_type?: string;
+  support_on_build_plate_only?: boolean;
+  support_threshold_angle?: number;
+  top_surface_pattern?: string;
+  bottom_surface_pattern?: string;
+  seam_position?: string;
+};
+
 export interface AssemblyTarget {
+  process_overrides?: AssemblyProcessOverrides;
   printer_preset: PresetRef;
   process_preset: PresetRef;
   filament_preset: PresetRef;
@@ -6650,7 +6671,7 @@ export interface AssemblyRecordResponse {
   set_id: string;
   base_name: string;
   parts: { name: string; quantity: number; fill: boolean; orientation: AssemblyOrientation }[];
-  printer: { printer: PresetRef; process: PresetRef; filament: PresetRef; nozzle: number; model: string; bed_type?: string | null };
+  printer: { printer: PresetRef; process: PresetRef; filament: PresetRef; nozzle: number; model: string; bed_type?: string | null; process_overrides?: AssemblyProcessOverrides };
   layout: AssemblyLayout;
   plates: { plate: number; counts: Record<string, number>; fill: boolean }[];
   set_files: { id: number; filename: string }[];
@@ -6668,6 +6689,7 @@ export interface AssemblyPrinterResult {
   status: 'ok' | 'failed' | 'partial';
   reason: string;
   detail: string;
+  reason_args?: Record<string, string | number>;
   parts: AssemblyRejectedPart[];
   files: { library_file_id: number; name: string; plate: number | null; fallback_reason: string | null }[];
   plates: { plate: number; picture: string | null; counts: Record<string, number>; fill: boolean }[];

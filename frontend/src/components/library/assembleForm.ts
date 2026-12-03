@@ -4,6 +4,7 @@
  */
 import type {
   AssemblyLayout,
+  AssemblyProcessOverrides,
   AssemblyOrientation,
   AssemblyRecordResponse,
   AssemblyRequest,
@@ -18,6 +19,19 @@ import { bedPlateForSlicer, isBedType, rememberedBedPlate } from '../slicing-set
 export const MAX_COPIES = 2000;
 export const MAX_TARGETS = 8;
 export const MAX_SPACING = 50;
+
+// Bounds of the numeric batch fields; keep the same bounds as AssemblyProcessOverrides on the server.
+export const BATCH_NUMERIC_BOUNDS: Partial<Record<keyof AssemblyProcessOverrides, [min: number, max: number, integer?: true]>> = {
+  layer_height: [0.01, 1],
+  wall_loops: [0, 100, true],
+  top_shell_layers: [0, 100, true],
+  bottom_shell_layers: [0, 100, true],
+  top_shell_thickness: [0, 100],
+  bottom_shell_thickness: [0, 100],
+  sparse_infill_density: [0, 100],
+  brim_width: [0, 100],
+  support_threshold_angle: [0, 90, true],
+};
 
 export const ORIENTATIONS: AssemblyOrientation[] = ['as_is', 'x+90', 'x-90', 'y+90', 'y-90', 'x180'];
 export const ROTATION_STEPS: AssemblyRotationStep[] = [-1, 0, 180, 90, 45, 15, 5];
@@ -43,6 +57,7 @@ export interface TargetRow {
 
 export interface AssembleForm {
   name: string;
+  processOverrides?: AssemblyProcessOverrides;
   parts: PartRow[];
   targets: TargetRow[];
   /** Text, as typed: an input that parses on every key stroke cannot hold "2." */
@@ -54,7 +69,7 @@ export interface AssembleForm {
   longSearch?: boolean;
 }
 
-export type FormIssue = 'name' | 'targets' | 'quantity' | 'copies' | 'spacing';
+export type FormIssue = 'name' | 'targets' | 'quantity' | 'copies' | 'spacing' | 'process';
 
 let nextKey = 0;
 
@@ -99,6 +114,7 @@ export function initialForm(files: { id: number; filename: string }[]): Assemble
 export function formFromRecord(record: AssemblyRecordResponse): AssembleForm {
   return {
     name: record.base_name,
+    processOverrides: record.printer.process_overrides ?? {},
     parts: record.parts.map((part) => ({
       name: part.name,
       quantity: part.quantity,
@@ -154,6 +170,14 @@ export function validate(form: AssembleForm): FormIssue[] {
   } else if (totalCopies(form) > MAX_COPIES) {
     issues.push('copies');
   }
+  const invalidProcess = Object.entries(form.processOverrides ?? {}).some(([key, value]) => {
+    const bounds = BATCH_NUMERIC_BOUNDS[key as keyof AssemblyProcessOverrides];
+    if (!bounds) return false;
+    const [min, max, integer] = bounds;
+    return typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max
+      || (integer && !Number.isInteger(value));
+  });
+  if (invalidProcess) issues.push('process');
   if (parseSpacing(form.spacing) === null) issues.push('spacing');
   return issues;
 }
@@ -183,6 +207,7 @@ export function toRequest(form: AssembleForm, slicer: SlicerKind | null = null):
       filament_preset: target.filament as PresetRef,
       nozzle: target.nozzle,
       bed_type: bedPlateForSlicer(target.bedType, slicer),
+      ...(Object.keys(form.processOverrides ?? {}).length ? { process_overrides: form.processOverrides } : {}),
     })),
     layout: layoutOf(form),
     name: form.name.trim(),

@@ -1,0 +1,125 @@
+import json
+from copy import deepcopy
+
+import pytest
+from platenest import Zone
+from pydantic import ValidationError
+
+from backend.app.schemas.assembly_process import AssemblyProcessOverrides
+from backend.app.services.assembly.presets import FlatPreset
+from backend.app.services.assembly.settings import (
+    LayerHeightLimitsUnknown,
+    LayerHeightOutOfRange,
+    ProcessValueUnsupported,
+    compose_project_settings,
+)
+from backend.app.services.assembly.zone import reserve_brim, reserve_overridden_brim
+
+
+def preset(slot, values):
+    return FlatPreset(slot, slot, values, "base", ())
+
+
+def test_overrides_preserve_machine_and_material_and_design_intent():
+    machine = preset(
+        "printer",
+        {
+            "min_layer_height": ["0.08"],
+            "max_layer_height": ["0.28"],
+            "nozzle_diameter": ["0.4"],
+            "machine_max_acceleration_x": ["10000"],
+        },
+    )
+    process = preset("process", {"layer_height": "0.2", "wall_loops": "3", "sparse_infill_density": "10%"})
+    filament = preset("filament", {"nozzle_temperature": ["245"]})
+    original = deepcopy(process.flat)
+    overrides = AssemblyProcessOverrides(layer_height=0.12, sparse_infill_density=15, enable_support=False).model_dump(
+        exclude_none=True
+    )
+    result = json.loads(
+        compose_project_settings(
+            process, filament, machine, nozzle=1, nozzle_count=1, bed_type="Textured PEI Plate", overrides=overrides
+        )
+    )
+    assert result["layer_height"] == "0.12"
+    assert result["sparse_infill_density"] == "15.0%"
+    assert result["enable_support"] == "0"
+    assert result["wall_loops"] == "3"
+    assert result["nozzle_temperature"] == ["245"]
+    assert result["curr_bed_type"] == "Textured PEI Plate"
+    assert "layer_height" in result["different_settings_to_system"][0]
+    assert process.flat == original
+
+
+def test_machine_bounds_use_selected_nozzle_and_unknown_is_not_accepted():
+    machine = preset("printer", {"min_layer_height": ["0.08", "0.12"], "max_layer_height": ["0.28", "0.48"]})
+    process, filament = preset("process", {}), preset("filament", {})
+    with pytest.raises(LayerHeightOutOfRange) as error:
+        compose_project_settings(process, filament, machine, nozzle=2, nozzle_count=2, overrides={"layer_height": 0.08})
+    assert (error.value.minimum, error.value.maximum, error.value.value) == (0.12, 0.48, 0.08)
+    with pytest.raises(LayerHeightLimitsUnknown):
+        compose_project_settings(
+            process, filament, preset("printer", {}), nozzle=1, nozzle_count=1, overrides={"layer_height": 0.12}
+        )
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"layer_height": float("nan")},
+        {"nozzle_temperature": 250},
+        {"sparse_infill_density": 120},
+        {"support_type": "tree(manual)"},
+    ],
+)
+def test_invalid_or_machine_coupled_choices_rejected(values):
+    with pytest.raises(ValidationError):
+        AssemblyProcessOverrides(**values)
+
+
+def test_brim_reserves_edges_and_obstacles():
+    from shapely.geometry import Point, Polygon
+
+    zone = reserve_brim(Zone(100, 100, excluded=[[(40, 40), (50, 40), (50, 50), (40, 50)]]), 5)
+    assert not any(Polygon(p).contains(Point(2, 2)) for p in zone.allowed)
+    assert any(Polygon(p).contains(Point(20, 20)) for p in zone.allowed)
+    assert any(Polygon(p).contains(Point(38, 45)) for p in zone.excluded)
+
+
+@pytest.mark.parametrize(("key", "value"), [("sparse_infill_pattern", "tpmsd"), ("seam_position", "aligned_back")])
+def test_studio_refuses_values_it_cannot_slice(key, value):
+    overrides = AssemblyProcessOverrides(**{key: value}).model_dump(exclude_none=True)
+    process, filament, machine = (preset(slot, {}) for slot in ("process", "filament", "printer"))
+    with pytest.raises(ProcessValueUnsupported) as error:
+        compose_project_settings(
+            process, filament, machine, nozzle=1, nozzle_count=1, overrides=overrides, slicer="bambu_studio"
+        )
+    assert (error.value.field, error.value.value) == (key, value)
+    orca = compose_project_settings(
+        process, filament, machine, nozzle=1, nozzle_count=1, overrides=overrides, slicer="orcaslicer"
+    )
+    assert json.loads(orca)[key] == value
+
+
+@pytest.mark.parametrize(
+    ("pattern", "token"), [("lockedzag", "lockedzag"), ("crosshatch", "crosshatch"), ("rectilinear", "zig-zag")]
+)
+def test_studio_uses_its_native_infill_tokens(pattern, token):
+    process, filament, machine = (preset(slot, {}) for slot in ("process", "filament", "printer"))
+    result = compose_project_settings(
+        process,
+        filament,
+        machine,
+        nozzle=1,
+        nozzle_count=1,
+        overrides={"sparse_infill_pattern": pattern},
+        slicer="bambu_studio",
+    )
+    assert json.loads(result)["sparse_infill_pattern"] == token
+
+
+def test_auto_and_preset_brim_do_not_narrow_the_work_zone():
+    zone = Zone(100, 100)
+    auto = {"brim_type": "auto_brim", "brim_width": 24}
+    assert reserve_overridden_brim(zone, auto, {"brim_type": "auto_brim"}) is zone
+    assert reserve_overridden_brim(zone, {"brim_type": "outer_only", "brim_width": 6}, {}) is zone

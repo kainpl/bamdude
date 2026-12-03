@@ -14,7 +14,7 @@ Pure functions; no I/O.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from platenest import Zone
 
@@ -135,4 +135,45 @@ def work_zone(geometry: PrinterGeometry, nozzle: int) -> Zone:
         allowed=[((x0, y0), (x1, y0), (x1, y1), (x0, y1))],
         excluded=list(geometry.excluded),
         max_height=chosen.max_height,
+    )
+
+
+class BrimLeavesNoArea(Exception):
+    """The explicit brim width and gap consume the reachable work zone."""
+
+
+def reserve_overridden_brim(zone: Zone, settings: dict, overrides: dict) -> Zone:
+    """Reserve fixed outer clearance for explicit brim overrides, including the object gap.
+
+    A preset's own brim and slicer-computed auto brim leave the work zone alone.
+    This affects the bed boundary and excluded regions only.
+    """
+    if not ({"brim_type", "brim_width"} & overrides.keys()):
+        return zone
+    if settings.get("brim_type") not in ("brim_ears", "outer_only", "outer_and_inner"):
+        return zone
+    width = float(settings.get("brim_width", 0))
+    if width <= 0:
+        return zone
+    return reserve_brim(zone, width + float(settings.get("brim_object_gap", 0)))
+
+
+def reserve_brim(zone: Zone, margin: float) -> Zone:
+    """Keep model outlines away from the nozzle boundary and excluded islands."""
+    if margin <= 0:
+        return zone
+    from shapely.geometry import Polygon, box
+    from shapely.ops import unary_union
+
+    region = unary_union([Polygon(p) for p in zone.allowed]) if zone.allowed else box(0, 0, zone.width, zone.depth)
+    region = region.buffer(-margin)
+    if zone.excluded:
+        region = region.difference(unary_union([Polygon(p) for p in zone.excluded]).buffer(margin))
+    if region.is_empty:
+        raise BrimLeavesNoArea
+    polygons = [region] if region.geom_type == "Polygon" else list(region.geoms)
+    return replace(
+        zone,
+        allowed=[tuple(p.exterior.coords) for p in polygons],
+        excluded=[tuple(r.coords) for p in polygons for r in p.interiors],
     )

@@ -18,8 +18,41 @@ Pure function; no I/O.
 from __future__ import annotations
 
 import json
+import math
 
 from backend.app.services.assembly.presets import META_KEYS, FlatPreset
+from backend.app.services.process_overrides import normalise_process_overrides
+
+
+class LayerHeightLimitsUnknown(Exception):
+    """The machine preset lacks usable bounds for the selected nozzle."""
+
+
+class LayerHeightOutOfRange(Exception):
+    def __init__(self, minimum: float, maximum: float, value: float):
+        self.minimum = minimum
+        self.maximum = maximum
+        self.value = value
+
+
+class ProcessValueUnsupported(Exception):
+    def __init__(self, field: str, value: str):
+        self.field = field
+        self.value = value
+
+
+# Bambu Studio v02.09.01.70 PrintConfig.cpp defines the supported tokens.
+# Crosshatch, crosszag and lockedzag are supported by this version.
+_STUDIO_SPARSE_UNSUPPORTED = frozenset(
+    {
+        "quartercubic",
+        "lateral-honeycomb",
+        "lateral-lattice",
+        "tpmsd",
+        "tpmsfk",
+    }
+)
+
 
 PROJECT_VERSION = "02.05.00.66"  # the project format the writer declares; the slicer rewrites it on save
 _DEFAULT_COLOUR = "#FFFFFF"
@@ -47,11 +80,47 @@ def compose_project_settings(
     nozzle: int,
     nozzle_count: int,
     bed_type: str | None = None,
+    overrides: dict | None = None,
+    slicer: str | None = None,
 ) -> bytes:
     """The settings of a single-filament project printed with extruder ``nozzle`` (1-based)."""
     config: dict = {}
     for preset in (process, filament, printer):  # later presets win a shared key, as in the slicer
         config.update(_settings(preset))
+
+    clean = normalise_process_overrides(overrides or {})
+    if slicer == "bambu_studio":
+        sparse = clean.get("sparse_infill_pattern")
+        if sparse in _STUDIO_SPARSE_UNSUPPORTED:
+            raise ProcessValueUnsupported("sparse_infill_pattern", sparse)
+        if clean.get("seam_position") == "aligned_back":
+            raise ProcessValueUnsupported("seam_position", "aligned_back")
+        # Studio serializes Rectilinear as zig-zag, distinct from its Zig Zag pattern.
+        for field in ("sparse_infill_pattern", "top_surface_pattern", "bottom_surface_pattern"):
+            if clean.get(field) == "rectilinear":
+                clean[field] = "zig-zag"
+    if "sparse_infill_density" in clean:
+        clean["sparse_infill_density"] = str(clean["sparse_infill_density"]).rstrip("%") + "%"
+    height = clean.get("layer_height")
+    if height is not None:
+        # Validate against the selected extruder's actual machine profile, never a guessed nozzle size.
+        index = nozzle - 1
+
+        def bound(key):
+            value = printer.flat.get(key)
+            if isinstance(value, list):
+                value = value[min(index, len(value) - 1)] if value else None
+            return float(value) if value is not None else None
+
+        minimum, maximum = bound("min_layer_height"), bound("max_layer_height")
+        diameter = bound("nozzle_diameter")
+        if maximum is None and diameter is not None:
+            maximum = diameter * 0.8
+        if minimum is None or maximum is None or not all(math.isfinite(v) for v in (minimum, maximum)):
+            raise LayerHeightLimitsUnknown
+        if not minimum <= float(height) <= maximum:
+            raise LayerHeightOutOfRange(minimum, maximum, float(height))
+    config.update(clean)
 
     variants = filament.flat.get("filament_extruder_variant")
     config.update(
@@ -66,7 +135,7 @@ def compose_project_settings(
             "filament_colour": [_colour(filament)],
             "inherits_group": [process.parent, filament.parent, printer.parent],
             "different_settings_to_system": [
-                ";".join(process.changed),
+                ";".join(sorted(set(process.changed) | clean.keys())),
                 ";".join(filament.changed),
                 ";".join(printer.changed),
             ],

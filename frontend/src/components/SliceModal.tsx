@@ -485,8 +485,11 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // Pre-tick design intent once the source's list arrives; machine-coupled keys
   // wait for the user to opt in.
   useEffect(() => {
-    setDesignKeys(defaultDesignKeys(designOverrides));
-  }, [designOverrides]);
+    // Unlike an arbitrary designer's layer height, a batch override is an explicit
+    // choice for this prepared project. Keep it selected while allowing the user
+    // to untick it or replace it through the usual per-slice controls.
+    setDesignKeys(defaultDesignKeys(designOverrides, builtFrom?.process_overrides));
+  }, [designOverrides, builtFrom?.process_overrides]);
 
   // The toggle is offered only when the source carries embedded settings (a
   // real project 3MF, not an STL) AND the picked printer matches the design's

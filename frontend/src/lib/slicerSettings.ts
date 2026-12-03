@@ -20,8 +20,9 @@ const VECTOR_TYPES = new Set(['coBools', 'coFloats', 'coFloatsOrPercents']);
  *  Machine-coupled keys stay off until the user opts in, and so do the keys that
  *  define the picked preset: pre-ticking a file's 0.2 layer height sliced it over
  *  an explicitly picked 0.08 preset while the dropdown still read 0.08. */
-export function defaultDesignKeys(overrides: DesignOverride[]): Set<string> {
-  return new Set(overrides.filter((o) => !o.printer_coupled && !o.preset_defining).map((o) => o.key));
+export function defaultDesignKeys(overrides: DesignOverride[], batch?: Record<string, unknown>): Set<string> {
+  return new Set(overrides.filter((o) => !o.printer_coupled && (!o.preset_defining
+    || (o.key === 'layer_height' && batch?.layer_height !== undefined))).map((o) => o.key));
 }
 
 /**

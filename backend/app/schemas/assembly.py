@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from backend.app.schemas.assembly_process import AssemblyProcessOverrides
 from backend.app.schemas.slicer import BedType, PresetRef
 
 MAX_PARTS = 100
@@ -27,6 +28,7 @@ class AssemblyPrinter(BaseModel):
     printer_preset: PresetRef
     process_preset: PresetRef
     filament_preset: PresetRef
+    process_overrides: AssemblyProcessOverrides = Field(default_factory=AssemblyProcessOverrides)
     nozzle: int = Field(1, ge=1, le=4)  # 1-based extruder the parts are printed with
     bed_type: BedType | None = None
 
