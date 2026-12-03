@@ -145,3 +145,23 @@ def test_uncertain_cleanup_overrides_previously_ready_state(tmp_path):
     assert service.health().state == "unavailable"
     assert service.health().reason == "ownership_uncertain"
     assert service.health().recovery_required
+
+
+@pytest.mark.asyncio
+async def test_a_refused_shared_broker_logs_its_reason(tmp_path, monkeypatch, caplog):
+    """The shared broker's refusal names its closed reason code: without it a support log cannot tell a remounted
+    fence (lease_identity_changed) from a live holder (lease_held) or a damaged marker."""
+    from embedded_nats import RecoveryRequired
+
+    from backend.app.services import local_worker_broker
+
+    marker = tmp_path / "managed-runtime.json"
+    refusal = RecoveryRequired("secret-token-must-not-be-exposed", reason="lease_identity_changed", marker_path=marker)
+    monkeypatch.setattr(local_worker_broker, "start_local_worker_broker", AsyncMock(side_effect=refusal))
+    monkeypatch.setattr(module, "runtime", None)
+    monkeypatch.setattr(module, "_stopping", None)
+    await module.start_preview_runtime(tmp_path)
+    assert module.runtime.health().reason == "recovery_required"
+    assert "reason=lease_identity_changed" in caplog.text
+    assert str(marker) in caplog.text
+    assert "secret-token" not in caplog.text

@@ -1177,7 +1177,14 @@ async def start_preview_runtime(base: Path, app_dir: Path | None = None):
 
         runtime._unavailable("recovery_required" if isinstance(exc, RecoveryRequired) else "startup_failed", exc)
         if isinstance(exc, RecoveryRequired):
-            logger.warning("Preview broker recovery refused: marker=%s; follow %s", exc.marker_path, RECOVERY_GUIDE)
+            # The reason is a closed diagnostic code of embedded-nats (lease_held, lease_identity_changed, ...),
+            # never a credential: without it a refused start cannot be told apart from the next one.
+            logger.warning(
+                "Preview broker recovery refused: reason=%s marker=%s; follow %s",
+                exc.reason,
+                exc.marker_path,
+                RECOVERY_GUIDE,
+            )
         return
     runtime.shared_broker = broker
     await runtime.start()
