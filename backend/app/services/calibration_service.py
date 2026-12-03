@@ -1366,7 +1366,7 @@ class CalibrationService:
         slot_selected = False
         if client and client.state.connected and push_value is not None:
             wire = {
-                "setting_id": fil.get("setting_id") or "",
+                "setting_id": _wire_setting_id(fil.get("setting_id")),
                 "extruder_id": int(fil.get("extruder_id", session.extruder_id) or 0),
                 "nozzle_pos": rack_pos,
                 "nozzle_sn": rack_sn,
@@ -1626,6 +1626,25 @@ async def _bake_auto_pa_line(
         filament_option_keys=option_keys,
     )
     return bake, overridden_json
+
+
+def _wire_setting_id(value: str | None) -> str:
+    """The ``setting_id`` a K write names its preset by — Studio's ``preset.setting_id``.
+
+    The wizard files a calibration under the preset it was sliced with, and a Standard
+    pick is named by its NAME ("Generic PETG @BBL X2D 0.4 nozzle"); the printer's table
+    takes the preset's id ("GFSG99_15"), as Studio's manual save sends it
+    (``CaliPASaveManualPanel::get_result``). An id stays; a name the catalogue knows
+    becomes its id; anything else — a user preset never synced — is "", as Studio has
+    no id for it either.
+    """
+    from backend.app.utils import filament_catalog as catalog
+
+    given = (value or "").strip()
+    if not given or catalog.preset_for_setting_id(given) is not None or given.startswith(("PF", "GFS")):
+        return given
+    preset = catalog.preset_by_name(given, "bambu") or catalog.preset_by_name(given, "orca")
+    return preset.setting_id if preset is not None else ""
 
 
 def _tray_colour(state, ams_id: int, slot_id: int) -> str:

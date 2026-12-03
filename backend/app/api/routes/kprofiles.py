@@ -333,11 +333,13 @@ async def set_kprofile(
             cali_idx=profile.slot_id,
             nozzle_pos=profile.nozzle_pos,
             nozzle_sn=profile.nozzle_sn,
+            # The row's own N — BS edits the history entry it read, N included.
+            n_coef=profile.n_coef,
         )
     else:
-        # New profile: cali_idx=-1 (set_kprofile derives it from slot_id=0)
-        # lets the firmware assign a fresh slot; a fresh random setting_id
-        # is generated inside set_kprofile.
+        # New profile: no cali_idx, so the firmware assigns a fresh row; the
+        # setting_id is the filament's preset for this printer, as BS's
+        # NewCalibrationHistoryDialog sends it.
         success = client.set_kprofile(
             filament_id=profile.filament_id,
             name=profile.name,
@@ -345,7 +347,7 @@ async def set_kprofile(
             nozzle_diameter=profile.nozzle_diameter,
             nozzle_id=profile.nozzle_id,
             extruder_id=profile.extruder_id,
-            setting_id=None,
+            setting_id=await _new_profile_setting_id(db, printer_id, client, profile),
             slot_id=0,
             nozzle_pos=profile.nozzle_pos,
             nozzle_sn=profile.nozzle_sn,
@@ -383,6 +385,19 @@ async def set_kprofile(
 
     message = "K-profile updated successfully" if is_edit else "K-profile added successfully"
     return {"success": True, "message": message, "confirmed": confirmed}
+
+
+async def _new_profile_setting_id(db: AsyncSession, printer_id: int, client, profile: KProfileCreate) -> str | None:
+    """The filament's preset for this printer and nozzle, as BS's new-profile dialog names it."""
+    from backend.app.services.slot_assignment import printer_setting_id
+
+    return await printer_setting_id(
+        db,
+        filament_id=profile.filament_id,
+        printer_model=printer_manager.get_model(printer_id),
+        nozzle_diameter=profile.nozzle_diameter,
+        supports_user_preset=bool(getattr(client.state, "support_user_preset", False)),
+    )
 
 
 @router.post("/batch", response_model=dict)
@@ -429,9 +444,11 @@ async def set_kprofiles_batch(
             "filament_id": p.filament_id,
             "name": p.name,
             "k_value": p.k_value,
+            "n_coef": p.n_coef,
             "nozzle_id": p.nozzle_id,
             "extruder_id": p.extruder_id,
-            "setting_id": p.setting_id,
+            "setting_id": p.setting_id
+            or (await _new_profile_setting_id(db, printer_id, client, p) if p.slot_id == 0 else None),
             "slot_id": p.slot_id,
             "nozzle_pos": p.nozzle_pos,
             "nozzle_sn": p.nozzle_sn,

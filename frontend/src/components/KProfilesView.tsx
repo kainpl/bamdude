@@ -378,6 +378,8 @@ function KProfileModal({
         extruder_id: profile ? profile.extruder_id : selectedExtruders[0],
         setting_id: profile?.setting_id,
         slot_id: profile?.slot_id ?? 0,
+        // An edit keeps the row's own N (an automatic result carries one), as BS does.
+        ...(profile ? { n_coef: profile.n_coef } : {}),
       };
 
       // Editing path: skip the printer write when no printer-relevant field
@@ -1062,6 +1064,8 @@ export function KProfilesView() {
       profiles: kprofiles.profiles.map(p => ({
         name: p.name,
         k_value: p.k_value,
+        // An automatic result's N travels with it (files without it import N 0, as before).
+        n_coef: p.n_coef,
         filament_id: p.filament_id,
         nozzle_id: p.nozzle_id,
         nozzle_diameter: p.nozzle_diameter,
@@ -1118,6 +1122,7 @@ export function KProfilesView() {
               nozzle_diameter: p.nozzle_diameter || nozzleDiameter,
               extruder_id: p.extruder_id ?? 0,
               slot_id: 0, // Always create new
+              ...(typeof p.n_coef === 'string' && p.n_coef ? { n_coef: p.n_coef } : {}),
             });
             imported++;
             if (importResult?.confirmed === false) importUnconfirmed++;

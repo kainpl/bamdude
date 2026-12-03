@@ -128,6 +128,33 @@ def _preset_is_of_material(preset_type: str | None, material: str | None, family
     ) or (preset_type in SUPPORT_SLOT_TYPES and filament_types_compatible(preset_type.removesuffix("-S"), spool_type))
 
 
+async def printer_setting_id(
+    db: AsyncSession,
+    *,
+    filament_id: str,
+    printer_model: str | None,
+    nozzle_diameter: str,
+    supports_user_preset: bool,
+) -> str | None:
+    """The ``setting_id`` of this filament's preset made for this printer and nozzle.
+
+    Studio's K-profile writes name the filament by the preset it offers for the
+    printer (``CaliHistoryDialog`` keeps the presets compatible with the printer
+    profile, and sends that preset's ``setting_id``): the system one, or — where the
+    printer takes user presets — the user's own. ``None`` when no preset is made
+    for it; unlike :func:`_pick_preset`, another printer's preset never answers.
+    """
+    candidates = _candidate_printer_names(printer_model, nozzle_diameter)
+    for preset in catalog.presets_for_family(filament_id):
+        if any(name in preset.compatible_printers for name in candidates):
+            return preset.setting_id
+    if supports_user_preset and catalog.get_family(filament_id) is None:
+        named, _ = _user_presets_for_printer(await family_user_presets(db, filament_id), printer_model, nozzle_diameter)
+        if named is not None:
+            return bambu_preset_id(named)
+    return None
+
+
 def _pick_preset(family_id: str, candidates: list[str]) -> catalog.CatalogPreset | None:
     presets = catalog.presets_for_family(family_id)
     for preset in presets:

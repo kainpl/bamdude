@@ -480,6 +480,57 @@ def _nozzle_pos_fields(nozzle_pos: object, nozzle_sn: object) -> dict:
     return {"nozzle_pos": pos, "nozzle_sn": str(nozzle_sn or "")}
 
 
+def _kprofile_entry(
+    *,
+    filament_id: str,
+    name: str,
+    k_value: str,
+    n_coef: str | None,
+    nozzle_diameter: str,
+    nozzle_id: str,
+    extruder_id: int,
+    setting_id: str | None,
+    new: bool,
+    cali_idx: int,
+    nozzle_pos: object = None,
+    nozzle_sn: object = None,
+) -> dict:
+    """One ``extrusion_cali_set`` row of a K-profile written by hand (Settings, restore).
+
+    Studio's ``command_set_pa_calibration`` as ``CaliHistoryDialog`` drives it: ``ams_id``
+    / ``slot_id`` 0 / 0 (``PACalibResult``'s defaults), ``cali_idx`` only when it names a
+    row, ``n_coef`` the row's own (a new one 0.0), ``setting_id`` the preset's.
+
+    Two deliberate differences, both measured:
+
+    - ``tray_id`` is 0, not Studio's -1 for a history row. The X1C validates the field
+      and answers result:"fail" reason:"invalid tray_id" — while applying the write
+      anyway — so with -1 the acknowledgement could not be gated on. The H2D ignores
+      the value. Measured upstream on both printer classes: -1 fails, 0 succeeds.
+    - A new row whose caller resolved no preset gets a generated ``PF`` id (upstream:
+      the printer needs one); Studio offers no filament without a preset for the printer.
+    """
+    if not setting_id and new:
+        import random
+
+        setting_id = f"PF{random.randint(10000000000000000, 99999999999999999)}"
+    return {
+        "ams_id": 0,
+        **({"cali_idx": cali_idx} if cali_idx is not None and cali_idx >= 0 else {}),
+        "extruder_id": extruder_id,
+        "filament_id": filament_id,
+        "k_value": k_value,
+        "n_coef": n_coef or "0.000000",
+        "name": name,
+        "nozzle_diameter": nozzle_diameter,
+        "nozzle_id": nozzle_id,
+        "setting_id": setting_id or "",
+        "slot_id": 0,
+        "tray_id": 0,
+        **_nozzle_pos_fields(nozzle_pos, nozzle_sn),
+    }
+
+
 def find_raw_ams_unit(raw_data: dict | None, ams_id: int) -> dict | None:
     """The unit dict of ``ams_id`` in a status payload (``raw_data["ams"]``), else None."""
     for unit in (raw_data or {}).get("ams") or []:
@@ -11742,12 +11793,16 @@ class BambuMQTTClient:
         cali_idx: int | None = None,
         nozzle_pos: int | None = None,
         nozzle_sn: str | None = None,
+        n_coef: str | None = None,
     ) -> str | None:
         """Set/update a K-profile on the printer.
 
         ``nozzle_pos`` / ``nozzle_sn`` — the hotend of a direct rack the row is for
         (``0x10 + addr``) — ride along when given, as Studio's
         ``command_set_pa_calibration`` sends them (``nozzle_pos_id >= 0``).
+
+        The entry is :func:`_kprofile_entry`, Studio's shape: an edit keeps the row's
+        own ``n_coef`` (an automatic result's 0.75 was zeroed by every K edit).
 
         Args:
             filament_id: Bambu filament identifier
@@ -11773,43 +11828,23 @@ class BambuMQTTClient:
 
         self._sequence_id += 1
 
-        # Build the filament entry - printer uses cali_idx for profile identification
-        # For new profiles (slot_id=0), use cali_idx=-1 to tell printer to create new slot
-        # For edits, use the provided cali_idx or slot_id
-        if cali_idx is not None:
-            effective_cali_idx = cali_idx
-        else:
-            effective_cali_idx = -1 if slot_id == 0 else slot_id
-
-        # Generate a setting_id for new profiles (required by printer)
-        # Format: "PF" + 17 random digits
-        import random
-
-        if not setting_id and slot_id == 0:
-            setting_id = f"PF{random.randint(10000000000000000, 99999999999999999)}"
-
-        filament_entry = {
-            "ams_id": 0,
-            "cali_idx": effective_cali_idx,
-            "extruder_id": extruder_id,
-            "filament_id": filament_id,
-            "k_value": k_value,
-            "n_coef": "0.000000",
-            "name": name,
-            "nozzle_diameter": nozzle_diameter,
-            "nozzle_id": nozzle_id,
-            "setting_id": setting_id if setting_id else "",
-            # 0, not -1. The X1C validates this field and answers
-            # result:"fail" reason:"invalid tray_id" — while applying the write
-            # anyway — so with -1 the acknowledgement was useless and could not
-            # be gated on. The H2D ignores the value entirely. BambuStudio always
-            # sends a real tray_id and defaults it to 0 for a manually entered
-            # profile. Measured upstream on both printer classes: -1 fails,
-            # 0 succeeds, and cali_idx:-1 is accepted either way, so this one
-            # field was the whole cause.
-            "tray_id": 0,
-            **_nozzle_pos_fields(nozzle_pos, nozzle_sn),
-        }
+        # The printer identifies a row by cali_idx: a new profile (slot_id=0) names
+        # none, an edit the row it changes.
+        effective_cali_idx = cali_idx if cali_idx is not None else (-1 if slot_id == 0 else slot_id)
+        filament_entry = _kprofile_entry(
+            filament_id=filament_id,
+            name=name,
+            k_value=k_value,
+            n_coef=n_coef,
+            nozzle_diameter=nozzle_diameter,
+            nozzle_id=nozzle_id,
+            extruder_id=extruder_id,
+            setting_id=setting_id,
+            new=slot_id == 0,
+            cali_idx=effective_cali_idx,
+            nozzle_pos=nozzle_pos,
+            nozzle_sn=nozzle_sn,
+        )
 
         seq = str(self._sequence_id)
         command = {
@@ -11852,40 +11887,28 @@ class BambuMQTTClient:
             logger.warning("[%s] Cannot set K-profiles batch: not connected", self.serial_number)
             return None
 
-        import random
-
         self._sequence_id += 1
 
         filament_entries = []
         for p in profiles:
             slot_id = p.get("slot_id", 0)
             cali_idx = p.get("cali_idx")
-
-            if cali_idx is not None:
-                effective_cali_idx = cali_idx
-            else:
-                effective_cali_idx = -1 if slot_id == 0 else slot_id
-
-            setting_id = p.get("setting_id")
-            if not setting_id and slot_id == 0:
-                setting_id = f"PF{random.randint(10000000000000000, 99999999999999999)}"
-
             filament_entries.append(
-                {
-                    "ams_id": 0,
-                    "cali_idx": effective_cali_idx,
-                    "extruder_id": p.get("extruder_id", 0),
-                    "filament_id": p.get("filament_id", ""),
-                    "k_value": p.get("k_value", "0.020000"),
-                    "n_coef": "0.000000",
-                    "name": p.get("name", ""),
-                    "nozzle_diameter": nozzle_diameter,
-                    "nozzle_id": p.get("nozzle_id", f"HS00-{nozzle_diameter}"),
-                    "setting_id": setting_id if setting_id else "",
-                    "tray_id": 0,  # not -1 — see set_kprofile
+                _kprofile_entry(
+                    filament_id=p.get("filament_id", ""),
+                    name=p.get("name", ""),
+                    k_value=p.get("k_value", "0.020000"),
+                    n_coef=p.get("n_coef"),
+                    nozzle_diameter=nozzle_diameter,
+                    nozzle_id=p.get("nozzle_id", f"HS00-{nozzle_diameter}"),
+                    extruder_id=p.get("extruder_id", 0),
+                    setting_id=p.get("setting_id"),
+                    new=slot_id == 0,
+                    cali_idx=cali_idx if cali_idx is not None else (-1 if slot_id == 0 else slot_id),
                     # A direct rack's hotend, when the row names one (git restore, Settings).
-                    **_nozzle_pos_fields(p.get("nozzle_pos"), p.get("nozzle_sn")),
-                }
+                    nozzle_pos=p.get("nozzle_pos"),
+                    nozzle_sn=p.get("nozzle_sn"),
+                )
             )
 
         seq = str(self._sequence_id)
