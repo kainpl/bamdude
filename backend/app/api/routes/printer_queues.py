@@ -24,6 +24,7 @@ from backend.app.schemas.printer_queue import (
     QueueStatusSummary,
 )
 from backend.app.schemas.printer_tag import PrinterTagOut
+from backend.app.services import archive_listing
 from backend.app.services.previous_print_gate import (
     acknowledge_newest_failure,
     blocking_failure_queue_ids,
@@ -69,14 +70,18 @@ async def _bulk_terminal_counts(db: AsyncSession, queue_ids: list[int]) -> dict[
 
     Replaces the cached ``completed_count``/``failed_count``/``cancelled_count``/
     ``total_count`` columns dropped in m019 — queue terminal state now lives
-    on ``print_archives.queue_id`` and is aggregated at read time.
+    on ``print_archives.queue_id`` and is aggregated at read time. Counts what
+    :func:`get_queue_terminal_counts` counts for one queue: no aborted dispatch,
+    no calibration print's row (``archive_listing``).
     """
     if not queue_ids:
         return {}
 
     result = await db.execute(
         select(PrintArchive.queue_id, PrintArchive.status, func.count())
+        .where(func.coalesce(PrintArchive.extra_data["dispatch_aborted"].as_boolean(), False).is_(False))
         .where(PrintArchive.queue_id.in_(queue_ids))
+        .where(archive_listing.listed_archive_clause())
         .group_by(PrintArchive.queue_id, PrintArchive.status)
     )
     by_queue: dict[int, dict[str, int]] = {qid: {} for qid in queue_ids}

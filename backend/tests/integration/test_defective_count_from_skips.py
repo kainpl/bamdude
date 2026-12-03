@@ -30,8 +30,9 @@ def patched_session(test_engine):
         yield maker
 
 
-async def _archive(db_session, *, status="printing", printer_id=1, defective=0) -> PrintArchive:
+async def _archive(db_session, *, status="printing", printer_id=1, defective=0, calibration=False) -> PrintArchive:
     archive = PrintArchive(
+        is_calibration=calibration,
         printer_id=printer_id,
         filename="skips.3mf",
         print_name="Skips",
@@ -196,3 +197,15 @@ async def test_an_archive_without_part_rows_keeps_the_legacy_count(patched_sessi
 
     await db_session.refresh(archive)
     assert archive.defective_count == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_a_calibration_print_records_no_defects(patched_session, db_session):
+    """A calibration print's row is not an archive entry: it carries no defects (``archive_listing``)."""
+    archive = await _archive(db_session, calibration=True)
+
+    await _record_skipped_as_defective(1, [941, 942])
+
+    await db_session.refresh(archive)
+    assert archive.defective_count == 0

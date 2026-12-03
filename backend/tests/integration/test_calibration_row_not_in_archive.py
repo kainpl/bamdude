@@ -51,7 +51,9 @@ async def test_the_list_search_tags_and_filters_skip_it(async_client, archive_fa
     assert "calibration-only" not in options["tags"]
 
 
-async def test_no_duplicate_and_no_last_print_from_it(async_client, db_session, archive_factory, printer_factory):
+async def test_no_duplicate_no_similar_and_no_last_print_from_it(
+    async_client, db_session, archive_factory, printer_factory
+):
     printer, regular, calibration = await _pair(archive_factory, printer_factory)
 
     duplicates = (await async_client.get(f"/api/v1/archives/{regular.id}/duplicates")).json()
@@ -61,6 +63,9 @@ async def test_no_duplicate_and_no_last_print_from_it(async_client, db_session, 
 
     last = (await async_client.get(f"/api/v1/archives/last-by-printer?ids={printer.id}")).json()
     assert last[str(printer.id)]["id"] == regular.id
+
+    similar = (await async_client.get(f"/api/v1/archives/{regular.id}/similar")).json()
+    assert calibration.id not in {row["archive"]["id"] for row in similar}
 
 
 async def test_its_own_routes_answer_404(async_client, archive_factory, printer_factory):

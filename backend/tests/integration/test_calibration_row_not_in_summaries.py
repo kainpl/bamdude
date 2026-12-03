@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
+pytestmark = pytest.mark.integration  # asyncio_mode is auto; one test here is synchronous
 
 
 def _naive(moment: datetime) -> datetime:
@@ -62,6 +62,7 @@ async def test_prometheus_counts_one_print(async_client, archive_factory, printe
 
 
 async def test_queue_terminal_counters_leave_it_out(db_session, archive_factory, printer_factory):
+    from backend.app.api.routes.printer_queues import _bulk_terminal_counts
     from backend.app.services.printer_queues import ensure_printer_queue
     from backend.app.services.queue_counters import get_queue_terminal_counts
 
@@ -70,9 +71,13 @@ async def test_queue_terminal_counters_leave_it_out(db_session, archive_factory,
     await db_session.commit()
     await archive_factory(printer.id, queue_id=printer.id)
     await archive_factory(printer.id, queue_id=printer.id, is_calibration=True)
+    await archive_factory(printer.id, queue_id=printer.id, status="failed", extra_data={"dispatch_aborted": True})
 
     counts = await get_queue_terminal_counts(db_session, printer.id)
     assert counts["completed_count"] == 1 and counts["total_count"] == 1
+    # The queue list counts the same, every queue in one statement.
+    bulk = (await _bulk_terminal_counts(db_session, [printer.id]))[printer.id]
+    assert (bulk["completed_count"], bulk["failed_count"], bulk["total_count"]) == (1, 0, 1)
 
 
 async def test_the_last_real_finish_is_not_a_calibration(db_session, archive_factory, printer_factory):

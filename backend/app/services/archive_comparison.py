@@ -4,6 +4,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.app.core.printer_scope import where as printer_scope_where
 from backend.app.models.archive import PrintArchive
+from backend.app.services import archive_listing
 
 
 class ArchiveComparisonService:
@@ -203,9 +204,10 @@ class ArchiveComparisonService:
             raise ValueError("Archive not found")
 
         # Find similar archives — only those the caller may open: the printers they reach (N62)
-        # and, for ``archives:read_own``, their own prints; never one in the trash.
+        # and, for ``archives:read_own``, their own prints; never one in the trash, never a
+        # calibration print's row (no archive entry — ``archive_listing``).
         similar = []
-        visible = [PrintArchive.deleted_at.is_(None)]
+        visible = [PrintArchive.deleted_at.is_(None), archive_listing.listed_archive_clause()]
         if (in_scope := printer_scope_where(printer_scope, PrintArchive.printer_id)) is not None:
             visible.append(in_scope)
         if visible_to_user_id is not None:

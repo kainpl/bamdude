@@ -699,6 +699,7 @@ async def _record_skipped_as_defective(printer_id: int, skipped: list) -> None:
 
     from backend.app.core.database import async_session
     from backend.app.models.archive import PrintArchive
+    from backend.app.services import archive_listing
     from backend.app.services.archive_write_scope import archive_write_scope, load_active_archive_for_write
 
     try:
@@ -726,6 +727,10 @@ async def _record_skipped_as_defective(printer_id: int, skipped: list) -> None:
                 archive = await load_active_archive_for_write(db, archive_id)
                 if archive is None or archive.printer_id != printer_id or archive.status != "printing":
                     logger.debug("Running archive changed before skip write for printer %s", printer_id)
+                    return
+                if not archive_listing.is_listed(archive):
+                    # A calibration print's row is not an archive entry: it carries no defects
+                    # (``archive_defects.record_defects`` refuses it the same way).
                     return
 
                 from backend.app.models.archive_part import PrintArchivePart
