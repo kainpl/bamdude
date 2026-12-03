@@ -69,6 +69,7 @@ from backend.app.schemas.printer import (
 from backend.app.schemas.timelapse import TimelapseStorage
 from backend.app.services import (
     ams_advertised_overlay,
+    archive_listing,
     archive_parts,
     drying_preflight,
     print_mapping_projection,
@@ -3981,6 +3982,7 @@ async def get_waiting_print(
         parts=[ArchivePartRow.from_row(r) for r in rows],
         repeat_order_code=code_for("order", order.id) if order is not None else None,
         repeat_order_open=order.status not in CLOSED_STATUSES if order is not None else None,
+        calibration=not archive_listing.is_listed(archive),
     )
 
 

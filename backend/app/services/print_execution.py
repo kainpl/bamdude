@@ -39,6 +39,13 @@ class ReturnedJobRepeat(StaleClaimRepeat):
     reason = "already_returned_to_auto_queue"
 
 
+class CalibrationRepeat(StaleClaimRepeat):
+    """A calibration print's row runs again only through its wizard: its run is no archive entry
+    (``archive_listing``) and its session would not follow a repeat from the clear-plate gate."""
+
+    reason = "calibration_not_repeatable"
+
+
 def repeat_refusal_code(row) -> str | None:
     if row.error_code in STALE_CLAIM_CODES:
         return "stale_execution_claim"
@@ -46,6 +53,8 @@ def repeat_refusal_code(row) -> str | None:
     # receipt must never make a retired execution runnable again.
     if getattr(row, "returned_receipt_identity", None) is not None:
         return "already_returned_to_auto_queue"
+    if getattr(row, "is_calibration", False) is True:
+        return "calibration_not_repeatable"
     return None
 
 
@@ -54,6 +63,7 @@ def repeatable_predicate():
     return and_(
         PrintQueueItem.returned_receipt_identity.is_(None),
         or_(PrintQueueItem.error_code.is_(None), PrintQueueItem.error_code.not_in(STALE_CLAIM_CODES)),
+        PrintQueueItem.is_calibration.is_(False),
     )
 
 
@@ -63,6 +73,8 @@ def _require_repeatable_row(row):
         raise StaleClaimRepeat(row.archive_id)
     if code == "already_returned_to_auto_queue":
         raise ReturnedJobRepeat(row.archive_id)
+    if code == "calibration_not_repeatable":
+        raise CalibrationRepeat(row.archive_id)
 
 
 async def require_repeatable(db, row, *, whole_batch=False):

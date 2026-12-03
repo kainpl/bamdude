@@ -61,7 +61,16 @@ class DefectsResult:
 async def record_defects(
     db: AsyncSession, archive: PrintArchive, write: DefectsWrite, *, actor_id: int | None = None
 ) -> DefectsResult:
-    """Record scrap on ``archive`` and bring the shelf in line — see the module docstring."""
+    """Record scrap on ``archive`` and bring the shelf in line — see the module docstring.
+
+    A calibration print's row takes no defects: it is the run's identity, not an archive entry
+    (``archive_listing``), and nothing is written to it — no count, no mark, no journal, no shelf.
+    """
+    from backend.app.services import archive_listing
+
+    if not archive_listing.is_listed(archive):
+        logger.info("archive %s: a calibration print's row, no defects recorded", archive.id)
+        return DefectsResult(defective_count=0, parts=[])
     defective_before = int(archive.defective_count or 0)
     rows = await load_rows(db, archive.id)
     if rows:

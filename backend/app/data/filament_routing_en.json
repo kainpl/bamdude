@@ -99,6 +99,7 @@
   "start_refused": "The printer did not take the start command, so the print was not started.",
   "stale_execution_claim": "This stale queue claim cannot be retried or cloned. Check its execution archive.",
   "already_returned_to_auto_queue": "This print has already returned to AutoQueue and cannot be retried, cloned or repeated. Open its AutoQueue job instead.",
+  "calibration_not_repeatable": "A calibration print is repeated from the Filament Calibration wizard, not from here.",
   "rack_busy": "The printer's hotend rack is moving. The print waits until it stops.",
   "rack_no_hotend": "No PrintTool is installed on the printer's rack. Install a compatible hotend and try again.",
   "rack_tool_detached": "A PrintTool is detached from the printer's rack. Install it before printing.",

@@ -1027,3 +1027,6 @@ class WaitingPrintOut(BaseModel):
     repeat_order_code: str | None = None
     repeat_order_open: bool | None = None
     parts: list[ArchivePartRow] = []
+    # A calibration print's run (``archive_listing``): the gate is answered «plate clear» only — no
+    # defects form, no Repeat, no archive link.
+    calibration: bool = False
