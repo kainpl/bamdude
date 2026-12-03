@@ -32,16 +32,17 @@ The build runs on Windows (or in a Windows GitHub Actions runner). Cross-
 building from Linux is possible via Wine but not officially supported.
 
 - Windows 10/11 x64 (or `windows-latest` GitHub Actions runner)
-- Python 3.11+ (for running `build.py`; the embedded Python that ships
+- Python 3.12+ (for running `build.py`; the embedded Python that ships
   in the installer is downloaded fresh by the build script)
-- Node.js 22 LTS + npm (for building the frontend bundle)
+- Node.js 22.22.0+ (22 LTS) + npm (for building the frontend bundle)
 - [Inno Setup 6](https://jrsoftware.org/isdl.php) (for compiling
   `bamdude.iss` → `.exe`)
 - `psutil` for the Python that runs `build.py` (the pin in `requirements.lock`): the build owns every
   call of the CAD helper in the embedded Python as one whole process tree through the backend's launcher
 
-The build script downloads everything else automatically (embedded Python,
-NSSM, ffmpeg).
+The build script downloads the rest automatically: the embedded Python,
+ffmpeg, the pinned Node.js render runtime and the STEP CAD bundle. NSSM is
+vendored in `vendor/`.
 
 ## Build steps
 

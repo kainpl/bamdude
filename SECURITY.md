@@ -38,7 +38,7 @@ Fixes ship in the next release, not as backports.
 | Version | Supported |
 | ------- | --------- |
 | Latest stable (`vX.Y.Z`, Docker `:latest`) | :white_check_mark: |
-| Current beta (`vX.Y.ZbN`, Docker `:dev`)   | :white_check_mark: — fixed in the next beta or the stable it becomes |
+| Current beta (`vX.Y.ZbN`; Docker `:X.Y.ZbN`, normally also `:dev`) | :white_check_mark: — fixed in the next beta or the stable it becomes |
 | Anything older                              | :x: — upgrade first (see [UPDATING.md](UPDATING.md)) |
 
 ## Security Considerations

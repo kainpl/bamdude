@@ -18,7 +18,7 @@ curl -fsSL https://raw.githubusercontent.com/kainpl/bamdude/main/install/docker-
 curl -fsSL https://raw.githubusercontent.com/kainpl/bamdude/main/install/install.sh -o install.sh && chmod +x install.sh && ./install.sh
 ```
 
-**Windows:** download the latest `bamdude-windows-setup.exe` from the
+**Windows:** download `bamdude-windows-x64-setup.exe` from the
 [Releases page](https://github.com/kainpl/bamdude/releases) and run it. It's a
 self-contained installer — no Python or Node install required on the target
 machine. See [`installers/windows/`](../installers/windows/) to build it yourself.
@@ -52,8 +52,9 @@ Installs BamDude with Python virtual environment and optional systemd/launchd se
 
 **Options:**
 ```
---path PATH        Installation directory (default: /opt/bamdude)
+--path PATH        Installation directory (default: /opt/bamdude; macOS: ~/bamdude)
 --port PORT        Port to listen on (default: 8000)
+--bind ADDRESS     Bind address: 0.0.0.0 (network) or 127.0.0.1 (local only)
 --tz TIMEZONE      Timezone (default: system timezone)
 --data-dir PATH    Data directory (default: INSTALL_PATH/data)
 --log-dir PATH     Log directory (default: INSTALL_PATH/logs)
@@ -61,9 +62,12 @@ Installs BamDude with Python virtual environment and optional systemd/launchd se
 --database-url URL External database URL (implies --db external)
 --debug            Enable debug mode
 --log-level LEVEL  Log level: DEBUG, INFO, WARNING, ERROR (default: INFO)
+--branch BRANCH    Git branch to install (default: main)
 --no-service       Skip systemd/launchd service setup
+--set-system-tz    Set the system timezone to match (unattended installs)
 --yes, -y          Non-interactive mode, accept defaults
 --with-step-preview  Install the STEP preview component without asking
+--help, -h         Show the help
 ```
 
 **Examples:**
@@ -72,7 +76,7 @@ Installs BamDude with Python virtual environment and optional systemd/launchd se
 ./install.sh
 
 # Unattended with custom settings
-./install.sh --path /srv/bamdude --port 3000 --tz America/New_York --yes
+./install.sh --path /srv/bamdude --port 8080 --tz America/New_York --yes
 
 # Minimal unattended
 ./install.sh -y
@@ -87,7 +91,7 @@ BamDude ships a self-contained native Windows installer built with Inno Setup �
 it bundles an embedded Python 3.12 distribution, the pre-built frontend, NSSM,
 and a static ffmpeg, so **nothing** needs to be installed on the target machine.
 
-Download `bamdude-windows-setup.exe` from the
+Download `bamdude-windows-x64-setup.exe` from the
 [Releases page](https://github.com/kainpl/bamdude/releases) and run it. It:
 
 - installs to `C:\Program Files\BamDude\`,
@@ -172,11 +176,15 @@ Installs BamDude using Docker containers.
 
 **Options:**
 ```
---path PATH        Installation directory (default: ~/bamdude)
+--path PATH        Installation directory (default: /opt/bamdude)
 --port PORT        Port to expose (default: 8000)
 --tz TIMEZONE      Timezone (default: system timezone)
+--db BACKEND       Database: sqlite (default) | sidecar | external
+--database-url URL External database URL (implies --db external)
+--signal           Also run a signal-cli-rest-api container for Signal notifications
 --build            Build from source instead of using pre-built image
 --yes, -y          Non-interactive mode, accept defaults
+--help, -h         Show the help
 ```
 
 **Examples:**
@@ -185,7 +193,7 @@ Installs BamDude using Docker containers.
 ./docker-install.sh
 
 # Unattended with custom settings
-./docker-install.sh --path /srv/bamdude --port 3000 --tz Europe/Berlin --yes
+./docker-install.sh --path /srv/bamdude --port 8080 --tz Europe/Berlin --yes
 
 # Build from source
 ./docker-install.sh --build --yes
@@ -195,16 +203,16 @@ Installs BamDude using Docker containers.
 
 ## Configuration Options
 
-All scripts support these configuration options:
+`install.sh` supports all of these; `docker-install.sh` asks for the path, port, timezone and database only:
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| Install Path | Where BamDude is installed | `/opt/bamdude` (Linux/Docker) |
+| Install Path | Where BamDude is installed | `/opt/bamdude` (`~/bamdude` for a native macOS install) |
 | Port | HTTP port for web interface | `8000` |
 | Timezone | Server timezone | System timezone or `UTC` |
 | Data Directory | Database and archives | `INSTALL_PATH/data` |
 | Log Directory | Application logs | `INSTALL_PATH/logs` |
-| Debug Mode | Enable verbose logging | `false` |
+| Debug Mode | Development only: logs all SQL and re-runs the newest migration on every start | `false` |
 | Log Level | INFO, WARNING, ERROR, DEBUG | `INFO` |
 
 ---
@@ -272,7 +280,7 @@ The updater performs:
   changes and names the repair, e.g. `sudo chown -R bamdude: /opt/bamdude`. So does an `npm` that only root can
   find (one from nvm or asdf, say): the build runs as the owner, so install Node.js system-wide. An install
   reached through a symlink is checked through the link
-- Optional built-in backup API call (`/api/v1/settings/backup`) before update
+- Optional built-in backup API call (`/api/v1/settings/backup`) before update — it does not currently succeed, because downloading a backup is an administrator right no API key carries; take a **Settings → Backup** zip yourself before updating
 - Keeps only the newest 5 local backup ZIP files
 - Local-change warning + confirmation before `git reset --hard`
 - If remote has no new commits, the updater asks whether to run anyway; the default (no) exits without stopping the service
@@ -290,20 +298,18 @@ BACKUP_MODE=require sudo ./update.sh
 # Skip backup API call
 BACKUP_MODE=skip sudo ./update.sh
 
-# Auth-enabled instances: provide API key for backup endpoint
-BAMDUDE_API_KEY=bd_xxx BACKUP_MODE=require sudo ./update.sh
 ```
 
 **Docker (pre-built image):**
 ```bash
-cd ~/bamdude
+cd /opt/bamdude
 docker compose pull
 docker compose up -d
 ```
 
 **Docker (from source):**
 ```bash
-cd ~/bamdude
+cd /opt/bamdude
 git pull
 docker compose up -d --build
 ```
@@ -343,7 +349,7 @@ sudo lsof -i :8000  # Linux/macOS
 ## Requirements
 
 ### Native Installation
-- Python 3.12+ (automatically installed if missing)
+- Python 3.12+ (the distribution's `python3` is installed if missing; Debian 12, Ubuntu 22.04 and RHEL 9 ship an older one — install 3.12 yourself first)
 - Node.js 22.22.0+ (automatically installed if missing or older)
 - Git (automatically installed if missing)
 - ~500MB disk space
@@ -357,5 +363,6 @@ sudo lsof -i :8000  # Linux/macOS
 ## Support
 
 - **Documentation:** https://docs.bamdude.top
-- **Discord:** https://discord.gg/aFS3ZfScHM
+- **Telegram:** https://t.me/+3KQl2uNtOwo3NTgy
+- **Discussions:** https://github.com/kainpl/bamdude/discussions
 - **Issues:** https://github.com/kainpl/bamdude/issues

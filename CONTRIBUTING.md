@@ -60,7 +60,7 @@ comment resets the clock.
 | Tool | Version | Why this one |
 |---|---|---|
 | Python | **3.12** | What CI runs, what the Docker image ships, what Ubuntu 24.04 LTS gives a bare-metal install. 3.12 is the floor: don't rely on 3.13+ features. |
-| Node.js | **22** | Matches CI and the Docker build stage. |
+| Node.js | **22.22.0+** (22 LTS) | Matches CI and the Docker build stage; react-router needs 22.22.0. |
 | npm | bundled with Node | |
 | Docker | optional | Only for the Docker build check and the PostgreSQL scenarios. |
 
@@ -75,7 +75,7 @@ source venv/bin/activate                # Windows: venv\Scripts\activate
 pip install -r requirements.lock -r requirements-dev.txt
 pre-commit install                      # git hooks; pre-commit itself is in requirements-dev
 
-cd frontend && npm install && cd ..
+cd frontend && npm ci && cd ..
 ```
 
 `requirements-dev.txt` pins `ruff` to the exact version CI installs. Don't
@@ -86,7 +86,7 @@ upgrade it locally — a newer ruff enforces a different rule set and
 
 ```bash
 # Backend — http://localhost:8000
-DEBUG=true uvicorn backend.app.main:app --reload --host 0.0.0.0 --port 8000 --loop asyncio
+DEBUG=true uvicorn backend.app.main:app --reload --host 0.0.0.0 --port 8000 --loop asyncio --timeout-graceful-shutdown 15
 
 # Frontend, second terminal — http://localhost:5173, proxies /api to :8000
 cd frontend && npm run dev
@@ -126,14 +126,15 @@ jobs gate the merge. The same commands, locally:
 | Backend Lint | `ruff check backend/ && ruff format --check backend/` |
 | Backend Tests (unit) | `python -m pytest backend/tests/unit -n 4 --timeout=60 --timeout-method=thread` (from the repo root) |
 | Backend Tests (integration and other) | `python -m pytest backend/tests/ --ignore=backend/tests/unit -n 4 --timeout=60 --timeout-method=thread` (see [Testing](#testing)) |
-| PostgreSQL Scenarios | `TEST_POSTGRES_URL=postgresql://… pytest backend/tests/integration/test_postgres_scenarios.py -n 4 --dist loadgroup` (see [Testing](#testing)) |
-| Backend Security | `pip-audit -r requirements.lock --no-deps` (what ships, not your venv) |
-| Frontend Lint | `cd frontend && npm run lint && npm run i18n:check` |
+| PostgreSQL Scenarios | `TEST_POSTGRES_URL=postgresql://… pytest backend/tests/integration/test_postgres_scenarios.py -n 4 --dist loadgroup --timeout=300 --timeout-method=thread`, then `pytest backend/tests/integration/test_db_health_postgres.py backend/tests/integration/test_postgres_compose.py --timeout=300 --timeout-method=thread` (see [Testing](#testing)) |
+| Backend Security | `pip-audit -r requirements.lock --no-deps --ignore-vuln CVE-2026-4539 --ignore-vuln CVE-2026-3219 --ignore-vuln PYSEC-2025-183` (what ships, not your venv; the ignores are the advisories CI accepts, with reasons in `ci.yml`) |
+| Frontend Lint | `cd frontend && npm run lint && npm run i18n:check && npm run check:knip` |
 | Frontend Type Check | `cd frontend && npm run typecheck` |
-| Frontend Tests | `cd frontend && npm run test:run` |
+| Frontend Tests | `cd frontend && npm run test:run`, and `cd integrations/mcp-adapter && npm ci --ignore-scripts && npm test` |
 | Frontend Build | `cd frontend && npm run build` |
 | Frontend Security | `cd frontend && npm audit --omit=dev` (accepted advisories: `.github/audit-exceptions.json`) |
 | Docker Build | `docker build -t bamdude:test .` |
+| macOS Tier, Print Analysis Process Smoke, Part Render / STEP Preview smokes | the `pytest` lists in their jobs in `.github/workflows/ci.yml` |
 
 > **Type-check with `npm run typecheck`, never a bare `npx tsc --noEmit`.**
 > The root `tsconfig.json` is a solution file (`"files": []` plus project
@@ -245,9 +246,8 @@ A **new** permission must also:
 - Must work on SQLite and PostgreSQL. SQLite ignores foreign-key actions here
   (`PRAGMA foreign_keys` is never set), so cascades you rely on are done in code.
 - **New model?** Also import it in `backend/app/core/database.py`
-  (`import_all_models`) *and* add it to the import list in
-  `backend/tests/conftest.py::test_engine` — a model missing there is invisible
-  to every test.
+  (`import_all_models`); the test engine calls the same function, so a model
+  missing there is invisible to the app and to every test.
 - Put the *why* in the migration's docstring; that is where it is read.
 
 ### Frontend structure
@@ -334,9 +334,9 @@ the goal; a test that would have caught the bug is.
 ```bash
 # Full suite. Run it from the REPO ROOT, and keep your own .env out of it.
 pytest backend/tests/ -n 4 --timeout=300 --timeout-method=thread
-pytest backend/tests/ -k "queue and busy"  # by name
-pytest backend/tests/unit/services/test_preheat_does_not_strand_heaters.py -v
-pytest backend/tests/ -m "not slow"
+pytest backend/tests/ -k "queue and busy" --timeout=300 --timeout-method=thread  # by name
+pytest backend/tests/unit/services/test_preheat_does_not_strand_heaters.py -v --timeout=300 --timeout-method=thread
+pytest backend/tests/ -m "not slow" --timeout=300 --timeout-method=thread
 ```
 
 Three things about that command are not decoration:
@@ -358,7 +358,7 @@ and use the same command on development hosts and in CI.
   cross-cutting suites sit directly in `backend/tests/`; `integration/` holds the
   PostgreSQL scenarios.
 - Fixtures live in `backend/tests/conftest.py`: an in-memory SQLite engine
-  (`test_engine`, with the explicit model list mentioned above), sessions,
+  (`test_engine`, built from `import_all_models()`), sessions,
   authenticated clients, printer and MQTT stubs.
 - **PostgreSQL scenarios** run only with `TEST_POSTGRES_URL` set and **wipe every
   table in that database's public schema**. Point them at a throwaway database.

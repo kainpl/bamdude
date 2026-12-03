@@ -81,7 +81,7 @@ Open **http://localhost:8000** and add your printer.
 |---|---|---|
 | `TZ` | `UTC` | Timezone (e.g. `Europe/Kyiv`) |
 | `PORT` | `8000` | Web UI port |
-| `DEBUG` | `false` | Enable debug logging |
+| `DEBUG` | `false` | Development only: logs every SQL statement and re-runs the newest migration on each start. Never on a production database; for verbose logs use `LOG_LEVEL=DEBUG`. |
 
 ## Volumes
 
@@ -95,15 +95,20 @@ Open **http://localhost:8000** and add your printer.
 ```yaml
 services:
   bamdude:
-    build: .
+    image: kainpl/bamdude:latest
     container_name: bamdude
     network_mode: host
+    cap_add:
+      - NET_BIND_SERVICE   # virtual printer ports 322 / 990
     environment:
       - TZ=Europe/Kyiv
+      - PUID=1000
+      - PGID=1000
     volumes:
       - bamdude_data:/app/data
       - bamdude_logs:/app/logs
     restart: unless-stopped
+    stop_grace_period: 60s
 
 volumes:
   bamdude_data:
@@ -117,7 +122,7 @@ Full manual (every source version × every install method, backup/rollback, trou
 
 Short version:
 
-- **From Bambuddy** — no longer supported since 0.6.0. BamDude forked at Bambuddy 2.2.2 and the two schemas have diverged too far for a one-time import; start BamDude with an empty data directory and re-add printers and spools.
+- **From Bambuddy** — no longer supported since 0.6.0. BamDude forked at Bambuddy v0.2.2.2 and the two schemas have diverged too far for a one-time import; start BamDude with an empty data directory and re-add printers and spools.
 - **From Bambuddy-HE / BamDude 0.2.x** (tested & supported) — run the one-shot volume migration script, then start:
     ```bash
     bash install/migrate-volumes.sh   # copies bambuddy_he_* → bamdude_*

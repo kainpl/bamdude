@@ -8,23 +8,26 @@ Short version. The full guide — including migration from Bambuddy, switching i
 
 ## 1. Back up first
 
-### UI (recommended for Native / self-install)
+### UI (recommended)
 
-Open **Settings → Backup → Local Backup → Create Backup**, then **Download Backup** to save the zip to your computer. The zip packs the SQLite DB, archive directory, thumbnails, uploads, and config — the layout `install.sh` expects on disk, so restore is just "unzip into the install path and restart".
+Open **Settings → Backup → Local Backup → Download Backup → Download** and keep the zip. It holds the database (as a portable SQLite file, whatever backend you run), the archive, the library, thumbnails, uploads and the key file for encrypted secrets. Restore it from the same page — **Restore Backup → Restore** — on SQLite or PostgreSQL alike.
 
-### Shell
+### Shell (service stopped)
 
 ```bash
-# Native / self-install
-cd /opt/bamdude
-tar czf ~/bamdude-data-$(date +%Y%m%d).tar.gz data/
+# Native / self-install — use your install path and --data-dir if you changed them
+sudo systemctl stop bamdude
+sudo tar czf ~/bamdude-data-$(date +%Y%m%d).tar.gz -C /opt/bamdude data .env
+sudo systemctl start bamdude
 
-# Docker volumes
-docker run --rm \
-  -v bamdude_data:/from \
-  -v "$(pwd)/backup":/to \
-  alpine tar czf /to/bamdude-data-$(date +%Y%m%d).tar.gz -C /from .
+# Docker — run from the folder that holds docker-compose.yml
+docker compose stop
+docker run --rm --volumes-from bamdude -v "$(pwd)/backup":/to \
+  alpine tar czf /to/bamdude-data-$(date +%Y%m%d).tar.gz -C /app/data .
+docker compose start
 ```
+
+A copy of a running SQLite (WAL) or bundled PostgreSQL is not consistent — stop BamDude first, or use the UI backup.
 
 ---
 
@@ -37,12 +40,13 @@ docker compose pull
 docker compose up -d
 ```
 
-The `:latest` tag tracks the `main` branch. To pin a specific release, edit your `docker-compose.yml`:
+`:latest` is the latest stable release. To pin a release, edit your `docker-compose.yml`:
 
 ```yaml
-# ghcr.io/kainpl/bamdude:latest         → always main
-# ghcr.io/kainpl/bamdude:0.4.1          → pinned release
-# kainpl/bamdude:latest                 → Docker Hub mirror (same bits)
+# ghcr.io/kainpl/bamdude:latest         → latest stable release
+# ghcr.io/kainpl/bamdude:0.7.4          → pinned release
+# ghcr.io/kainpl/bamdude:dev            → latest beta
+# kainpl/bamdude:<tag>                  → Docker Hub mirror (same tags)
 ```
 
 ### Native / self-install — scripted
@@ -51,16 +55,23 @@ The `:latest` tag tracks the `main` branch. To pin a specific release, edit your
 sudo /opt/bamdude/install/update.sh
 ```
 
-`update.sh` handles: stop service → backup (via UI API if reachable, else tar) → `git pull` → `pip install` → `npm ci && npm run build` → migrations run on first boot → start service. See the script header for env vars (`INSTALL_DIR`, `BRANCH`, `BACKUP_MODE`, `FORCE`).
+`update.sh` (run as root) checks the install's owner and Python → `git fetch` → asks before it changes anything → built-in backup through the API → stops the service → `git reset --hard origin/<branch>` → `pip install -r requirements.lock` → the pinned Node.js for part thumbnails → the STEP component (if enabled) → `npm ci && npm run build` (web interface and AI client packages) → starts the service; migrations run on that start. A failure after the stop puts the code back on the previous commit. Env vars: `INSTALL_DIR`, `SERVICE_NAME`, `BRANCH`, `BACKUP_DIR`, `BACKUP_MODE`, `BAMDUDE_API_URL`, `BAMDUDE_API_KEY`, `FORCE` (see [install/README.md](install/README.md)).
+
+> **The built-in backup step does not currently succeed:** backups are an administrator right that no API key carries, so with `BACKUP_MODE=auto` the update goes on without one. Take the UI backup yourself first.
+
+Or, from the web interface: **Settings → General → Updates → Install Update**, then `sudo systemctl restart bamdude`.
 
 ### Native / self-install — manual
 
 ```bash
 cd /opt/bamdude
 sudo systemctl stop bamdude
-sudo -u bamdude git pull origin main
-sudo -u bamdude ./venv/bin/pip install -r requirements.lock
-sudo -u bamdude bash -c 'cd frontend && npm ci && npm run build'
+sudo -H -u bamdude git fetch origin
+sudo -H -u bamdude git reset --hard origin/main
+sudo -H -u bamdude ./venv/bin/pip install -r requirements.lock
+sudo -H -u bamdude ./venv/bin/python -m backend.app.services.render_runtime provision --runtime runtime
+# The release commit carries the built web interface; build only your own branch:
+sudo -H -u bamdude bash -c 'cd frontend && npm ci && npm run build'
 sudo systemctl start bamdude
 ```
 
@@ -78,7 +89,7 @@ docker compose logs -f bamdude | head -200
 sudo journalctl -u bamdude -f | head -200
 ```
 
-You should see the `m00X` migrations that apply to the version you upgraded to, followed by the usual service-ready lines. `no such column` / `no such table` means a migration did not run — usually a filesystem permissions issue on `data/`; `sudo chown -R bamdude:bamdude /opt/bamdude/data` and restart.
+You should see `Found N pending migration(s)`, an `Applying migration NNN: …` / `Migration NNN applied successfully` pair for each one (0.7.4 ends at 278), and then `Application startup complete.` `no such column` / `no such table` means a migration did not run — usually a filesystem permissions issue on `data/`; `sudo chown -R bamdude:bamdude /opt/bamdude/data` and restart.
 
 ---
 
@@ -95,11 +106,11 @@ You should see the `m00X` migrations that apply to the version you upgraded to, 
 **SQLite → PostgreSQL** is a one-shot automatic copy. Back up first, set `DATABASE_URL`, restart. BamDude sees an empty PostgreSQL next to `bamdude.db`, copies every table across, then renames the file to `bamdude.db.migrated`:
 
 ```text
-Found local SQLite database at .../bamdude.db, migrating to PostgreSQL
-SQLite -> PostgreSQL migration complete (78 tables). Original renamed to bamdude.db.migrated
+Found local SQLite database: /…/bamdude.db - migrating to PostgreSQL...
+SQLite → PostgreSQL migration complete (N tables). Original renamed to bamdude.db.migrated
 ```
 
-Two things to read in that log. PostgreSQL enforces foreign keys SQLite never did, so **unreachable orphan rows are purged and counted** (`Purging N orphan … rows`) — expected, but check the numbers look sane for your install. And a **failed import aborts the start**: PostgreSQL is left alone and `bamdude.db` is *not* renamed, so unsetting `DATABASE_URL` and restarting puts you back exactly where you were.
+Two things to read in that log. PostgreSQL enforces foreign keys SQLite never did, so **unreachable orphan rows are deleted or unlinked and counted** (`Purged N orphaned row(s) in …` / `Nulled N orphaned row(s) in …`) — expected, but check the numbers look sane for your install. And a **failed import aborts the start**: PostgreSQL is left alone and `bamdude.db` is *not* renamed, so unsetting `DATABASE_URL` and restarting puts you back exactly where you were.
 
 **Going back:** unset `DATABASE_URL` and `mv data/bamdude.db.migrated data/bamdude.db`. Anything written after the switch lives only in PostgreSQL — take a backup first if you want to keep it (the UI backup format restores onto either backend).
 
@@ -111,8 +122,8 @@ Full guide, including the Windows service layouts and Docker: <https://docs.bamd
 
 ## Migrating FROM Bambuddy (source project)
 
-No longer supported since 0.6.0. BamDude forked at Bambuddy 2.2.2 and the two schemas have diverged too far for a one-time import: start BamDude with an empty data directory and re-add printers and spools. A Bambuddy database left in the data directory is not touched; BamDude only notes it in the log at start-up. See the [upgrade guide](https://docs.bamdude.top/getting-started/upgrading/).
+No longer supported since 0.6.0. BamDude forked at Bambuddy v0.2.2.2 and the two schemas have diverged too far for a one-time import: start BamDude with an empty data directory and re-add printers and spools. A Bambuddy database left in the data directory is not touched; BamDude only notes it in the log at start-up. See the [upgrade guide](https://docs.bamdude.top/getting-started/upgrading/).
 
 ## Switching install method
 
-Native ↔ Docker ↔ GHCR/Docker Hub swaps don't touch data — just point the new instance at the existing `data/` directory or copy the volume contents. Full commands in [Switching install method](https://docs.bamdude.top/getting-started/upgrading/#switching-install-method).
+Native ↔ Docker ↔ GHCR/Docker Hub swaps don't touch data — just point the new instance at the existing `data/` directory or copy the volume contents. The exception is a native install on the bundled PostgreSQL (`DATABASE_URL=embedded`), which Docker cannot run: move it with a **Settings → Backup** zip. Full commands in [Switching install method](https://docs.bamdude.top/getting-started/upgrading/#switching-install-method).

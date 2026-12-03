@@ -520,7 +520,7 @@ pip install -r requirements.lock
 uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --loop asyncio --timeout-graceful-shutdown 15
 ```
 
-**Windows (native):** download the latest `bamdude-windows-setup.exe` from the [Releases page](https://github.com/kainpl/bamdude/releases) and run it. It's a self-contained installer (embedded Python — no Python or Node install required) that sets up a data directory and registers BamDude as an NSSM-supervised Windows Service that autostarts on boot.
+**Windows (native):** download `bamdude-windows-x64-setup.exe` ([direct link](https://github.com/kainpl/bamdude/releases/latest/download/bamdude-windows-x64-setup.exe)) from the [Releases page](https://github.com/kainpl/bamdude/releases) and run it. It's a self-contained installer (embedded Python — no Python or Node install required) that sets up a data directory and registers BamDude as an NSSM-supervised Windows Service that autostarts on boot.
 
 See [`install/README.md`](install/README.md#windows-installer-exe-windows-1011) for options, or [`installers/windows/`](installers/windows/) to build the installer yourself.
 
@@ -542,7 +542,7 @@ The PostgreSQL connection pool defaults to 20 persistent connections plus up to 
 
 PostgreSQL checks idle pooled connections before checkout by default. Set `DB_POOL_PRE_PING=false` and restart BamDude to disable that check; a request may then fail when it first uses a connection the server has closed. This setting does not recover interrupted transactions and is ignored on SQLite.
 
-Every installer asks which one you want: `install.sh --db sqlite|embedded|external`, a **Database** page in the Windows installer (where the bundled server can run as its own `BamDudePostgres` service), and the same question in `docker-install.sh`. Switching from SQLite imports your existing database automatically on the next start.
+Every installer asks which one you want: `install.sh --db sqlite|embedded|external`, a **Database** page in the Windows installer (where the bundled server can run as its own `BamDudePostgres` service), and the same question in `docker-install.sh`, which offers SQLite, PostgreSQL in its own container (`--db sidecar`) or your own server — the bundled server is not available in Docker. Switching from SQLite imports your existing database automatically on the next start.
 
 SQLite-file imports into PostgreSQL support BamDude v0.4.2 (migration level m041) and newer. Upgrade a copy of an older SQLite database before creating a new backup. Historical PG repairs preserve unknown timestamps and report unresolved data instead of inventing values. See [historical schema upgrades](docs/development/postgres-historical-schema.md) for compatibility, maintenance locks and search-index failures.
 
@@ -556,7 +556,7 @@ Full manual: **<https://docs.bamdude.top/getting-started/upgrading/>** ([source]
 
 Short version:
 
-- **From Bambuddy** — no longer supported since 0.6.0. BamDude forked at Bambuddy 2.2.2 and the two schemas have diverged too far for a one-time import; start BamDude with an empty data directory and re-add printers and spools.
+- **From Bambuddy** — no longer supported since 0.6.0. BamDude forked at Bambuddy v0.2.2.2 and the two schemas have diverged too far for a one-time import; start BamDude with an empty data directory and re-add printers and spools.
 - **From Bambuddy-HE / BamDude 0.2.x / 0.3.x** (tested & supported) — Docker users run `install/migrate-volumes.sh` once to copy `bambuddy_he_*` → `bamdude_*`; native users just point the installer at the existing data dir.
 
 ### Telegram Bot Setup
@@ -616,7 +616,7 @@ pip install -r requirements.lock
 DEBUG=true uvicorn backend.app.main:app --reload --loop asyncio --timeout-graceful-shutdown 15
 
 # Frontend (separate terminal)
-cd frontend && npm install && npm run dev
+cd frontend && npm ci && npm run dev   # Node.js 22.22.0 or newer
 ```
 
 Want to contribute? [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the checks
