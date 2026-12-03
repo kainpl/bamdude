@@ -147,6 +147,28 @@ def test_the_previous_prints_hms_is_not_the_attempts_reason():
     assert c.state.hms_errors, "the live list is the printer card's and stays"
 
 
+def test_the_attempts_register_fault_counts_even_when_the_card_already_shows_its_code():
+    """A's array and B's register name the same short code: the card keeps one, the attempt its own."""
+    c = _client()
+    push(c, gcode_state="IDLE", subtask_id="0")
+    push(c, gcode_state="RUNNING", gcode_file="a.3mf", subtask_id="100", layer_num=3, total_layer_num=8)
+    push(c, gcode_state="FAILED", subtask_id="100", hms=[RUNOUT])
+    c.on_print_complete.reset_mock()
+    push(c, gcode_state="PREPARE", gcode_file="b.3mf", subtask_id="200")
+    push(c, gcode_state="FAILED", subtask_id="200", print_error=0x07008011)
+    assert _codes(_the_event(c)) == ["07008011"]
+
+
+@pytest.mark.parametrize("terminal", [{"hms": []}, {"print_error": 0}, {}])
+def test_a_register_fault_of_the_pause_is_cleared_only_by_the_register(terminal):
+    c = _client()
+    _print_a(c)
+    push(c, gcode_state="PREPARE", gcode_file="b.3mf", subtask_id="200")
+    push(c, gcode_state="PAUSE", print_error=0x03004006)
+    push(c, gcode_state="FAILED", subtask_id="200", **terminal)
+    assert _codes(_the_event(c)) == ([] if "print_error" in terminal else ["03004006"])
+
+
 @pytest.mark.parametrize("terminal_clears_array", [False, True])
 def test_the_attempts_own_pause_hms_stays_its_reason(terminal_clears_array):
     c = _client()

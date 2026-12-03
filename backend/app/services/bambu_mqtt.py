@@ -1454,10 +1454,10 @@ class SetupAttempt:
 
     ``run_id`` comes only from the attempt's own status frames (an echo before it, an ack or
     an id of an earlier print is never its address); ``last_state`` is its last PREPARE /
-    SLICING / PAUSE status. The two HMS channels (the ``hms`` array and the ``print_error``
-    register) each replace their own entries when reported, so once the attempt reported a
-    channel its entries are the attempt's; one it never reported still holds the previous
-    print's. Vault: ``pause-before-running-spec-r7``.
+    SLICING / PAUSE status. ``hms_array`` / ``hms_scalar`` are the attempt's own reports of
+    the two HMS channels, decoded from its frames: the live list still holds the previous
+    print's faults on a channel the attempt never reported, and it drops a register value
+    that repeats a code already on the card. Vault: ``pause-before-running-spec-r7``.
     """
 
     run_id: str | None = None
@@ -1465,8 +1465,8 @@ class SetupAttempt:
     filename: str | None = None
     subtask_name: str | None = None
     total_layers: int | None = None
-    hms_array_reported: bool = False
-    hms_scalar_reported: bool = False
+    hms_array: list | None = None
+    hms_scalar: object | None = None
 
 
 @dataclass(frozen=True)
@@ -2852,6 +2852,7 @@ class BambuMQTTClient:
         # and the ids of attempts consumed since the last observed RUNNING start: the printer
         # repeats a terminal with its id until the next print begins.
         self._setup_attempt: SetupAttempt | None = None
+        self._setup_attempt_hms_frame: SetupAttempt | None = None
         self._consumed_attempt_ids: set[str] = set()
         self._start_observation = None
         self._unproven_observation = None
@@ -6610,10 +6611,8 @@ class BambuMQTTClient:
             attempt.filename = data["gcode_file"]
         if data.get("subtask_name"):
             attempt.subtask_name = data["subtask_name"]
-        if "hms" in data:
-            attempt.hms_array_reported = True
-        if "print_error" in data:
-            attempt.hms_scalar_reported = True
+        # Its HMS channels are read after this frame's parse (``_absorb_setup_attempt_hms``).
+        self._setup_attempt_hms_frame = attempt
         if "total_layer_num" in data:
             try:
                 total = int(data["total_layer_num"])
@@ -6657,12 +6656,23 @@ class BambuMQTTClient:
         ]
 
     def _setup_attempt_hms(self, attempt: SetupAttempt) -> list[HMSError]:
-        """The live HMS entries of the channels the attempt itself reported (8-char = register)."""
-        return [
-            e
-            for e in self.state.hms_errors or []
-            if (attempt.hms_scalar_reported if len(e.full_code or "") == 8 else attempt.hms_array_reported)
-        ]
+        """The attempt's own HMS: its last array report, then its register value unless the array has it."""
+        errors = list(attempt.hms_array or [])
+        scalar = attempt.hms_scalar
+        if scalar is not None and scalar.short_code not in {e.short_code for e in errors}:
+            errors.append(scalar)
+        return errors
+
+    def _absorb_setup_attempt_hms(self, data: dict, register_entry: HMSError | None, register_moved: bool) -> None:
+        """After the parse, record what this frame of the attempt reported on each HMS channel."""
+        attempt = self._setup_attempt_hms_frame
+        self._setup_attempt_hms_frame = None
+        if attempt is None:
+            return
+        if "hms" in data:
+            attempt.hms_array = [e for e in self.state.hms_errors if len(e.full_code or "") != 8]
+        if register_moved:
+            attempt.hms_scalar = register_entry
 
     def _complete_setup_attempt(self, status: str, attempt: SetupAttempt, data: dict) -> None:
         """Report a setup attempt's end once, with the attempt's own identity and figures.
@@ -6924,6 +6934,7 @@ class BambuMQTTClient:
         # A start watched from PREPARE/SLICING and not yet RUNNING decides this frame's
         # completion alone, before anything below moves the start window or a latch.
         attempt_frame = self._setup_attempt is not None
+        self._setup_attempt_hms_frame = None
         attempt_terminal = self._setup_attempt_frame(data, previous_run_id) if attempt_frame else None
 
         # Connect-edge print reconciliation — the first full status after each
@@ -7950,6 +7961,8 @@ class BambuMQTTClient:
         #   - High 16 bits contain module info (e.g., 0x0500)
         #   - Low 16 bits contain error code (e.g., 0x8061)
         # Format on printer screen: [0500-8061] -> short code: 0500_8061
+        register_entry: HMSError | None = None
+        register_moved = False
         if "print_error" in data:
             print_error = data["print_error"]
             # ``print_error`` is a SCALAR register: whatever 8-char entry the
@@ -7973,6 +7986,7 @@ class BambuMQTTClient:
                 _pe_short = f"{(print_error >> 16) & 0xFFFF:04X}_{print_error & 0xFFFF:04X}"
                 _busy_noise = _pe_short == _DEVICE_BUSY_CODE and self.state.state in _ACTIVE_PRINT_STATES
             if not _busy_noise:
+                register_moved = True
                 self.state.hms_scalar_reported = True
                 self.state.hms_errors = [e for e in self.state.hms_errors if len(e.full_code or "") != 8]
                 # The register moved: an earlier cancel echo no longer stands (set again below when
@@ -8009,27 +8023,27 @@ class BambuMQTTClient:
                     elif short_code == _DEVICE_BUSY_CODE and self.state.state in _ACTIVE_PRINT_STATES:
                         self._clear_device_busy(print_error)
                     else:
+                        # Bambu's HMS catalog keys by 3-letter device code (SN prefix)
+                        # and a 16-char short error code without the underscore.
+                        actions = get_actions_for_error_code(self.serial_number[:3], short_code.replace("_", ""))
+                        # print_error is already 32-bit — f"{print_error:08X}" is the
+                        # firmware's matching key with no truncation. Snapshot the live
+                        # subtask_id so later job changes don't invalidate the action.
+                        register_entry = HMSError(
+                            code=f"0x{error:x}",
+                            attr=print_error,  # Store full value for display
+                            module=module >> 8,  # High byte of module (e.g., 0x05)
+                            severity=_print_error_severity(error),
+                            actions=actions,
+                            job_id=self.state.subtask_id,
+                            full_code=f"{print_error:08X}",
+                        )
                         # Only add if not already in HMS errors (avoid duplicates)
                         existing_short_codes = {e.short_code for e in self.state.hms_errors}
-
                         if short_code not in existing_short_codes:
-                            # Bambu's HMS catalog keys by 3-letter device code (SN prefix)
-                            # and a 16-char short error code without the underscore.
-                            actions = get_actions_for_error_code(self.serial_number[:3], short_code.replace("_", ""))
-                            # print_error is already 32-bit — f"{print_error:08X}" is the
-                            # firmware's matching key with no truncation. Snapshot the live
-                            # subtask_id so later job changes don't invalidate the action.
-                            self.state.hms_errors.append(
-                                HMSError(
-                                    code=f"0x{error:x}",
-                                    attr=print_error,  # Store full value for display
-                                    module=module >> 8,  # High byte of module (e.g., 0x05)
-                                    severity=_print_error_severity(error),
-                                    actions=actions,
-                                    job_id=self.state.subtask_id,
-                                    full_code=f"{print_error:08X}",
-                                )
-                            )
+                            self.state.hms_errors.append(register_entry)
+
+        self._absorb_setup_attempt_hms(data, register_entry, register_moved)
 
         # Runout detection runs after BOTH error channels are parsed — the
         # ``hms[]`` rebuild and the ``print_error`` append above — so one scan

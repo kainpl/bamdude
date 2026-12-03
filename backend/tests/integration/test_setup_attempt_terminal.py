@@ -8,16 +8,19 @@ never printed, wear is charged for the measured interval and the filament estima
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from sqlalchemy import event as sql_event
 
 from backend.app import main
 from backend.app.models.archive import PrintArchive
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
 from backend.app.services import usage_tracker, wear_cost
+from backend.app.services.farm_startup_guard import farm_startup_guard
 from backend.app.services.print_run_binding import (
     bind_print_run,
     current_print_run,
@@ -195,27 +198,33 @@ async def test_a_user_stop_during_the_preparation_pause_is_cancelled(make_rig, m
     usage_tracker.on_print_complete.assert_awaited_once()
 
 
-@pytest.mark.parametrize("before", ["echo_and_ack", "late_anonymous_id"])
-async def test_a_terminal_without_an_address_is_accepted_by_its_binding(make_rig, monkeypatch, before):
+@pytest.mark.parametrize("sparse_first", [True, False])
+@pytest.mark.parametrize("before", ["echo_and_ack", "late_id_after_d2", "late_id_after_d1"])
+async def test_the_attempts_terminal_is_accepted_by_its_binding(make_rig, monkeypatch, before, sparse_first):
     rig = await make_rig(require_plate_clear=False, swap_mode=False)
     archive_id, item_id = await bind(rig)
     c = _client()
     _print_a(c)
-    if before == "late_anonymous_id":
-        prepare(c, identity="0")
-        push(c, gcode_state="PAUSE")
-        push(c, gcode_state="FINISH")
-        push(c, gcode_state="FINISH", subtask_id="200")
-        c.on_print_complete.reset_mock()
-    else:
+    if before == "echo_and_ack":
         push(c, gcode_state="FINISH", subtask_id="81")
         push(c, gcode_state="IDLE")
         push(c, command="project_file", subtask_id="888", result="success")
+    else:
+        prepare(c, identity="0")  # an anonymous attempt B, consumed, then its id at last
+        b_end = "FINISH" if before == "late_id_after_d2" else "IDLE"
+        if b_end == "FINISH":
+            push(c, gcode_state="PAUSE")
+        push(c, gcode_state=b_end)
+        push(c, gcode_state=b_end, subtask_id="200")
+        c.on_print_complete.reset_mock()
     prepare(c, identity=None)
-    push(c, gcode_state="FAILED")
+    if sparse_first:
+        push(c, gcode_state="FAILED")
+    push(c, gcode_state="FAILED", subtask_id="81")
     push(c, gcode_state="FAILED", subtask_id="81")
     event = the_event(c)
-    assert (event["subtask_id"], event["filename"], event["subtask_name"]) == (None, "job.gcode.3mf", "job")
+    assert event["subtask_id"] == (None if sparse_first else "81")
+    assert (event["filename"], event["subtask_name"]) == ("job.gcode.3mf", "job")
     accept = AsyncMock(wraps=main._accept_bound_terminal_run)
     monkeypatch.setattr(main, "_accept_bound_terminal_run", accept)
 
@@ -240,3 +249,84 @@ async def test_the_previous_prints_fault_is_not_the_attempts_failure_reason(make
 
     assert (await archive_of(rig, archive_id)).failure_reason == "cloggedNozzle"
     assert (await item_of(rig, item_id)).error_code == "cloggedNozzle"
+
+
+@pytest.mark.parametrize("marked_stop", [False, True])
+async def test_ac12_duplicate_delivery_does_not_commit_terminal_rows_again(make_rig, monkeypatch, marked_stop):
+    rig = await make_rig(require_plate_clear=False, swap_mode=False)
+    archive_id, item_id = await bind(rig)
+    monkeypatch.setattr(main, "_user_stopped_printers", {})
+    c = _client()
+    _print_a(c)
+    prepare(c)
+    push(c, gcode_state="PAUSE")
+    if marked_stop:
+        main.mark_printer_stopped_by_user(rig.printer_id)
+    push(c, gcode_state="FAILED" if marked_stop else "IDLE")
+    event = the_event(c)
+    engine = rig.factory.kw["bind"].sync_engine
+    committed_tables = []
+    tables = {PrintArchive.__tablename__, PrintQueueItem.__tablename__}
+    pending_key = "pbr_terminal_write_tables"
+
+    def after_execute(conn, cursor, statement, parameters, context, executemany):
+        compiled = context.compiled
+        table = getattr(getattr(compiled, "statement", None), "table", None)
+        if context.isupdate and getattr(table, "name", None) in tables:
+            conn.info.setdefault(pending_key, []).append(table.name)
+
+    def commit(conn):
+        committed_tables.extend(conn.info.pop(pending_key, []))
+
+    def rollback(conn):
+        conn.info.pop(pending_key, None)
+
+    hooks = {"after_cursor_execute": after_execute, "commit": commit, "rollback": rollback}
+    for name, callback in hooks.items():
+        sql_event.listen(engine, name, callback)
+    try:
+        await complete(rig, event)
+        first = committed_tables[:]
+        assert set(first) == tables
+        assert (await archive_of(rig, archive_id)).status == (await item_of(rig, item_id)).status == "cancelled"
+        await complete(rig, event)
+        second = committed_tables[len(first) :]
+        assert second == []
+    finally:
+        for name, callback in hooks.items():
+            sql_event.remove(engine, name, callback)
+
+
+@pytest.mark.parametrize("prior_terminal", ["IDLE", "FINISH"])
+@pytest.mark.parametrize("addressed", [False, True], ids=["sparse", "addressed"])
+async def test_ac6b_binding_after_anonymous_d1_or_d2(make_rig, monkeypatch, prior_terminal, addressed):
+    rig = await make_rig(require_plate_clear=False, swap_mode=False)
+    archive_id, item_id = await bind(rig)
+    c = _client()
+    _print_a(c)
+    push(c, gcode_state="PREPARE", gcode_file="unrelated.3mf", subtask_id="0")
+    if prior_terminal == "FINISH":
+        push(c, gcode_state="PAUSE")
+    push(c, gcode_state=prior_terminal)
+    assert c.on_print_complete.call_count == (prior_terminal == "FINISH")
+    c.on_print_complete.reset_mock()
+    if addressed:
+        transport = Mock()
+        with monkeypatch.context() as local:
+            local.setattr(farm_startup_guard, "require", lambda: None)
+            local.setattr(c, "_client", transport)
+            local.setattr(c.state, "connected", True)
+            assert c.start_print("job.gcode.3mf", submission_id="81")
+        transport.publish.assert_called_once()
+        sent = json.loads(transport.publish.call_args.args[1])["print"]
+        assert (sent["command"], sent["subtask_id"]) == ("project_file", "81")
+        push(c, command="push_status", gcode_state=prior_terminal, subtask_id=sent["subtask_id"])
+    else:
+        push(c, command="push_status", gcode_state=prior_terminal, subtask_id="200")
+    prepare(c, identity=None)
+    push(c, gcode_state="FAILED", **({"subtask_id": "81"} if addressed else {}))
+    event = the_event(c)
+    assert event["subtask_id"] == ("81" if addressed else None)
+    await complete(rig, event)
+    result = ((await archive_of(rig, archive_id)).status, (await item_of(rig, item_id)).status)
+    assert result == ("failed", "failed")
