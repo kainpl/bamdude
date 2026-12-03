@@ -14,9 +14,14 @@
  * ⚠️ **On an i3 bed-slinger the words change, not the numbers.** Its Z axis
  * carries the toolhead, so "Bed" / "Move plate up" describes a part that does
  * not move in Z. BambuStudio labels that column "Z"; so does the card.
+ *
+ * Like the motion window's Z row: homed is the printer's own flag
+ * (`axis_at_home.z`, absent reads as homed), the steps are BambuStudio's 1 and
+ * 10 mm (`xyz_ctrl` carries no distance, only a coarse/fine flag cut at 10), and
+ * the arrows wait for the previous jog to answer.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../utils';
@@ -42,7 +47,7 @@ function printer(model: string) {
   };
 }
 
-function status(isBedSlinger: boolean) {
+function status(isBedSlinger: boolean, axisAtHome?: { x?: boolean; y?: boolean; z?: boolean }) {
   return {
     connected: true,
     state: 'IDLE',
@@ -55,20 +60,27 @@ function status(isBedSlinger: boolean) {
     wifi_signal: -50,
     vt_tray: [],
     is_bed_slinger: isBedSlinger,
+    ...(axisAtHome ? { axis_at_home: axisAtHome } : {}),
   };
 }
 
 let posted: string[] = [];
 
-function serve(model: string, isBedSlinger: boolean) {
+function serve(
+  model: string,
+  isBedSlinger: boolean,
+  { axisAtHome, jogAnswered }: { axisAtHome?: { x?: boolean; y?: boolean; z?: boolean }; jogAnswered?: Promise<void> } = {},
+) {
+  const s = status(isBedSlinger, axisAtHome);
   server.use(
     http.get('/api/v1/printers/', () => HttpResponse.json([printer(model)])),
-    http.get('/api/v1/printers/:id/status', () => HttpResponse.json(status(isBedSlinger))),
-    http.get('/api/v1/printers/status/batch', () => HttpResponse.json({ 7: status(isBedSlinger) })),
+    http.get('/api/v1/printers/:id/status', () => HttpResponse.json(s)),
+    http.get('/api/v1/printers/status/batch', () => HttpResponse.json({ 7: s })),
     http.get('/api/v1/queue/', () => HttpResponse.json([])),
     http.get('/api/v1/printer-tags', () => HttpResponse.json({ tags: [] })),
-    http.post('/api/v1/printers/:id/jog', ({ request }) => {
+    http.post('/api/v1/printers/:id/jog', async ({ request }) => {
       posted.push(new URL(request.url).pathname + new URL(request.url).search);
+      if (jogAnswered) await jogAnswered;
       return HttpResponse.json({ success: true, axis: 'z', distance: -10 });
     }),
     http.post('/api/v1/printers/:id/bed-jog', ({ request }) => {
@@ -89,12 +101,6 @@ async function openJogMenu(title: string) {
 
 beforeEach(() => {
   posted = [];
-  // Past the not-homed prompt: this is what a successful Auto Home sets.
-  sessionStorage.setItem('bamdude.bedJog.warned.7', '1');
-});
-
-afterEach(() => {
-  sessionStorage.removeItem('bamdude.bedJog.warned.7');
 });
 
 describe('printer card Z jog', () => {
@@ -127,5 +133,53 @@ describe('printer card Z jog', () => {
     expect(screen.getByLabelText('Move toolhead up')).toBeInTheDocument();
     expect(screen.getByLabelText('Move toolhead down')).toBeInTheDocument();
     expect(screen.queryByLabelText('Move plate up')).not.toBeInTheDocument();
+  });
+
+  it('asks to home first when the printer reports Z not homed, and sends nothing', async () => {
+    serve('X1C', false, { axisAtHome: { x: true, y: true, z: false } });
+    render(<PrintersPage />);
+
+    await openJogMenu('Move build plate');
+    await userEvent.click(screen.getByLabelText('Move plate up'));
+
+    expect(await screen.findByText('Printer is not homed')).toBeInTheDocument();
+    expect(posted).toEqual([]);
+  });
+
+  it('moves at once when the printer reports Z homed, with nothing remembered in the browser', async () => {
+    serve('X1C', false, { axisAtHome: { x: true, y: true, z: true } });
+    render(<PrintersPage />);
+
+    await openJogMenu('Move build plate');
+    await userEvent.click(screen.getByLabelText('Move plate down'));
+
+    await waitFor(() => expect(posted).toEqual(['/api/v1/printers/7/jog?axis=z&distance=10&extruder_index=0']));
+    expect(screen.queryByText('Printer is not homed')).not.toBeInTheDocument();
+  });
+
+  it("offers BambuStudio's two steps, 1 and 10 mm", async () => {
+    serve('X1C', false);
+    render(<PrintersPage />);
+
+    await openJogMenu('Move build plate');
+
+    expect(screen.getByRole('button', { name: '1' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '10' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '50' })).not.toBeInTheDocument();
+  });
+
+  it('holds the arrows until the previous jog has answered', async () => {
+    let answer!: () => void;
+    serve('X1C', false, { jogAnswered: new Promise<void>((resolve) => (answer = resolve)) });
+    render(<PrintersPage />);
+
+    await openJogMenu('Move build plate');
+    await userEvent.click(screen.getByLabelText('Move plate up'));
+
+    await waitFor(() => expect(screen.getByLabelText('Move plate up')).toBeDisabled());
+    expect(screen.getByLabelText('Move plate down')).toBeDisabled();
+    answer();
+    await waitFor(() => expect(screen.getByLabelText('Move plate up')).toBeEnabled());
+    expect(posted).toHaveLength(1);
   });
 });

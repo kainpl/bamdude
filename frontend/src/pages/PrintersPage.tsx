@@ -2222,7 +2222,7 @@ const PrinterCard = memo(function PrinterCard({
   const [showResumeConfirm, setShowResumeConfirm] = useState(false);
   const [showBedJogMenu, setShowBedJogMenu] = useState<number | null>(null);
   const [bedJogStep, setBedJogStep] = useState<number>(10);
-  const [showNotHomedModal, setShowNotHomedModal] = useState<null | { distance: number }>(null);
+  const [showNotHomedModal, setShowNotHomedModal] = useState(false);
   // Pending fan change awaiting the mid-print acknowledgement.
   const [showFanPrintingModal, setShowFanPrintingModal] = useState<null | { partId: number; percent: number }>(null);
   const [showAirductModal, setShowAirductModal] = useState(false);
@@ -3199,22 +3199,9 @@ const PrinterCard = memo(function PrinterCard({
     mutationFn: (axes: 'z' | 'xy' | 'all') => api.homeAxes(printer.id, axes),
     onSuccess: () => {
       showToast(t('printers.bedJog.homingStarted'));
-      // Suppress the "not homed" re-prompt for this printer in the current
-      // session — Auto Home just put the printer in a homed state, so the
-      // next jog click shouldn't re-open the warning modal. Since #2579 this
-      // is the ONLY way past the modal: the old "Move anyway" escape hatch is
-      // gone, because it drove the move with the soft endstops disabled.
-      //
-      // ⚠️ This is stricter than Bambu Studio, not the same as it. Studio
-      // SENDS the Z jog and only then calls check_axis_z_at_home, which pops a
-      // recenter dialog — the move has already gone out. We refuse instead,
-      // deliberately: a desktop app is one window in front of the machine,
-      // while this is an HTTP surface reachable from a phone in another room.
-      try {
-        sessionStorage.setItem(`bamdude.bedJog.warned.${printer.id}`, '1');
-      } catch {
-        /* ignore */
-      }
+      // Nothing is remembered here: whether the card's Z jog asks to home first
+      // is the printer's own home flag (status.axis_at_home), which the printer
+      // reports once it has actually homed — as in the motion window.
     },
     onError: (error: Error) =>
       showToast(error.message || t('printers.toast.failedToSendCommand'), 'error'),
@@ -5109,16 +5096,22 @@ const PrinterCard = memo(function PrinterCard({
                       <div className="w-px h-5 bg-bambu-gray/30" />
 
                       {/* Bed Jog (Z-axis) — compact badge, popover holds the actual controls.
-                          When the printer isn't yet homed since finish, show a warning modal
-                          offering Home Z or Cancel. Since #2579 there is no "Move anyway"
-                          escape hatch — it drove the move with the soft endstops disabled.
-                          A successful Home Z is what clears the prompt for the rest of the
-                          browser session (see homeAxesMutation).
-                          ⚠️ Stricter than Studio, which sends the jog first and pops a
-                          recenter dialog afterwards — see homeAxesMutation for why. */}
+                          The same rules as the motion window's Z row (MotionModal):
+                          - Homed is the printer's own flag (axis_at_home.z; absent reads
+                            as homed). Not homed → a modal offering Auto Home or Cancel.
+                            Since #2579 there is no "Move anyway" — it drove the move with
+                            the soft endstops disabled. ⚠️ Stricter than Studio, which sends
+                            the jog first and advises recentering afterwards: Studio is a
+                            window in front of the machine, this page may be a phone in
+                            another room.
+                          - Steps are 1 and 10 mm, Studio's two: on printers that take
+                            `xyz_ctrl` the command carries a direction and a coarse/fine flag
+                            (cutoff 10) and no distance, so a larger step would move 10.
+                          - The arrows wait for the previous jog (or Auto Home) to answer. */}
                       {(() => {
                         const canControl = hasPermission('printers:control');
                         const disabled = isPrinting || !canControl;
+                        const jogBusy = bedJogMutation.isPending || homeAxesMutation.isPending;
                         // Wording only: on an i3 bed-slinger (A1 / A1 Mini / A2L)
                         // Z carries the toolhead, so the card says "Z" /
                         // "toolhead" as BambuStudio does. ⚠️ The sign is never
@@ -5126,18 +5119,12 @@ const PrinterCard = memo(function PrinterCard({
                         // on every model and the backend applies the i3 flip.
                         const zMovesToolhead = status?.is_bed_slinger === true;
                         const requestJog = (direction: 1 | -1) => {
-                          const signed = direction * bedJogStep;
-                          const warnedKey = `bamdude.bedJog.warned.${printer.id}`;
-                          const warned = (() => {
-                            try { return sessionStorage.getItem(warnedKey) === '1'; }
-                            catch { return false; }
-                          })();
-                          setShowBedJogMenu(null);
-                          if (warned) {
-                            bedJogMutation.mutate({ distance: signed });
-                          } else {
-                            setShowNotHomedModal({ distance: signed });
+                          if (status?.axis_at_home?.z === false) {
+                            setShowBedJogMenu(null);
+                            setShowNotHomedModal(true);
+                            return;
                           }
+                          bedJogMutation.mutate({ distance: direction * bedJogStep });
                         };
                         return (
                           <div className="relative">
@@ -5167,14 +5154,16 @@ const PrinterCard = memo(function PrinterCard({
                                   <div className="flex items-center justify-between gap-1 mb-2">
                                     <button
                                       onClick={() => requestJog(-1)}
-                                      className="flex-1 flex items-center justify-center py-1.5 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300"
+                                      disabled={jogBusy}
+                                      className="flex-1 flex items-center justify-center py-1.5 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 disabled:opacity-40 disabled:cursor-wait"
                                       aria-label={t(zMovesToolhead ? 'printers.bedJog.upToolhead' : 'printers.bedJog.up')}
                                     >
                                       <ArrowUp className="w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)]" />
                                     </button>
                                     <button
                                       onClick={() => requestJog(1)}
-                                      className="flex-1 flex items-center justify-center py-1.5 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300"
+                                      disabled={jogBusy}
+                                      className="flex-1 flex items-center justify-center py-1.5 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 disabled:opacity-40 disabled:cursor-wait"
                                       aria-label={t(zMovesToolhead ? 'printers.bedJog.downToolhead' : 'printers.bedJog.down')}
                                     >
                                       <ArrowDown className="w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)]" />
@@ -5184,7 +5173,7 @@ const PrinterCard = memo(function PrinterCard({
                                     {t('printers.bedJog.step')}
                                   </div>
                                   <div className="flex gap-1">
-                                    {[1, 10, 50].map((step) => (
+                                    {[1, 10].map((step) => (
                                       <button
                                         key={step}
                                         onClick={() => setBedJogStep(step)}
@@ -7612,17 +7601,16 @@ const PrinterCard = memo(function PrinterCard({
         />
       )}
 
-      {/* Bed Jog — not-homed gate. Shown the first time a user tries to move
-          the bed in a browser session. Since #2579 the only way past it is Auto
-          Home, which flips bamdude.bedJog.warned.<printer_id> in sessionStorage
-          on success; the old "Move anyway" escape hatch drove the move with the
-          soft endstops disabled.
+      {/* Bed Jog — not-homed gate. Shown when the printer reports Z not homed
+          (axis_at_home.z === false). Since #2579 the only way past it is Auto
+          Home; the old "Move anyway" escape hatch drove the move with the soft
+          endstops disabled.
           ⚠️ Do not describe this as Studio parity — it is stricter on purpose.
           StatusPanel::check_axis_z_at_home runs AFTER Ctrl_Axis has published,
           so Studio's unhomed Z jog happens and then advises recentering. */}
       {showNotHomedModal && (
         <Modal
-          onClose={() => setShowNotHomedModal(null)}
+          onClose={() => setShowNotHomedModal(false)}
           hideClose
           ariaLabel={t('printers.bedJog.notHomedTitle')}
           size="sm"
@@ -7643,14 +7631,14 @@ const PrinterCard = memo(function PrinterCard({
               <button
                 onClick={() => {
                   homeAxesMutation.mutate('all');
-                  setShowNotHomedModal(null);
+                  setShowNotHomedModal(false);
                 }}
                 className="w-full px-3 py-2 rounded-lg text-xs font-medium bg-bambu-green/20 text-bambu-green hover:bg-bambu-green/30 transition-colors"
               >
                 {t('printers.bedJog.homeZ')}
               </button>
               <button
-                onClick={() => setShowNotHomedModal(null)}
+                onClick={() => setShowNotHomedModal(false)}
                 className="w-full px-3 py-2 rounded-lg text-xs font-medium bg-bambu-dark text-bambu-gray hover:bg-bambu-dark-tertiary transition-colors"
               >
                 {t('common.cancel')}
