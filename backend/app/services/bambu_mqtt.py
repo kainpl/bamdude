@@ -10557,6 +10557,19 @@ class BambuMQTTClient:
                 }
             }
 
+            # Studio's newer Auto PA is a calibration task the printer measures only when
+            # the command is Studio's (X2D capture, 2026-12-03): the task name is the
+            # mode's own, not the file stem; ``cfg`` "10" (the closed plugin's calibration
+            # bit); ``auto_bed_leveling`` 0 (``CalibUtils::send_to_print``). With the
+            # file stem and cfg "0" the print ran and ``extrusion_cali_get_result``
+            # answered "Don't exist".
+            from backend.app.services.auto_pa_gate import AUTO_PA_TASK_FILE, AUTO_PA_TASK_NAME
+
+            if calibration and filename == AUTO_PA_TASK_FILE:
+                command["print"]["subtask_name"] = AUTO_PA_TASK_NAME
+                command["print"]["cfg"] = "10"
+                command["print"]["auto_bed_leveling"] = 0
+
             # Add AMS mapping if provided
             if ams_mapping is not None:
                 command["print"]["ams_mapping"] = flat_ams_mapping

@@ -110,6 +110,24 @@ describe('CalibrationPresetPage', () => {
     expect((sent.filaments as { filament_setting_id: string }[])[0].filament_setting_id).toBe(MATTE);
   });
 
+  it('offers swap macros only on a swap-mode printer, as the print dialog does', async () => {
+    spies();
+    const onStart = mount();
+    await userEvent.setup().click(await screen.findByRole('button', { name: /AMS 1 · Slot 1 · PLA Matte/ }));
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    expect(screen.queryByText('Swap Macros')).toBeNull();
+    await userEvent.setup().click(startButton());
+    await waitFor(() => expect(onStart).toHaveBeenCalledTimes(1));
+    expect((onStart.mock.calls[0][0] as { swap_macros: { execute: boolean } }).swap_macros.execute).toBe(false);
+  });
+
+  it('a swap-mode printer keeps the swap macros panel', async () => {
+    spies();
+    vi.mocked(api.getPrinter).mockResolvedValue({ id: 1, model: 'A1', swap_mode_enabled: true } as never);
+    mount();
+    expect(await screen.findByText('Swap Macros')).toBeInTheDocument();
+  });
+
   it('Start waits while the section blocks it: no proven printer profile for this printer', async () => {
     spies('X1C');
     mount();

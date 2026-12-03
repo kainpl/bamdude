@@ -248,6 +248,52 @@ async def test_bake_maps_the_left_extruder_from_a_stub_printer_preset(machine_re
 # ---------- the name the printer measures by, and our tracking ----------
 
 
+def _client():
+    from backend.app.services.bambu_mqtt import BambuMQTTClient
+
+    client = BambuMQTTClient(ip_address="192.168.1.100", serial_number="TEST123", access_code="12345678")
+    client._client = MagicMock()
+    client.state.connected = True
+    return client
+
+
+def test_the_command_is_studios_calibration_task():
+    """X2D capture (2026-12-03): with the file stem as the task name and cfg "0" the print
+    ran and ``extrusion_cali_get_result`` answered "Don't exist"; Studio sends the mode's
+    name, cfg "10" and auto_bed_leveling 0."""
+    client = _client()
+    client.start_print(auto_pa_gate.AUTO_PA_TASK_FILE, calibration=True)
+    command = json.loads(client._client.publish.call_args.args[1])["print"]
+    assert command["subtask_name"] == "auto_pa_line_calib_mode"
+    assert command["cfg"] == "10"
+    assert command["auto_bed_leveling"] == 0
+    assert command["file"] == "auto_pa_line_calib_mode.gcode.3mf"
+    assert client.state.dispatched_subtask == "auto_pa_line_calib_mode"
+
+
+def test_other_prints_keep_their_own_task_fields():
+    client = _client()
+    client.start_print(auto_pa_gate.AUTO_PA_TASK_FILE)  # not a calibration dispatch
+    assert json.loads(client._client.publish.call_args.args[1])["print"]["subtask_name"] == (
+        "auto_pa_line_calib_mode.gcode"
+    )
+    client.start_print("pa_line.3mf", calibration=True)
+    command = json.loads(client._client.publish.call_args.args[1])["print"]
+    assert command["subtask_name"] == "pa_line" and command["cfg"] == "0"
+
+
+def test_the_expected_print_answers_to_the_task_name():
+    from backend.app import main
+
+    try:
+        main.register_expected_print(77, auto_pa_gate.AUTO_PA_TASK_FILE, 501)
+        assert main.expected_print_archive(77, "auto_pa_line_calib_mode") == 501
+        assert main._printers_own_job(77, "/data/Metadata/plate_1.gcode", "auto_pa_line_calib_mode") is False
+    finally:
+        main.withdraw_expected_print(77, auto_pa_gate.AUTO_PA_TASK_FILE)
+    assert main.expected_print_archive(77, "auto_pa_line_calib_mode") is None
+
+
 @pytest.mark.asyncio
 async def test_dispatch_names_the_print_as_studio_does():
     from backend.app.services.background_dispatch import _calibration_task_file

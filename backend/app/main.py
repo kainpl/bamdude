@@ -1614,6 +1614,25 @@ async def _record_energy_start(archive, printer_id: int, db, *, context: str = "
         return False
 
 
+def _expected_print_names(filename: str) -> list[str]:
+    """Every name a print of *filename* may come back under.
+
+    The file, its stem and the stem's ``.gcode``; for Studio's newer Auto PA also the
+    mode's task name, which the command carries instead of the stem (``start_print``)
+    and the printer echoes. No upload can take that file name by accident
+    (``dispatch_upload_filename``).
+    """
+    from backend.app.services.auto_pa_gate import AUTO_PA_TASK_FILE, AUTO_PA_TASK_NAME
+
+    names = [filename]
+    if filename.endswith(".3mf"):
+        base = filename[:-4]
+        names += [base, f"{base}.gcode"]
+    if filename == AUTO_PA_TASK_FILE:
+        names.append(AUTO_PA_TASK_NAME)
+    return names
+
+
 def register_expected_print(
     printer_id: int,
     filename: str,
@@ -1624,12 +1643,9 @@ def register_expected_print(
 ):
     """Register an expected print from reprint/scheduled so we don't create duplicate archives."""
     # Store with multiple filename variations to catch different naming patterns
-    _expected_prints[(printer_id, filename)] = archive_id
-    # Also store without .3mf extension if present
-    if filename.endswith(".3mf"):
-        base = filename[:-4]
-        _expected_prints[(printer_id, base)] = archive_id
-        _expected_prints[(printer_id, f"{base}.gcode")] = archive_id
+    names = _expected_print_names(filename)
+    for name in names:
+        _expected_prints[(printer_id, name)] = archive_id
     # Store AMS mapping for usage tracking at print completion
     if ams_mapping is not None:
         _print_ams_mappings[archive_id] = ams_mapping
@@ -1640,18 +1656,12 @@ def register_expected_print(
     # Store created_by_id so the user start email can be sent even when the archive
     # itself has no created_by_id (e.g. library-file-based queue prints)
     if created_by_id is not None:
-        _expected_print_creators[(printer_id, filename)] = created_by_id
-        if filename.endswith(".3mf"):
-            base = filename[:-4]
-            _expected_print_creators[(printer_id, base)] = created_by_id
-            _expected_print_creators[(printer_id, f"{base}.gcode")] = created_by_id
+        for name in names:
+            _expected_print_creators[(printer_id, name)] = created_by_id
     # Record registration time for TTL-based eviction
     _registered_at = time.monotonic()
-    _expected_print_registered_at[(printer_id, filename)] = _registered_at
-    if filename.endswith(".3mf"):
-        base = filename[:-4]
-        _expected_print_registered_at[(printer_id, base)] = _registered_at
-        _expected_print_registered_at[(printer_id, f"{base}.gcode")] = _registered_at
+    for name in names:
+        _expected_print_registered_at[(printer_id, name)] = _registered_at
     logging.getLogger(__name__).info(
         f"Registered expected print: printer={printer_id}, file={filename}, archive={archive_id}, ams_mapping={ams_mapping}"
     )
@@ -1678,11 +1688,7 @@ def withdraw_expected_print(printer_id: int, filename: str, expected_archive_id:
     only mechanism. Removes every filename variant ``register_expected_print``
     wrote, so a partial withdrawal cannot leave one of them behind to match on.
     """
-    keys = [(printer_id, filename)]
-    if filename.endswith(".3mf"):
-        base = filename[:-4]
-        keys.append((printer_id, base))
-        keys.append((printer_id, f"{base}.gcode"))
+    keys = [(printer_id, name) for name in _expected_print_names(filename)]
 
     if expected_archive_id is not None:
         keys = [key for key in keys if _expected_prints.get(key) == expected_archive_id]

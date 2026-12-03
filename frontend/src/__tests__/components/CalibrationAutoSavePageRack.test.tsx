@@ -38,6 +38,28 @@ function result(over: Partial<ExtrusionCaliResultOut>): ExtrusionCaliResultOut {
 }
 
 describe('CalibrationAutoSavePage', () => {
+  it('an empty answer says so and closes without saving, never "Save selected"', async () => {
+    vi.spyOn(api, 'getCalibrationAutoResults').mockResolvedValue([]);
+    const onSubmit = vi.fn();
+    const onDiscard = vi.fn(async () => {});
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CalibrationAutoSavePage
+          session={{ printer_id: 1, cali_mode: 'pa_line' } as unknown as CalibrationSessionOut}
+          onSubmit={onSubmit}
+          onDiscard={onDiscard}
+          isSubmitting={false}
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('filamentCali.autoSave.noResult')).toBeInTheDocument();
+    expect(screen.queryByText('filamentCali.autoSave.saveSelected')).not.toBeInTheDocument();
+    screen.getByText('filamentCali.autoSave.closeWithoutResult').click();
+    expect(onDiscard).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it('names a rack row by its PrintTool and hotend, and an AMS row by its slot', async () => {
     vi.spyOn(api, 'getCalibrationAutoResults').mockResolvedValue([
       result({ tray_id: 30, ams_id: 32, slot_id: 2, nozzle_pos_id: 0x12, nozzle_volume_type: 'high_flow' }),
@@ -49,6 +71,7 @@ describe('CalibrationAutoSavePage', () => {
         <CalibrationAutoSavePage
           session={{ printer_id: 1, cali_mode: 'flow_rate' } as unknown as CalibrationSessionOut}
           onSubmit={vi.fn()}
+          onDiscard={vi.fn()}
           isSubmitting={false}
         />
       </QueryClientProvider>,

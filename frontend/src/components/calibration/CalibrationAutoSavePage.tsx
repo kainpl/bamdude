@@ -14,6 +14,8 @@ import type {
 interface Props {
   session: CalibrationSessionOut;
   onSubmit: (body: { results: AutoResultEditIn[] }) => Promise<unknown>;
+  /** Ends the session with nothing saved (the printer answered without a measurement). */
+  onDiscard: () => Promise<unknown>;
   isSubmitting: boolean;
 }
 
@@ -32,7 +34,7 @@ function confidenceBadge(c: number) {
   return { icon: XCircle, cls: 'text-red-500', label: 'Failed' };
 }
 
-export function CalibrationAutoSavePage({ session, onSubmit, isSubmitting }: Props) {
+export function CalibrationAutoSavePage({ session, onSubmit, onDiscard, isSubmitting }: Props) {
   const { t } = useTranslation();
   const isFlow = session.cali_mode === 'flow_rate';
 
@@ -44,6 +46,9 @@ export function CalibrationAutoSavePage({ session, onSubmit, isSubmitting }: Pro
   });
 
   const [edits, setEdits] = useState<Record<number, EditState>>({});
+  // The page opens once the printer has answered; an empty answer is final (it
+  // said "Don't exist"), not a wait, and saving it would claim a result there is not.
+  const noResult = resultsQuery.data !== undefined && resultsQuery.data.length === 0;
 
   useEffect(() => {
     if (!resultsQuery.data) return;
@@ -82,7 +87,9 @@ export function CalibrationAutoSavePage({ session, onSubmit, isSubmitting }: Pro
   return (
     <div className="space-y-4">
       <h3 className="text-base font-semibold text-white">{t('filamentCali.autoSave.heading')}</h3>
-      <p className="text-sm text-bambu-gray">{t('filamentCali.autoSave.instruction')}</p>
+      <p className="text-sm text-bambu-gray">
+        {t(noResult ? 'filamentCali.autoSave.noResult' : 'filamentCali.autoSave.instruction')}
+      </p>
 
       {resultsQuery.isLoading && (
         <div className="text-sm text-bambu-gray">{t('filamentCali.autoSave.waiting')}</div>
@@ -178,14 +185,25 @@ export function CalibrationAutoSavePage({ session, onSubmit, isSubmitting }: Pro
       })}
 
       <div className="flex justify-end pt-2 border-t border-bambu-dark-tertiary">
-        <button
-          type="button"
-          onClick={submit}
-          disabled={isSubmitting || resultsQuery.isLoading}
-          className="px-4 py-2 rounded bg-bambu-green text-white text-sm font-medium disabled:opacity-40"
-        >
-          {t('filamentCali.autoSave.saveSelected')}
-        </button>
+        {noResult ? (
+          <button
+            type="button"
+            onClick={() => void onDiscard()}
+            disabled={isSubmitting}
+            className="px-4 py-2 rounded bg-bambu-dark-tertiary text-white text-sm font-medium disabled:opacity-40"
+          >
+            {t('filamentCali.autoSave.closeWithoutResult')}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={submit}
+            disabled={isSubmitting || resultsQuery.isLoading}
+            className="px-4 py-2 rounded bg-bambu-green text-white text-sm font-medium disabled:opacity-40"
+          >
+            {t('filamentCali.autoSave.saveSelected')}
+          </button>
+        )}
       </div>
     </div>
   );

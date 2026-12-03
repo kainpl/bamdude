@@ -144,6 +144,10 @@ export function FilamentCalibrationModal({ isOpen, onClose, printerId }: Props) 
           <CalibrationAutoSavePage
             session={cali.session}
             onSubmit={(body) => cali.submitAutoResult(body)}
+            onDiscard={async () => {
+              await cali.cancelSession();
+              handleClose();
+            }}
             isSubmitting={cali.isSubmitting}
           />
         )}

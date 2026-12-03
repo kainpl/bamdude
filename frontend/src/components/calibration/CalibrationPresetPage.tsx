@@ -128,6 +128,7 @@ export function CalibrationPresetPage({
   const showDualNozzleOptions =
     printerQuery.data?.nozzle_count === 2 || hasNozzleOffset(printerModel);
   const autoCaps = useMemo(() => autoCalibrationCaps(printerModel), [printerModel]);
+  const swapModePrinter = printerQuery.data?.swap_mode_enabled === true;
 
   // Nozzle the operator is calibrating (defaults to the printer's first
   // installed nozzle). The slicing section proves the printer preset for this
@@ -481,7 +482,7 @@ export function CalibrationPresetPage({
       preheat_chamber_target_override: printOptions.preheat_chamber_target_override,
     };
     extras.swap_macros = {
-      execute: swapMacros.execute,
+      execute: swapModePrinter && swapMacros.execute,
       events: swapMacros.events,
     };
     if (!needsPresetPicker) return extras;
@@ -1063,7 +1064,8 @@ export function CalibrationPresetPage({
             autoCaps={autoCaps}
           />
         )}
-        <SwapMacrosPanel options={swapMacros} onChange={setSwapMacros} />
+        {/* As in the print dialog: swap macros exist only on a swap-mode printer. */}
+        {swapModePrinter && <SwapMacrosPanel options={swapMacros} onChange={setSwapMacros} />}
       </div>
 
       <div className="flex justify-between pt-2 border-t border-bambu-dark-tertiary">

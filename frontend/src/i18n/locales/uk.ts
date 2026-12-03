@@ -11282,6 +11282,9 @@ export default {
       flowRatio: 'Flow ratio',
       name: 'Зберегти як',
       saveSelected: 'Зберегти вибране',
+      noResult:
+        'Принтер завершив друк, але не повернув результату вимірювання — зберігати нічого. Перевір, що лінія надрукувалась, і запусти калібрування ще раз.',
+      closeWithoutResult: 'Закрити без збереження',
       // A direct rack's row (H3C / P3C), as Bambu Studio labels it: "3 | 0.4 mm Standard Flow".
       rackHotend: '{{tool}} | {{diameter}} мм {{flow}}',
       flow: {
