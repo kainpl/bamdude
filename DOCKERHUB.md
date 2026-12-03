@@ -125,7 +125,8 @@ Short version:
 - **From Bambuddy** — no longer supported since 0.6.0. BamDude forked at Bambuddy v0.2.2.2 and the two schemas have diverged too far for a one-time import; start BamDude with an empty data directory and re-add printers and spools.
 - **From Bambuddy-HE / BamDude 0.2.x** (tested & supported) — run the one-shot volume migration script, then start:
     ```bash
-    bash install/migrate-volumes.sh   # copies bambuddy_he_* → bamdude_*
+    # from the folder that holds docker-compose.yml:
+    bash install/migrate-volumes.sh   # copies bambuddy_he_* into <folder>_bamdude_*
     docker compose up -d
     ```
 - **Between BamDude versions** — routine `docker compose pull && docker compose up -d` (or `docker pull ghcr.io/kainpl/bamdude:latest` + recreate).

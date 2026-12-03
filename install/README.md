@@ -178,6 +178,7 @@ Installs BamDude using Docker containers.
 ```
 --path PATH        Installation directory (default: /opt/bamdude)
 --port PORT        Port to expose (default: 8000)
+--bind ADDRESS     Bind address: 0.0.0.0 (network) or 127.0.0.1 (this host only)
 --tz TIMEZONE      Timezone (default: system timezone)
 --db BACKEND       Database: sqlite (default) | sidecar | external
 --database-url URL External database URL (implies --db external)
@@ -203,7 +204,7 @@ Installs BamDude using Docker containers.
 
 ## Configuration Options
 
-`install.sh` supports all of these; `docker-install.sh` asks for the path, port, timezone and database only:
+`install.sh` supports all of these; `docker-install.sh` asks for the path, port, bind address, timezone and database only:
 
 | Option | Description | Default |
 |--------|-------------|---------|
@@ -280,8 +281,8 @@ The updater performs:
   changes and names the repair, e.g. `sudo chown -R bamdude: /opt/bamdude`. So does an `npm` that only root can
   find (one from nvm or asdf, say): the build runs as the owner, so install Node.js system-wide. An install
   reached through a symlink is checked through the link
-- Optional built-in backup API call (`/api/v1/settings/backup`) before update — it does not currently succeed, because downloading a backup is an administrator right no API key carries; take a **Settings → Backup** zip yourself before updating
-- Keeps only the newest 5 local backup ZIP files
+- With the service stopped, backs up the whole data directory and `.env` to `backups/bamdude-data-<timestamp>.tar.gz` (the regenerable worker cache left out), after checking it fits; the log prints the restore commands. A database on a PostgreSQL server of its own is not included — back it up there
+- Keeps the newest 3 backups (`BACKUP_KEEP_COUNT`)
 - Local-change warning + confirmation before `git reset --hard`
 - If remote has no new commits, the updater asks whether to run anyway; the default (no) exits without stopping the service
 - Refreshes an enabled STEP preview component (see [STEP previews on a native install](#step-previews-on-a-native-install))
@@ -295,8 +296,11 @@ INSTALL_DIR=/opt/bamdude SERVICE_NAME=bamdude sudo ./update.sh
 # Require backup to succeed (abort update if backup fails)
 BACKUP_MODE=require sudo ./update.sh
 
-# Skip backup API call
+# Skip the backup
 BACKUP_MODE=skip sudo ./update.sh
+
+# Put the backups on a bigger disk
+BACKUP_DIR=/mnt/big/bamdude-backups sudo ./update.sh
 
 ```
 

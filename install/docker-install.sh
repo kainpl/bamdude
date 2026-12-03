@@ -355,6 +355,16 @@ SIGNAL_API_PORT=8081
 EOF
     fi
 
+    # Host networking (Linux): the container itself listens on the bind
+    # address. Docker Desktop publishes the port instead (customize_compose).
+    if [[ "$OS_TYPE" != "macos" ]]; then
+        cat >> .env << EOF
+
+# Address BamDude listens on (0.0.0.0 = network, 127.0.0.1 = this host only)
+HOST=$BIND_ADDRESS
+EOF
+    fi
+
     # ONE COMPOSE_FILE line, assembled from every override that was chosen.
     # Writing it inside each option block would leave two lines when both
     # sidecars are picked, and Compose would honour only the last one.
@@ -380,11 +390,15 @@ customize_compose() {
 
         # Create a modified compose file for macOS
         if [[ -f docker-compose.yml ]]; then
-            # Comment out network_mode: host and uncomment ports section
+            # Comment out network_mode: host and uncomment ports section. The
+            # bind address goes into the published port: inside the container
+            # BamDude must listen on every interface for the mapping to reach it.
+            local publish=""
+            [[ "$BIND_ADDRESS" != "0.0.0.0" ]] && publish="$BIND_ADDRESS:"
             sed -i.bak \
                 -e 's/^[[:space:]]*network_mode: host/#    network_mode: host/' \
                 -e 's/^[[:space:]]*#ports:/    ports:/' \
-                -e 's/^[[:space:]]*#[[:space:]]*- "\${PORT:-8000}:8000"/      - "\${PORT:-8000}:8000"/' \
+                -e "s/^[[:space:]]*#[[:space:]]*- \"\\\${PORT:-8000}:8000\"/      - \"${publish}\\\${PORT:-8000}:8000\"/" \
                 docker-compose.yml
 
             log_warn "Printer discovery may not work. Add printers manually by IP address."
@@ -731,7 +745,10 @@ main() {
     echo -e "    Restart: cd $INSTALL_PATH && $DOCKER_CMD restart"
     echo ""
     echo -e "  ${BOLD}Update BamDude:${NC}"
-    if [[ "$BUILD_FROM_SOURCE" == "true" ]]; then
+    if [[ "$BUILD_FROM_SOURCE" == "true" ]] && [[ "$OS_TYPE" == "macos" ]]; then
+        # docker-compose.yml carries this installer's port-mapping edits; keep them across the pull.
+        echo -e "    cd $INSTALL_PATH && git stash && git pull && git stash pop && $DOCKER_CMD up -d --build"
+    elif [[ "$BUILD_FROM_SOURCE" == "true" ]]; then
         echo -e "    cd $INSTALL_PATH && git pull && $DOCKER_CMD up -d --build"
     else
         echo -e "    cd $INSTALL_PATH && $DOCKER_CMD pull && $DOCKER_CMD up -d"

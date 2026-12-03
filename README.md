@@ -557,7 +557,7 @@ Full manual: **<https://docs.bamdude.top/getting-started/upgrading/>** ([source]
 Short version:
 
 - **From Bambuddy** — no longer supported since 0.6.0. BamDude forked at Bambuddy v0.2.2.2 and the two schemas have diverged too far for a one-time import; start BamDude with an empty data directory and re-add printers and spools.
-- **From Bambuddy-HE / BamDude 0.2.x / 0.3.x** (tested & supported) — Docker users run `install/migrate-volumes.sh` once to copy `bambuddy_he_*` → `bamdude_*`; native users just point the installer at the existing data dir.
+- **From Bambuddy-HE / BamDude 0.2.x / 0.3.x** (tested & supported) — Docker users run `install/migrate-volumes.sh` once, from the folder that holds `docker-compose.yml`, to copy the `bambuddy_he_*` volumes into the ones Compose mounts there; native users just point the installer at the existing data dir.
 
 ### Telegram Bot Setup
 

@@ -35,7 +35,7 @@ ENV TESTING=1
 
 # Default command runs pytest (excluding docker integration tests)
 # Use -n auto for parallel execution (auto-detects available CPUs)
-CMD ["pytest", "backend/tests/", "-v", "--tb=short", "-p", "no:cacheprovider", "-n", "auto"]
+CMD ["pytest", "backend/tests/", "-v", "--tb=short", "-p", "no:cacheprovider", "-n", "4", "--timeout=300", "--timeout-method=thread"]
 
 # -------------------------------------------
 # Frontend test stage

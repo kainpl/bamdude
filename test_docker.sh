@@ -50,7 +50,6 @@ print_info() {
 cleanup() {
     print_info "Cleaning up test containers..."
     sudo docker compose -f docker-compose.test.yml down -v --remove-orphans 2>/dev/null || true
-    sudo docker compose down -v --remove-orphans 2>/dev/null || true
 }
 
 # Cleanup on exit

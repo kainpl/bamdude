@@ -55,9 +55,9 @@ docker compose up -d
 sudo /opt/bamdude/install/update.sh
 ```
 
-`update.sh` (run as root) checks the install's owner and Python → `git fetch` → asks before it changes anything → built-in backup through the API → stops the service → `git reset --hard origin/<branch>` → `pip install -r requirements.lock` → the pinned Node.js for part thumbnails → the STEP component (if enabled) → `npm ci && npm run build` (web interface and AI client packages) → starts the service; migrations run on that start. A failure after the stop puts the code back on the previous commit. Env vars: `INSTALL_DIR`, `SERVICE_NAME`, `BRANCH`, `BACKUP_DIR`, `BACKUP_MODE`, `BAMDUDE_API_URL`, `BAMDUDE_API_KEY`, `FORCE` (see [install/README.md](install/README.md)).
+`update.sh` (run as root) checks the install's owner and Python → `git fetch` → asks before it changes anything → stops the service → backs up the data directory and `.env` → `git reset --hard origin/<branch>` → `pip install -r requirements.lock` → the pinned Node.js for part thumbnails → the STEP component (if enabled) → `npm ci && npm run build` (web interface and AI client packages) → starts the service; migrations run on that start. A failure after the stop puts the code back on the previous commit. Env vars: `INSTALL_DIR`, `SERVICE_NAME`, `BRANCH`, `BACKUP_DIR`, `BACKUP_KEEP_COUNT`, `BACKUP_MODE`, `FORCE` (see [install/README.md](install/README.md)).
 
-> **The built-in backup step does not currently succeed:** backups are an administrator right that no API key carries, so with `BACKUP_MODE=auto` the update goes on without one. Take the UI backup yourself first.
+> **The backup it takes** is a `.tar.gz` of the whole data directory (database, the bundled PostgreSQL cluster, archive, library, keys) plus `.env`, written to `backups/` with the service stopped; the newest three are kept and the log prints the restore commands. It checks the free space first. A database on a PostgreSQL server of its own is not in the data directory — back it up there.
 
 Or, from the web interface: **Settings → General → Updates → Install Update**, then `sudo systemctl restart bamdude`.
 

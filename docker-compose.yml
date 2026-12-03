@@ -91,6 +91,11 @@ services:
       # Port BamDude runs on (default: 8000)
       # Usage: PORT=8080 docker compose up -d
       - PORT=${PORT:-8000}
+      # Address BamDude listens on (host networking): 127.0.0.1 keeps it
+      # reachable only through a reverse proxy on this host. With ports:
+      # (bridge mode) leave it 0.0.0.0 and put the address in the port
+      # mapping instead, e.g. "127.0.0.1:${PORT:-8000}:8000".
+      - HOST=${HOST:-0.0.0.0}
       # Directory this compose file lives in, so Settings -> Updates can print
       # an update command you can paste from anywhere instead of one that only
       # works if you are already in the right directory. Uncomment to have

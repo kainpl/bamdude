@@ -15,10 +15,9 @@ REQUIRED_PYTHON_MAJOR=3
 REQUIRED_PYTHON_MINOR=12
 FRONTEND_DIR="${FRONTEND_DIR:-$INSTALL_DIR/frontend}"
 BACKUP_DIR="${BACKUP_DIR:-$INSTALL_DIR/backups}"
-BAMDUDE_API_URL="${BAMDUDE_API_URL:-http://127.0.0.1:8000/api/v1}"
-BAMDUDE_API_KEY="${BAMDUDE_API_KEY:-}"
 BACKUP_MODE="${BACKUP_MODE:-auto}" # auto|require|skip
-BACKUP_KEEP_COUNT=5
+# Each backup is a full copy of the data directory, so few are kept.
+BACKUP_KEEP_COUNT="${BACKUP_KEEP_COUNT:-3}"
 FORCE="${FORCE:-0}"
 
 SERVICE_STOPPED=0
@@ -255,7 +254,7 @@ cleanup_old_backups() {
 
   [ "$max_count" -gt 0 ] || return 0
 
-  mapfile -t backup_files < <(ls -1t "$BACKUP_DIR"/bamdude-backup-*.zip 2>/dev/null || true)
+  mapfile -t backup_files < <(ls -1t "$BACKUP_DIR"/bamdude-data-*.tar.gz 2>/dev/null || true)
   if [ "${#backup_files[@]}" -le "$max_count" ]; then
     return 0
   fi
@@ -374,45 +373,117 @@ prune_step_preview() {
   prune_old_step_preview
 }
 
-create_backup() {
-  local ts backup_file
-  local -a auth_args=()
+# The pre-update backup is a file copy of the whole data directory (database --
+# SQLite or the bundled PostgreSQL cluster -- archive, library, keys) plus .env,
+# taken with the service stopped so the copy is consistent. It is decided
+# before the stop (where the data is, whether it fits) and written after it.
+# The regenerable worker cache (.cache) is left out. A database on a server of
+# its own is not in the data directory: auto says so, require refuses.
+BACKUP_PLANNED=0
+BACKUP_DATA_DIR=""
+
+# A value from the unit's Environment= (where install.sh writes DATA_DIR), else
+# from the install's .env.
+service_env_value() {
+  local key="$1" env_line value="" item
+  env_line="$(systemctl show "$SERVICE_NAME" -p Environment --value 2>/dev/null || true)"
+  for item in $env_line; do
+    case "$item" in
+      "$key="*) value="${item#"$key="}" ;;
+    esac
+  done
+  if [ -z "$value" ] && [ -f "$INSTALL_DIR/.env" ]; then
+    value="$(grep -E "^${key}=" "$INSTALL_DIR/.env" 2>/dev/null | tail -1 || true)"
+    value="${value#"$key="}"
+    value="${value%\"}"; value="${value#\"}"
+  fi
+  printf '%s' "$value"
+}
+
+backup_refused() {
+  if [ "$BACKUP_MODE" = "require" ]; then
+    die "$1 Nothing was changed (BACKUP_MODE=require)."
+  fi
+  warn "$1 Continuing without a backup because BACKUP_MODE=auto."
+}
+
+plan_backup() {
+  local database_url need_kb free_kb
 
   if [ "$BACKUP_MODE" = "skip" ]; then
     log "Skipping backup (BACKUP_MODE=skip)"
     return 0
   fi
 
-  if ! systemctl is-active --quiet "$SERVICE_NAME"; then
-    if [ "$BACKUP_MODE" = "require" ]; then
-      die "Service is not running; cannot call built-in backup API."
-    fi
-    warn "Service is not running; skipping built-in backup API call."
+  BACKUP_DATA_DIR="$(service_env_value DATA_DIR)"
+  [ -n "$BACKUP_DATA_DIR" ] || BACKUP_DATA_DIR="$INSTALL_DIR/data"
+  if [ ! -d "$BACKUP_DATA_DIR" ]; then
+    backup_refused "Data directory not found: $BACKUP_DATA_DIR."
     return 0
   fi
 
+  database_url="$(service_env_value DATABASE_URL)"
+  case "$database_url" in
+    ""|embedded|embedded://*) ;;
+    *)
+      if [ "$BACKUP_MODE" = "require" ]; then
+        die "The database is on a PostgreSQL server of its own, outside the data directory. Back it up there (pg_dump), then run again with BACKUP_MODE=auto. Nothing was changed."
+      fi
+      warn "The database is on a PostgreSQL server of its own: the backup holds the data directory, not the database. Back the database up on its server."
+      ;;
+  esac
+
   mkdir -p "$BACKUP_DIR"
+  chmod 700 "$BACKUP_DIR"
+  need_kb="$(du -sk --exclude=.cache "$BACKUP_DATA_DIR" 2>/dev/null | awk '{print $1}')"
+  free_kb="$(df -Pk "$BACKUP_DIR" 2>/dev/null | awk 'NR==2 {print $4}')"
+  if [ -z "$need_kb" ] || [ -z "$free_kb" ]; then
+    backup_refused "Cannot measure the data directory or the free space in $BACKUP_DIR."
+    return 0
+  fi
+  if [ "$need_kb" -ge "$free_kb" ]; then
+    backup_refused "Not enough space in $BACKUP_DIR for a copy of $BACKUP_DATA_DIR ($((need_kb / 1024)) MiB, $((free_kb / 1024)) MiB free); set BACKUP_DIR to a bigger disk."
+    return 0
+  fi
+
+  BACKUP_PLANNED=1
+}
+
+# Called with the service stopped. A failure in require mode starts the
+# service again before it stops: no code has changed yet.
+create_backup() {
+  local ts backup_file partial
+  local -a env_member=() exclude=()
+
+  [ "$BACKUP_PLANNED" = 1 ] || return 0
+
   ts="$(date +%Y%m%d-%H%M%S)"
-  backup_file="$BACKUP_DIR/bamdude-backup-$ts.zip"
+  backup_file="$BACKUP_DIR/bamdude-data-$ts.tar.gz"
+  partial="$backup_file.partial"
+  [ -f "$INSTALL_DIR/.env" ] && env_member=(-C "$INSTALL_DIR" .env)
+  case "$BACKUP_DIR/" in
+    "$BACKUP_DATA_DIR"/*) exclude=(--exclude="./${BACKUP_DIR#"$BACKUP_DATA_DIR"/}") ;;
+  esac
 
-  [ -n "$BAMDUDE_API_KEY" ] && auth_args=(-H "X-API-Key: $BAMDUDE_API_KEY")
-
-  log "Creating built-in backup via API: $backup_file"
-  if curl --silent --show-error --fail --location \
-    --connect-timeout 5 --max-time 900 \
-    "${auth_args[@]}" \
-    "$BAMDUDE_API_URL/settings/backup" \
-    --output "$backup_file"; then
-    log "Backup created successfully"
+  log "Backing up $BACKUP_DATA_DIR to $backup_file"
+  if (umask 077 && tar -czf "$partial" "${env_member[@]}" -C "$BACKUP_DATA_DIR" \
+    --exclude=./.cache "${exclude[@]}" --transform='s,^\.$,data,;s,^\./,data/,' .); then
+    mv "$partial" "$backup_file"
+    log "Backup created. To restore it: stop the service, empty $BACKUP_DATA_DIR, then"
+    log "  sudo tar -xzf $backup_file -C $BACKUP_DATA_DIR --strip-components=1 data"
+    log "  sudo tar -xzf $backup_file -C $INSTALL_DIR .env"
     cleanup_old_backups "$BACKUP_KEEP_COUNT"
     return 0
   fi
 
-  rm -f "$backup_file"
+  rm -f "$partial"
   if [ "$BACKUP_MODE" = "require" ]; then
-    die "Built-in backup API call failed (BACKUP_MODE=require)."
+    warn "Backup failed; starting $SERVICE_NAME again."
+    systemctl start "$SERVICE_NAME" || true
+    SERVICE_STOPPED=0
+    die "Backup of $BACKUP_DATA_DIR failed (BACKUP_MODE=require). Nothing was changed."
   fi
-  warn "Built-in backup API call failed. Continuing because BACKUP_MODE=auto."
+  warn "Backup of $BACKUP_DATA_DIR failed. Continuing because BACKUP_MODE=auto."
 }
 
 [ "${EUID:-$(id -u)}" -eq 0 ] || die "Run as root (or with sudo)."
@@ -425,6 +496,7 @@ esac
 require_cmd git
 require_cmd systemctl
 require_cmd curl
+require_cmd tar
 
 [ -d "$INSTALL_DIR" ] || die "Install directory not found: $INSTALL_DIR"
 cd "$INSTALL_DIR"
@@ -516,7 +588,7 @@ if local_edits; then
   fi
 fi
 
-create_backup
+plan_backup
 
 record_service_cgroup  # before the stop: what the prune of an old STEP component must prove empty
 log "Stopping service: $SERVICE_NAME"
@@ -525,6 +597,8 @@ SERVICE_STOPPED=1
 if service_proven_stopped; then
   STEP_STOP_PROVEN=1  # the first of the two proofs an old STEP bundle needs before it goes
 fi
+
+create_backup
 
 log "Updating code to origin/$BRANCH"
 as_owner git reset --hard "origin/$BRANCH"

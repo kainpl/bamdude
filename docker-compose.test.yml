@@ -59,7 +59,7 @@ services:
       - BAMDUDE_TEST_URL=http://integration:8000
       - TESTING=1
     # Match Backend Tests in CI: auto selects only two workers on the hosted runner.
-    command: ["pytest", "backend/tests/integration/", "-v", "--tb=short", "-p", "no:cacheprovider", "-n", "4"]
+    command: ["pytest", "backend/tests/integration/", "-v", "--tb=short", "-p", "no:cacheprovider", "-n", "4", "--timeout=300", "--timeout-method=thread"]
     volumes:
       - ./backend:/app/backend:ro
 
