@@ -11054,6 +11054,16 @@ async def _on_print_complete_impl(
         except Exception as e:
             logger.debug("[SPOOLMAN] Cleanup failed: %s", e)
 
+    if silent_run:
+        # A calibration print's filament is charged now: its 3MF goes once its session is over too
+        # (``calibration_archive_prune``, the accounting side of the two facts).
+        try:
+            from backend.app.services import calibration_archive_prune
+
+            await calibration_archive_prune.usage_closed(archive_id)
+        except Exception as e:
+            logger.warning("Calibration archive %s: usage fact not recorded: %s", archive_id, e)
+
     # Run slow operations as background tasks to avoid blocking the event loop
     # These operations can take 5-10+ seconds and would freeze the UI if awaited
 

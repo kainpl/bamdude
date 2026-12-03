@@ -1130,8 +1130,7 @@ class CalibrationService:
             calibrated_by_user_id=session.user_id,
         )
         db.add(new_row)
-        session.status = "saved"
-        await db.commit()
+        await _set_session_status(db, session, "saved")
         await db.refresh(new_row)
         await broadcast_calibration_event(
             printer_id=session.printer_id,
@@ -1450,8 +1449,7 @@ class CalibrationService:
                     fil.get("tray_id"),
                 )
 
-        session.status = "saved"
-        await db.commit()
+        await _set_session_status(db, session, "saved")
         await broadcast_calibration_event(
             printer_id=session.printer_id,
             event="saved",
@@ -1479,8 +1477,7 @@ class CalibrationService:
             stop_fn = getattr(client, "stop_print", None)
             if callable(stop_fn):
                 stop_fn()
-        s.status = "cancelled"
-        await db.commit()
+        await _set_session_status(db, s, "cancelled")
         await broadcast_calibration_event(printer_id=s.printer_id, event="cancelled", payload={"session_id": s.id})
 
 
@@ -1647,6 +1644,24 @@ def _wire_setting_id(value: str | None) -> str:
     return preset.setting_id if preset is not None else ""
 
 
+async def _set_session_status(db: AsyncSession, session: CalibrationSession, status: str) -> None:
+    """The one writer of a session's state, committed here.
+
+    A terminal state lets the run's archive row drop its 3MF once its filament is charged
+    (``calibration_archive_prune``: each side commits its fact, then reads the other's).
+    """
+    from backend.app.services import calibration_archive_prune
+
+    session_id = session.id  # read before the commit expires it
+    session.status = status
+    await db.commit()
+    if status in calibration_archive_prune.TERMINAL_SESSION_STATES:
+        try:
+            await calibration_archive_prune.session_ended(session_id)
+        except Exception:  # noqa: BLE001 — the 3MF stays; the session's state is what matters
+            logger.warning("Calibration session %s: its 3MF was not pruned", session_id, exc_info=True)
+
+
 def _tray_colour(state, ams_id: int, slot_id: int) -> str:
     """The tray's colour as ``#RRGGBB`` (Studio's ``get_tray_filament_colour``), ``#000000`` if unknown."""
     ams = (getattr(state, "raw_data", None) or {}).get("ams") or {}
@@ -1771,8 +1786,7 @@ async def reconcile_session_status(db: AsyncSession, session: CalibrationSession
                     )
                 new_status = None
         if new_status and new_status != session.status:
-            session.status = new_status
-            await db.commit()
+            await _set_session_status(db, session, new_status)
             # commit() expires attributes by default; the caller (route)
             # immediately serializes via pydantic.model_validate, which
             # would trigger a lazy reload of e.g. updated_at and fail

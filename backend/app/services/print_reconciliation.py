@@ -1611,6 +1611,13 @@ async def _sweep_printer_prints(
     for archive_id in recovered:
         from backend.app.core.tasks import spawn_background_task
         from backend.app.main import _record_print_energy
+        from backend.app.services import calibration_archive_prune
+
+        # Booked and committed above: a calibration print's usage is closed (its 3MF may go once its
+        # session is over too); a no-op for any other row.
+        spawn_background_task(
+            calibration_archive_prune.usage_closed(archive_id), name=f"reconcile-calibration-usage-{archive_id}"
+        )
 
         spawn_background_task(
             _record_print_energy(
