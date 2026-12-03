@@ -1,4 +1,42 @@
 export default {
+  gcodeMetrics: {
+"filament": "Filament",
+"feature": "Feature type",
+"height": "Layer height",
+"width": "Line width",
+
+"open": "Analyze G-code",
+"classic": "Classic preview",
+
+ detail: "Detailed line types",
+ features: {
+  "outer": "Outer wall",
+  "inner": "Inner wall",
+  "infill": "Sparse infill",
+  "solid": "Solid infill",
+  "top": "Top surface",
+  "bottom": "Bottom surface",
+  "bridge": "Bridge / overhang",
+  "support": "Support",
+  "interface": "Support interface",
+  "brim": "Skirt / brim",
+  "raft": "Raft",
+  "gap": "Gap fill",
+  "ironing": "Ironing",
+  "prime": "Prime tower",
+  "other": "Other"
+},
+  "coloring": "Colour by",
+  "speed": "Commanded speed",
+  "flow": "Volumetric flow (calculated)",
+  "temp": "Nozzle target temperature",
+  "bed": "Bed target temperature",
+  "fan": "Part cooling (P0/P1)",
+  "auxFan": "Auxiliary fan (P2)",
+  "exhaustFan": "Exhaust fan (P3)",
+  "commanded": "Values commanded by the file; flow is calculated. Actual printer behaviour can differ. Scale follows selected layers.",
+  "unknown": "Grey: no reliable value in the file. Unknown is not zero."
+},
   credentialRollout: {
       "title": "Integration credentials need reissuing",
       "counts": "Retired at this upgrade: {{owned}} owned API keys, {{ownerless}} ownerless API keys and {{tokens}} camera/monitor tokens.",
@@ -12158,8 +12196,6 @@ export default {
     start: 'Start',
     end: 'End',
     // The solid renderer (GcodeToolpathViewer) and the switch between the two.
-    rendererClassic: 'Classic',
-    rendererToolpath: 'Solid',
     switchToClassic: 'Switch to the classic renderer',
     switchToToolpath: 'Switch to the slicer renderer',
     notSliced: 'This file has not been sliced yet.',

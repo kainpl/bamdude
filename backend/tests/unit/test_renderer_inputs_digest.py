@@ -32,7 +32,9 @@ RENDER_INPUTS = (
 # Re-pinned under 3 after G04 (2026-11-19): threemf_parser_core's project-settings parse now takes the nozzle
 # temperature of the printed plate's first used filament. The renderer reads only `discover_plate_objects` from that
 # file, which does not reach the changed method, so no pixel moves and the version stays.
-PINNED = {3: "8f22a0f30381f2a48c91867290faa127afd227dbeb9589eed46f8525fe10d22e"}
+# Re-pinned under 3: G-code analysis is opt-in in the browser. The renderer uses the original
+# parse path without metrics; the Bambu/Orca probe outputs match byte for byte.
+PINNED = {3: "2f068342eeed861d43429abd98ac87d83ebc533e15d8840d82ecdb92e0cc57e3"}
 
 
 def digest() -> str:

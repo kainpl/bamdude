@@ -75,6 +75,7 @@ export function GcodePreview({
 
   return (
     <div className={`relative ${className}`}>
+      <div className={isToolpath ? "absolute inset-x-0 bottom-0 top-10" : "absolute inset-0"}>
       {isToolpath ? (
         <GcodeToolpathViewer
           gcodeUrl={gcodeUrl}
@@ -93,6 +94,8 @@ export function GcodePreview({
         />
       )}
 
+      </div>
+
       {/* Over the canvas, which both viewers keep clear in this corner — their
           own controls sit below it. */}
       <button
@@ -103,12 +106,12 @@ export function GcodePreview({
             ? t('gcodeViewer.switchToClassic', 'Switch to the classic renderer')
             : t('gcodeViewer.switchToToolpath', 'Switch to the slicer renderer')
         }
-        className="absolute top-2 right-2 z-10 flex items-center gap-1.5 rounded-md bg-bambu-dark/80 px-2 py-1 text-xs text-bambu-gray backdrop-blur transition-colors hover:text-white"
+        className="absolute top-1 right-2 z-10 flex items-center gap-1.5 rounded-md border border-bambu-green bg-bambu-green/15 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-bambu-green/30"
       >
         {isToolpath ? <Spline className="w-3.5 h-3.5" /> : <Boxes className="w-3.5 h-3.5" />}
         {isToolpath
-          ? t('gcodeViewer.rendererClassic', 'Classic')
-          : t('gcodeViewer.rendererToolpath', 'Solid')}
+          ? t('gcodeMetrics.classic')
+          : t('gcodeMetrics.open')}
       </button>
     </div>
   );

@@ -91,6 +91,46 @@ const FEATURE_BY_COMMENT = {
 };
 const OBJECT_START = /^; start printing object, unique label id: (\d+)$/;
 const OBJECT_STOP = /^; stop printing object, unique label id: (\d+)$/;
+const METRICS = [
+	"speed",
+	"flow",
+	"temp",
+	"bed",
+	"fan",
+	"auxFan",
+	"exhaustFan"
+];
+const DETAIL_BY_COMMENT = {
+	"outer wall": 1,
+	"external perimeter": 1,
+	"inner wall": 2,
+	perimeter: 2,
+	"sparse infill": 3,
+	"internal infill": 3,
+	"internal solid infill": 4,
+	"solid infill": 4,
+	"top surface": 5,
+	"top solid infill": 5,
+	"bottom surface": 6,
+	"bottom shell": 6,
+	bridge: 7,
+	"bridge infill": 7,
+	"overhang wall": 7,
+	"overhang perimeter": 7,
+	support: 8,
+	"support material": 8,
+	"support interface": 9,
+	"support material interface": 9,
+	brim: 10,
+	skirt: 10,
+	"skirt/brim": 10,
+	raft: 11,
+	"gap fill": 12,
+	ironing: 13,
+	"prime tower": 14,
+	"wipe tower": 14
+};
+const unknownMetrics = () => Object.fromEntries(METRICS.map((k) => [k, NaN]));
 const RECORD_STRIDE = 8;
 const TAU = Math.PI * 2;
 /** Chord flatness for arc interpolation, in mm. Below an extrusion width. */
@@ -106,7 +146,15 @@ var PathBuffer = class {
 	flagBytes = /* @__PURE__ */ new Uint8Array(1024);
 	count = 0;
 	widths = [];
-	push(x0, y0, z0, type, x1, y1, z1, width, tool, objectId = -1, flags = 0) {
+	metrics;
+	details;
+	constructor(withMetrics = false) {
+		if (withMetrics) {
+			this.metrics = Object.fromEntries(METRICS.map((k) => [k, []]));
+			this.details = [];
+		}
+	}
+	push(x0, y0, z0, type, x1, y1, z1, width, tool, objectId = -1, flags = 0, metrics, detail = 15) {
 		if ((this.count + 1) * RECORD_STRIDE > this.data.length) {
 			const grown = new Float32Array(this.data.length * 2);
 			grown.set(this.data);
@@ -131,6 +179,10 @@ var PathBuffer = class {
 		this.flagBytes[this.count] = flags;
 		this.count += 1;
 		this.widths.push(width);
+		if (metrics && this.metrics) {
+			for (const k of METRICS) this.metrics[k].push(metrics[k]);
+			this.details?.push(detail);
+		}
 	}
 	get length() {
 		return this.count;
@@ -146,12 +198,19 @@ var PathBuffer = class {
 		return this.flagBytes.slice(0, this.count);
 	}
 	toLayer(z) {
-		return {
+		const layer = {
 			z,
 			paths: this.toFloat32Array(),
 			widths: this.widths,
 			objectIds: this.toObjectIds(),
 			flags: this.toFlags()
+		};
+		const { metrics, details } = this;
+		if (!metrics || !details) return layer;
+		return {
+			...layer,
+			metrics: Object.fromEntries(METRICS.map((k) => [k, Float32Array.from(metrics[k])])),
+			details: Uint8Array.from(details)
 		};
 	}
 };
@@ -179,7 +238,7 @@ function readAxis(line, axis) {
 * Bambu writes relative and plenty of third-party files do not. Anything the
 * parser cannot make sense of is skipped rather than guessed at.
 */
-function parseGcodeToolpath(gcode) {
+function parseGcodeToolpath(gcode, { metrics = false } = {}) {
 	const layers = [];
 	let x = 0;
 	let y = 0;
@@ -187,11 +246,28 @@ function parseGcodeToolpath(gcode) {
 	let e = 0;
 	let relativeExtrusion = false;
 	let feature = ToolpathType.wall;
+	let detail = 15;
+	let feed = NaN;
+	let speedFactor = 1;
+	const analysis = metrics ? {
+		flowFactors: /* @__PURE__ */ new Map(),
+		temperatures: /* @__PURE__ */ new Map(),
+		fans: /* @__PURE__ */ new Map(),
+		toolE: /* @__PURE__ */ new Map(),
+		debt: /* @__PURE__ */ new Map(),
+		diameters: (/^;\s*filament_diameter\s*=\s*([^\r\n]+)/m.exec(gcode)?.[1] ?? "").split(/[;,]/).map(Number),
+		move: unknownMetrics()
+	} : void 0;
+	let bed = NaN;
+	let conditional = 0;
+	let relativePosition = false;
+	let millimetres = true;
+	let volumetric = false;
 	let width = 0;
 	const widthTally = /* @__PURE__ */ new Map();
 	let segmentCount = 0;
 	let travelCount = 0;
-	let current = new PathBuffer();
+	let current = new PathBuffer(metrics);
 	let currentZ = 0;
 	let sawLayerMarker = false;
 	let pendingZ = null;
@@ -205,7 +281,7 @@ function parseGcodeToolpath(gcode) {
 	const flushLayer = () => {
 		if (current.length === 0) return;
 		layers.push(current.toLayer(currentZ));
-		current = new PathBuffer();
+		current = new PathBuffer(metrics);
 		layerHasExtrusion = false;
 		if (pendingZ !== null) {
 			currentZ = pendingZ;
@@ -232,7 +308,7 @@ function parseGcodeToolpath(gcode) {
 				return;
 			}
 			const flags = (featureExplicit ? 1 : 0) | (sawLayerMarker ? 2 : 0);
-			current.push(x, y, z, feature, nx, ny, nz, width, tool, objectId, flags);
+			current.push(x, y, z, feature, nx, ny, nz, width, tool, objectId, flags, analysis?.move, detail);
 			segmentCount += 1;
 			if (nx < minX) minX = nx;
 			if (ny < minY) minY = ny;
@@ -250,7 +326,7 @@ function parseGcodeToolpath(gcode) {
 		hasPosition = true;
 	};
 	for (const rawLine of gcode.split("\n")) {
-		const line = rawLine.trim();
+		let line = rawLine.trim();
 		if (line.length === 0) continue;
 		if (line.charCodeAt(0) === 59) {
 			const start = OBJECT_START.exec(line);
@@ -271,6 +347,7 @@ function parseGcodeToolpath(gcode) {
 				const name = value.toLowerCase();
 				const known = FEATURE_BY_COMMENT[name];
 				feature = known ?? ToolpathType.wall;
+				if (metrics) detail = DETAIL_BY_COMMENT[name] ?? 15;
 				featureExplicit = known !== void 0 && name !== "custom";
 			} else if (key === "LINE_WIDTH" || key === "WIDTH") {
 				const parsed = Number.parseFloat(value);
@@ -287,6 +364,61 @@ function parseGcodeToolpath(gcode) {
 			}
 			continue;
 		}
+		if (analysis) {
+			line = line.split(";", 1)[0].trim().toUpperCase();
+			const command = /^(?:N\d+\s+)?([GMT]\d+)(?=\s|$)/.exec(line)?.[1];
+			if (!command) continue;
+			if (command === "M622") {
+				conditional += 1;
+				continue;
+			}
+			if (command === "M623") {
+				conditional = Math.max(0, conditional - 1);
+				continue;
+			}
+			if (command === "G20" || command === "G21") {
+				millimetres = command === "G21";
+				continue;
+			}
+			if (command === "G90" || command === "G91") {
+				relativePosition = command === "G91";
+				continue;
+			}
+			if (command === "M220") {
+				const s = readAxis(line, "S");
+				if (s !== void 0) speedFactor = conditional ? NaN : s / 100;
+				continue;
+			}
+			if (command === "M221") {
+				const s = readAxis(line, "S");
+				if (s !== void 0) analysis.flowFactors.set(readAxis(line, "T") ?? tool, conditional ? NaN : s / 100);
+				continue;
+			}
+			if (command === "M200") {
+				const d = readAxis(line, "D");
+				if (d !== void 0) {
+					volumetric = d > 0;
+					if (d > 0) analysis.diameters[tool] = d;
+				}
+				continue;
+			}
+			if (command === "M104" || command === "M109") {
+				const s = readAxis(line, "S") ?? (command === "M109" ? readAxis(line, "R") : void 0);
+				if (s !== void 0) analysis.temperatures.set(readAxis(line, "T") ?? tool, conditional ? NaN : s);
+				continue;
+			}
+			if (command === "M140" || command === "M190") {
+				const s = readAxis(line, "S") ?? (command === "M190" ? readAxis(line, "R") : void 0);
+				if (s !== void 0) bed = conditional ? NaN : s;
+				continue;
+			}
+			if (command === "M106" || command === "M107") {
+				const channel = readAxis(line, "P") ?? 0;
+				const s = command === "M107" ? 0 : readAxis(line, "S") ?? 255;
+				analysis.fans.set(channel, conditional ? NaN : Math.max(0, Math.min(100, s / 255 * 100)));
+				continue;
+			}
+		}
 		if (line.startsWith("M83")) {
 			relativeExtrusion = true;
 			continue;
@@ -302,7 +434,13 @@ function parseGcodeToolpath(gcode) {
 		}
 		if (line.charCodeAt(0) === 84) {
 			const picked = Number.parseInt(line.slice(1), 10);
-			if (Number.isFinite(picked) && picked >= 0 && picked <= MAX_TOOL) tool = picked;
+			if (Number.isFinite(picked) && picked >= 0 && picked <= MAX_TOOL) {
+				if (analysis) {
+					analysis.toolE.set(tool, e);
+					e = analysis.toolE.get(picked) ?? 0;
+				}
+				tool = picked;
+			}
 			continue;
 		}
 		const isArc = line.startsWith("G2 ") || line.startsWith("G3 ") || line.startsWith("G2") || line.startsWith("G3");
@@ -310,16 +448,39 @@ function parseGcodeToolpath(gcode) {
 		if (!isLinear && !isArc) continue;
 		if (isArc && !/^G[23](\s|$)/.test(line)) continue;
 		if (isLinear && !/^G[01](\s|$)/.test(line)) continue;
-		const nx = readAxis(line, "X") ?? x;
-		const ny = readAxis(line, "Y") ?? y;
-		const nz = readAxis(line, "Z") ?? z;
+		const xAxis = readAxis(line, "X");
+		const nx = relativePosition ? x + (xAxis ?? 0) : xAxis ?? x;
+		const yAxis = readAxis(line, "Y");
+		const ny = relativePosition ? y + (yAxis ?? 0) : yAxis ?? y;
+		const zAxis = readAxis(line, "Z");
+		const nz = relativePosition ? z + (zAxis ?? 0) : zAxis ?? z;
 		const rawE = readAxis(line, "E");
 		let extruded = 0;
 		if (rawE !== void 0) {
 			extruded = relativeExtrusion ? rawE : rawE - e;
 			e = rawE;
 		}
-		const extruding = extruded > 0;
+		let extruding = extruded > 0;
+		let volume = NaN;
+		if (analysis) {
+			const f = readAxis(line, "F");
+			if (f !== void 0) feed = conditional || !millimetres ? NaN : f / 60;
+			const recovery = analysis.debt.get(tool) ?? 0;
+			const deposited = extruded > 0 ? Math.max(0, extruded - recovery) : 0;
+			analysis.debt.set(tool, Math.max(0, recovery - extruded));
+			extruding = deposited > 0;
+			const diameter = analysis.diameters[tool] ?? (analysis.diameters.length === 1 ? analysis.diameters[0] : NaN);
+			if (millimetres && (volumetric || diameter > 0)) volume = deposited * (volumetric ? 1 : Math.PI * diameter * diameter / 4) * (analysis.flowFactors.get(tool) ?? 1);
+			const move = analysis.move;
+			move.speed = feed * speedFactor;
+			const distance = Math.hypot(nx - x, ny - y, nz - z);
+			move.flow = distance > 0 ? volume * move.speed / distance : NaN;
+			move.temp = analysis.temperatures.get(tool) ?? NaN;
+			move.bed = bed;
+			move.fan = analysis.fans.get(1) ?? analysis.fans.get(0) ?? NaN;
+			move.auxFan = analysis.fans.get(2) ?? NaN;
+			move.exhaustFan = analysis.fans.get(3) ?? NaN;
+		}
 		if (isArc) {
 			const i = readAxis(line, "I") ?? 0;
 			const j = readAxis(line, "J") ?? 0;
@@ -344,15 +505,18 @@ function parseGcodeToolpath(gcode) {
 				}
 				const maxStep = 2 * Math.acos(Math.max(-1, Math.min(1, 1 - ARC_TOLERANCE_MM / radius)));
 				const steps = Math.max(1, Math.min(ARC_MAX_CHORDS, Math.ceil(Math.abs(sweep) / Math.max(maxStep, .001))));
+				const startZ = z;
+				if (analysis) analysis.move.flow = volume * analysis.move.speed / Math.hypot(radius * sweep, nz - startZ);
 				for (let step = 1; step <= steps; step += 1) {
 					const fraction = step / steps;
 					const angle = startAngle + sweep * fraction;
-					emit(cx + radius * Math.cos(angle), cy + radius * Math.sin(angle), z + (nz - z) * fraction, extruding);
+					emit(cx + radius * Math.cos(angle), cy + radius * Math.sin(angle), analysis ? startZ + (nz - startZ) * fraction : z + (nz - z) * fraction, extruding);
 				}
 				continue;
 			}
 		}
 		if (nx !== x || ny !== y || nz !== z) emit(nx, ny, nz, extruding);
+		else if (analysis && (xAxis !== void 0 || yAxis !== void 0)) hasPosition = true;
 	}
 	flushLayer();
 	return {

@@ -101,6 +101,23 @@ export const SEGMENT_AFTER_FIRST_LAYER = 2;
 const OBJECT_START = /^; start printing object, unique label id: (\d+)$/;
 const OBJECT_STOP = /^; stop printing object, unique label id: (\d+)$/;
 
+export const METRICS = ['speed', 'flow', 'temp', 'bed', 'fan', 'auxFan', 'exhaustFan'] as const;
+
+const DETAIL_BY_COMMENT: Record<string, number> = {
+  'outer wall': 1, 'external perimeter': 1, 'inner wall': 2, perimeter: 2,
+  'sparse infill': 3, 'internal infill': 3, 'internal solid infill': 4, 'solid infill': 4,
+  'top surface': 5, 'top solid infill': 5, 'bottom surface': 6, 'bottom shell': 6,
+  bridge: 7, 'bridge infill': 7, 'overhang wall': 7, 'overhang perimeter': 7,
+  support: 8, 'support material': 8, 'support interface': 9, 'support material interface': 9,
+  brim: 10, skirt: 10, 'skirt/brim': 10, raft: 11, 'gap fill': 12, ironing: 13,
+  'prime tower': 14, 'wipe tower': 14,
+};
+
+export type ToolpathMetric = typeof METRICS[number];
+export type MoveMetrics = Record<ToolpathMetric, number>;
+export type LayerMetrics = Record<ToolpathMetric, Float32Array>;
+const unknownMetrics = (): MoveMetrics => Object.fromEntries(METRICS.map((k) => [k, NaN])) as MoveMetrics;
+
 /** One layer in the shape `buildSegmentData` expects. */
 export interface ToolpathLayer {
   z: number;
@@ -110,6 +127,8 @@ export interface ToolpathLayer {
   objectIds?: Int32Array;
   /** Per record: SEGMENT_TYPED | SEGMENT_AFTER_FIRST_LAYER. */
   flags?: Uint8Array;
+  metrics?: LayerMetrics;
+  details?: Uint8Array;
 }
 
 export interface ParsedToolpath {
@@ -138,6 +157,15 @@ class PathBuffer {
   private flagBytes = new Uint8Array(1024);
   private count = 0;
   readonly widths: number[] = [];
+  private readonly metrics?: Record<ToolpathMetric, number[]>;
+  private readonly details?: number[];
+
+  constructor(withMetrics = false) {
+    if (withMetrics) {
+      this.metrics = Object.fromEntries(METRICS.map((k) => [k, [] as number[]])) as Record<ToolpathMetric, number[]>;
+      this.details = [];
+    }
+  }
 
   push(
     x0: number, y0: number, z0: number,
@@ -147,6 +175,8 @@ class PathBuffer {
     tool: number,
     objectId = -1,
     flags = 0,
+    metrics?: MoveMetrics,
+    detail = 15,
   ): void {
     if ((this.count + 1) * RECORD_STRIDE > this.data.length) {
       const grown = new Float32Array(this.data.length * 2);
@@ -175,6 +205,10 @@ class PathBuffer {
     this.flagBytes[this.count] = flags;
     this.count += 1;
     this.widths.push(width);
+    if (metrics && this.metrics) {
+      for (const k of METRICS) this.metrics[k].push(metrics[k]);
+      this.details?.push(detail);
+    }
   }
 
   get length(): number {
@@ -195,7 +229,14 @@ class PathBuffer {
   }
 
   toLayer(z: number): ToolpathLayer {
-    return { z, paths: this.toFloat32Array(), widths: this.widths, objectIds: this.toObjectIds(), flags: this.toFlags() };
+    const layer = { z, paths: this.toFloat32Array(), widths: this.widths, objectIds: this.toObjectIds(), flags: this.toFlags() };
+    const { metrics, details } = this;
+    if (!metrics || !details) return layer;
+    return {
+      ...layer,
+      metrics: Object.fromEntries(METRICS.map((k) => [k, Float32Array.from(metrics[k])])) as LayerMetrics,
+      details: Uint8Array.from(details),
+    };
   }
 }
 
@@ -228,7 +269,7 @@ function readAxis(line: string, axis: string): number | undefined {
  * Bambu writes relative and plenty of third-party files do not. Anything the
  * parser cannot make sense of is skipped rather than guessed at.
  */
-export function parseGcodeToolpath(gcode: string): ParsedToolpath {
+export function parseGcodeToolpath(gcode: string, { metrics = false }: { metrics?: boolean } = {}): ParsedToolpath {
   const layers: ToolpathLayer[] = [];
 
   let x = 0;
@@ -237,6 +278,23 @@ export function parseGcodeToolpath(gcode: string): ParsedToolpath {
   let e = 0;
   let relativeExtrusion = false;
   let feature: number = ToolpathType.wall;
+  let detail = 15;
+  let feed = NaN;
+  let speedFactor = 1;
+  const analysis = metrics ? {
+    flowFactors: new Map<number, number>(),
+    temperatures: new Map<number, number>(),
+    fans: new Map<number, number>(),
+    toolE: new Map<number, number>(),
+    debt: new Map<number, number>(),
+    diameters: (/^;\s*filament_diameter\s*=\s*([^\r\n]+)/m.exec(gcode)?.[1] ?? '').split(/[;,]/).map(Number),
+    move: unknownMetrics(),
+  } : undefined;
+  let bed = NaN;
+  let conditional = 0;
+  let relativePosition = false;
+  let millimetres = true;
+  let volumetric = false;
   let width = 0;
   // Tally of observed widths. The *typical* one is wanted, not the largest: a
   // file's widths range from a 0.09 gap fill to a 1.0 purge line, and taking
@@ -245,7 +303,7 @@ export function parseGcodeToolpath(gcode: string): ParsedToolpath {
   let segmentCount = 0;
   let travelCount = 0;
 
-  let current = new PathBuffer();
+  let current = new PathBuffer(metrics);
   let currentZ = 0;
   // A file with explicit layer markers is trusted; without them, layers are
   // inferred from the Z at which material is *laid down*.
@@ -275,7 +333,7 @@ export function parseGcodeToolpath(gcode: string): ParsedToolpath {
   const flushLayer = () => {
     if (current.length === 0) return;
     layers.push(current.toLayer(currentZ));
-    current = new PathBuffer();
+    current = new PathBuffer(metrics);
     layerHasExtrusion = false;
     if (pendingZ !== null) {
       currentZ = pendingZ;
@@ -303,7 +361,7 @@ export function parseGcodeToolpath(gcode: string): ParsedToolpath {
       }
 
       const flags = (featureExplicit ? SEGMENT_TYPED : 0) | (sawLayerMarker ? SEGMENT_AFTER_FIRST_LAYER : 0);
-      current.push(x, y, z, feature, nx, ny, nz, width, tool, objectId, flags);
+      current.push(x, y, z, feature, nx, ny, nz, width, tool, objectId, flags, analysis?.move, detail);
       segmentCount += 1;
       if (nx < minX) minX = nx;
       if (ny < minY) minY = ny;
@@ -320,7 +378,7 @@ export function parseGcodeToolpath(gcode: string): ParsedToolpath {
   };
 
   for (const rawLine of gcode.split('\n')) {
-    const line = rawLine.trim();
+    let line = rawLine.trim();
     if (line.length === 0) continue;
 
     if (line.charCodeAt(0) === 59 /* ; */) {
@@ -349,6 +407,7 @@ export function parseGcodeToolpath(gcode: string): ParsedToolpath {
         const name = value.toLowerCase();
         const known = FEATURE_BY_COMMENT[name];
         feature = known ?? ToolpathType.wall;
+        if (metrics) detail = DETAIL_BY_COMMENT[name] ?? 15;
         featureExplicit = known !== undefined && name !== 'custom';
       } else if (key === 'LINE_WIDTH' || key === 'WIDTH') {
         const parsed = Number.parseFloat(value);
@@ -368,6 +427,47 @@ export function parseGcodeToolpath(gcode: string): ParsedToolpath {
       continue;
     }
 
+    if (analysis) {
+      // Inline comments must never supply an axis or a setting value.
+      line = line.split(';', 1)[0].trim().toUpperCase();
+      const command = /^(?:N\d+\s+)?([GMT]\d+)(?=\s|$)/.exec(line)?.[1];
+      if (!command) continue;
+      if (command === 'M622') { conditional += 1; continue; }
+      if (command === 'M623') { conditional = Math.max(0, conditional - 1); continue; }
+      if (command === 'G20' || command === 'G21') { millimetres = command === 'G21'; continue; }
+      if (command === 'G90' || command === 'G91') { relativePosition = command === 'G91'; continue; }
+      if (command === 'M220') {
+        const s = readAxis(line, 'S');
+        if (s !== undefined) speedFactor = conditional ? NaN : s / 100;
+        continue;
+      }
+      if (command === 'M221') {
+        const s = readAxis(line, 'S');
+        if (s !== undefined) analysis.flowFactors.set(readAxis(line, 'T') ?? tool, conditional ? NaN : s / 100);
+        continue;
+      }
+      if (command === 'M200') {
+        const d = readAxis(line, 'D');
+        if (d !== undefined) { volumetric = d > 0; if (d > 0) analysis.diameters[tool] = d; }
+        continue;
+      }
+      if (command === 'M104' || command === 'M109') {
+        const s = readAxis(line, 'S') ?? (command === 'M109' ? readAxis(line, 'R') : undefined);
+        if (s !== undefined) analysis.temperatures.set(readAxis(line, 'T') ?? tool, conditional ? NaN : s);
+        continue;
+      }
+      if (command === 'M140' || command === 'M190') {
+        const s = readAxis(line, 'S') ?? (command === 'M190' ? readAxis(line, 'R') : undefined);
+        if (s !== undefined) bed = conditional ? NaN : s;
+        continue;
+      }
+      if (command === 'M106' || command === 'M107') {
+        const channel = readAxis(line, 'P') ?? 0;
+        const s = command === 'M107' ? 0 : (readAxis(line, 'S') ?? 255);
+        analysis.fans.set(channel, conditional ? NaN : Math.max(0, Math.min(100, s / 255 * 100)));
+        continue;
+      }
+    }
     if (line.startsWith('M83')) {
       relativeExtrusion = true;
       continue;
@@ -385,7 +485,13 @@ export function parseGcodeToolpath(gcode: string): ParsedToolpath {
       // Filament change. Values above the sensible tool range are BambuStudio
       // sentinels around its own bookkeeping (T65535 / T65279), not filaments.
       const picked = Number.parseInt(line.slice(1), 10);
-      if (Number.isFinite(picked) && picked >= 0 && picked <= MAX_TOOL) tool = picked;
+      if (Number.isFinite(picked) && picked >= 0 && picked <= MAX_TOOL) {
+        if (analysis) {
+          analysis.toolE.set(tool, e);
+          e = analysis.toolE.get(picked) ?? 0;
+        }
+        tool = picked;
+      }
       continue;
     }
 
@@ -397,9 +503,12 @@ export function parseGcodeToolpath(gcode: string): ParsedToolpath {
     if (isArc && !/^G[23](\s|$)/.test(line)) continue;
     if (isLinear && !/^G[01](\s|$)/.test(line)) continue;
 
-    const nx = readAxis(line, 'X') ?? x;
-    const ny = readAxis(line, 'Y') ?? y;
-    const nz = readAxis(line, 'Z') ?? z;
+    const xAxis = readAxis(line, 'X');
+    const nx = relativePosition ? x + (xAxis ?? 0) : (xAxis ?? x);
+    const yAxis = readAxis(line, 'Y');
+    const ny = relativePosition ? y + (yAxis ?? 0) : (yAxis ?? y);
+    const zAxis = readAxis(line, 'Z');
+    const nz = relativePosition ? z + (zAxis ?? 0) : (zAxis ?? z);
     const rawE = readAxis(line, 'E');
 
     let extruded = 0;
@@ -407,7 +516,29 @@ export function parseGcodeToolpath(gcode: string): ParsedToolpath {
       extruded = relativeExtrusion ? rawE : rawE - e;
       e = rawE;
     }
-    const extruding = extruded > 0;
+    let extruding = extruded > 0;
+    let volume = NaN;
+    if (analysis) {
+      const f = readAxis(line, 'F');
+      if (f !== undefined) feed = conditional || !millimetres ? NaN : f / 60;
+      const recovery = analysis.debt.get(tool) ?? 0;
+      const deposited = extruded > 0 ? Math.max(0, extruded - recovery) : 0;
+      analysis.debt.set(tool, Math.max(0, recovery - extruded));
+      extruding = deposited > 0;
+      const diameter = analysis.diameters[tool] ?? (analysis.diameters.length === 1 ? analysis.diameters[0] : NaN);
+      if (millimetres && (volumetric || diameter > 0)) {
+        volume = deposited * (volumetric ? 1 : Math.PI * diameter * diameter / 4) * (analysis.flowFactors.get(tool) ?? 1);
+      }
+      const move = analysis.move;
+      move.speed = feed * speedFactor;
+      const distance = Math.hypot(nx - x, ny - y, nz - z);
+      move.flow = distance > 0 ? volume * move.speed / distance : NaN;
+      move.temp = analysis.temperatures.get(tool) ?? NaN;
+      move.bed = bed;
+      move.fan = analysis.fans.get(1) ?? analysis.fans.get(0) ?? NaN;
+      move.auxFan = analysis.fans.get(2) ?? NaN;
+      move.exhaustFan = analysis.fans.get(3) ?? NaN;
+    }
 
     if (isArc) {
       // Arc move in the XY plane (every file seen uses G17, and I/J rather
@@ -445,13 +576,15 @@ export function parseGcodeToolpath(gcode: string): ParsedToolpath {
         const maxStep = 2 * Math.acos(Math.max(-1, Math.min(1, 1 - ARC_TOLERANCE_MM / radius)));
         const steps = Math.max(1, Math.min(ARC_MAX_CHORDS, Math.ceil(Math.abs(sweep) / Math.max(maxStep, 1e-3))));
 
+        const startZ = z;
+        if (analysis) analysis.move.flow = volume * analysis.move.speed / Math.hypot(radius * sweep, nz - startZ);
         for (let step = 1; step <= steps; step += 1) {
           const fraction = step / steps;
           const angle = startAngle + sweep * fraction;
           emit(
             cx + radius * Math.cos(angle),
             cy + radius * Math.sin(angle),
-            z + (nz - z) * fraction,
+            analysis ? startZ + (nz - startZ) * fraction : z + (nz - z) * fraction,
             extruding,
           );
         }
@@ -462,6 +595,7 @@ export function parseGcodeToolpath(gcode: string): ParsedToolpath {
     }
 
     if (nx !== x || ny !== y || nz !== z) emit(nx, ny, nz, extruding);
+    else if (analysis && (xAxis !== undefined || yAxis !== undefined)) hasPosition = true;
   }
 
   flushLayer();
@@ -512,11 +646,15 @@ export function filterLayersByType(layers: ToolpathLayer[], hidden: ReadonlySet<
 
   const out: ToolpathLayer[] = [];
   for (const layer of layers) {
-    const kept = new PathBuffer();
+    const metrics = layer.metrics ? unknownMetrics() : undefined;
+    const kept = new PathBuffer(Boolean(metrics));
     for (let i = 0; i < layer.paths.length; i += RECORD_STRIDE) {
       const type = layer.paths[i + 3];
       if (hidden.has(type)) continue;
       const k = i / RECORD_STRIDE;
+      if (metrics && layer.metrics) {
+        for (const m of METRICS) metrics[m] = layer.metrics[m][k];
+      }
       kept.push(
         layer.paths[i], layer.paths[i + 1], layer.paths[i + 2], type,
         layer.paths[i + 4], layer.paths[i + 5], layer.paths[i + 6],
@@ -524,6 +662,8 @@ export function filterLayersByType(layers: ToolpathLayer[], hidden: ReadonlySet<
         layer.paths[i + 7],
         layer.objectIds?.[k] ?? -1,
         layer.flags?.[k] ?? 0,
+        metrics,
+        layer.details?.[k] ?? 15,
       );
     }
     // A layer emptied by the filter is still a layer: dropping it would

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -123,4 +124,19 @@ describe('filterLayersByType keeps metadata aligned', () => {
     expect(count(recs, (r) => r.owner === 202)).toBe(72);
     expect(count(recs, (r) => r.type === ToolpathType.support)).toBe(0);
   });
+});
+
+
+// Captured from the upstream parser before metrics. Hash the complete parsed result,
+// which includes the paths, counts, widths, flags and object ownership.
+it.each([
+  ['two-objects.gcode', '0e5395321ad72b6c32f5d042e3bf1996c198ca0fa41fbb1d7bb1a9c38c201cb6'],
+  ['single-no-markers.gcode', '065fac75f2ea91735650b804e49b331ba0d812e27d7b12fee65a433d5c1d7124'],
+])('preserves server-renderer input for %s with metrics off', (file, expected) => {
+  const parsed = parseGcodeToolpath(load(file));
+  expect(parsed.layers.length).toBeGreaterThan(0);
+  expect(parsed.layers.every((layer) => layer.metrics === undefined && layer.details === undefined)).toBe(true);
+  expect(createHash('sha256').update(JSON.stringify(parsed)).digest('hex')).toBe(expected);
+  const filtered = filterLayersByType(parsed.layers, new Set([ToolpathType.wall]));
+  expect(filtered.every((layer) => layer.metrics === undefined && layer.details === undefined)).toBe(true);
 });
