@@ -933,6 +933,83 @@ async def test_submit_auto_result_saves_picked_rows(
 
 
 @pytest.mark.asyncio
+async def test_an_unapplied_auto_result_is_still_written_to_the_printer(
+    service,
+    db_session,
+    printer_factory,
+    mock_client,
+):
+    """ "Apply to slot" unticked: the K goes to the printer's table (Studio saves every
+    automatic result, ``set_PA_calib_result``) but is not selected on the slot, and the
+    slot's active row stays. Unticking it used to drop the result altogether (X2D, 2026-12-03)."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    printer = await printer_factory(model="X2D")
+    bound = FilamentCalibration(
+        printer_id=printer.id,
+        filament_id="GFG99",
+        nozzle_diameter=0.4,
+        nozzle_volume_type="standard",
+        extruder_id=1,
+        pa_k_value=0.03,
+        cali_mode="pa_line",
+        source="manual",
+        is_active=True,
+        cali_idx=2,
+        name="bound",
+    )
+    db_session.add(bound)
+    s = CalibrationSession(
+        printer_id=printer.id,
+        user_id=None,
+        cali_mode="auto_pa_line",
+        method="auto",
+        nozzle_diameter=0.4,
+        nozzle_volume_type="standard",
+        extruder_id=1,
+        filaments_json='[{"ams_id":0,"slot_id":0,"tray_id":0,"filament_id":"GFG99","extruder_id":1}]',
+        status="awaiting_user_input",
+        stage=1,
+    )
+    db_session.add(s)
+    await db_session.commit()
+    await db_session.refresh(s)
+    mock_client.state.extrusion_cali_results = [
+        ExtrusionCaliResult(
+            tray_id=0,
+            ams_id=0,
+            slot_id=0,
+            extruder_id=1,
+            nozzle_diameter=0.4,
+            nozzle_volume_type="standard",
+            filament_id="GFG99",
+            setting_id="",
+            k_value=0.01943,
+            n_coef=0.75,
+            confidence=0,
+        )
+    ]
+    mock_client.get_kprofiles = AsyncMock(
+        return_value=[SimpleNamespace(slot_id=9, filament_id="GFG99", name="GFG99 PA 0.0194", k_value="0.019430")]
+    )
+
+    with patch("backend.app.services.calibration_service.printer_manager") as pm:
+        pm.get_client.return_value = mock_client
+        rows = await service.submit_auto_result(
+            db=db_session,
+            session_id=s.id,
+            edits=[{"tray_id": 0, "name": "GFG99 PA 0.0194", "save": True, "apply": False}],
+        )
+
+    assert len(rows) == 1 and rows[0].is_active is False
+    mock_client.extrusion_cali_set.assert_called_once()
+    mock_client.extrusion_cali_sel.assert_not_called()
+    await db_session.refresh(bound)
+    assert bound.is_active is True
+
+
+@pytest.mark.asyncio
 async def test_submit_auto_result_saves_each_filament_under_its_own_tray(
     service,
     db_session,

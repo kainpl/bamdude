@@ -38,6 +38,34 @@ function result(over: Partial<ExtrusionCaliResultOut>): ExtrusionCaliResultOut {
 }
 
 describe('CalibrationAutoSavePage', () => {
+  it('"Apply to slot" unticked still saves the result; a failed measurement is not saved', async () => {
+    vi.spyOn(api, 'getCalibrationAutoResults').mockResolvedValue([
+      result({ tray_id: 0, confidence: 0 }),
+      result({ tray_id: 1, slot_id: 1, confidence: 2 }),
+    ]);
+    const onSubmit = vi.fn(async () => {});
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CalibrationAutoSavePage
+          session={{ printer_id: 1, cali_mode: 'auto_pa_line' } as unknown as CalibrationSessionOut}
+          onSubmit={onSubmit}
+          onDiscard={vi.fn()}
+          isSubmitting={false}
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('filamentCali.autoSave.notSaved')).toBeInTheDocument();
+    const applies = screen.getAllByRole('checkbox');
+    expect(applies).toHaveLength(1);
+    applies[0].click();
+    screen.getByText('filamentCali.autoSave.saveSelected').click();
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const sent = (onSubmit.mock.calls[0] as unknown as [{ results: { tray_id: number; save: boolean; apply: boolean }[] }])[0].results;
+    expect(sent.find((r) => r.tray_id === 0)).toMatchObject({ save: true, apply: false });
+    expect(sent.find((r) => r.tray_id === 1)).toMatchObject({ save: false });
+  });
+
   it('an empty answer says so and closes without saving, never "Save selected"', async () => {
     vi.spyOn(api, 'getCalibrationAutoResults').mockResolvedValue([]);
     const onSubmit = vi.fn();

@@ -10891,6 +10891,8 @@ export interface AutoResultEditIn {
   flow_ratio?: number;
   name?: string;
   save?: boolean;
+  /** Select it on its slot and make it the active row; off, it only goes to the printer's K table. */
+  apply?: boolean;
 }
 
 export interface AutoResultIn {

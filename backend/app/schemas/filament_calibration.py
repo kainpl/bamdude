@@ -194,6 +194,9 @@ class AutoResultEditIn(BaseModel):
     n_coef: float | None = None
     name: str | None = None
     save: bool = True
+    # Select the saved K on its slot (``extrusion_cali_sel``) and make it the active row.
+    # Off, it is still written to the printer's K table, as Studio saves every result.
+    apply: bool = True
 
 
 class AutoResultIn(BaseModel):

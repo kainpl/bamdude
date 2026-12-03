@@ -1240,6 +1240,7 @@ class CalibrationService:
                         name=name,
                     ),
                     filament=filament,
+                    apply=bool(edit.get("apply", True)),
                 )
             else:
                 k_raw = edit.get("k_value")
@@ -1258,6 +1259,7 @@ class CalibrationService:
                         name=name,
                     ),
                     filament=filament,
+                    apply=bool(edit.get("apply", True)),
                 )
             saved.append(row)
         return saved
@@ -1269,8 +1271,14 @@ class CalibrationService:
         session: CalibrationSession,
         payload: ResultPayload,
         filament: dict | None = None,
+        apply: bool = True,
     ) -> FilamentCalibration:
         """Persist a calibration result row, push to printer history, auto-bind.
+
+        ``apply=False`` (the review page's "Apply to slot" unticked) keeps steps 1 and 4
+        out: the row is stored inactive and only written to the printer's K table —
+        the slot keeps what it is bound to. Studio saves an automatic result to the
+        table and selects nothing (``CalibUtils::set_PA_calib_result``).
 
         Side effects:
           1. UPDATE existing is_active rows for the combo → False (preserves history).
@@ -1314,6 +1322,8 @@ class CalibrationService:
             .scalars()
             .all()
         )
+        if not apply:
+            existing = []
         for row in existing:
             row.is_active = False
         # Commit the flip BEFORE the insert so the partial unique index sees
@@ -1334,7 +1344,7 @@ class CalibrationService:
             confidence=payload.confidence,
             cali_mode=session.cali_mode,
             source=payload.source,
-            is_active=True,
+            is_active=apply,
             cali_idx=payload.cali_idx,
             name=payload.name or f"{fil['filament_id']} cali",
             nozzle_id=generate_nozzle_id(NozzleVolumeType(session.nozzle_volume_type), session.nozzle_diameter),
@@ -1393,7 +1403,7 @@ class CalibrationService:
                 except Exception as e:
                     logger.warning("save_result: cali_idx round-trip failed: %s", e)
 
-            if new_row.cali_idx is not None:
+            if new_row.cali_idx is not None and apply:
                 # The slot within its unit (``extrusion_cali_sel``'s ``tray_id``), not the global tray.
                 slot_selected = (
                     client.extrusion_cali_sel(
@@ -1405,7 +1415,7 @@ class CalibrationService:
                     )
                     is not False
                 )
-            else:
+            elif apply:
                 # Saved, but NOT selected on the slot: the slot stays on its old
                 # K until the table is read and something binds it. Said, not
                 # silent — "saved" alone read as "the slot prints with it".

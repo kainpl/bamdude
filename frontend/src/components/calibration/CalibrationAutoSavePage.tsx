@@ -21,7 +21,10 @@ interface Props {
 
 interface EditState {
   tray_id: number;
+  // Studio keeps only the results the printer measured with success (confidence 0)
+  // and drops the rest; that is decided by the printer, not edited here.
   save: boolean;
+  apply: boolean;
   name: string;
   k_value: number;
   n_coef: number;
@@ -59,6 +62,7 @@ export function CalibrationAutoSavePage({ session, onSubmit, onDiscard, isSubmit
         next[r.tray_id] = {
           tray_id: r.tray_id,
           save: r.confidence === 0,
+          apply: true,
           name: isFlow
             ? `${r.filament_id} flow ${r.k_value.toFixed(3)}`
             : `${r.filament_id} PA ${r.k_value.toFixed(4)}`,
@@ -78,6 +82,7 @@ export function CalibrationAutoSavePage({ session, onSubmit, onDiscard, isSubmit
     const body: AutoResultEditIn[] = Object.values(edits).map((e) => ({
       tray_id: e.tray_id,
       save: e.save,
+      apply: e.apply,
       name: e.name,
       ...(isFlow ? { flow_ratio: e.flow_ratio } : { k_value: e.k_value, n_coef: e.n_coef }),
     }));
@@ -120,14 +125,18 @@ export function CalibrationAutoSavePage({ session, onSubmit, onDiscard, isSubmit
                     : `AMS ${r.ams_id + 1} Slot ${r.slot_id + 1} · ${r.filament_id}`}
                 </span>
               </div>
-              <label className="text-xs text-bambu-gray flex items-center gap-1">
-                <input
-                  type="checkbox"
-                  checked={e.save}
-                  onChange={(ev) => patch(r.tray_id, { save: ev.target.checked })}
-                />
-                {t('filamentCali.autoSave.apply')}
-              </label>
+              {e.save ? (
+                <label className="text-xs text-bambu-gray flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={e.apply}
+                    onChange={(ev) => patch(r.tray_id, { apply: ev.target.checked })}
+                  />
+                  {t('filamentCali.autoSave.apply')}
+                </label>
+              ) : (
+                <span className="text-xs text-bambu-gray">{t('filamentCali.autoSave.notSaved')}</span>
+              )}
             </div>
 
             {isFlow ? (

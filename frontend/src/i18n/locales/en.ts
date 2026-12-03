@@ -11038,12 +11038,13 @@ export default {
     autoSave: {
       heading: 'Review auto-calibration results',
       instruction:
-        'The printer measured the printed lines. Pick the rows you want to apply and adjust values if needed.',
+        'The printer measured the printed lines. Each successful result is saved to the printer; adjust values if needed and choose which ones to apply to their slot.',
       waiting: 'Waiting for the printer’s results…',
-      apply: 'Apply',
+      apply: 'Apply to slot',
+      notSaved: 'Measurement failed — not saved',
       flowRatio: 'Flow ratio',
       name: 'Save as',
-      saveSelected: 'Save selected',
+      saveSelected: 'Save to printer',
       noResult:
         'The printer finished the print but returned no measurement, so there is nothing to save. Check that the line printed and run the calibration again.',
       closeWithoutResult: 'Close without saving',
