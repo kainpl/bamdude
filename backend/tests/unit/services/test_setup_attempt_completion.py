@@ -113,6 +113,7 @@ def test_pause_then_failed_completes_once_with_the_attempts_own_figures():
 def test_prepare_then_failed_after_a_previous_print_completes_once():
     c = _client()
     _print_a(c)
+    push(c, gcode_state="PREPARE", gcode_file="a.3mf", subtask_id="100", total_layer_num=100)
     push(c, gcode_state="PREPARE", gcode_file="b.3mf", subtask_name="b", subtask_id="200", total_layer_num=12)
     push(c, gcode_state="FAILED", subtask_id="200", layer_num=0, mc_percent=0)
     event = _the_event(c)
@@ -120,6 +121,45 @@ def test_prepare_then_failed_after_a_previous_print_completes_once():
     assert event["subtask_id"] == "200"
     assert event["filename"] == "b.3mf"
     _assert_zero_counters(event, total=12)
+    c.on_print_start.assert_not_called()
+    c.on_print_running_observed.assert_not_called()
+
+
+# --- C4: the attempt's own HMS ----------------------------------------------------------
+
+RUNOUT = {"attr": 0x07002000, "code": 0x8011}  # 0700200000008011, filament runout
+CANCEL_ECHO = 0x0300400C  # "the task was canceled"
+
+
+def _codes(event):
+    return [error["full_code"] for error in event["hms_errors"]]
+
+
+def test_the_previous_prints_hms_is_not_the_attempts_reason():
+    c = _client()
+    push(c, gcode_state="IDLE", subtask_id="0")
+    push(c, gcode_state="RUNNING", gcode_file="a.3mf", subtask_id="100", layer_num=3, total_layer_num=8)
+    push(c, gcode_state="FAILED", subtask_id="100", hms=[RUNOUT])
+    c.on_print_complete.reset_mock()
+    push(c, gcode_state="PREPARE", gcode_file="b.3mf", subtask_id="200")
+    push(c, gcode_state="FAILED", subtask_id="200", print_error=0x03004006)
+    assert _codes(_the_event(c)) == ["03004006"]
+    assert c.state.hms_errors, "the live list is the printer card's and stays"
+
+
+@pytest.mark.parametrize("terminal_clears_array", [False, True])
+def test_the_attempts_own_pause_hms_stays_its_reason(terminal_clears_array):
+    c = _client()
+    _print_a(c)
+    push(c, gcode_state="PREPARE", gcode_file="b.3mf", subtask_id="200")
+    push(c, gcode_state="PAUSE", hms=[RUNOUT])
+    fields = {"hms": []} if terminal_clears_array else {}
+    push(c, gcode_state="FAILED", subtask_id="200", print_error=CANCEL_ECHO, **fields)
+    event = _the_event(c)
+    if terminal_clears_array:
+        assert _codes(event) == [] and event["cancelled_on_printer"] is True
+    else:
+        assert _codes(event) == ["0700200000008011"] and event["cancelled_on_printer"] is False
 
 
 # --- AC3: outcomes and the finish photo ------------------------------------------------
@@ -169,6 +209,18 @@ def test_finish_photo_of_the_attempt_fires_once_with_its_own_identity(a_took_pho
 
 def _start_ids(c):
     return [call.args[0]["_print_observation"].current_id for call in c.on_print_start.call_args_list]
+
+
+def test_d1_on_a_fresh_window_closes_nothing_and_shuts_the_latch():
+    c = _client()
+    push(c, gcode_state="IDLE")
+    push(c, gcode_state="PREPARE", gcode_file="b.3mf", subtask_id="200")
+    assert c._completion_triggered is False
+    push(c, gcode_state="IDLE", subtask_id="200")
+    c.on_print_complete.assert_not_called()
+    assert c._setup_attempt is None
+    assert c._consumed_attempt_ids == {"200"}
+    assert c._completion_triggered is True
 
 
 def test_prepare_then_idle_is_no_completion_and_does_not_lend_its_id():
@@ -283,6 +335,19 @@ def test_a_frame_without_a_state_does_not_change_the_last_status():
     assert _the_event(c)["status"] == "aborted"
 
 
+def test_an_acked_failed_with_the_latch_open_waits_for_the_status():
+    """On a fresh window the #1111 branch is open: the base completed on the ack itself."""
+    c = _client()
+    push(c, gcode_state="IDLE")
+    push(c, gcode_state="PREPARE", gcode_file="b.3mf", subtask_id="200")
+    assert c._completion_triggered is False
+    ack(c, gcode_state="FAILED", subtask_id="200")
+    c.on_print_complete.assert_not_called()
+    assert c._setup_attempt is not None
+    push(c, gcode_state="FAILED", subtask_id="200")
+    assert _the_event(c)["status"] == "failed"
+
+
 def test_an_acked_failed_is_not_consumed_and_repeats_complete_once():
     c = _client()
     _print_a(c)
@@ -382,13 +447,30 @@ def test_a_late_full_report_of_an_anonymous_attempt_does_not_address_the_next(b_
     assert event["filename"] == "c.3mf"
 
 
+def _send_c(c, monkeypatch):
+    """BamDude sends job C (submission 300) through the real ``start_print``; the wire is a stub."""
+    import json
+    from unittest.mock import Mock
+
+    from backend.app.services.farm_startup_guard import farm_startup_guard
+
+    transport = Mock()
+    with monkeypatch.context() as local:
+        local.setattr(farm_startup_guard, "require", lambda: None)
+        local.setattr(c, "_client", transport)
+        local.setattr(c.state, "connected", True)
+        assert c.start_print("c.3mf", submission_id="300")
+    command = json.loads(transport.publish.call_args.args[1])["print"]
+    assert (command["command"], command["subtask_id"]) == ("project_file", "300")
+
+
 @pytest.mark.parametrize("b_ends", ["FINISH", "IDLE"])
 @pytest.mark.parametrize("c_ends", ["FAILED", "RUNNING"])
-def test_an_echo_of_the_next_command_after_an_anonymous_attempt_stays_the_next(b_ends, c_ends):
+def test_an_echo_of_the_next_command_after_an_anonymous_attempt_stays_the_next(b_ends, c_ends, monkeypatch):
     c = _client()
     _print_a(c)
     _consume_anonymous_b(c, b_ends)
-    ack(c, subtask_id="300")  # command C accepted
+    _send_c(c, monkeypatch)
     push(c, gcode_state=b_ends, subtask_id="300")  # #1078 echo of C while B is current
     c.on_print_complete.assert_not_called()
     push(c, gcode_state="PREPARE", gcode_file="c.3mf", subtask_name="c", subtask_id="0")
@@ -415,7 +497,9 @@ def _legacy_armed(c):
 def test_a_legacy_armed_client_hands_completion_to_the_attempt():
     c = _client()
     _legacy_armed(c)
+    assert c._completion_triggered is False
     push(c, gcode_state="FAILED", subtask_id="100")
+    assert c._completion_triggered is False, "the diagnostic branch must not shut the latch on a rejected frame"
     push(c, gcode_state="IDLE", subtask_id="100")
     ack(c, command="stop", gcode_state="IDLE", subtask_id="200")
     c.on_print_complete.assert_not_called()
@@ -425,12 +509,14 @@ def test_a_legacy_armed_client_hands_completion_to_the_attempt():
     assert event["subtask_id"] == "200"
 
 
+@pytest.mark.parametrize("trigger", ["stage22", "last_layer"])
 @pytest.mark.parametrize("photo_latch", [True, False])
-def test_a_foreign_finish_takes_no_photo_while_the_attempt_is_armed(photo_latch):
+def test_a_foreign_finish_takes_no_photo_while_the_attempt_is_armed(photo_latch, trigger):
     c = _client()
     _legacy_armed(c)
     c._finish_photo_captured = photo_latch
-    push(c, gcode_state="FINISH", subtask_id="100", stg_cur=22, mc_percent=100)
+    fields = {"stg_cur": 22, "mc_percent": 100} if trigger == "stage22" else {"layer_num": 10}
+    push(c, gcode_state="FINISH", subtask_id="100", **fields)
     c.on_finish_photo_moment.assert_not_called()
     c.on_print_complete.assert_not_called()
 
@@ -461,6 +547,40 @@ def test_a_pause_in_preparation_does_not_change_the_start_observation():
     assert _boundary(paused=True) == _boundary(paused=False) == ("observed_new_start", "100", "200", "FINISH")
 
 
+def test_a_pause_with_a_fault_a_tray_and_timelapse_starts_nothing_before_running():
+    calls = []
+    c = _client(calls)
+    _print_a(c)
+    c.on_usage_event = MagicMock()
+    a_tray_log = c.state.tray_change_log.copy()
+    push(c, gcode_state="PREPARE", gcode_file="b.3mf", subtask_id="200")
+    push(
+        c,
+        gcode_state="PAUSE",
+        subtask_id="200",
+        layer_num=2,
+        timelapse=True,
+        print_error=0x03008004,
+        ams={"tray_now": "1"},
+    )
+    assert c.state.tray_now == 1 and c.state.timelapse is True and c.state.hms_errors
+    assert c.state.tray_change_log == a_tray_log
+    assert not c._timelapse_during_print and not c._was_running
+    c.on_usage_event.assert_not_called()
+    c.on_print_start.assert_not_called()
+    c.on_print_running_observed.assert_not_called()
+    calls.clear()
+    push(c, gcode_state="RUNNING", gcode_file="b.3mf", layer_num=1, print_error=0)
+    obs = c.on_print_start.call_args.args[0]["_print_observation"]
+    assert (obs.verdict, obs.previous_id, obs.current_id, obs.previous_state) == (
+        "observed_new_start",
+        "100",
+        "200",
+        "FINISH",
+    )
+    assert calls == [("start", calls[0][1]), ("layer", 1, 0)]
+
+
 # --- AC9: carry and RUNNING without a boundary -----------------------------------------
 
 
@@ -473,11 +593,19 @@ def _paused_b(c):
 def test_a_carried_attempt_completes_on_the_new_client_with_its_figures():
     c = _client()
     _paused_b(c)
+    c._captured_ams_mapping = [0, 1]
+    prior = c
     c = _carry(c)
-    push(c, gcode_state="FAILED")
+    c._captured_ams_mapping = prior._captured_ams_mapping  # the cell is not carried (out of scope, r7)
+    push(c, gcode_state="FAILED", print_error=CANCEL_ECHO)
     event = _the_event(c)
     assert event["subtask_id"] == "200"
     assert event["filename"] == "b.3mf"
+    assert event["subtask_name"] == "b"
+    assert event["status"] == "failed"
+    assert event["cancelled_on_printer"] is True  # the cancel echo, no fault reported
+    assert event["hms_errors"] == []
+    assert event["ams_mapping"] == [0, 1]
     _assert_zero_counters(event, total=12)
 
 
@@ -486,10 +614,15 @@ def test_a_carried_attempt_starts_once_on_running_with_a_file():
     c = _client()
     _paused_b(c)
     c = _carry(c, calls)
+    generation = c._run_boundary_generation
     push(c, gcode_state="RUNNING", subtask_id="200")
     c.on_print_start.assert_not_called()
+    assert c._setup_attempt is not None and c._setup_attempt.last_state == "PAUSE"
+    assert c._run_boundary_generation == generation
+    assert c._last_known_run_id == "100"
     push(c, gcode_state="RUNNING", gcode_file="b.3mf", subtask_id="200", layer_num=1)
     assert c.on_print_start.call_count == 1
+    assert [entry[0] for entry in calls] == ["start", "layer"]
     obs = c.on_print_start.call_args.args[0]["_print_observation"]
     assert (obs.verdict, obs.previous_id, obs.current_id, obs.previous_state) == (
         "observed_new_start",

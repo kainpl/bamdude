@@ -1454,7 +1454,10 @@ class SetupAttempt:
 
     ``run_id`` comes only from the attempt's own status frames (an echo before it, an ack or
     an id of an earlier print is never its address); ``last_state`` is its last PREPARE /
-    SLICING / PAUSE status. Vault: ``pause-before-running-spec-r7``.
+    SLICING / PAUSE status. The two HMS channels (the ``hms`` array and the ``print_error``
+    register) each replace their own entries when reported, so once the attempt reported a
+    channel its entries are the attempt's; one it never reported still holds the previous
+    print's. Vault: ``pause-before-running-spec-r7``.
     """
 
     run_id: str | None = None
@@ -1462,6 +1465,8 @@ class SetupAttempt:
     filename: str | None = None
     subtask_name: str | None = None
     total_layers: int | None = None
+    hms_array_reported: bool = False
+    hms_scalar_reported: bool = False
 
 
 @dataclass(frozen=True)
@@ -6605,6 +6610,10 @@ class BambuMQTTClient:
             attempt.filename = data["gcode_file"]
         if data.get("subtask_name"):
             attempt.subtask_name = data["subtask_name"]
+        if "hms" in data:
+            attempt.hms_array_reported = True
+        if "print_error" in data:
+            attempt.hms_scalar_reported = True
         if "total_layer_num" in data:
             try:
                 total = int(data["total_layer_num"])
@@ -6625,14 +6634,17 @@ class BambuMQTTClient:
         else:
             status = "aborted" if attempt.last_state == "PAUSE" else None
         self._setup_attempt = None
+        if status is None:
+            # D1 closes nothing, but the attempt is over: no older rule may close it later.
+            self._completion_triggered = True
         if attempt.run_id is not None:
             self._consumed_attempt_ids.add(attempt.run_id)
             if self._pending_start_id == attempt.run_id:
                 self._pending_start_id = None
         return status, attempt
 
-    def _hms_errors_payload(self) -> list[dict]:
-        """The frame's HMS errors as the completion event carries them."""
+    def _hms_errors_payload(self, errors: list[HMSError] | None = None) -> list[dict]:
+        """HMS errors (by default the live list) as the completion event carries them."""
         return [
             {
                 "code": e.code,
@@ -6641,7 +6653,15 @@ class BambuMQTTClient:
                 "severity": e.severity,
                 "full_code": e.full_code,
             }
+            for e in (self.state.hms_errors if errors is None else errors) or []
+        ]
+
+    def _setup_attempt_hms(self, attempt: SetupAttempt) -> list[HMSError]:
+        """The live HMS entries of the channels the attempt itself reported (8-char = register)."""
+        return [
+            e
             for e in self.state.hms_errors or []
+            if (attempt.hms_scalar_reported if len(e.full_code or "") == 8 else attempt.hms_array_reported)
         ]
 
     def _complete_setup_attempt(self, status: str, attempt: SetupAttempt, data: dict) -> None:
@@ -6650,7 +6670,9 @@ class BambuMQTTClient:
         It never printed a layer: its counters are zero, never the previous print's that the
         live state still holds. Everything after the event is the ordinary terminal's path.
         """
-        cancelled_on_printer = bool(status == "failed" and self._cancel_echo_seen and not self.state.hms_errors)
+        # The previous print's faults are not this attempt's reason: only the channels it reported.
+        hms_errors = self._setup_attempt_hms(attempt)
+        cancelled_on_printer = bool(status == "failed" and self._cancel_echo_seen and not hms_errors)
         self._cancel_echo_seen = False
         logger.info(
             "[%s] PRINT COMPLETE detected before the first RUNNING - status: %s, file: %s, subtask: %s, id: %s",
@@ -6683,7 +6705,7 @@ class BambuMQTTClient:
                 "raw_data": data,
                 "timelapse_was_active": False,
                 "cancelled_on_printer": cancelled_on_printer,
-                "hms_errors": self._hms_errors_payload(),
+                "hms_errors": self._hms_errors_payload(hms_errors),
                 "ams_mapping": self._captured_ams_mapping,
                 "last_progress": 0.0,
                 "last_layer_num": 0,
