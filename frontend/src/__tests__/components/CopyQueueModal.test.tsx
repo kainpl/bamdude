@@ -128,6 +128,12 @@ describe('a print with no queue row behind it', () => {
     expect(copyableCurrentPrint(undefined)).toBeNull();
   });
 
+  it('is nothing for a calibration print — its run is no archive entry to copy from', () => {
+    expect(
+      copyableCurrentPrint(status({ current_archive_id: 42, current_run_listed: false, subtask_name: 'pa_line' })),
+    ).toBeNull();
+  });
+
   it('goes in front of the pending items', () => {
     const pending = copyableItems([item({ id: 1 })]);
 

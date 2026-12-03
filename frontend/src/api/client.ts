@@ -1529,6 +1529,9 @@ export interface PrinterStatus {
   current_print: string | null;
   subtask_name: string | null;
   current_archive_id: number | null;
+  /** False for a calibration print's run — no archive entry: the card asks no plates, offers no copy,
+   * links no archive. Null/absent with no id. */
+  current_run_listed?: boolean | null;
   current_plate_id: number | null;
   gcode_file: string | null;
   progress: number | null;
@@ -1889,6 +1892,8 @@ export interface WaitingPrint {
    *  open (WS-13 E13 R11). Absent on an older server. */
   repeat_order_code?: string | null;
   repeat_order_open?: boolean | null;
+  /** A calibration print's run: «plate clear» only — no defects form, no Repeat, no archive link. */
+  calibration?: boolean;
 }
 
 /** A source a swap declaration is made for. */
@@ -2245,7 +2250,6 @@ export interface ArchiveListParams {
   hide_failed?: boolean;
   hide_duplicates?: boolean;
   tag?: string;
-  kind?: string;
   /** 'unchecked' — completed prints whose result nobody has checked yet. */
   outcome?: 'unchecked';
   sort_by?: string;
@@ -9519,6 +9523,9 @@ export interface SpoolUsageRecord {
   status: string;
   cost: number | null;
   created_at: string;
+  archive_id?: number | null;
+  /** A calibration print's charge: shown as «Calibration», never linked to an archive. */
+  is_calibration?: boolean;
 }
 
 // ── Farm-wide usage history — the Inventory page's History view (2026-09-01) ─
@@ -9562,6 +9569,8 @@ export interface SpoolUsageListItem {
   cost: number | null;
   print_name: string | null;
   archive_id: number | null;
+  /** A calibration print's charge: shown as «Calibration», never linked to an archive. */
+  is_calibration?: boolean;
   printer_id: number | null;
   printer_name: string | null;
   /** A retired printer is labelled generically, never by a name that may have
@@ -12028,7 +12037,6 @@ export const api = {
     if (params.hide_failed) qs.set('hide_failed', 'true');
     if (params.hide_duplicates) qs.set('hide_duplicates', 'true');
     if (params.tag) qs.set('tag', params.tag);
-    if (params.kind) qs.set('kind', params.kind);
     if (params.outcome) qs.set('outcome', params.outcome);
     if (params.sort_by) qs.set('sort_by', params.sort_by);
     return request<PaginatedArchiveResponse>(`/archives/?${qs}`);

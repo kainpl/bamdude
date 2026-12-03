@@ -2381,9 +2381,6 @@ export default {
       // Filters
       allPrinters: 'All Printers',
       allMaterials: 'All Materials',
-      allPrints: 'All prints',
-      calibrationPrints: 'Calibration prints',
-      regularPrints: 'Regular prints',
       allTags: 'All Tags',
       favorites: 'Favorites',
       hideFailed: 'Hide Failed',
@@ -10753,6 +10750,7 @@ export default {
     // The farm-wide History view on the inventory page (2026-09-01). Its own
     // block because these are the labels of a table, not of the spool dialog.
     usageView: {
+      calibrationPrint: 'Calibration',
       searchPlaceholder: 'Search by print, spool or printer…',
       allPrinters: 'All printers',
       noPrinter: 'No printer',

@@ -473,8 +473,10 @@ export function CalibrationPresetPage({
       bed_levelling: printOptions.bed_levelling,
       flow_cali: printOptions.flow_cali,
       layer_inspect: printOptions.layer_inspect,
-      timelapse: printOptions.timelapse,
-      timelapse_storage: printOptions.timelapse_storage,
+      // A calibration print never records a timelapse (as Bambu Studio sends it); the server decides it at
+      // the send anyway — its run is no archive entry to attach a video to.
+      timelapse: false,
+      timelapse_storage: null,
       nozzle_offset_cali: printOptions.nozzle_offset_cali,
       mesh_mode_fast_check: printOptions.mesh_mode_fast_check,
       gcode_injection: printOptions.gcode_injection,
@@ -1060,6 +1062,7 @@ export function CalibrationPresetPage({
           <PrintOptionsPanel
             options={printOptions}
             onChange={setPrintOptions}
+            supportedOptions={{ timelapse: false }}
             showDualNozzleOptions={showDualNozzleOptions}
             autoCaps={autoCaps}
           />

@@ -76,7 +76,8 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiting]);
 
-  const gradable = !!waiting && waiting.status === 'completed' && waiting.quantity > 0;
+  // A calibration print's run is answered «plate clear» only: no defects form (its row takes none).
+  const gradable = !!waiting && !waiting.calibration && waiting.status === 'completed' && waiting.quantity > 0;
   // ⚠️ Branch on whether the print HAS part rows, exactly as `body()` does —
   // never `sum || flat`: zeroing every counter makes the sum 0, and the `||`
   // then fell through to the server-seeded flat count, so the toggle kept

@@ -3023,9 +3023,6 @@ export function ArchivesPage() {
   const [filterTag, setFilterTag] = useState<string | null>(() =>
     localStorage.getItem('archiveFilterTag')
   );
-  const [filterKind, setFilterKind] = useState<'all' | 'calibration' | 'regular'>(() =>
-    (localStorage.getItem('archiveFilterKind') as 'all' | 'calibration' | 'regular') || 'all'
-  );
   const [showPurgeModal, setShowPurgeModal] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [isSelectionMode, setIsSelectionMode] = useState(false);
@@ -3165,7 +3162,6 @@ export function ArchivesPage() {
     hide_failed: hideFailed || undefined,
     hide_duplicates: hideDuplicates || undefined,
     tag: filterTag || undefined,
-    kind: filterKind !== 'all' ? filterKind : undefined,
     outcome: filterUnchecked ? 'unchecked' : undefined,
     sort_by: sortBy,
   };
@@ -3377,9 +3373,11 @@ export function ArchivesPage() {
     }
   }, [filterTag]);
 
+  // The «calibration / regular» filter is gone: a calibration print is no archive entry
+  // (it never appears here). A saved choice would otherwise outlive its control.
   useEffect(() => {
-    localStorage.setItem('archiveFilterKind', filterKind);
-  }, [filterKind]);
+    localStorage.removeItem('archiveFilterKind');
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('archiveSortBy', sortBy);
@@ -3488,13 +3486,12 @@ export function ArchivesPage() {
     setHideFailed(false);
     setHideDuplicates(false);
     setFilterTag(null);
-    setFilterKind('all');
     clearLibraryFileFilter();
     setFilterUnchecked(false);
     setPage(1);
   };
 
-  const hasTopFilters = search || filterPrinter || filterLibraryFile || filterMaterial || filterFavorites || hideFailed || hideDuplicates || filterUnchecked || filterTag || filterKind !== 'all';
+  const hasTopFilters = search || filterPrinter || filterLibraryFile || filterMaterial || filterFavorites || hideFailed || hideDuplicates || filterUnchecked || filterTag;
 
   // Keyboard shortcuts. Archive uploads were removed in 0.4.2 (Audit-1):
   // archives are now strictly the print history of record — drag-drop +
@@ -3826,18 +3823,6 @@ export function ArchivesPage() {
                     {m}
                   </option>
                 ))}
-              </Select>
-            </div>
-            <div className="flex items-center gap-2 flex-shrink-0 md:flex-shrink md:flex-1 md:min-w-0">
-              <FileCode className="w-4 h-4 text-bambu-gray hidden md:block flex-shrink-0" />
-              <Select
-                className="w-full"
-                value={filterKind}
-                onChange={(e) => { setFilterKind(e.target.value as 'all' | 'calibration' | 'regular'); setPage(1); }}
-              >
-                <option value="all">{t('archives.page.allPrints')}</option>
-                <option value="calibration">{t('archives.page.calibrationPrints')}</option>
-                <option value="regular">{t('archives.page.regularPrints')}</option>
               </Select>
             </div>
             {collection !== 'favorites' && (

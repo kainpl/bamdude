@@ -130,10 +130,14 @@ export function SpoolUsageHistory({ spoolId, spoolmanMode = false }: SpoolUsageH
           >
             <div className="flex-1 min-w-0">
               <span className="text-bambu-gray">{formatDateTime(record.created_at, timeFormat, dateFormat)}</span>
-              {record.print_name && (
-                <span className="text-white ml-2 truncate" title={record.print_name}>
-                  {record.print_name}
-                </span>
+              {record.is_calibration ? (
+                <span className="text-white ml-2 truncate">{t('inventory.usageView.calibrationPrint')}</span>
+              ) : (
+                record.print_name && (
+                  <span className="text-white ml-2 truncate" title={record.print_name}>
+                    {record.print_name}
+                  </span>
+                )
               )}
             </div>
             <div className="flex items-center gap-2 flex-shrink-0 ml-2">

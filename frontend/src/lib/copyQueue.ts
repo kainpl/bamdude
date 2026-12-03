@@ -145,6 +145,8 @@ export function copyableItems(items: readonly PrintQueueItem[]): CopyableItem[] 
  */
 export function copyableCurrentPrint(status: PrinterStatus | undefined | null): CopyableItem | null {
   if (!status?.current_archive_id) return null;
+  // A calibration print's run is no archive entry: nothing to copy from (its archive answers 404).
+  if (status.current_run_listed === false) return null;
   const name = status.subtask_name || status.current_print;
   if (!name) return null;
   return {

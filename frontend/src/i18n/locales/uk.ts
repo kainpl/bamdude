@@ -2397,9 +2397,6 @@ export default {
       archivesDeleted: '{{count}} архів(ів) видалено',
       allPrinters: 'Усі принтери',
       allMaterials: 'Усі матеріали',
-      allPrints: 'Усі друки',
-      calibrationPrints: 'Калібровочні друки',
-      regularPrints: 'Робочі друки',
       allTags: 'Усі теги',
       favorites: 'Обрані',
       hideFailed: 'Приховати невдалі',
@@ -10989,6 +10986,7 @@ export default {
     // The farm-wide History view on the inventory page (2026-09-01). Its own
     // block because these are the labels of a table, not of the spool dialog.
     usageView: {
+      calibrationPrint: 'Калібрування',
       searchPlaceholder: 'Пошук за друком, котушкою чи принтером…',
       allPrinters: 'Усі принтери',
       noPrinter: 'Без принтера',

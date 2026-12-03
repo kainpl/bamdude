@@ -2502,8 +2502,11 @@ const PrinterCard = memo(function PrinterCard({
   // Fetch plate list for the archive linked to the active print (upstream #881
   // follow-up). Only queried when there's a running print backed by an archive;
   // shared React Query cache with the Queue / Archives pages keeps it cheap.
+  // A calibration print's run is no archive entry (current_run_listed false): no plates to ask.
   const activeArchiveId =
-    (status?.state === 'RUNNING' || status?.state === 'PAUSE') ? status?.current_archive_id ?? null : null;
+    (status?.state === 'RUNNING' || status?.state === 'PAUSE') && status?.current_run_listed !== false
+      ? status?.current_archive_id ?? null
+      : null;
   const { data: activeArchivePlates } = useQuery({
     queryKey: ['archive-plates', activeArchiveId],
     queryFn: () => api.getArchivePlates(activeArchiveId!),

@@ -623,7 +623,11 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
                       </div>
                     </td>
                     <td className="py-3 px-4 text-white max-w-[18rem]">
-                      <span className="block truncate" title={row.print_name ?? undefined}>{row.print_name || '—'}</span>
+                      {row.is_calibration ? (
+                        <span className="block truncate">{t('inventory.usageView.calibrationPrint')}</span>
+                      ) : (
+                        <span className="block truncate" title={row.print_name ?? undefined}>{row.print_name || '—'}</span>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-bambu-gray whitespace-nowrap">
                       {row.printer_id !== null
