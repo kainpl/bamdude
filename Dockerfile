@@ -130,6 +130,23 @@ RUN python -m backend.app.step_runtime verify --app-dir /app || [ "$?" -eq 3 ]
 # Copy built frontend from builder stage
 COPY --from=frontend-builder /app/static ./static
 
+# BamDude's licence and this image's third-party notices: every Python package
+# installed above, the web interface's npm packages (Vite writes their licences
+# beside the bundle), the Debian packages, and what licensing/components.json
+# names (scripts/third_party_notices.py). The generator and its texts are
+# mounted, not copied, so they leave no layer behind. A Python package without
+# a licence text fails the build here.
+COPY LICENSE ./LICENSE
+RUN --mount=type=bind,source=scripts/third_party_notices.py,target=/tmp/notices/third_party_notices.py \
+    --mount=type=bind,source=licensing,target=/tmp/notices/licensing \
+    python /tmp/notices/third_party_notices.py --platform docker --payload-root / \
+        --site-packages "$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
+        --frontend-licences /app/static/third-party-licenses.md \
+        --licensing /tmp/notices/licensing \
+        --node-manifest /app/backend/app/data/render_runtime.json \
+        --config-py /app/backend/app/core/config.py \
+        --dpkg --out /app/THIRD_PARTY_NOTICES.txt
+
 # Create data directories. Ownership is normalised at startup by the
 # entrypoint (chowns to PUID:PGID and drops privileges via gosu before
 # exec'ing the app), so we don't need a chmod 777 hack here — that was
