@@ -195,6 +195,56 @@ def test_single_template_and_object_range():
         _build(asset_path=SINGLE, filaments=[AutoPaFilament(4, 0, "#FFFFFF", "GFA00", 12.0)], extruder_count=1)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("machine_resolves", [True, False])
+async def test_bake_maps_the_left_extruder_from_a_stub_printer_preset(machine_resolves):
+    """A Standard printer pick is an ``inherits`` stub: the physical map comes from the
+    sidecar's resolve (category ``machine``), else Studio's two-nozzle [1, 0] — never the
+    identity map, which put the X2D's left extruder on its Bowden (seen on the owner's X2D)."""
+    from backend.app.services.calibration_service import _bake_auto_pa_line
+
+    values = {
+        "process": {
+            "outer_wall_speed": ["200", "50"],
+            "print_extruder_variant": ["Direct Drive Standard", "Bowden Standard"],
+        },
+        "filament": {"filament_max_volumetric_speed": ["21"], "filament_extruder_variant": ["Direct Drive Standard"]},
+        "machine": {"physical_extruder_map": ["1", "0"], "printable_area": ["0x0", "256x0", "256x256", "0x256 "]},
+    }
+
+    class Svc:
+        async def resolve_profile(self, _json, category):
+            if category == "machine" and not machine_resolves:
+                raise RuntimeError("sidecar down")
+            return SimpleNamespace(values=values[category])
+
+    db = MagicMock()
+
+    async def get(_model, _pk):
+        return SimpleNamespace(model="X2D")
+
+    db.get = get
+    stub = json.dumps({"name": "Bambu Lab X2D 0.4 nozzle", "inherits": "Bambu Lab X2D 0.4 nozzle"})
+    bake, _ = await _bake_auto_pa_line(
+        db=db,
+        svc=Svc(),
+        printer_id=1,
+        printer_json=stub,
+        process_json=json.dumps({"inherits": "0.20mm Standard @BBL X2D"}),
+        filament_jsons=[json.dumps({"inherits": "Bambu PETG HF @BBL X2D"})],
+        filaments_payload=[{"model_index": 0, "extruder_id": 1, "color": "#FF8800", "filament_id": "GFG02"}],
+        nozzle_diameter=0.4,
+        nozzle_volume_type="standard",
+        bed_type=None,
+    )
+    z = zipfile.ZipFile(io.BytesIO(bake))
+    assert json.loads(z.read("Metadata/project_settings.config"))["filament_map"] == ["1"]
+    plate = re.search(r"<plate>(.*?)</plate>", z.read("Metadata/model_settings.config").decode(), re.S).group(1)
+    assert re.findall(r'key="filament_maps" value="([^"]*)"', plate) == ["1"]
+    min_x, max_x, _, _ = _model_bbox_xy(z)
+    assert abs((min_x + max_x) / 2 - 128) < 1e-3  # the X2D's 256 mm bed
+
+
 # ---------- the name the printer measures by, and our tracking ----------
 
 

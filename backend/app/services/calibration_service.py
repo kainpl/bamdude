@@ -1530,12 +1530,12 @@ async def _bake_auto_pa_line(
     # Studio reads these from the full config it built out of the presets; a Standard
     # preset is a stub here, so its values come from the sidecar that will slice it.
     process = await _effective_values(svc, process_json, "process")
-    try:
-        printer = json.loads(printer_json)
-    except (ValueError, TypeError):
-        printer = {}
-    physical_map = [int(v) for v in (printer.get("physical_extruder_map") or []) if str(v).isdigit()] or list(
-        range(extruder_count)
+    # The sidecar names the printer category "machine". A stub without the map would
+    # leave the identity map, putting the left extruder (physical 1) on the X2D's Bowden.
+    printer = await _effective_values(svc, printer_json, "machine")
+    physical_map = [int(v) for v in (printer.get("physical_extruder_map") or []) if str(v).strip().isdigit()] or (
+        # Every Bambu two-nozzle machine profile (fdm_bbl_3dp_002_common) maps [1, 0].
+        [1, 0] if extruder_count == 2 else [0]
     )
     overridden_json = apply_auto_pa_process_overrides(process_json, nozzle_diameter=nozzle_diameter)
     overridden = json.loads(overridden_json)
@@ -1581,7 +1581,7 @@ async def _bake_auto_pa_line(
     option_keys: set[str] = set()
     for fj in filament_jsons:
         option_keys.update(await _effective_values(svc, fj, "filament"))
-    bed = parse_bed_bbox_from_printer_json(printer_json) or bed_bbox_for_model(model) or (0.0, 0.0, 256.0, 256.0)
+    bed = parse_bed_bbox_from_printer_json(json.dumps(printer)) or bed_bbox_for_model(model) or (0.0, 0.0, 256.0, 256.0)
     bake = build_auto_pa_line_3mf(
         asset_path=ASSET_ROOT / "pressure_advance" / auto_pa_gate.new_auto_asset(extruder_count),
         filaments=filaments,
