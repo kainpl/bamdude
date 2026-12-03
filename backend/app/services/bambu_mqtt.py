@@ -6656,21 +6656,19 @@ class BambuMQTTClient:
         ]
 
     def _setup_attempt_hms(self, attempt: SetupAttempt) -> list[HMSError]:
-        """The attempt's own HMS: its last array report, then its register value unless the array has it."""
-        errors = list(attempt.hms_array or [])
+        """The attempt's own HMS: its last array report less what is hidden now, then its register value."""
+        errors = [e for e in attempt.hms_array or [] if e.full_code not in self.muted_hms_codes]
         scalar = attempt.hms_scalar
         if scalar is not None and scalar.short_code not in {e.short_code for e in errors}:
             errors.append(scalar)
         return errors
 
-    def _absorb_setup_attempt_hms(self, data: dict, register_entry: HMSError | None, register_moved: bool) -> None:
-        """After the parse, record what this frame of the attempt reported on each HMS channel."""
+    def _absorb_setup_attempt_hms(self, register_entry: HMSError | None, register_moved: bool) -> None:
+        """After the parse, record this frame's register value for the attempt (its array: at the rebuild)."""
         attempt = self._setup_attempt_hms_frame
         self._setup_attempt_hms_frame = None
         if attempt is None:
             return
-        if "hms" in data:
-            attempt.hms_array = [e for e in self.state.hms_errors if len(e.full_code or "") != 8]
         if register_moved:
             attempt.hms_scalar = register_entry
 
@@ -7954,6 +7952,11 @@ class BambuMQTTClient:
                             )
                         )
             self._apply_mqtt_verify_state(verify_failed)
+            if self._setup_attempt_hms_frame is not None:
+                # The attempt's whole report, hidden entries included: hiding is applied when it is read.
+                self._setup_attempt_hms_frame.hms_array = [
+                    e for e in self.state.hms_errors if len(e.full_code or "") != 8
+                ]
             self._apply_hms_mutes_after_rebuild()
 
         # Parse print_error - this is a different error format than HMS
@@ -8043,7 +8046,7 @@ class BambuMQTTClient:
                         if short_code not in existing_short_codes:
                             self.state.hms_errors.append(register_entry)
 
-        self._absorb_setup_attempt_hms(data, register_entry, register_moved)
+        self._absorb_setup_attempt_hms(register_entry, register_moved)
 
         # Runout detection runs after BOTH error channels are parsed — the
         # ``hms[]`` rebuild and the ``print_error`` append above — so one scan

@@ -169,6 +169,22 @@ def test_a_register_fault_of_the_pause_is_cleared_only_by_the_register(terminal)
     assert _codes(_the_event(c)) == ([] if "print_error" in terminal else ["03004006"])
 
 
+@pytest.mark.parametrize("hidden_at_failed", [False, True])
+@pytest.mark.parametrize("hidden_at_report", [False, True])
+def test_the_attempts_array_fault_follows_what_is_hidden_when_it_ends(hidden_at_report, hidden_at_failed):
+    c = _client()
+    _print_a(c)
+    push(c, gcode_state="PREPARE", gcode_file="b.3mf", subtask_id="200")
+    code = "0700200000008011"
+    if hidden_at_report:
+        c.mute_hms(code)
+    push(c, gcode_state="PAUSE", hms=[RUNOUT])
+    (c.mute_hms if hidden_at_failed else c.unmute_hms)(code)
+    push(c, gcode_state="FAILED", subtask_id="200")
+    assert [e.full_code for e in c.state.hms_errors] == ([] if hidden_at_failed else [code])
+    assert _codes(_the_event(c)) == ([] if hidden_at_failed else [code])
+
+
 @pytest.mark.parametrize("terminal_clears_array", [False, True])
 def test_the_attempts_own_pause_hms_stays_its_reason(terminal_clears_array):
     c = _client()
