@@ -98,7 +98,12 @@ async def test_the_new_rows_preset_is_the_one_made_for_the_printer(model, filame
     from backend.app.services.slot_assignment import printer_setting_id
 
     got = await printer_setting_id(
-        None, filament_id=filament, printer_model=model, nozzle_diameter=nozzle, supports_user_preset=False
+        None,
+        filament_id=filament,
+        printer_model=model,
+        nozzle_diameter=nozzle,
+        supports_user_preset=False,
+        preset_owner=None,
     )
     assert got == expected
 
@@ -149,3 +154,38 @@ async def test_the_settings_route_resolves_the_new_rows_preset(async_client, db_
         response = await async_client.post(f"/api/v1/printers/{printer.id}/kprofiles/", json=edit)
         assert response.status_code == 200, response.text
         assert client.set_kprofile.call_args.kwargs["n_coef"] == "0.750000"
+
+
+@pytest.mark.asyncio
+async def test_another_persons_cloud_preset_never_names_the_row(db_session):
+    """User presets are scoped as every slot write scopes them: the requesting person's
+    own and the shared ones, never another person's cloud preset."""
+    from backend.app.models.user_filament import UserFilamentPreset
+    from backend.app.services.slot_assignment import printer_setting_id
+
+    db_session.add(
+        UserFilamentPreset(
+            owner_user_id=424242,
+            ecosystem="bambu",
+            source="cloud_bambu",
+            cloud_id="PFUS_OTHER",
+            name="Theirs @Bambu Lab X2D 0.4 nozzle",
+            family_filament_id="P0000001",
+        )
+    )
+    await db_session.commit()
+    ask = {"filament_id": "P0000001", "printer_model": "X2D", "nozzle_diameter": "0.4", "supports_user_preset": True}
+    assert await printer_setting_id(db_session, preset_owner=None, **ask) is None
+
+    db_session.add(
+        UserFilamentPreset(
+            owner_user_id=None,
+            ecosystem="bambu",
+            source="cloud_bambu",
+            cloud_id="PFUS_SHARED",
+            name="Shared @Bambu Lab X2D 0.4 nozzle",
+            family_filament_id="P0000001",
+        )
+    )
+    await db_session.commit()
+    assert await printer_setting_id(db_session, preset_owner=None, **ask) == "PFUS_SHARED"

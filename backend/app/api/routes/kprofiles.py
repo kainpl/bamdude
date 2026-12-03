@@ -347,7 +347,7 @@ async def set_kprofile(
             nozzle_diameter=profile.nozzle_diameter,
             nozzle_id=profile.nozzle_id,
             extruder_id=profile.extruder_id,
-            setting_id=await _new_profile_setting_id(db, printer_id, client, profile),
+            setting_id=await _new_profile_setting_id(db, printer_id, client, profile, user),
             slot_id=0,
             nozzle_pos=profile.nozzle_pos,
             nozzle_sn=profile.nozzle_sn,
@@ -387,8 +387,11 @@ async def set_kprofile(
     return {"success": True, "message": message, "confirmed": confirmed}
 
 
-async def _new_profile_setting_id(db: AsyncSession, printer_id: int, client, profile: KProfileCreate) -> str | None:
-    """The filament's preset for this printer and nozzle, as BS's new-profile dialog names it."""
+async def _new_profile_setting_id(
+    db: AsyncSession, printer_id: int, client, profile: KProfileCreate, user: User | None
+) -> str | None:
+    """The filament's preset for this printer and nozzle, as BS's new-profile dialog names it —
+    of the user presets, only those the requesting person may use."""
     from backend.app.services.slot_assignment import printer_setting_id
 
     return await printer_setting_id(
@@ -397,6 +400,7 @@ async def _new_profile_setting_id(db: AsyncSession, printer_id: int, client, pro
         printer_model=printer_manager.get_model(printer_id),
         nozzle_diameter=profile.nozzle_diameter,
         supports_user_preset=bool(getattr(client.state, "support_user_preset", False)),
+        preset_owner=user,
     )
 
 
@@ -448,7 +452,7 @@ async def set_kprofiles_batch(
             "nozzle_id": p.nozzle_id,
             "extruder_id": p.extruder_id,
             "setting_id": p.setting_id
-            or (await _new_profile_setting_id(db, printer_id, client, p) if p.slot_id == 0 else None),
+            or (await _new_profile_setting_id(db, printer_id, client, p, user) if p.slot_id == 0 else None),
             "slot_id": p.slot_id,
             "nozzle_pos": p.nozzle_pos,
             "nozzle_sn": p.nozzle_sn,

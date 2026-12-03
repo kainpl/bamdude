@@ -135,6 +135,7 @@ async def printer_setting_id(
     printer_model: str | None,
     nozzle_diameter: str,
     supports_user_preset: bool,
+    preset_owner: User | None,
 ) -> str | None:
     """The ``setting_id`` of this filament's preset made for this printer and nozzle.
 
@@ -143,13 +144,29 @@ async def printer_setting_id(
     profile, and sends that preset's ``setting_id``): the system one, or — where the
     printer takes user presets — the user's own. ``None`` when no preset is made
     for it; unlike :func:`_pick_preset`, another printer's preset never answers.
+
+    User presets are the ones ``preset_owner`` may use, scoped as every slot write
+    scopes them (``build_slot_assignment(scope_cloud_presets=True)``): another
+    person's cloud preset never names this row.
     """
     candidates = _candidate_printer_names(printer_model, nozzle_diameter)
     for preset in catalog.presets_for_family(filament_id):
         if any(name in preset.compatible_printers for name in candidates):
             return preset.setting_id
     if supports_user_preset and catalog.get_family(filament_id) is None:
-        named, _ = _user_presets_for_printer(await family_user_presets(db, filament_id), printer_model, nozzle_diameter)
+        owner = (
+            preset_owner
+            if preset_owner is not None and preset_owner.has_permission(Permission.CLOUD_AUTH.value)
+            else None
+        )
+        presets = await family_user_presets(
+            db,
+            filament_id,
+            owner_user_id=owner.id if owner is not None else None,
+            owner_identity=owner.account_identity if owner is not None else None,
+            scope_cloud_presets=True,
+        )
+        named, _ = _user_presets_for_printer(presets, printer_model, nozzle_diameter)
         if named is not None:
             return bambu_preset_id(named)
     return None
