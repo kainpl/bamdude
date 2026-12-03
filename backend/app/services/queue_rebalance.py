@@ -1452,6 +1452,7 @@ def _machines(
                     started=row.started,
                     auto_eject=row.auto_eject,
                     not_before=not_before,
+                    listed=row.listed,
                 )
             )
         if claimed and pid in dispatching and not any(h.started for h in held):

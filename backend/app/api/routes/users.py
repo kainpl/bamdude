@@ -41,6 +41,7 @@ from backend.app.schemas.auth import (
     UserSlim,
     UserUpdate,
 )
+from backend.app.services import archive_listing
 from backend.app.services.email_service import (
     create_welcome_email_from_template,
     generate_secure_password,
@@ -383,7 +384,13 @@ async def get_user_items_count(
         )
 
     # Count archives
-    archives_result = await db.execute(select(func.count(PrintArchive.id)).where(PrintArchive.created_by_id == user_id))
+    archives_result = await db.execute(
+        select(func.count(PrintArchive.id)).where(
+            PrintArchive.created_by_id == user_id,
+            # A calibration print's row is not an archive entry (``archive_listing``).
+            archive_listing.listed_archive_clause(),
+        )
+    )
     archives_count = archives_result.scalar() or 0
 
     # Count queue items

@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.models.archive import PrintArchive
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer_queue import PrinterQueue
+from backend.app.services import archive_listing
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,8 @@ async def get_queue_terminal_counts(db: AsyncSession, queue_id: int) -> dict[str
         select(PrintArchive.status, func.count())
         .where(func.coalesce(PrintArchive.extra_data["dispatch_aborted"].as_boolean(), False).is_(False))
         .where(PrintArchive.queue_id == queue_id)
+        # A calibration print's row is not an archive entry (``archive_listing``): no queue counter counts it.
+        .where(archive_listing.listed_archive_clause())
         .group_by(PrintArchive.status)
     )
     by_status = {row[0]: int(row[1] or 0) for row in result.all()}

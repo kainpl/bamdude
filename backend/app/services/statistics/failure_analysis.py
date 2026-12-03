@@ -8,6 +8,7 @@ from backend.app.core.printer_scope import where as printer_scope_where
 from backend.app.core.timezones import day_bounds, server_timezone
 from backend.app.models.archive import PrintArchive
 from backend.app.models.printer import Printer
+from backend.app.services import archive_listing
 from backend.app.services.statistics import outcomes
 
 # Quality failures only — the printer detected a fault. stopped/cancelled/
@@ -52,8 +53,13 @@ class FailureAnalysisService:
         # Exclude "archived" (uploaded but never printed) and trashed rows
         # (deleted_at) — same base as /archives/stats so the Success Rate and
         # Failure Analysis widgets count the exact same population.
-        base_filter = [PrintArchive.status != "archived", PrintArchive.deleted_at.is_(None)]
-        non_date_filter = [PrintArchive.status != "archived", PrintArchive.deleted_at.is_(None)]
+        # A calibration print's row is not an archive entry (``archive_listing``).
+        base_filter = [
+            PrintArchive.status != "archived",
+            PrintArchive.deleted_at.is_(None),
+            archive_listing.listed_archive_clause(),
+        ]
+        non_date_filter = list(base_filter)
         all_time = False
         if date_from or date_to:
             # Caller's day boundaries. `tz` is the browser's timezone when the

@@ -37,7 +37,7 @@ from backend.app.schemas.statistics import (
     UsageRepriceRequest,
     UsageRepriceResult,
 )
-from backend.app.services import usage_reprice
+from backend.app.services import archive_listing, usage_reprice
 from backend.app.services.filament_cost import default_rate_per_kg
 from backend.app.services.statistics import aggregate as archive_aggregate
 from backend.app.services.statistics.energy import live_totals_and_cost, range_energy_and_cost
@@ -92,6 +92,8 @@ async def get_archive_stats(
     base_conditions = [
         PrintArchive.status != "archived",
         PrintArchive.deleted_at.is_(None),
+        # A calibration print's row is not an archive entry (``archive_listing``).
+        archive_listing.listed_archive_clause(),
     ]
     _apply_user_filter(base_conditions, created_by_id)
     # N62: the prints of the printers the caller reaches, and those bound to no printer; the plug

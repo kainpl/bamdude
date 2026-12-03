@@ -145,10 +145,14 @@ async def _build_payload(db) -> dict | None:
     today = _utc_now().astimezone(zone).date()
     day_start, day_end = day_bounds(today, zone)
     created_today = (PrintArchive.created_at >= day_start, PrintArchive.created_at < day_end)
+    # A calibration print's row is not an archive entry (``archive_listing``): telemetry counts prints.
+    from backend.app.services import archive_listing
+
+    listed = archive_listing.listed_archive_clause()
 
     counts = {
-        "archives": await _count(db, PrintArchive),
-        "archives_completed": await _count(db, PrintArchive, PrintArchive.status == "completed"),
+        "archives": await _count(db, PrintArchive, listed),
+        "archives_completed": await _count(db, PrintArchive, listed, PrintArchive.status == "completed"),
         "printers": await _count(db, Printer),
         "spools": await _count(db, Spool),
         "projects": await _count(db, Project),
@@ -172,15 +176,16 @@ async def _build_payload(db) -> dict | None:
     # The outcome classes every statistic asks (post-rebuild D-R7): an attempt that never
     # started printing is a dispatch error, counted apart — never a failed print.
     usage = {
-        "prints_completed": await _count(db, PrintArchive, PrintArchive.status == "completed", *created_today),
+        "prints_completed": await _count(db, PrintArchive, listed, PrintArchive.status == "completed", *created_today),
         "prints_failed": await _count(
             db,
             PrintArchive,
+            listed,
             PrintArchive.status.in_(failure_states),
             not_dispatch_failure(),
             *created_today,
         ),
-        "dispatch_errors": await _count(db, PrintArchive, dispatch_failure(), *created_today),
+        "dispatch_errors": await _count(db, PrintArchive, listed, dispatch_failure(), *created_today),
     }
 
     return {

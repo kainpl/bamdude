@@ -27,7 +27,7 @@ from backend.app.models.smart_plug import SmartPlug
 from backend.app.models.spool import Spool
 from backend.app.models.user import User
 from backend.app.schemas.system import DbHealth
-from backend.app.services import db_health
+from backend.app.services import archive_listing, db_health
 from backend.app.services.farm_startup_guard import farm_startup_guard
 from backend.app.services.log_health import ScanResult, scan_logs
 from backend.app.services.log_reader import collect_sensitive_strings
@@ -531,6 +531,8 @@ async def get_system_info(
 
     scope = request_printer_scope(request)
     in_archives = [c] if (c := where(scope, PrintArchive.printer_id)) is not None else []
+    # A calibration print's row is not an archive entry (``archive_listing``).
+    in_archives.append(archive_listing.listed_archive_clause())
     in_printers = [c] if (c := where_strict(scope, Printer.id)) is not None else []
     in_plugs = [c] if (c := where(scope, SmartPlug.printer_id)) is not None else []
 

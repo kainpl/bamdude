@@ -28,6 +28,7 @@ from backend.app.core.db_dialect import is_postgres
 from backend.app.core.printer_scope import where as printer_scope_where
 from backend.app.core.timezones import day_bounds
 from backend.app.models.archive import PrintArchive
+from backend.app.services import archive_listing
 from backend.app.services.statistics import outcomes
 
 BUCKET_SECONDS = 900
@@ -203,6 +204,8 @@ def _base_filters(
     filters = [
         PrintArchive.status != "archived",
         PrintArchive.deleted_at.is_(None),
+        # A calibration print's row is not an archive entry (``archive_listing``).
+        archive_listing.listed_archive_clause(),
     ]
     if user_id is not None:
         filters.append(PrintArchive.created_by_id == user_id)

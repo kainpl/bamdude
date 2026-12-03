@@ -78,8 +78,15 @@ def failure_rate(successful: int, physical_failures: int) -> float:
 
 
 def counted():
-    """The archives every statistic counts: neither a legacy «archived» upload nor a row in the trash."""
-    return and_(PrintArchive.status != "archived", PrintArchive.deleted_at.is_(None))
+    """The archives every statistic counts: neither a legacy «archived» upload nor a row in the trash, and
+    an archive entry — a calibration print's row is the run's identity, not one (``archive_listing``)."""
+    from backend.app.services import archive_listing
+
+    return and_(
+        PrintArchive.status != "archived",
+        PrintArchive.deleted_at.is_(None),
+        archive_listing.listed_archive_clause(),
+    )
 
 
 @dataclass(frozen=True)

@@ -883,8 +883,12 @@ class GitBackupService:
     async def _collect_archives(self, db: AsyncSession, files: dict):
         """Collect print archive metadata (no binary files)."""
         from backend.app.models.archive import PrintArchive
+        from backend.app.services import archive_listing
 
-        result = await db.execute(select(PrintArchive).order_by(desc(PrintArchive.created_at)))
+        # A calibration print's row is not an archive entry (``archive_listing``): not exported.
+        result = await db.execute(
+            select(PrintArchive).where(archive_listing.listed_archive_clause()).order_by(desc(PrintArchive.created_at))
+        )
         archives = result.scalars().all()
 
         # ⚠️ The natural key for an owner. ``created_by_id`` alone is only

@@ -34,6 +34,7 @@ from backend.app.models.printer import Printer
 from backend.app.models.printer_queue import PrinterQueue
 from backend.app.models.project import Project
 from backend.app.models.settings import Settings
+from backend.app.services import archive_listing
 from backend.app.services.filament_intake import loaded_descriptor
 from backend.app.services.forecast_operator_hours import OperatorHours
 from backend.app.services.order_deadlines import eta_is_late
@@ -75,6 +76,9 @@ class QueuedRow:
     holds: bool = True
     # Seconds from the snapshot's clock. A staged row has no automatic release.
     not_before: float | None = None
+    #: An archive entry (``archive_listing``): a calibration print's run is the machine's work but
+    #: never the printer order's "last real finish" (vault calibration-print-not-an-archive-entry-spec).
+    listed: bool = True
 
 
 @dataclass
@@ -1081,6 +1085,7 @@ async def load_snapshot(
                 PrintArchive.started_at,
                 PrintArchive.project_id,
                 PrintArchive.extra_data,
+                archive_listing.unlisted_column(),
             ).where(
                 PrintArchive.status == "printing",
                 PrintArchive.deleted_at.is_(None),
@@ -1090,7 +1095,7 @@ async def load_snapshot(
     ).all()
     from backend.app.services.order_auto_eject import archive_mode
 
-    for printer_id, estimate, started_at, project_id, extra_data in running:
+    for printer_id, estimate, started_at, project_id, extra_data, unlisted in running:
         machine = machines.get(printer_id)
         if machine is None:
             continue
@@ -1106,6 +1111,7 @@ async def load_snapshot(
                 seconds=remaining,
                 started=True,
                 auto_eject=archive_mode(SimpleNamespace(extra_data=extra_data)),
+                listed=not unlisted,
             )
         )
     rows = (
@@ -1152,6 +1158,7 @@ async def load_snapshot(
                 seconds=seconds,
                 prep_seconds=gates.prep_for(item.preheat_override),
                 auto_eject=bool(item.auto_eject),
+                listed=not item.is_calibration,
             )
         )
     return FarmSnapshot(

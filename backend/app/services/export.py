@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.app.models.archive import PrintArchive
+from backend.app.services import archive_listing
 from backend.app.utils.spreadsheet import csv_literal
 
 
@@ -116,6 +117,8 @@ class ExportService:
             .options(selectinload(PrintArchive.project))
             .where(PrintArchive.status != "archived")
             .where(PrintArchive.deleted_at.is_(None))
+            # A calibration print's row is not an archive entry (``archive_listing``).
+            .where(archive_listing.listed_archive_clause())
             .order_by(PrintArchive.created_at.desc())
         )
 

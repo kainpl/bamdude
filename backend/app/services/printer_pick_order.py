@@ -79,15 +79,21 @@ class PickOrder:
         return pick_key(self.order, self.facts.get(printer_id))
 
 
-def advanced(facts: PickFacts | None, *, seconds: float, finished_at: float) -> PickFacts | None:
+def advanced(facts: PickFacts | None, *, seconds: float, finished_at: float, listed: bool = True) -> PickFacts | None:
     """The facts after a print of ``seconds`` printing time ended at ``finished_at`` — the replay's step.
 
     Printing time only: the printer's counter grows only while it reports RUNNING, so neither the
-    preparation before a start nor the plate service after it belongs here.
+    preparation before a start nor the plate service after it belongs here. A calibration print
+    (``listed=False``, ``archive_listing``) advances the hours — the machine ran — but is no real
+    finish, as :func:`read_pick_order` reads none from its row.
     """
     if facts is None:
         return None
-    return replace(facts, hours=facts.hours + seconds / 3600.0, last_finished=finished_at)
+    return replace(
+        facts,
+        hours=facts.hours + seconds / 3600.0,
+        last_finished=finished_at if listed else facts.last_finished,
+    )
 
 
 def _utc(moment: datetime) -> datetime:
@@ -99,6 +105,7 @@ async def read_pick_order(db: AsyncSession, *, now: datetime) -> PickOrder:
     from backend.app.models.archive import PrintArchive
     from backend.app.models.printer import Printer
     from backend.app.models.settings import Settings
+    from backend.app.services import archive_listing
     from backend.app.services.filament_deferred import dispatched_archive_filter
     from backend.app.services.statistics.outcomes import not_dispatch_failure
 
@@ -115,6 +122,8 @@ async def read_pick_order(db: AsyncSession, *, now: datetime) -> PickOrder:
             PrintArchive.status != "archived",
             not_dispatch_failure(),
             dispatched_archive_filter(),
+            # A calibration print's row is not an archive entry (``archive_listing``): no real finish.
+            archive_listing.listed_archive_clause(),
         )
         .order_by(PrintArchive.completed_at.desc())
         .limit(1)

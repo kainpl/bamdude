@@ -17,11 +17,15 @@ RUNNING_STATUS = "printing"
 
 
 def live_archive_conditions() -> tuple:
-    """An archive that counts as one of the order's prints: not trashed, and not a
-    dispatch that never reached the printer."""
+    """An archive that counts as one of the order's prints: not trashed, not a
+    dispatch that never reached the printer, and an archive entry — a calibration
+    print's row is the run's identity, never anybody's print (``archive_listing``)."""
+    from backend.app.services import archive_listing
+
     return (
         func.coalesce(PrintArchive.extra_data["dispatch_aborted"].as_boolean(), False).is_(False),
         PrintArchive.deleted_at.is_(None),
+        archive_listing.listed_archive_clause(),
     )
 
 

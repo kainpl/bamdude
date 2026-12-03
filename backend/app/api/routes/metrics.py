@@ -14,7 +14,7 @@ from backend.app.models.archive import PrintArchive
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
 from backend.app.models.settings import Settings
-from backend.app.services import db_health
+from backend.app.services import archive_listing, db_health
 from backend.app.services.printer_manager import printer_manager, supports_chamber_temp
 
 router = APIRouter(tags=["metrics"])
@@ -369,7 +369,11 @@ async def get_metrics(
         "# HELP bamdude_prints_total Current archive row count by result; mutable snapshot, not an event counter"
     )
     lines.append("# TYPE bamdude_prints_total gauge")
-    result = await db.execute(select(PrintArchive.status, func.count(PrintArchive.id)).group_by(PrintArchive.status))
+    # A calibration print's row is not an archive entry (``archive_listing``): no metric counts it.
+    listed = archive_listing.listed_archive_clause()
+    result = await db.execute(
+        select(PrintArchive.status, func.count(PrintArchive.id)).where(listed).group_by(PrintArchive.status)
+    )
     for print_result, count in result.all():
         result_label = print_result or "unknown"
         labels = format_labels(result=result_label)
@@ -380,7 +384,7 @@ async def get_metrics(
     lines.append("# HELP bamdude_printer_prints_total Total prints per printer")
     lines.append("# TYPE bamdude_printer_prints_total gauge")
     result = await db.execute(
-        select(PrintArchive.printer_id, func.count(PrintArchive.id)).group_by(PrintArchive.printer_id)
+        select(PrintArchive.printer_id, func.count(PrintArchive.id)).where(listed).group_by(PrintArchive.printer_id)
     )
     for printer_id, count in result.all():
         if printer_id and printer_id in printer_info:
@@ -398,7 +402,7 @@ async def get_metrics(
         "# HELP bamdude_filament_used_grams Legacy raw archive grams, includes estimates; use accounted_filament_window_grams for booked consumption"
     )
     lines.append("# TYPE bamdude_filament_used_grams gauge")
-    result = await db.execute(select(func.coalesce(func.sum(PrintArchive.filament_used_grams), 0)))
+    result = await db.execute(select(func.coalesce(func.sum(PrintArchive.filament_used_grams), 0)).where(listed))
     total_filament = result.scalar() or 0
     lines.append(f"bamdude_filament_used_grams {total_filament:.1f}")
 
@@ -408,7 +412,7 @@ async def get_metrics(
         "# HELP bamdude_print_time_seconds Raw archive time snapshot, includes estimates; not an elapsed-time counter"
     )
     lines.append("# TYPE bamdude_print_time_seconds gauge")
-    result = await db.execute(select(func.coalesce(func.sum(PrintArchive.print_time_seconds), 0)))
+    result = await db.execute(select(func.coalesce(func.sum(PrintArchive.print_time_seconds), 0)).where(listed))
     total_time = result.scalar() or 0
     lines.append(f"bamdude_print_time_seconds {total_time}")
 

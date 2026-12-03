@@ -19,6 +19,7 @@ from backend.app.models.smart_plug import SmartPlug as Plug
 from backend.app.models.smart_plug_energy_snapshot import SmartPlugEnergySnapshot as Snapshot
 from backend.app.models.smart_plug_meter_incident import SmartPlugMeterIncident as Incident
 from backend.app.models.smart_plug_power_history import SmartPlugPowerHistory as Power
+from backend.app.services import archive_listing
 from backend.app.services.farm_diagnostics import paging
 from backend.app.services.farm_diagnostics.access import DiagnosticError, printer_scope, require
 from backend.app.services.farm_diagnostics.contracts import Evidence, Finding, NextStep, ReadResult
@@ -210,6 +211,8 @@ async def inspect_energy(db, access, args, request_id):
             Archive.printer_id == pid,
             printer_scope(access, Archive.printer_id),
             Archive.deleted_at.is_(None),
+            # A calibration print's row is not an archive entry (``archive_listing``).
+            archive_listing.listed_archive_clause(),
             Archive.created_at >= lo,
             Archive.created_at < hi,
         ],

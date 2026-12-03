@@ -67,6 +67,9 @@ class Held:
     #: dispatched carries its preparation folded in (a started run's ``prep`` counts as done).
     #: None = all of ``seconds`` prints. Only the printer order's hours read it (C01).
     print_seconds: float | None = None
+    #: An archive entry (``archive_listing``): a calibration print advances the printer order's
+    #: hours (the machine ran) but never its last real finish.
+    listed: bool = True
 
 
 @dataclass(frozen=True)
@@ -191,6 +194,7 @@ class _Run:
     blocked: bool = False
     not_before: float = 0.0
     print_seconds: float | None = None
+    listed: bool = True
 
 
 def replay(
@@ -358,6 +362,7 @@ def replay(
                     blocked=h.blocked,
                     not_before=h.not_before,
                     print_seconds=h.print_seconds,
+                    listed=h.listed,
                 )
             )
         if lane.has_staged_rows:
@@ -510,7 +515,7 @@ def replay(
             return
         finish = t + run.prep + run.seconds
         printing = run.seconds if run.print_seconds is None else run.print_seconds
-        picks[pid] = advanced(picks.get(pid), seconds=printing, finished_at=finish)
+        picks[pid] = advanced(picks.get(pid), seconds=printing, finished_at=finish, listed=run.listed)
         if run.job is not None:
             if doubtful:
                 out.unknown.add(run.job)

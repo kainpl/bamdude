@@ -175,6 +175,7 @@ from backend.app.schemas.project import (
     TimelineEvent,
 )
 from backend.app.services import (
+    archive_listing,
     archive_parts,
     combination_gate,
     farm_forecast,
@@ -2929,7 +2930,11 @@ async def list_project_archives(
         # matched against no line — nothing attributes a deleted archive — and
         # so surfaced under "Unlisted": a print the operator had thrown away,
         # listed as work of theirs nobody had filed.
-        .where(PrintArchive.project_id == project_id, PrintArchive.deleted_at.is_(None))
+        .where(
+            PrintArchive.project_id == project_id,
+            PrintArchive.deleted_at.is_(None),
+            archive_listing.listed_archive_clause(),
+        )
         # ⚠️ ``id`` is the TIEBREAKER, not decoration: ``created_at`` has second
         # resolution on SQLite, so two prints of the same second are a tie the
         # database may break differently for each LIMIT/OFFSET page — which
@@ -3023,7 +3028,12 @@ async def add_archives_to_project(
     to another line of it. ``F(print)`` for every print, an open order (409 ``order_closed``),
     and C1 for every order a print leaves; all before the first print moves."""
     await _get_project(db, project_id)  # 404s an order that is not there
-    archives = [archive for archive_id in data.archive_ids if (archive := await db.get(PrintArchive, archive_id))]
+    # A calibration print's row is not an archive entry (``archive_listing``): as if it were not there.
+    archives = [
+        archive
+        for archive_id in data.archive_ids
+        if archive_listing.is_listed(archive := await db.get(PrintArchive, archive_id))
+    ]
     await ensure_may_file(creds, archives)
     # Every order the prints leave, and this one, locked as receiving locks them before C1 is
     # read; then the prints themselves, ascending, read again behind the locks (WS-13 E13 V04 —
@@ -3179,7 +3189,8 @@ async def _order_print(db: AsyncSession, project_id: int, archive_id: int) -> Pr
             PrintArchive.active().where(PrintArchive.id == archive_id, PrintArchive.project_id == project_id)
         )
     ).scalar_one_or_none()
-    if archive is None:
+    # A calibration print's row is not an archive entry (``archive_listing``).
+    if not archive_listing.is_listed(archive):
         raise HTTPException(status_code=404, detail="Print not found in this order")
     return archive
 
@@ -3771,6 +3782,7 @@ async def get_project_timeline(
                 select(PrintArchive)
                 .where(PrintArchive.project_id == project_id)
                 .where(PrintArchive.deleted_at.is_(None))
+                .where(archive_listing.listed_archive_clause())
                 .where(True if printer_scope is None else PrintArchive.printer_id.in_(printer_scope))
                 .where(PrintArchive.status.in_(list(_ARCHIVE_EVENT_BY_STATUS)))
                 .order_by(archive_order.desc())
