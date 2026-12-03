@@ -40,7 +40,12 @@ from backend.app.schemas.spool_usage import (
     SpoolUsageSpoolRef,
     SpoolUsageTotals,
 )
-from backend.app.services import spoolman_source_changes, spoolman_usage_history, spoolman_usage_service
+from backend.app.services import (
+    archive_listing,
+    spoolman_source_changes,
+    spoolman_usage_history,
+    spoolman_usage_service,
+)
 
 router = APIRouter(prefix="/spoolman/inventory", tags=["spoolman-inventory"])
 
@@ -192,6 +197,7 @@ async def get_spoolman_usage_history(
         db, filters=filters, sort_by=sort_by, limit=page_limit, offset=offset
     )
     totals = await spoolman_usage_service.usage_totals(db, filters=filters)
+    calibration = await archive_listing.calibration_archive_ids(db, (row.archive_id for row, _ in rows))
 
     return SpoolUsagePage(
         items=[
@@ -205,6 +211,7 @@ async def get_spoolman_usage_history(
                 cost=row.cost,
                 print_name=row.print_name,
                 archive_id=row.archive_id,
+                is_calibration=row.archive_id in calibration,
                 printer_id=row.printer_id,
                 printer_name=printer.name if printer else None,
                 printer_archived=bool(printer and printer.archived),
@@ -257,6 +264,8 @@ async def get_spoolman_spool_usage(
         if spoolman_usage_history.belongs_to(r.spool_registered, r.created_at, registered)
         and in_request_scope(request, r.printer_id)
     ]
+    shown = own[:limit]
+    calibration = await archive_listing.calibration_archive_ids(db, (r.archive_id for r in shown))
     return [
         SpoolUsageHistoryResponse(
             id=r.id,
@@ -268,8 +277,10 @@ async def get_spoolman_spool_usage(
             status=r.status,
             cost=r.cost,
             created_at=r.created_at,
+            archive_id=r.archive_id,
+            is_calibration=r.archive_id in calibration,
         )
-        for r in own[:limit]
+        for r in shown
     ]
 
 

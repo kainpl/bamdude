@@ -93,3 +93,17 @@ async def run_talks(db, printer_id: int, *, archive_id: int | None = None) -> bo
         .limit(1)
     )
     return printing is not True
+
+
+async def calibration_archive_ids(db, archive_ids) -> set[int]:
+    """Which of these archive ids are calibration rows — one query, for a page of usage entries.
+
+    A calibration print's filament is charged, so its usage entry exists; it is marked
+    «calibration» and links no archive (the row is no archive entry).
+    """
+    from sqlalchemy import select
+
+    wanted = {archive_id for archive_id in archive_ids if archive_id is not None}
+    if not wanted:
+        return set()
+    return set((await db.scalars(select(PrintArchive.id).where(PrintArchive.id.in_(wanted), unlisted_column()))).all())

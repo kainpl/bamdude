@@ -15,6 +15,9 @@ class SpoolUsageHistoryResponse(BaseModel):
     status: str
     cost: float | None = None
     created_at: datetime
+    archive_id: int | None = None
+    # A calibration print's charge (``archive_listing``): labelled «Calibration», no archive link.
+    is_calibration: bool = False
 
     class Config:
         from_attributes = True
@@ -72,6 +75,8 @@ class SpoolUsageListItem(BaseModel):
     cost: float | None = None
     print_name: str | None = None
     archive_id: int | None = None
+    # A calibration print's charge (``archive_listing``): labelled «Calibration», no archive link.
+    is_calibration: bool = False
     printer_id: int | None = None
     printer_name: str | None = None
     # The client labels a retired printer generically ("Printer 5 (Archived)")

@@ -73,7 +73,7 @@ from backend.app.schemas.spool_usage import (
     SpoolUsageSpoolRef,
     SpoolUsageTotals,
 )
-from backend.app.services import forecast_engine, inventory_service, spool_usage_service
+from backend.app.services import archive_listing, forecast_engine, inventory_service, spool_usage_service
 from backend.app.services.ams_slot_presence import firmware_says_empty, spool_present
 from backend.app.services.filament_needs import Needs
 from backend.app.services.location_service import (
@@ -3600,7 +3600,19 @@ async def get_spool_usage_history(
         .order_by(SpoolUsageHistory.created_at.desc(), SpoolUsageHistory.id.desc())
         .limit(limit)
     )
-    return list(result.scalars().all())
+    return await _usage_responses(db, result.scalars().all())
+
+
+async def _usage_responses(db: AsyncSession, rows) -> list[SpoolUsageHistoryResponse]:
+    """Usage rows as the API answers them, a calibration print's charge marked (``archive_listing``)."""
+    rows = list(rows)
+    calibration = await archive_listing.calibration_archive_ids(db, (row.archive_id for row in rows))
+    return [
+        SpoolUsageHistoryResponse.model_validate(row).model_copy(
+            update={"is_calibration": row.archive_id in calibration}
+        )
+        for row in rows
+    ]
 
 
 _USAGE_PRINTER_ID_PATTERN = r"^(__none__|\d+)$"
@@ -3712,7 +3724,7 @@ async def get_all_usage_history(
             query = query.where(SpoolUsageHistory.printer_id == int(printer_id))
         query = query.where(*_usage_scope(request, SpoolUsageHistory.printer_id))
         result = await db.execute(query)
-        return [SpoolUsageHistoryResponse.model_validate(row) for row in result.scalars().all()]
+        return await _usage_responses(db, result.scalars().all())
 
     filters = spool_usage_service.build_usage_filters(
         display_name_template=await inventory_service.spool_display_template(db),
@@ -3736,6 +3748,7 @@ async def get_all_usage_history(
     total = await spool_usage_service.count_usage(db, filters=filters)
     rows = await spool_usage_service.list_usage(db, filters=filters, sort_by=sort_by, limit=page_limit, offset=offset)
     totals = await spool_usage_service.usage_totals(db, filters=filters)
+    calibration = await archive_listing.calibration_archive_ids(db, (row.archive_id for row, *_ in rows))
 
     return SpoolUsagePage(
         items=[
@@ -3749,6 +3762,7 @@ async def get_all_usage_history(
                 cost=row.cost,
                 print_name=row.print_name,
                 archive_id=row.archive_id,
+                is_calibration=row.archive_id in calibration,
                 printer_id=row.printer_id,
                 printer_name=printer.name if printer else None,
                 printer_archived=bool(printer and printer.archived),
