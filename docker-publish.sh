@@ -11,9 +11,13 @@
 #   ./docker-publish.sh dev --parallel                # Rolling → :dev (overwrites)
 #   ./docker-publish.sh 0.5.0 --ghcr-only             # Only push to GHCR
 #
-# Channel → Docker-tag mapping (see temp/release_guide.md for full workflow):
+# EMERGENCY ONLY — pushing a v* tag already publishes through
+# .github/workflows/docker-publish-tag.yml. Release checklist: .github/MAINTAINERS.md.
+#
+# Channel → Docker-tag mapping:
 #   stable   → :latest + :X.Y.Z
-#   beta     → :X.Y.ZbN                          (no :latest)
+#   beta     → :X.Y.ZbN                          (no :latest; unlike the tag
+#                                                 workflow, :dev is not moved)
 #   rolling  → :dev                              (no :latest, no version tag)
 #
 # Prerequisites:
@@ -74,10 +78,10 @@ done
 
 if [ -z "$VERSION" ]; then
     echo -e "${YELLOW}Usage: $0 <version> [--parallel] [--ghcr-only] [--dockerhub-only]${NC}"
-    echo "Example: $0 0.1.9b"
-    echo "         $0 0.1.9b --parallel     # Build both architectures simultaneously"
-    echo "         $0 0.1.9b --ghcr-only    # Only push to GitHub Container Registry"
-    echo "         $0 0.1.9b --dockerhub-only # Only push to Docker Hub"
+    echo "Example: $0 0.7.5b1"
+    echo "         $0 0.7.5b1 --parallel     # Build both architectures simultaneously"
+    echo "         $0 0.7.5b1 --ghcr-only    # Only push to GitHub Container Registry"
+    echo "         $0 0.7.5b1 --dockerhub-only # Only push to Docker Hub"
     exit 1
 fi
 

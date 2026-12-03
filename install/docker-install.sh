@@ -12,6 +12,9 @@
 #   --port PORT        Port to expose (default: 8000)
 #   --bind ADDRESS     Bind address: 0.0.0.0 (network) or 127.0.0.1 (local only)
 #   --tz TIMEZONE      Timezone (default: system timezone or UTC)
+#   --db BACKEND       Database: sqlite (default) | sidecar | external
+#   --database-url URL External database URL (implies --db external)
+#   --signal           Also run a signal-cli-rest-api container for Signal notifications
 #   --build            Build from source instead of using pre-built image
 #   --yes, -y          Non-interactive mode, accept defaults
 #   --redirect-990     (Deprecated, no longer needed — FTP binds to port 990 directly)
@@ -156,7 +159,7 @@ show_help() {
     echo "    ./docker-install.sh"
     echo ""
     echo "  Unattended installation with custom settings:"
-    echo "    ./docker-install.sh --path /srv/bamdude --port 3000 --tz America/New_York --yes"
+    echo "    ./docker-install.sh --path /srv/bamdude --port 8080 --tz America/New_York --yes"
     echo ""
     echo "  Build from source:"
     echo "    ./docker-install.sh --build --yes"
@@ -656,11 +659,11 @@ main() {
         log_error "Interactive mode requires a terminal."
         log_info "When using 'curl | bash', you must use non-interactive mode:"
         echo ""
-        echo "    curl -fsSL URL | bash -s -- --yes"
+        echo "    curl -fsSL https://raw.githubusercontent.com/kainpl/bamdude/main/install/docker-install.sh | bash -s -- --yes"
         echo ""
         log_info "Or download and run directly:"
         echo ""
-        echo "    curl -fsSL URL -o docker-install.sh && chmod +x docker-install.sh && ./docker-install.sh"
+        echo "    curl -fsSL https://raw.githubusercontent.com/kainpl/bamdude/main/install/docker-install.sh -o docker-install.sh && chmod +x docker-install.sh && ./docker-install.sh"
         echo ""
         exit 1
     fi
@@ -734,7 +737,7 @@ main() {
         echo -e "    cd $INSTALL_PATH && $DOCKER_CMD pull && $DOCKER_CMD up -d"
     fi
     echo ""
-    echo -e "  ${BOLD}Data location:${NC}  Docker volumes (bamdude_data, bamdude_logs)"
+    echo -e "  ${BOLD}Data location:${NC}  Docker volumes <project>_bamdude_data and <project>_bamdude_logs (see: docker volume ls)"
     echo ""
 
     if [[ "$SIGNAL_SIDECAR" == "true" ]]; then
@@ -758,7 +761,7 @@ main() {
         echo -e "    3. The account keys live in the ${CYAN}bamdude_signal${NC} volume - not in the BamDude backup."
         echo ""
     fi
-    echo -e "  ${BOLD}Documentation:${NC}  ${CYAN}https://wiki.bamdude.cool${NC}"
+    echo -e "  ${BOLD}Documentation:${NC}  ${CYAN}https://docs.bamdude.top${NC}"
     echo ""
 
     # Warn about iptables persistence

@@ -432,29 +432,31 @@ if [ ! -d .git ]; then
   cat >&2 <<EOF
 ERROR: No git repository found in: $INSTALL_DIR
 
-update.sh pulls new versions with \`git pull\`, so it needs BamDude to be a
-working git clone. Most commonly this path is hit when BamDude was installed
+update.sh fetches new versions and resets to origin/<branch>, so it needs
+BamDude to be a working git clone. Most commonly this path is hit when BamDude was installed
 from a downloaded ZIP instead of via install.sh, so the .git directory is
 missing.
 
 Recovery steps:
 
-  1. Back up the database and data directory (so your history, settings and
-     archives survive the reinstall):
+  1. Stop BamDude and move the old tree aside (it keeps data/ and .env;
+     a data directory set with --data-dir stays where it is):
 
        sudo systemctl stop ${SERVICE_NAME}
-       sudo tar -czvf /tmp/bamdude-backup-\$(date +%Y%m%d).tar.gz \\
-         $INSTALL_DIR/bamdude.db* $INSTALL_DIR/data/
+       sudo mv $INSTALL_DIR $INSTALL_DIR.old
 
   2. Re-install from the official installer, which does a real \`git clone\`
-     into the same path:
+     into the same, now empty, path:
 
-       curl -fsSL https://raw.githubusercontent.com/kainpl/bamdude/main/install/install.sh | sudo bash
+       curl -fsSL https://raw.githubusercontent.com/kainpl/bamdude/main/install/install.sh -o install.sh
+       sudo bash install.sh --path $INSTALL_DIR
 
-  3. Restore the backup on top of the fresh install:
+  3. Put your data and settings back:
 
        sudo systemctl stop ${SERVICE_NAME}
-       sudo tar -xzvf /tmp/bamdude-backup-\$(date +%Y%m%d).tar.gz -C /
+       sudo cp -a $INSTALL_DIR.old/data/. $INSTALL_DIR/data/
+       sudo cp $INSTALL_DIR.old/.env $INSTALL_DIR/.env
+       sudo chown -R ${INSTALL_OWNER:-bamdude}: $INSTALL_DIR/data $INSTALL_DIR/.env
        sudo systemctl start ${SERVICE_NAME}
 EOF
   exit 1
