@@ -331,6 +331,8 @@ def shape(event: PreparedEvent, access: Entitlements, *, personal=False, credent
             # Only the id of the run the right was judged for: the producer read
             # the bound run on its own, and it may have changed in between.
             result["current_archive_id"] = data["current_archive_id"]
+            if "current_run_listed" in data:
+                result["current_run_listed"] = data["current_run_listed"]
         if visible:
             # A delayed payload cannot borrow a newer run's ownership to
             # disclose its predecessor's private names.

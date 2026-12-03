@@ -3336,6 +3336,7 @@ def printer_state_to_dict(
     if not printing:
         result["ams_mapping"] = []
         result["current_archive_id"] = None
+        result["current_run_listed"] = None
     else:
         # The trays the print was dispatched to, read off its session — never
         # the live ``mapping`` (see services/print_mapping_projection).
@@ -3348,6 +3349,8 @@ def printer_state_to_dict(
             run = current_print_run(printer_manager, printer_id)
             if run is not None:
                 result["current_archive_id"] = run.archive_id
+                # In pair with the id: a calibration print's run is no archive entry (``archive_listing``).
+                result["current_run_listed"] = run.listed
     # Add cover URL if there's an active print and printer_id is provided
     # Include PAUSE state so skip objects modal can show cover
     if printer_id and state.state in ("RUNNING", "PAUSE") and state.gcode_file:

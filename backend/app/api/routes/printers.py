@@ -1677,11 +1677,13 @@ async def get_printer_status_batch(
                 unmapped.append(printer.id)
         if printer_manager.is_awaiting_plate_clear(printer.id):
             held.append(printer.id)
-    archives = await current_archive_ids(db, subtasks)
+    archives, unlisted = await current_archive_ids(db, subtasks)
     waiting = await printers_with_waiting_rows(db, held)
     mappings = await print_mapping_projection.from_rows(db, unmapped)
     statuses = {
-        p.id: await _build_printer_status(p, db, archive_ids=archives, waiting_ids=waiting, print_mappings=mappings)
+        p.id: await _build_printer_status(
+            p, db, archive_ids=archives, unlisted_archive_ids=unlisted, waiting_ids=waiting, print_mappings=mappings
+        )
         for p in printers
     }
     logger.debug(
@@ -1698,6 +1700,7 @@ async def _build_printer_status(
     db: AsyncSession,
     *,
     archive_ids: dict[int, int | None] | None = None,
+    unlisted_archive_ids: set[int] | None = None,
     waiting_ids: set[int] | None = None,
     print_mappings: dict[int, list[int]] | None = None,
 ) -> PrinterStatus:
@@ -1826,6 +1829,17 @@ async def _build_printer_status(
             if archive_ids is None
             else archive_ids.get(printer_id)
         )
+    # In pair with the id: a calibration print's run is no archive entry (``archive_listing``). The batch
+    # read answers it for all printers in one query (``unlisted_archive_ids``).
+    current_run_listed: bool | None = None
+    if current_archive_id is not None:
+        if unlisted_archive_ids is not None:
+            current_run_listed = current_archive_id not in unlisted_archive_ids
+        else:
+            unlisted = await db.scalar(
+                select(archive_listing.unlisted_column()).where(PrintArchive.id == current_archive_id)
+            )
+            current_run_listed = unlisted is not True
 
     from backend.app.services.layer_projection import resolve_layer_pair
     from backend.app.services.pause_forecast import next_pause
@@ -1950,6 +1964,7 @@ async def _build_printer_status(
         supports_drying_while_printing=supports_drying_while_printing(printer.model, state.firmware_version),
         drying_screen_only=drying_screen_only(printer.model),
         current_archive_id=current_archive_id,
+        current_run_listed=current_run_listed,
         current_plate_id=current_plate_id,
         fila_switch=(
             FilaSwitchResponse(

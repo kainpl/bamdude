@@ -934,6 +934,9 @@ class PrinterStatus(BaseModel):
     # uses this to fetch plate metadata and show the plate name when the source
     # 3MF is multi-plate (upstream #881 follow-up).
     current_archive_id: int | None = None
+    # Whether that run is an archive entry (``archive_listing``): False for a calibration
+    # print — the card then asks no plates, offers no copy, links no archive. None with no id.
+    current_run_listed: bool | None = None
     # 1-indexed plate number parsed from gcode_file (e.g. /Metadata/plate_2.gcode).
     # Set for every active print regardless of plate count; the frontend decides
     # whether to render it based on current_archive_id's is_multi_plate flag.

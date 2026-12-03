@@ -111,7 +111,7 @@ class TestTheDispatcherVeto:
         with patch("backend.app.services.printer_manager.printer_manager") as pm:
             pm.get_client.return_value = client
 
-            assert _timelapse_or_off(1, SimpleNamespace(model="P1S"), True) is False
+            assert _timelapse_or_off(1, SimpleNamespace(model="P1S"), True, calibration=False) is False
 
     def test_a_request_it_can_keep_goes_through(self) -> None:
         client = _client(model="P1S")
@@ -119,7 +119,7 @@ class TestTheDispatcherVeto:
         with patch("backend.app.services.printer_manager.printer_manager") as pm:
             pm.get_client.return_value = client
 
-            assert _timelapse_or_off(1, SimpleNamespace(model="P1S"), True) is True
+            assert _timelapse_or_off(1, SimpleNamespace(model="P1S"), True, calibration=False) is True
 
     def test_it_never_turns_anything_on(self) -> None:
         """The veto only subtracts. A print nobody asked to record must not
@@ -128,7 +128,7 @@ class TestTheDispatcherVeto:
         with patch("backend.app.services.printer_manager.printer_manager") as pm:
             pm.get_client.return_value = client
 
-            assert _timelapse_or_off(1, SimpleNamespace(model="X2D"), False) is False
+            assert _timelapse_or_off(1, SimpleNamespace(model="X2D"), False, calibration=False) is False
 
     def test_an_unknown_printer_is_left_as_asked(self) -> None:
         """⚠️ No client means no evidence, and no evidence is not a refusal —
@@ -136,7 +136,7 @@ class TestTheDispatcherVeto:
         with patch("backend.app.services.printer_manager.printer_manager") as pm:
             pm.get_client.return_value = None
 
-            assert _timelapse_or_off(1, SimpleNamespace(model="P1S"), True) is True
+            assert _timelapse_or_off(1, SimpleNamespace(model="P1S"), True, calibration=False) is True
 
 
 class TestTheQueuePause:

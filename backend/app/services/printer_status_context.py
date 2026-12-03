@@ -11,9 +11,18 @@ from backend.app.services.plate_hold import waiting_row_predicate
 from backend.app.services.print_execution import repeatable_predicate
 
 
-async def current_archive_ids(db: AsyncSession, subtasks: dict[int, str | None]) -> dict[int, int | None]:
+async def current_archive_ids(
+    db: AsyncSession, subtasks: dict[int, str | None]
+) -> tuple[dict[int, int | None], set[int]]:
+    """Each printer's current archive, and which of them are calibration rows — one statement.
+
+    The second answer pairs ``current_run_listed`` with the id (``archive_listing``): a calibration
+    print's run is no archive entry. Read in the same statement so the batch stays bounded.
+    """
+    from backend.app.services import archive_listing
+
     if not subtasks:
-        return {}
+        return {}, set()
     # Same two newest-first lookups as the single-printer path: cloud subtask
     # first, then the open archive of a print started locally. Each subquery
     # returns at most one ID; never load the farm's whole archive history.
@@ -34,8 +43,14 @@ async def current_archive_ids(db: AsyncSession, subtasks: dict[int, str | None])
         .correlate(Printer)
         .scalar_subquery()
     )
-    rows = await db.execute(select(Printer.id, func.coalesce(by_subtask, still_open)).where(Printer.id.in_(subtasks)))
-    return dict(rows.all())
+    current = func.coalesce(by_subtask, still_open)
+    unlisted = (
+        select(archive_listing.unlisted_column()).where(PrintArchive.id == current).correlate(Printer).scalar_subquery()
+    )
+    rows = (await db.execute(select(Printer.id, current, unlisted).where(Printer.id.in_(subtasks)))).all()
+    return {pid: archive_id for pid, archive_id, _ in rows}, {
+        archive_id for _, archive_id, calibration in rows if archive_id is not None and calibration is True
+    }
 
 
 async def printers_with_waiting_rows(db: AsyncSession, printer_ids: list[int]) -> set[int]:

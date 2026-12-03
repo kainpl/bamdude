@@ -956,7 +956,7 @@ async def _record_dispatched_mapping(job) -> None:
         logger.warning("Dispatch %s: could not record the dispatched mapping", getattr(job, "id", None), exc_info=True)
 
 
-def _timelapse_or_off(printer_id: int, printer, requested: bool) -> bool:
+def _timelapse_or_off(printer_id: int, printer, requested: bool, *, calibration: bool) -> bool:
     """The timelapse flag actually sent, with the printer's own veto applied.
 
     ⚠️ **The browser disabling the checkbox is not the guard.** This path is also
@@ -967,8 +967,13 @@ def _timelapse_or_off(printer_id: int, printer, requested: bool) -> bool:
     A refusal is silent by design: BambuStudio's own answer to "this printer
     cannot record one" is to untick the box, not to abandon the print. Losing a
     timelapse is not a reason to not print.
+
+    A calibration print never records one, whatever its queue row says — Bambu Studio sends
+    ``record_timelapse = false`` for every calibration (``CalibUtils::send_to_print``), and the
+    run is no archive entry to attach a video to (``archive_listing``). Decided here, at the
+    send, because a queue row's ``timelapse`` can be edited after the wizard enqueued it.
     """
-    if not requested:
+    if not requested or calibration:
         return False
 
     from backend.app.services.printer_manager import printer_manager as _pm
@@ -3369,7 +3374,10 @@ class BackgroundDispatchService:
                 # Finish-photo capture is now driven by the stg_cur=22 transition in
                 # bambu_mqtt.py (on_finish_photo_moment) with a FINISH-state fallback.
                 effective_timelapse = _timelapse_or_off(
-                    job.printer_id, printer, bool(job.options.get("timelapse", False))
+                    job.printer_id,
+                    printer,
+                    bool(job.options.get("timelapse", False)),
+                    calibration=bool(job.options.get("is_calibration")),
                 )
                 # One bounded wait until the prepared plan holds: a new session,
                 # an operator mid-swap, our own slot writes (spec dispatch-guard-
@@ -4437,7 +4445,10 @@ class BackgroundDispatchService:
                 # Finish-photo capture is now driven by the stg_cur=22 transition in
                 # bambu_mqtt.py (on_finish_photo_moment) with a FINISH-state fallback.
                 effective_timelapse = _timelapse_or_off(
-                    job.printer_id, printer, bool(job.options.get("timelapse", False))
+                    job.printer_id,
+                    printer,
+                    bool(job.options.get("timelapse", False)),
+                    calibration=bool(job.options.get("is_calibration")),
                 )
                 # One bounded wait until the prepared plan holds: a new session,
                 # an operator mid-swap, our own slot writes (spec dispatch-guard-
