@@ -1107,6 +1107,11 @@ async def _record_print_energy(
                 logger.warning("[ENERGY-BG] Archive %s no longer exists", archive_id)
                 return
             expected_identity = archive.recovery_identity
+            from backend.app.services import archive_listing
+
+            # A calibration print's run has no energy figure (``archive_listing``).
+            if not archive_listing.is_listed(archive):
+                return
             starting_kwh = archive.energy_start_kwh
             if starting_kwh is None:
                 logger.info("[ENERGY-BG] No start kWh recorded for archive %s", archive_id)
@@ -1526,8 +1531,11 @@ async def _record_energy_start(archive, printer_id: int, db, *, context: str = "
     reads this value back from the DB and computes the delta against the current
     plug counter.
     """
-    from backend.app.services import queue_sources
+    from backend.app.services import archive_listing, queue_sources
 
+    # A calibration print's run has no energy figure (``archive_listing``).
+    if not archive_listing.is_listed(archive):
+        return False
     archive_id, expected_identity = archive.id, archive.recovery_identity
     epoch = queue_sources.current_epoch()
     _logger = logging.getLogger(__name__)
@@ -2449,6 +2457,12 @@ async def _handle_pause_edge(printer_id: int, state: PrinterState):
         }
         if not printer_manager.session_still_lives(printer_id):
             return
+        from backend.app.services import archive_listing
+
+        # A calibration print's run talks to nobody (``archive_listing``): no toast, no notification.
+        async with async_session() as db:
+            if not await archive_listing.run_talks(db, printer_id):
+                return
         await ws_manager.send_print_paused(printer_id, ws_data)
 
         async with async_session() as db:
@@ -2581,6 +2595,12 @@ async def _handle_resume_edge(printer_id: int, state: PrinterState, *, stock_res
         }
         if not printer_manager.session_still_lives(printer_id):
             return
+        from backend.app.services import archive_listing
+
+        # A calibration print's run talks to nobody (``archive_listing``): no toast, no notification.
+        async with async_session() as db:
+            if not await archive_listing.run_talks(db, printer_id):
+                return
         await ws_manager.send_print_resumed(printer_id, ws_data)
 
         async with async_session() as db:
@@ -2680,7 +2700,13 @@ async def on_printer_layer_change(printer_id: int, layer_num: int, previous_laye
     # Must sit after tl_layer_change (timelapse capture keeps priority) and
     # before the first-layer block below, which returns early when the
     # printer isn't RUNNING.
-    await _maybe_bank_inprint_frame(printer_id, layer_num)
+    from backend.app.services import archive_listing
+
+    # A calibration print's run has no finish photo and no first-layer announcement (``archive_listing``);
+    # its layer macros still run below — they are the machine's.
+    silent_run = archive_listing.printer_run_is_listed(printer_id) is False
+    if not silent_run:
+        await _maybe_bank_inprint_frame(printer_id, layer_num)
     if not printer_manager.session_still_lives(printer_id):
         return
 
@@ -2699,7 +2725,7 @@ async def on_printer_layer_change(printer_id: int, layer_num: int, previous_laye
     # (calibration / prep) active, and only mark notified AFTER that check so a
     # premature tick doesn't burn the one-shot. Widened to <=10 to tolerate the extra
     # early ticks the gate now skips (#1837).
-    if 2 <= layer_num <= 10 and not _first_layer_notified.get(printer_id, False):
+    if not silent_run and 2 <= layer_num <= 10 and not _first_layer_notified.get(printer_id, False):
         # A restart recovery still looking this print's run up binds it -- and seeds the cache above from the
         # run's marker -- before anything here can know whether the print was announced already.
         for adoption in list(_running_print_adoptions.get(printer_id, ())):
@@ -4959,6 +4985,12 @@ async def _send_print_start_notification(
     try:
         async with async_session() as db:
             from backend.app.models.printer import Printer
+            from backend.app.services import archive_listing
+
+            # A calibration print's run talks to nobody (``archive_listing``): no picture taken, no
+            # notification, no e-mail.
+            if not await archive_listing.run_talks(db, printer_id, archive_id=(archive_data or {}).get("archive_id")):
+                return
 
             result = await db.execute(select(Printer).where(Printer.id == printer_id))
             printer = result.scalar_one_or_none()
@@ -5638,10 +5670,12 @@ async def _on_print_start_impl(printer_id: int, data: dict):
     except Exception as e:
         logger.warning("Print-start spool-assignment notification failed: %s", e)
 
-    # MQTT relay - publish print start
+    # MQTT relay - publish print start; a calibration print's bound run talks to nobody (``archive_listing``).
     try:
+        from backend.app.services import archive_listing
+
         printer_info = printer_manager.get_printer(printer_id)
-        if printer_info:
+        if printer_info and archive_listing.printer_run_is_listed(printer_id) is not False:
             await mqtt_relay.on_print_start(
                 printer_id,
                 printer_info.name,
@@ -5916,7 +5950,11 @@ async def _on_print_start_impl(printer_id: int, data: dict):
                 # frames were captured, and the post-print stitch silently
                 # returned None. Every queue / reprint silently lost its
                 # timelapse.
-                if printer.external_camera_enabled and printer.external_camera_url:
+                from backend.app.services import archive_listing
+
+                # A calibration print's run is recorded by nobody (``archive_listing``).
+                listed = archive_listing.is_listed(archive)
+                if listed and printer.external_camera_enabled and printer.external_camera_url:
                     from backend.app.services.layer_timelapse import start_session
 
                     start_session(
@@ -5944,12 +5982,13 @@ async def _on_print_start_impl(printer_id: int, data: dict):
                 # Set up energy tracking (#941: persist start on archive row)
                 await _record_energy_start(archive, printer_id, db, context="expected-print")
 
-                await ws_manager.send_archive_updated(
-                    {
-                        "id": archive.id,
-                        "status": "printing",
-                    }
-                )
+                if listed:
+                    await ws_manager.send_archive_updated(
+                        {
+                            "id": archive.id,
+                            "status": "printing",
+                        }
+                    )
 
                 # Send notification with archive data (reprint/scheduled)
                 if not notification_sent and owns_start():
@@ -5958,6 +5997,7 @@ async def _on_print_start_impl(printer_id: int, data: dict):
                     # the freshly-created archive has no created_by_id yet). It was
                     # taken together with the expectation, by ``_take_expected_print``.
                     archive_data = {
+                        "archive_id": archive.id,
                         "print_time_seconds": archive.print_time_seconds,
                         "created_by_id": archive.created_by_id or fallback_creator,
                     }
@@ -5985,7 +6025,9 @@ async def _on_print_start_impl(printer_id: int, data: dict):
                 # hit this branch — without the baseline the completion-time scan
                 # falls into its "take baseline now" fallback, which snapshots
                 # AFTER the new MP4 already exists and never matches a diff
-                # (#1403 follow-up).
+                # (#1403 follow-up). A calibration print records nothing.
+                if not listed:
+                    return
                 await _capture_timelapse_baseline_at_start(
                     printer,
                     printer_id,
@@ -6103,6 +6145,7 @@ async def _on_print_start_impl(printer_id: int, data: dict):
             # Send notification with archive data (existing archive)
             if not notification_sent and owns_start():
                 archive_data = {
+                    "archive_id": existing_archive.id,
                     "print_time_seconds": existing_archive.print_time_seconds,
                     "created_by_id": existing_archive.created_by_id,
                 }
@@ -8216,6 +8259,12 @@ async def on_finish_photo_moment(printer_id: int, data: dict):
 
     token = current_print_effect_token(printer_manager, printer_id)
     run = current_print_run(printer_manager, printer_id)
+    from backend.app.services import archive_listing
+
+    # A calibration print's run has no finish photo (``archive_listing``): no frame is taken.
+    if archive_listing.run_is_listed(run) is False:
+        logger.info("[FINISH-PHOTO-MOMENT] printer=%s: a calibration print, no photo", printer_id)
+        return
     if token is None or (run is not None and not run.matches_device_subtask(data.get("subtask_id"))):
         return
     photo_key = (printer_id, token.generation)
@@ -9133,6 +9182,10 @@ async def _on_print_complete_impl(
         begin_print_file_analysis_finishing(printer_manager, printer_id, archive_id)
 
     layer_session = take_session(printer_id, observed_layer_session) if _owns_printer_effect() else None
+    # A calibration print's run talks to nobody (``archive_listing``): no relay, no archive events, no
+    # notification, photo, energy or timelapse. The fact rides the binding; an unbound run is asked
+    # through its row once the archive is found (below). The machine acts as for any print.
+    silent_run = bound_run is not None and not bound_run.listed
 
     if _owns_printer_effect():
         try:
@@ -9162,7 +9215,7 @@ async def _on_print_complete_impl(
         printer_manager.clear_current_print_user(printer_id, archive_id=archive_id)
 
     # MQTT relay - publish print complete
-    if _owns_printer_effect():
+    if _owns_printer_effect() and not silent_run:
         try:
             printer_info = printer_manager.get_printer(printer_id)
             if printer_info:
@@ -10466,17 +10519,19 @@ async def _on_print_complete_impl(
                 # Guarded by the `if queue_item:` scope because queue_item / queue_status
                 # are only defined there; on the external-print path below there's no
                 # job to report to the relay.
-                try:
-                    printer_info = printer_manager.get_printer(printer_id)
-                    await mqtt_relay.on_queue_job_completed(
-                        job_id=queue_item.id,
-                        filename=filename or subtask_name,
-                        printer_id=printer_id,
-                        printer_name=printer_info.name if printer_info else "Unknown",
-                        status=queue_status,
-                    )
-                except Exception:
-                    pass  # Don't fail if MQTT fails
+                # A calibration print's run talks to nobody (``archive_listing``).
+                if not queue_item.is_calibration:
+                    try:
+                        printer_info = printer_manager.get_printer(printer_id)
+                        await mqtt_relay.on_queue_job_completed(
+                            job_id=queue_item.id,
+                            filename=filename or subtask_name,
+                            printer_id=printer_id,
+                            printer_name=printer_info.name if printer_info else "Unknown",
+                            status=queue_status,
+                        )
+                    except Exception:
+                        pass  # Don't fail if MQTT fails
 
                 # Power off the printer when the operator ticked "power off
                 # when done" on this queue item. Must precede the
@@ -10529,7 +10584,8 @@ async def _on_print_complete_impl(
                 # re-arms the same row, so it keeps the origin it was born
                 # with — a repeated external print is still silent here, a
                 # repeated queue item still counts.
-                if queue_item.origin == "queue":
+                # A calibration print is no queued job anybody hears about (``archive_listing``).
+                if queue_item.origin == "queue" and not queue_item.is_calibration:
                     try:
                         from sqlalchemy import func as sa_func
 
@@ -10548,6 +10604,7 @@ async def _on_print_complete_impl(
                                     # the number in the message is a tally of
                                     # prints nobody queued.
                                     PrintQueueItem.origin == "queue",
+                                    PrintQueueItem.is_calibration.is_(False),
                                     PrintQueueItem.status.in_(["completed", "failed", "skipped"]),
                                     PrintQueueItem.completed_at >= today_start,
                                 )
@@ -10767,7 +10824,7 @@ async def _on_print_complete_impl(
                     printer_info = printer_manager.get_printer(printer_id)
                     p_name = printer_info.name if printer_info else "Unknown"
                     async with async_session() as db:
-                        if not _owns_printer_effect():
+                        if not _owns_printer_effect() or silent_run:
                             return
                         await notification_service.on_bed_cooled(
                             printer_id=printer_id,
@@ -10815,6 +10872,11 @@ async def _on_print_complete_impl(
         return
 
     log_timing("Archive lookup")
+    if not silent_run and bound_run is None:
+        from backend.app.services import archive_listing
+
+        async with async_session() as _listing_db:
+            silent_run = not await archive_listing.run_talks(_listing_db, printer_id, archive_id=archive_id)
 
     # Update archive status
     logger.info("[ARCHIVE] Updating archive %s status...", archive_id)
@@ -10884,23 +10946,24 @@ async def _on_print_complete_impl(
                 "[ARCHIVE] Archive %s status updated to %s, failure_reason=%s", archive_id, status, failure_reason
             )
 
-            await ws_manager.send_archive_updated(
-                {
-                    "id": archive_id,
-                    "status": status,
-                }
-            )
-            logger.info("[ARCHIVE] WebSocket notification sent for archive %s", archive_id)
-
-            # MQTT relay - publish archive updated
-            try:
-                await mqtt_relay.on_archive_updated(
-                    archive_id=archive_id,
-                    print_name=filename or subtask_name,
-                    status=status,
+            if not silent_run:
+                await ws_manager.send_archive_updated(
+                    {
+                        "id": archive_id,
+                        "status": status,
+                    }
                 )
-            except Exception:
-                pass  # Don't fail if MQTT fails
+                logger.info("[ARCHIVE] WebSocket notification sent for archive %s", archive_id)
+
+                # MQTT relay - publish archive updated
+                try:
+                    await mqtt_relay.on_archive_updated(
+                        archive_id=archive_id,
+                        print_name=filename or subtask_name,
+                        status=status,
+                    )
+                except Exception:
+                    pass  # Don't fail if MQTT fails
     except Exception as e:
         logger.error("[ARCHIVE] Failed to update archive %s status: %s", archive_id, e, exc_info=True)
         # Continue with other operations even if archive update fails
@@ -11278,10 +11341,14 @@ async def _on_print_complete_impl(
             logger.warning("[PHOTO-BG] Failed: %s", e)
             return None
 
-    _spawn_finish_task(_background_energy_calculation(), name="finish-energy-calc")
-    # Photo capture task - result will be used by notifications
-    photo_task = _spawn_finish_task(_background_finish_photo(), name="finish-photo")
-    log_timing("Background tasks scheduled (energy, photo)")
+    if silent_run:
+        # A calibration print's run: no energy figure, no finish photo, no notification (``archive_listing``).
+        photo_task = None
+    else:
+        _spawn_finish_task(_background_energy_calculation(), name="finish-energy-calc")
+        # Photo capture task - result will be used by notifications
+        photo_task = _spawn_finish_task(_background_finish_photo(), name="finish-photo")
+        log_timing("Background tasks scheduled (energy, photo)")
 
     # Also run smart plug, notifications, and maintenance as background tasks
     print_status = data.get("status", "completed")
@@ -11508,7 +11575,8 @@ async def _on_print_complete_impl(
         except Exception as e:
             logger.error("[PHOTO-NOTIFY] Notification sending failed: %s", e, exc_info=True)
 
-    _spawn_finish_task(_photo_then_notify(), name="finish-photo-notify")
+    if not silent_run:
+        _spawn_finish_task(_photo_then_notify(), name="finish-photo-notify")
 
     # Stitch external camera layer timelapse if session was active
     print_status = data.get("status", "completed")
@@ -11589,7 +11657,15 @@ async def _on_print_complete_impl(
             except Exception:
                 pass  # Best-effort: the startup janitor settles what is left
 
-    _spawn_finish_task(_background_layer_timelapse(), name="finish-layer-timelapse")
+    if silent_run:
+        # No recording of a calibration print's run: its frames are dropped, never stitched.
+        if layer_session is not None:
+            try:
+                layer_session.cleanup()
+            except Exception:
+                pass  # Best-effort: the startup janitor settles what is left
+    else:
+        _spawn_finish_task(_background_layer_timelapse(), name="finish-layer-timelapse")
 
     log_timing("All background tasks scheduled")
 
@@ -11597,6 +11673,7 @@ async def _on_print_complete_impl(
     # A superseded terminal must leave the next run's in-memory baseline alone.
     if (
         archive_id
+        and not silent_run
         and terminal_archive_identity
         and data.get("timelapse_was_active")
         and data.get("status") in {"completed", "failed", "cancelled", "aborted"}

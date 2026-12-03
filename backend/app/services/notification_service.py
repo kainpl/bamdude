@@ -2169,6 +2169,16 @@ class NotificationService:
                     printer_name=printer_name,
                 )
 
+    async def _run_is_silent(self, db: AsyncSession, printer_id: int, archive_data: dict | None = None) -> bool:
+        """A print event of a calibration print's run reaches nobody (``archive_listing.run_talks``)."""
+        from backend.app.services import archive_listing
+
+        archive_id = (archive_data or {}).get("archive_id")
+        if await archive_listing.run_talks(db, printer_id, archive_id=archive_id):
+            return False
+        logger.info("Notification for printer %s not sent: a calibration print talks to nobody", printer_id)
+        return True
+
     async def notify_in_app(
         self,
         db: AsyncSession,
@@ -2213,6 +2223,9 @@ class NotificationService:
             db: Database session
             archive_data: Optional archive data with print_time_seconds from 3MF parsing
         """
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id, archive_data):
+            return
         logger.info("on_print_start called for printer %s (%s)", printer_id, printer_name)
         providers = await self._get_providers_for_event(db, "on_print_start", printer_id)
         if not providers:
@@ -2290,6 +2303,9 @@ class NotificationService:
         archive_data: dict | None = None,
     ):
         """Handle print complete event - send notifications to relevant providers."""
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id, archive_data):
+            return
         logger.info("on_print_complete called for printer %s (%s), status=%s", printer_id, printer_name, status)
 
         # Determine event type based on status
@@ -2420,6 +2436,9 @@ class NotificationService:
         rendered in the default template but available as ``{hms_code}``
         for operators who want to override the body.
         """
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id):
+            return
         logger.info(
             "on_print_pause called for printer %s (%s) reason=%s hms=%s",
             printer_id,
@@ -2471,6 +2490,9 @@ class NotificationService:
         ``"Unknown"`` in the body when the resume hits without a recorded
         start (e.g. BamDude restarted while the printer was paused).
         """
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id):
+            return
         logger.info(
             "on_print_resume called for printer %s (%s) paused_for=%s",
             printer_id,
@@ -2527,6 +2549,9 @@ class NotificationService:
         keeps the ~15 s camera grab lazy — it runs only once somebody is
         actually going to receive the message.
         """
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id):
+            return
         providers = await self._get_providers_for_event(db, "on_print_progress", printer_id)
         if not providers:
             return
@@ -2629,6 +2654,9 @@ class NotificationService:
         db: AsyncSession,
     ):
         """Handle print-start event when required trays are missing spool assignments."""
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id):
+            return
         if not missing_slots:
             return
 
@@ -2675,6 +2703,9 @@ class NotificationService:
         subscription and inbox entry — with its own template, because that
         event's template says the print STARTED without an assignment.
         """
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id):
+            return
         if not missing_slots:
             return
 
@@ -2717,6 +2748,9 @@ class NotificationService:
         with its own template. ``changed_slots`` carry ``slot``, ``grams`` (empty when no
         figure could be worked out for the bound spool) and ``spool`` (the Spoolman number).
         """
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id):
+            return
         if not changed_slots:
             return
 
@@ -2811,6 +2845,9 @@ class NotificationService:
         Split out of on_printer_error (#1794) so a user can subscribe to AI
         alerts without also being paged for every HMS hardware code.
         """
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id):
+            return
         providers = await self._get_providers_for_event(db, "on_ai_failure_detection", printer_id)
         if not providers:
             return
@@ -3341,6 +3378,9 @@ class NotificationService:
         db: AsyncSession,
     ):
         """Handle bed cooled event - bed temperature dropped below threshold after print."""
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id):
+            return
         providers = await self._get_providers_for_event(db, "on_bed_cooled", printer_id)
         if not providers:
             return
@@ -3367,6 +3407,9 @@ class NotificationService:
         image_data: bytes | None = None,
     ):
         """Handle first layer complete event."""
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id):
+            return
         providers = await self._get_providers_for_event(db, "on_first_layer_complete", printer_id)
         if not providers:
             return
@@ -3405,6 +3448,9 @@ class NotificationService:
         ``minutes`` is the estimate, or ``None`` when only the layer is known -- the
         heads-up is then sent on the layer before the pause.
         """
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id):
+            return
         providers = await self._get_providers_for_event(db, "on_pause_coming_up", printer_id)
         if not providers:
             return
@@ -3632,6 +3678,9 @@ class NotificationService:
         estimated_time: int | None = None,
     ):
         """Handle queue job started printing event."""
+        # A calibration print's run talks to nobody (``archive_listing``).
+        if await self._run_is_silent(db, printer_id):
+            return
         providers = await self._get_providers_for_event(db, "on_queue_job_started", printer_id)
         if not providers:
             return

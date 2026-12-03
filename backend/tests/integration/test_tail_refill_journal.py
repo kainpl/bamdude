@@ -234,7 +234,9 @@ def test_the_run_lifecycle_binds_the_tail_owner_to_the_print_the_client_is_on(mo
     monkeypatch.setattr(main.app_settings, "base_dir", tmp_path)
     monkeypatch.setattr(printer_manager, "get_client", lambda pid: a_client_on_print(5) if pid == 7 else None)
 
-    main._bind_print_file_analysis_context(7, SimpleNamespace(id=42, file_path=None, plate_index=1, subtask_id=None))
+    main._bind_print_file_analysis_context(
+        7, SimpleNamespace(id=42, file_path=None, plate_index=1, subtask_id=None, is_calibration=False)
+    )
 
     assert journal._tail_owners[7] == (5, 42)
 

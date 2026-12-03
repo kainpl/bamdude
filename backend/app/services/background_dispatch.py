@@ -649,7 +649,9 @@ async def _warn_on_filament_deficit(db, job, archive) -> None:
         )
         from backend.app.services.notification_service import notification_service
 
-        await notification_service.on_filament_deficit(job.printer_id, printer_name, print_name, shortfalls, db)
+        # A calibration print is no queued job anybody hears about (``archive_listing``).
+        if not job.options.get("is_calibration"):
+            await notification_service.on_filament_deficit(job.printer_id, printer_name, print_name, shortfalls, db)
         await ws_manager.send_filament_deficit(
             job.printer_id,
             printer_name,
@@ -1212,15 +1214,17 @@ async def report_failure_if_unwatched(job: PrintDispatchJob) -> None:
         from backend.app.services.notification_service import notification_service
 
         async with async_session() as db:
-            await notification_service.on_queue_job_failed(
-                job_name=job.source_name,
-                printer_id=job.printer_id,
-                printer_name=job.printer_name,
-                reason=dispatch_reason_text(
-                    outcome.get("failure_code"), str(outcome.get("error") or "Dispatch failed")
-                ),
-                db=db,
-            )
+            # A calibration print is no queued job anybody hears about (``archive_listing``).
+            if not job.options.get("is_calibration"):
+                await notification_service.on_queue_job_failed(
+                    job_name=job.source_name,
+                    printer_id=job.printer_id,
+                    printer_name=job.printer_name,
+                    reason=dispatch_reason_text(
+                        outcome.get("failure_code"), str(outcome.get("error") or "Dispatch failed")
+                    ),
+                    db=db,
+                )
     except Exception as exc:  # noqa: BLE001 — reporting a failure must not raise a second one
         logger.warning("Could not announce the failed dispatch of %s: %s", job.source_name, exc)
 
@@ -1242,13 +1246,15 @@ async def announce_not_started(job: PrintDispatchJob, reason: str) -> None:
         from backend.app.services.notification_service import notification_service
 
         async with async_session() as db:
-            await notification_service.on_queue_job_failed(
-                job_name=job.source_name,
-                printer_id=job.printer_id,
-                printer_name=job.printer_name,
-                reason=reason,
-                db=db,
-            )
+            # A calibration print is no queued job anybody hears about (``archive_listing``).
+            if not job.options.get("is_calibration"):
+                await notification_service.on_queue_job_failed(
+                    job_name=job.source_name,
+                    printer_id=job.printer_id,
+                    printer_name=job.printer_name,
+                    reason=reason,
+                    db=db,
+                )
     except Exception as exc:  # noqa: BLE001 — reporting a refusal must not raise a second error
         logger.warning("Could not announce the refused dispatch of %s: %s", job.source_name, exc)
 

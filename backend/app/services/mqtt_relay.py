@@ -798,13 +798,15 @@ class MQTTRelayService:
             from backend.app.core.database import async_session
             from backend.app.models.archive import PrintArchive
             from backend.app.models.print_queue import PrintQueueItem
+            from backend.app.services import archive_listing
             from backend.app.services.printer_manager import printer_manager
 
             async with async_session() as db:
                 archives = (
                     await db.execute(
                         select(PrintArchive.id, PrintArchive.filename, PrintArchive.print_name, PrintArchive.status)
-                        .where(PrintArchive.id.in_(archive_ids))
+                        # A calibration print's run talks to nobody (``archive_listing``).
+                        .where(PrintArchive.id.in_(archive_ids), archive_listing.listed_archive_clause())
                         .order_by(PrintArchive.id)
                     )
                 ).all()

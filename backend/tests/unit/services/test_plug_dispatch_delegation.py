@@ -136,6 +136,7 @@ class TestTheEndOfAPrintAsksThePlugItself:
         from backend.app import main
 
         archive = SimpleNamespace(
+            is_calibration=False,
             recovery_identity="test-energy-run",
             energy_start_kwh=1.0,
             energy_kwh=None,
@@ -197,6 +198,7 @@ class TestTheEndOfAPrintAsksThePlugItself:
         from backend.app import main
 
         archive = SimpleNamespace(
+            is_calibration=False,
             recovery_identity="test-energy-run",
             energy_start_kwh=1.0,
             energy_kwh=None,
@@ -250,6 +252,7 @@ class TestTheEndOfAPrintAsksThePlugItself:
         from backend.app import main
 
         archive = SimpleNamespace(
+            is_calibration=False,
             recovery_identity="test-energy-run",
             energy_start_kwh=1.0,
             energy_kwh=None,

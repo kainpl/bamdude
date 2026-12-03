@@ -59,3 +59,37 @@ def run_is_listed(run: PrintRunBinding | None) -> bool | None:
     otherwise behaves as it always has.
     """
     return None if run is None else run.listed
+
+
+def printer_run_is_listed(printer_id: int) -> bool | None:
+    """Whether the printer's bound run is an archive entry; ``None`` when nothing is bound."""
+    from backend.app.services.print_run_binding import current_print_run
+    from backend.app.services.printer_manager import printer_manager
+
+    return run_is_listed(current_print_run(printer_manager, printer_id))
+
+
+async def run_talks(db, printer_id: int, *, archive_id: int | None = None) -> bool:
+    """Whether a print event of this printer may reach a person (a notification, a toast, the relay).
+
+    A calibration print's run talks to nobody. Asked, in order: the row named by
+    ``archive_id`` when the caller has it; the printer's bound run; with no binding
+    (a restart window), the row the printer is printing now. Nothing found — it is
+    no calibration run of ours, and the event goes out as it always has.
+    """
+    from sqlalchemy import select
+
+    if archive_id is not None:
+        is_calibration = await db.scalar(select(PrintArchive.is_calibration).where(PrintArchive.id == archive_id))
+        if is_calibration is not None:
+            return not is_calibration
+    bound = printer_run_is_listed(printer_id)
+    if bound is not None:
+        return bound
+    printing = await db.scalar(
+        select(PrintArchive.is_calibration)
+        .where(PrintArchive.printer_id == printer_id, PrintArchive.status == "printing")
+        .order_by(PrintArchive.id.desc())
+        .limit(1)
+    )
+    return printing is not True

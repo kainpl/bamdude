@@ -28,6 +28,16 @@ async def execute_action(
     action: 'notify' | 'pause' | 'pause_and_off'
     score: Obico's failure score; OctoEverywhere has none and passes print_quality (1-10).
     """
+    from backend.app.services import archive_listing
+
+    # On a calibration print the detector takes no action at all (owner, 2026-12-03): thin PA lines are a
+    # classic false match, a pause would spoil the measurement, and the run talks to nobody
+    # (``archive_listing``). OctoEverywhere comes through here too. The detector watches a running print,
+    # which is bound: the binding answers without the database.
+    if archive_listing.printer_run_is_listed(printer_id) is False:
+        logger.info("AI failure detection on printer %s: a calibration print, no action", printer_id)
+        return
+
     # OctoEverywhere resolves the name before committing an action (upstream Bambuddy).
     if printer_name is None:
         printer_name = await _get_printer_name(printer_id)

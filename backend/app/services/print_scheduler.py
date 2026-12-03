@@ -3115,13 +3115,15 @@ class PrintScheduler:
         set_committed_value(item, "status", "skipped")
         job_name = await self._get_job_name(db, item)
         printer_row = await self._get_printer(db, printer_id)
-        await notification_service.on_queue_job_skipped(
-            job_name=job_name,
-            printer_id=printer_id,
-            printer_name=printer_row.name if printer_row else "Unknown",
-            reason="Previous print failed",
-            db=db,
-        )
+        # A calibration print is no queued job anybody hears about (``archive_listing``).
+        if not item.is_calibration:
+            await notification_service.on_queue_job_skipped(
+                job_name=job_name,
+                printer_id=printer_id,
+                printer_name=printer_row.name if printer_row else "Unknown",
+                reason="Previous print failed",
+                db=db,
+            )
         return VerdictResult(True)
 
     async def _verdict_storage_full(
@@ -3288,13 +3290,15 @@ class PrintScheduler:
         if returned:
             await ws_manager.send_queue_changed(queue_id)
             printer = await db.get(Printer, queue_id)
-            await notification_service.on_queue_job_failed(
-                job_name=await self._get_job_name(db, item),
-                printer_id=queue_id,
-                printer_name=printer.name if printer else None,
-                reason=self._failed_dispatch_reason(code, error_message, returned=True),
-                db=db,
-            )
+            # A calibration print is no queued job anybody hears about (``archive_listing``).
+            if not item.is_calibration:
+                await notification_service.on_queue_job_failed(
+                    job_name=await self._get_job_name(db, item),
+                    printer_id=queue_id,
+                    printer_name=printer.name if printer else None,
+                    reason=self._failed_dispatch_reason(code, error_message, returned=True),
+                    db=db,
+                )
         return VerdictResult(True, returned=returned)
 
     async def _cancel_item(
@@ -3825,13 +3829,15 @@ class PrintScheduler:
                 ).written:
                     return False
                 logger.warning("Queue item %s: nozzle mismatch — %s", item.id, mismatch_msg)
-                await notification_service.on_queue_job_failed(
-                    job_name=archive.filename.replace(".gcode.3mf", "").replace(".3mf", ""),
-                    printer_id=printer.id,
-                    printer_name=printer.name,
-                    reason=mismatch_msg,
-                    db=db,
-                )
+                # A calibration print is no queued job anybody hears about (``archive_listing``).
+                if not item.is_calibration:
+                    await notification_service.on_queue_job_failed(
+                        job_name=archive.filename.replace(".gcode.3mf", "").replace(".3mf", ""),
+                        printer_id=printer.id,
+                        printer_name=printer.name,
+                        reason=mismatch_msg,
+                        db=db,
+                    )
                 await self._power_off_if_needed(db, item)
                 return False
 
@@ -3849,13 +3855,15 @@ class PrintScheduler:
             if claim.reason == "budget_exhausted":
                 # Committed by the claim: the job failed and its queue halted — said once, like
                 # every refusal before a claim (the row is no longer pending on the next tick).
-                await notification_service.on_queue_job_failed(
-                    job_name=await self._get_job_name(db, item),
-                    printer_id=printer.id,
-                    printer_name=printer.name,
-                    reason=failure_reasons.dispatch_reason_text(claim.failure_code, claim.failure_message),
-                    db=db,
-                )
+                # A calibration print is no queued job anybody hears about (``archive_listing``).
+                if not item.is_calibration:
+                    await notification_service.on_queue_job_failed(
+                        job_name=await self._get_job_name(db, item),
+                        printer_id=printer.id,
+                        printer_name=printer.name,
+                        reason=failure_reasons.dispatch_reason_text(claim.failure_code, claim.failure_message),
+                        db=db,
+                    )
                 await self._power_off_if_needed(db, item)
             return False
         # The tick's copy follows the claim without becoming a write of its own.
@@ -4127,13 +4135,15 @@ class PrintScheduler:
                 if restored.terminal:
                     # Committed: THIS attempt's row failed with its class and its queue halted.
                     # Said once — a lost CAS is no refusal of ours, a waiting row no failure.
-                    await notification_service.on_queue_job_failed(
-                        job_name=job_name_short,
-                        printer_id=printer_id,
-                        printer_name=printer_name,
-                        reason=failure_reasons.dispatch_reason_text(restored.code, restored.message),
-                        db=db,
-                    )
+                    # A calibration print is no queued job anybody hears about (``archive_listing``).
+                    if not options.get("is_calibration"):
+                        await notification_service.on_queue_job_failed(
+                            job_name=job_name_short,
+                            printer_id=printer_id,
+                            printer_name=printer_name,
+                            reason=failure_reasons.dispatch_reason_text(restored.code, restored.message),
+                            db=db,
+                        )
                     if not published and not restored.swap_started:
                         # The policy of a refusal before the start. After a sent start, or a
                         # swap start that ran or may have, the printer's state is unknown and
@@ -4199,13 +4209,15 @@ class PrintScheduler:
                     await self.release_prepared_dispatch(printer_id)
                 if failed.returned:
                     await ws_manager.send_queue_changed(printer_id)
-                await notification_service.on_queue_job_failed(
-                    job_name=job_name_short,
-                    printer_id=printer_id,
-                    printer_name=printer_name,
-                    reason=self._failed_dispatch_reason(outcome.get("failure_code"), err, returned=failed.returned),
-                    db=db,
-                )
+                # A calibration print is no queued job anybody hears about (``archive_listing``).
+                if not options.get("is_calibration"):
+                    await notification_service.on_queue_job_failed(
+                        job_name=job_name_short,
+                        printer_id=printer_id,
+                        printer_name=printer_name,
+                        reason=self._failed_dispatch_reason(outcome.get("failure_code"), err, returned=failed.returned),
+                        db=db,
+                    )
                 item = await db.get(PrintQueueItem, queue_item_id)
                 if item:
                     await self._power_off_if_needed(db, item)
@@ -4259,24 +4271,28 @@ class PrintScheduler:
                 if arch_row is not None and arch_row.print_time_seconds:
                     estimated_time = arch_row.print_time_seconds
 
-            await notification_service.on_queue_job_started(
-                job_name=job_name_short,
-                printer_id=printer_id,
-                printer_name=printer_name,
-                db=db,
-                estimated_time=estimated_time,
-            )
+            # A calibration print is no queued job anybody hears about (``archive_listing``).
+            if not item.is_calibration:
+                await notification_service.on_queue_job_started(
+                    job_name=job_name_short,
+                    printer_id=printer_id,
+                    printer_name=printer_name,
+                    db=db,
+                    estimated_time=estimated_time,
+                )
 
             try:
                 from backend.app.services.mqtt_relay import mqtt_relay
 
-                await mqtt_relay.on_queue_job_started(
-                    job_id=queue_item_id,
-                    filename=dispatch_source_name,
-                    printer_id=printer_id,
-                    printer_name=printer_name,
-                    printer_serial=printer_serial,
-                )
+                # A calibration print is no queued job anybody hears about (``archive_listing``).
+                if not item.is_calibration:
+                    await mqtt_relay.on_queue_job_started(
+                        job_id=queue_item_id,
+                        filename=dispatch_source_name,
+                        printer_id=printer_id,
+                        printer_name=printer_name,
+                        printer_serial=printer_serial,
+                    )
             except Exception:
                 pass  # Don't fail the scheduler if the relay misbehaves.
 

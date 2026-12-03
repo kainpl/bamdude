@@ -239,6 +239,8 @@ async def test_the_status_callback_observes_every_status(rig, warn, monkeypatch)
 async def test_the_service_sends_it_through_the_ordinary_path():
     service = NotificationService()
     with (
+        # No calibration run on this printer (``archive_listing``): nothing to look up without a session.
+        patch.object(service, "_run_is_silent", AsyncMock(return_value=False)),
         patch.object(service, "_get_providers_for_event", AsyncMock(return_value=["p"])) as providers,
         patch.object(service, "_build_message_from_template", AsyncMock(return_value=("t", "m"))) as build,
         patch.object(service, "_send_to_providers", AsyncMock()) as send,

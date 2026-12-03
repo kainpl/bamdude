@@ -83,6 +83,7 @@ def _build_mocks(*, external_camera_enabled: bool, external_camera_url: str | No
     mock_printer.external_camera_snapshot_url = external_camera_url
 
     mock_archive = MagicMock()
+    mock_archive.is_calibration = False  # an archive entry, not a calibration print's row
     mock_archive.id = 42
     mock_archive.filename = "Universal_Spirit_level_Holder.3mf"
     mock_archive.created_by_id = None

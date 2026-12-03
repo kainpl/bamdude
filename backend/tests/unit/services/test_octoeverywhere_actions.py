@@ -45,11 +45,19 @@ async def test_pause_and_power_off_also_notify():
     notify.assert_awaited_once_with(1, "Printer", "benchy", None, "pause_and_off", None, print_quality=1)
 
 
+def _db():
+    """A session double: no calibration run on this printer (``archive_listing.run_talks``)."""
+    db = MagicMock()
+    db.scalar = AsyncMock(return_value=None)
+    return db
+
+
 async def test_notification_shows_quality_and_preserves_event_subscription():
     from backend.app.services.notification_service import NotificationService
 
     service = NotificationService()
     db = MagicMock()
+    db.scalar = AsyncMock(return_value=None)  # no calibration run on this printer
     template = NotificationTemplate(**next(t for t in DEFAULT_TEMPLATES if t["event_type"] == "ai_failure_detection"))
     original_body = template.body_template
     with (
@@ -89,7 +97,7 @@ async def test_notification_preserves_custom_title_and_body(body, expected):
         patch.object(service, "_get_template", return_value=template),
         patch.object(service, "_send_to_providers", new_callable=AsyncMock) as send,
     ):
-        await service.on_ai_failure_detection(1, "Printer", "benchy", None, "notify", MagicMock(), print_quality=2)
+        await service.on_ai_failure_detection(1, "Printer", "benchy", None, "notify", _db(), print_quality=2)
     assert send.await_args.args[1:3] == ("Check Printer", expected)
     assert template.body_template == body
 
@@ -104,7 +112,7 @@ async def test_obico_default_notification_keeps_confidence():
         patch.object(service, "_get_template", return_value=template),
         patch.object(service, "_send_to_providers", new_callable=AsyncMock) as send,
     ):
-        await service.on_ai_failure_detection(1, "Printer", "benchy", 0.85, "pause", MagicMock())
+        await service.on_ai_failure_detection(1, "Printer", "benchy", 0.85, "pause", _db())
     assert send.await_args.args[2] == (
         "Printer: benchy\nProvider: Obico\nPrint quality: N/A\nConfidence: 0.85\nAction taken: pause"
     )
@@ -147,5 +155,5 @@ async def test_default_ai_template_preview_matches_delivered_message():
         patch.object(service, "_get_template", return_value=template),
         patch.object(service, "_send_to_providers", new_callable=AsyncMock) as send,
     ):
-        await service.on_ai_failure_detection(1, "Bambu X1C", "Benchy.3mf", None, "pause", MagicMock(), print_quality=2)
+        await service.on_ai_failure_detection(1, "Bambu X1C", "Benchy.3mf", None, "pause", _db(), print_quality=2)
     assert send.await_args.args[1:3] == (preview.title, preview.body)
