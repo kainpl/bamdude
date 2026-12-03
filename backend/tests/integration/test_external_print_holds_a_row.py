@@ -369,6 +369,7 @@ async def test_terminal_acceptance_is_durable_and_blocks_restart_fallback(
         archive_id=archive.id,
         queue_item_id=row.id,
         claim_started_at=row.started_at,
+        listed=True,
     )
 
     try:
@@ -392,6 +393,7 @@ async def test_terminal_acceptance_is_durable_and_blocks_restart_fallback(
             archive_id=archive.id,
             queue_item_id=row.id,
             claim_started_at=row.started_at,
+            listed=True,
         )
         assert await main._accept_bound_terminal_run(printer.id, retry) == row.id
         await db_session.refresh(archive)
@@ -449,6 +451,7 @@ async def test_concurrent_terminal_callbacks_claim_one_attempt_once(
         archive_id=archive.id,
         queue_item_id=row.id,
         claim_started_at=row.started_at,
+        listed=True,
     )
 
     try:

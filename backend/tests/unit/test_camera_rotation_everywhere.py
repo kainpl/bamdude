@@ -160,7 +160,7 @@ def _printer(rotation: int):
 @pytest.fixture(autouse=True)
 def _clear_state(monkeypatch):
     manager = PrinterManager()
-    bind_print_run(manager, printer_id=7, archive_id=7)
+    bind_print_run(manager, printer_id=7, archive_id=7, listed=True)
     monkeypatch.setattr(main_module, "printer_manager", manager)
     _stage22_finish_frames.clear()
     _inprint_frame_bank.clear()

@@ -51,6 +51,10 @@ class PrintRunBinding:
     sequence: int = 0
     effect_generation: int = 0
     archive_identity: str | None = None
+    # Whether the run is an archive entry (``services/archive_listing``): a calibration
+    # print's row is the run's identity only, and the run talks to nobody. Derived from
+    # the row at every bind; read through ``archive_listing.run_is_listed``.
+    listed: bool = True
 
     def matches_device_subtask(self, value: object) -> bool:
         """Reject only a positive, contradictory device identity.
@@ -436,8 +440,12 @@ def bind_print_run(
     client_generation: int | None = None,
     origin: str = "observed",
     archive_identity: str | None = None,
+    listed: bool,
 ) -> PrintRunBinding:
     """Bind a known run without replacing a same-archive observation.
+
+    ``listed`` — whether the run's row is an archive entry
+    (``archive_listing.is_listed``); required, so a new bind site cannot forget it.
 
     The caller is already on the app loop.  A repeated MQTT start may add a
     previously absent device ID or queue claim, but it does not invalidate a
@@ -473,6 +481,7 @@ def bind_print_run(
             observed_subtask_id=_normalise_subtask_id(observed_subtask_id) or current.observed_subtask_id,
             client_generation=client_generation if client_generation is not None else current.client_generation,
             origin=origin if current.origin == "observed" and origin != "observed" else current.origin,
+            listed=listed,
         )
         _current(manager)[printer_id] = updated
         return updated
@@ -497,6 +506,7 @@ def bind_print_run(
         sequence=manager._print_run_binding_sequence,
         effect_generation=generation,
         archive_identity=archive_identity,
+        listed=listed,
     )
     _current(manager)[printer_id] = bound
     admission = _start_admissions(manager).get(printer_id)
@@ -539,6 +549,7 @@ def bind_prepared_print_run(
     expected_submission_id: str | None = None,
     client_generation: int | None = None,
     archive_identity: str | None = None,
+    listed: bool,
 ) -> PrintRunBinding | None:
     """Bind an owned pre-publish attempt without displacing an observed run.
 
@@ -566,6 +577,7 @@ def bind_prepared_print_run(
         client_generation=client_generation,
         archive_identity=archive_identity,
         origin="dispatch",
+        listed=listed,
     )
 
 

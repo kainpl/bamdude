@@ -82,13 +82,15 @@ async def _seed_two_printers(printer_factory, archive_factory):
     # exactly the id of the finishing lease's key once both are deleted -- (printer id, archive id) both reused.
     finishing_archive = await archive_factory(doomed.id, status="completed")
     current_archive = await archive_factory(doomed.id, status="printing")
-    kept_run = prb.bind_print_run(printer_manager, printer_id=kept.id, archive_id=kept_archive.id, origin="dispatch")
+    kept_run = prb.bind_print_run(
+        printer_manager, printer_id=kept.id, archive_id=kept_archive.id, origin="dispatch", listed=True
+    )
     finishing = prb.bind_print_run(
-        printer_manager, printer_id=doomed.id, archive_id=finishing_archive.id, origin="dispatch"
+        printer_manager, printer_id=doomed.id, archive_id=finishing_archive.id, origin="dispatch", listed=True
     )
     prb.begin_print_run_finishing(printer_manager, doomed.id, finishing_archive.id)
     current = prb.bind_print_run(
-        printer_manager, printer_id=doomed.id, archive_id=current_archive.id, origin="dispatch"
+        printer_manager, printer_id=doomed.id, archive_id=current_archive.id, origin="dispatch", listed=True
     )
     prb.begin_print_start_resolution(printer_manager, doomed.id, {"subtask_id": "old-subtask"})
     prb.defer_matching_terminal_during_start(printer_manager, doomed.id, {"subtask_id": "old-subtask"})
@@ -135,6 +137,7 @@ async def test_a_readded_printer_with_reused_ids_starts_its_own_runtime(
         printer_id=readded.id,
         archive_id=new_archive.id,
         expected_submission_id="new-submission",
+        listed=True,
     )
     assert new is not None and new is not current
     assert new.effect_generation > current.effect_generation > 0
@@ -285,7 +288,7 @@ async def test_a_new_life_between_commit_and_cleanup_is_left_alone(
             printer_manager._models[doomed_id] = "X1C"
             seen["client"] = client
             seen["run"] = prb.bind_print_run(
-                printer_manager, printer_id=doomed_id, archive_id=880_001, origin="dispatch"
+                printer_manager, printer_id=doomed_id, archive_id=880_001, origin="dispatch", listed=True
             )
 
     monkeypatch.setattr(AsyncSession, "commit", commit)
@@ -524,7 +527,7 @@ async def test_a_reconnect_leaves_a_finishing_run_and_its_effects_alone(fake_mqt
     """A08: a normal completion moved A into its finishing lease; the printer reconnects while A's consumers run.
     A reconnect is not a deletion: the lease and its effect token stay, and the record life does not move."""
     printer = _printer(4949)
-    run = prb.bind_print_run(printer_manager, printer_id=printer.id, archive_id=31, origin="dispatch")
+    run = prb.bind_print_run(printer_manager, printer_id=printer.id, archive_id=31, origin="dispatch", listed=True)
     assert prb.begin_print_run_finishing(printer_manager, printer.id, 31) is run
     life = printer_manager.printer_life(printer.id)
     try:
@@ -563,7 +566,7 @@ async def test_a_deleted_sessions_terminal_is_ignored_after_the_deletion(printer
 
     printer = await printer_factory()
     printer_manager._client_generations[printer.id] = 3
-    run = prb.bind_print_run(printer_manager, printer_id=printer.id, archive_id=1, origin="dispatch")
+    run = prb.bind_print_run(printer_manager, printer_id=printer.id, archive_id=1, origin="dispatch", listed=True)
     life = printer_manager.begin_printer_deletion(printer.id)
     assert printer_manager.current_client_generation(printer.id) == 4
     assert not printer_manager.accepts_client_callback_generation(printer.id, 3)
@@ -859,7 +862,9 @@ async def test_a_new_lifes_registrations_survive_the_old_deletion(
         await real_commit(self)
         if deleting_the_printer:
             monkeypatch.setitem(printer_manager._clients, pid, object())
-            seen["run"] = prb.bind_print_run(printer_manager, printer_id=pid, archive_id=880_001, origin="dispatch")
+            seen["run"] = prb.bind_print_run(
+                printer_manager, printer_id=pid, archive_id=880_001, origin="dispatch", listed=True
+            )
             seen["session"] = _registrations_of(pid, "new")
 
     monkeypatch.setattr(AsyncSession, "commit", commit)
@@ -940,13 +945,13 @@ async def test_a_layer_callback_overtaken_by_a_deletion_reaches_no_macro(monkeyp
     monkeypatch.setattr(layer_timelapse, "on_layer_change", timelapse)
     monkeypatch.setattr(macro_trigger, "fire_layer_macros", fire)
     pid = 54_321
-    old = prb.bind_print_run(printer_manager, printer_id=pid, archive_id=111, origin="external")
+    old = prb.bind_print_run(printer_manager, printer_id=pid, archive_id=111, origin="external", listed=True)
     life = printer_manager.printer_life(pid)
     task = asyncio.create_task(printer_manager._run_for_client(pid, life, callback(pid, 20, 19)))
     await asyncio.wait_for(entered.wait(), EVENTUALLY)
     if deleted:
         printer_deletion.finish(printer_deletion.begin(pid), committed=True)
-        prb.bind_print_run(printer_manager, printer_id=pid, archive_id=222, origin="external")
+        prb.bind_print_run(printer_manager, printer_id=pid, archive_id=222, origin="external", listed=True)
     proceed.set()
     await asyncio.wait_for(task, EVENTUALLY)
 

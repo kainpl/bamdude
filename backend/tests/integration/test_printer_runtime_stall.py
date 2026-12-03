@@ -130,6 +130,7 @@ async def a_dispatched_run_the_sweep_closes(db, printer_factory, archive_factory
         queue_item_id=item.id,
         claim_started_at=started,
         expected_submission_id="111",
+        listed=True,
     )
     assert run is not None
     # What every Print dialog dispatch registers after its start: an empty selection is a real answer.
@@ -169,7 +170,7 @@ async def test_a_reconciled_run_whose_context_stayed_is_shown(
     # And every next attempt on this printer is refused at its bind.
     assert (
         bind_prepared_print_run(
-            printer_manager, printer_id=printer_id, archive_id=archive_id + 1000, queue_item_id=pending_id
+            printer_manager, printer_id=printer_id, archive_id=archive_id + 1000, queue_item_id=pending_id, listed=True
         )
         is None
     )
@@ -206,7 +207,7 @@ async def test_a_completion_still_finishing_is_shown_only_past_its_budget(
     """A live completion's finishing lease lasts as long as its effects (photo, cleanup, timelapse): that is an
     ordinary phase. Only one that outlives the completion budget is shown -- as an observation with its age."""
     printer = await printer_factory()
-    bind_print_run(printer_manager, printer_id=printer.id, archive_id=77, origin="dispatch")
+    bind_print_run(printer_manager, printer_id=printer.id, archive_id=77, origin="dispatch", listed=True)
     begin_print_run_finishing(printer_manager, printer.id, 77)
     telemetry.state = "FINISH"
 
@@ -319,7 +320,12 @@ async def a_stale_context_on(db, printer_id: int) -> PrintArchive:
     db.add(stale)
     await db.commit()
     bind_print_run(
-        printer_manager, printer_id=printer_id, archive_id=stale.id, expected_submission_id="111", origin="dispatch"
+        printer_manager,
+        printer_id=printer_id,
+        archive_id=stale.id,
+        expected_submission_id="111",
+        origin="dispatch",
+        listed=True,
     )
     return stale
 

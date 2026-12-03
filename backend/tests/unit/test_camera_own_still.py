@@ -248,7 +248,7 @@ def finish_photo(monkeypatch):
     from backend.app.services.printer_manager import PrinterManager
 
     manager = PrinterManager()
-    bind_print_run(manager, printer_id=PRINTER, archive_id=PRINTER)
+    bind_print_run(manager, printer_id=PRINTER, archive_id=PRINTER, listed=True)
     monkeypatch.setattr(main_module, "printer_manager", manager)
     caches = (
         main_module._stage22_finish_frames,

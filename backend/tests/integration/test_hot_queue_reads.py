@@ -129,7 +129,7 @@ async def test_read_own_cannot_see_foreign_or_ownerless_virtual(
     foreign = await archive_factory(printer.id, status="printing", created_by_id=None)
     await db_session.commit()
 
-    bind_print_run(queue_virtual.printer_manager, printer_id=printer.id, archive_id=foreign.id)
+    bind_print_run(queue_virtual.printer_manager, printer_id=printer.id, archive_id=foreign.id, listed=True)
     monkeypatch.setattr(
         queue_virtual.printer_manager,
         "get_status",
@@ -161,7 +161,7 @@ async def test_virtual_auxiliary_selects_are_batch_bounded(db_session, printer_f
         db_session.add(PrinterQueue(id=printer.id, printer_id=printer.id))
     archive = await archive_factory(printer_ids[0], status="printing")
     await db_session.commit()
-    bind_print_run(queue_virtual.printer_manager, printer_id=printer_ids[0], archive_id=archive.id)
+    bind_print_run(queue_virtual.printer_manager, printer_id=printer_ids[0], archive_id=archive.id, listed=True)
     monkeypatch.setattr(
         queue_virtual.printer_manager,
         "get_status",
@@ -194,7 +194,7 @@ async def test_run_switch_during_archive_read_drops_stale_virtual(
     first = await archive_factory(printer.id, status="printing", print_name="Repeat")
     second = await archive_factory(printer.id, status="printing", print_name="Repeat")
     await db_session.commit()
-    bind_print_run(queue_virtual.printer_manager, printer_id=printer.id, archive_id=first.id)
+    bind_print_run(queue_virtual.printer_manager, printer_id=printer.id, archive_id=first.id, listed=True)
     monkeypatch.setattr(
         queue_virtual.printer_manager,
         "get_status",
@@ -209,7 +209,7 @@ async def test_run_switch_during_archive_read_drops_stale_virtual(
         rows = await original_execute(*args, **kwargs)
         calls += 1
         if calls == 3:
-            bind_print_run(queue_virtual.printer_manager, printer_id=printer.id, archive_id=second.id)
+            bind_print_run(queue_virtual.printer_manager, printer_id=printer.id, archive_id=second.id, listed=True)
         return rows
 
     monkeypatch.setattr(db_session, "execute", switch_after_archive_read)
@@ -258,7 +258,7 @@ async def test_virtual_read_chunks_over_sqlite_bind_boundary(
     db_session.add_all(PrinterQueue(id=1000 + i, printer_id=1000 + i) for i in range(queue_count - 1))
     archive = await archive_factory(printer.id, status="printing")
     await db_session.commit()
-    bind_print_run(queue_virtual.printer_manager, printer_id=printer.id, archive_id=archive.id)
+    bind_print_run(queue_virtual.printer_manager, printer_id=printer.id, archive_id=archive.id, listed=True)
     monkeypatch.setattr(
         queue_virtual.printer_manager,
         "get_status",

@@ -68,7 +68,7 @@ async def test_virtual_batch_chunk_boundary_on_postgres(db_session, archive_fact
     db_session.add_all(PrinterQueue(id=printer.id, printer_id=printer.id) for printer in printers)
     archive = await archive_factory(printers[0].id, status="printing")
     await db_session.commit()
-    bind_print_run(queue_virtual.printer_manager, printer_id=printers[0].id, archive_id=archive.id)
+    bind_print_run(queue_virtual.printer_manager, printer_id=printers[0].id, archive_id=archive.id, listed=True)
     monkeypatch.setattr(
         queue_virtual.printer_manager,
         "get_status",

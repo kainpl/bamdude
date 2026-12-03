@@ -94,7 +94,9 @@ def test_binding_a_run_drops_the_unbound_mark(monkeypatch):
 
     monkeypatch.setattr(main, "printer_manager", PrinterManager())
     monkeypatch.setattr(main, "_user_stopped_printers", {7: None, 8: None})
-    archive = SimpleNamespace(id=55, subtask_id=None, recovery_identity=None, file_path=None, plate_index=None)
+    archive = SimpleNamespace(
+        id=55, subtask_id=None, recovery_identity=None, file_path=None, plate_index=None, is_calibration=False
+    )
 
     main._bind_print_file_analysis_context(7, archive)
 

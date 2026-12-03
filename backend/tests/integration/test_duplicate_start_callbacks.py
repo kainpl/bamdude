@@ -158,6 +158,7 @@ def _start_harness(monkeypatch, db_session, test_engine, p, a):
         observed_subtask_id="100",
         archive_identity=a.recovery_identity,
         origin="external",
+        listed=True,
     )
     finish_print_start(printer_manager, p.id, claim_print_start(printer_manager, p.id, {"subtask_id": "100"}))
 
@@ -394,6 +395,7 @@ async def test_foreign_start_upload_conflict_through_mqtt_callback_and_dispatch_
             queue_item_id=row.id,
             claim_started_at=row.started_at,
             expected_submission_id="777",
+            listed=True,
         )
         is None
     )

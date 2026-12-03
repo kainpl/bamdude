@@ -22,12 +22,12 @@ from backend.app.services.smart_plug_manager import SmartPlugManager
 
 def test_token_survives_resource_cleanup_but_never_a_successor():
     manager = PrinterManager()
-    run = bind_print_run(manager, printer_id=1, archive_id=80)
+    run = bind_print_run(manager, printer_id=1, archive_id=80, listed=True)
     token = effect_token_for_run(run)
     begin_print_run_finishing(manager, 1, 80)
     discard_print_run(manager, 1, 80)
     assert print_effect_is_current(manager, token)
-    bind_print_run(manager, printer_id=1, archive_id=81)
+    bind_print_run(manager, printer_id=1, archive_id=81, listed=True)
     begin_print_run_finishing(manager, 1, 81)
     discard_print_run(manager, 1, 81)
     assert not print_effect_is_current(manager, token)
@@ -37,7 +37,7 @@ async def test_stale_client_start_cannot_revoke_current_run(monkeypatch):
     from backend.app import main
 
     manager = PrinterManager()
-    run = bind_print_run(manager, printer_id=1, archive_id=81)
+    run = bind_print_run(manager, printer_id=1, archive_id=81, listed=True)
     token = effect_token_for_run(run)
     manager._client_generations[1] = 3
     monkeypatch.setattr(main, "printer_manager", manager)
@@ -52,7 +52,7 @@ async def test_stale_client_start_cannot_revoke_current_run(monkeypatch):
 async def test_plug_lookup_cannot_reschedule_old_completion(monkeypatch, per_job):
     plugs = SmartPlugManager()
     manager = PrinterManager()
-    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80))
+    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80, listed=True))
     reached = asyncio.Event()
     release = asyncio.Event()
 
@@ -75,7 +75,7 @@ async def test_plug_lookup_cannot_reschedule_old_completion(monkeypatch, per_job
     )
     task = asyncio.create_task(callback)
     await asyncio.wait_for(reached.wait(), timeout=5)
-    bind_print_run(manager, printer_id=1, archive_id=81)
+    bind_print_run(manager, printer_id=1, archive_id=81, listed=True)
     release.set()
     await task
     schedule.assert_not_called()
@@ -83,7 +83,7 @@ async def test_plug_lookup_cannot_reschedule_old_completion(monkeypatch, per_job
 
 async def test_swap_ack_cannot_register_waiter_after_successor(monkeypatch):
     manager = PrinterManager()
-    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80))
+    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80, listed=True))
     manager._clients[1] = MagicMock()
     reached = asyncio.Event()
     release = asyncio.Event()
@@ -98,7 +98,7 @@ async def test_swap_ack_cannot_register_waiter_after_successor(monkeypatch):
         manager.execute_macro_and_wait(1, "M400", "swap", may_run=lambda: print_effect_is_current(manager, token))
     )
     await asyncio.wait_for(reached.wait(), timeout=5)
-    bind_print_run(manager, printer_id=1, archive_id=81)
+    bind_print_run(manager, printer_id=1, archive_id=81, listed=True)
     new_waiter = (asyncio.Event(), {"status": "pending"})
     manager._macro_waiters[1] = new_waiter
     release.set()
@@ -108,7 +108,7 @@ async def test_swap_ack_cannot_register_waiter_after_successor(monkeypatch):
 
 async def test_swap_wait_cleanup_cannot_remove_successor_waiter(monkeypatch):
     manager = PrinterManager()
-    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80))
+    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80, listed=True))
     manager._clients[1] = MagicMock()
     monkeypatch.setattr(
         "backend.app.services.macro_executor.send_macro_and_await_ack", AsyncMock(return_value=(True, ""))
@@ -125,7 +125,7 @@ async def test_swap_wait_cleanup_cannot_remove_successor_waiter(monkeypatch):
         manager.execute_macro_and_wait(1, "M400", "swap", may_run=lambda: print_effect_is_current(manager, token))
     )
     await asyncio.wait_for(reached.wait(), timeout=5)
-    bind_print_run(manager, printer_id=1, archive_id=81)
+    bind_print_run(manager, printer_id=1, archive_id=81, listed=True)
     new_waiter = (asyncio.Event(), {"status": "pending"})
     manager._macro_waiters[1] = new_waiter
     release.set()
@@ -137,7 +137,7 @@ async def test_swap_wait_cleanup_cannot_remove_successor_waiter(monkeypatch):
 async def test_plug_service_lookup_rechecks_before_turn_off(mode, monkeypatch):
     plugs = SmartPlugManager()
     manager = PrinterManager()
-    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80))
+    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80, listed=True))
     reached = asyncio.Event()
     release = asyncio.Event()
     service = SimpleNamespace(turn_off=AsyncMock(return_value=True))
@@ -165,7 +165,7 @@ async def test_plug_service_lookup_rechecks_before_turn_off(mode, monkeypatch):
     )
     plugs._pending_off[1] = task
     await asyncio.wait_for(reached.wait(), timeout=5)
-    bind_print_run(manager, printer_id=1, archive_id=81)
+    bind_print_run(manager, printer_id=1, archive_id=81, listed=True)
     # A successor's pending task must survive the old task's finally.
     newer = asyncio.create_task(release.wait())
     plugs._pending_off[1] = newer
@@ -181,7 +181,7 @@ async def test_late_camera_producer_does_not_publish_into_new_run(monkeypatch):
     from backend.app.services.camera_metrics import CameraCaptureResult
 
     manager = PrinterManager()
-    bind_print_run(manager, printer_id=1, archive_id=80, observed_subtask_id="80")
+    bind_print_run(manager, printer_id=1, archive_id=80, observed_subtask_id="80", listed=True)
     monkeypatch.setattr(main, "printer_manager", manager)
     monkeypatch.setattr(main, "_completion_conflicts_with_active_queue", AsyncMock(return_value=False))
     printer = SimpleNamespace(
@@ -211,7 +211,7 @@ async def test_late_camera_producer_does_not_publish_into_new_run(monkeypatch):
     task = asyncio.create_task(main.on_finish_photo_moment(1, {"subtask_id": "80"}))
     await asyncio.wait_for(reached.wait(), timeout=5)
     old_event = main._stage22_finish_in_flight[old_key]
-    bind_print_run(manager, printer_id=1, archive_id=81, observed_subtask_id="81")
+    bind_print_run(manager, printer_id=1, archive_id=81, observed_subtask_id="81", listed=True)
     new_key = main._finish_photo_key(1)
     main._stage22_finish_frames[new_key] = b"B"
     release.set()
@@ -229,7 +229,7 @@ async def test_delayed_macro_uses_token_after_cleanup_and_rechecks_after_delay(m
     from backend.app.services import macro_trigger
 
     manager = PrinterManager()
-    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80))
+    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80, listed=True))
     discard_print_run(manager, 1, 80)
     reached = asyncio.Event()
     release = asyncio.Event()
@@ -248,7 +248,7 @@ async def test_delayed_macro_uses_token_after_cleanup_and_rechecks_after_delay(m
         macro_trigger._run_one(macro, MagicMock(), may_run=lambda: print_effect_is_current(manager, token))
     )
     await asyncio.wait_for(reached.wait(), timeout=5)
-    bind_print_run(manager, printer_id=1, archive_id=81)
+    bind_print_run(manager, printer_id=1, archive_id=81, listed=True)
     begin_print_run_finishing(manager, 1, 81)
     discard_print_run(manager, 1, 81)
     release.set()
@@ -373,10 +373,10 @@ def test_reprepared_same_archive_admits_new_start_without_old_cleanup_removing_i
     from backend.app.services.print_run_binding import claim_print_start, finish_print_start, retire_print_start
 
     manager = PrinterManager()
-    bind_print_run(manager, printer_id=1, archive_id=80, expected_submission_id="80")
+    bind_print_run(manager, printer_id=1, archive_id=80, expected_submission_id="80", listed=True)
     old = claim_print_start(manager, 1, {"subtask_id": "80"})
     finish_print_start(manager, 1, old)
-    bind_print_run(manager, printer_id=1, archive_id=80, expected_submission_id="81")
+    bind_print_run(manager, printer_id=1, archive_id=80, expected_submission_id="81", listed=True)
     new = claim_print_start(manager, 1, {"subtask_id": "81"})
     assert new is not None
     retire_print_start(manager, 1, 80, expected=old)
@@ -388,7 +388,7 @@ async def test_ftp_cleanup_rechecks_after_connect(operation, monkeypatch):
     from backend.app.services import bambu_ftp
 
     manager = PrinterManager()
-    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80))
+    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80, listed=True))
     reached = threading.Event()
     release = threading.Event()
     client = MagicMock()
@@ -410,7 +410,7 @@ async def test_ftp_cleanup_rechecks_after_connect(operation, monkeypatch):
     task = asyncio.create_task(callback)
     try:
         assert await asyncio.to_thread(reached.wait, 5)
-        bind_print_run(manager, printer_id=1, archive_id=81)
+        bind_print_run(manager, printer_id=1, archive_id=81, listed=True)
     finally:
         release.set()
     await task
@@ -424,11 +424,11 @@ async def test_copy_cleanup_rechecks_after_content_read(monkeypatch):
     from backend.app.services.printer_cleanup import remove_verified_copies
 
     manager = PrinterManager()
-    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80))
+    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80, listed=True))
     data = b"same file content"
 
     async def read(_):
-        bind_print_run(manager, printer_id=1, archive_id=81)
+        bind_print_run(manager, printer_id=1, archive_id=81, listed=True)
         return data
 
     delete = AsyncMock()
@@ -449,10 +449,10 @@ async def test_internal_cleanup_rechecks_after_listing():
     from backend.app.services.background_dispatch import delete_internal_by_name
 
     manager = PrinterManager()
-    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80))
+    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80, listed=True))
 
     async def listing(_):
-        bind_print_run(manager, printer_id=1, archive_id=81)
+        bind_print_run(manager, printer_id=1, archive_id=81, listed=True)
         return [SimpleNamespace(name="A.3mf", path="/history/A.3mf")]
 
     transport = SimpleNamespace(list_files=listing, delete=AsyncMock())
@@ -467,12 +467,12 @@ async def test_internal_transport_rechecks_after_connect(monkeypatch):
     from backend.app.services.printer_files.tunnel import TunnelTransport
 
     manager = PrinterManager()
-    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80))
+    token = effect_token_for_run(bind_print_run(manager, printer_id=1, archive_id=80, listed=True))
     client = SimpleNamespace(delete_files=AsyncMock())
 
     @asynccontextmanager
     async def connection():
-        bind_print_run(manager, printer_id=1, archive_id=81)
+        bind_print_run(manager, printer_id=1, archive_id=81, listed=True)
         yield client
 
     transport = TunnelTransport(SimpleNamespace(ip_address="test-cleanup", access_code="secret"))

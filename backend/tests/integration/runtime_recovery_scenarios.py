@@ -84,6 +84,7 @@ async def run():
                 archive_id=archive.id,
                 expected_submission_id="9",
                 origin="dispatch",
+                listed=True,
             )
             # The in-process lane and archive locks would serialize the race before the database is asked: the
             # racer stands for another process, so only the database's own guards may make it wait.
@@ -221,7 +222,7 @@ async def run():
             checks += 1
             if checks == 3:  # the second commit's recheck: the first is committed
                 holder["b"] = bind_print_run(
-                    printer_manager, printer_id=ids[0], archive_id=ids[2] + 500, observed_subtask_id="77"
+                    printer_manager, printer_id=ids[0], archive_id=ids[2] + 500, observed_subtask_id="77", listed=True
                 )
 
         result = await asyncio.wait_for(apply(payload, b_between), 30)

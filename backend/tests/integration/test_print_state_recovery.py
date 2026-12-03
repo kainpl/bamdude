@@ -365,6 +365,7 @@ async def prepare_stuck_print(db, printer_factory, archive_factory, monkeypatch,
             archive_identity=a.recovery_identity,
             client_generation=1,
             observed_subtask_id="123",
+            listed=True,
         )
     return (p, q, a, item, pending), tick
 
@@ -462,7 +463,7 @@ async def test_stopped_print_preview_refuses_changed_identity_or_evidence(
     elif change == "stale":
         monkeypatch.setattr(printer_manager, "peek_status", lambda _: (telemetry, 10.0, True))
     elif change == "new_binding":
-        bind_print_run(printer_manager, printer_id=p.id, archive_id=a.id + 1)
+        bind_print_run(printer_manager, printer_id=p.id, archive_id=a.id + 1, listed=True)
     else:
         db_session.add(PrintCompletionReceipt(archive_id=a.id))
         await db_session.commit()

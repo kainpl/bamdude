@@ -45,6 +45,7 @@ def push(c, **fields):
 def archive(total=693, **overrides):
     a = SimpleNamespace(
         id=1263,
+        is_calibration=False,
         recovery_identity="synthetic-physical-print",
         file_path="archive/source.3mf",
         content_hash="patched-upload",
@@ -215,7 +216,7 @@ def test_f06_f09_f14_cleanup_never_lends_total_to_replacement(rig, action):
     elif action == "delete":
         rig.m.begin_printer_deletion(3)
     else:
-        bind_print_run(rig.m, printer_id=3, archive_id=999, archive_identity="B")
+        bind_print_run(rig.m, printer_id=3, archive_id=999, archive_identity="B", listed=True)
     notify_current_print_source_ready(rig.m, 3, rig.a)
     assert resolve_layer_pair(rig.m, 3).source == "unknown"
 

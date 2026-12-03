@@ -140,6 +140,7 @@ async def seed_case(case, variant, db, printer_factory, archive_factory, smart_p
                 expected_submission_id="golden-new",
                 observed_subtask_id="golden-new",
                 client_generation=state.connection_generation,
+                listed=True,
             )
             state.state, state.subtask_id, state.current_print = "RUNNING", "golden-new", "synthetic-new-print"
         monkeypatch.setattr(logs.settings, "log_dir", tmp_path)

@@ -22,7 +22,7 @@ async def test_virtual_current_print_prefers_run_binding_over_filename_alias(
     await db_session.commit()
 
     main._active_prints[(printer.id, "Repeat.3mf")] = stale.id
-    binding = bind_print_run(queue_virtual.printer_manager, printer_id=printer.id, archive_id=current.id)
+    binding = bind_print_run(queue_virtual.printer_manager, printer_id=printer.id, archive_id=current.id, listed=True)
     monkeypatch.setattr(
         queue_virtual.printer_manager,
         "get_status",

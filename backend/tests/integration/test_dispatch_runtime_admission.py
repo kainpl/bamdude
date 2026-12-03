@@ -96,7 +96,9 @@ async def test_late_conflict_preserves_the_new_run_and_uses_the_context_wait_cod
 
     async def external_start_during_upload(*_args, **_kwargs):
         nonlocal holder
-        holder = bind_print_run(printer_manager, printer_id=printer_id, archive_id=900_001, origin="external")
+        holder = bind_print_run(
+            printer_manager, printer_id=printer_id, archive_id=900_001, origin="external", listed=True
+        )
         return True
 
     monkeypatch.setattr(bd, "upload_file_async", AsyncMock(side_effect=external_start_during_upload))
@@ -118,7 +120,7 @@ async def test_direct_refusal_precedes_source_capture(monkeypatch, runtime, disp
     monkeypatch.setattr(service, "_printer_is_busy_printing", lambda *_: False)
     capture = AsyncMock(side_effect=AssertionError("capture must not start"))
     monkeypatch.setattr(queue_source_capture, "capture_staged", capture)
-    held = bind_print_run(printer_manager, printer_id=17, archive_id=91)
+    held = bind_print_run(printer_manager, printer_id=17, archive_id=91, listed=True)
     with pytest.raises(DispatchEnqueueRejected) as rejected:
         await service._dispatch(
             kind=kind,
@@ -149,7 +151,7 @@ async def test_direct_rechecks_after_capture_and_discards_only_its_staging(
     staged = SimpleNamespace(receipt=SimpleNamespace(swap_fact=SimpleNamespace(value=False)))
 
     async def a_run_arrived_while_copying(*_args, **_kwargs):
-        bind_print_run(printer_manager, printer_id=17, archive_id=91)
+        bind_print_run(printer_manager, printer_id=17, archive_id=91, listed=True)
         return staged
 
     monkeypatch.setattr(queue_source_capture, "capture_staged", AsyncMock(side_effect=a_run_arrived_while_copying))
@@ -181,17 +183,17 @@ async def test_direct_rechecks_after_capture_and_discards_only_its_staging(
 def test_a_phase_without_current_does_not_veto(phase):
     manager = SimpleNamespace(**{phase: {1: SimpleNamespace(effect_generation=1, subtask_id=None)}})
     assert not prepared_print_run_conflicts(manager, 1)
-    assert bind_prepared_print_run(manager, printer_id=1, archive_id=2) is not None
+    assert bind_prepared_print_run(manager, printer_id=1, archive_id=2, listed=True) is not None
 
 
 def test_the_early_veto_is_stricter_than_numeric_archive_id_reuse():
     manager = SimpleNamespace()
-    bind_print_run(manager, printer_id=1, archive_id=7)
+    bind_print_run(manager, printer_id=1, archive_id=7, listed=True)
     assert prepared_print_run_conflicts(manager, 1)
     assert not prepared_print_run_conflicts(manager, 1, archive_id=7)
     assert prepared_print_run_conflicts(manager, 1, archive_id=8)
-    assert bind_prepared_print_run(manager, printer_id=1, archive_id=8) is None
-    assert bind_prepared_print_run(manager, printer_id=1, archive_id=7) is not None
+    assert bind_prepared_print_run(manager, printer_id=1, archive_id=8, listed=True) is None
+    assert bind_prepared_print_run(manager, printer_id=1, archive_id=7, listed=True) is not None
 
 
 def test_dispatch_readiness_does_not_change_the_idle_test_used_by_drying(monkeypatch, runtime):
@@ -199,7 +201,7 @@ def test_dispatch_readiness_does_not_change_the_idle_test_used_by_drying(monkeyp
 
     scheduler = PrintScheduler()
     monkeypatch.setattr(scheduler, "_is_printer_idle", lambda *_args, **_kwargs: True)
-    bind_print_run(printer_manager, printer_id=17, archive_id=91)
+    bind_print_run(printer_manager, printer_id=17, archive_id=91, listed=True)
     assert scheduler._is_printer_idle(17, require_plate_clear=False)
     assert not scheduler._is_printer_ready_for_dispatch(17)
     assert scheduler._is_printer_ready_for_dispatch(18)
@@ -217,7 +219,7 @@ async def test_router_rank_and_rebalance_read_the_same_context_veto(
     ready, ready_queue = await _make_printer_with_queue(db_session, printer_factory, name="ready", model="A1MINI")
     db_session.add(routing_item(target_model="A1MINI", status="pending", position=1))
     await db_session.commit()
-    bind_print_run(printer_manager, printer_id=held.id, archive_id=900_001)
+    bind_print_run(printer_manager, printer_id=held.id, archive_id=900_001, listed=True)
     eligibility, scheduler = _patch_printer_manager({held.id, ready.id})
     with eligibility, scheduler:
         printers = await load_printers(db_session, set(), set())
@@ -296,7 +298,11 @@ async def test_scheduler_preserves_the_automatic_predecessors_plate_decision(
     monkeypatch.setattr(printer_manager, "peek_status", lambda _pid: (mqtt.state, time.monotonic(), False))
     assert not scheduler._is_printer_idle(printer_id)
     assert bool(await automatic_predecessor(db_session, printer)) is auto_eject
-    held = bind_print_run(printer_manager, printer_id=printer_id, archive_id=predecessor.id) if current_run else None
+    held = (
+        bind_print_run(printer_manager, printer_id=printer_id, archive_id=predecessor.id, listed=True)
+        if current_run
+        else None
+    )
     started = AsyncMock(return_value=True)
     monkeypatch.setattr(scheduler, "_start_print", started)
     from backend.app.services import print_scheduler as ps
@@ -348,7 +354,7 @@ async def test_scheduler_allows_the_next_job_while_completion_consumers_finish(
     mqtt.state.state = "FINISH"
     monkeypatch.setattr(printer_manager, "is_awaiting_plate_clear", lambda _pid: False)
     monkeypatch.setattr(printer_manager, "peek_status", lambda _pid: (mqtt.state, time.monotonic(), False))
-    run = bind_print_run(printer_manager, printer_id=printer_id, archive_id=predecessor.id)
+    run = bind_print_run(printer_manager, printer_id=printer_id, archive_id=predecessor.id, listed=True)
     if finishing:
         assert begin_print_run_finishing(printer_manager, printer_id, predecessor.id) is run
         assert current_print_run(printer_manager, printer_id) is None

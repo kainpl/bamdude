@@ -227,6 +227,7 @@ async def an_execution(
             claim_started_at=started,
             observed_subtask_id="81",
             origin=origin,
+            listed=True,
         )
     if in_memory and pending:
         main._active_swap_config[rig.printer_id] = {"swap_macro_events": list(pending)}

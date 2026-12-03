@@ -84,6 +84,7 @@ async def bind(rig, *, owed=False):
         claim_started_at=item.started_at,
         expected_submission_id="81",
         origin="dispatch",
+        listed=True,
     )
     return archive_id, item_id
 

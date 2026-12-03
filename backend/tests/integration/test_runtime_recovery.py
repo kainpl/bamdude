@@ -92,6 +92,7 @@ async def legacy_swap(
         archive_identity=archive.recovery_identity,
         queue_item_id=old.id,
         origin="dispatch",
+        listed=True,
     )
     main.register_macro_selection(printer.id, {"selected_macro_ids": []})
     await db_session.delete(old)
@@ -175,7 +176,7 @@ async def test_pending_swap_preview_cannot_outlive_its_proof(db_session, legacy_
     elif change == "old_id_reused":
         db_session.add(PrintQueueItem(id=a.run.queue_item_id, queue_id=a.queue_id, status="pending"))
     elif change == "new_context":
-        bind_print_run(printer_manager, printer_id=a.printer_id, archive_id=a.archive_id + 100)
+        bind_print_run(printer_manager, printer_id=a.printer_id, archive_id=a.archive_id + 100, listed=True)
     elif change == "valid_times":
         archive.completed_at = archive.started_at + timedelta(minutes=1)
     else:
@@ -304,7 +305,11 @@ async def test_a_run_bound_after_the_intent_is_left_alone_and_the_pause_stays(db
     def b_starts(_mapper, _connection, target):
         if target.result.get("phase") == "intent":
             holder["b"] = bind_print_run(
-                printer_manager, printer_id=a01.printer_id, archive_id=a01.archive_id + 50, observed_subtask_id="999"
+                printer_manager,
+                printer_id=a01.printer_id,
+                archive_id=a01.archive_id + 50,
+                observed_subtask_id="999",
+                listed=True,
             )
 
     event.listen(PrintStateRecoveryAction, "after_insert", b_starts)

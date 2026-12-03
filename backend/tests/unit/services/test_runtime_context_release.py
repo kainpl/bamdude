@@ -31,7 +31,9 @@ def manager(monkeypatch):
 
 def a_finished_run_held(manager, *, with_admission=False):
     """A dispatched A, its start observed and processed, its completion never accepted."""
-    run = bind_print_run(manager, printer_id=PID, archive_id=19, expected_submission_id="111", origin="dispatch")
+    run = bind_print_run(
+        manager, printer_id=PID, archive_id=19, expected_submission_id="111", origin="dispatch", listed=True
+    )
     if with_admission:
         admission = claim_print_start(manager, PID, {"subtask_id": "111"})
         finish_print_start(manager, PID, admission)
@@ -83,7 +85,9 @@ def test_a_new_b_bound_before_the_swap_keeps_everything(manager):
     a_finished_run_held(manager)
     main.register_macro_selection(PID, {"selected_macro_ids": [3]})
     expected = expectation(manager)
-    b = bind_print_run(manager, printer_id=PID, archive_id=20, observed_subtask_id="222", origin="external")
+    b = bind_print_run(
+        manager, printer_id=PID, archive_id=20, observed_subtask_id="222", origin="external", listed=True
+    )
 
     assert release.release(manager, expected) is False
     assert current_print_run(manager, PID) is b
@@ -206,7 +210,7 @@ def test_a_registration_that_changed_keeps_everything(manager, registry, change)
 
 def test_nothing_of_another_printer_is_touched(manager):
     a_finished_run_held(manager)
-    other = bind_print_run(manager, printer_id=8, archive_id=30, origin="dispatch")
+    other = bind_print_run(manager, printer_id=8, archive_id=30, origin="dispatch", listed=True)
     main.register_macro_selection(8, {"selected_macro_ids": [5]})
     assert release.release(manager, expectation(manager)) is True
     assert current_print_run(manager, 8) is other and main._active_macro_selection[8] == [5]

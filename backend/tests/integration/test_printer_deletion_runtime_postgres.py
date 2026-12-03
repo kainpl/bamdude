@@ -67,7 +67,7 @@ async def test_a_printer_readded_under_the_deleted_ids_starts_its_own_runtime_on
     assert not prb.has_runtime_context(printer_manager, readded.id)
     assert not printer_manager.is_awaiting_plate_clear(readded.id)
     new = prb.bind_prepared_print_run(
-        printer_manager, printer_id=readded.id, archive_id=new_archive.id, expected_submission_id="pg"
+        printer_manager, printer_id=readded.id, archive_id=new_archive.id, expected_submission_id="pg", listed=True
     )
     assert new is not None and new.effect_generation > current.effect_generation
     assert prb.begin_print_run_finishing(printer_manager, readded.id, new_archive.id) is new

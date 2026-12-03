@@ -328,6 +328,7 @@ async def test_reconnect_boundary_publishes_and_retires_before_ftp(
         observed_subtask_id="100",
         archive_identity=a.recovery_identity,
         origin="external",
+        listed=True,
     )
     old_admission = claim_print_start(printer_manager, p.id, {"subtask_id": "100"})
     finish_print_start(printer_manager, p.id, old_admission)

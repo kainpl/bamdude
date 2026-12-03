@@ -51,7 +51,12 @@ async def a_held_run_and_queue(db, printer_id: int) -> tuple[int, int]:
     db.add(archive)
     await db.commit()
     bind_print_run(
-        printer_manager, printer_id=printer_id, archive_id=archive.id, expected_submission_id="9", origin="dispatch"
+        printer_manager,
+        printer_id=printer_id,
+        archive_id=archive.id,
+        expected_submission_id="9",
+        origin="dispatch",
+        listed=True,
     )
     return archive.id, queue.id
 
@@ -267,7 +272,7 @@ async def test_an_observation_is_shown_but_never_counted_as_a_problem(
     from backend.app.services.print_run_binding import begin_print_run_finishing
 
     printer = await printer_factory()
-    bind_print_run(printer_manager, printer_id=printer.id, archive_id=77, origin="dispatch")
+    bind_print_run(printer_manager, printer_id=printer.id, archive_id=77, origin="dispatch", listed=True)
     begin_print_run_finishing(printer_manager, printer.id, 77)
     telemetry.state = "FINISH"
     observer = PrintStateObserver(session_factory=factory)

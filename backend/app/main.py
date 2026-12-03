@@ -5082,6 +5082,7 @@ def _bind_print_file_analysis_context(
     ``exact_subtask`` (the device's unique id); everything found by a name, an
     alias or a hash stays ``observed`` (``print_run_binding.PROVEN_ORIGINS``).
     """
+    from backend.app.services import archive_listing
     from backend.app.services.print_file_analysis import bind_print_file_analysis, start_print_file_analysis
     from backend.app.services.print_run_binding import (
         PrintEffectToken,
@@ -5110,6 +5111,7 @@ def _bind_print_file_analysis_context(
         # evidence a real not-yet-connected printer supplies.
         client_generation=getattr(printer_manager, "current_client_generation", lambda _printer_id: None)(printer_id),
         origin=origin,
+        listed=archive_listing.is_listed(archive),
     )
     _forget_unbound_user_stop(printer_id)
     if bound.archive_id == archive.id:

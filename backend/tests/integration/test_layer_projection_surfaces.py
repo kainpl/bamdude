@@ -36,7 +36,12 @@ async def live(db_session, printer_factory, storage, monkeypatch):
     push(c, gcode_state="RUNNING", gcode_file="fixture.gcode", subtask_id="200", layer_num=0, mc_percent=10)
     data = events[-1]
     bind_prepared_print_run(
-        m, printer_id=p.id, archive_id=a.id, archive_identity=a.recovery_identity, expected_submission_id="200"
+        m,
+        printer_id=p.id,
+        archive_id=a.id,
+        archive_identity=a.recovery_identity,
+        expected_submission_id="200",
+        listed=True,
     )
     assert resolve_layer_pair(m, p.id).source == "unknown"
     admission = claim_print_start(m, p.id, data)

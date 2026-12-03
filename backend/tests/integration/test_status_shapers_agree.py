@@ -182,6 +182,7 @@ class TestTheSevenPushedFields:
             archive_identity="identity-4711",
             client_generation=None,
             origin="dispatch",
+            listed=True,
         )
         try:
             ws = printer_state_to_dict(state, printer.id, printer.model)

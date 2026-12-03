@@ -627,6 +627,7 @@ class TestPlateClearGate:
                 queue_item_id=41,
                 origin="dispatch",
                 archive_identity=archive.recovery_identity,
+                listed=True,
             )
             mock_notif.on_print_complete = AsyncMock()
             mock_plug.on_print_complete = AsyncMock()

@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import and_, select, update
 
 from backend.app.models.archive import PrintArchive
+from backend.app.services import archive_listing
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ def is_unchecked(archive: PrintArchive) -> bool:
         archive.status == "completed"
         and archive.outcome_checked_at is None
         and archive.deleted_at is None
-        and not archive.is_calibration
+        and archive_listing.is_listed(archive)
     )
 
 
@@ -67,7 +68,7 @@ def unchecked_clause():
         PrintArchive.status == "completed",
         PrintArchive.outcome_checked_at.is_(None),
         PrintArchive.deleted_at.is_(None),
-        PrintArchive.is_calibration.is_not(True),
+        archive_listing.listed_archive_clause(),
     )
 
 

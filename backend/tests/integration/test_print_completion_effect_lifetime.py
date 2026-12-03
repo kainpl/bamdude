@@ -199,6 +199,7 @@ async def test_actual_completion_backgrounds_run_after_callback(
         claim_started_at=row.started_at,
         observed_subtask_id="81",
         archive_identity=archive.recovery_identity,
+        listed=True,
     )
     monkeypatch.setattr(main, "printer_manager", manager)
     monkeypatch.setattr(main, "async_session", factory)
@@ -301,7 +302,9 @@ async def test_prepared_dispatch_first_start_notifies_once(
     monkeypatch.setattr(main, "_capture_timelapse_baseline_at_start", AsyncMock())
     notify = AsyncMock()
     monkeypatch.setattr(main, "_send_print_start_notification", notify)
-    bind_prepared_print_run(manager, printer_id=printer.id, archive_id=archive.id, expected_submission_id="1171250830")
+    bind_prepared_print_run(
+        manager, printer_id=printer.id, archive_id=archive.id, expected_submission_id="1171250830", listed=True
+    )
     main.register_expected_print(printer.id, archive.filename, archive.id)
     data = {"filename": archive.filename, "subtask_name": archive.print_name, "subtask_id": "1171250830"}
     try:
@@ -346,7 +349,7 @@ async def test_unarchived_successor_can_finish_while_old_archive_consumers_remai
     monkeypatch.setattr(main, "async_session", factory)
     monkeypatch.setattr("backend.app.core.database.async_session", factory)
     manager = PrinterManager()
-    bind_print_run(manager, printer_id=1, archive_id=80, observed_subtask_id="80")
+    bind_print_run(manager, printer_id=1, archive_id=80, observed_subtask_id="80", listed=True)
     begin_print_run_finishing(manager, 1, 80)
     start = claim_print_start(manager, 1, {"subtask_id": "81"})
     finish_print_start(manager, 1, start)

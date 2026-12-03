@@ -22,7 +22,7 @@ from backend.app.services.printer_manager import PrinterManager
 
 def test_same_archive_enriches_binding_without_new_sequence():
     manager = PrinterManager()
-    first = bind_print_run(manager, printer_id=7, archive_id=41, origin="dispatch")
+    first = bind_print_run(manager, printer_id=7, archive_id=41, origin="dispatch", listed=True)
     enriched = bind_print_run(
         manager,
         printer_id=7,
@@ -32,6 +32,7 @@ def test_same_archive_enriches_binding_without_new_sequence():
         observed_subtask_id="73",
         client_generation=2,
         origin="own",
+        listed=True,
     )
 
     assert enriched.sequence == first.sequence
@@ -44,9 +45,9 @@ def test_new_attempt_on_same_archive_revokes_the_old_token():
     from backend.app.services.print_run_binding import effect_token_for_run, print_effect_is_current
 
     manager = PrinterManager()
-    old = bind_print_run(manager, printer_id=7, archive_id=41, observed_subtask_id="73")
+    old = bind_print_run(manager, printer_id=7, archive_id=41, observed_subtask_id="73", listed=True)
     token = effect_token_for_run(old)
-    new = bind_print_run(manager, printer_id=7, archive_id=41, observed_subtask_id="74")
+    new = bind_print_run(manager, printer_id=7, archive_id=41, observed_subtask_id="74", listed=True)
     assert new.effect_generation != old.effect_generation
     assert not print_effect_is_current(manager, token)
     discard_print_run(manager, 7, 41, sequence=old.sequence)
@@ -61,12 +62,14 @@ def test_dispatch_intent_stays_distinct_from_printer_observation():
         archive_id=41,
         expected_submission_id="73",
         origin="dispatch",
+        listed=True,
     )
     observed = bind_print_run(
         manager,
         printer_id=7,
         archive_id=41,
         observed_subtask_id="73",
+        listed=True,
     )
 
     assert bound.expected_submission_id == "73"
@@ -79,9 +82,9 @@ def test_dispatch_intent_stays_distinct_from_printer_observation():
 
 def test_finishing_a_cannot_discard_new_current_b():
     manager = PrinterManager()
-    bind_print_run(manager, printer_id=7, archive_id=41)
+    bind_print_run(manager, printer_id=7, archive_id=41, listed=True)
     finishing_a = begin_print_run_finishing(manager, 7, 41)
-    bound_b = bind_print_run(manager, printer_id=7, archive_id=42)
+    bound_b = bind_print_run(manager, printer_id=7, archive_id=42, listed=True)
 
     discard_print_run(manager, 7, 41)
 
@@ -91,7 +94,7 @@ def test_finishing_a_cannot_discard_new_current_b():
 
 def test_finishing_registry_keeps_the_exact_terminal_run_address():
     manager = PrinterManager()
-    bind_print_run(manager, printer_id=7, archive_id=41, observed_subtask_id="91")
+    bind_print_run(manager, printer_id=7, archive_id=41, observed_subtask_id="91", listed=True)
 
     begin_print_run_finishing(manager, 7, 41)
 
@@ -100,19 +103,19 @@ def test_finishing_registry_keeps_the_exact_terminal_run_address():
 
 def test_finishing_a_cannot_touch_printer_effects_after_b_starts():
     manager = PrinterManager()
-    bind_print_run(manager, printer_id=7, archive_id=41)
+    bind_print_run(manager, printer_id=7, archive_id=41, listed=True)
     begin_print_run_finishing(manager, 7, 41)
 
     assert completion_effects_are_owned(manager, 7, 41)
 
-    bind_print_run(manager, printer_id=7, archive_id=42)
+    bind_print_run(manager, printer_id=7, archive_id=42, listed=True)
 
     assert not completion_effects_are_owned(manager, 7, 41)
 
 
 def test_pending_b_start_vetoes_printer_effects_for_finishing_a():
     manager = PrinterManager()
-    bind_print_run(manager, printer_id=7, archive_id=41)
+    bind_print_run(manager, printer_id=7, archive_id=41, listed=True)
     begin_print_run_finishing(manager, 7, 41)
     begin_print_start_resolution(manager, 7, {"subtask_id": "92"})
 
@@ -121,9 +124,9 @@ def test_pending_b_start_vetoes_printer_effects_for_finishing_a():
 
 def test_finishing_a_never_regains_effects_after_b_finishes():
     manager = PrinterManager()
-    bind_print_run(manager, printer_id=7, archive_id=41)
+    bind_print_run(manager, printer_id=7, archive_id=41, listed=True)
     begin_print_run_finishing(manager, 7, 41)
-    bind_print_run(manager, printer_id=7, archive_id=42)
+    bind_print_run(manager, printer_id=7, archive_id=42, listed=True)
     begin_print_run_finishing(manager, 7, 42)
     discard_print_run(manager, 7, 42)
 
@@ -132,7 +135,7 @@ def test_finishing_a_never_regains_effects_after_b_finishes():
 
 def test_idless_start_permanently_revokes_finishing_a():
     manager = PrinterManager()
-    bind_print_run(manager, printer_id=7, archive_id=41)
+    bind_print_run(manager, printer_id=7, archive_id=41, listed=True)
     begin_print_run_finishing(manager, 7, 41)
     sequence = begin_print_start_resolution(manager, 7, {"subtask_id": "0"})
 
@@ -179,7 +182,9 @@ async def test_duplicate_terminal_in_finishing_never_enters_legacy_name_fallback
 
     printer_id = 991_001
     archive_id = 991_002
-    bind_print_run(main.printer_manager, printer_id=printer_id, archive_id=archive_id, observed_subtask_id="91")
+    bind_print_run(
+        main.printer_manager, printer_id=printer_id, archive_id=archive_id, observed_subtask_id="91", listed=True
+    )
     begin_print_run_finishing(main.printer_manager, printer_id, archive_id)
     legacy_fallback = AsyncMock(return_value=False)
     monkeypatch.setattr(main, "_completion_conflicts_with_active_queue", legacy_fallback)
@@ -225,7 +230,7 @@ def test_archive_binding_replays_only_its_matching_pending_terminal(monkeypatch)
     from backend.app.services import print_file_analysis
 
     printer_id = 991_004
-    archive = SimpleNamespace(id=991_005, subtask_id="94", file_path=None, plate_index=None)
+    archive = SimpleNamespace(id=991_005, subtask_id="94", file_path=None, plate_index=None, is_calibration=False)
     sequence = begin_print_start_resolution(main.printer_manager, printer_id, {"subtask_id": "94"})
     defer_matching_terminal_during_start(main.printer_manager, printer_id, {"subtask_id": "94", "status": "completed"})
     scheduled = []
@@ -270,7 +275,7 @@ async def test_expired_pending_terminal_replays_legacy_resolution_once(monkeypat
 
 def test_prepared_a_cannot_replace_observed_b():
     manager = PrinterManager()
-    observed_b = bind_print_run(manager, printer_id=7, archive_id=42, observed_subtask_id="92")
+    observed_b = bind_print_run(manager, printer_id=7, archive_id=42, observed_subtask_id="92", listed=True)
 
     prepared_a = bind_prepared_print_run(
         manager,
@@ -278,6 +283,7 @@ def test_prepared_a_cannot_replace_observed_b():
         archive_id=41,
         queue_item_id=13,
         expected_submission_id="91",
+        listed=True,
     )
 
     assert prepared_a is None
@@ -286,8 +292,8 @@ def test_prepared_a_cannot_replace_observed_b():
 
 def test_repeated_filename_is_not_part_of_run_identity():
     manager = PrinterManager()
-    first = bind_print_run(manager, printer_id=7, archive_id=41, observed_subtask_id="11")
-    second = bind_print_run(manager, printer_id=7, archive_id=42, observed_subtask_id="12")
+    first = bind_print_run(manager, printer_id=7, archive_id=41, observed_subtask_id="11", listed=True)
+    second = bind_print_run(manager, printer_id=7, archive_id=42, observed_subtask_id="12", listed=True)
 
     assert first.archive_id != second.archive_id
     assert first.sequence != second.sequence

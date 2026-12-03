@@ -684,7 +684,9 @@ def watched_no_more(printer_id, archive_id):
     from backend.app.services.print_run_binding import bind_prepared_print_run
     from backend.app.services.printer_manager import printer_manager
 
-    assert bind_prepared_print_run(printer_manager, printer_id=printer_id, archive_id=archive_id) is not None
+    assert (
+        bind_prepared_print_run(printer_manager, printer_id=printer_id, archive_id=archive_id, listed=True) is not None
+    )
     bd.mark_unobserved(archive_id)
 
 
@@ -756,9 +758,11 @@ async def test_info_offers_no_close_of_an_unwatched_attempt_without_an_idle_prin
         db_session, printer_factory, archive_factory, phase="sent", boot="this-boot"
     )
     if case == "still_watched":
-        bind_print_run(printer_manager, printer_id=printer.id, archive_id=archive.id, origin="dispatch")
+        bind_print_run(printer_manager, printer_id=printer.id, archive_id=archive.id, origin="dispatch", listed=True)
     elif case == "another_run":
-        bind_print_run(printer_manager, printer_id=printer.id, archive_id=archive.id + 1000, origin="external")
+        bind_print_run(
+            printer_manager, printer_id=printer.id, archive_id=archive.id + 1000, origin="external", listed=True
+        )
         bd.mark_unobserved(archive.id)
     else:
         watched_no_more(printer.id, archive.id)

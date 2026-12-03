@@ -59,6 +59,7 @@ def bound():
             archive_id=archive_id,
             archive_identity=identity,
             origin="dispatch",
+            listed=True,
         )
         made.append((printer_id, archive_id))
 

@@ -75,6 +75,7 @@ async def a_bound_printing_run(db, printer_factory, archive_factory, *, extra=No
             queue_item_id=item.id,
             claim_started_at=started,
             expected_submission_id="111",
+            listed=True,
         )
         assert run is not None
     return SimpleNamespace(printer_id=printer_id, archive_id=archive.id, item_id=item.id, run=run, started=started)
@@ -150,7 +151,7 @@ async def test_an_archive_already_terminal_on_entry_is_not_released(
 async def test_a_binding_of_another_archive_is_not_released(db_session, printer_factory, archive_factory, sweep_db):
     a = await a_bound_printing_run(db_session, printer_factory, archive_factory, bind=False)
     other = prb.bind_print_run(
-        printer_manager, printer_id=a.printer_id, archive_id=a.archive_id + 1000, origin="dispatch"
+        printer_manager, printer_id=a.printer_id, archive_id=a.archive_id + 1000, origin="dispatch", listed=True
     )
 
     await sweep(a)
@@ -171,6 +172,7 @@ async def test_the_same_archive_id_under_another_claim_is_not_released(
         queue_item_id=a.item_id + 500,
         claim_started_at=a.started,
         expected_submission_id="222",
+        listed=True,
     )
 
     await sweep(a)
@@ -269,7 +271,7 @@ def _same_fields_new_object(pid):
 
 
 def _run_b(pid):
-    prb.bind_print_run(printer_manager, printer_id=pid, archive_id=888_001, origin="external")
+    prb.bind_print_run(printer_manager, printer_id=pid, archive_id=888_001, origin="external", listed=True)
 
 
 def _reconnect(pid):
@@ -375,7 +377,9 @@ async def test_a_second_sweep_and_a_late_terminal_replay_nothing(
     assert token.generation == a.run.effect_generation
     assert not prb.accept_unbound_completion(printer_manager, token)  # the late terminal of A is a duplicate
 
-    b = prb.bind_print_run(printer_manager, printer_id=a.printer_id, archive_id=a.archive_id + 1, origin="external")
+    b = prb.bind_print_run(
+        printer_manager, printer_id=a.printer_id, archive_id=a.archive_id + 1, origin="external", listed=True
+    )
     await sweep(a)  # nothing printing any more: B is left alone
     assert prb.current_print_run(printer_manager, a.printer_id) is b
     assert b.effect_generation > a.run.effect_generation
@@ -429,6 +433,7 @@ async def test_after_its_own_close_the_pending_job_starts_on_the_next_tick(
         queue_item_id=item.id,
         claim_started_at=started,
         expected_submission_id="111",
+        listed=True,
     )
     assert run is not None
 
@@ -535,6 +540,7 @@ async def test_a_claim_without_its_start_proves_nothing(db_session, printer_fact
         queue_item_id=a.item_id,
         claim_started_at=None,
         expected_submission_id="different-run",
+        listed=True,
     )
     assert run.claim_started_at is None and run.observed_subtask_id is None
 

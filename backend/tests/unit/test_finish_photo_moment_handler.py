@@ -53,7 +53,7 @@ def _clear_cache(monkeypatch):
 
     manager = PrinterManager()
     for printer_id in (3, 7):
-        bind_print_run(manager, printer_id=printer_id, archive_id=printer_id)
+        bind_print_run(manager, printer_id=printer_id, archive_id=printer_id, listed=True)
     monkeypatch.setattr(main_module, "printer_manager", manager)
     _stage22_finish_frames.clear()
     main_module._stage22_finish_in_flight.clear()

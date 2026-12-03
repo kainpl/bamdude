@@ -101,6 +101,7 @@ async def a_finished_run_held_over_a_pending_job(
         queue_item_id=item.id,
         claim_started_at=started,
         expected_submission_id="111",
+        listed=True,
     )
     assert run is not None
     register(printer_id, {"selected_macro_ids": []})

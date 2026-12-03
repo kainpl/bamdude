@@ -108,7 +108,7 @@ async def test_a_receiver_bound_during_the_copy_calls_the_move_off(
     assert current_print_run(printer_manager, receiver_id) is None
 
     async def context_arrives(_session):
-        bind_print_run(printer_manager, printer_id=receiver_id, archive_id=900_001)
+        bind_print_run(printer_manager, printer_id=receiver_id, archive_id=900_001, listed=True)
 
     done = _after_copy(monkeypatch, test_engine, context_arrives if change else None)
     p_elig, p_sched = _live(farm)

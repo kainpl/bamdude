@@ -273,7 +273,7 @@ async def test_postcommit_release_failure_does_not_hide_committed_close(
 
         @event.listens_for(CommitSuccessor, "after_commit")
         def install_successor(_session):
-            bind_print_run(printer_manager, printer_id=printer.id, archive_id=archive.id + 1000)
+            bind_print_run(printer_manager, printer_id=printer.id, archive_id=archive.id + 1000, listed=True)
             sessions[printer.id] = usage_tracker.PrintSession(
                 printer.id, "new", datetime.now(timezone.utc), archive_identity="new-execution"
             )

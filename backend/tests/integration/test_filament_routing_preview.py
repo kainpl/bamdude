@@ -36,7 +36,7 @@ async def test_preview_does_not_count_a_bound_idle_printer_as_ready(
 
     before = await group()
     assert (before["total"], before["compatible"], before["ready"]) == (1, 1, 1)
-    held = bind_print_run(printer_manager, printer_id=printer.id, archive_id=900_001)
+    held = bind_print_run(printer_manager, printer_id=printer.id, archive_id=900_001, listed=True)
     after = await group()
     assert (after["total"], after["compatible"], after["ready"]) == (1, 1, 0)
     assert current_print_run(printer_manager, printer.id) is held

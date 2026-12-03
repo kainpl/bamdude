@@ -35,6 +35,7 @@ from backend.app.models.printer import Printer
 # dispatch that dies before reaching the local import would raise NameError
 # from inside the cleanup — masking the real exception.
 from backend.app.services import (
+    archive_listing,
     dispatch_phase,
     dispatch_stall_tracker,
     job_lineage,
@@ -3296,6 +3297,7 @@ class BackgroundDispatchService:
                     claim_started_at=job.claim_started_at,
                     expected_submission_id=submission_id,
                     client_generation=printer_manager.current_client_generation(job.printer_id),
+                    listed=archive_listing.is_listed(archive),
                 )
                 if prepared_run is None:
                     # An external/other current run acquired the printer while
@@ -4365,6 +4367,7 @@ class BackgroundDispatchService:
                     claim_started_at=job.claim_started_at,
                     expected_submission_id=submission_id,
                     client_generation=printer_manager.current_client_generation(job.printer_id),
+                    listed=archive_listing.is_listed(archive),
                 )
                 if prepared_run is None:
                     # See the reprint branch: B won while A prepared, so A

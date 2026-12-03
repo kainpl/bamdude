@@ -159,6 +159,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 - **A print door asks the content, in one function** (`sliced_source_refusal` / `archive_source_refusal`), never the extension. Vault: `inv-print-doors-ask-the-content`.
 - **An archive's printer and its running status are facts, not editable fields.** Every physical print is one archive row (`test_every_print_is_archived.py`).
 - **A print's wear cost has one writer and is stamped only at a measured end** (`services/wear_cost.py`); NULL, never 0. Vault: `inv-wear-cost-one-writer`.
+- **A calibration row is the run's identity, not an archive entry.** A wizard calibration print is, for a person, what a Bambu Studio calibration is: not in the archive, silent; its row stays for the machinery (binding, completion, reconciliation, queue) and its filament is charged. One home, `services/archive_listing.py` (`listed_archive_clause`, `is_listed`, `run_is_listed` — the fact on `PrintRunBinding.listed`, required at every bind — `unlisted_column`); nothing else reads `PrintArchive.is_calibration`. Guard: `test_calibration_row_is_run_identity.py`. Vault: `inv-calibration-row-is-run-identity`.
 - **«Result not checked» is a mark with one writer, never a verdict** (`services/archive_outcome.py`). Fitness is the defect count; upstream's Good/Reject is rejected. Vault: `inv-outcome-checked-is-a-mark-not-a-verdict`.
 
 ### Queue and dispatch · [full text](docs/development/invariants/queue.md)

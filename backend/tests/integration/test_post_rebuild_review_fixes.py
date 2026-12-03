@@ -157,6 +157,7 @@ async def test_a_print_seen_starting_marks_its_attempt_accepted(
             archive_id=archive_id,
             archive_identity=archive.recovery_identity,
             expected_submission_id="77",
+            listed=True,
         )
 
     await print_starts(test_engine, monkeypatch, printer.id)
