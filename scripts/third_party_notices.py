@@ -126,12 +126,26 @@ def _node_platform() -> str:
     )
 
 
-def _component_version(component: dict, node_manifest: Path) -> str:
+def _ffmpeg_version(payload_root: Path) -> str:
+    """The version the staged ffmpeg.exe reports: the installer takes BtbN's newest build, so only it knows."""
+    binary = payload_root / "bin" / "ffmpeg.exe"
+    if not binary.is_file():
+        raise NoticesError(f"FFmpeg: no {binary}")
+    banner = subprocess.run([str(binary), "-version"], check=True, capture_output=True, text=True).stdout
+    match = re.match(r"ffmpeg version (\S+)", banner)
+    if not match:
+        raise NoticesError(f"FFmpeg: no version in the output of {binary} -version")
+    return match.group(1)
+
+
+def _component_version(component: dict, node_manifest: Path, payload_root: Path) -> str:
     source = component.get("version_from")
     if source is None:
         return component["version"]
     if source == "python":
         return platform.python_version()
+    if source == "ffmpeg":
+        return _ffmpeg_version(payload_root)
     if source == "node":
         manifest = json.loads(node_manifest.read_text(encoding="utf-8"))
         url = manifest["platforms"][_node_platform()]["url"]
@@ -160,7 +174,7 @@ def components(spec: dict, target: str, payload_root: Path, licensing: Path, nod
         out.append(
             {
                 "name": component["name"],
-                "version": _component_version(component, node_manifest),
+                "version": _component_version(component, node_manifest, payload_root),
                 "license": component["license"],
                 "where": _per_platform(component.get("where", ""), target) or "",
                 "source": component.get("source", ""),

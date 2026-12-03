@@ -21,11 +21,11 @@
     },
     {
       "name": "FFmpeg",
-      "version": "8.1.4",
+      "version_from": "ffmpeg",
       "license": "GPL-3.0-or-later (a build with GPL libraries; libx264 among them)",
       "platforms": ["windows"],
       "where": {"windows": "bin\\ffmpeg.exe, bin\\ffprobe.exe"},
-      "source": "FFmpeg 8.1.4: https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz (git tag n8.1.4 of https://git.ffmpeg.org/ffmpeg.git). The binaries are the win64-gpl build of BtbN/FFmpeg-Builds, autobuild-2026-12-03-12-48, commit 451e14d68f79cb7aa7916ff7f50961fc306ffb1f: https://github.com/BtbN/FFmpeg-Builds/tree/451e14d68f79cb7aa7916ff7f50961fc306ffb1f - its scripts.d/ names the exact source of every library built in. BamDude's copy of that archive: https://github.com/kainpl/bamdude/releases/tag/ffmpeg-win64-n8.1.4",
+      "source": "FFmpeg: https://git.ffmpeg.org/ffmpeg.git at what the version above names: the tag n<release> or, for N-<number>-g<commit>, that commit. The binaries are the win64-gpl build of BtbN/FFmpeg-Builds (https://github.com/BtbN/FFmpeg-Builds) of the same date; its scripts.d/ names the source of every library built in.",
       "texts": ["texts/GPL-3.0.txt"]
     },
     {

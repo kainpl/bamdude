@@ -115,3 +115,24 @@ def test_the_shipped_component_list_is_complete():
         if not name.startswith("_"):
             assert all((LICENSING / t).is_file() for t in texts), name
     assert (LICENSING / "texts" / "source-offer.txt").is_file()
+
+
+def test_the_windows_ffmpeg_version_is_read_from_the_staged_binary(tmp_path, monkeypatch):
+    """The installer takes BtbN's newest build, so the notices name what ffmpeg.exe itself reports."""
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "ffmpeg.exe").write_bytes(b"")
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        return notices.subprocess.CompletedProcess(argv, 0, "ffmpeg version N-122000-gabc1234-20261203 Copyright\n", "")
+
+    monkeypatch.setattr(notices.subprocess, "run", fake_run)
+    component = {"name": "FFmpeg", "version_from": "ffmpeg"}
+    assert notices._component_version(component, Path("unused"), tmp_path) == "N-122000-gabc1234-20261203"
+    assert calls == [[str(tmp_path / "bin" / "ffmpeg.exe"), "-version"]]
+
+
+def test_no_staged_ffmpeg_stops_the_build(tmp_path):
+    with pytest.raises(notices.NoticesError, match="ffmpeg.exe"):
+        notices._component_version({"name": "FFmpeg", "version_from": "ffmpeg"}, Path("unused"), tmp_path)

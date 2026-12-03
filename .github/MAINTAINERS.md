@@ -131,10 +131,8 @@ Rules that came from shipping it wrong:
 - **Titles are one format, no subtitles.** Drift check — empty output is good:
   ```bash
   gh release list --limit 100 --json tagName,name,isPrerelease \
-    --jq '.[] | select(.tagName | startswith("v")) | select(.name != ("BamDude " + .tagName + (if .isPrerelease then " (pre-release)" else "" end)))'
+    --jq '.[] | select(.name != ("BamDude " + .tagName + (if .isPrerelease then " (pre-release)" else "" end)))'
   ```
-  Only `v*` tags are BamDude releases; `ffmpeg-win64-*` holds the Windows
-  installer's ffmpeg archive (`installers/windows/build.py`).
   `gh release edit <tag> --title` fixes a title in place; it touches no tag,
   image or asset.
 - Release notes link the CHANGELOG at `/blob/<tag>/CHANGELOG.md`, never

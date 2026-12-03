@@ -23,18 +23,8 @@ What goes into the file:
 `texts/source-offer.txt` is the written offer for the GPL and LGPL parts
 distributed as binaries; each such part names where its source is.
 
-## Updating the Windows ffmpeg
+## The Windows ffmpeg
 
-The installer takes one named BtbN build (`win64-gpl` of an FFmpeg release)
-from BamDude's own release `ffmpeg-win64-n<version>`, because BtbN deletes its
-dated builds:
-
-1. Pick the `ffmpeg-n<version>-win64-gpl-<branch>.zip` of a dated BtbN
-   `autobuild-*` release; note the release's commit
-   (`gh api repos/BtbN/FFmpeg-Builds/git/ref/tags/<autobuild-tag>`).
-2. Create the release `ffmpeg-win64-n<version>` in kainpl/bamdude (not a
-   pre-release, `--latest=false`) and upload that zip unchanged.
-3. Change `FFMPEG_VERSION`, `FFMPEG_ARCHIVE` and `FFMPEG_SHA256` in
-   `installers/windows/build.py`, and the FFmpeg entry of `components.json`
-   (version, BtbN tag and commit). `test_windows_ffmpeg_pin.py` holds the two
-   together.
+`installers/windows/build.py` takes BtbN's rolling `win64-gpl` build, the newest
+when the installer is built; the generator reads its version from the staged
+`bin/ffmpeg.exe -version`, so the notices name the build that shipped.

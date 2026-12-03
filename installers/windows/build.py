@@ -13,7 +13,7 @@ Steps:
     5. Build the React frontend (``frontend/npm run build``)
     6. Stage backend source + frontend bundle
     7. Stage the vendored NSSM
-    8. Download the pinned ffmpeg build (checked against its sha256)
+    8. Download ffmpeg static build for Windows
     9. Write LICENSE and THIRD_PARTY_NOTICES.txt into the install root
    10. Print "ready for ISCC" message
 
@@ -27,7 +27,6 @@ to produce the final installer .exe under ``build/output/``.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import http.client
 import json
 import os
@@ -77,15 +76,9 @@ PYTHON_EMBED_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/python-{
 #   f689ee9af94b00e9e3f0bb072b34caaf207f32dcb4f5782fc9ca351df9a06c97
 NSSM_VERSION = "2.24"
 
-# ffmpeg: the win64-gpl build of BtbN/FFmpeg-Builds for the FFmpeg 8.1.4 release (BtbN autobuild-2026-12-03-12-48,
-# commit 451e14d68f79cb7aa7916ff7f50961fc306ffb1f). GPL because timelapses are encoded with libx264. Served from
-# BamDude's own release, not BtbN's: BtbN deletes its dated builds, and a moving "latest" is not a build anyone can
-# name the source of. The sha256 is checked on every build, a cached archive included. licensing/components.json
-# names the same version and where its source is; a new pin changes both (test_windows_ffmpeg_pin.py).
-FFMPEG_VERSION = "8.1.4"
-FFMPEG_ARCHIVE = "ffmpeg-n8.1.4-win64-gpl-8.1.zip"
-FFMPEG_URL = f"https://github.com/kainpl/bamdude/releases/download/ffmpeg-win64-n{FFMPEG_VERSION}/{FFMPEG_ARCHIVE}"
-FFMPEG_SHA256 = "c20a76695d3f14e1a2fb5923782522d58ebda1937ec97c077ae39a5b388aa517"
+# ffmpeg static build: BtbN's rolling win64-gpl build, the newest when the installer is built. The notices read
+# its version from the staged ffmpeg.exe (scripts/third_party_notices.py), so they name the build that shipped.
+FFMPEG_URL = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
 
 # get-pip.py for bootstrapping pip into the embedded distribution
 GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
@@ -163,28 +156,6 @@ def download(url: str, dest: Path) -> Path:
         time.sleep(pause)
 
     raise AssertionError("unreachable")  # pragma: no cover
-
-
-def sha256_of(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def download_verified(url: str, dest: Path, sha256: str) -> Path:
-    """``download`` for a pinned archive: a cached copy with other bytes is fetched again, a fetched one with other
-    bytes stops the build."""
-    if dest.exists() and sha256_of(dest) != sha256:
-        log(f"cached {dest.name} is not the pinned archive - downloading it again")
-        dest.unlink()
-    download(url, dest)
-    actual = sha256_of(dest)
-    if actual != sha256:
-        dest.unlink()
-        raise RuntimeError(f"{dest.name}: sha256 {actual} is not the pinned {sha256}")
-    return dest
 
 
 def unzip(zip_path: Path, dest: Path) -> None:
@@ -477,17 +448,15 @@ def stage_nssm() -> None:
 def stage_ffmpeg() -> None:
     target = STAGING / "bin"
     target.mkdir(parents=True, exist_ok=True)
-    zip_path = download_verified(FFMPEG_URL, DOWNLOADS / FFMPEG_ARCHIVE, FFMPEG_SHA256)
-    # Extracted afresh from the verified archive every time: a directory left by an earlier pin is not this one.
+    zip_path = download(FFMPEG_URL, DOWNLOADS / "ffmpeg-win64-gpl.zip")
     extract = DOWNLOADS / "ffmpeg-extracted"
-    if extract.exists():
-        shutil.rmtree(extract)
-    unzip(zip_path, extract)
+    if not extract.exists():
+        unzip(zip_path, extract)
     # ffprobe is used by the camera and timelapse paths: both are required.
     for exe in ("ffmpeg.exe", "ffprobe.exe"):
         src = next(extract.rglob(f"bin/{exe}"), None)
         if src is None:
-            raise RuntimeError(f"{FFMPEG_ARCHIVE} has no bin/{exe}")
+            raise RuntimeError(f"{zip_path.name} has no bin/{exe}")
         log(f"staging {exe} from {src}")
         shutil.copy(src, target / exe)
 
