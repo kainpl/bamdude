@@ -65,18 +65,17 @@ async def send_macro_and_await_ack(
     wrapped = wrap_macro_gcode(gcode, model)
     client.state.macro_executing = macro_name
 
-    sent = client.send_gcode(wrapped)
-    if not sent:
+    # Wait for printer ACK (typically < 200 ms; 5 s hard ceiling). The listener is
+    # registered under the command's own sequence id before the publish: an answer
+    # can arrive while publish() is still returning, and one registered after it
+    # would miss the ACK and report a timeout for a macro the printer accepted.
+    ack_event = threading.Event()
+    ack_result: dict = {"success": False, "reason": ""}
+    seq_id = client.send_gcode_awaiting_ack(wrapped, ack_event, ack_result)
+    if seq_id is None:
         client.state.macro_executing = None
         logger.warning("[MACRO-EXEC] Failed to send macro '%s' — MQTT not connected", macro_name)
         return False, "Failed to send gcode — MQTT not connected"
-
-    seq_id = str(client._sequence_id)
-
-    # Wait for printer ACK (typically < 200 ms; 5 s hard ceiling).
-    ack_event = threading.Event()
-    ack_result: dict = {"success": False, "reason": ""}
-    client.register_ack_listener(seq_id, ack_event, ack_result)
 
     try:
         await asyncio.to_thread(ack_event.wait, 5.0)

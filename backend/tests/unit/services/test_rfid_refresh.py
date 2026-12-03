@@ -28,6 +28,8 @@ def _client(model: str, *, state: str = "IDLE", new_protocol: bool = False) -> B
     c = BambuMQTTClient(ip_address="192.168.1.100", serial_number="TEST123", access_code="12345678")
     c.model = model
     c._client = MagicMock()
+    # What paho returns for a publish it took (rc 0); send_gcode reads it.
+    c._client.publish.return_value = MagicMock(rc=0, mid=1)
     c.state.connected = True
     c.state.state = state
     c.state.tray_now = 255

@@ -11606,11 +11606,16 @@ class BambuMQTTClient:
         response_seq_id = str(data.get("sequence_id", "")) or None
         filaments = data.get("filaments", [])
 
-        # Correlate by the sequence_id we sent. Falling back to the nozzle only
-        # when the firmware did not echo one back keeps older firmware working
-        # without giving up per-request routing on the firmware that does — and
-        # the nozzle fallback is exactly what could not tell two concurrent
-        # requests apart, so it must stay the *fallback*, never the primary.
+        # Correlate by the sequence_id we sent; otherwise by the nozzle diameter —
+        # whatever id the frame carries, an absent one (older firmware) or
+        # somebody else's (another request, the slicer's, the printer's own
+        # broadcast). ⚠️ That is deliberate, not a loose match: a table for a
+        # diameter is the printer's one table for it, whoever asked, and
+        # BambuStudio does not compare the id at all — it takes the next
+        # ``extrusion_cali_get`` answer for the request at the head of its queue
+        # (``DevCalib::ExtrusionCalibGetTableParse``). The nozzle fallback cannot
+        # tell two concurrent requests apart, so it stays the *fallback*, never
+        # the primary.
         waiter_key: str | None = None
         if response_seq_id and response_seq_id in self._kprofile_waiters:
             waiter_key = response_seq_id
@@ -12621,23 +12626,52 @@ class BambuMQTTClient:
             gcode: G-code command(s) to send
 
         Returns:
-            True if command was sent, False otherwise
+            True if paho accepted the publish, False otherwise
         """
+        return self._publish_gcode(gcode) is not None
+
+    def send_gcode_awaiting_ack(self, gcode: str, event: threading.Event, result: dict) -> str | None:
+        """``send_gcode`` for a caller that waits for the printer's answer; returns the sequence id or None.
+
+        The ACK listener is registered under the command's own sequence id BEFORE the publish: the
+        answer arrives on paho's thread and can beat the return of ``publish``, and a listener
+        registered after it would miss an answer that already came. A refused publish removes the
+        listener again.
+        """
+        return self._publish_gcode(gcode, ack=(event, result))
+
+    def _publish_gcode(self, gcode: str, ack: tuple[threading.Event, dict] | None = None) -> str | None:
         if not self._client or not self.state.connected:
             logger.warning("[%s] Cannot send G-code: not connected", self.serial_number)
-            return False
+            return None
 
         self._sequence_id += 1
-        command = {"print": {"command": "gcode_line", "param": gcode, "sequence_id": str(self._sequence_id)}}
+        seq = str(self._sequence_id)
+        if ack is not None:
+            self._ack_listeners[seq] = ack
+        command = {"print": {"command": "gcode_line", "param": gcode, "sequence_id": seq}}
         info = self.send_command(command)
+        rc = getattr(info, "rc", None)
+        if rc != mqtt.MQTT_ERR_SUCCESS:
+            # ⚠️ Not sent is not "sent later". paho queues a QoS 1 publish it could not
+            # hand to the socket (rc 4, no connection), and the connect handler drains
+            # that queue — so the command would never arrive; were it to, it would be a
+            # command delivered after its moment. Withdraw it now and say so.
+            mid = getattr(info, "mid", None)
+            if mid is not None:
+                _drop_queued_message(self._client, mid)
+            if ack is not None:
+                self._ack_listeners.pop(seq, None)
+            logger.warning("[%s] G-code not sent (seq=%s, rc=%s): %s...", self.serial_number, seq, rc, gcode[:50])
+            return None
         # Remember which paho packet carries this sequence, so the printer's own
         # acknowledgement can retire it from the retry queue. Bounded: one entry
         # per in-flight command, removed on its ACK and cleared on connect.
         mid = getattr(info, "mid", None)
         if mid is not None:
-            self._mid_by_sequence[str(self._sequence_id)] = mid
-        logger.debug("[%s] Sent G-code (seq=%d): %s...", self.serial_number, self._sequence_id, gcode[:50])
-        return True
+            self._mid_by_sequence[seq] = mid
+        logger.debug("[%s] Sent G-code (seq=%s): %s...", self.serial_number, seq, gcode[:50])
+        return seq
 
     def register_ack_listener(self, seq_id: str, event: threading.Event, result: dict):
         """Register a one-shot ACK listener for a gcode_line command.
@@ -13620,15 +13654,15 @@ class BambuMQTTClient:
         logger.info("[%s] RFID re-read: ams_get_rfid AMS %s slot %s seq=%s", self.serial_number, ams_id, tray_id, seq)
         return seq
 
-    def _publish_rfid_gcode(self, ams_id: int, tray_id: int) -> str:
-        """Publish the legacy re-read gcode exactly as BambuStudio writes it; return its sequence id."""
+    def _publish_rfid_gcode(self, ams_id: int, tray_id: int) -> str | None:
+        """Publish the legacy re-read gcode exactly as BambuStudio writes it; its sequence id, None if not sent."""
         tray_index = legacy_tray_index(ams_id, tray_id)
-        seq = str(self._sequence_id + 1)
         event, result = threading.Event(), {"success": False, "reason": ""}
-        self.register_ack_listener(seq, event, result)
-        self._rfid_gcode_acks[seq] = (event, result)
         # ``command_ams_refresh_rfid``: "M620 R%1% \n" — the space and the newline are BambuStudio's.
-        self.send_gcode(f"M620 R{tray_index} \n")
+        seq = self.send_gcode_awaiting_ack(f"M620 R{tray_index} \n", event, result)
+        if seq is None:
+            return None
+        self._rfid_gcode_acks[seq] = (event, result)
         logger.info(
             "[%s] RFID re-read: M620 R%s (AMS %s slot %s) seq=%s", self.serial_number, tray_index, ams_id, tray_id, seq
         )
@@ -13717,6 +13751,8 @@ class BambuMQTTClient:
         seq = (
             self._publish_rfid_gcode(ams_id, tray_id) if command == "gcode" else self._publish_rfid_get(ams_id, tray_id)
         )
+        if seq is None:
+            return False, "Printer not connected"
         self._rfid_attempts[(ams_id, tray_id)] = (command, seq)
 
         return True, f"Refreshing AMS {ams_id} tray {tray_id}"
@@ -13787,6 +13823,8 @@ class BambuMQTTClient:
             if fallback == "gcode"
             else self._publish_rfid_get(ams_id, tray_id)
         )
+        if seq is None:
+            return False, reason
         accepted, fallback_reason = await self._await_rfid_verdict(fallback, seq, timeout)
         if accepted:
             return True, ""
@@ -14388,6 +14426,11 @@ class BambuMQTTClient:
             **_nozzle_pos_fields(nozzle_pos, nozzle_sn),
         }
 
+        # A sequence id of its own. Reusing the counter's current value handed this
+        # write the id of the previous command — often set_kprofile's, which waits
+        # for its ACK under that id, and the wire command is the same, so this
+        # write's answer was read as the other write's.
+        self._sequence_id += 1
         command = {
             "print": {
                 "command": "extrusion_cali_set",

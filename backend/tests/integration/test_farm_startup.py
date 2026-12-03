@@ -26,6 +26,8 @@ def test_real_reconnect_does_not_revoke_global_release(held):
 
     client = BambuMQTTClient("127.0.0.1", "pause-reconnect-test", "unused")
     client._client = MagicMock()
+    # What paho returns for a publish it took (rc 0); send_gcode reads it.
+    client._client.publish.return_value = MagicMock(rc=0, mid=1)
     client._client.subscribe.return_value = (0, 1)
     client._prime_kprofile_request = MagicMock()
     # The old implementation consulted these and latched the printer forever.
@@ -50,6 +52,8 @@ def test_running_print_controls_and_macro_gcode_are_available_under_hold(held):
 
     client = BambuMQTTClient("127.0.0.1", "pause-controls-test", "unused")
     client._client = MagicMock()
+    # What paho returns for a publish it took (rc 0); send_gcode reads it.
+    client._client.publish.return_value = MagicMock(rc=0, mid=1)
     client.state.connected = True
     assert not held.allowed()
     assert client.resume_print()

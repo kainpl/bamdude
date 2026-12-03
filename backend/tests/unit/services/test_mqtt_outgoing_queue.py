@@ -133,7 +133,7 @@ class TestThePrintersAcknowledgement:
         disconnect at all.
         """
         c = _client_with({42: object()})
-        c._client.publish.return_value = MagicMock(mid=42)
+        c._client.publish.return_value = MagicMock(rc=0, mid=42)
 
         c.send_gcode("M400 S5;")
         seq = str(c._sequence_id)
@@ -148,7 +148,7 @@ class TestThePrintersAcknowledgement:
         hazard — by then the machine is in a different state and may accept it.
         """
         c = _client_with({42: object()})
-        c._client.publish.return_value = MagicMock(mid=42)
+        c._client.publish.return_value = MagicMock(rc=0, mid=42)
 
         c.send_gcode("M400 S5;")
         seq = str(c._sequence_id)
@@ -161,7 +161,7 @@ class TestThePrintersAcknowledgement:
 
     def test_an_ack_for_something_else_leaves_the_queue_alone(self):
         c = _client_with({42: object()})
-        c._client.publish.return_value = MagicMock(mid=42)
+        c._client.publish.return_value = MagicMock(rc=0, mid=42)
         c.send_gcode("M400 S5;")
 
         c._process_message({"print": {"command": "gcode_line", "sequence_id": "999999", "result": "success"}})
@@ -173,7 +173,7 @@ class TestThePrintersAcknowledgement:
         c = _client_with({})
         for n in range(5):
             c._client._out_messages[100 + n] = object()
-            c._client.publish.return_value = MagicMock(mid=100 + n)
+            c._client.publish.return_value = MagicMock(rc=0, mid=100 + n)
             c.send_gcode(f"M400 S{n};")
             c._process_message(
                 {"print": {"command": "gcode_line", "sequence_id": str(c._sequence_id), "result": "success"}}
@@ -188,7 +188,7 @@ class TestTheIncidentItself:
         """The reported failure, start to finish: publish the plate-change,
         lose the PUBACK, reconnect — and the printer must be sent nothing."""
         c = _client_with({})
-        c._client.publish.return_value = MagicMock(mid=20006)
+        c._client.publish.return_value = MagicMock(rc=0, mid=20006)
         c._client._out_messages[20006] = object()  # PUBACK never arrived
 
         c.send_gcode("M1002 gcode_claim_action : 0;\nG0 Y186.5 F2000;\n")

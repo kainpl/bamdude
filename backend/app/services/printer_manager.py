@@ -2018,14 +2018,11 @@ class PrinterManager:
             return False, "Printer not connected"
 
         model = self._models.get(printer_id)
-        ack_ok, ack_msg = await send_macro_and_await_ack(client, gcode, macro_name, model)
-        if may_run is not None and not may_run():
-            return False, "Print superseded"
-        if not ack_ok:
-            return False, ack_msg
 
-        # Register a completion waiter. _broadcast_macro_complete will .set()
-        # the Event when bambu_mqtt fires on_macro_complete.
+        # Register the completion waiter BEFORE the send: _broadcast_macro_complete
+        # .set()s it when bambu_mqtt fires on_macro_complete, and a completion
+        # that arrived between the ACK and a later registration found no waiter —
+        # this wait has no timeout, so it would never have ended.
         event = asyncio.Event()
         result: dict = {"status": "pending", "message": ""}
         waiter = (event, result)
@@ -2034,6 +2031,12 @@ class PrinterManager:
         offline_since: float | None = None
         watched = client  # identity, so a swap can be named rather than guessed at
         try:
+            ack_ok, ack_msg = await send_macro_and_await_ack(client, gcode, macro_name, model)
+            if may_run is not None and not may_run():
+                return False, "Print superseded"
+            if not ack_ok:
+                return False, ack_msg
+
             while not event.is_set():
                 if may_run is not None and not may_run():
                     return False, "Print superseded"

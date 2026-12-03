@@ -38,6 +38,8 @@ from backend.app.services.bambu_mqtt import BambuMQTTClient
 def _client(model: str = "X1C") -> BambuMQTTClient:
     c = BambuMQTTClient(ip_address="1.2.3.4", serial_number="S1", access_code="12345678", model=model)
     c._client = MagicMock()
+    # What paho returns for a publish it took (rc 0); send_gcode reads it.
+    c._client.publish.return_value = MagicMock(rc=0, mid=1)
     c.state.connected = True
     return c
 

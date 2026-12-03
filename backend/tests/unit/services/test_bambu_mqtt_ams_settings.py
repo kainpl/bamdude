@@ -20,6 +20,8 @@ def mqtt_client():
     )
     # Wire a fake paho client so publish() doesn't NPE; capture its args.
     client._client = MagicMock()
+    # What paho returns for a publish it took (rc 0); send_gcode reads it.
+    client._client.publish.return_value = MagicMock(rc=0, mid=1)
     client.state.connected = True
     return client
 
