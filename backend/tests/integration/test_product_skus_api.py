@@ -186,6 +186,23 @@ async def test_duplicate_takes_no_skus(committing_client):
 
 
 @pytest.mark.asyncio
+async def test_deleting_a_product_frees_its_skus(committing_client):
+    product, options, _ = await _lamp(committing_client)
+    await committing_client.patch(f"/api/v1/products/{product['id']}", json={"sku": "LMP"})
+    await committing_client.post(
+        f"/api/v1/products/{product['id']}/skus", json={"sku": "LMP-B", "option_ids": [options["black"]]}
+    )
+    assert (await committing_client.delete(f"/api/v1/products/{product['id']}")).status_code in (200, 204)
+    other, other_options, _ = await _lamp(committing_client)
+    base = await committing_client.patch(f"/api/v1/products/{other['id']}", json={"sku": "LMP"})
+    assert base.status_code == 200, base.text
+    combination = await committing_client.post(
+        f"/api/v1/products/{other['id']}/skus", json={"sku": "LMP-B", "option_ids": [other_options["black"]]}
+    )
+    assert combination.status_code == 200, combination.text
+
+
+@pytest.mark.asyncio
 async def test_refusals_are_translated(committing_client):
     product, options, _ = await _lamp(committing_client)
     await committing_client.post(

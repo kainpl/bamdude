@@ -185,8 +185,8 @@ async def _refuse_taken_sku(db: AsyncSession, sku: str, own_id: int | None) -> N
 
 async def _options_of(db: AsyncSession, product_id: int, option_ids: Sequence[int]) -> dict[int, int]:
     """``option id → group id`` of a set, refused unless every option is the product's and
-    no group is named twice."""
-    ids = list(option_ids)
+    no group is named twice. An option named twice counts once — it is still the same set."""
+    ids = list(dict.fromkeys(option_ids))
     if not ids:
         raise SkuError(422, NO_OPTIONS)
     found = dict(

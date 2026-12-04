@@ -335,6 +335,21 @@ describe('ProductCardDialog', () => {
       expect(client.getQueryState(['customers'])?.isInvalidated).toBe(true);
       expect(client.getQueryState(['products'])?.isInvalidated).toBe(true);
     });
+
+    it('a changed SKU reaches the stock views — a position without a SKU of its own shows the product’s', async () => {
+      vi.spyOn(api, 'updateProduct').mockResolvedValue(product as never);
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      for (const key of [['stock-items', {}], ['stock-item', 3]]) client.setQueryData(key, { seeded: true });
+      render(
+        <QueryClientProvider client={client}>
+          <ProductCardDialog product={product} onClose={noop} />
+        </QueryClientProvider>,
+      );
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Beaker' } });
+      fireEvent.click(primary());
+      await waitFor(() => expect(client.getQueryState(['stock-items', {}])?.isInvalidated).toBe(true));
+      expect(client.getQueryState(['stock-item', 3])?.isInvalidated).toBe(true);
+    });
   });
 
   describe('under a request (B07)', () => {

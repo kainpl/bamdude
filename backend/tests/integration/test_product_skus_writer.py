@@ -136,6 +136,16 @@ async def test_foreign_option_and_two_of_a_group_are_422(db_session, lamp):
 
 
 @pytest.mark.asyncio
+async def test_an_option_named_twice_is_named_once(db_session, lamp):
+    product, _, o = lamp
+    row = await product_skus.create(db_session, product.id, "LMP-B", [o["black"], o["black"]])
+    await db_session.commit()
+    assert [r.options for r in (await product_skus.load(db_session, [product.id]))[product.id] if r.id == row.id] == [
+        frozenset({o["black"]})
+    ]
+
+
+@pytest.mark.asyncio
 async def test_empty_set_create_is_refused_through_create(db_session, lamp):
     product, _, _ = lamp
     refusal = await _refusal(product_skus.create(db_session, product.id, "X", []))

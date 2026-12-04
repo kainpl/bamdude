@@ -89,7 +89,7 @@
   "A signed-in owner is required": "Потрібен вхід з обліковим записом власника",
   "A signed-in owning user is required": "Потрібен вхід з обліковим записом власника",
   "A SKU cannot be blank": "Артикул не може бути порожнім",
-  "A SKU names one option per group": "Артикул називає одне значення з кожної групи",
+  "A SKU names one option per group": "Артикул називає щонайбільше одне значення з групи",
   "A SKU of a combination names at least one option": "Артикул комбінації має називати хоча б одне значення",
   "A starting position applies only to a sheet of labels": "Стартова позиція буває лише на аркуші міток",
   "A STEP file larger than 64 MB cannot be assembled: {}": "Файл STEP, більший за 64 МБ, зібрати не можна: {}",

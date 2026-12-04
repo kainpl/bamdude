@@ -135,6 +135,18 @@ describe('ProductSkusCard', () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith(7, 5, { sku: 'LMP-BLACK', option_ids: [11] }));
   });
 
+  it('a refused delete names the SKU it would leave equally specific', async () => {
+    vi.spyOn(api, 'deleteProductSku').mockRejectedValue(
+      refused('This SKU overlaps another one', 'sku_ambiguous', { skuWith: { id: 6, sku: 'LMP-SQ' } }),
+    );
+    render(<ProductSkusCard product={product} />);
+    fireEvent.click(within(screen.getByTestId('sku-row-5')).getByRole('button', { name: /actions/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    const dialog = screen.getByRole('dialog', { name: 'Delete SKU “LMP-B”?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    expect(await within(dialog).findByText(/“LMP-SQ” and another SKU equally specific/)).toBeInTheDocument();
+  });
+
   it('deletes a SKU after the confirmation', async () => {
     const remove = vi.spyOn(api, 'deleteProductSku').mockResolvedValue({ ...product, skus: [] });
     render(<ProductSkusCard product={product} />);

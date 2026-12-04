@@ -4,10 +4,10 @@ documents record the SKU of what left (spec workshop-variant-skus, rules 11–14
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from backend.app.models.customer import Customer
-from backend.app.models.finished_stock import StockItem
+from backend.app.models.finished_stock import StockItem, StockItemChoice
 from backend.app.models.product import Product, ProductPart
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption
 from backend.app.models.project import Project
@@ -90,8 +90,21 @@ async def test_a_position_older_than_a_group_resolves_by_the_standard(committing
     await product_variants.create_group(db_session, shop["lamp"].id, "Tail", ["straight", "angled"])
     await db_session.commit()
     straight = await db_session.scalar(select(ProductVariantOption.id).where(ProductVariantOption.name == "straight"))
+    tail = await db_session.scalar(select(ProductVariantOption.group_id).where(ProductVariantOption.id == straight))
+    # A position whose stored choices predate the group: only the merge with the standards
+    # gives it «straight» (review minor 5 — `create_group` writes the choice itself).
+    await db_session.execute(
+        delete(StockItemChoice).where(StockItemChoice.item_id == shop["black_item"], StockItemChoice.group_id == tail)
+    )
     await product_skus.create(db_session, shop["lamp"].id, "LMP-BS", [shop["black"], straight])
     await db_session.commit()
+    assert (
+        await db_session.scalar(
+            select(StockItemChoice.option_id).where(
+                StockItemChoice.item_id == shop["black_item"], StockItemChoice.group_id == tail
+            )
+        )
+    ) is None
     assert (await _items(committing_client))[shop["black_item"]] == "LMP-BS"
 
 

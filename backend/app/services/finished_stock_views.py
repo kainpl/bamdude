@@ -75,7 +75,7 @@ class _Context:
 
     def __init__(self, products, groups, parts, configs, defaults, balances, skus):
         self.products = products
-        self.skus = skus
+        self.sku_rows = skus
         self.groups = groups
         self.parts = parts
         self.configs = configs
@@ -111,7 +111,7 @@ class _Context:
                 id=product.id, name=product.name, sku=product.sku, has_cover=effective_cover(product) is not None
             ),
             configuration=configuration,
-            sku=product_skus.resolve(self.skus.get(item.product_id, []), product_skus.chosen_in(configuration)),
+            sku=product_skus.resolve(self.sku_rows.get(item.product_id, []), product_skus.chosen_in(configuration)),
             location=item.location,
             on_hand=item.on_hand,
             reserved=item.reserved,

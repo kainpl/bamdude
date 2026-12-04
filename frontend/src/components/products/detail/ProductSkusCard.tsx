@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { api } from '../../../api/client';
+import { api, ApiError } from '../../../api/client';
 import type { Product, ProductSku } from '../../../api/client';
 import { useAuth } from '../../../contexts/AuthContext';
 import { invalidateProductSkus } from '../../../utils/queryInvalidation';
@@ -96,7 +96,13 @@ export function ProductSkusCard({ product }: { product: Product }) {
           primaryLabel={t('common.delete')}
           danger
           send={async () => {
-            const next = await api.deleteProductSku(product.id, deleting.id);
+            const next = await api.deleteProductSku(product.id, deleting.id).catch((e: Error) => {
+              // Read by its code: without this SKU two others would be equally specific.
+              if (e instanceof ApiError && e.code === 'sku_ambiguous' && e.skuWith) {
+                throw new Error(t('products.skus.deleteOverlaps', { sku: e.skuWith.sku }));
+              }
+              throw e;
+            });
             queryClient.setQueryData(['product', product.id], next);
             invalidateProductSkus(queryClient, product.id);
           }}

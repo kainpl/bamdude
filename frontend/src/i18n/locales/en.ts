@@ -9475,6 +9475,8 @@ export default {
       deleteTitle: 'Delete SKU “{{sku}}”?',
       deleteBody: 'Its configurations will take the next matching SKU or the product’s own. Documents already written keep it.',
       willGo: 'Saving also deletes the SKUs that name a removed option: {{list}}',
+      deleteOverlaps:
+        'Without it, a configuration would have “{{sku}}” and another SKU equally specific. Delete or change one of those first.',
     },
     variantsDialog: {
       title: 'Product variants',
