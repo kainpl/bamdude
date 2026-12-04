@@ -748,7 +748,7 @@ async def _redownload_as_version(
             if service.credential_snapshot is not None:
                 await guard_snapshot(session, service.credential_snapshot)
             if lib.source_url != source_url:
-                raise VersionRefused("source_changed", "The file changed since it was chosen")
+                raise VersionRefused("source_changed")
             if meta is None:
                 return
             existing = await session.scalar(

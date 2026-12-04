@@ -73,6 +73,7 @@ MODULES: dict[str, str] = {
     "library_tags": "the library is not a printer's (§11)",
     "library_thumbnail_jobs": "the library is not a printer's (§11)",
     "library_trash": "the library is not a printer's (§11)",
+    "library_versions": "the library is not a printer's (§11)",
     "local_backup": "the installation's backups",
     "local_presets": "slicer presets",
     "macros": "G-code macro definitions per printer MODEL, not per printer",

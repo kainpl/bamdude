@@ -16,14 +16,16 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import shutil
+import time
 import uuid
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import astuple, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -35,7 +37,7 @@ from backend.app.core.config import settings
 from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.library_file_version import LibraryFileVersion
 from backend.app.models.product import Product, ProductPart, ProductPlate, product_files
-from backend.app.services.library_version_pairing import pair_plates, plate_sets
+from backend.app.services.library_version_pairing import pair_plates, part_diff, plate_sets
 from backend.app.services.product_composition import (
     AliasTaken,
     AliasTooLong,
@@ -193,24 +195,39 @@ VERSION_TEMP_PREFIX = ".bamdude-version-"
 PRINTABLE_TYPES = frozenset({"3mf", "gcode"})
 
 
+#: Every refusal of the version doors: the code the frontend reacts to → the sentence a person reads
+#: (``i18n/api_errors`` translates it at the boundary; ``scripts/api_error_catalog.py`` lists this table).
+VERSION_MESSAGES = {
+    "source_changed": "The file changed since it was chosen. Open it again and retry.",
+    "version_not_printable": "Only a printable file (3MF or G-code) can take a new version.",
+    "version_folder_readonly": "This folder is read-only, so its files cannot take a new version.",
+    "version_duplicate_of": "These bytes are already another file of the library.",
+    "version_stage_expired": "The uploaded version is no longer waiting. Upload it again.",
+    "version_rename_forbidden": "Keeping a renamed part as the same part needs the right to edit products.",
+    "version_no_previous_bytes": "The previous version of this file has no bytes to return to.",
+    "version_pairs_invalid": "The plate pairs name a plate twice or a plate that does not exist.",
+    "version_rename_invalid": "A kept part names parts the comparison did not offer.",
+}
+
+
 class VersionRefused(Exception):
     """A version the door will not write; ``code`` is what the frontend reacts to."""
 
-    def __init__(self, code: str, message: str, *, duplicate_of: int | None = None):
-        super().__init__(message)
+    def __init__(self, code: str, *, duplicate_of: int | None = None):
         self.code = code
-        self.message = message
+        self.message = VERSION_MESSAGES[code]
         self.duplicate_of = duplicate_of
+        super().__init__(self.message)
 
 
 def refusal_http(refused: VersionRefused):
-    """The refusal as a 409 the frontend reacts to by its code (``i18n/api_errors`` translates the message)."""
+    """The refusal as the API answers it: ``{"error": code, "message": …}`` — 403 for a missing right, else 409."""
     from fastapi import HTTPException
 
-    detail: dict = {"error": refused.code, "code": refused.code, "message": refused.message}
+    detail: dict = {"error": refused.code, "message": VERSION_MESSAGES[refused.code]}
     if refused.duplicate_of is not None:
         detail["duplicate_of"] = refused.duplicate_of
-    return HTTPException(409, detail)
+    return HTTPException(403 if refused.code == "version_rename_forbidden" else 409, detail)
 
 
 @dataclass
@@ -252,7 +269,7 @@ def share_write_in_progress(path: Path | str) -> bool:
     return _share_key(path) in _share_writes
 
 
-def _sha256_file(path: Path) -> str:
+def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as stream:
         while block := stream.read(1024 * 1024):
@@ -264,9 +281,9 @@ def _copy_verified(source: Path, target: Path, expected: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.name + ".part")
     shutil.copyfile(source, partial)
-    if _sha256_file(partial) != expected:
+    if sha256_file(partial) != expected:
         partial.unlink(missing_ok=True)
-        raise VersionRefused("source_changed", "The file changed while its previous version was being kept")
+        raise VersionRefused("source_changed")
     os.replace(partial, target)
 
 
@@ -285,6 +302,29 @@ def _restore_share(copy: Path, target: Path) -> None:
     temp = target.with_name(f"{VERSION_TEMP_PREFIX}{uuid.uuid4().hex}{target.suffix}")
     shutil.copyfile(copy, temp)
     os.replace(temp, target)
+
+
+async def _refuse_unversionable(db: AsyncSession, row: LibraryFile) -> None:
+    """A version is a re-slice: printable files only, and never into a read-only share folder."""
+    if (row.file_type or "").lower() not in PRINTABLE_TYPES:
+        raise VersionRefused("version_not_printable")
+    folder = await db.get(LibraryFolder, row.folder_id) if row.folder_id is not None else None
+    if row.is_external and folder is not None and folder.external_readonly:
+        raise VersionRefused("version_folder_readonly")
+
+
+async def _visible_duplicate(db: AsyncSession, digest: str, row_id: int, access) -> int | None:
+    """Another active row the caller sees that already holds these bytes — the door offers Option II with it."""
+    for other in (
+        await db.execute(
+            select(LibraryFile)
+            .where(LibraryFile.file_hash == digest, LibraryFile.id != row_id, LibraryFile.deleted_at.is_(None))
+            .order_by(LibraryFile.id)
+        )
+    ).scalars():
+        if access.allows(other):
+            return other.id
+    return None
 
 
 async def _plated_products(db: AsyncSession, library_file_id: int) -> list[int]:
@@ -321,28 +361,16 @@ async def write_version(
 
     row = await db.get(LibraryFile, identity.id, populate_existing=True)
     if row is None or row.deleted_at is not None or not identity.matches(row) or not access.allows(row):
-        raise VersionRefused("source_changed", "The file changed since it was chosen")
-    if (row.file_type or "").lower() not in PRINTABLE_TYPES:
-        raise VersionRefused("version_not_printable", "Only a printable file can take a new version")
-    folder = await db.get(LibraryFolder, row.folder_id) if row.folder_id is not None else None
-    if row.is_external and folder is not None and folder.external_readonly:
-        raise VersionRefused("version_folder_readonly", "This folder is read-only")
+        raise VersionRefused("source_changed")
+    await _refuse_unversionable(db, row)
     routes.validate_print_file_upload(row.filename, await asyncio.to_thread(routes._file_head, staged))
-    new_hash = await asyncio.to_thread(_sha256_file, staged)
+    new_hash = await asyncio.to_thread(sha256_file, staged)
     if new_hash == row.file_hash:
         await db.commit()
         return VersionOutcome(row, "same_bytes")
-    for other in (
-        await db.execute(
-            select(LibraryFile)
-            .where(LibraryFile.file_hash == new_hash, LibraryFile.id != row.id, LibraryFile.deleted_at.is_(None))
-            .order_by(LibraryFile.id)
-        )
-    ).scalars():
-        if access.allows(other):
-            raise VersionRefused(
-                "version_duplicate_of", "These bytes are already another file of the library", duplicate_of=other.id
-            )
+    duplicate = await _visible_duplicate(db, new_hash, row.id, access)
+    if duplicate is not None:
+        raise VersionRefused("version_duplicate_of", duplicate_of=duplicate)
     old_path, old_hash, old_size = row.file_path, row.file_hash, row.file_size
     old_type, old_meta, old_thumbnail = row.file_type, row.file_metadata, row.thumbnail_path
     external = bool(row.is_external)
@@ -352,7 +380,7 @@ async def write_version(
     if not swap_compatibility.valid_hash(old_hash):
         # A legacy row without a valid digest: its previous version is named by the bytes still on disk, if any.
         present = old_abs is not None and await asyncio.to_thread(old_abs.is_file)
-        old_hash = await asyncio.to_thread(_sha256_file, old_abs) if present else None
+        old_hash = await asyncio.to_thread(sha256_file, old_abs) if present else None
 
     # Files first, outside any transaction; every write owned by ``upload_writes``.
     copy: Path | None = None
@@ -373,14 +401,14 @@ async def write_version(
             size = await upload_writes.run(routes._adopt_staged, written, staged)
             prepared = await routes._prepare_library_source(written, row.filename)
             if prepared.digest != new_hash:
-                raise VersionRefused("source_changed", "The new file changed while it was being read")
+                raise VersionRefused("source_changed")
             thumbnail = await routes._publish_prepared_thumbnail(prepared)
 
             # The file's row first (class 1), then its products' gates (class 2): the lock order of every door.
             await take_write_lock(db, LibraryFile.__table__, identity.id)
             row = (await lock_library(db, [identity.id])).get(identity.id)
             if row is None or row.deleted_at is not None or not identity.matches(row):
-                raise VersionRefused("source_changed", "The file changed since it was chosen")
+                raise VersionRefused("source_changed")
             await product_gate(db, await _plated_products(db, row.id))
             await supersede(db, row.id)
 
@@ -441,6 +469,242 @@ async def write_version(
     version = await db.scalar(select(LibraryFileVersion).where(LibraryFileVersion.library_file_id == identity.id))
     await db.commit()
     return VersionOutcome(row, "written", version)
+
+
+# --------------------------------------------------------------------------- #
+# Stages — the upload dialog's comparison before the commit (§1–§2)
+#
+# Not a hidden draft of the library (rejected in the spec): a stage is the dialog's own file, kept in memory for
+# its caller and its file only, for an hour at most, and dropped by a restore. Its bytes sit in the importers'
+# staging folder, whose sweeper removes what a dead process left.
+# --------------------------------------------------------------------------- #
+
+STAGE_TTL_SECONDS = 3600
+
+
+@dataclass
+class StagedVersion:
+    stage_id: str
+    actor_id: int | None
+    file_id: int
+    path: Path
+    #: ``identity_token`` of the row the comparison was made against.
+    identity: str
+    digest: str
+    metadata: dict | None
+    origin: str
+    created: float = field(default_factory=time.monotonic)
+
+
+_stages: dict[str, StagedVersion] = {}
+
+
+def identity_token(row: LibraryFile) -> str:
+    """The row as read, as one opaque string a client carries back (``LibraryIdentity``, never its fields)."""
+    from backend.app.services.library_identity import LibraryIdentity
+
+    captured = json.dumps(astuple(LibraryIdentity.capture(row)), default=str)
+    return hashlib.sha256(captured.encode("utf-8")).hexdigest()[:32]
+
+
+def _expired(stage: StagedVersion) -> bool:
+    return time.monotonic() - stage.created > STAGE_TTL_SECONDS
+
+
+def drop_stage(stage: StagedVersion) -> None:
+    _stages.pop(stage.stage_id, None)
+    try:
+        stage.path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("A version stage file could not be removed: %s", stage.path.name)
+
+
+def stage_owns(path: Path) -> bool:
+    return any(stage.path == path for stage in _stages.values())
+
+
+def _prune_stages() -> None:
+    for stage in [stage for stage in _stages.values() if _expired(stage)]:
+        drop_stage(stage)
+
+
+def take_stage(stage_id: str, actor_id: int | None, file_id: int) -> StagedVersion:
+    """The caller's own live stage of this file, or ``version_stage_expired`` — never someone else's."""
+    stage = _stages.get(stage_id)
+    if stage is not None and _expired(stage):
+        drop_stage(stage)
+        stage = None
+    if stage is None or stage.actor_id != actor_id or stage.file_id != file_id:
+        raise VersionRefused("version_stage_expired")
+    return stage
+
+
+def discard_stages() -> int:
+    """Drop every stage (a restore replaces the rows they compared against). Returns how many."""
+    stages = list(_stages.values())
+    for stage in stages:
+        drop_stage(stage)
+    return len(stages)
+
+
+def plate_summary(meta: dict | None, index: int) -> dict:
+    """What the dialog shows beside a plate: filament slots, grams, time, model, nozzle, sliced."""
+    meta = meta or {}
+    plates = [plate for plate in meta.get("plates") or [] if isinstance(plate, dict)]
+    plate = next((p for p in plates if p.get("index") == index), None)
+    if plate is None and index == 0 and len(plates) == 1:
+        plate = plates[0]
+    source = plate if plate is not None else meta
+    return {
+        "filaments": [f for f in source.get("filaments") or [] if isinstance(f, dict)],
+        "grams": source.get("filament_used_grams"),
+        "time_seconds": source.get("print_time_seconds"),
+        "model": meta.get("sliced_for_model"),
+        "nozzle": None if meta.get("nozzle_diameter") is None else str(meta.get("nozzle_diameter")),
+        "sliced": bool(meta.get("has_sliced_gcode")),
+    }
+
+
+def _part_rows(old: Counter[str], new: Counter[str], names: dict[str, str]) -> list[dict]:
+    diff = part_diff(old, new)
+    rows = []
+    for kind, entries in (
+        ("same", {k: (n, n) for k, n in diff.same.items()}),
+        ("count_changed", diff.count_changed),
+        ("vanished", {k: (n, 0) for k, n in diff.vanished.items()}),
+        ("added", {k: (0, n) for k, n in diff.added.items()}),
+    ):
+        for key, (before, after) in entries.items():
+            rows.append({"key": key, "name": names.get(key, key), "old": before, "new": after, "kind": kind})
+    return sorted(rows, key=lambda row: row["key"])
+
+
+def compare(old_meta: dict | None, new_meta: dict | None) -> dict:
+    """The comparison the dialog shows: every plate paired, ambiguous, vanished or added, its parts, and the
+    "the same part?" offers (§2: object name and count only — never shape)."""
+    from backend.app.services.product_composition import plate_key_counts
+
+    old_sets, new_sets = plate_sets(old_meta), plate_sets(new_meta)
+    names: dict[str, str] = {}
+    for meta, sets in ((old_meta, old_sets), (new_meta, new_sets)):
+        for index in sets:
+            for key, display in plate_key_counts(meta, index)[1].items():
+                names.setdefault(key, display)
+    pairing = pair_plates(old_sets, new_sets)
+    plates: list[dict] = []
+    offers: dict[tuple[str, str], dict] = {}
+
+    def entry(old, new, kind, **extra) -> dict:
+        return {
+            "old": old,
+            "new": new,
+            "kind": kind,
+            "candidates": [],
+            "parts": [],
+            "renames": [],
+            "old_summary": plate_summary(old_meta, old) if old is not None else None,
+            "new_summary": plate_summary(new_meta, new) if new is not None else None,
+            **extra,
+        }
+
+    for old, new in sorted(pairing.pairs.items()):
+        diff = part_diff(old_sets[old], new_sets[new])
+        renames = [
+            {
+                "old_key": gone,
+                "new_key": came,
+                "old_name": names.get(gone, gone),
+                "new_name": names.get(came, came),
+                "count": diff.vanished[gone],
+            }
+            for gone, came in diff.renames
+        ]
+        for offer in renames:
+            offers.setdefault((offer["old_key"], offer["new_key"]), offer)
+        plates.append(entry(old, new, "paired", parts=_part_rows(old_sets[old], new_sets[new], names), renames=renames))
+    for old, candidates in sorted(pairing.ambiguous.items()):
+        plates.append(
+            entry(
+                old, None, "ambiguous", candidates=sorted(candidates), parts=_part_rows(old_sets[old], Counter(), names)
+            )
+        )
+    for old in sorted(pairing.vanished):
+        plates.append(entry(old, None, "vanished", parts=_part_rows(old_sets[old], Counter(), names)))
+    for new in sorted(pairing.added):
+        plates.append(entry(None, new, "added", parts=_part_rows(Counter(), new_sets[new], names)))
+    return {"plates": plates, "renames": list(offers.values())}
+
+
+async def stage_version(
+    db: AsyncSession, *, row: LibraryFile, staged: Path, actor_id: int | None, origin: str, access
+) -> tuple[StagedVersion, dict]:
+    """Read ``staged`` (the caller's spooled upload) as the next version of ``row`` and register it for the
+    caller; returns the stage and the comparison. The file passes to the stage only on success."""
+    from backend.app.api.routes import library as routes
+
+    await _refuse_unversionable(db, row)
+    routes.validate_print_file_upload(row.filename, await asyncio.to_thread(routes._file_head, staged))
+    prepared = await routes._prepare_library_source(staged, row.filename)
+    new_meta = routes._without_print_name(prepared.metadata)
+    same_bytes = prepared.digest == row.file_hash
+    duplicate_of = None if same_bytes else await _visible_duplicate(db, prepared.digest, row.id, access)
+    _prune_stages()
+    stage = StagedVersion(
+        stage_id=uuid.uuid4().hex,
+        actor_id=actor_id,
+        file_id=row.id,
+        path=staged,
+        identity=identity_token(row),
+        digest=prepared.digest,
+        metadata=new_meta,
+        origin=origin,
+    )
+    _stages[stage.stage_id] = stage
+    comparison = {
+        "stage_id": stage.stage_id,
+        "identity": stage.identity,
+        "same_bytes": same_bytes,
+        "duplicate_of": duplicate_of,
+        **compare(row.file_metadata, new_meta),
+    }
+    return stage, comparison
+
+
+def decision_for(
+    old_meta: dict | None,
+    new_meta: dict | None,
+    plate_pairs: dict[int, int | None],
+    accepted_renames: list[tuple[str, str]],
+) -> PairingDecision:
+    """The operator's answers made a decision: their pairs first, the unambiguous rest automatically, what stays
+    ambiguous marks the products; only renames the comparison offered may be kept."""
+    old_sets, new_sets = plate_sets(old_meta), plate_sets(new_meta)
+    try:
+        pairing = pair_plates(old_sets, new_sets, forced={int(o): n for o, n in plate_pairs.items()})
+    except ValueError:
+        raise VersionRefused("version_pairs_invalid") from None
+    offered: set[tuple[str, str]] = set()
+    for old, new in pairing.pairs.items():
+        offered.update(part_diff(old_sets[old], new_sets[new]).renames)
+    accepted = [(str(old), str(new)) for old, new in accepted_renames]
+    if any(rename not in offered for rename in accepted):
+        raise VersionRefused("version_rename_invalid")
+    return PairingDecision(
+        plate_pairs=dict(pairing.pairs), accepted_renames=accepted, unresolved=bool(pairing.ambiguous)
+    )
+
+
+async def renamed_parts_procured(db: AsyncSession, library_file_id: int, old_keys: list[str]) -> bool:
+    """Whether a part a kept rename would alias was acquired by an order (its alias reaches the orders too)."""
+    from sqlalchemy import exists
+
+    from backend.app.models.project_line import ProjectProcurement
+
+    _plates, product_ids = await _linked_and_plated(db, library_file_id)
+    if not product_ids or not old_keys:
+        return False
+    parts = select(ProductPart.id).where(ProductPart.product_id.in_(product_ids), ProductPart.name_key.in_(old_keys))
+    return bool(await db.scalar(select(exists().where(ProjectProcurement.product_part_id.in_(parts)))))
 
 
 # --------------------------------------------------------------------------- #

@@ -1957,6 +1957,9 @@ async def _restore_backup(
                         await db.rollback()
                     await _file_work(files.prepare)
                     queue_sources.invalidate_receipts()
+                    from backend.app.services import library_versions
+
+                    library_versions.discard_stages()
                     # Durable, outside the storage being replaced: until the restored database has a new
                     # storage epoch, no start may answer the connector's old namespace (spec r2 §8.4).
                     await _file_work(connector_runtime.write_restore_fence)

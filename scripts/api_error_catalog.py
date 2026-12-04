@@ -141,6 +141,8 @@ FORWARDED_MESSAGE_MAPS = frozenset(
         # Bambu Studio's checks before an automatic Flow Dynamics (PA) calibration
         # (services/auto_pa_gate, answered by the calibration session route).
         "AUTO_PA_MESSAGES",
+        # The new-version doors of a library file (services/library_versions.refusal_http).
+        "VERSION_MESSAGES",
     }
 )
 

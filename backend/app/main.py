@@ -57,6 +57,7 @@ from backend.app.api.routes import (
     library_tags,
     library_thumbnail_jobs,
     library_trash,
+    library_versions as library_versions_routes,
     local_backup,
     local_presets,
     location_ha_sensors,
@@ -15127,6 +15128,7 @@ app.include_router(library_photos.router, prefix=app_settings.api_prefix)
 app.include_router(library_thumbnail_jobs.router, prefix=app_settings.api_prefix)
 app.include_router(library_tags.router, prefix=app_settings.api_prefix)
 app.include_router(library_trash.router, prefix=app_settings.api_prefix)
+app.include_router(library_versions_routes.router, prefix=app_settings.api_prefix)
 # archive_purge router is registered above before archives.router (route order).
 from backend.app.api.routes import credential_rollout as credential_rollout_routes
 
