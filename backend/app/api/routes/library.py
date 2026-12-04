@@ -5633,7 +5633,10 @@ async def get_library_file_capabilities(
 
         state = view_mesh_state(file)
         if state is not None:
-            answer["view_mesh"] = state  # a STEP file is shown through its view mesh (spec step-3d-viewer-mesh §6)
+            # a STEP file is shown through its view mesh (spec step-3d-viewer-mesh §6) — by its type, whatever
+            # its cached tags say
+            answer["has_model"] = True
+            answer["view_mesh"] = state
         return answer
 
     abs_path = to_absolute_path(file.file_path)

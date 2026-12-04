@@ -18,8 +18,7 @@ from pathlib import Path
 from sqlalchemy import ColumnElement, and_, or_
 
 from backend.app.services.mesh_preview_types import CAD_TYPES
-from backend.app.services.preview_protocol import CAD_TRIANGLES, STEP_INPUT_BYTES
-from backend.app.services.step_thumbnail import VIEW_MESH_RECIPE
+from backend.app.services.preview_protocol import CAD_TRIANGLES, STEP_INPUT_BYTES, VIEW_MESH_RECIPE
 
 # In this order: the first that holds is the state (spec §5).
 VIEW_MESH_STATES = ("too_large", "source_unverified", "missing", "stale", "ready")

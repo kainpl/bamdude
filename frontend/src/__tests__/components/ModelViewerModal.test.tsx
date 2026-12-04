@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, screen, fireEvent, waitFor } from '@testing-library/react';
 import { render } from '../utils';
 import { ModelViewerModal } from '../../components/ModelViewerModal';
 import { http, HttpResponse } from 'msw';
@@ -536,6 +536,33 @@ describe('ModelViewerModal', () => {
       expect(await screen.findByTestId('model-viewer')).toBeInTheDocument();
       expect(viewerUrls.length).toBeGreaterThan(0);
       for (const url of viewerUrls) expect(url).toBe('/api/v1/library/files/5/view-mesh');
+    });
+
+    it('a late probe answer of the previous file never reaches the next one', async () => {
+      let releaseFirst!: () => void;
+      const first = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      server.use(
+        http.get('/api/v1/library/files/:id/capabilities', async ({ params }) => {
+          if (params.id === '5') {
+            await first;
+            return HttpResponse.json({ ...mockCapabilities, has_gcode: false, view_mesh: 'missing' });
+          }
+          return HttpResponse.json({ ...mockCapabilities, has_gcode: false, view_mesh: 'ready' });
+        }),
+      );
+      const { rerender } = render(
+        <ModelViewerModal libraryFileId={5} title="a.step" fileType="step" onClose={mockOnClose} />,
+      );
+      rerender(<ModelViewerModal libraryFileId={6} title="b.step" fileType="step" onClose={mockOnClose} />);
+      expect(await screen.findByTestId('model-viewer')).toBeInTheDocument();
+      await act(async () => {
+        releaseFirst();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.getByTestId('model-viewer')).toBeInTheDocument();
+      expect(screen.queryByText(i18n.t('modelViewer.stepMesh.missing'))).not.toBeInTheDocument();
     });
 
     it('a failed probe of a STEP file is explained, never rendered from the original', async () => {

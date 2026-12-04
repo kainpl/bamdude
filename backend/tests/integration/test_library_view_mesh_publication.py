@@ -312,3 +312,32 @@ async def test_deferred_step_retry_publishes_both(publication_db, tmp_path, monk
     row = await _row(publication_db, source.id)
     assert row.thumbnail_path != source.thumbnail_path
     assert (settings.base_dir / row.view_mesh_path).read_bytes() == data
+
+
+@pytest.mark.asyncio
+async def test_a_failing_directory_lookup_for_the_mesh_publishes_the_picture_only(
+    publication_db, tmp_path, monkeypatch
+):
+    """The mesh is written beside the picture just written, with no second directory lookup: a lookup that would
+    fail after the picture is durable (the directory went read-only, a NAS dropped) can no longer skip the CAS and
+    lose the picture."""
+    from backend.app.api.routes import library as routes
+
+    real = routes.get_library_thumbnails_dir
+    calls = []
+
+    def lookup():
+        calls.append(1)
+        if len(calls) > 1:
+            raise OSError("read-only file system")
+        return real()
+
+    monkeypatch.setattr(routes, "get_library_thumbnails_dir", lookup)
+    source = await seed(publication_db)
+    async with publication_db() as db:
+        assert await attach_result(db, source, png(tmp_path), view_mesh=_mesh(tmp_path)) == "attached"
+    row = await _row(publication_db, source.id)
+    assert len(calls) == 1
+    assert (settings.base_dir / row.thumbnail_path).is_file()
+    assert (settings.base_dir / row.view_mesh_path).parent == (settings.base_dir / row.thumbnail_path).parent
+    assert not _thumbs("*.part")

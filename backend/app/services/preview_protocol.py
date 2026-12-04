@@ -42,6 +42,11 @@ CAD_TRIANGLES = 180_000
 # A STEP attempt's view mesh (its converter's mesh.stl) is an OPTIONAL output: its upload in the service and its
 # download in main end this long before the attempt's deadline, so the picture's reply never waits on it.
 VIEW_MESH_RESERVE_SECONDS = 2 * CONTROL_SECONDS
+#: what a STEP view mesh is made by (spec §5): services/step_thumbnail.py's thumbnail mode — deflection
+#: max(0.1 mm, diagonal/1000), ANGULAR, the triangle cap. It lives here, not beside MODES: main reads it, and main
+#: never imports the converter (test_step_cad_lane.py). A view mesh is current only for <file_hash>|<this>; change
+#: it with any change of the thumbnail mode that changes its mesh, and every view mesh made before reads as stale.
+VIEW_MESH_RECIPE = "thumbnail-1"
 STEP_WATCHDOG_BYTES = 800 * 1024**2
 JOB_COMMIT_BYTES = 1024**3
 STEP_DATA_LIMIT_BYTES = 1024**3

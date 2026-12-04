@@ -190,7 +190,7 @@ async def attach_result(
         nonlocal mesh_final, mesh_relative
         if not step or view_mesh is None:
             return
-        target = get_library_thumbnails_dir() / f"{uuid.uuid4().hex}.stl"
+        target = final.parent / f"{uuid.uuid4().hex}.stl"  # beside the picture: no second lookup (mkdir)
         try:
             await disk(_publish, view_mesh.path, target)
         except OSError as exc:

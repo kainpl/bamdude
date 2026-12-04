@@ -17,3 +17,23 @@ export function cameraPlanesFor(maxDim: number, distance: number): { near: numbe
   const near = Math.max(far / MAX_RATIO, Math.min(DEFAULT_NEAR, distance / 100));
   return { near, far };
 }
+
+export interface Point3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** The pose the viewer frames a model with — 1.8 × its largest side from its centre, the planes following it —
+ *  and the one Reset returns to, so a model of any size stays in view after Reset too. */
+export function framedPose(
+  center: Point3,
+  maxDim: number,
+): { position: Point3; target: Point3; planes: { near: number; far: number } } {
+  const distance = maxDim * 1.8;
+  return {
+    position: { x: center.x + distance * 0.7, y: center.y + distance * 0.5, z: center.z + distance * 0.7 },
+    target: { x: center.x, y: center.y, z: center.z },
+    planes: cameraPlanesFor(maxDim, distance),
+  };
+}

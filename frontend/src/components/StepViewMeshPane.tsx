@@ -32,6 +32,8 @@ interface StepViewMeshPaneProps {
   className?: string;
   /** The tracker's poll interval and bound — tests shorten them. */
   jobOptions?: { pollMs?: number; maxMs?: number };
+  /** A preparation this pane followed ended — the file may have a new picture: the page refreshes it. */
+  onPrepared?: (fileId: number) => void;
 }
 
 const EXPLANATION: Record<Exclude<PaneState, 'ready'>, string> = {
@@ -63,6 +65,7 @@ function FilePane({
   exportFilename,
   className = '',
   jobOptions,
+  onPrepared,
 }: StepViewMeshPaneProps) {
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
@@ -70,6 +73,8 @@ function FilePane({
   const [notice, setNotice] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const alive = useRef(true);
+  const onPreparedRef = useRef(onPrepared);
+  onPreparedRef.current = onPrepared;
 
   useEffect(() => {
     alive.current = true;
@@ -92,6 +97,7 @@ function FilePane({
       onSucceeded: (id: number) => {
         if (id !== fileId || !alive.current) return;
         setNotice(null);
+        onPreparedRef.current?.(id);
         void reread();
       },
       onFailed: (id: number, code: string | null) => {
@@ -106,6 +112,7 @@ function FilePane({
       onExpired: (id: number, reason: ExpiryReason) => {
         if (id !== fileId || !alive.current) return;
         setNotice(t(EXPIRY_NOTICE[reason]));
+        onPreparedRef.current?.(id); // the job may have finished meanwhile, as the page assumes
         void reread();
       },
     }),
@@ -124,8 +131,10 @@ function FilePane({
       const item = answer.results.find((result) => result.file_id === fileId);
       if (!item) {
         setNotice(t('modelViewer.stepMesh.prepareEmpty'));
+        void reread(); // the file may have changed or left meanwhile
       } else if (!item.receipt_id) {
         setNotice(t('modelViewer.stepMesh.prepareNotQueued', { reason: t(thumbnailReasonKey(item.error_code)) }));
+        void reread();
       } else {
         track(answer.jobs_epoch, [item]);
       }
@@ -134,11 +143,12 @@ function FilePane({
         setNotice(
           t('modelViewer.stepMesh.prepareNotQueued', { reason: t(thumbnailReasonKey(stepRefusalCode(error))) }),
         );
+        void reread();
       }
     } finally {
       if (alive.current) setStarting(false);
     }
-  }, [fileId, t, track]);
+  }, [fileId, reread, t, track]);
 
   const onLoadFailure = useCallback((failure: { status: number; code: string | null }) => {
     if (!alive.current) return;
@@ -163,8 +173,16 @@ function FilePane({
           exportFilename={exportFilename}
           className="w-full h-full"
         />
-        <div className="pointer-events-none absolute top-3 left-3 rounded bg-bambu-dark/70 px-2 py-1 text-xs text-bambu-gray">
-          {t('modelViewer.stepMesh.caption')}
+        <div className="pointer-events-none absolute top-3 left-3 flex max-w-md flex-col gap-1">
+          <span className="rounded bg-bambu-dark/70 px-2 py-1 text-xs text-bambu-gray">
+            {t('modelViewer.stepMesh.caption')}
+          </span>
+          {/* how the preparation ended stays said even when another job made the mesh ready meanwhile */}
+          {notice && (
+            <span role="status" className="rounded bg-bambu-dark/70 px-2 py-1 text-xs text-white">
+              {notice}
+            </span>
+          )}
         </div>
       </div>
     );

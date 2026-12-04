@@ -4916,6 +4916,11 @@ export function FileManagerPage() {
           title={viewerFile.print_name || viewerFile.filename}
           fileType={viewerFile.file_type}
           onClose={() => setViewerFile(null)}
+          // "Prepare 3D" in the viewer makes the file's picture too: show it afresh, as the page's own jobs do
+          onStepMeshPrepared={(fileId) => {
+            setThumbnailVersions((prev) => ({ ...prev, [fileId]: Date.now() }));
+            queryClient.invalidateQueries({ queryKey: ['library-files'] });
+          }}
           onSliceWithBamDude={
             // Mirror the file-row Cog gate: only offer in-app slicing on a
             // sliceable source the user may upload. ModelViewerModal itself

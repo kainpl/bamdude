@@ -31,6 +31,8 @@ interface ModelViewerModalProps {
   // BambuStudio / Orca externally — so the library preview's slice action
   // matches the file-row Cog. Falls back to the external launcher otherwise.
   onSliceWithBamDude?: () => void;
+  /** A STEP file's "Prepare 3D" ended: the file may have a new picture (the page refreshes it). */
+  onStepMeshPrepared?: (fileId: number) => void;
   onClose: () => void;
 }
 
@@ -149,7 +151,7 @@ function SlicerSplitButton({ icon, label, dropdownLabel, onPrimary, disabled = f
   );
 }
 
-export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, archivePlateIndex, onSliceWithBamDude, onClose }: ModelViewerModalProps) {
+export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, archivePlateIndex, onSliceWithBamDude, onStepMeshPrepared, onClose }: ModelViewerModalProps) {
   const { t } = useTranslation();
   const headingId = useId();
   const { resolvedMode: themeMode } = useTheme();
@@ -208,8 +210,11 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
       return;
     }
 
+    // an answer for a file the modal no longer shows never reaches the next one
+    let current = true;
     probe
       .then(caps => {
+        if (!current) return;
         setCapabilities(caps);
         if (caps.has_model) {
           setActiveTab('3d');
@@ -221,6 +226,7 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
         setLoading(false);
       })
       .catch(() => {
+        if (!current) return;
         // Fallback when the probe fails — assume the file has whatever
         // its filename/file_type implies and render with the default
         // bed. Better than blanking the modal entirely on a transient
@@ -241,6 +247,9 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
         setActiveTab(fallbackHasModel ? '3d' : fallbackHasGcode ? 'gcode' : null);
         setLoading(false);
       });
+    return () => {
+      current = false;
+    };
   }, [archiveId, libraryFileId, fileType, isLibrary]);
 
   useEffect(() => {
@@ -857,6 +866,7 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
                   theme={themeMode}
                   exportFilename={title}
                   className="w-full h-full"
+                  onPrepared={onStepMeshPrepared}
                 />
               ) : isLibrary && hasMultiplePlates && selectedPlateId == null ? (
                 <div className="w-full h-full flex items-center justify-center text-bambu-gray text-sm">

@@ -47,6 +47,19 @@ interface Tracked {
 
 type Trackable = Pick<ThumbnailJobItem, 'file_id'> & { receipt_id: string | null };
 
+const LIFETIME_PASSED = Symbol('the receipts outlived their bound while their status was asked');
+
+/** `request`, or a rejection once the soonest of `items` passes its bound: a status request that never answers
+ *  cannot keep a receipt followed — and its spinner turning — past `maxMs`. */
+function withinLifetime<T>(request: Promise<T>, items: Tracked[], maxMs: number): Promise<T> {
+  const left = Math.min(...items.map((item) => item.since + maxMs)) - Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(LIFETIME_PASSED), Math.max(0, left) + 1);
+  });
+  return Promise.race([request, bound]).finally(() => clearTimeout(timer));
+}
+
 export function useStepThumbnailJobs(
   callbacks: StepThumbnailCallbacks,
   options: { pollMs?: number; maxMs?: number } = {},
@@ -97,13 +110,16 @@ export function useStepThumbnailJobs(
         summary.expired.push(fileId);
         callbacksRef.current.onExpired(fileId, reason);
       };
-      const now = Date.now();
-      for (const [id, item] of tracked.current) {
-        if (now - item.since > maxMs) {
-          tracked.current.delete(id);
-          expire(item.fileId, 'timed_out');
+      const sweep = () => {
+        const now = Date.now();
+        for (const [id, item] of tracked.current) {
+          if (now - item.since > maxMs) {
+            tracked.current.delete(id);
+            expire(item.fileId, 'timed_out');
+          }
         }
-      }
+      };
+      sweep();
       const byEpoch = new Map<string, Tracked[]>();
       for (const item of tracked.current.values()) {
         byEpoch.set(item.epoch, [...(byEpoch.get(item.epoch) ?? []), item]);
@@ -113,7 +129,11 @@ export function useStepThumbnailJobs(
           const chunk = items.slice(start, start + BATCH);
           let status;
           try {
-            status = await api.getThumbnailJobs(epoch, chunk.map((item) => item.receiptId));
+            status = await withinLifetime(
+              api.getThumbnailJobs(epoch, chunk.map((item) => item.receiptId)),
+              chunk,
+              maxMs,
+            );
           } catch (error) {
             if (stopped) return;
             if (error instanceof ApiError && error.status === 410) {
@@ -151,6 +171,7 @@ export function useStepThumbnailJobs(
         }
       }
       if (stopped) return;
+      sweep(); // a request held past the bound ends its receipts now, not one poll later
       if (summary.succeeded.length + summary.failed.length + summary.expired.length > 0) {
         callbacksRef.current.onSettled?.(summary);
       }

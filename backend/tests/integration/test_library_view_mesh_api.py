@@ -202,6 +202,15 @@ async def test_capabilities_names_the_state(async_client, db_session):
     assert "view_mesh" not in (await async_client.get(f"/api/v1/library/files/{stl.id}/capabilities")).json()
 
 
+@pytest.mark.asyncio
+async def test_capabilities_of_a_step_row_without_tags_has_a_model(async_client, db_session):
+    """The reader decides a STEP row's 3D tab, not its cached tags: a row whose tags lack ``geometry`` still opens
+    its view mesh."""
+    row = await _step(db_session, file_tags=[])
+    answer = (await async_client.get(f"/api/v1/library/files/{row.id}/capabilities")).json()
+    assert answer["has_model"] is True and answer["view_mesh"] == "ready"
+
+
 def test_no_new_public_pattern():
     from backend.app import main
 

@@ -151,6 +151,20 @@ async def test_a_mesh_another_row_names_is_kept(async_client, db_session):
 
 
 @pytest.mark.asyncio
+async def test_a_mesh_path_outside_the_thumbnails_dir_is_never_removed(async_client, db_session):
+    """Purge removes a mesh only where GET would serve it from — the thumbnails directory (resolve_view_mesh). A
+    row whose mesh path names another library file never takes that file with it."""
+    from backend.app.api.routes.library import get_library_files_dir, to_relative_path
+
+    other = get_library_files_dir() / f"{uuid.uuid4().hex}.stl"
+    other.write_bytes(_stl())
+    row = await _step(db_session, mesh=to_relative_path(other))
+    await async_client.delete(f"/api/v1/library/files/{row.id}")
+    assert (await async_client.delete(f"/api/v1/library/trash/{row.id}")).status_code == 200
+    assert other.is_file()
+
+
+@pytest.mark.asyncio
 async def test_a_rolled_back_delete_keeps_the_files(db_session, monkeypatch):
     from backend.app.services.library_delete_cleanup import finish
     from backend.app.services.library_trash import library_trash_service

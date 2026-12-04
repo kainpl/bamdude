@@ -149,11 +149,22 @@ describe('StepViewMeshPane', () => {
     expect(screen.queryByRole('button', { name: tr('prepare') })).not.toBeInTheDocument();
   });
 
-  it('a 202 with no results says nothing was queued for the file', async () => {
+  it('a 202 with no results says nothing was queued for the file and reads it again', async () => {
+    const seen = rereads(7, 'missing');
     server.use(http.post(JOBS, () => HttpResponse.json({ jobs_epoch: EPOCH, results: [], next_after_id: null }, { status: 202 })));
     render(pane(7, 'missing'));
     fireEvent.click(await screen.findByRole('button', { name: tr('prepare') }));
     expect(await screen.findByText(tr('prepareEmpty'))).toBeInTheDocument();
+    await waitFor(() => expect(seen).toHaveBeenCalled());
+  });
+
+  it('a file that left meanwhile loses its Prepare button after an empty 202', async () => {
+    rereads(7, 'source_unverified');
+    server.use(http.post(JOBS, () => HttpResponse.json({ jobs_epoch: EPOCH, results: [], next_after_id: null }, { status: 202 })));
+    render(pane(7, 'missing'));
+    fireEvent.click(await screen.findByRole('button', { name: tr('prepare') }));
+    expect(await screen.findByText(tr('sourceUnverified'))).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: tr('prepare') })).not.toBeInTheDocument();
   });
 
   it('a refusal without a receipt names its reason', async () => {
@@ -165,10 +176,12 @@ describe('StepViewMeshPane', () => {
         ),
       ),
     );
+    const seen = rereads(7, 'missing');
     render(pane(7, 'missing'));
     fireEvent.click(await screen.findByRole('button', { name: tr('prepare') }));
     const reason = i18n.t('fileManager.stepThumbnail.reasons.queue_full');
     expect(await screen.findByText(tr('prepareNotQueued', { reason }))).toBeInTheDocument();
+    await waitFor(() => expect(seen).toHaveBeenCalled());
   });
 
   it('a success reads the file again and opens the mesh once it is ready', async () => {
@@ -197,6 +210,26 @@ describe('StepViewMeshPane', () => {
     fireEvent.click(await screen.findByRole('button', { name: tr('prepare') }));
     expect(await screen.findByText(tr('prepareCanceled'))).toBeInTheDocument();
     await waitFor(() => expect(seen).toHaveBeenCalled());
+  });
+
+  it('a canceled job whose file another job made ready keeps its notice beside the mesh', async () => {
+    rereads(7, 'ready');
+    server.use(queued(), http.get(JOBS, () => HttpResponse.json({ jobs_epoch: EPOCH, receipts: [{ receipt_id: 'r1', file_id: 7, state: 'canceled', error_code: null }], missing: [] })));
+    render(pane(7, 'missing'));
+    fireEvent.click(await screen.findByRole('button', { name: tr('prepare') }));
+    expect(await screen.findByTestId('model-viewer')).toBeInTheDocument();
+    expect(screen.getByText(tr('prepareCanceled'))).toBeInTheDocument();
+  });
+
+  it('a prepared mesh tells the page that the file has a new picture', async () => {
+    rereads(7, 'ready');
+    server.use(queued(), http.get(JOBS, () => HttpResponse.json({ jobs_epoch: EPOCH, receipts: [{ receipt_id: 'r1', file_id: 7, state: 'succeeded', error_code: null }], missing: [] })));
+    const onPrepared = vi.fn();
+    render(
+      <StepViewMeshPane fileId={7} initialState="missing" jobOptions={{ pollMs: 10, maxMs: 60_000 }} onPrepared={onPrepared} />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: tr('prepare') }));
+    await waitFor(() => expect(onPrepared).toHaveBeenCalledWith(7));
   });
 
   it('a failed job names its reason and reads the file again', async () => {

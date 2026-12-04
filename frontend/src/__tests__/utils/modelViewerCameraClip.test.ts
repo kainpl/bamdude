@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { cameraPlanesFor } from '../../utils/cameraPlanes';
+import { cameraPlanesFor, framedPose } from '../../utils/cameraPlanes';
 
 // The viewer frames a model at 1.8 × its largest side; its bounding sphere reaches √3/2 of that side.
 function framed(maxDim: number) {
@@ -35,5 +35,15 @@ describe('cameraPlanesFor', () => {
 
   it('an empty model gets the default planes', () => {
     expect(cameraPlanesFor(0, 0)).toEqual({ near: 0.1, far: 10000 });
+  });
+});
+
+describe('framedPose', () => {
+  it('is the pose the viewer frames a model with, and the one Reset returns to', () => {
+    const pose = framedPose({ x: 1000, y: 2000, z: 3000 }, 5000);
+    const distance = 5000 * 1.8;
+    expect(pose.target).toEqual({ x: 1000, y: 2000, z: 3000 });
+    expect(pose.position).toEqual({ x: 1000 + distance * 0.7, y: 2000 + distance * 0.5, z: 3000 + distance * 0.7 });
+    expect(pose.planes).toEqual(cameraPlanesFor(5000, distance));
   });
 });

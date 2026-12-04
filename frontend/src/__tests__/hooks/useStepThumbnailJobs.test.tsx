@@ -173,6 +173,20 @@ describe('useStepThumbnailJobs', () => {
     });
   });
 
+  it('a status request that never answers still ends at the bound', async () => {
+    server.use(http.get(JOBS, () => new Promise<Response>(() => {})));
+    const cb = callbacks();
+    const { result } = renderHook(() => useStepThumbnailJobs(cb, { pollMs: 10, maxMs: 60 }));
+    act(() => result.current.track(EPOCH, [{ receipt_id: 'r1', file_id: 7 }]));
+    await waitFor(
+      () => {
+        expect(cb.onExpired).toHaveBeenCalledWith(7, 'timed_out');
+        expect(result.current.activeFileIds.size).toBe(0);
+      },
+      { timeout: 1000 },
+    );
+  });
+
   it('asks at most 64 receipts per request', async () => {
     const sizes: number[] = [];
     server.use(

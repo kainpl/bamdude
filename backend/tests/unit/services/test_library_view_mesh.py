@@ -20,8 +20,7 @@ from backend.app.services.library_view_mesh import (
     verified_mesh,
     view_mesh_state,
 )
-from backend.app.services.preview_protocol import CAD_TRIANGLES, STEP_INPUT_BYTES
-from backend.app.services.step_thumbnail import VIEW_MESH_RECIPE
+from backend.app.services.preview_protocol import CAD_TRIANGLES, STEP_INPUT_BYTES, VIEW_MESH_RECIPE
 
 HASH = "0123456789abcdef" * 4
 OTHER = "fedcba9876543210" * 4

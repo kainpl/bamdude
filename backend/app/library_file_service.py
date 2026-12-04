@@ -30,11 +30,14 @@ def _directory_identity(path: Path) -> tuple[Path, tuple[int, int]] | None:
 
 def _is_excluded(path: Path, excluded: tuple[Path, tuple[int, int]] | None) -> bool:
     """The excluded directory by its resolved path or, reached another way (a junction, a bind mount), by its
-    (st_dev, st_ino)."""
+    (st_dev, st_ino). A directory whose identity cannot be read may be it: the walk fails instead of descending
+    (the scan then deletes nothing, as for any failed walk)."""
     if excluded is None:
         return False
     found = _directory_identity(path)
-    return found is not None and (found[0] == excluded[0] or found[1] == excluded[1])
+    if found is None:
+        raise OSError(f"cannot identify directory {path}")
+    return found[0] == excluded[0] or found[1] == excluded[1]
 
 
 def _walk(root: Path, show_hidden: bool, exclude: str | None = None):
@@ -45,6 +48,9 @@ def _walk(root: Path, show_hidden: bool, exclude: str | None = None):
         raise error
 
     excluded = _directory_identity(Path(exclude)) if exclude else None
+    if exclude and excluded is None and os.path.lexists(exclude):
+        # it exists but cannot be identified: walking without the exclusion could register its files
+        raise OSError(f"cannot identify the excluded directory {exclude}")
     if excluded is not None:
         start = _directory_identity(root)
         if start is not None and (start[0].is_relative_to(excluded[0]) or start[1] == excluded[1]):
