@@ -106,6 +106,7 @@ from backend.app.api.routes import (
     updates,
     user_notifications,
     users,
+    version_migration as version_migration_routes,
     virtual_printers,
     webhook,
     websocket,
@@ -15129,6 +15130,7 @@ app.include_router(library_thumbnail_jobs.router, prefix=app_settings.api_prefix
 app.include_router(library_tags.router, prefix=app_settings.api_prefix)
 app.include_router(library_trash.router, prefix=app_settings.api_prefix)
 app.include_router(library_versions_routes.router, prefix=app_settings.api_prefix)
+app.include_router(version_migration_routes.router, prefix=app_settings.api_prefix)
 # archive_purge router is registered above before archives.router (route order).
 from backend.app.api.routes import credential_rollout as credential_rollout_routes
 

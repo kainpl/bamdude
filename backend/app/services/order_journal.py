@@ -21,7 +21,7 @@ EVENT_KINDS: tuple[str, ...] = (
     "queue_items_filed", "queue_items_unfiled", "plan_enqueued", "plan_submission_cancelled", "line_rebalanced",
     "surplus_banked", "procurement_updated", "parts_recounted",
     "kits_assembled", "goods_received", "goods_issued", "stock_taken", "goods_written_off", "goods_stocked",
-    "attachment_added", "attachment_removed", "cover_changed",
+    "attachment_added", "attachment_removed", "cover_changed", "version_migrated",
 )  # fmt: skip
 
 # English, for API callers only — the frontend renders each kind in the reader's language.
@@ -58,6 +58,7 @@ TITLES: dict[str, str] = {
     "attachment_added": "Attachment added",
     "attachment_removed": "Attachment removed",
     "cover_changed": "Cover image changed",
+    "version_migrated": "Queue jobs moved to a new file version",
 }
 
 

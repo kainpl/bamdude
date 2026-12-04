@@ -12,7 +12,8 @@
   "backend/app/services/queue_auto_transfer.py::apply",
   "backend/app/services/queue_ops.py::_reorder_block_unlocked",
   "backend/app/services/queue_wait_reason.py::set_wait_reason",
-  "backend/app/services/swap_job_refresh.py::refresh"
+  "backend/app/services/swap_job_refresh.py::refresh",
+  "backend/app/services/version_migration.py::_write"
  ],
  "_machine_fields": "G03 B1 (A13): lock / via / outside / after_commit / candidates are read by backend/tests/queue_writers/guard.py; see its docstring. Added over the r6 classification (research-artifacts/g03-b-spec-r6-2026-11-20/classification.json) by reading each case in the code.",
  "_r5_changes": [
@@ -2230,6 +2231,63 @@
   "owner": "request session",
   "r3": "missing",
   "rule": "unchanged; W6 for its AutoQueue deletes · r5 A26: file-path locks ascending, innermost, writer already held · r6 R23 review: its unfiling credit under the path locks finds parts, archives and the admin's row already held (bounded, TA36); A30: the account row is upgraded FOR UPDATE NOWAIT right before its DELETE; A20: its router rows prelocked as one set before the detach"
+ },
+ "backend/app/services/version_migration.py::_add_for_line": {
+  "class": "helper (lane)",
+  "lock": "helper",
+  "owner": "version_migration.apply (publication attach)",
+  "r3": "n/a",
+  "rule": "new AutoQueue rows of an order line through build_auto_queue_rows, inside apply's attach: product gate, orders, working plan and every touched lane held first"
+ },
+ "backend/app/services/version_migration.py::_move_auto_row": {
+  "class": "helper (lane)",
+  "fk": {
+   "auto_queue_items.library_file_id": "free under the publication (storage guard held; the target file is the published one)",
+   "auto_queue_items.queue_source_id": "free (publication: own blob)"
+  },
+  "lock": "helper",
+  "owner": "version_migration.apply (publication attach)",
+  "r3": "n/a",
+  "rule": "1:1 move of an AutoQueue row (or a printer row's AutoQueue ancestor) to the new bytes, under apply's locks"
+ },
+ "backend/app/services/version_migration.py::_move_printer_row": {
+  "class": "helper (lane)",
+  "fk": {
+   "print_queue.library_file_id": "free under the publication (storage guard held; the target file is the published one)",
+   "print_queue.queue_source_id": "free (publication: own blob)"
+  },
+  "lock": "helper",
+  "owner": "version_migration.apply (publication attach)",
+  "r3": "n/a",
+  "rule": "1:1 move of a printer job to the new bytes; its lane is held by apply's queue_claim_scope"
+ },
+ "backend/app/services/version_migration.py::_to_auto": {
+  "class": "helper (lane)",
+  "fk": {
+   "auto_queue_items.assigned_to_item_id": "null",
+   "print_queue.source_auto_item_id": "null"
+  },
+  "lock": "helper",
+  "owner": "version_migration.apply (publication attach)",
+  "r3": "n/a",
+  "rule": "a printer job the new slice is not for: its AutoQueue ancestor re-armed, else a new AutoQueue row; the printer row detached and deleted in its held lane"
+ },
+ "backend/app/services/version_migration.py::_write": {
+  "candidates": {
+   "session-delete:?@row": "target"
+  },
+  "class": "helper (lane)",
+  "lock": "helper",
+  "owner": "version_migration.apply (publication attach)",
+  "r3": "n/a",
+  "rule": "the apply's one write: moves, to-AutoQueue, removals (detach + delete, printer rows in their held lane), line adds, counters ascending, journal; all under product gate -> orders -> working plan -> lanes"
+ },
+ "backend/app/services/version_migration.py::apply.write": {
+  "class": "lane:queue_claim_scope",
+  "lock": "lane",
+  "owner": "queue_sources.publish attach (one transaction, one commit)",
+  "r3": "n/a",
+  "rule": "the apply's attach: product gate -> orders -> working plan (before_publish), then every touched lane ascending, the preview recomputed under them, then _write; a changed revision writes nothing"
  },
  "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._add_to_auto_queue.attach": {
   "class": "shared-new",

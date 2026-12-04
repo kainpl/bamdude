@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -41,6 +41,7 @@ from backend.app.models.printer_queue import PrinterQueue
 from backend.app.models.product import Product
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.queue_source import QueueSource
+from backend.app.services import queue_sources
 from backend.app.services.library_version_pairing import pair_plates, plate_sets
 from backend.app.services.library_versions import plate_sliced, plate_summary
 
@@ -80,7 +81,11 @@ class JobMove:
     options: list[str] = field(default_factory=list)
     line_id: int | None = None
     printer_id: int | None = None
+    #: The printer queue (the lane) a printer row stands in.
+    queue_id: int | None = None
     position: int = 0
+    #: The new plate takes the job's slots as they were (``{slot: type}``): its pins and rack pick still land.
+    fits: bool = False
 
 
 @dataclass
@@ -160,19 +165,34 @@ class _Pairing:
     def new_plate(self, sha256: str, old_meta: Mapping | None, old_plate: int) -> int | None:
         if old_plate == 0:
             return 0 if len(self.target_sets) <= 1 else None
+        # Pairs are filed by ``plate_sets`` keys, where a single-plate file's plate is ``0``; a job names
+        # the plate by its index in the file. Ask in the key and answer in the target's own index.
+        old_key = old_plate
+        if old_meta is not None and set(plate_sets(dict(old_meta))) == {0}:
+            old_key = 0
+        new_key: int | None = None
         previous = self.previous
         if previous is not None and previous.file_hash == sha256:
             from backend.app.services.plan_engine import _int_pairs
 
             pairs = _int_pairs(previous.plate_pairs)
-            if old_plate in pairs:
-                return pairs[old_plate]
-        if old_meta is None:
-            return None
-        key = json.dumps(old_meta, sort_keys=True, default=str)
-        if key not in self._by_meta:
-            self._by_meta[key] = pair_plates(plate_sets(dict(old_meta)), self.target_sets).pairs
-        return self._by_meta[key].get(old_plate)
+            new_key = pairs.get(old_key, pairs.get(old_plate))
+        if new_key is None and old_meta is not None:
+            key = json.dumps(old_meta, sort_keys=True, default=str)
+            if key not in self._by_meta:
+                self._by_meta[key] = pair_plates(plate_sets(dict(old_meta)), self.target_sets).pairs
+            new_key = self._by_meta[key].get(old_key)
+        if new_key == 0:
+            return _sole_plate_index(self.target_meta)
+        return new_key
+
+
+def _sole_plate_index(meta: Mapping | None) -> int:
+    """The index a single-plate file's one plate carries in the file (``1`` when the file does not say)."""
+    for plate in (meta or {}).get("plates") or []:
+        if isinstance(plate, dict) and isinstance(plate.get("index"), int) and plate["index"] > 0:
+            return plate["index"]
+    return 1
 
 
 async def _rows(db: AsyncSession, file_id: int) -> tuple[list[tuple[PrintQueueItem, int | None]], list[AutoQueueItem]]:
@@ -336,6 +356,7 @@ async def preview(
             None,
             line_id=row.project_line_id,
             printer_id=printer_id,
+            queue_id=row.queue_id if table == "print_queue" else None,
             position=row.position or 0,
         )
         if table == "print_queue" and row.status != "pending":
@@ -364,6 +385,7 @@ async def preview(
             return job
         old_slots = _slots(old_meta, old_plate)
         fits = old_slots is not None and old_slots == _slots(target_meta, new_plate)
+        job.fits = fits
         if table == "print_queue":
             printer = printers.get(printer_id)
             if printer is not None:
@@ -589,3 +611,582 @@ async def _line_moves(
             )
         )
     return moves, line_rows
+
+
+# --- the apply --------------------------------------------------------------------------------------------------------
+
+#: What a refused apply says; the frontend reacts to the code (``{"error": code, "message": …}``).
+VERSION_MIGRATION_MESSAGES = {
+    "version_preview_changed": "The queue or the file changed since the preview. Nothing was moved; review it again.",
+    "version_migration_too_large": "Too many queue jobs to move at once. Move them line by line.",
+    "version_folder_linked": (
+        "This file belongs to a product through its folder, which would link it again. "
+        "Unlink the folder from the product first."
+    ),
+}
+
+
+class VersionPreviewChanged(Exception):
+    """Something the preview was computed from changed: nothing is written."""
+
+
+class VersionFolderLinked(Exception):
+    """A replacement of a file a product reaches through its folder: the folder would link the old file again."""
+
+
+@dataclass
+class MigrationDecisions:
+    revision: str
+    #: ``"print_queue:12" → keep | move | to_auto | cancel`` for the rows that wait for a decision.
+    decide: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class MigrationResult:
+    moved: int
+    added: int
+    removed: int
+    kept: int
+
+
+async def _before_commit(db: AsyncSession) -> None:
+    """The last step inside the apply's transaction, before its commit — a seam for tests."""
+
+
+@dataclass
+class _Work:
+    """What one apply writes, read off its preview."""
+
+    moves: list[JobMove]
+    to_auto: list[JobMove]
+    removals: list[JobMove]
+    adds: list[tuple[LineMove, dict]]
+    kept: int
+
+    @property
+    def needs_bytes(self) -> bool:
+        return bool(self.moves or self.to_auto or self.adds)
+
+    @property
+    def empty(self) -> bool:
+        return not (self.moves or self.to_auto or self.removals or self.adds)
+
+
+def _work(pre: MigrationPreview, decide: Mapping[str, str]) -> _Work:
+    moves, to_auto, removals = [], [], []
+    kept = 0
+    for job in pre.jobs:
+        answer = decide.get(f"{job.table}:{job.id}")
+        if job.action == "move":
+            moves.append(job)
+        elif job.action == "remove":
+            removals.append(job)
+        elif job.action == "decide":
+            if answer == "move" and "move" in job.options:
+                moves.append(job)
+            elif answer == "to_auto" and "to_auto" in job.options:
+                to_auto.append(job)
+            elif answer == "cancel" and "cancel" in job.options:
+                removals.append(job)
+            else:
+                kept += 1
+    adds = [(line, add) for line in pre.lines for add in line.add]
+    return _Work(moves, to_auto, removals, adds, kept)
+
+
+async def _lanes(db: AsyncSession, work: _Work) -> list[int]:
+    """Every printer lane the apply writes in: its printer rows', and those of printer rows that name a removed
+    AutoQueue row as their ancestor (the detach nulls them)."""
+    lanes = {job.queue_id for job in work.moves + work.to_auto + work.removals if job.queue_id is not None}
+    removed_auto = [job.id for job in work.removals if job.table == "auto_queue"]
+    if removed_auto:
+        lanes |= set(
+            (
+                await db.scalars(
+                    select(PrintQueueItem.queue_id).where(PrintQueueItem.source_auto_item_id.in_(removed_auto))
+                )
+            ).all()
+        )
+    return sorted(lanes)
+
+
+@dataclass
+class Consequences:
+    """What an apply reaches beyond the jobs it moves — each asks its own right at the door."""
+
+    touches_lines: bool
+    adds: bool
+    #: ``(table, id)`` of the jobs the apply removes or the operator cancels.
+    removed: list[tuple[str, int]]
+
+
+def consequences(pre: MigrationPreview, decide: Mapping[str, str]) -> Consequences:
+    removed = [
+        job
+        for job in pre.jobs
+        if job.action == "remove" or (job.action == "decide" and decide.get(f"{job.table}:{job.id}") == "cancel")
+    ]
+    moving = [job for job in pre.jobs if _moving(job, decide)]
+    return Consequences(
+        touches_lines=any(job.line_id is not None for job in moving + removed)
+        or any(line.add or line.remove for line in pre.lines),
+        adds=any(line.add for line in pre.lines)
+        or any(job.action == "decide" and decide.get(f"{job.table}:{job.id}") == "to_auto" for job in pre.jobs),
+        removed=[(job.table, job.id) for job in removed],
+    )
+
+
+async def _folder_linked(db: AsyncSession, file: LibraryFile) -> bool:
+    """Whether a product the file belongs to reaches it through the file's folder (``product_folders``)."""
+    from backend.app.models.product import product_files, product_folders
+
+    if file.folder_id is None:
+        return False
+    linked = select(product_files.c.product_id).where(product_files.c.library_file_id == file.id)
+    return (
+        await db.scalar(
+            select(product_folders.c.product_id)
+            .where(product_folders.c.library_folder_id == file.folder_id, product_folders.c.product_id.in_(linked))
+            .limit(1)
+        )
+    ) is not None
+
+
+async def linked_products(db: AsyncSession, file_id: int) -> set[int]:
+    from backend.app.models.product import product_files
+
+    return set(
+        (await db.scalars(select(product_files.c.product_id).where(product_files.c.library_file_id == file_id))).all()
+    )
+
+
+@dataclass
+class _Evidence:
+    """What the captured bytes say, read before the publication (a ZIP parse never runs under the storage guard)."""
+
+    requirements: dict[int, Any]
+    routing: dict[int, str | None]
+
+
+async def _evidence(
+    db: AsyncSession, staged, target: LibraryFile, work: _Work, rows: Mapping[tuple[str, int], Any]
+) -> _Evidence:
+    from dataclasses import asdict
+
+    from backend.app.services.filament_policy import decode, queue_policy
+    from backend.app.services.filament_policy_write import prepare_routing
+    from backend.app.services.filament_requirements import PrintRequirementsCache
+    from backend.app.services.printer_manager import printer_manager
+    from backend.app.services.queue_source_capture import staged_requirements
+    from backend.app.utils.model_compatibility import model_compatibility
+
+    cache = PrintRequirementsCache()
+    plates = {job.new_plate or 0 for job in work.moves + work.to_auto} | {add["plate_index"] for _l, add in work.adds}
+    requirements = {}
+    for plate in sorted(plates):
+        requirements[plate] = await staged_requirements(
+            staged, cache, None, target, plate or None, allow_raw_gcode=True
+        )
+    routing: dict[int, str | None] = {}
+    for job in work.moves:
+        if job.table != "print_queue":
+            continue
+        row = rows[(job.table, job.id)]
+        policy = queue_policy(row)
+        choices = {**asdict(policy), "plate_id": job.new_plate or None, "use_ams": row.use_ams}
+        if job.fits and policy.mode == "pinned":
+            choices.update(ams_mapping=decode(row.ams_mapping), manual_mapping=True)
+        else:
+            # The operator chose to move a job whose pins no longer land: they are released, never re-aimed.
+            choices.update(ams_mapping=None, manual_mapping=False)
+            if not job.fits:
+                choices["filament_overrides"] = []
+        serialized, _plate = await prepare_routing(
+            db,
+            printer_id=job.printer_id,
+            library_file_id=target.id,
+            options=choices,
+            cache=cache,
+            library_file=target,
+            staged=staged,
+        )
+        if serialized and job.printer_id is not None:
+            stored = json.loads(serialized)
+            printer = await db.get(Printer, job.printer_id)
+            effective = printer_manager.effective_model_for(job.printer_id, printer.model) if printer else None
+            reqs = requirements.get(job.new_plate or 0)
+            stored["exact_model"] = model_compatibility(reqs.model if reqs else None, effective) == "exact"
+            serialized = json.dumps(stored)
+        routing[job.id] = serialized
+    return _Evidence(requirements, routing)
+
+
+def _file_facts(reqs) -> dict:
+    """The AutoQueue columns a plate's requirements decide (``build_auto_queue_rows``' own reading)."""
+    return {
+        "required_filament_types": json.dumps(list(dict.fromkeys(f["type"] for f in reqs.used_filaments))),
+        "print_time_seconds": reqs.print_time_seconds,
+    }
+
+
+async def apply(
+    *,
+    library_file_id: int,
+    replacement_file_id: int | None,
+    decisions: MigrationDecisions,
+    actor_id: int | None,
+    can_update_all: bool,
+    scope: frozenset[int] | None,
+) -> MigrationResult:
+    """Move the file's waiting work as the preview with ``decisions.revision`` said — all of it or nothing.
+
+    One capture of the new bytes before any transaction; then one publication: the product gates, the orders and
+    their working plans, the printer lanes — and, under them, the preview computed again. A different revision is
+    :class:`VersionPreviewChanged` with nothing written. The plan's publication receipts are never rewritten.
+    """
+    from backend.app.core import database
+    from backend.app.services.queue_source_capture import capture_staged, discard_staged, plan_capture
+
+    decide = dict(decisions.decide)
+
+    async def fresh_preview(db: AsyncSession) -> MigrationPreview:
+        return await preview(
+            db,
+            library_file_id=library_file_id,
+            replacement_file_id=replacement_file_id,
+            actor_id=actor_id,
+            can_update_all=can_update_all,
+            scope=scope,
+            decide=decide,
+        )
+
+    async with database.async_session() as db:
+        pre = await fresh_preview(db)
+        if pre.revision != decisions.revision:
+            raise VersionPreviewChanged()
+        file = await db.get(LibraryFile, library_file_id)
+        target = await db.get(LibraryFile, replacement_file_id) if replacement_file_id is not None else file
+        option_two = target.id != file.id
+        if option_two and await _folder_linked(db, file):
+            raise VersionFolderLinked()
+        work = _work(pre, decide)
+        if work.empty and not option_two:
+            return MigrationResult(0, 0, 0, work.kept)
+        lanes = await _lanes(db, work)
+        products = {line.product_id for line in await _lines_of(db, [line.line_id for line in pre.lines])}
+        if option_two:
+            products |= await linked_products(db, file.id) | await linked_products(db, target.id)
+        projects = sorted(await _projects_of(db, pre, work))
+        request = plan_capture(library_file=target) if work.needs_bytes else None
+        target_id = target.id
+
+    staged = await capture_staged(request) if request is not None else None
+    try:
+        evidence = None
+        if staged is not None:
+            async with database.async_session() as db:
+                rows = await _rows_by_key(db, work)
+                evidence = await _evidence(db, staged, await db.get(LibraryFile, target_id), work, rows)
+
+        result: list[MigrationResult] = []
+
+        async def early(session: AsyncSession) -> None:
+            from backend.app.services import order_working_plan
+            from backend.app.services.order_fulfilment import lock_orders
+            from backend.app.services.product_gate import product_gate
+
+            await product_gate(session, sorted(products))
+            await lock_orders(session, projects)
+            for project_id in projects:
+                await order_working_plan.lock(session, project_id)
+
+        async def write(session: AsyncSession, source: QueueSource | None) -> None:
+            from contextlib import AsyncExitStack
+
+            from backend.app.services.queue_ops import queue_claim_scope
+
+            async with AsyncExitStack() as held:
+                for queue_id in lanes:
+                    await held.enter_async_context(queue_claim_scope(session, queue_id, process_held=True))
+                again = await fresh_preview(session)
+                if again.revision != decisions.revision:
+                    raise VersionPreviewChanged()
+                file_row = await session.get(LibraryFile, library_file_id)
+                target_row = await session.get(LibraryFile, target_id)
+                if option_two and await _folder_linked(session, file_row):
+                    raise VersionFolderLinked()
+                result.append(
+                    await _write(
+                        session,
+                        work=_work(again, decide),
+                        file=file_row,
+                        target=target_row,
+                        source=source,
+                        receipt=staged.receipt if staged is not None else None,
+                        evidence=evidence,
+                        actor_id=actor_id,
+                        option_two=option_two,
+                    )
+                )
+                await _before_commit(session)
+
+        if staged is not None:
+            await queue_sources.publish(staged.receipt, write, before_publish=early, process_lanes=lanes)
+        else:
+            from backend.app.services.queue_ops import queue_process_lanes
+
+            async with queue_process_lanes(lanes), database.async_session() as session:
+                await early(session)
+                await write(session, None)
+                await session.commit()
+    except BaseException:
+        await discard_staged(staged)
+        raise
+    return result[0]
+
+
+async def _lines_of(db: AsyncSession, ids: list[int]) -> list[ProjectLine]:
+    if not ids:
+        return []
+    return list((await db.scalars(select(ProjectLine).where(ProjectLine.id.in_(sorted(set(ids)))))).all())
+
+
+async def _rows_by_key(db: AsyncSession, work: _Work) -> dict[tuple[str, int], Any]:
+    jobs = work.moves + work.to_auto + work.removals
+    out: dict[tuple[str, int], Any] = {}
+    printer_ids = [job.id for job in jobs if job.table == "print_queue"]
+    auto_ids = [job.id for job in jobs if job.table == "auto_queue"]
+    if printer_ids:
+        for row in (await db.scalars(select(PrintQueueItem).where(PrintQueueItem.id.in_(printer_ids)))).all():
+            out[("print_queue", row.id)] = row
+    if auto_ids:
+        for row in (await db.scalars(select(AutoQueueItem).where(AutoQueueItem.id.in_(auto_ids)))).all():
+            out[("auto_queue", row.id)] = row
+    return out
+
+
+async def _projects_of(db: AsyncSession, pre: MigrationPreview, work: _Work) -> set[int]:
+    rows = await _rows_by_key(db, work)
+    projects = {row.project_id for row in rows.values() if row.project_id is not None}
+    for line in await _lines_of(db, [line.line_id for line in pre.lines]):
+        projects.add(line.project_id)
+    return projects
+
+
+async def _write(
+    db: AsyncSession,
+    *,
+    work: _Work,
+    file: LibraryFile,
+    target: LibraryFile,
+    source: QueueSource | None,
+    receipt,
+    evidence: _Evidence | None,
+    actor_id: int | None,
+    option_two: bool,
+) -> MigrationResult:
+    """Every write of one apply, inside its transaction and lanes."""
+    from backend.app.services import order_journal
+    from backend.app.services.queue_counters import (
+        detach_auto_queue_refs,
+        detach_print_queue_refs,
+        update_queue_counters,
+    )
+
+    rows = await _rows_by_key(db, work)
+    per_project: dict[int, Counter] = {}
+
+    def count(project_id: int | None, what: str, n: int = 1) -> None:
+        if project_id is not None:
+            per_project.setdefault(project_id, Counter())[what] += n
+
+    snapshot = queue_sources.snapshot_for(receipt, source) if source is not None else None
+    touched_lanes: set[int] = set()
+    for job in work.moves:
+        row = rows[(job.table, job.id)]
+        reqs = evidence.requirements[job.new_plate or 0]
+        if job.table == "print_queue":
+            _move_printer_row(row, job, target, source, snapshot, evidence.routing.get(job.id))
+            touched_lanes.add(row.queue_id)
+            if row.source_auto_item_id is not None:
+                ancestor = await db.get(AutoQueueItem, row.source_auto_item_id)
+                if ancestor is not None:
+                    _move_auto_row(ancestor, job, target, source, snapshot, reqs)
+        else:
+            _move_auto_row(row, job, target, source, snapshot, reqs)
+        count(row.project_id, "moved")
+    for job in work.to_auto:
+        row = rows[(job.table, job.id)]
+        reqs = evidence.requirements[job.new_plate or 0]
+        await _to_auto(db, row, job, target, source, receipt, reqs)
+        touched_lanes.add(row.queue_id)
+        count(row.project_id, "moved")
+    for job in work.removals:
+        row = rows[(job.table, job.id)]
+        if job.table == "print_queue":
+            touched_lanes.add(row.queue_id)
+            await detach_print_queue_refs(db, [row.id])
+        else:
+            await detach_auto_queue_refs(db, [row.id])
+        await db.delete(row)
+        count(row.project_id, "removed")
+    added = 0
+    if work.adds:
+        lines = {line.id: line for line in await _lines_of(db, [move.line_id for move, _add in work.adds])}
+        actor = None
+        if actor_id is not None:
+            from backend.app.models.user import User
+
+            actor = await db.get(User, actor_id)
+        for line_move, add in work.adds:
+            line = lines[line_move.line_id]
+            built = await _add_for_line(db, line, add, target, source, receipt, evidence, actor)
+            added += len(built)
+            count(line.project_id, "added", len(built))
+    await db.flush()
+    for queue_id in sorted(touched_lanes):
+        await update_queue_counters(db, queue_id)
+    if option_two:
+        await _carry_product_links(db, file, target)
+    for project_id, counted in sorted(per_project.items()):
+        await order_journal.record(
+            db,
+            project_id,
+            "version_migrated",
+            {
+                "file_id": file.id,
+                "moved": counted["moved"],
+                "added": counted["added"],
+                "removed": counted["removed"],
+            },
+            actor_id=actor_id,
+        )
+    return MigrationResult(len(work.moves) + len(work.to_auto), added, len(work.removals), work.kept)
+
+
+def _move_printer_row(row: PrintQueueItem, job: JobMove, target, source, snapshot, routing) -> None:
+    from copy import deepcopy
+
+    from backend.app.services.filament_policy import record_queue_source
+
+    row.queue_source_id = source.id
+    row.source_snapshot = deepcopy(snapshot)
+    row.library_file_id = target.id
+    row.plate_id = job.new_plate or None
+    row.filament_routing = record_queue_source(routing, source)
+    if not job.fits:
+        row.ams_mapping = None
+        row.nozzle_mapping = None
+        row.nozzle_rack_choice = None
+    # An operator's swap declaration was made for the bytes the job held (inv-operator-swap-declaration-bound-to-bytes).
+    row.swap_declaration_identity = None
+    row.waiting_reason = None
+    row.waiting_reason_code = None
+    row.waiting_reason_checked_at = None
+
+
+def _move_auto_row(row: AutoQueueItem, job: JobMove, target, source, snapshot, reqs) -> None:
+    from copy import deepcopy
+
+    row.queue_source_id = source.id
+    row.source_snapshot = deepcopy(snapshot)
+    row.library_file_id = target.id
+    row.plate_id = job.new_plate or None
+    for key, value in _file_facts(reqs).items():
+        setattr(row, key, value)
+    target_model = job.recomputed.get("target_model") if job.table == "auto_queue" else None
+    row.target_model = target_model or (reqs.model or row.target_model)
+    if not job.fits:
+        row.filament_overrides = None
+    row.waiting_reason = None
+
+
+async def _to_auto(db: AsyncSession, row: PrintQueueItem, job: JobMove, target, source, receipt, reqs) -> None:
+    """A printer job whose printer the new slice is not for, written anew into the AutoQueue with the new bytes —
+    an explicit row of its own, not ``queue_auto_transfer`` (spec §4). An AutoQueue ancestor is re-armed instead."""
+    from types import SimpleNamespace as Creator
+
+    from backend.app.schemas.auto_queue import AutoQueueItemCreate
+    from backend.app.services.auto_queue_add import build_auto_queue_rows
+    from backend.app.services.queue_counters import detach_print_queue_refs
+
+    ancestor = await db.get(AutoQueueItem, row.source_auto_item_id) if row.source_auto_item_id is not None else None
+    if ancestor is not None:
+        _move_auto_row(ancestor, job, target, source, queue_sources.snapshot_for(receipt, source), reqs)
+        ancestor.target_model = reqs.model
+        ancestor.status = "pending"
+        ancestor.assigned_to_item_id = None
+        ancestor.assigned_at = None
+        ancestor.position = (
+            await db.scalar(select(func.max(AutoQueueItem.position)).where(AutoQueueItem.status == "pending")) or 0
+        ) + 1
+    else:
+        data = AutoQueueItemCreate(
+            library_file_id=target.id,
+            plate_id=job.new_plate or None,
+            project_id=row.project_id,
+            project_line_id=row.project_line_id,
+            scheduled_time=row.scheduled_time,
+            manual_start=row.manual_start,
+            auto_off_after=row.auto_off_after,
+            require_previous_success=row.require_previous_success,
+            execute_swap_macros=row.execute_swap_macros,
+            use_ams=row.use_ams,
+            timelapse=row.timelapse,
+            layer_inspect=row.layer_inspect,
+        )
+        await build_auto_queue_rows(
+            db,
+            data,
+            receipt=receipt,
+            source=source,
+            resolved=[(job.new_plate or None, reqs)],
+            project_id=row.project_id,
+            current_user=Creator(id=row.created_by_id) if row.created_by_id is not None else None,
+            library_file=target,
+            order_print_options=None,
+            batch_id=None,
+        )
+    row.source_auto_item_id = None
+    await db.flush()
+    await detach_print_queue_refs(db, [row.id])
+    await db.delete(row)
+
+
+async def _add_for_line(db, line: ProjectLine, add: dict, target, source, receipt, evidence, actor) -> list:
+    from backend.app.schemas.auto_queue import AutoQueueItemCreate
+    from backend.app.services.auto_queue_add import build_auto_queue_rows
+
+    plate = add["plate_index"] or None
+    data = AutoQueueItemCreate(
+        library_file_id=target.id,
+        plate_id=plate,
+        project_id=line.project_id,
+        project_line_id=line.id,
+        quantity=add["quantity"],
+    )
+    return await build_auto_queue_rows(
+        db,
+        data,
+        receipt=receipt,
+        source=source,
+        resolved=[(plate, evidence.requirements[add["plate_index"]])],
+        project_id=line.project_id,
+        current_user=actor,
+        library_file=target,
+        order_print_options=None,
+        batch_id=None,
+    )
+
+
+async def _carry_product_links(db: AsyncSession, file: LibraryFile, target: LibraryFile) -> None:
+    """Option II: the products the old file made are the replacement's now — through their own writer, which
+    moves the plates and the stored facets with them (inv-product-links-single-writer)."""
+    from backend.app.services.product_sync import sync_product_for_file
+
+    moving = await linked_products(db, file.id)
+    if not moving:
+        return
+    already = await linked_products(db, target.id)
+    await sync_product_for_file(db, library_file_id=file.id, product_ids=[])
+    await sync_product_for_file(db, library_file_id=target.id, product_ids=sorted(already | moving))

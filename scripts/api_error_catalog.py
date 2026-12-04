@@ -143,6 +143,8 @@ FORWARDED_MESSAGE_MAPS = frozenset(
         "AUTO_PA_MESSAGES",
         # The new-version doors of a library file (services/library_versions.refusal_http).
         "VERSION_MESSAGES",
+        # Moving a file's waiting work to a new version (api/routes/version_migration.refusal).
+        "VERSION_MIGRATION_MESSAGES",
     }
 )
 
