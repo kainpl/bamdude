@@ -117,7 +117,7 @@ export function ProductSkuDialog({
             disabled={save.isPending}
           />
           {problem && (
-            <p id={errorId} role="alert" className="text-xs text-red-400">
+            <p id={errorId} role="alert" className="text-xs text-red-700 dark:text-red-400">
               {problem}
             </p>
           )}
