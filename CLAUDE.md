@@ -252,6 +252,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 - **A render result is an immutable attempt directory the database points at.** Vault: `inv-part-render-attempt-dir-immutable`.
 - **A single object's model area is BambuStudio's first-layer outline, found by name**, never by `identify_id`. Vault: `inv-plate-json-bbox-is-the-first-layer`.
 - **A STEP thumbnail: OCP only in a disposable child, the picture published only by main.** Vault: `inv-step-cad-only-in-the-child`.
+- **A STEP file's view mesh is its thumbnail attempt's own converter output, published with the picture.** Main takes it only by the converter's claim (`stl_sha256`, `stl_bytes`, `triangles`) and writes `view_mesh_path` + `view_mesh_identity` in the thumbnail's CAS (`library_preview.attach_result`) — else both NULL; whether it is current is decided by one reader, `library_view_mesh.view_mesh_state` (source hash + recipe). The 3D tab reads it under a bound and never falls back to the original STEP. Guard: `test_view_mesh_has_one_writer.py`. Vault: `inv-step-view-mesh-is-the-thumbnail-attempts`.
 - **The STEP component's copyleft sources ship with every release** (`scripts/step_preview_sources.py`); never delete those assets. Vault: `inv-step-copyleft-sources-ship-with-releases`.
 - **Server-side plate thumbnails (best-effort).** A failure returns the input unchanged; they run after `inject_source_stl_preview`.
 - **Labels are data, not layout code.** A design prints at its own size or is refused, never scaled.
