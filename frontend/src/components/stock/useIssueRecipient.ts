@@ -10,6 +10,7 @@ function recipientOf(contact: CustomerContact | undefined): FulfilmentRecipient 
     phone: contact?.phone ?? null,
     delivery_method: contact?.delivery_method_name ?? null,
     delivery_details: contact?.delivery_details ?? null,
+    contact_id: contact?.id ?? null,
   };
 }
 

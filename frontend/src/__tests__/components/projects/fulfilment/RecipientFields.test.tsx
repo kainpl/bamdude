@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Profiler, useEffect, useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { render } from '../../../utils';
@@ -88,6 +88,31 @@ describe('RecipientFields — the customer contacts', () => {
     render(<Harness start={{ ...empty, name: 'Ivan', delivery_details: 'Branch 9' }} />);
     expect(await screen.findByRole('checkbox', { name: 'Update the delivery of contact Ivan' })).toBeChecked();
     await waitFor(() => expect(last.save_as_contact).toBe(true));
+  });
+
+  it('sends no save while the box still answers for the previous recipient', async () => {
+    vi.spyOn(api, 'getContactPlan').mockResolvedValue(
+      plan({ action: 'update_delivery', contact_id: 7, contact_name: 'Ivan' }),
+    );
+    render(<Harness start={{ ...empty, name: 'Ivan', delivery_details: 'Branch 9' }} />);
+    await waitFor(() => expect(last.save_as_contact).toBe(true));
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '099' } });
+    expect(last.save_as_contact).toBe(false);
+  });
+
+  it('stops rendering once the typing has settled', async () => {
+    vi.spyOn(api, 'getContactPlan').mockResolvedValue(plan({ action: 'create', has_contacts: false }));
+    let commits = 0;
+    render(
+      <Profiler id="fields" onRender={() => (commits += 1)}>
+        <Harness start={{ ...empty, name: 'Petro' }} />
+      </Profiler>,
+    );
+    await screen.findByRole('checkbox');
+    await new Promise((r) => setTimeout(r, 400));
+    const settled = commits;
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(commits).toBe(settled);
   });
 
   it('shows no box for the same person with the same delivery', async () => {

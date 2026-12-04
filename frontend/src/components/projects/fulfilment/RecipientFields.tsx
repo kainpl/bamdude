@@ -13,12 +13,15 @@ const MAX_LEN = 255;
 /** How long typing settles before the server is asked — the search and the box's plan. */
 const SETTLE_MS = 300;
 
+/** ``value`` once it has stayed the same for ``delay`` — compared by content, so a fresh object
+ * of the same fields each render does not restart the wait (final review). */
 function useSettled<T>(value: T, delay = SETTLE_MS): T {
+  const key = JSON.stringify(value);
   const [settled, setSettled] = useState(value);
   useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), delay);
+    const timer = setTimeout(() => setSettled(JSON.parse(key) as T), delay);
     return () => clearTimeout(timer);
-  }, [value, delay]);
+  }, [key, delay]);
   return settled;
 }
 
@@ -191,13 +194,16 @@ function KeepAsContact({
   onChange: (next: FulfilmentRecipient) => void;
 }) {
   const { t } = useTranslation();
-  const asked = useSettled({
+  const current = {
     name: value.name,
     phone: value.phone,
     delivery_method: value.delivery_method,
     delivery_details: value.delivery_details,
     contact_id: value.contact_id ?? null,
-  });
+  };
+  const asked = useSettled(current);
+  // Until the typing settles, the plan answers for the previous recipient: nothing is kept on it.
+  const settled = (Object.keys(current) as (keyof typeof current)[]).every((key) => current[key] === asked[key]);
   const planned = useQuery({
     queryKey: ['contact-plan', customerId, asked],
     queryFn: () => api.getContactPlan(customerId, asked),
@@ -207,7 +213,8 @@ function KeepAsContact({
   // The person's own choice holds while the plan stays the same; a new plan starts from its default.
   const [choice, setChoice] = useState<{ action: ContactPlan['action']; checked: boolean } | null>(null);
   const fallback = plan?.action === 'update_delivery' || (plan?.action === 'create' && !plan.has_contacts);
-  const checked = plan && plan.action !== 'none' ? (choice?.action === plan.action ? choice.checked : fallback) : false;
+  const checked =
+    settled && plan && plan.action !== 'none' ? (choice?.action === plan.action ? choice.checked : fallback) : false;
   useEffect(() => {
     if ((value.save_as_contact ?? false) !== checked) onChange({ ...value, save_as_contact: checked });
   }, [checked, value, onChange]);
@@ -222,6 +229,7 @@ function KeepAsContact({
         type="checkbox"
         className="mt-0.5"
         checked={checked}
+        disabled={!settled}
         onChange={(e) => setChoice({ action: plan.action, checked: e.target.checked })}
         aria-label={label}
       />
