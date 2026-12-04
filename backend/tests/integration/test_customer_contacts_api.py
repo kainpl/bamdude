@@ -223,3 +223,23 @@ async def test_update_without_known_ids_syncs_as_before(committing_client, db_se
     await db_session.commit()
     r = await committing_client.patch(f"/api/v1/customers/{cid}", json={"contacts": [{"id": a, "name": "A"}]})
     assert [c["name"] for c in r.json()["contacts"]] == ["A"]
+
+
+@pytest.mark.asyncio
+async def test_known_ids_hold_when_a_contact_names_a_delivery_method(committing_client, db_session):
+    """The method check reads its own set: it must not replace the contacts the form showed."""
+    post = DeliveryMethod(name="Ukr Post", name_key="ukr post", position=0)
+    db_session.add(post)
+    await db_session.commit()
+    created = await committing_client.post(
+        "/api/v1/customers", json={"name": "Druk3", "contacts": [{"name": "A"}, {"name": "B"}]}
+    )
+    cid = created.json()["id"]
+    a, b = [c["id"] for c in created.json()["contacts"]]
+    db_session.add(CustomerContact(customer_id=cid, position=2, name="New"))
+    await db_session.commit()
+    # The form dropped B (which it showed) and gave A a method.
+    body = {"contacts": [{"id": a, "name": "A", "delivery_method_id": post.id}], "known_contact_ids": [a, b]}
+    r = await committing_client.patch(f"/api/v1/customers/{cid}", json=body)
+    assert r.status_code == 200, r.text
+    assert [c["name"] for c in r.json()["contacts"]] == ["A", "New"]

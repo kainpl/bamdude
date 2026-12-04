@@ -146,8 +146,10 @@ async def _sync_contacts(
         seen.add(item.id)
     method_ids = {item.delivery_method_id for item in kept if item.delivery_method_id is not None}
     if method_ids:
-        known = set((await db.execute(select(DeliveryMethod.id).where(DeliveryMethod.id.in_(method_ids)))).scalars())
-        for missing in sorted(method_ids - known):
+        found_methods = set(
+            (await db.execute(select(DeliveryMethod.id).where(DeliveryMethod.id.in_(method_ids)))).scalars()
+        )
+        for missing in sorted(method_ids - found_methods):
             raise HTTPException(status_code=422, detail=f"Delivery method {missing} not found")
     for position, item in enumerate(kept):
         row = existing[item.id] if item.id is not None else CustomerContact(customer_id=customer_id)
