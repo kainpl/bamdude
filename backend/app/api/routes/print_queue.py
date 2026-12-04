@@ -79,6 +79,7 @@ from backend.app.services.queue_source_descriptor import source_storage_state
 from backend.app.services.queue_sources import QueueSourceError
 from backend.app.services.queue_times import plate_metadata_cached, plate_metadata_for_row, plate_picture_for_row
 from backend.app.services.source_io import SourceUnavailable
+from backend.app.services.version_lag import fresh_shares, on_previous_version
 from backend.app.utils.failure_reasons import USER_CANCELLED
 from backend.app.utils.model_compatibility import model_compatibility
 from backend.app.utils.threemf_tools import plate_picture_entry
@@ -237,7 +238,7 @@ def queue_item_load_options() -> tuple:
     )
 
 
-def _enrich_response(item: PrintQueueItem) -> PrintQueueItemResponse:
+def _enrich_response(item: PrintQueueItem, fresh_shares: frozenset[int] = frozenset()) -> PrintQueueItemResponse:
     """Add nested archive/printer/library_file info to response.
 
     ⚠️ **The job's own captured bytes describe it, not its original rows** (m173,
@@ -473,6 +474,8 @@ def _enrich_response(item: PrintQueueItem) -> PrintQueueItemResponse:
             response.plate_answer_required = bool(
                 printer.awaiting_plate_clear and printer.awaiting_plate_clear_archive_id == item.archive_id
             )
+    # A share file is marked only when the page vouched for its stored hash (services/version_lag).
+    response.on_previous_version = on_previous_version(item, fresh_shares)
     return response
 
 
@@ -689,7 +692,8 @@ async def list_queue(
     from backend.app.services.auto_queue_return_views import describe_returns
 
     await describe_returns(db, items)
-    enriched = [_enrich_response(item) for item in items]
+    fresh = await fresh_shares(items)
+    enriched = [_enrich_response(item, fresh) for item in items]
 
     # Augment with virtual current-print items for printers whose queue
     # doesn't have a printing item but whose printer is actively busy

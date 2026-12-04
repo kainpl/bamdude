@@ -149,6 +149,8 @@ class AutoQueueItemUpdate(IgnoresNullForRequiredColumns):
 
 
 class AutoQueueItemResponse(BaseModel):
+    #: Waiting, and its own copy is not its file's current bytes (services/version_lag.on_previous_version).
+    on_previous_version: bool = False
     failed_return_count: int = 0
     unsent_return_count: int = 0
     unsent_return_printer: str | None = None

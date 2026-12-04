@@ -2395,6 +2395,7 @@ async def get_scan_job(
 @router.get("/files/", response_model=None)
 async def list_files(
     response: Response,
+    request: Request,
     folder_id: int | None = None,
     product_id: int | None = None,
     include_root: bool = True,
@@ -2672,6 +2673,10 @@ async def list_files(
     from backend.app.services import library_file_photos
 
     photo_counts = await library_file_photos.counts(db, [f.id for f in files])
+    from backend.app.core.printer_scope import request_printer_scope
+    from backend.app.services.version_lag import lag_for_files
+
+    lags = await lag_for_files(db, [f.id for f in files], request_printer_scope(request))
 
     # Prevent browser caching of file list
     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
@@ -2727,6 +2732,7 @@ async def list_files(
 
         file_list.append(
             FileListResponse(
+                version_lag=lags.get(f.id),
                 id=f.id,
                 folder_id=f.folder_id,
                 product_ids=[p.id for p in f.products],
@@ -6083,6 +6089,8 @@ async def get_file(
             Permission.LIBRARY_READ_OWN,
         )
     ),
+    # Last and optional: the update doors answer through this route, called from Python.
+    request: Request = None,
 ):
     """Get a file by ID with full details."""
     user, can_read_all = auth_result
@@ -6153,8 +6161,13 @@ async def get_file(
     from backend.app.services import library_import_meta
 
     origin = await library_import_meta.for_file(db, file.id)
+    from backend.app.core.printer_scope import request_printer_scope
+    from backend.app.services.version_lag import lag_for_files
+
+    lag = (await lag_for_files(db, [file.id], request_printer_scope(request))).get(file.id)
 
     return FileResponseSchema(
+        version_lag=lag,
         id=file.id,
         folder_id=file.folder_id,
         folder_name=folder_name,
@@ -6428,7 +6441,7 @@ async def update_file(
     # gate above, so we re-fetch + serialise directly instead of
     # re-evaluating a read gate that a LIBRARY_UPDATE_OWN-only user might
     # not satisfy.
-    return await get_file(file_id, db, auth_result=(None, True))
+    return await get_file(file_id, db, auth_result=(None, True), request=request)
 
 
 # The longest link a file keeps. The column is wider (m232); this is the rule.
@@ -6468,6 +6481,7 @@ def _clean_external_url(value: str | None) -> str | None:
 async def set_file_external_url(
     file_id: int,
     data: FileExternalUrlUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     read: tuple[User | None, bool] = Depends(
         require_ownership_permission(Permission.LIBRARY_READ_ALL, Permission.LIBRARY_READ_OWN)
@@ -6495,7 +6509,7 @@ async def set_file_external_url(
 
     await ws_manager.send_library_file_details_changed(file_id)
     # As ``update_file``: the caller passed both gates above.
-    return await get_file(file_id, db, auth_result=(None, True))
+    return await get_file(file_id, db, auth_result=(None, True), request=request)
 
 
 @router.delete("/files/{file_id}")

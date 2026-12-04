@@ -10,6 +10,7 @@ from backend.app.schemas.filament_routing import FilamentRoutingChoices
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 from backend.app.schemas.project import LineConfigurationOut
 from backend.app.schemas.timelapse import TimelapseStorage
+from backend.app.schemas.version_lag import VersionLagOut
 
 
 class ProductRef(BaseModel):
@@ -184,6 +185,9 @@ class ImportOrigin(BaseModel):
 class FileResponse(BaseModel):
     """Schema for file response."""
 
+    #: Waiting jobs of this file still on a previous version (spec library-file-new-version §5); ``None`` while a
+    #: share's stored hash may be stale.
+    version_lag: VersionLagOut | None = None
     id: int
     folder_id: int | None
     folder_name: str | None = None
@@ -337,6 +341,9 @@ class PlateSummary(BaseModel):
 class FileListResponse(BaseModel):
     """Schema for file list item (lighter than full response)."""
 
+    #: Waiting jobs of this file still on a previous version (spec library-file-new-version §5); ``None`` while a
+    #: share's stored hash may be stale.
+    version_lag: VersionLagOut | None = None
     id: int
     folder_id: int | None
     # M2M product IDs only (names omitted to keep list payload small —

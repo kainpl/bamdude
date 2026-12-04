@@ -10,6 +10,7 @@ from backend.app.schemas.archive import ArchivePartDefective, ArchivePartRow
 from backend.app.schemas.order_auto_eject import AutoEjectSelection, AutoEjectSettings
 from backend.app.schemas.part_image import PartImageRef
 from backend.app.schemas.plate_fit import PlateFitConfirmation
+from backend.app.schemas.version_lag import VersionLagOut
 
 #: The most one request may put on a line or move on a shelf. Far above any
 #: shelf, far below the INTEGER a PostgreSQL column overflows at — a typo is
@@ -440,6 +441,9 @@ class LinePurchasedPartOut(BaseModel):
 
 
 class ProjectLineResponse(BaseModel):
+    #: The line's product's ``version_notice`` and the sum of its files' ``version_lag``.
+    version_notice: dict | None = None
+    version_lag: VersionLagOut | None = None
     id: int
     product_id: int
     product_name: str

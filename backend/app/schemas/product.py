@@ -13,6 +13,7 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator, model_vali
 from backend.app.schemas.farm_forecast import EstimateReasonOut
 from backend.app.schemas.part_image import ImageChoice, InstanceImageRef, PartImageRef
 from backend.app.schemas.project import validate_http_url
+from backend.app.schemas.version_lag import VersionLagOut
 
 
 def _clean_name(value: Any) -> Any:
@@ -399,6 +400,8 @@ class ProductFileOut(BaseModel):
     #: WS-13 E9 A03 — the file sits in a folder linked to this product NOW. The server keeps
     #: no history of how a file joined; the page unlinks such a file through its folder.
     in_linked_folder: bool = False
+    #: Waiting jobs of this file still on a previous version (``None`` while a share's hash may be stale).
+    version_lag: VersionLagOut | None = None
 
 
 class ProductFolderOut(BaseModel):
@@ -722,6 +725,10 @@ class ProductListItem(BaseModel):
 
 
 class ProductResponse(ProductListItem):
+    #: «A new version changed the parts» / «pairing needed» (``Product.version_notice``) until the operator clears it.
+    version_notice: dict | None = None
+    #: The sum of ``version_lag`` over the product's files.
+    version_lag: VersionLagOut | None = None
     #: The variants as the client sees them, hashed (WS-13 E1 VR4) — what
     #: ``PUT …/variants`` checks its draft against.
     variants_revision: str = ""

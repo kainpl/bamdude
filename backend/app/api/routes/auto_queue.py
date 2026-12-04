@@ -70,6 +70,7 @@ from backend.app.services.queue_counters import lock_auto_rows
 from backend.app.services.queue_source_descriptor import source_storage_state
 from backend.app.services.queue_times import filaments_for_row
 from backend.app.services.source_io import SOURCE_FAILURES, SOURCE_WAITS, SourceUnavailable
+from backend.app.services.version_lag import fresh_shares, on_previous_version
 from backend.app.utils.model_compatibility import model_compatibility
 from backend.app.utils.printer_models import normalize_model_name
 
@@ -117,7 +118,7 @@ def auto_queue_item_load_options() -> tuple:
     )
 
 
-def _to_response(item: AutoQueueItem) -> AutoQueueItemResponse:
+def _to_response(item: AutoQueueItem, fresh_shares: frozenset[int] = frozenset()) -> AutoQueueItemResponse:
     """Build an AutoQueueItemResponse from an ORM row, expanding JSON columns.
 
     ⚠️ A row whose original library file or archive is gone still has to be able to
@@ -288,6 +289,8 @@ def _to_response(item: AutoQueueItem) -> AutoQueueItemResponse:
         except Exception:
             pass
 
+    # A share file is marked only when the page vouched for its stored hash (services/version_lag).
+    response.on_previous_version = on_previous_version(item, fresh_shares)
     return response
 
 
@@ -383,7 +386,8 @@ async def list_auto_queue(
     from backend.app.services.auto_queue_return_views import describe_returns
 
     await describe_returns(db, items, auto=True)
-    return [_to_response(item) for item in items]
+    fresh = await fresh_shares(items)
+    return [_to_response(item, fresh) for item in items]
 
 
 @router.get("/summary", response_model=AutoQueuePendingSummaryResponse)

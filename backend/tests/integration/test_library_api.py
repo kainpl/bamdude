@@ -718,6 +718,7 @@ class TestLibraryFilesAPI:
         assert len(body) == 1
         row = body[0]
         expected_fields = {
+            "version_lag",
             "id",
             "folder_id",
             "product_ids",

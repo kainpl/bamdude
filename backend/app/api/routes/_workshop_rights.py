@@ -65,6 +65,14 @@ async def bind_workshop_credentials(creds: RequestCredentials = Depends(request_
     _VIEW.set(None)
 
 
+def printer_scope():
+    """The printers the bound request may reach (``core/printer_scope``); ``None`` = all, as outside a request."""
+    from backend.app.core.printer_scope import request_printer_scope
+
+    creds = _CREDS.get()
+    return request_printer_scope(creds.request) if creds is not None else None
+
+
 @dataclass(frozen=True)
 class WorkshopView:
     """What the caller may see. ``ships`` — ``stock:move``: whoever sends the goods sees where."""

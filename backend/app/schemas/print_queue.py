@@ -196,6 +196,8 @@ class QueueSummaryResponse(BaseModel):
 
 
 class PrintQueueItemResponse(BaseModel):
+    #: Waiting, and its own copy is not its file's current bytes (services/version_lag.on_previous_version).
+    on_previous_version: bool = False
     returned_receipt_identity: str | None = None
     return_ordinal: int | None = None
     return_kind: Literal["failed_print", "unsent"] | None = None

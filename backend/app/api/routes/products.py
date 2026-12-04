@@ -517,7 +517,13 @@ async def _full_response(db: AsyncSession, product: Product, *, reload_links: bo
     # apart is how they would start to disagree on the same screen.
     part_balances = await part_stock.balances(db, product.id)
     groups = await _variant_groups(db, product.id)
+    from backend.app.api.routes._workshop_rights import printer_scope
+    from backend.app.services import version_lag
+
+    lags = await version_lag.lag_for_files(db, [f.id for f in product.library_files], printer_scope())
     return ProductResponse(
+        version_notice=product.version_notice,
+        version_lag=version_lag.total(lags.values()),
         id=product.id,
         code=code_for("product", product.id),
         name=product.name,
@@ -1427,6 +1433,18 @@ async def update_product(
         setattr(product, field_name, getattr(data, field_name))
     await _flush_catalog(db)
     return await _response(db, product)
+
+
+@router.delete("/{product_id}/version-notice", status_code=204)
+async def clear_version_notice(
+    product_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
+) -> None:
+    """The operator has seen what a new version of a file did to the product's parts (spec library-file-new-version
+    §2): the mark goes. Nothing else changes, so no gate is taken."""
+    product = await _get(db, product_id)
+    product.version_notice = None
 
 
 @router.delete("/{product_id}")
@@ -2547,6 +2565,10 @@ async def get_product_files(
     )
     named: list[ProductFileOut] = []
     hidden: list[ProductFileOut] = []
+    from backend.app.core.printer_scope import request_printer_scope
+    from backend.app.services.version_lag import lag_for_files
+
+    lags = await lag_for_files(db, [file.id for file, _name in linked], request_printer_scope(request))
     for file, folder_name in linked:
         shown = file_name_visible(file, user, scope)
         file_plates = [_plate_out(plate, f, r, names, shown) for plate, f, r in plates.get(file.id, [])]
@@ -2564,6 +2586,8 @@ async def get_product_files(
             plates=file_plates,
             is_3mf=file.filename.lower().endswith(".3mf"),
             in_linked_folder=file.folder_id is not None and file.folder_id in linked_folder_ids,
+            # A file the caller may not name says nothing about its queue either.
+            version_lag=lags.get(file.id) if shown else None,
         )
         (named if shown else hidden).append(entry)
     # Named files by name; the hidden ones after them, by id — their order says nothing.

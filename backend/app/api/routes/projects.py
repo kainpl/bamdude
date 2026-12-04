@@ -303,6 +303,29 @@ async def _responsible_ref(db: AsyncSession, user_id: int | None) -> dict | None
     return {"id": user.id, "name": user.username} if user else None
 
 
+async def _line_version_lags(db: AsyncSession, products_by_id: dict) -> dict:
+    """``product_id → VersionLag`` — the sum over the product's files of the waiting jobs still on a previous
+    version (spec library-file-new-version §5): one read of the links, one of the lags, for every line."""
+    from backend.app.api.routes._workshop_rights import printer_scope
+    from backend.app.models.product import product_files
+    from backend.app.services import version_lag
+
+    if not products_by_id:
+        return {}
+    links = (
+        await db.execute(
+            select(product_files.c.product_id, product_files.c.library_file_id).where(
+                product_files.c.product_id.in_(sorted(products_by_id))
+            )
+        )
+    ).all()
+    lags = await version_lag.lag_for_files(db, [file_id for _p, file_id in links], printer_scope())
+    by_product: dict[int, list] = {product_id: [] for product_id in products_by_id}
+    for product_id, file_id in links:
+        by_product[product_id].append(lags.get(file_id))
+    return {product_id: version_lag.total(found) for product_id, found in by_product.items()}
+
+
 async def _configurations(db: AsyncSession, ctx) -> dict[int, LineConfigurationOut]:
     """Each line's configuration with names (spec workshop-product-variants, rule 20).
 
@@ -415,8 +438,11 @@ async def _response(db: AsyncSession, project_id: int) -> ProjectResponse:
     # A contact's phone and email are the customer directory's (WS-13 E13 O12); the order
     # itself shows who receives it — the name and the role.
     sees_contacts = (await workshop_view()).customers
+    line_lags = await _line_version_lags(db, ctx.products_by_id)
     lines = [
         ProjectLineResponse(
+            version_notice=getattr(ctx.products_by_id.get(line.product_id), "version_notice", None),
+            version_lag=line_lags.get(line.product_id),
             id=line.id,
             product_id=line.product_id,
             product_name=ctx.products_by_id[line.product_id].name if line.product_id in ctx.products_by_id else "?",
