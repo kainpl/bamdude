@@ -736,7 +736,7 @@ def _word_matches(word: str, name_visible):
 
     fields = [
         like(Product.name),
-        like(Product.sku),
+        product_skus.matches(needle),
         like(Product.version),
         like(ProductCategory.name),
         exists().where(ProductPart.product_id == Product.id, like(ProductPart.name)),
@@ -1127,7 +1127,7 @@ def _part_word_matches(word: str, name_visible):
     fields = [
         ProductPart.name.ilike(needle, escape="\\"),
         Product.name.ilike(needle, escape="\\"),
-        Product.sku.ilike(needle, escape="\\"),
+        product_skus.matches(needle),
         exists().where(
             ProductPlate.product_id == Product.id,
             LibraryFile.id == ProductPlate.library_file_id,

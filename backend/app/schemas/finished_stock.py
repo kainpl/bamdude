@@ -29,6 +29,9 @@ class StockItemOut(BaseModel):
     code: str
     product: StockProductRef
     configuration: LineConfigurationOut
+    #: The SKU of this configuration (spec workshop-variant-skus, rule 12) — a combination's
+    #: when one matches, else the product's; ``product.sku`` stays the product's own.
+    sku: str | None = None
     location: str | None = None
     on_hand: int
     reserved: int

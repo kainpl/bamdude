@@ -96,6 +96,9 @@ class PickableRow(BaseModel):
     #: ``SK-0012`` for a position; the part's name for a part.
     label: str
     configuration: LineConfigurationOut | None = None
+    #: A position's SKU by its configuration; a part's is the product's own (spec
+    #: workshop-variant-skus, rule 12).
+    sku: str | None = None
     free: int
     #: A position's reserve held without an order — offered «from reserve» in the issue dialog.
     manual_reserved: int = 0
