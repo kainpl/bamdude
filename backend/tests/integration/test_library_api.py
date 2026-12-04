@@ -719,6 +719,7 @@ class TestLibraryFilesAPI:
         row = body[0]
         expected_fields = {
             "version_lag",
+            "version_at",
             "id",
             "folder_id",
             "product_ids",

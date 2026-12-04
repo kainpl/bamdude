@@ -2677,6 +2677,9 @@ async def list_files(
     from backend.app.services.version_lag import lag_for_files
 
     lags = await lag_for_files(db, [f.id for f in files], request_printer_scope(request))
+    from backend.app.services.library_versions import version_dates
+
+    version_at = await version_dates(db, [f.id for f in files])
 
     # Prevent browser caching of file list
     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
@@ -2733,6 +2736,7 @@ async def list_files(
         file_list.append(
             FileListResponse(
                 version_lag=lags.get(f.id),
+                version_at=version_at.get(f.id),
                 id=f.id,
                 folder_id=f.folder_id,
                 product_ids=[p.id for p in f.products],
@@ -6165,9 +6169,13 @@ async def get_file(
     from backend.app.services.version_lag import lag_for_files
 
     lag = (await lag_for_files(db, [file.id], request_printer_scope(request))).get(file.id)
+    from backend.app.services.library_versions import version_dates
+
+    version_at = (await version_dates(db, [file.id])).get(file.id)
 
     return FileResponseSchema(
         version_lag=lag,
+        version_at=version_at,
         id=file.id,
         folder_id=file.folder_id,
         folder_name=folder_name,

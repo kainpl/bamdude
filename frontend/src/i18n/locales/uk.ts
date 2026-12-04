@@ -13708,6 +13708,7 @@ export default {
     rootFolder: 'Корінь бібліотеки',
     addedBy: 'Додав',
     added: 'Додано',
+    currentVersion: 'Поточна версія від',
     updated: 'Оновлено',
     hash: 'Хеш',
     source: 'Джерело',

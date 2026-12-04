@@ -60,6 +60,17 @@ describe('fileActivityAt (#2680)', () => {
     ).toBe('2020-09-13T12:26:40');
   });
 
+  it('dates a file by its current version when a new version replaced its bytes', () => {
+    // A new version keeps the row and its created_at; the card shows when the current bytes came.
+    expect(
+      fileActivityAt({ created_at: '2026-12-02T22:12:39', fs_modified_at: null, version_at: '2026-12-04T20:34:14' })
+    ).toBe('2026-12-04T20:34:14');
+    // A share file's own mtime still wins: the version door updates it when it replaces the file.
+    expect(
+      fileActivityAt({ created_at: '2026-12-02T22:12:39', fs_modified_at: '2026-12-04T20:34:15', version_at: '2026-12-04T20:34:14' })
+    ).toBe('2026-12-04T20:34:15');
+  });
+
   it('falls back when the field is absent entirely, not just null', () => {
     // External rows scanned before m129 have no value, and an older backend
     // omits the key — both must still produce a date rather than undefined.

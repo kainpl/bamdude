@@ -12,13 +12,13 @@ import type { SequencedFile } from './QueueSequencer';
 import { offerableFiles } from '../lib/offerableFiles';
 import { formatDuration, parseUTCDate } from '../utils/date';
 import { flattenFolderTree } from '../utils/folderTree';
-import { formatFileSize } from '../utils/file';
+import { fileActivityAt, formatFileSize } from '../utils/file';
 import { mapModelCode } from '../utils/printer';
 
 /** Newest first, on the field the file list everywhere else sorts by. */
 function newestFirst(a: LibraryFileListItem, b: LibraryFileListItem): number {
-  const at = parseUTCDate(a.fs_modified_at ?? a.created_at)?.getTime() ?? 0;
-  const bt = parseUTCDate(b.fs_modified_at ?? b.created_at)?.getTime() ?? 0;
+  const at = parseUTCDate(fileActivityAt(a))?.getTime() ?? 0;
+  const bt = parseUTCDate(fileActivityAt(b))?.getTime() ?? 0;
   return bt - at;
 }
 

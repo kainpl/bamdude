@@ -188,6 +188,8 @@ class FileResponse(BaseModel):
     #: Waiting jobs of this file still on a previous version (spec library-file-new-version §5); ``None`` while a
     #: share's stored hash may be stale.
     version_lag: VersionLagOut | None = None
+    #: When the current bytes arrived (a new version keeps the row and its ``created_at``); ``None`` without one.
+    version_at: datetime | None = None
     id: int
     folder_id: int | None
     folder_name: str | None = None
@@ -344,6 +346,9 @@ class FileListResponse(BaseModel):
     #: Waiting jobs of this file still on a previous version (spec library-file-new-version §5); ``None`` while a
     #: share's stored hash may be stale.
     version_lag: VersionLagOut | None = None
+    #: When the current bytes arrived (a new version keeps the row and its ``created_at``); ``None`` without one.
+    #: The card shows ``fs_modified_at ?? version_at ?? created_at``.
+    version_at: datetime | None = None
     id: int
     folder_id: int | None
     # M2M product IDs only (names omitted to keep list payload small —

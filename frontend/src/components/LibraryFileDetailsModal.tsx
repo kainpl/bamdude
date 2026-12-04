@@ -139,6 +139,11 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
               <Fact label={t('fileDetails.addedBy')}>{data?.created_by_username ?? file.created_by_username}</Fact>
             )}
             <Fact label={t('fileDetails.added')}>{formatDateTime(file.created_at, timeFormat, dateFormat) || dash}</Fact>
+            {data?.version_at && (
+              <Fact label={t('fileDetails.currentVersion')}>
+                {formatDateTime(data.version_at, timeFormat, dateFormat) || dash}
+              </Fact>
+            )}
             <Fact label={t('fileDetails.updated')}>
               {data ? formatDateTime(data.updated_at, timeFormat, dateFormat) || dash : dash}
             </Fact>

@@ -17223,6 +17223,8 @@ export interface LibraryFile {
   updated_at: string;
   // See LibraryFileListItem.fs_modified_at — m129 / #2680.
   fs_modified_at: string | null;
+  /** When the current bytes arrived — a new version keeps the row and its created_at; null without one. */
+  version_at?: string | null;
   // Metadata fields
   print_name: string | null;
   print_time_seconds: number | null;
@@ -17294,6 +17296,8 @@ export interface LibraryFileListItem {
   // where ``created_at`` already IS when the file arrived. Read it through
   // ``fileActivityAt`` — never on its own, or an internal file loses its date.
   fs_modified_at: string | null;
+  /** When the current bytes arrived — a new version keeps the row and its created_at; null without one. */
+  version_at?: string | null;
   print_name: string | null;
   print_time_seconds: number | null;
   filament_used_grams: number | null;

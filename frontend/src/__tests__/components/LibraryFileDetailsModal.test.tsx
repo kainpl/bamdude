@@ -117,6 +117,15 @@ describe('LibraryFileDetailsModal', () => {
     expect(within(hash).getByTitle(HASH)).toBeInTheDocument();
   });
 
+  it('says when the current version arrived, beside when the file was added', async () => {
+    serve(detail({ version_at: '2026-12-04T20:34:14Z' }));
+    const dialog = await show();
+
+    const term = await within(dialog).findByText('Current version from');
+    expect(term.nextElementSibling).not.toHaveTextContent('—');
+    expect(within(dialog).getByText('Added')).toBeInTheDocument();
+  });
+
   it('says a file outside every folder is in the library root', async () => {
     serve(detail({ folder_id: null, folder_name: null }));
     const dialog = await show();

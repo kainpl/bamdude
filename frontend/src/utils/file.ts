@@ -28,6 +28,11 @@ export function formatFileSize(bytes: number): string {
  * ties and sorts arbitrarily instead of newest-first. `fs_modified_at` carries
  * the real on-disk mtime for exactly those rows and is null everywhere else.
  *
+ * A new version keeps the row (and its `created_at`) and replaces the bytes:
+ * `version_at` is when the current bytes arrived, so an uploaded file is dated
+ * by its current version. A share file's own mtime still comes first — the
+ * version door updates it when it replaces the file.
+ *
  * Kept here rather than inlined so the two renderers and the comparator cannot
  * drift apart — a list that sorts on one field and displays another looks
  * broken in a way that is very hard to read off the screen.
@@ -35,6 +40,7 @@ export function formatFileSize(bytes: number): string {
 export function fileActivityAt(file: {
   created_at: string;
   fs_modified_at?: string | null;
+  version_at?: string | null;
 }): string {
-  return file.fs_modified_at || file.created_at;
+  return file.fs_modified_at || file.version_at || file.created_at;
 }

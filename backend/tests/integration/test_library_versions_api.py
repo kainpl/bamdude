@@ -339,3 +339,20 @@ def test_the_restore_route_discards_stages():
 
     source = inspect.getsource(settings_routes)
     assert "library_versions.discard_stages()" in source
+
+
+async def test_a_file_tells_when_its_current_version_arrived(async_client, db_session):
+    """The row keeps its creation date; ``version_at`` is when the current bytes came — what a card shows."""
+    row = await a_row(db_session, "box.gcode.3mf", {1: ["lid"]})
+    other = await a_row(db_session, "knob.gcode.3mf", {1: ["knob"]})
+    staged = (await stage(async_client, row, {1: ["lid", "lid"]})).json()
+    assert (await commit(async_client, row, staged)).status_code == 200
+    previous = await db_session.scalar(select(LibraryFileVersion).where(LibraryFileVersion.library_file_id == row.id))
+
+    one = (await async_client.get(f"/api/v1/library/files/{row.id}")).json()
+    listed = {f["id"]: f for f in (await async_client.get("/api/v1/library/files")).json()}
+
+    assert one["version_at"] is not None
+    assert one["version_at"].startswith(previous.created_at.isoformat()[:19])
+    assert listed[row.id]["version_at"] == one["version_at"]
+    assert listed[other.id]["version_at"] is None

@@ -515,6 +515,20 @@ class StagedVersion:
 _stages: dict[str, StagedVersion] = {}
 
 
+async def version_dates(db: AsyncSession, file_ids) -> dict[int, datetime]:
+    """``file_id → when its current bytes arrived`` — the moment its previous version was recorded — for the files
+    that have one. A file without a version is absent: its ``created_at`` is that moment."""
+    ids = sorted(set(file_ids))
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(LibraryFileVersion.library_file_id, LibraryFileVersion.created_at).where(
+            LibraryFileVersion.library_file_id.in_(ids)
+        )
+    )
+    return dict(rows.all())
+
+
 def identity_token(row: LibraryFile) -> str:
     """The row as read, as one opaque string a client carries back (``LibraryIdentity``, never its fields)."""
     from backend.app.services.library_identity import LibraryIdentity

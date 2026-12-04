@@ -13445,6 +13445,7 @@ export default {
     rootFolder: 'Library root',
     addedBy: 'Added by',
     added: 'Added',
+    currentVersion: 'Current version from',
     updated: 'Updated',
     hash: 'Hash',
     source: 'Source',
