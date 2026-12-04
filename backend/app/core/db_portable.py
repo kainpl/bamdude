@@ -197,14 +197,41 @@ async def _check_export_schema(conn, portable, models) -> None:
             )
 
 
+def _create_portable_schema(portable, staging: Path) -> None:
+    from sqlalchemy import create_engine as create_sync_engine
+
+    # Staging engine: no case-folding listener (core/case_folding.py) — nothing
+    # case-insensitive runs here; add configure_sqlite_connection if that ever changes.
+    schema_engine = create_sync_engine(f"sqlite:///{staging}")
+    try:
+        portable.create_all(schema_engine)
+    finally:
+        schema_engine.dispose()
+
+
+def _check_and_commit(dst) -> None:
+    violations = dst.execute("PRAGMA foreign_key_check").fetchmany(5)
+    if violations:
+        raise ValueError(f"Portable backup has foreign key violations: {violations}")
+    dst.commit()
+
+
 async def _export_pg_to_sqlite(engine, metadata, output_path: Path) -> None:
-    """Export canonical DDL + data + migration history from one read-only snapshot."""
+    """Export canonical DDL + data + migration history from one read-only snapshot.
+
+    Copying the metadata, creating the schema, writing the rows and the final
+    FK check + commit are synchronous and grow with the database: each runs in
+    a worker thread through ``_file_work`` (measured: a 15 s stall of the event
+    loop on a farm's PostgreSQL, 2026-12-04). The staging connection is used by
+    one call at a time; ``_file_work`` joins its thread before returning, also
+    on cancellation, hence ``check_same_thread=False`` is safe.
+    """
     import json
 
-    from sqlalchemy import JSON, Text, cast, create_engine as create_sync_engine, select
+    from sqlalchemy import JSON, Text, cast, select
     from sqlalchemy.ext.asyncio import create_async_engine
 
-    portable = _portable_metadata(metadata)
+    portable = await _file_work(_portable_metadata, metadata)
     with _staged_output(output_path) as staging:
         async with engine.connect() as conn, conn.begin():
             if engine.dialect.name == "postgresql":
@@ -215,14 +242,8 @@ async def _export_pg_to_sqlite(engine, metadata, output_path: Path) -> None:
             from backend.app.core.schema_portable_residuals import adapt_portable
 
             residuals = await adapt_portable(conn, portable, metadata) if conn.dialect.name == "postgresql" else []
-            # Staging engine: no case-folding listener (core/case_folding.py) — nothing
-            # case-insensitive runs here; add configure_sqlite_connection if that ever changes.
-            schema_engine = create_sync_engine(f"sqlite:///{staging}")
-            try:
-                portable.create_all(schema_engine)
-            finally:
-                schema_engine.dispose()
-            with closing(sqlite3.connect(staging)) as dst:
+            await _file_work(_create_portable_schema, portable, staging)
+            with closing(sqlite3.connect(staging, check_same_thread=False)) as dst:
                 # Cyclic FKs require loading without enforcement. Constraints
                 # remain in the portable DDL, and are checked after all rows land.
                 dst.execute("PRAGMA foreign_keys = OFF")
@@ -260,9 +281,13 @@ async def _export_pg_to_sqlite(engine, metadata, output_path: Path) -> None:
                     statement = select(
                         *(cast(c, Text).label(c.name) if isinstance(c.type, JSON) else c for c in columns)
                     )
+
+                    def write(rows, insert=insert, serialize=serialize):
+                        dst.executemany(insert, [serialize(row) for row in rows])
+
                     async with conn.stream(statement) as result:
                         async for rows in result.partitions(500):
-                            dst.executemany(insert, [serialize(row) for row in rows])
+                            await _file_work(write, rows)
                 if conn.dialect.name == "postgresql":
                     await _carry_id_counters(conn, portable, dst)
                 if "settings" in portable.tables:
@@ -277,10 +302,7 @@ async def _export_pg_to_sqlite(engine, metadata, output_path: Path) -> None:
                     )
                     if residuals:
                         logger.warning("Portable backup preserves %d schema data residuals", len(residuals))
-                violations = dst.execute("PRAGMA foreign_key_check").fetchmany(5)
-                if violations:
-                    raise ValueError(f"Portable backup has foreign key violations: {violations}")
-                dst.commit()
+                await _file_work(_check_and_commit, dst)
         if "print_archives" in portable.tables:
             from backend.app.migrations.m001_bamdude_baseline import _setup_sqlite_fts
 

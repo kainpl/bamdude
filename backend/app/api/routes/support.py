@@ -219,6 +219,14 @@ async def _log_sensitive_strings() -> dict[str, str]:
         raise HTTPException(503, "Log sanitization is temporarily unavailable") from None
 
 
+# Sanitizing a whole log runs every redaction regex over every entry: ~1.2 s per MB
+# on a desktop CPU, several times that on a NAS or ARM host with DEBUG logging on.
+# The support bundle (a tail of up to 10 MB) and the live/archived log downloads
+# sanitize the whole thing, so 30 s refused exactly the bundle the time-limit
+# message points people to. The interactive viewer keeps its short budget.
+_FULL_LOG_WORK_TIMEOUT = 180.0
+
+
 async def _run_log_file_work(function, *args, timeout=30.0, **kwargs):
     try:
         return await file_work.run(function, *args, timeout=timeout, **kwargs)
@@ -392,7 +400,11 @@ async def download_current_log_response(
     _: User | None = RequirePermission(Permission.SETTINGS_READ),
     sensitive_strings: dict[str, str] = Depends(_log_sensitive_strings),
 ):
-    return await _run_log_file_work(download_current_log, sensitive_strings=MappingProxyType(dict(sensitive_strings)))
+    return await _run_log_file_work(
+        download_current_log,
+        sensitive_strings=MappingProxyType(dict(sensitive_strings)),
+        timeout=_FULL_LOG_WORK_TIMEOUT,
+    )
 
 
 @router.get("/log-archives", response_model=LogArchivesResponse)
@@ -467,7 +479,10 @@ async def download_log_archive_response(
     sensitive_strings: dict[str, str] = Depends(_log_sensitive_strings),
 ):
     return await _run_log_file_work(
-        download_log_archive, filename, sensitive_strings=MappingProxyType(dict(sensitive_strings))
+        download_log_archive,
+        filename,
+        sensitive_strings=MappingProxyType(dict(sensitive_strings)),
+        timeout=_FULL_LOG_WORK_TIMEOUT,
     )
 
 
@@ -1413,29 +1428,40 @@ async def _build_support_info(*, print_state_scope=None, include_print_state: bo
         except Exception:
             logger.debug("Failed to collect notification provider info", exc_info=True)
 
-        # Database health
+        # Database health. PRAGMA is SQLite's; on PostgreSQL it is a syntax error,
+        # so those bundles carried no section at all, only a DEBUG traceback.
         try:
-            result = await db.execute(text("PRAGMA journal_mode"))
-            journal_mode = result.scalar()
-            result = await db.execute(text("PRAGMA quick_check"))
-            quick_check = result.scalar()
+            from backend.app.core.db_dialect import is_postgres
 
-            # ⚠️ ``bamdude.db``. This statted the pre-rename name, so every
-            # bundle since has reported a 0-byte database — which reads as a
-            # healthy empty one rather than as "we did not look". PostgreSQL
-            # installs have no file here and correctly report 0; ``journal_mode``
-            # above is what tells those two apart.
-            db_path = settings.base_dir / "bamdude.db"
-            db_size = db_path.stat().st_size if db_path.exists() else 0
-            wal_path = settings.base_dir / "bamdude.db-wal"
-            wal_size = wal_path.stat().st_size if wal_path.exists() else 0
+            if is_postgres():
+                server_version = (await db.execute(text("SHOW server_version"))).scalar()
+                pg_size = (await db.execute(text("SELECT pg_database_size(current_database())"))).scalar()
+                info["database_health"] = {
+                    "backend": "postgresql",
+                    "server_version": server_version,
+                    "db_size_bytes": pg_size,
+                }
+            else:
+                result = await db.execute(text("PRAGMA journal_mode"))
+                journal_mode = result.scalar()
+                result = await db.execute(text("PRAGMA quick_check"))
+                quick_check = result.scalar()
 
-            info["database_health"] = {
-                "journal_mode": journal_mode,
-                "quick_check": quick_check,
-                "db_size_bytes": db_size,
-                "wal_size_bytes": wal_size,
-            }
+                # ⚠️ ``bamdude.db``. This statted the pre-rename name, so every
+                # bundle since has reported a 0-byte database — which reads as a
+                # healthy empty one rather than as "we did not look".
+                db_path = settings.base_dir / "bamdude.db"
+                db_size = db_path.stat().st_size if db_path.exists() else 0
+                wal_path = settings.base_dir / "bamdude.db-wal"
+                wal_size = wal_path.stat().st_size if wal_path.exists() else 0
+
+                info["database_health"] = {
+                    "backend": "sqlite",
+                    "journal_mode": journal_mode,
+                    "quick_check": quick_check,
+                    "db_size_bytes": db_size,
+                    "wal_size_bytes": wal_size,
+                }
         except Exception:
             logger.debug("Failed to collect database health info", exc_info=True)
 
@@ -1804,7 +1830,9 @@ async def generate_support_bundle(
 
         # Add log file
         log_content = await _run_log_file_work(
-            _get_log_content, sensitive_strings=MappingProxyType(dict(sensitive_strings))
+            _get_log_content,
+            sensitive_strings=MappingProxyType(dict(sensitive_strings)),
+            timeout=_FULL_LOG_WORK_TIMEOUT,
         )
         zf.writestr("bamdude.log", log_content)
 

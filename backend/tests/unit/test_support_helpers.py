@@ -874,3 +874,49 @@ class TestDatabaseHealthReadsTheRealFile:
 
         assert info["database_health"]["db_size_bytes"] == 4096
         assert info["database_health"]["wal_size_bytes"] == 128
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    async def test_postgresql_reports_its_own_health_not_a_pragma(self):
+        """PRAGMA is a syntax error on PostgreSQL: those bundles had no section at all."""
+        from backend.app.api.routes.support import _collect_support_info
+
+        statements: list[str] = []
+
+        async def execute(statement, *args, **kwargs):
+            sql = str(statement)
+            statements.append(sql)
+            result = MagicMock()
+            result.scalar_one_or_none.return_value = None
+            result.scalars.return_value.all.return_value = []
+            if sql == "SHOW server_version":
+                result.scalar.return_value = "17.2"
+            elif "pg_database_size" in sql:
+                result.scalar.return_value = 123456789
+            else:
+                result.scalar.return_value = 0
+            return result
+
+        with (
+            patch("backend.app.core.db_dialect.is_postgres", return_value=True),
+            patch("backend.app.api.routes.support.is_running_in_docker", return_value=False),
+            patch("backend.app.api.routes.support.async_session") as mock_session_ctx,
+            patch("backend.app.api.routes.support.printer_manager") as mock_pm,
+            patch("backend.app.api.routes.support.get_network_interfaces", return_value=[]),
+            patch("backend.app.api.routes.support.ws_manager") as mock_ws,
+        ):
+            mock_pm.get_all_statuses.return_value = {}
+            mock_ws.active_connections = []
+            mock_db = AsyncMock()
+            mock_db.execute = AsyncMock(side_effect=execute)
+            mock_session_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
+            mock_session_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
+
+            info = await _collect_support_info()
+
+        assert info["database_health"] == {
+            "backend": "postgresql",
+            "server_version": "17.2",
+            "db_size_bytes": 123456789,
+        }
+        assert not any(sql.startswith("PRAGMA") for sql in statements)

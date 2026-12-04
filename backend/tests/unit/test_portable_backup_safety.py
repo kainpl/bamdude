@@ -152,3 +152,52 @@ async def test_constraint_failure_does_not_publish_partial_file(tmp_path):
         await engine.dispose()
     assert not output.exists()
     assert not list(tmp_path.glob(".backup.db.*"))
+
+
+@pytest.mark.asyncio
+async def test_export_does_its_synchronous_work_off_the_event_loop(tmp_path, monkeypatch):
+    """A farm's PostgreSQL backup stalled the event loop for 15 s (2026-12-04).
+
+    The metadata copy, the schema, every row batch and the FK check + commit
+    are synchronous and grow with the database; each runs in a worker thread.
+    """
+    metadata = MetaData()
+    Table("sample", metadata, Column("id", Integer, primary_key=True), Column("name", String))
+    source = tmp_path / "source.db"
+    with closing(sqlite3.connect(source)) as conn:
+        conn.executescript("""
+            CREATE TABLE sample (id INTEGER PRIMARY KEY, name VARCHAR);
+            INSERT INTO sample VALUES (1, 'a'), (2, 'b');
+            CREATE TABLE _migrations (id INTEGER PRIMARY KEY, version INTEGER NOT NULL UNIQUE,
+                                      name VARCHAR(100) NOT NULL, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+        """)
+    loop_thread = threading.current_thread()
+    seen: dict[str, threading.Thread] = {}
+
+    def record(name, function):
+        def wrapper(*args, **kwargs):
+            seen[name] = threading.current_thread()
+            return function(*args, **kwargs)
+
+        return wrapper
+
+    for name in ("_portable_metadata", "_create_portable_schema", "_check_and_commit"):
+        monkeypatch.setattr(db_portable, name, record(name, getattr(db_portable, name)))
+    real_file_work = db_portable._file_work
+
+    async def file_work(function, *args, **kwargs):
+        if getattr(function, "__name__", "") == "write":
+            function = record("write", function)
+        return await real_file_work(function, *args, **kwargs)
+
+    monkeypatch.setattr(db_portable, "_file_work", file_work)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{source}")
+    output = tmp_path / "backup.db"
+    try:
+        await db_portable._export_pg_to_sqlite(engine, metadata, output)
+    finally:
+        await engine.dispose()
+    assert set(seen) == {"_portable_metadata", "_create_portable_schema", "write", "_check_and_commit"}
+    assert all(thread is not loop_thread for thread in seen.values()), seen
+    with closing(sqlite3.connect(output)) as conn:
+        assert conn.execute("SELECT id, name FROM sample ORDER BY id").fetchall() == [(1, "a"), (2, "b")]
