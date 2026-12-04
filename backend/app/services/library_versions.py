@@ -547,8 +547,26 @@ def discard_stages() -> int:
     return len(stages)
 
 
-def plate_summary(meta: dict | None, index: int) -> dict:
+@dataclass(frozen=True)
+class _PlateAt:
+    """What ``product_composition.recipe_for`` reads of a plate."""
+
+    library_file_id: int
+    plate_index: int
+
+
+def plate_sliced(meta: dict | None, file_type: str | None, index: int) -> bool:
+    """Whether one plate of a slice carries G-code — ``product_composition.recipe_for``'s own rule: a plate by its
+    own estimate, the whole file (index 0) by the content flag. A file-level flag says nothing about which plates
+    of a multi-plate file were sliced."""
+    from backend.app.services.product_composition import recipe_for
+
+    return recipe_for(_PlateAt(0, index), meta or {}, file_type, []).sliced
+
+
+def plate_summary(meta: dict | None, index: int, file_type: str | None = None) -> dict:
     """What the dialog shows beside a plate: filament slots, grams, time, model, nozzle, sliced."""
+    sliced = plate_sliced(meta, file_type, index)
     meta = meta or {}
     plates = [plate for plate in meta.get("plates") or [] if isinstance(plate, dict)]
     plate = next((p for p in plates if p.get("index") == index), None)
@@ -561,7 +579,7 @@ def plate_summary(meta: dict | None, index: int) -> dict:
         "time_seconds": source.get("print_time_seconds"),
         "model": meta.get("sliced_for_model"),
         "nozzle": None if meta.get("nozzle_diameter") is None else str(meta.get("nozzle_diameter")),
-        "sliced": bool(meta.get("has_sliced_gcode")),
+        "sliced": sliced,
     }
 
 
@@ -579,7 +597,7 @@ def _part_rows(old: Counter[str], new: Counter[str], names: dict[str, str]) -> l
     return sorted(rows, key=lambda row: row["key"])
 
 
-def compare(old_meta: dict | None, new_meta: dict | None) -> dict:
+def compare(old_meta: dict | None, new_meta: dict | None, file_type: str | None = None) -> dict:
     """The comparison the dialog shows: every plate paired, ambiguous, vanished or added, its parts, and the
     "the same part?" offers (§2: object name and count only — never shape)."""
     from backend.app.services.product_composition import plate_key_counts
@@ -602,8 +620,8 @@ def compare(old_meta: dict | None, new_meta: dict | None) -> dict:
             "candidates": [],
             "parts": [],
             "renames": [],
-            "old_summary": plate_summary(old_meta, old) if old is not None else None,
-            "new_summary": plate_summary(new_meta, new) if new is not None else None,
+            "old_summary": plate_summary(old_meta, old, file_type) if old is not None else None,
+            "new_summary": plate_summary(new_meta, new, file_type) if new is not None else None,
             **extra,
         }
 
@@ -665,7 +683,7 @@ async def stage_version(
         "identity": stage.identity,
         "same_bytes": same_bytes,
         "duplicate_of": duplicate_of,
-        **compare(row.file_metadata, new_meta),
+        **compare(row.file_metadata, new_meta, row.file_type),
     }
     return stage, comparison
 
