@@ -449,3 +449,30 @@ describe('OrderLinesTable · the table (E4 B)', () => {
   });
 
 });
+
+describe('OrderLinesTable — versions (spec library-file-new-version r3, §5)', () => {
+  it("shows the product's version notice and the jobs still on the previous version", () => {
+    render(
+      <OrderLinesTable
+        order={withLines(
+          {
+            ...flask,
+            version_notice: { kind: 'parts_changed', library_file_id: 30, at: '2026-12-04T10:00:00Z' },
+            version_lag: { pending_on_previous: 3, prints_current_file: 0 },
+          },
+          lid,
+        )}
+        canEdit
+      />,
+    );
+
+    const row = rowOf(flask.id);
+    expect(within(row).getByText("A new version of a file changed this product's parts")).toBeInTheDocument();
+    expect(within(row).getByText('3 jobs on the previous version')).toBeInTheDocument();
+  });
+
+  it('a line with no notice and no lag shows neither', () => {
+    render(<OrderLinesTable order={order} canEdit />);
+    expect(screen.queryByText(/on the previous version/)).not.toBeInTheDocument();
+  });
+});

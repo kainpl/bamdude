@@ -5,6 +5,7 @@ import { QueueDuration } from './QueueDuration';
 import { UsageProjection } from './UsageProjection';
 import { sharedSlicerTime } from '../utils/slicerTime';
 import { AutoEjectBadge } from './AutoEjectBadge';
+import { OnPreviousVersionMark } from './library/VersionLagBadge';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useAnchoredPosition } from '../hooks/useAnchoredPosition';
@@ -1342,6 +1343,7 @@ function PendingItemRow({
           </div>
           <div className="flex flex-wrap items-center gap-1">
             <ModelCompatChip fileModel={item.sliced_for_model} targetModel={targetModel} />
+            <OnPreviousVersionMark item={item} />
             {isInBatch && batchAccent && (
               <span className={`text-[9px] px-1 rounded ${batchAccent.badge} font-medium`}>
                 {t('queueCard.batch.label', { count: batchSize })}

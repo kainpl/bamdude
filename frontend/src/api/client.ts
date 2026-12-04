@@ -15163,6 +15163,8 @@ export const api = {
     request<ProductFromFileResponse>(`/products/from-file/${libraryFileId}`, { method: 'POST' }),
   updateProduct: (id: number, data: ProductUpdate) =>
     request<Product>(`/products/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  /** «Got it»: the mark that a new file version changed the product's parts goes. */
+  clearProductVersionNotice: (id: number) => request<void>(`/products/${id}/version-notice`, { method: 'DELETE' }),
   deleteProduct: (id: number) =>
     request<{ message: string }>(`/products/${id}`, { method: 'DELETE' }),
   duplicateProduct: (id: number, name?: string) =>
@@ -15823,6 +15825,23 @@ export const api = {
   commitLibraryVersion: (fileId: number, body: VersionCommitBody) =>
     request<VersionWritten>(`/library/files/${fileId}/versions`, { method: 'POST', body: JSON.stringify(body) }),
   getLibraryVersion: (fileId: number) => request<LibraryVersionState>(`/library/files/${fileId}/version`),
+  /** What moving the file's waiting work to its current bytes (or to another file's) would do. Reads only. */
+  previewVersionMigration: (
+    fileId: number,
+    body: { replacement_file_id?: number | null; decide?: Record<string, MigrationDecision> } = {},
+  ) =>
+    request<MigrationPreview>(`/library/files/${fileId}/version-migration/preview`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  applyVersionMigration: (
+    fileId: number,
+    body: { revision: string; decide: Record<string, MigrationDecision>; replacement_file_id?: number | null },
+  ) =>
+    request<MigrationResult>(`/library/files/${fileId}/version-migration/apply`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   extractZipFile: async (
     file: File,
     folderId?: number | null,
@@ -17377,6 +17396,51 @@ export interface VersionWritten {
   file_hash?: string | null;
   file_size?: number | null;
   outcome: 'written' | 'same_bytes';
+}
+
+export type MigrationDecision = 'keep' | 'move' | 'to_auto' | 'cancel';
+
+/** One waiting queue job and what moving the file's work to its new version does to it. */
+export interface MigrationJob {
+  table: 'print_queue' | 'auto_queue';
+  id: number;
+  action: 'move' | 'decide' | 'untouched' | 'remove';
+  reason: string | null;
+  old_plate: number;
+  new_plate: number | null;
+  recomputed: Record<string, unknown>;
+  /** For `decide`: the choices, the first being the default. */
+  options: MigrationDecision[];
+  line_id: number | null;
+  printer_id: number | null;
+  queue_id: number | null;
+  position: number;
+  fits: boolean;
+}
+
+export interface MigrationLine {
+  line_id: number;
+  need: number;
+  keep_ids: Array<[string, number]>;
+  add: Array<{ product_plate_id: number; plate_index: number; quantity: number }>;
+  remove: Array<[string, number]>;
+}
+
+export interface MigrationPreview {
+  revision: string;
+  file_id: number;
+  replacement_id: number | null;
+  plates: Array<VersionPlateSummary & { index: number }>;
+  jobs: MigrationJob[];
+  lines: MigrationLine[];
+  held_printers: number[];
+}
+
+export interface MigrationResult {
+  moved: number;
+  added: number;
+  removed: number;
+  kept: number;
 }
 
 export interface LibraryVersionState {

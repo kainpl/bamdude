@@ -23,6 +23,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { LibraryPickerModal } from '../LibraryPickerModal';
 import { QueueSourceIndicator } from '../QueueSourceIndicator';
+import { OnPreviousVersionMark } from '../library/VersionLagBadge';
 import { QueueSequencer } from '../QueueSequencer';
 import type { SequencedFile } from '../QueueSequencer';
 import { invalidateOrderViews, invalidateQueueViews } from '../../utils/queryInvalidation';
@@ -614,6 +615,7 @@ function AutoQueueRow({
             held={item.status === 'failed' || item.status === 'cancelled'}
             className="w-3 h-3"
           />
+          <OnPreviousVersionMark item={item} />
           <span>
             <ChevronRight className="inline w-3 h-3" />
             {targetModel}

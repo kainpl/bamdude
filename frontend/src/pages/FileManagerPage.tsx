@@ -126,6 +126,8 @@ import { LibraryUserTagPills } from '../components/LibraryUserTagPills';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
 import { PdfPreviewModal } from '../components/PdfPreviewModal';
 import { LibraryFileDetailsModal } from '../components/LibraryFileDetailsModal';
+import { NewVersionDialog } from '../components/library/NewVersionDialog';
+import { VersionMigrationModal } from '../components/library/VersionMigrationModal';
 import { LibraryFileMarks } from '../components/LibraryFileMarks';
 import { hasModelViewer, isPdf, isViewableImage, previewKindOf } from '../utils/filePreview';
 import { BulkTagsPickerModal } from '../components/BulkTagsPickerModal';
@@ -884,6 +886,10 @@ interface FileCardProps {
   onViewPdf?: (file: LibraryFileListItem) => void;
   /** Open the file's details: its facts and the operator's own link. */
   onDetails?: (file: LibraryFileListItem) => void;
+  /** «Upload a new version» of a sliced file (spec library-file-new-version r3, §1). */
+  onNewVersion?: (file: LibraryFileListItem) => void;
+  /** Open the wizard that moves the jobs still on the file's previous version (§5). */
+  onVersionLag?: (file: LibraryFileListItem) => void;
   onRename?: (file: LibraryFileListItem) => void;
   onSwapDeclaration?: (file: LibraryFileListItem) => void;
   onAssemble?: (file: LibraryFileListItem) => void;
@@ -1007,7 +1013,12 @@ function ThumbnailMenuEntry({ file, t, hasPermission, canModify, onGenerate, onC
   );
 }
 
-function FileListActions({ file, t, hasPermission, canModify, onPrint, onSchedule, onAddToOrder, onSlice, onAssemble, onRelayout, onOpenInSlicer, useSlicerApi, desktopSlicer, onPreview3d, onViewImage, onViewPdf, onDetails, onModelCard, onDownload, onRename, onSwapDeclaration, onGenerateThumbnail, onCancelThumbnail, thumbnailJobActive, onMove, onTags, onDelete }: {
+/** The files that take a version: the ones a printer prints (spec library-file-new-version r3, §1). */
+function takesVersion(file: LibraryFileListItem): boolean {
+  return file.file_type === '3mf' || file.file_type === 'gcode';
+}
+
+function FileListActions({ file, t, hasPermission, canModify, onPrint, onSchedule, onAddToOrder, onSlice, onAssemble, onRelayout, onOpenInSlicer, useSlicerApi, desktopSlicer, onPreview3d, onViewImage, onViewPdf, onDetails, onNewVersion, onModelCard, onDownload, onRename, onSwapDeclaration, onGenerateThumbnail, onCancelThumbnail, thumbnailJobActive, onMove, onTags, onDelete }: {
   file: LibraryFileListItem;
   t: TFunction;
   hasPermission: (permission: Permission) => boolean;
@@ -1023,6 +1034,7 @@ function FileListActions({ file, t, hasPermission, canModify, onPrint, onSchedul
   onViewImage?: (f: LibraryFileListItem) => void;
   onViewPdf?: (f: LibraryFileListItem) => void;
   onDetails?: (f: LibraryFileListItem) => void;
+  onNewVersion?: (f: LibraryFileListItem) => void;
   onModelCard?: (f: LibraryFileListItem) => void;
   onDownload: (id: number) => void;
   onRename: (f: LibraryFileListItem) => void;
@@ -1248,6 +1260,15 @@ function FileListActions({ file, t, hasPermission, canModify, onPrint, onSchedul
                 {t('fileDetails.menu')}
               </button>
             )}
+            {onNewVersion && takesVersion(file) && canModify('library', 'update', file.created_by_id) && (
+              <button
+                className="w-full px-3 py-1.5 text-left text-sm flex items-center gap-2 text-white hover:bg-bambu-dark"
+                onClick={() => { onNewVersion(file); closeMenu(); }}
+              >
+                <History className="w-3.5 h-3.5" />
+                {t('versionMigration.actions.uploadNew')}
+              </button>
+            )}
             <button
               className="w-full px-3 py-1.5 text-left text-sm flex items-center gap-2 text-white hover:bg-bambu-dark"
               onClick={() => { onDownload(file.id); closeMenu(); }}
@@ -1330,7 +1351,7 @@ function FileListActions({ file, t, hasPermission, canModify, onPrint, onSchedul
   );
 }
 
-function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDownload, onAddToQueue, onPrint, onSlice, onAssemble, onRelayout, onOpenInSlicer, useSlicerApi, desktopSlicer, onPreview3d, onOpen, onViewImage, onViewPdf, onDetails, onModelCard, onRename, onSwapDeclaration, onLink, onGenerateThumbnail, onCancelThumbnail, thumbnailJobActive, onPlateGallery, onAddToOrder, onMove, dragProps, onTags, onTagClick, thumbnailVersion, isRegeneratingThumbnail, hasPermission, canModify, authEnabled, timeFormat, dateFormat, t }: FileCardProps) {
+function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDownload, onAddToQueue, onPrint, onSlice, onAssemble, onRelayout, onOpenInSlicer, useSlicerApi, desktopSlicer, onPreview3d, onOpen, onViewImage, onViewPdf, onDetails, onNewVersion, onVersionLag, onModelCard, onRename, onSwapDeclaration, onLink, onGenerateThumbnail, onCancelThumbnail, thumbnailJobActive, onPlateGallery, onAddToOrder, onMove, dragProps, onTags, onTagClick, thumbnailVersion, isRegeneratingThumbnail, hasPermission, canModify, authEnabled, timeFormat, dateFormat, t }: FileCardProps) {
   // ⚠️ The two modes need different permissions: slicing through the sidecar
   // writes a new library file, while opening in a desktop slicer is a download.
   const sliceDisabled = useSlicerApi ? !hasPermission('library:upload') : !hasPermission('library:read');
@@ -1464,7 +1485,12 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
         {/* Notes overlay - bottom-left corner */}
         <div className="absolute bottom-1 left-2 flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
           <LibraryFileNotesButton fileId={file.id} initialCount={file.notes_count} variant="overlay" />
-          <LibraryFileMarks file={file} variant="overlay" onPhotos={onDetails ? () => onDetails(file) : undefined} />
+          <LibraryFileMarks
+            file={file}
+            variant="overlay"
+            onPhotos={onDetails ? () => onDetails(file) : undefined}
+            onVersionLag={onVersionLag ? () => onVersionLag(file) : undefined}
+          />
         </div>
         {/* Product link overlay - bottom-right, same height as notes */}
         {onLink && (
@@ -1799,6 +1825,15 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
                   {t('fileDetails.menu')}
                 </button>
               )}
+              {onNewVersion && takesVersion(file) && canModify('library', 'update', file.created_by_id) && (
+                <button
+                  className="w-full px-3 py-1.5 text-left text-sm flex items-center gap-2 text-white hover:bg-bambu-dark"
+                  onClick={() => { onNewVersion(file); closeActions(); }}
+                >
+                  <History className="w-3.5 h-3.5" />
+                  {t('versionMigration.actions.uploadNew')}
+                </button>
+              )}
               <button
                 className="w-full px-3 py-1.5 text-left text-sm flex items-center gap-2 text-white hover:bg-bambu-dark"
                 onClick={() => { onDownload(file.id); closeActions(); }}
@@ -2018,6 +2053,9 @@ export function FileManagerPage() {
   const [imageFile, setImageFile] = useState<LibraryFileListItem | null>(null);
   const [pdfFile, setPdfFile] = useState<LibraryFileListItem | null>(null);
   const [detailsFile, setDetailsFile] = useState<LibraryFileListItem | null>(null);
+  // A file's new version from its menu, and the wizard its version-lag mark opens.
+  const [newVersionFile, setNewVersionFile] = useState<LibraryFileListItem | null>(null);
+  const [migrationFile, setMigrationFile] = useState<LibraryFileListItem | null>(null);
   // Per-plate gallery modal — opened from list-mode "plates" button. Null when closed.
   // «Add to order…» (WS-13 E13 C): the file — and the gallery's plate — the dialog opens on.
   const [addToOrderTarget, setAddToOrderTarget] = useState<{ file: LibraryFileListItem; plateIndex: number | null } | null>(
@@ -3205,6 +3243,8 @@ export function FileManagerPage() {
       onViewImage={setImageFile}
       onViewPdf={setPdfFile}
       onDetails={setDetailsFile}
+      onNewVersion={setNewVersionFile}
+      onVersionLag={setMigrationFile}
       onModelCard={setModelCardFile}
       onRename={(f) => setRenameItem({ type: 'file', id: f.id, name: f.filename })}
       onSwapDeclaration={setSwapDeclarationFile}
@@ -4478,7 +4518,12 @@ export function FileManagerPage() {
                           overlay button (line 1029). MakerWorld imports and
                           unsliced project 3MFs deserve notes too. */}
                       <LibraryFileNotesButton fileId={file.id} initialCount={file.notes_count} variant="inline" />
-                      <LibraryFileMarks file={file} variant="inline" onPhotos={() => setDetailsFile(file)} />
+                      <LibraryFileMarks
+                        file={file}
+                        variant="inline"
+                        onPhotos={() => setDetailsFile(file)}
+                        onVersionLag={() => setMigrationFile(file)}
+                      />
                       {/* Print + Schedule — gated on isPrintable because they
                           send G-code to a printer. Unsliced 3MFs go through
                           the slice modal first (separate button further down). */}
@@ -4537,6 +4582,7 @@ export function FileManagerPage() {
                         onViewImage={setImageFile}
                         onViewPdf={setPdfFile}
                         onDetails={setDetailsFile}
+                        onNewVersion={setNewVersionFile}
                         onModelCard={setModelCardFile}
                             onDownload={handleDownload}
                         onRename={(f) => setRenameItem({ type: 'file', id: f.id, name: f.filename })}
@@ -4961,6 +5007,23 @@ export function FileManagerPage() {
           onClose={() => setDetailsFile(null)}
           timeFormat={timeFormat}
           dateFormat={dateFormat}
+        />
+      )}
+
+      {newVersionFile && (
+        <NewVersionDialog
+          fileId={newVersionFile.id}
+          fileName={newVersionFile.filename}
+          mode="upload"
+          onClose={() => setNewVersionFile(null)}
+        />
+      )}
+
+      {migrationFile && (
+        <VersionMigrationModal
+          fileId={migrationFile.id}
+          fileName={migrationFile.filename}
+          onClose={() => setMigrationFile(null)}
         />
       )}
 

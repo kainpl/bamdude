@@ -65,11 +65,13 @@ function detail(extra: Record<string, unknown> = {}) {
 
 let saved: unknown[] = [];
 let photos: unknown[] = [];
+let versionState: Record<string, unknown> = { previous: null, lag: null };
 
 function serve(file: Record<string, unknown>, put?: (body: { external_url: string | null }) => Response) {
   server.use(
     http.get('/api/v1/library/files/7', () => HttpResponse.json(file)),
     http.get('/api/v1/library/files/7/photos', () => HttpResponse.json(photos)),
+    http.get('/api/v1/library/files/7/version', () => HttpResponse.json(versionState)),
     http.put('/api/v1/library/files/7/external-url', async ({ request }) => {
       const body = (await request.json()) as { external_url: string | null };
       saved.push(body);
@@ -88,6 +90,7 @@ describe('LibraryFileDetailsModal', () => {
   beforeEach(() => {
     saved = [];
     photos = [];
+    versionState = { previous: null, lag: null };
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -297,5 +300,53 @@ describe('LibraryFileDetailsModal', () => {
     expect(within(dialog).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Remove link' })).not.toBeInTheDocument();
     expect(within(dialog).queryByLabelText('Add photos')).not.toBeInTheDocument();
+  });
+});
+
+describe('LibraryFileDetailsModal — versions (spec library-file-new-version r3, §1, §5)', () => {
+  beforeEach(() => {
+    saved = [];
+    photos = [];
+    versionState = { previous: null, lag: null };
+  });
+
+  it('the lag badge opens the wizard', async () => {
+    serve(detail({ version_lag: { pending_on_previous: 2, prints_current_file: 0 } }));
+    server.use(
+      http.post('/api/v1/library/files/7/version-migration/preview', () =>
+        HttpResponse.json({ revision: 'r1', file_id: 7, replacement_id: null, plates: [], jobs: [], lines: [], held_printers: [] }),
+      ),
+    );
+    const user = userEvent.setup();
+    await show();
+
+    await user.click(await screen.findByRole('button', { name: '2 jobs on the previous version' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Move pending jobs of lamp.3mf to its new version' })).toBeInTheDocument();
+  });
+
+  it('offers the previous version only while its bytes are kept', async () => {
+    versionState = { previous: { file_hash: 'b'.repeat(64), origin: 'upload', created_at: null, has_bytes: true }, lag: null };
+    serve(detail());
+    await show();
+
+    expect(await screen.findByRole('button', { name: 'Return the previous version' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Upload a new version' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move jobs to another file' })).toBeInTheDocument();
+  });
+
+  it('no previous bytes, no return; no right to edit, no actions', async () => {
+    versionState = { previous: { file_hash: 'b'.repeat(64), origin: 'upload', created_at: null, has_bytes: false }, lag: null };
+    serve(detail());
+    await show();
+    await screen.findByRole('button', { name: 'Upload a new version' });
+    expect(screen.queryByRole('button', { name: 'Return the previous version' })).not.toBeInTheDocument();
+  });
+
+  it('a viewer who may not edit sees no version actions', async () => {
+    serve(detail());
+    await show(false);
+    await screen.findByText('lamp.3mf');
+    expect(screen.queryByRole('button', { name: 'Upload a new version' })).not.toBeInTheDocument();
   });
 });

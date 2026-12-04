@@ -22,6 +22,7 @@ import { invalidateOrderViews, refreshPartImageRefs } from '../../utils/queryInv
 import { WorkshopTableScroll } from '../workshop/WorkshopPanel';
 import { SectionLink } from '../workshop/SectionLink';
 import { QueuedImg } from '../QueuedImg';
+import { VersionLagBadge } from '../library/VersionLagBadge';
 
 const HEAD = 'font-normal text-xs text-bambu-gray px-3 py-2 whitespace-nowrap';
 const CELL = 'px-3 py-2.5 align-top';
@@ -65,6 +66,10 @@ interface OrderLinesTableProps {
  *
  * The queue shortcuts delegate to PlanBlock's review and writer. The table never
  * derives a second plan or opens PrintModal with a plate outside that plan.
+ *
+ * A line also shows its product's version mark and the jobs of the product's files still
+ * on a previous version (spec library-file-new-version r3, §5) — as marks only: the
+ * product's page clears the mark, a file's card moves the jobs.
  */
 export function OrderLinesTable({ order, canEdit, headingLevel = 2, onQueuePlan, onRecount }: OrderLinesTableProps) {
   const { t } = useTranslation();
@@ -247,6 +252,16 @@ export function OrderLinesTable({ order, canEdit, headingLevel = 2, onQueuePlan,
                           <small className="block mt-0.5 text-xs text-bambu-gray" data-testid={`line-${line.id}-note`}>
                             {`«${line.note}»`}
                           </small>
+                        )}
+                        {line.version_notice && (
+                          <small className="block mt-0.5 text-xs text-amber-700 dark:text-amber-400">
+                            {t(`versionMigration.notice.${line.version_notice.kind}`)}
+                          </small>
+                        )}
+                        {line.version_lag && line.version_lag.pending_on_previous > 0 && (
+                          <span className="block mt-1">
+                            <VersionLagBadge lag={{ ...line.version_lag, prints_current_file: 0 }} />
+                          </span>
                         )}
                       </div>
                     </div>

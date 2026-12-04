@@ -241,7 +241,7 @@ describe('every order journal kind has a sentence', () => {
     'queue_items_filed', 'queue_items_unfiled', 'plan_enqueued', 'plan_submission_cancelled', 'line_rebalanced',
     'surplus_banked', 'procurement_updated', 'parts_recounted',
     'kits_assembled', 'goods_received', 'goods_issued', 'stock_taken', 'goods_written_off', 'goods_stocked',
-    'attachment_added', 'attachment_removed', 'cover_changed',
+    'attachment_added', 'attachment_removed', 'cover_changed', 'version_migrated',
   ];
 
   it('the frontend asks with the backend’s closed list', async () => {

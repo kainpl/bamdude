@@ -6,6 +6,7 @@ import { Folder, X } from 'lucide-react';
 import { api } from '../../../api/client';
 import type { PlateRecipe, Product, ProductFileGroup, ProductFolderRef } from '../../../api/client';
 import { useAuth } from '../../../contexts/AuthContext';
+import { useToast } from '../../../contexts/ToastContext';
 import { useFocusWhenRowLeaves } from '../../../hooks/useFocusWhenRowLeaves';
 import { useProductFileGroups } from '../../../hooks/useProductFileGroups';
 import { getColorName } from '../../../utils/colors';
@@ -13,6 +14,8 @@ import { formatDuration } from '../../../utils/date';
 import { invalidateProductFiles } from '../../../utils/queryInvalidation';
 import { formatWeight } from '../../../utils/weight';
 import { Button } from '../../Button';
+import { VersionLagBadge } from '../../library/VersionLagBadge';
+import { VersionMigrationModal } from '../../library/VersionMigrationModal';
 import { InstanceThumb, PartThumb } from '../../PartThumb';
 import { ActionConfirm } from '../../workshop/ActionConfirm';
 import { LoadFailedNote } from '../../workshop/LoadFailedNote';
@@ -101,13 +104,18 @@ function PlateRow({ plate, productId }: { plate: PlateRecipe; productId: number 
  *
  * «Link a file…» and every link into the File Manager are for somebody who reads the
  * library (`library:read_all` / `read_own`) — and, for the button, may change the product.
+ *
+ * Versions (spec library-file-new-version r3, §5): a file's card carries its jobs still on the
+ * previous version, the way into the wizard that moves them; the product's own mark — a new
+ * version changed its parts, or left a plate unpaired — stays until somebody who may change
+ * the product says «Got it».
  */
 export function PlatesFilesTab({
   product,
   headingRef,
   onReread,
 }: {
-  product: Pick<Product, 'id'>;
+  product: Pick<Product, 'id' | 'version_notice'>;
   headingRef: RefObject<HTMLHeadingElement | null>;
   onReread: () => void;
 }) {
@@ -116,8 +124,11 @@ export function PlatesFilesTab({
   const canEdit = hasPermission('products:update');
   const library = hasAnyPermission('library:read_all', 'library:read_own');
   const queryClient = useQueryClient();
+  const { showToast } = useToast();
   const groups = useProductFileGroups(product.id);
   const [unlinking, setUnlinking] = useState<Unlinking | null>(null);
+  const [migrating, setMigrating] = useState<{ id: number; name: string } | null>(null);
+  const [clearingNotice, setClearingNotice] = useState(false);
   const keepFocusWhenRowLeaves = useFocusWhenRowLeaves(headingRef);
 
   const invalidate = () => {
@@ -168,6 +179,14 @@ export function PlatesFilesTab({
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <VersionLagBadge
+                    lag={file.version_lag}
+                    onOpen={
+                      library && !file.hidden && file.filename
+                        ? () => setMigrating({ id: file.library_file_id, name: file.filename as string })
+                        : undefined
+                    }
+                  />
                   {file.sliced_any ? (
                     file.printer_model ? (
                       <ModelChip model={file.printer_model} />
@@ -284,7 +303,40 @@ export function PlatesFilesTab({
         )}
       </div>
 
+      {product.version_notice && (
+        <div
+          role="status"
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm ${AMBER}`}
+        >
+          <span>{t(`versionMigration.notice.${product.version_notice.kind}`)}</span>
+          {canEdit && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={clearingNotice}
+              onClick={async () => {
+                setClearingNotice(true);
+                try {
+                  await api.clearProductVersionNotice(product.id);
+                  queryClient.invalidateQueries({ queryKey: ['product', product.id] });
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : t('common.error'), 'error');
+                } finally {
+                  setClearingNotice(false);
+                }
+              }}
+            >
+              {t('versionMigration.notice.seen')}
+            </Button>
+          )}
+        </div>
+      )}
+
       {body}
+
+      {migrating && (
+        <VersionMigrationModal fileId={migrating.id} fileName={migrating.name} onClose={() => setMigrating(null)} />
+      )}
 
       {unlinking?.kind === 'file' && (
         <ActionConfirm

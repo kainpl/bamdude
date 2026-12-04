@@ -4,6 +4,7 @@ import {
   Boxes,
   CircleDot,
   Flag,
+  History,
   Image,
   Link,
   ListMinus,
@@ -68,4 +69,5 @@ export const JOURNAL_ICONS: Record<(typeof ORDER_JOURNAL_KINDS)[number], LucideI
   attachment_added: Paperclip,
   attachment_removed: Paperclip,
   cover_changed: Image,
+  version_migrated: History,
 };

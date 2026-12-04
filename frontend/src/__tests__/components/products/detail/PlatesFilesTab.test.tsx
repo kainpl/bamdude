@@ -370,3 +370,52 @@ describe('PlatesFilesTab', () => {
     });
   });
 });
+
+describe('PlatesFilesTab — versions (spec library-file-new-version r3, §5)', () => {
+  function VersionHost({ shown }: { shown: Product }) {
+    const heading = useRef<HTMLHeadingElement>(null);
+    return <PlatesFilesTab product={shown} headingRef={heading} onReread={onReread} />;
+  }
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    auth.granted = new Set(EDITOR_WITH_LIBRARY);
+  });
+
+  it("a file's lag badge opens the wizard", async () => {
+    vi.spyOn(api, 'getProductFileGroups').mockResolvedValue({
+      ...groups,
+      files: [file({ library_file_id: 30, filename: 'body.3mf', version_lag: { pending_on_previous: 2, prints_current_file: 0 } })],
+    });
+    vi.spyOn(api, 'previewVersionMigration').mockResolvedValue({
+      revision: 'r1', file_id: 30, replacement_id: null, plates: [], jobs: [], lines: [], held_printers: [],
+    });
+    render(<VersionHost shown={product} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '2 jobs on the previous version' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Move pending jobs of body.3mf to its new version' })).toBeInTheDocument();
+  });
+
+  it("the product's notice is cleared by «Got it»", async () => {
+    vi.spyOn(api, 'getProductFileGroups').mockResolvedValue(groups);
+    const clear = vi.spyOn(api, 'clearProductVersionNotice').mockResolvedValue(undefined);
+    const noticed = { ...product, version_notice: { kind: 'parts_changed', library_file_id: 30, at: '2026-12-04T10:00:00Z' } } as Product;
+    render(<VersionHost shown={noticed} />);
+
+    expect(await screen.findByText("A new version of a file changed this product's parts")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+
+    await waitFor(() => expect(clear).toHaveBeenCalledWith(7));
+  });
+
+  it('a reader who may not change the product sees the notice without «Got it»', async () => {
+    auth.granted = new Set(['products:read', 'library:read_all']);
+    vi.spyOn(api, 'getProductFileGroups').mockResolvedValue(groups);
+    const noticed = { ...product, version_notice: { kind: 'pairing_needed', library_file_id: 30, at: '2026-12-04T10:00:00Z' } } as Product;
+    render(<VersionHost shown={noticed} />);
+
+    expect(await screen.findByText('A new version of a file needs its plates paired')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Got it' })).not.toBeInTheDocument();
+  });
+});

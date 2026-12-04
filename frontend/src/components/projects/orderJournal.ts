@@ -13,7 +13,7 @@ export const ORDER_JOURNAL_KINDS = [
   'queue_items_filed', 'queue_items_unfiled', 'plan_enqueued', 'plan_submission_cancelled', 'line_rebalanced',
   'surplus_banked', 'procurement_updated', 'parts_recounted',
   'kits_assembled', 'goods_received', 'goods_issued', 'stock_taken', 'goods_written_off', 'goods_stocked',
-  'attachment_added', 'attachment_removed', 'cover_changed',
+  'attachment_added', 'attachment_removed', 'cover_changed', 'version_migrated',
 ] as const;
 
 type JournalKind = (typeof ORDER_JOURNAL_KINDS)[number];
