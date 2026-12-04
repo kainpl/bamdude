@@ -32,7 +32,7 @@ async def give_sku(db: AsyncSession, product: Product, sku: str, option_ids: Ite
         sku=sku,
         sku_key=sku_key(sku),
         set_key=",".join(str(i) for i in ids),
-        options=[ProductSkuOption(option_id=i, group_id=groups[i]) for i in ids],
+        choices=[ProductSkuOption(option_id=i, group_id=groups[i]) for i in ids],
     )
     db.add(row)
     await db.flush()

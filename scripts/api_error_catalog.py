@@ -68,6 +68,8 @@ FORWARDED_ARG_INDEX = {
     "DownloadRefused": 2,
     # ``EditRefused(status, code, message)`` (services/timelapse_editor, G10 E), answered the same way.
     "EditRefused": 2,
+    # ``SkuError(status, detail)`` (services/product_skus): a sentence or ``{"message": …}``.
+    "SkuError": 1,
 }
 
 FORWARDED_EXCEPTIONS = frozenset(

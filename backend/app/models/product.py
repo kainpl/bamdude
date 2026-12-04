@@ -245,7 +245,7 @@ class ProductSku(Base):
     sku_key: Mapped[str] = mapped_column(String(255), nullable=False)
     set_key: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
 
-    options: Mapped[list["ProductSkuOption"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+    choices: Mapped[list["ProductSkuOption"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 
 
 class ProductSkuOption(Base):
@@ -264,12 +264,16 @@ class ProductSkuOption(Base):
 
 
 # The product's own SKU, read where ``product.sku`` was always read. Read-only: a write goes
-# through ``services/product_skus.set_base``, which refreshes it.
+# through ``services/product_skus.set_base``, which refreshes it. ``expire_on_flush=False``:
+# saving the product's other fields does not touch it, and an expired attribute read again
+# under async SQLAlchemy is a ``MissingGreenlet``. A product flushed in this request never
+# had it loaded — read it with ``refresh(product, ["sku"])`` first.
 Product.sku = column_property(
     select(ProductSku.sku)
     .where(ProductSku.product_id == Product.id, ProductSku.set_key == "")
     .correlate_except(ProductSku)
-    .scalar_subquery()
+    .scalar_subquery(),
+    expire_on_flush=False,
 )
 
 

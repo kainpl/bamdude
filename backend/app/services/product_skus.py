@@ -83,8 +83,8 @@ def _row(sku: ProductSku) -> SkuRow:
     return SkuRow(
         id=sku.id,
         sku=sku.sku,
-        options=frozenset(o.option_id for o in sku.options),
-        groups={o.option_id: o.group_id for o in sku.options},
+        options=frozenset(o.option_id for o in sku.choices),
+        groups={o.option_id: o.group_id for o in sku.choices},
     )
 
 
@@ -156,10 +156,6 @@ def matches(needle: str):
 # ---------------------------------------------------------------- writing
 
 
-def _ambiguous(other: SkuRow) -> SkuError:
-    return SkuError(409, {"error": "sku_ambiguous", "message": AMBIGUOUS, "with": {"id": other.id, "sku": other.sku}})
-
-
 async def _flush(db: AsyncSession) -> None:
     """Two saves can pass the checks at once; the unique indexes settle it, and the loser hears
     the same 409 — never a 500."""
@@ -226,7 +222,10 @@ def _refuse_new_conflicts(before: Sequence[SkuRow], after: Sequence[SkuRow], tou
     by_id = {r.id: r for r in after}
     for a, b in conflicts(after):
         if (a, b) not in old:
-            raise _ambiguous(by_id[b] if a == touched else by_id[a])
+            other = by_id[b] if a == touched else by_id[a]
+            raise SkuError(
+                409, {"error": "sku_ambiguous", "message": AMBIGUOUS, "with": {"id": other.id, "sku": other.sku}}
+            )
 
 
 async def _get(db: AsyncSession, product_id: int, sku_id: int) -> ProductSku:
@@ -273,7 +272,7 @@ async def create(db: AsyncSession, product_id: int, sku: str, option_ids: Sequen
         sku=text,
         sku_key=sku_key(text),
         set_key=key,
-        options=[ProductSkuOption(option_id=o, group_id=g) for o, g in sorted(groups.items())],
+        choices=[ProductSkuOption(option_id=o, group_id=g) for o, g in sorted(groups.items())],
     )
     db.add(row)
     await _flush(db)
@@ -297,7 +296,7 @@ async def update(
         if text is None:
             raise SkuError(422, BLANK)
         await _refuse_taken_sku(db, text, row.id)
-    groups = {o.option_id: o.group_id for o in row.options}
+    groups = {o.option_id: o.group_id for o in row.choices}
     if option_ids is not None:
         groups = await _options_of(db, product_id, option_ids)
         await _refuse_taken_set(db, product_id, set_key(groups), row.id)
@@ -306,10 +305,10 @@ async def update(
         after.append(SkuRow(id=row.id, sku=text, options=frozenset(groups), groups=groups))
         _refuse_new_conflicts(before, after, touched=row.id)
         kept = set(groups)
-        for link in [o for o in row.options if o.option_id not in kept]:
-            row.options.remove(link)
-        have = {o.option_id for o in row.options}
-        row.options.extend(
+        for link in [o for o in row.choices if o.option_id not in kept]:
+            row.choices.remove(link)
+        have = {o.option_id for o in row.choices}
+        row.choices.extend(
             ProductSkuOption(option_id=o, group_id=g) for o, g in sorted(groups.items()) if o not in have
         )
         row.set_key = set_key(groups)

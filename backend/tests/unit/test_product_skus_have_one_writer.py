@@ -9,7 +9,7 @@ a second writer would skip all of it. The scan sees, outside the writer and the 
 * Core ``insert`` / ``update`` / ``delete`` of either model, its ``__table__`` or the table
   by name — as the argument or as the table's own method; raw SQL naming the tables;
 * the collections: assigning, deleting or augmenting ``.skus``, a list mutator on it,
-  ``setattr(x, "skus", …)``, a ``skus=`` keyword;
+  ``setattr(x, "skus", …)``, ``Product(skus=…)``;
 * a SKU's own fields: assigning ``.sku_key`` / ``.set_key``;
 * a SKU object: in a function that looks the entity up (``select(ProductSku)``,
   ``get(ProductSku, …)``), handing anything to ``delete`` / ``merge`` / ``add``.
@@ -85,7 +85,7 @@ def _call_writes(node: ast.Call, lookups: bool) -> bool:
     if called == "setattr" and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
         if node.args[1].value == COLLECTION or node.args[1].value in FIELDS:
             return True
-    if any(k.arg == COLLECTION for k in node.keywords):
+    if called == "Product" and any(k.arg == COLLECTION for k in node.keywords):
         return True
     return lookups and isinstance(func, ast.Attribute) and called in _SESSION_WRITES
 
@@ -161,5 +161,6 @@ def test_reads_are_not_writes():
         "async def drop(db, line):\n    await db.delete(line)",
         "skus = await product_skus.load(db, ids)",
         "out = {'sku': product.sku, 'skus': skus}",
+        "return ProductResponse(id=1, skus=await _skus_out(db, 1, groups))",
     ]
     assert [snippet for snippet in reads if _writes(ast.parse(snippet))] == []

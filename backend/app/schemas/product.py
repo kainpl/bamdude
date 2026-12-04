@@ -724,6 +724,43 @@ class ProductListItem(BaseModel):
     origin_plate_index: int | None = None
 
 
+class ProductSkuIn(BaseModel):
+    """``POST /products/{id}/skus`` — a SKU of a combination (spec workshop-variant-skus, rule 7)."""
+
+    sku: str = Field(min_length=1, max_length=64)
+    option_ids: list[int] = Field(min_length=1, max_length=50)
+
+    @field_validator("sku", mode="before")
+    @classmethod
+    def _strip(cls, v: Any) -> Any:
+        return v.strip() if isinstance(v, str) else v
+
+
+class ProductSkuPatch(BaseModel):
+    """``PATCH /products/{id}/skus/{sku_id}`` — a field left out stays; ``null`` is refused (422)."""
+
+    sku: str | None = Field(default=None, min_length=1, max_length=64)
+    option_ids: list[int] | None = Field(default=None, min_length=1, max_length=50)
+
+    @field_validator("sku", mode="before")
+    @classmethod
+    def _strip(cls, v: Any) -> Any:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("sku", "option_ids")
+    @classmethod
+    def _not_null(cls, v: Any, info) -> Any:
+        return _never_null(v, info.field_name)
+
+
+class ProductSkuOut(BaseModel):
+    """A SKU of a combination with its options, in the groups' order."""
+
+    id: int
+    sku: str
+    options: list["CombinationChoiceOut"] = []
+
+
 class ProductResponse(ProductListItem):
     #: «A new version changed the parts» / «pairing needed» (``Product.version_notice``) until the operator clears it.
     version_notice: dict | None = None
@@ -732,6 +769,9 @@ class ProductResponse(ProductListItem):
     #: The variants as the client sees them, hashed (WS-13 E1 VR4) — what
     #: ``PUT …/variants`` checks its draft against.
     variants_revision: str = ""
+    #: The SKUs of combinations (spec workshop-variant-skus, rule 13) — the product's own SKU
+    #: is ``sku``. Ordered by the size of the set, then the SKU.
+    skus: list[ProductSkuOut] = []
     description: str | None = None
     notes: str | None = None
     designer: str | None = None
@@ -1051,3 +1091,8 @@ class StockAdjustIn(BaseModel):
         if not trimmed:
             raise ValueError("note cannot be blank")
         return trimmed
+
+
+# ``ProductSkuOut`` names ``CombinationChoiceOut``, which is defined further down.
+ProductSkuOut.model_rebuild()
+ProductResponse.model_rebuild()

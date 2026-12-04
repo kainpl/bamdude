@@ -8,8 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.api.routes import products as product_routes
 from backend.app.models.library import LibraryFile
-from backend.app.models.product import Product
+from backend.app.models.product import Product, ProductSku
 from backend.app.models.product_category import ProductCategory, category_key
+from backend.app.services import product_skus
 
 pytestmark = pytest.mark.integration
 
@@ -116,10 +117,10 @@ async def test_ready_counts_only_plates_outside_the_trash(committing_client, db_
 @pytest.mark.asyncio
 async def test_a_sku_that_lost_a_race_is_409_not_500(committing_client, monkeypatch):
     # Two saves pass the check at once; the unique index decides — and says so as a 409.
-    async def no_clash(db, key, product_id):
+    async def no_clash(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(product_routes, "_sku_clash", no_clash)
+    monkeypatch.setattr(product_skus, "_refuse_taken_sku", no_clash)
     assert (await committing_client.post("/api/v1/products/", json={"name": "A", "sku": "RACE"})).status_code == 200
     second = await committing_client.post("/api/v1/products/", json={"name": "B", "sku": "race"})
     assert second.status_code == 409, second.text
@@ -131,7 +132,7 @@ async def test_a_sku_that_lost_a_race_is_409_not_500(committing_client, monkeypa
 def test_the_folded_keys_fit_their_columns():
     # casefold() may lengthen a string up to three times ("ß" → "ss", "ΐ" → three
     # characters); PostgreSQL refuses a value longer than the column.
-    assert Product.__table__.c.sku_key.type.length >= 3 * 64
+    assert ProductSku.__table__.c.sku_key.type.length >= 3 * 64
     assert ProductCategory.__table__.c.name_key.type.length >= 3 * 128
 
 
