@@ -88,6 +88,11 @@ def _issue_ref(issue_id: int | None) -> StockJournalIssue | None:
     return StockJournalIssue(id=issue_id, code=code_for("dispatch_note", issue_id)) if issue_id else None
 
 
+def _write_off_ref(write_off_id: int | None) -> StockJournalIssue | None:
+    """The act a write-off belongs to (spec workshop-write-offs-and-manual-issue, item 20)."""
+    return StockJournalIssue(id=write_off_id, code=code_for("write_off", write_off_id)) if write_off_id else None
+
+
 def encode_cursor(created_at: datetime, book: str, row_id: int) -> str:
     return f"{created_at.isoformat(timespec='microseconds')}|{book}|{row_id}"
 
@@ -370,6 +375,7 @@ async def _rows_out(db: AsyncSession, rows: list[_Row]) -> list[StockJournalRow]
                     else None,
                     project=project,
                     issue=_issue_ref(m.stock_issue_id),
+                    write_off=_write_off_ref(m.write_off_id),
                     user=user,
                 )
             )
@@ -392,6 +398,7 @@ async def _rows_out(db: AsyncSession, rows: list[_Row]) -> list[StockJournalRow]
                     if order
                     else None,
                     issue=_issue_ref(m.stock_issue_id),
+                    write_off=_write_off_ref(m.write_off_id),
                     user=user,
                 )
             )

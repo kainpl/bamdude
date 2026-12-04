@@ -99,6 +99,7 @@ from backend.app.api.routes import (
     statistics,
     stock,
     stock_issues,
+    stock_write_offs,
     support,
     system,
     telegram,
@@ -15104,6 +15105,7 @@ app.include_router(part_images_routes.product_router, prefix=app_settings.api_pr
 app.include_router(product_categories.router, prefix=app_settings.api_prefix)
 app.include_router(stock.router, prefix=app_settings.api_prefix)
 app.include_router(stock_issues.router, prefix=app_settings.api_prefix)
+app.include_router(stock_write_offs.router, prefix=app_settings.api_prefix)
 app.include_router(library.router, prefix=app_settings.api_prefix)
 app.include_router(library_notes.router, prefix=app_settings.api_prefix)
 app.include_router(library_photos.router, prefix=app_settings.api_prefix)

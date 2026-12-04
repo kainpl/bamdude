@@ -3,20 +3,23 @@
 (spec workshop-order-issue, rule 21). Everything else about an issue is its snapshot and does
 not change."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes._workshop_rights import bind_workshop_credentials, read_required, workshop_view
-from backend.app.core.auth import RequireAnyPermission, RequirePermission
+from backend.app.api.routes.stock_write_offs import batch_refusal
+from backend.app.core.auth import RequireAnyPermission, RequirePermission, acting_user
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.models.stock_issue import StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.schemas.listing import DispatchNoteOut, StockIssuePage, StockIssueRow, StockIssueUpdate
+from backend.app.schemas.stock_batches import ManualIssueIn, ManualIssueOut
 from backend.app.services import stock_issues
-from backend.app.services.entity_codes import id_from_query
+from backend.app.services.entity_codes import code_for, id_from_query
 from backend.app.services.list_paging import SortSpec, like_contains, page_meta, resolve_sort
+from backend.app.services.stock_batches import BatchLine, StockBatchError, issue_batch
 from backend.app.services.stock_issue_views import issue_rows, note_out
 
 router = APIRouter(prefix="/stock-issues", tags=["stock"], dependencies=[Depends(bind_workshop_credentials)])
@@ -114,6 +117,32 @@ _SENSITIVE = ("recipient_name", "recipient_phone", "delivery_method", "delivery_
 
 def _restricted(row):
     return row.model_copy(update={**dict.fromkeys(_SENSITIVE, None), "restricted": True})
+
+
+@router.post("/", response_model=ManualIssueOut, status_code=201)
+async def create_manual_issue(
+    data: ManualIssueIn,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.STOCK_MOVE),
+):
+    """One issue of several stock positions and loose parts to a customer — one dispatch note,
+    all rows or none (spec workshop-write-offs-and-manual-issue, items 12–13, 18)."""
+    actor = await acting_user(request, db, current_user)
+    lines = [BatchLine(line.item_id, line.part_id, line.qty, line.expected, line.from_reserve) for line in data.lines]
+    try:
+        issue = await issue_batch(
+            db,
+            lines,
+            customer_id=data.customer_id,
+            recipient=stock_issues.Recipient(**data.recipient.model_dump()) if data.recipient is not None else None,
+            waybill=data.waybill,
+            note=data.note,
+            actor=actor,
+        )
+    except StockBatchError as e:
+        raise batch_refusal(e) from e
+    return ManualIssueOut(issue_id=issue.id, issue_code=code_for("dispatch_note", issue.id), units=issue.units)
 
 
 @router.get("/{issue_id}", response_model=DispatchNoteOut)

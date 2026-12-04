@@ -67,6 +67,7 @@ from backend.app.services import (
     line_config,
     part_images,
     part_stock,
+    stock_batches,
     stock_issues,
     stock_journal,
     stock_pick,
@@ -759,32 +760,18 @@ async def move_stock(
         elif data.kind == "release":
             await finished_stock.release(db, item, qty, note=data.note, actor=actor)
         else:
-            recipient = (
-                stock_issues.Recipient(**data.recipient.model_dump())
-                if data.recipient is not None
-                else await stock_issues.default_recipient(db, project=None, customer_id=data.customer_id)
-            )
-            issue = await stock_issues.create(
+            # The one door of a manual issue (spec workshop-write-offs-and-manual-issue, item 19):
+            # one row, its quantity explicit, so nothing to compare with a dialog's read.
+            issue = await stock_batches.issue_batch(
                 db,
+                [stock_batches.BatchLine(item.id, None, qty, None, data.from_reserve)],
                 customer_id=data.customer_id,
-                project_id=None,
-                recipient=recipient,
+                recipient=stock_issues.Recipient(**data.recipient.model_dump()) if data.recipient is not None else None,
                 waybill=data.waybill,
                 note=data.note,
                 actor=actor,
             )
-            await finished_stock.issue(
-                db,
-                item,
-                qty,
-                from_reserve=data.from_reserve,
-                customer_id=data.customer_id,
-                note=data.note,
-                actor=actor,
-                stock_issue_id=issue.id,
-            )
-            await stock_issues.seal(db, issue, actor=actor)
-    except (finished_stock.FinishedStockError, stock_issues.StockIssueError) as e:
+    except (finished_stock.FinishedStockError, stock_issues.StockIssueError, stock_batches.StockBatchError) as e:
         _raise(e)
     return StockMoveOut(
         **(await _fresh_out(db, item)).model_dump(),
