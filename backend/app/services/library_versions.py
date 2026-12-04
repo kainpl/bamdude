@@ -475,11 +475,11 @@ async def write_version(
 # Stages — the upload dialog's comparison before the commit (§1–§2)
 #
 # Not a hidden draft of the library (rejected in the spec): a stage is the dialog's own file, kept in memory for
-# its caller and its file only, for an hour at most, and dropped by a restore. Its bytes sit in the importers'
+# its caller and its file only, for thirty minutes at most, and dropped by a restore. Its bytes sit in the importers'
 # staging folder, whose sweeper removes what a dead process left.
 # --------------------------------------------------------------------------- #
 
-STAGE_TTL_SECONDS = 3600
+STAGE_TTL_SECONDS = 1800
 
 
 @dataclass

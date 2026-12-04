@@ -3,7 +3,7 @@
 Before the bytes go, ``name-check`` tells the upload dialog which rows of the target folder carry the same name
 (Unicode case folding) and are the caller's to change — a hidden or foreign row is never named. A version is staged
 first (the comparison: plate pairing and part changes), then committed through the one version door with the
-operator's pairing. A stage belongs to its caller and its file, lives an hour and does not outlive a restore.
+operator's pairing. A stage belongs to its caller and its file, lives thirty minutes and does not outlive a restore.
 """
 
 from __future__ import annotations
