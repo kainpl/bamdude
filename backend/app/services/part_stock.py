@@ -361,6 +361,12 @@ async def _balance_of(db: AsyncSession, part_id: int) -> int:
     return int(total or 0)
 
 
+async def balance_of(db: AsyncSession, part_id: int) -> int:
+    """The part's free balance — the sum of its movements. Callers deciding against it hold
+    :func:`lock_part` first (spec workshop-write-offs-and-manual-issue, item 13)."""
+    return await _balance_of(db, part_id)
+
+
 async def move(
     db: AsyncSession,
     *,
