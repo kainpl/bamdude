@@ -65,3 +65,19 @@ describe('MQTT recording download button', () => {
     expect(screen.getByRole('button', { name: /download/i })).toBeDisabled();
   });
 });
+
+describe('MQTT recording clear button', () => {
+  it('is offered for a file on disk even when the view shows nothing', async () => {
+    const clear = vi.spyOn(api, 'clearMQTTRecording').mockResolvedValue({ removed: 1 });
+    mount(4096);
+    const button = screen.getByRole('button', { name: /clear log/i });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    expect(clear).toHaveBeenCalledWith(7);
+  });
+
+  it('has nothing to clear when there is no file', async () => {
+    mount(0);
+    expect(screen.getByRole('button', { name: /clear log/i })).toBeDisabled();
+  });
+});

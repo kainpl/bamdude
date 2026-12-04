@@ -318,6 +318,74 @@ class TestReadingARecordingBack:
 
         assert entries[0]["payload"] == "not json"
 
+    def test_an_indented_report_is_one_line_and_one_entry(self, recorder):
+        """⚠️ The H2 family sends its reports indented, a key per line. Written
+        as they came, the last few hundred lines of a recording held no message
+        start, and the dialog stayed empty while the file grew."""
+        rec, client = recorder
+        path = rec.start(7)
+        for seq in range(3):
+            report = json.dumps({"print": {"seq": seq, "note": "a b\tc"}}, indent=4).encode()
+            for h in list(client.handlers):
+                h("device/X/report", report)
+        assert _wait_for(path, lambda t: t.count("\n") >= 3)
+
+        assert path.read_text(encoding="utf-8").count("\n") == 3, "one line per message"
+        entries = rec.tail(7, limit=2)
+        assert [e["payload"]["print"]["seq"] for e in entries] == [1, 2]
+        assert entries[-1]["payload"]["print"]["note"] == "a b\tc", "values are untouched"
+
+    def test_a_text_payload_with_line_breaks_comes_back_as_the_same_text(self, recorder):
+        rec, client = recorder
+        path = rec.start(7)
+        for h in list(client.handlers):
+            h("device/X/report", b"first line\nsecond line")
+        assert _wait_for(path, lambda t: "second line" in t)
+
+        assert rec.tail(7, limit=5)[0]["payload"] == "first line\nsecond line"
+
+    def test_a_recording_written_before_folding_is_read_by_message(self, recorder):
+        """Files already on disk hold indented reports over many lines. Each
+        continuation line belongs to the message above it, and ``limit``
+        counts messages; the start of one the window cut off is dropped."""
+        rec, _ = recorder
+        directory = rec.log_dir / "mqtt"
+        directory.mkdir(parents=True)
+        lines = ['    "tail": 1', "}"]  # a message cut before the window, header missing
+        for seq in range(4):
+            body = json.dumps({"print": {"seq": seq}}, indent=4)
+            lines.append(f"2026-12-03T10:00:0{seq}+00:00\tin\tdevice/X/report\t{body}")
+        lines.append('2026-12-03T10:00:09+00:00\tout\tdevice/X/request\t{"pushing": {"command": "pushall"}}')
+        (directory / "mqtt-20261203-7.log").write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+
+        entries = rec.tail(7, limit=3)
+
+        assert [e["direction"] for e in entries] == ["in", "in", "out"]
+        assert [e["payload"]["print"]["seq"] for e in entries[:2]] == [2, 3]
+
+    def test_a_line_separator_inside_a_value_does_not_split_the_message(self, recorder):
+        rec, client = recorder
+        path = rec.start(7)
+        client.emit("device/X/report", {"print": {"name": "a b"}})
+        assert _wait_for(path, lambda t: " " in t or "\\u2028" in t)
+
+        [entry] = rec.tail(7, limit=5)
+        assert entry["payload"]["print"]["name"] == "a b"
+
+    def test_a_clear_drops_what_was_still_queued(self, recorder):
+        """What arrived before Clear is what the operator threw away; it must
+        not reappear in the fresh file a running recording starts."""
+        rec, client = recorder
+        path = rec.start(7)
+        rec._writer_paused.set()
+        client.emit("device/X/report", {"print": {"before": 1}})
+        rec.delete(7)
+        client.emit("device/X/report", {"print": {"after": 2}})
+        rec._writer_paused.clear()
+
+        assert _wait_for(path, lambda t: '"after"' in t)
+        assert '"before"' not in path.read_text(encoding="utf-8")
+
     def test_nothing_recorded_yet_is_an_empty_list(self, recorder):
         rec, _ = recorder
         assert rec.tail(7, limit=10) == []

@@ -59,9 +59,15 @@ export function MQTTDebugModal({ printerId, printerName, onClose }: MQTTDebugMod
     onSuccess: invalidate,
   });
 
+  // Clears the view AND removes the recording's files (a running recording
+  // keeps going into a fresh one).
   const clearMutation = useMutation({
     mutationFn: () => api.clearMQTTRecording(printerId),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setExpandedLogs(new Set());
+      return invalidate();
+    },
+    onError: (error: Error) => showToast(error.message, 'error'),
   });
 
   const downloadMutation = useMutation({
@@ -179,7 +185,9 @@ export function MQTTDebugModal({ printerId, printerName, onClose }: MQTTDebugMod
             size="sm"
             variant="secondary"
             onClick={() => clearMutation.mutate()}
-            disabled={clearMutation.isPending || logs.length === 0}
+            // The file decides, not the parsed view: a file the view cannot
+            // show is still one to throw away.
+            disabled={clearMutation.isPending || (logs.length === 0 && sizeBytes === 0)}
           >
             <Trash2 className="w-4 h-4" />
             {t('mqttDebug.clearLog')}

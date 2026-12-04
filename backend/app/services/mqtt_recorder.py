@@ -28,8 +28,10 @@ keeps it honest is visibility — the printer card shows the badge and the curre
 size, so a forgotten recording is something you see rather than something you
 discover when the disk fills.
 
-Files are written raw. They are the operator's own copy of their own farm, and
-redacting the serial would make two machines impossible to tell apart. They are
+Files are written raw, one message per line: a payload's own line breaks are
+folded (see ``_one_line``) and nothing else is touched. They are the operator's
+own copy of their own farm, and redacting the serial would make two machines
+impossible to tell apart. They are
 NOT swept into the support bundle: that is opt-in per printer, and the control
 that offers it says what it adds.
 """
@@ -39,6 +41,7 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -54,6 +57,32 @@ _QUEUE_MAX = 10_000
 # hundred lines always fit, small enough that the size of the file does not
 # matter to whoever is reading it.
 _TAIL_BYTES = 1_000_000
+
+# A record: "<ISO time>\t<in|out>\t<topic>\t<payload>". In a file written before
+# payloads were folded onto one line, any other line continues the record above.
+_RECORD_HEAD = re.compile(r"^\d{4}-\d{2}-\d{2}T[^\t]*\t(?:in|out)\t[^\t]*\t")
+_LINE_BREAK = re.compile(r"[\r\n]+[ \t]*")
+
+
+def _one_line(text: str) -> str:
+    """The payload as it is stored: one line, because the file is one record per line.
+
+    ⚠️ The H2 family sends its reports indented, a key per line. Written as they
+    came, one report filled hundreds of lines; the dialog reads the end of the
+    file by lines, so a recording of nothing but reports showed nothing at all.
+    In valid JSON a line break can only stand between tokens, so dropping the
+    breaks and the indentation after them changes no value and keeps every other
+    byte as the printer sent it. A payload that is not JSON is stored as a JSON
+    string, which the reader turns back into the same text.
+    """
+    if "\n" not in text and "\r" not in text:
+        return text
+    flat = _LINE_BREAK.sub("", text)
+    try:
+        json.loads(flat)
+    except ValueError:
+        return json.dumps(text, ensure_ascii=False)
+    return flat
 
 
 class MQTTRecorder:
@@ -74,6 +103,14 @@ class MQTTRecorder:
         # Test hook: lets a test prove the raw handler returns without waiting
         # for the disk.
         self._writer_paused = threading.Event()
+        # One append and one delete never overlap: Windows refuses to remove a
+        # file that is open, and a clear must not leave the file behind.
+        self._io_lock = threading.Lock()
+        # How many times each printer's transcript was cleared. A message carries
+        # the count it was queued under; one queued before a clear is dropped,
+        # so the clear does not refill the view. A count, not a time: a message
+        # arriving in the clock tick of the clear is not the clear's to drop.
+        self._cleared: dict[int, int] = {}
 
     @property
     def log_dir(self) -> Path:
@@ -139,13 +176,13 @@ class MQTTRecorder:
             # paho's network thread. Enqueue and return; never write here.
             direction = "out" if request_topic and topic == request_topic else "in"
             try:
-                self._queue.put_nowait((_pid, time.time(), direction, topic, payload))
+                self._queue.put_nowait((_pid, time.time(), direction, topic, payload, self._cleared.get(_pid, 0)))
             except queue.Full:
                 pass
 
         def _sent(topic: str, payload: bytes, _pid=printer_id) -> None:
             try:
-                self._queue.put_nowait((_pid, time.time(), "out", topic, payload))
+                self._queue.put_nowait((_pid, time.time(), "out", topic, payload, self._cleared.get(_pid, 0)))
             except queue.Full:
                 pass
 
@@ -235,6 +272,13 @@ class MQTTRecorder:
         A line whose payload is not JSON comes back as the raw string rather
         than being dropped — a truncated last line (the writer appends while
         this reads) must not blank the view.
+
+        ``limit`` counts messages, not lines. A file recorded before payloads
+        were folded holds an indented report over hundreds of lines; those
+        lines are joined back to the message they belong to (``_RECORD_HEAD``),
+        and the part of a message the window cut off at its start is dropped.
+        Lines are split on ``\\n`` only: ``splitlines`` also breaks on
+        characters a JSON string may carry unescaped (U+2028, U+0085).
         """
         paths = self.paths_for(printer_id)
         if not paths:
@@ -249,17 +293,17 @@ class MQTTRecorder:
         except OSError:
             return []
 
-        text = chunk.decode("utf-8", "replace")
-        if len(chunk) == _TAIL_BYTES and "\n" in text:
-            # The window almost certainly cut the first line in half.
-            text = text.split("\n", 1)[1]
+        records: list[list[str]] = []
+        for line in chunk.decode("utf-8", "replace").split("\n"):
+            line = line.rstrip("\r")
+            if _RECORD_HEAD.match(line):
+                records.append([line])
+            elif records and line:
+                records[-1].append(line)
 
         entries: list[dict] = []
-        for line in text.splitlines()[-limit:]:
-            parts = line.split("\t", 3)
-            if len(parts) != 4:
-                continue
-            stamp, direction, topic, raw = parts
+        for record in records[-limit:]:
+            stamp, direction, topic, raw = "\n".join(record).split("\t", 3)
             try:
                 payload = json.loads(raw)
             except ValueError:
@@ -320,12 +364,14 @@ class MQTTRecorder:
         its next append.
         """
         removed = 0
-        for path in self.paths_for(printer_id):
-            try:
-                path.unlink()
-                removed += 1
-            except OSError:
-                logger.debug("could not remove recording %s", path, exc_info=True)
+        with self._io_lock:
+            self._cleared[printer_id] = self._cleared.get(printer_id, 0) + 1
+            for path in self.paths_for(printer_id):
+                try:
+                    path.unlink()
+                    removed += 1
+                except OSError:
+                    logger.warning("Could not remove MQTT recording %s", path, exc_info=True)
         return removed
 
     def recording_printer_ids(self) -> list[int]:
@@ -344,7 +390,7 @@ class MQTTRecorder:
                 time.sleep(0.01)
                 continue
             try:
-                printer_id, ts, direction, topic, payload = self._queue.get(timeout=0.2)
+                printer_id, ts, direction, topic, payload, cleared = self._queue.get(timeout=0.2)
             except queue.Empty:
                 continue
             path = self._files.get(printer_id)
@@ -354,9 +400,12 @@ class MQTTRecorder:
                 continue
             try:
                 stamp = datetime.fromtimestamp(ts, timezone.utc).isoformat()
-                line = payload.decode("utf-8", "replace")
-                with path.open("a", encoding="utf-8") as fh:
-                    fh.write(f"{stamp}\t{direction}\t{topic}\t{line}\n")
+                line = _one_line(payload.decode("utf-8", "replace"))
+                with self._io_lock:
+                    if cleared != self._cleared.get(printer_id, 0):
+                        continue  # queued before a clear: the operator threw it away
+                    with path.open("a", encoding="utf-8") as fh:
+                        fh.write(f"{stamp}\t{direction}\t{topic}\t{line}\n")
             except Exception:
                 logger.debug("MQTT recorder write failed for printer %s", printer_id, exc_info=True)
 
