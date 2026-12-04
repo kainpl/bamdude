@@ -457,7 +457,7 @@ describe('StockPage', () => {
       window.history.pushState({}, '', '/stock?tab=write-offs');
       render(<StockPage />);
       expect(await screen.findByRole('link', { name: 'WO-0003' })).toHaveAttribute('href', '/stock/write-offs/3');
-      expect(screen.getByRole('tab', { name: 'Write-offs' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('tab', { name: 'Write-off acts' })).toHaveAttribute('aria-selected', 'true');
       expect(get).toHaveBeenCalledWith({ sort_by: 'created-desc', page: 1, per_page: 24 });
       fireEvent.change(screen.getByPlaceholderText(/Search by WO or OR code/), { target: { value: 'flood' } });
       await waitFor(() => expect(get).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'flood', page: 1 })));

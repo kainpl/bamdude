@@ -9869,7 +9869,7 @@ export default {
       reason: 'Причина',
       compiledBy: 'Склав',
       approvedBy: 'Затвердив',
-      backToList: 'До списань',
+      backToList: 'До актів списання',
       notFound: 'Акт списання не знайдено',
       restricted: 'Цей акт складський — його відкриває той, хто бачить склад',
       loadError: 'Не вдалося завантажити акт списання',
@@ -10044,7 +10044,7 @@ export default {
       parts: 'Вільні деталі',
       journal: 'Журнал руху',
       notes: 'Накладні',
-      writeOffs: 'Списання',
+      writeOffs: 'Акти списання',
     },
     // spec workshop-dispatch-notes, rules 20–22: таблиця накладних у трьох місцях.
     notes: {

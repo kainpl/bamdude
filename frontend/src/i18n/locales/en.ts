@@ -9639,7 +9639,7 @@ export default {
       reason: 'Reason',
       compiledBy: 'Compiled by',
       approvedBy: 'Approved by',
-      backToList: 'Back to the write-offs',
+      backToList: 'Back to the write-off acts',
       notFound: 'Write-off act not found',
       restricted: 'This act is the stock’s — it opens for a stock reader',
       loadError: 'Could not load the write-off act',
@@ -9812,7 +9812,7 @@ export default {
       parts: 'Free parts',
       journal: 'Movements',
       notes: 'Dispatch notes',
-      writeOffs: 'Write-offs',
+      writeOffs: 'Write-off acts',
     },
     // spec workshop-dispatch-notes, rules 20–22: the notes' table in three places.
     notes: {
