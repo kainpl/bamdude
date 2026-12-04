@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
-import { ArrowDownToLine, Warehouse, Wrench, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Trash2, Warehouse, Wrench, X } from 'lucide-react';
 import type { StockItem, StockItemsMode, StockItemsParams, StockListItem, StockListParams } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../../components/Button';
@@ -51,6 +51,7 @@ export function StockPage() {
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
   const canEdit = hasPermission('stock:move');
+  const canAdjust = hasPermission('stock:adjust');
   const [dialog, setDialog] = useState<StockDialogState>(null);
   const tabsId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -80,8 +81,18 @@ export function StockPage() {
         icon={<Warehouse className="w-6 h-6 text-bambu-green" />}
         headingRef={heading}
       >
+        {canAdjust && (
+          <Button variant="secondary" onClick={() => setDialog({ kind: 'write_off' })}>
+            <Trash2 className="w-4 h-4" />
+            {t('stock.writeOff.openButton')}
+          </Button>
+        )}
         {canEdit && (
           <>
+            <Button variant="secondary" onClick={() => setDialog({ kind: 'issue' })}>
+              <ArrowUpFromLine className="w-4 h-4" />
+              {t('stock.issue.openButton')}
+            </Button>
             <Button variant="secondary" onClick={() => setDialog({ kind: 'assemble' })}>
               <Wrench className="w-4 h-4" />
               {t('stock.finished.assembleOpen')}

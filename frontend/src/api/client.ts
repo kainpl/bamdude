@@ -213,6 +213,9 @@ export class ApiError extends Error {
   reason?: string;
   /** The spool a refusal names (C047 S37 `spool_created_not_bound`: created in Spoolman, not bound). */
   spoolId?: number;
+  /** `stock_changed` (write-off / manual issue): each row whose shelf no longer shows what the
+   *  dialog read — `expected` what it read, `current` what is there now. */
+  stockRows?: StockChangedRow[];
   /** The reason codes of a Spoolman delete refused as in use (C047 §C2): `usage_history`, `print_tag`, `open_print`. */
   spoolInUseReasons?: string[];
   constructor(message: string, status: number, code?: string, retryAfterMs?: number) {
@@ -767,6 +770,15 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
   if (detail && typeof detail.reason === 'string') refusal.reason = detail.reason;
   if (code === 'spool_created_not_bound' && Number.isSafeInteger(detail?.spool_id) && detail.spool_id > 0) {
     refusal.spoolId = detail.spool_id;
+  }
+  if (code === 'stock_changed' && Array.isArray(detail?.rows)) {
+    refusal.stockRows = (detail.rows as unknown[]).flatMap((entry): StockChangedRow[] => {
+      if (!entry || typeof entry !== 'object') return [];
+      const { kind, id, expected, current } = entry as Record<string, unknown>;
+      if ((kind !== 'item' && kind !== 'part') || typeof id !== 'number') return [];
+      if (typeof expected !== 'number' || typeof current !== 'number') return [];
+      return [{ kind, id, expected, current }];
+    });
   }
   if (code === 'spool_in_use' && Array.isArray(detail?.reasons)) {
     refusal.spoolInUseReasons = detail.reasons.filter((r: unknown): r is string => typeof r === 'string');
@@ -4489,6 +4501,9 @@ export interface FulfilmentResult {
   issue_code: string | null;
   /** WS-13 E6 H03 — the units the sealed note carries; null without an issue. */
   issue_units: number | null;
+  /** The write-off act this batch opened, `WO-0007`; null when it wrote nothing off. */
+  write_off_id?: number | null;
+  write_off_code?: string | null;
 }
 
 /** `GET /projects/{id}/stock-offers` — what the shelves could give for what nobody
@@ -4617,6 +4632,115 @@ export interface DispatchNotesParams {
   page: number;
   per_page?: number;
   all?: boolean;
+}
+
+/** One row of a write-off or a manual issue: a position or a part, how many, and what the
+ *  dialog saw — free units, or for `from_reserve` the reserve held without an order. */
+export interface StockBatchLine {
+  item_id?: number;
+  part_id?: number;
+  qty: number;
+  expected: number;
+  from_reserve?: boolean;
+}
+
+/** A row the server found changed since the dialog read it (`stock_changed`). */
+export interface StockChangedRow {
+  kind: 'item' | 'part';
+  id: number;
+  expected: number;
+  current: number;
+}
+
+/** `POST /stock/write-offs` — one reason for the act, and its rows. */
+export interface WriteOffBody {
+  note: string;
+  lines: StockBatchLine[];
+}
+
+export interface WriteOffCreated {
+  id: number;
+  /** `WO-0007` — never built here. */
+  code: string;
+  units: number;
+}
+
+/** `POST /stock-issues/` — several rows to a customer, one dispatch note. */
+export interface ManualIssueBody {
+  customer_id: number;
+  recipient?: FulfilmentRecipient;
+  waybill?: string | null;
+  note?: string | null;
+  lines: StockBatchLine[];
+}
+
+export interface ManualIssueCreated {
+  issue_id: number;
+  issue_code: string;
+  units: number;
+}
+
+/** A write-off act in a list — from its snapshot. */
+export interface WriteOffRow {
+  id: number;
+  /** `WO-0007` — never built here. */
+  code: string;
+  created_at: string;
+  note: string;
+  units: number;
+  lines_count: number;
+  summary: StockIssueSummaryLine[];
+  created_by_name: string | null;
+  /** An order's write-off; the code and name stay after the order is deleted. */
+  project_id: number | null;
+  order_code: string | null;
+  order_name: string | null;
+}
+
+export interface WriteOffPage {
+  items: WriteOffRow[];
+  meta: PaginationMeta;
+}
+
+/** `GET /stock/write-offs/{id}` — the act, drawn only from its snapshot. */
+export interface WriteOff extends WriteOffRow {
+  supplier: DispatchNoteSupplier;
+  lines: DispatchNoteLine[];
+}
+
+export interface WriteOffsParams {
+  q?: string;
+  project_id?: number;
+  sort_by?: string;
+  page: number;
+  per_page?: number;
+  all?: boolean;
+}
+
+export type StockPickPurpose = 'write_off' | 'issue';
+
+/** A position or a counted part the dialogs may pick. */
+export interface PickableRow {
+  kind: 'item' | 'part';
+  id: number;
+  /** `SK-0012` for a position; the part's name for a part. */
+  label: string;
+  configuration: LineConfiguration | null;
+  free: number;
+  /** A position's reserve held without an order — offered «from reserve» in an issue. */
+  manual_reserved: number;
+}
+
+export interface PickableProduct {
+  product_id: number;
+  product_name: string;
+  sku: string | null;
+  rows: PickableRow[];
+}
+
+export interface PickablePage {
+  items: PickableProduct[];
+  meta: PaginationMeta;
 }
 
 /** `PATCH /stock-issues/{id}` — the waybill (at most 24 characters) and the note. */
@@ -4820,6 +4944,8 @@ export interface StockJournalRow {
   project: { id: number; code: string; name: string | null } | null;
   /** The dispatch note of an issue movement. */
   issue?: { id: number; code: string } | null;
+  /** The write-off act a write-off belongs to. */
+  write_off?: { id: number; code: string } | null;
   user: { id: number; username: string } | null;
   /** A parts-book row's part (part thumbnails E4, D1). */
   part_id?: number | null;
@@ -14939,6 +15065,28 @@ export const api = {
     return request<StockIssuePage>(`/stock-issues/?${search}`);
   },
   getDispatchNote: (id: number) => request<DispatchNote>(`/stock-issues/${id}`),
+  /** Several positions and loose parts to a customer — one dispatch note, all rows or none. */
+  createManualIssue: (body: ManualIssueBody) =>
+    request<ManualIssueCreated>('/stock-issues/', { method: 'POST', body: JSON.stringify(body) }),
+  /** Rows written off for good under one act — all of them or none. */
+  createWriteOff: (body: WriteOffBody) =>
+    request<WriteOffCreated>('/stock/write-offs', { method: 'POST', body: JSON.stringify(body) }),
+  getWriteOffs: (params: WriteOffsParams) => {
+    const search = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
+    });
+    return request<WriteOffPage>(`/stock/write-offs?${search}`);
+  },
+  getWriteOff: (id: number) => request<WriteOff>(`/stock/write-offs/${id}`),
+  /** What the write-off and issue dialogs may pick, paged by product. */
+  getStockPickable: (params: { purpose: StockPickPurpose; q?: string; page?: number; per_page?: number }) => {
+    const search = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
+    });
+    return request<PickablePage>(`/stock/pickable?${search}`);
+  },
   updateStockIssue: (id: number, body: StockIssueUpdate) =>
     request<StockIssueRow>(`/stock-issues/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   /** Many lines in one transaction; a refused line refuses the batch. */
