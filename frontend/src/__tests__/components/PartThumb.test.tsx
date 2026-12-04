@@ -20,11 +20,10 @@ afterEach(() => {
 });
 
 describe('PartThumb', () => {
-  it('a ready picture: the small one through its address, lazy, named by the part', () => {
+  it('a ready picture: the small one through its address, named by the part', () => {
     render(<PartThumb partId={5} image={ready} name="Body" />);
     const img = screen.getByTestId('part-thumb-img');
     expect(img).toHaveAttribute('src', '/api/v1/product-parts/5/image?v=abc123&size=sm');
-    expect(img).toHaveAttribute('loading', 'lazy');
     expect(img).toHaveAttribute('alt', 'Body');
     expect(screen.getByTestId('part-thumb')).toHaveAttribute('data-state', 'ready');
   });
@@ -237,13 +236,13 @@ describe('after the final review (plan E5)', () => {
     expect(screen.getByTestId('part-thumb').querySelector('[data-glyph="printed"]')).toBeNull();
   });
 
-  it('a failed picture is asked again at once, not lazily — a hidden lazy image may wait for ever (review 9)', () => {
+  it('a failed picture is never lazy — a hidden lazy image may wait for ever (review 9)', () => {
     setMediaToken('fake-token');
     render(<PartThumb partId={5} image={ready} name="Body" />);
     const img = screen.getByTestId('part-thumb-img');
-    expect(img).toHaveAttribute('loading', 'lazy');
     fireEvent.error(img);
-    expect(img).toHaveAttribute('loading', 'eager');
+    expect(img).not.toBeVisible();
+    expect(img).not.toHaveAttribute('loading');
   });
 });
 

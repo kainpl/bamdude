@@ -74,7 +74,13 @@ Public reads expose presence, never the value, and save and draft tests share ke
 
 The live coordinator
 batches exact credential/account/target reads; admission rereads after accept,
-and short memory proofs guard every send. Mutation hints do not replace durable
+and short memory proofs guard every send. A failed or late batch read proves
+nothing either way: it refuses only the viewers still waiting for admission
+(the retryable 503); an admitted viewer keeps the proof it already holds, never
+extended, and is retired (1013) when that proof lapses with no newer read.
+Retiring every admitted handle on one failed read closed all WebSockets
+whenever a burst of pictures made a check late on slow hardware (a NAS,
+2026-12-04). Mutation hints do not replace durable
 reads or create a pre-commit fence. The outer pure-ASGI media gate sits outside
 buffering HTTP middleware and fails closed for covered routes without a viewer.
 A separate cleanup task owns body/writer join and resource release through

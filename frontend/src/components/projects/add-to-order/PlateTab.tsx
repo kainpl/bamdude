@@ -21,6 +21,7 @@ import type { PlatePick } from './addToOrderState';
 import { CountInput } from './CountInput';
 import { platesReadable, usePlatesOf } from './platesQuery';
 import { LoadingRows } from './LoadingRows';
+import { QueuedImg } from '../../QueuedImg';
 
 const PAGE_SIZE = 24;
 
@@ -307,7 +308,7 @@ function PlateOption({
       <input type="radio" name={`add-to-order-plate-${fileId}`} checked={checked} onChange={onChoose} className="mt-3 accent-bambu-green" />
       {src && src !== failedSrc ? (
         // The picture is a protected media path: the token rides in the URL (media invariant).
-        <img
+        <QueuedImg
           src={src}
           alt=""
           onError={() => setFailedSrc(src)}

@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { Package } from 'lucide-react';
 import { api } from '../../../api/client';
 import type { OrderListItem } from '../../../api/client';
+import { QueuedImg } from '../../QueuedImg';
 
 const MAX_TILES = 3;
 
@@ -31,11 +32,11 @@ export function OrderThumbs({
   return (
     <span data-testid={`order-${order.id}-thumbs`} className="flex items-center gap-1">
       {hasCover && (
-        <img data-thumb src={api.getProjectCoverImageUrl(order.id)} alt="" style={box} className={`${tile} object-cover`} />
+        <QueuedImg data-thumb src={api.getProjectCoverImageUrl(order.id)} alt="" style={box} className={`${tile} object-cover`} />
       )}
       {productTiles.map((p, i) =>
         p.has_cover ? (
-          <img
+          <QueuedImg
             key={`${p.product_id}-${i}`}
             data-thumb
             data-testid="product-cover"

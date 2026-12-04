@@ -3,6 +3,7 @@ import { Package } from 'lucide-react';
 import { api } from '../../../api/client';
 import type { ProductListItem } from '../../../api/client';
 import { mediaRetryStarted } from '../../../hooks/useCameraStreamToken';
+import { QueuedImg } from '../../QueuedImg';
 
 const BOX = {
   table: 'h-10 w-10 flex-shrink-0 rounded-lg',
@@ -27,7 +28,7 @@ function Cover({ src, variant, caption }: { src: string; variant: Variant; capti
   const [failed, setFailed] = useState(false);
   return (
     <>
-      <img
+      <QueuedImg
         data-testid="product-cover"
         src={src}
         alt=""

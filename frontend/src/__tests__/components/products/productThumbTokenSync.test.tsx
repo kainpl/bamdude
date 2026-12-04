@@ -1,9 +1,10 @@
 /**
  * The catalog's picture and the app's ONE media-token recovery (WS-13 E8-V01, Codex review):
  * `useStreamTokenSync` — mounted as a sibling of the pages, as `App` does — stamps a token on a
- * picture asked without it and refreshes the token when a picture fails with it, rewriting every
- * `<img>` still on the page. The thumb must leave its `<img>` there for that, swap in its
- * placeholder only for a failure nobody retried, and take it away again when a retry loads.
+ * picture asked without it, asks a picture that failed with the current token again later (a busy
+ * server), and refreshes the token only when the server refuses it, rewriting every `<img>` still
+ * loading. The thumb must leave its `<img>` there for that, swap in its placeholder only for a
+ * failure nobody retries any more, and take it away again when a retry loads.
  * Every token here is a fake.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +12,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { render } from '../../utils';
 import { api, setMediaToken } from '../../../api/client';
 import { ProductThumb } from '../../../components/products/productRow/ProductThumb';
-import { useStreamTokenSync } from '../../../hooks/useCameraStreamToken';
+import { MEDIA_RETRY_DELAYS_MS, useStreamTokenSync } from '../../../hooks/useCameraStreamToken';
 
 vi.mock('../../../contexts/AuthContext', async (original) => {
   const actual = await original<typeof import('../../../contexts/AuthContext')>();
@@ -30,6 +31,16 @@ function Page({ id = 8 }: { id?: number }) {
       <ProductThumb product={{ id, has_cover: true }} variant="table" />
     </>
   );
+}
+
+/** The server answers the token probe with *status*. */
+function probeAnswers(status: number) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status }));
+}
+
+/** A failure the recovery retried until it gave up: the first one and every retry failed. */
+function failForGood(img: HTMLElement) {
+  for (let attempt = 0; attempt <= MEDIA_RETRY_DELAYS_MS.length; attempt += 1) fireEvent.error(img);
 }
 
 afterEach(() => {
@@ -53,6 +64,7 @@ describe('ProductThumb under the shared media-token recovery', () => {
   });
 
   it('retries the cover with the refreshed token after the server dropped the old one, and shows it when it loads', async () => {
+    probeAnswers(401);
     let resolveFresh!: (value: { token: string }) => void;
     const mint = vi
       .spyOn(api, 'getMediaToken')
@@ -61,8 +73,8 @@ describe('ProductThumb under the shared media-token recovery', () => {
     render(<Page />);
     await waitFor(() => expect(screen.getByTestId('product-cover').getAttribute('src')).toContain('fake-old'));
     fireEvent.error(screen.getByTestId('product-cover'));
-    // An ordinary failure with the current token: the placeholder, while the token is asked again.
-    expect(screen.getByTestId('product-cover-placeholder')).toBeInTheDocument();
+    // A retry is under way, so no placeholder; the server said the token is gone, so it is asked again.
+    expect(screen.queryByTestId('product-cover-placeholder')).not.toBeInTheDocument();
     await waitFor(() => expect(mint).toHaveBeenCalledTimes(2));
     await act(async () => resolveFresh({ token: 'fake-fresh' }));
     const img = screen.getByTestId('product-cover');
@@ -72,29 +84,29 @@ describe('ProductThumb under the shared media-token recovery', () => {
     expect(img).toBeVisible();
   });
 
-  it('answers a failure nobody retries with the placeholder, and asks for nothing itself', async () => {
-    // The server mints the same token again: the refresh changes nothing, nothing is retried.
+  it('shows the placeholder once a busy server failed every retry, and never refreshes the token for it', async () => {
+    probeAnswers(503);
     const mint = vi.spyOn(api, 'getMediaToken').mockResolvedValue({ token: 'fake-same' });
     render(<Page />);
     await waitFor(() => expect(screen.getByTestId('product-cover').getAttribute('src')).toContain('fake-same'));
     const img = screen.getByTestId('product-cover');
     const asked = img.getAttribute('src');
     fireEvent.error(img);
-    fireEvent.error(img);
+    expect(screen.queryByTestId('product-cover-placeholder')).not.toBeInTheDocument();
+    failForGood(img);
     expect(screen.getByTestId('product-cover-placeholder')).toBeInTheDocument();
     expect(img).not.toBeVisible();
     expect(img.getAttribute('src')).toBe(asked);
-    // One refresh at most (the shared handler's own limit) — never a loop.
-    await waitFor(() => expect(mint).toHaveBeenCalledTimes(2));
     await new Promise((r) => setTimeout(r, 50));
-    expect(mint).toHaveBeenCalledTimes(2);
+    expect(mint).toHaveBeenCalledTimes(1);
   });
 
   it('gives another product its own picture, not the last one’s failure', async () => {
+    probeAnswers(503);
     vi.spyOn(api, 'getMediaToken').mockResolvedValue({ token: 'fake-same' });
     const { rerender } = render(<Page />);
     await waitFor(() => expect(screen.getByTestId('product-cover').getAttribute('src')).toContain('fake-same'));
-    fireEvent.error(screen.getByTestId('product-cover'));
+    failForGood(screen.getByTestId('product-cover'));
     expect(screen.getByTestId('product-cover-placeholder')).toBeInTheDocument();
     rerender(<Page id={9} />);
     expect(screen.queryByTestId('product-cover-placeholder')).not.toBeInTheDocument();

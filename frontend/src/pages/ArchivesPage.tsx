@@ -120,6 +120,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { canFileArchive } from '../utils/workshopRights';
 import { formatFileSize } from '../utils/file';
+import { QueuedImg } from '../components/QueuedImg';
 
 type TFunction = (key: string, options?: Record<string, unknown>) => string;
 
@@ -779,14 +780,13 @@ function ArchiveCard({
         onMouseLeave={() => setShowPlateNav(false)}
       >
         {archive.thumbnail_path ? (
-          <img
+          <QueuedImg
             src={
               currentPlateIndex !== null && plates.length > 0
                 ? api.getArchivePlateThumbnail(archive.id, plates[displayPlateIndex]?.index ?? 0)
                 : api.getArchiveThumbnail(archive.id)
             }
             alt={archive.print_name || archive.filename}
-            loading="lazy"
             className="w-full h-full object-contain"
           />
         ) : (
@@ -2246,10 +2246,9 @@ function ArchiveListRow({
           )}
           {archive.thumbnail_path ? (
             <div className="relative group/thumb">
-              <img
+              <QueuedImg
                 src={api.getArchiveThumbnail(archive.id)}
                 alt=""
-                loading="lazy"
                 className="w-10 h-10 object-contain rounded"
               />
               {/* Hover preview — popup's top-left corner anchors at the
@@ -2257,10 +2256,9 @@ function ArchiveListRow({
                   right. Mirrors the library list view. */}
               <div className="absolute top-2/3 left-2/3 z-50 hidden group-hover/thumb:block">
                 <div className="w-48 h-48 rounded-lg bg-bambu-dark-secondary border border-bambu-dark-tertiary shadow-xl overflow-hidden">
-                  <img
+                  <QueuedImg
                     src={api.getArchiveThumbnail(archive.id)}
                     alt={archive.print_name || archive.filename}
-                    loading="lazy"
                     className="w-full h-full object-contain"
                   />
                 </div>

@@ -6,6 +6,7 @@ import type { InstanceImageRef, PartImageRef, PartImageSize, ProductPartKind } f
 import { mediaRetryStarted } from '../hooks/useCameraStreamToken';
 import { usePartImageRef } from '../hooks/usePartImageRef';
 import { matForImage, type PartMat } from './partTone';
+import { QueuedImg } from './QueuedImg';
 
 export type PartThumbSize = 'xs' | 'sm' | 'md';
 /** `click` — hover or a click (a touch) opens the larger picture; `hover` — hover only (the editor's
@@ -56,13 +57,12 @@ function Picture({
 }) {
   return (
     <>
-      <img
+      <QueuedImg
         data-testid="part-thumb-img"
         src={src}
         alt={alt}
-        // A failed picture is asked again at once: a hidden LAZY image may never be fetched in a browser
-        // that defers what is not rendered, and the recovery retries into this very element (final review 9).
-        loading={failed ? 'eager' : 'lazy'}
+        // Not lazy: a failed picture is hidden, and the recovery retries into this very element
+        // (final review 9); the queue asks it only once it came near the screen.
         hidden={failed}
         onLoad={(e) => {
           onFailed(false);

@@ -21,6 +21,7 @@ import { OrderPrintDefectsDialog } from './OrderPrintDefectsDialog';
 import { invalidateOrderViews } from '../../utils/queryInvalidation';
 import { lineConfigLabel } from './lineConfigLabel';
 import { useUiPreferences } from '../../hooks/useUiPreferences';
+import { QueuedImg } from '../QueuedImg';
 
 interface OrderPrintsProps {
   order: Order;
@@ -491,7 +492,7 @@ function ArchiveCard({ archive, order, lines, canEdit, printerName, when }: Arch
         className="w-10 h-10 rounded-lg bg-bambu-dark-tertiary flex items-center justify-center overflow-hidden flex-shrink-0"
       >
         {archive.thumbnail_path ? (
-          <img src={api.getArchiveThumbnail(archive.id)} alt="" className="w-full h-full object-contain" />
+          <QueuedImg src={api.getArchiveThumbnail(archive.id)} alt="" className="w-full h-full object-contain" />
         ) : (
           <Package className="w-[18px] h-[18px] text-bambu-gray" aria-hidden />
         )}

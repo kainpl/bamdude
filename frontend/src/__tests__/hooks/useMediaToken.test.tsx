@@ -25,7 +25,12 @@ import {
   setStreamToken,
   withMediaToken,
 } from '../../api/client';
-import { mediaRetryStarted, rewriteMediaSrcWithToken, useStreamTokenSync } from '../../hooks/useCameraStreamToken';
+import {
+  MEDIA_RETRY_DELAYS_MS,
+  mediaRetryStarted,
+  rewriteMediaSrcWithToken,
+  useStreamTokenSync,
+} from '../../hooks/useCameraStreamToken';
 
 const auth = vi.hoisted(() => ({ canViewCamera: false }));
 
@@ -131,6 +136,27 @@ describe('rewriteMediaSrcWithToken, by path', () => {
     expect(camera.getAttribute('src')).toBe('/api/v1/printers/3/camera/snapshot?token=CAMERA');
     expect(thumb.getAttribute('src')).toBe('/api/v1/archives/5/thumbnail?token=MEDIA');
   });
+
+  // A new token rewrote every picture on the page, so the browser downloaded all of them again (the token is
+  // part of the address, so its cache did not help): a page of hundreds every 50 minutes, and after each refresh.
+  it('leaves a picture that has already loaded on the token it loaded with', () => {
+    const root = document.createElement('div');
+    const [shown, pending] = ['/api/v1/archives/5/thumbnail?token=OLD', '/api/v1/archives/6/thumbnail?token=OLD'].map(
+      (src) => {
+        const img = document.createElement('img');
+        img.setAttribute('src', src);
+        root.appendChild(img);
+        return img;
+      },
+    );
+    Object.defineProperty(shown, 'complete', { value: true });
+    Object.defineProperty(shown, 'naturalWidth', { value: 64 });
+
+    expect(rewriteMediaSrcWithToken(root, 'NEW')).toBe(1);
+
+    expect(shown.getAttribute('src')).toBe('/api/v1/archives/5/thumbnail?token=OLD');
+    expect(pending.getAttribute('src')).toBe('/api/v1/archives/6/thumbnail?token=NEW');
+  });
 });
 
 describe('useStreamTokenSync', () => {
@@ -199,11 +225,78 @@ describe('useStreamTokenSync', () => {
       img.dispatchEvent(new Event('error'));
       expect(img.getAttribute('src')).toBe('/api/v1/archives/5/thumbnail?token=MEDIA');
       expect(mediaRetryStarted(img)).toBe(true);
-      // The retry failed too, with the current token: the token is refreshed, the picture is not retried.
+      // The retry failed too, with the current token: it is asked again later, into the same element.
       img.dispatchEvent(new Event('error'));
-      expect(mediaRetryStarted(img)).toBe(false);
+      expect(mediaRetryStarted(img)).toBe(true);
     } finally {
       img.remove();
     }
+  });
+
+  // On a small server (a NAS) a page of a few hundred thumbnails made the pictures' authority check late: the
+  // pictures failed with 503 and the WebSocket closed. Each failure WITH the current token refreshed the token,
+  // and a new token rewrote every picture on the page -- the next burst, every five seconds.
+  describe('a picture that failed with the current token', () => {
+    async function mounted(probeStatus: number) {
+      auth.canViewCamera = false;
+      const mint = vi.spyOn(api, 'getMediaToken').mockResolvedValue({ token: 'MEDIA' });
+      const probe = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: probeStatus }));
+      renderHook(() => useStreamTokenSync(), { wrapper });
+      await waitFor(() => expect(api.getArchiveThumbnail(5)).toContain('token=MEDIA'));
+      return { mint, probe };
+    }
+
+    function picture(id: number) {
+      const img = document.createElement('img');
+      img.setAttribute('src', `/api/v1/archives/${id}/thumbnail?token=MEDIA`);
+      document.body.append(img);
+      return img;
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+      document.querySelectorAll('img').forEach((img) => img.remove());
+    });
+
+    it('is asked again later into the same element, and a busy server leaves the token alone', async () => {
+      const { mint, probe } = await mounted(503);
+      const img = picture(5);
+      const reloads = vi.spyOn(HTMLImageElement.prototype, 'src', 'set');
+      vi.useFakeTimers();
+
+      img.dispatchEvent(new Event('error'));
+      expect(mediaRetryStarted(img)).toBe(true);
+      expect(reloads).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(MEDIA_RETRY_DELAYS_MS[0] * 1.5);
+
+      expect(reloads).toHaveBeenCalledWith('/api/v1/archives/5/thumbnail?token=MEDIA');
+      expect(img.getAttribute('src')).toBe('/api/v1/archives/5/thumbnail?token=MEDIA');
+      expect(probe).toHaveBeenCalledTimes(1);
+      expect(mint).toHaveBeenCalledTimes(1);
+    });
+
+    it('becomes its component’s failure after the last retry', async () => {
+      await mounted(503);
+      const img = picture(5);
+      for (let attempt = 0; attempt < MEDIA_RETRY_DELAYS_MS.length; attempt += 1) {
+        img.dispatchEvent(new Event('error'));
+        expect(mediaRetryStarted(img)).toBe(true);
+      }
+      img.dispatchEvent(new Event('error'));
+      expect(mediaRetryStarted(img)).toBe(false);
+    });
+
+    it('refreshes the token when the server refuses it', async () => {
+      const { mint, probe } = await mounted(401);
+      picture(5).dispatchEvent(new Event('error'));
+      await waitFor(() => expect(mint).toHaveBeenCalledTimes(2));
+      expect(probe).toHaveBeenCalledWith('/api/v1/archives/5/thumbnail?token=MEDIA', expect.anything());
+    });
+
+    it('asks the server about the token once for a page of failures', async () => {
+      const { probe } = await mounted(503);
+      for (const id of [5, 6, 7, 8]) picture(id).dispatchEvent(new Event('error'));
+      expect(probe).toHaveBeenCalledTimes(1);
+    });
   });
 });

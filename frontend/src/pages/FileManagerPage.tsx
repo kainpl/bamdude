@@ -142,6 +142,7 @@ import { MoveFolderModal } from '../components/library/MoveFolderModal';
 import { LibraryColumnsView, type ColumnFilters } from '../components/library/LibraryColumnsView';
 import { canMoveFolder, canMoveFolders, folderMoveRefusalText, isMovableFolder } from '../utils/folderMove';
 import { isOsFileDrag, useLibraryDragDrop, type LibraryDragDrop } from '../hooks/useLibraryDragDrop';
+import { QueuedImg } from '../components/QueuedImg';
 
 type SortField = 'name' | 'date' | 'size' | 'type';
 type SortDirection = 'asc' | 'desc';
@@ -1380,10 +1381,9 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
       {/* Thumbnail */}
       <div className="relative aspect-square bg-bambu-dark flex items-center justify-center overflow-hidden">
         {thumbUrl ? (
-          <img
+          <QueuedImg
             src={thumbUrl}
             alt={plate ? t('fileManager.plateOf', { index: plate.index, count: slices.length }) : file.filename}
-            loading="lazy"
             className="w-full h-full object-contain"
           />
         ) : (
@@ -4269,10 +4269,9 @@ export function FileManagerPage() {
                           className="relative w-10 h-10 rounded bg-bambu-dark flex-shrink-0 overflow-hidden focus:outline-none focus:ring-1 focus:ring-bambu-green"
                         >
                           {file.thumbnail_path ? (
-                            <img
+                            <QueuedImg
                               src={api.getLibraryFileThumbnailUrl(file.id, thumbnailVersions[file.id])}
                               alt=""
-                              loading="lazy"
                               className="w-full h-full object-contain"
                             />
                           ) : (
@@ -4295,10 +4294,9 @@ export function FileManagerPage() {
                         {file.thumbnail_path && (
                           <div className="absolute top-2/3 left-2/3 z-50 hidden group-hover/thumb:block">
                             <div className="w-48 h-48 rounded-lg bg-bambu-dark-secondary border border-bambu-dark-tertiary shadow-xl overflow-hidden">
-                              <img
+                              <QueuedImg
                                 src={api.getLibraryFileThumbnailUrl(file.id, thumbnailVersions[file.id])}
                                 alt={file.filename}
-                                loading="lazy"
                                 className="w-full h-full object-contain"
                               />
                             </div>

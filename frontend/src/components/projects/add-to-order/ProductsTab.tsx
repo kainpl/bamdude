@@ -21,6 +21,7 @@ import { MAX_LINE_QTY, newProductPick, shownStock, withStock } from './addToOrde
 import { CountInput } from './CountInput';
 import { LoadingRows } from './LoadingRows';
 import type { ProductPick, ProductPicks } from './addToOrderState';
+import { QueuedImg } from '../../QueuedImg';
 
 const PAGE_SIZE = 24;
 const HEAD = 'px-3 py-2 text-left text-xs font-normal text-bambu-gray whitespace-nowrap';
@@ -277,7 +278,7 @@ function ProductRow({
       <td className={CELL}>
         <div className="flex items-start gap-3">
           {product.has_cover ? (
-            <img
+            <QueuedImg
               src={api.getProductCoverImageUrl(product.id)}
               alt=""
               className="h-10 w-10 flex-shrink-0 rounded-lg bg-bambu-dark-tertiary object-contain"

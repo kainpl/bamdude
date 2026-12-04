@@ -21,6 +21,7 @@ import { ImagePlus, Loader2, Trash2 } from 'lucide-react';
 import { api, type LibraryFilePhoto } from '../api/client';
 import { Button } from './Button';
 import { ImagePreviewModal } from './ImagePreviewModal';
+import { QueuedImg } from './QueuedImg';
 
 /** As the server caps it. */
 const CAPTION_MAX_LENGTH = 500;
@@ -293,10 +294,9 @@ export function LibraryFilePhotos({ fileId, canEdit, dropZoneRef, onBusyChange }
                     aria-label={t('fileDetails.photos.view', { name: label })}
                     className="block aspect-square w-full overflow-hidden rounded-lg bg-bambu-dark focus:outline-none focus-visible:ring-2 focus-visible:ring-bambu-green"
                   >
-                    <img
+                    <QueuedImg
                       src={api.getLibraryFilePhotoThumbnailUrl(fileId, photo.id)}
                       alt={label}
-                      loading="lazy"
                       draggable={false}
                       className="h-full w-full object-cover"
                     />

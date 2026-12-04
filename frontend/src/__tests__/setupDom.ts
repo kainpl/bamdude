@@ -7,6 +7,7 @@ import '@testing-library/jest-dom';
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
 import { server } from './mocks/server';
+import { disablePictureQueueForTests } from '../utils/imageQueue';
 
 // Initialize i18n for tests (suppresses react-i18next warnings)
 import '../i18n';
@@ -63,6 +64,11 @@ class IntersectionObserverMock {
   thresholds = [];
 }
 vi.stubGlobal('IntersectionObserver', IntersectionObserverMock);
+
+// The picture queue (`QueuedImg`) asks a picture only once it is on screen and gives the next its turn when
+// one loads; jsdom draws nothing and loads nothing, so a picture is a plain <img> here.
+// `QueuedImg.test.tsx` switches the queue on and checks it.
+disablePictureQueueForTests();
 
 // Mock WebSocket
 class MockWebSocket {

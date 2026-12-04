@@ -21,6 +21,7 @@ import { configBlockedReason } from './lineGates';
 import { invalidateOrderViews, refreshPartImageRefs } from '../../utils/queryInvalidation';
 import { WorkshopTableScroll } from '../workshop/WorkshopPanel';
 import { SectionLink } from '../workshop/SectionLink';
+import { QueuedImg } from '../QueuedImg';
 
 const HEAD = 'font-normal text-xs text-bambu-gray px-3 py-2 whitespace-nowrap';
 const CELL = 'px-3 py-2.5 align-top';
@@ -202,7 +203,7 @@ export function OrderLinesTable({ order, canEdit, headingLevel = 2, onQueuePlan,
                         className="w-10 h-10 flex-shrink-0 rounded-lg bg-bambu-dark-tertiary text-bambu-gray grid place-items-center overflow-hidden"
                       >
                         {line.product_has_cover ? (
-                          <img
+                          <QueuedImg
                             src={api.getProductCoverImageUrl(line.product_id)}
                             alt=""
                             className="w-full h-full object-cover"

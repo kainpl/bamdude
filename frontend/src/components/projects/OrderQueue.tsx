@@ -14,6 +14,7 @@ import { formatDuration } from '../../utils/date';
 import { Button } from '../Button';
 import { RefreshFailedNote } from '../workshop/RefreshFailedNote';
 import { WorkshopPanel } from '../workshop/WorkshopPanel';
+import { QueuedImg } from '../QueuedImg';
 
 interface OrderQueueProps {
   orderId: number;
@@ -230,7 +231,7 @@ function PrintingRow({ print, lineName }: { print: OrderQueuePrinting; lineName:
  */
 function RowPicture({ src }: { src: string | null }) {
   return src ? (
-    <img src={src} alt="" className="mt-0.5 h-7 w-7 shrink-0 rounded bg-bambu-dark object-contain" />
+    <QueuedImg src={src} alt="" className="mt-0.5 h-7 w-7 shrink-0 rounded bg-bambu-dark object-contain" />
   ) : (
     <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded bg-bambu-dark" aria-hidden>
       <Package className="h-3.5 w-3.5 text-bambu-gray" />

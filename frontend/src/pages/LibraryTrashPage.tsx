@@ -15,6 +15,7 @@ import { useToast } from '../contexts/ToastContext';
 import { invalidateProductFiles } from '../utils/queryInvalidation';
 import { formatFileSize } from '../utils/file';
 import { parseUTCDate } from '../utils/date';
+import { QueuedImg } from '../components/QueuedImg';
 
 function formatRelativeDays(iso: string, t: (key: string, opts?: Record<string, unknown>) => string): string {
   const target = parseUTCDate(iso);
@@ -377,11 +378,10 @@ export function LibraryTrashPage() {
                           rows too (lookup is by id, no deleted_at gate). */}
                       <div className="w-10 h-10 rounded bg-bambu-dark border border-bambu-dark-tertiary overflow-hidden flex items-center justify-center">
                         {item.thumbnail_path ? (
-                          <img
+                          <QueuedImg
                             src={api.getLibraryFileThumbnailUrl(item.id)}
                             alt=""
                             className="w-full h-full object-contain"
-                            loading="lazy"
                             onError={(e) => {
                               (e.currentTarget as HTMLImageElement).style.display = 'none';
                             }}

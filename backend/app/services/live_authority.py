@@ -294,8 +294,13 @@ class LiveAuthority:
         except asyncio.CancelledError:
             raise
         except Exception:
+            # A failed or late read proves nothing either way. A viewer still waiting is refused (the retryable
+            # 503); an admitted one keeps the proof it holds, never extended, and the tick stops it when that
+            # proof lapses. Retiring it here closed every WebSocket whenever a burst of pictures made one check
+            # late on slow hardware.
             for handle in batch:
-                handle.retire(1013)
+                if not handle.admitted:
+                    handle.retire(1013)
             self._resource_changed.set()
         finally:
             # New accepts must get a batch which began after their accept.

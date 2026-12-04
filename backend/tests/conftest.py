@@ -113,7 +113,8 @@ def _live_authority_budgets_for_a_loaded_runner():
     """The live-authority check and proof budgets with room for a loaded CI runner.
 
     In production a check of a live view's authority has 1 s (``CHECK_SECONDS``) and its proof lasts 3 s
-    (``PROOF_SECONDS``); a check that misses them retires the view (1013), closed on doubt. On a loaded runner an
+    (``PROOF_SECONDS``); a view still waiting for a check that misses them is refused, and an admitted view is
+    retired (1013) when its proof lapses with no newer check, closed on doubt. On a loaded runner an
     ordinary test's media request met that: the check ran late, the view was retired and the answer was a 503 or a
     cut response - a different test in every integration run of 2026-11-30 (cover images, the library image view,
     the 256-viewer load test). Here a check has 5 s and a proof 10 s, both still well inside ``bounds.EVENTUALLY``,

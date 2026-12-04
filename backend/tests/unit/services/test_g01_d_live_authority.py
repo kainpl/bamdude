@@ -670,3 +670,39 @@ async def test_actual_tick_naturally_expires_admitted_proof_and_keeps_cancel_res
         if runtime._check is not None:
             await asyncio.gather(runtime._check, return_exceptions=True)
         runtime.release(handle)
+
+
+@pytest.mark.parametrize("failure", [TimeoutError, RuntimeError])
+async def test_a_failed_check_keeps_an_admitted_proof_to_its_end_and_refuses_only_the_unadmitted(
+    live, monkeypatch, failure
+):
+    """A batch read that fails or runs out of time proves nothing either way. A viewer already admitted keeps the
+    proof it holds -- never extended -- and stops only when that proof lapses; a viewer still waiting is refused
+    with the retryable 503. On slow hardware a burst of pictures made one check late and closed every WebSocket."""
+    runtime, factory = live
+    issued, _ = await issue(factory)
+    admitted = runtime.register(descriptor(issued))
+    waiting = None
+    try:
+        await runtime.admit(admitted)
+        proof_until = admitted.proof_until
+        failed = asyncio.Event()
+
+        async def failing(batch):
+            failed.set()
+            raise failure("injected check failure")
+
+        monkeypatch.setattr(runtime, "_read", failing)
+        waiting = runtime.register(descriptor(issued))
+        with pytest.raises(HTTPException) as caught:
+            await runtime.admit(waiting)
+        assert caught.value.status_code == 503
+        assert failed.is_set() and waiting.retired and waiting.code == 1013
+        assert not admitted.retired and admitted.deliverable()
+        assert admitted.proof_until == proof_until
+    finally:
+        if runtime._check is not None:
+            await asyncio.gather(runtime._check, return_exceptions=True)
+        runtime.release(admitted)
+        if waiting is not None:
+            runtime.release(waiting)

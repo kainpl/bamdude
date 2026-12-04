@@ -79,6 +79,7 @@ import { failureText, isStaleClaim } from '../utils/failureText';
 import { PlateDefectsRow } from './PlateDefectsRow';
 import { QueueSourceIndicator } from './QueueSourceIndicator';
 import { usePrinterQueueRows, useQueueSummarySnapshot } from '../hooks/FarmQueueScope';
+import { QueuedImg } from './QueuedImg';
 
 interface QueueCardProps {
   queue: PrinterQueue;
@@ -774,7 +775,7 @@ export function QueueCard({ queue, onEditItem, virtualized = false }: QueueCardP
             <div className="flex items-start gap-3">
               <div className="relative w-20 h-20 flex-shrink-0">
                 {currentThumbnail ? (
-                  <img
+                  <QueuedImg
                     src={withMediaToken(currentThumbnail)}
                     alt=""
                     className="w-full h-full rounded-lg object-cover bg-bambu-dark-tertiary"

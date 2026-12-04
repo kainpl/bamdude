@@ -19,6 +19,7 @@ import { CardActionMenu, CardActionMenuItem } from '../CardActionMenu';
 import { SortableHeader } from '../SortableHeader';
 import { WorkshopPanel, WorkshopTableScroll } from '../workshop/WorkshopPanel';
 import { CONFIG_ACCENT_CLASS, lineConfigLabel } from '../projects/lineConfigLabel';
+import { QueuedImg } from '../QueuedImg';
 
 export type FinishedAction = 'receipt' | 'stocktake' | 'assemble' | 'reserve' | 'release' | 'issue' | 'params' | 'open';
 
@@ -106,7 +107,7 @@ export function FinishedGoodsTable({ items, sort, onSortChange, canEdit, onActio
                   <td className="p-2">
                     <div className="flex items-center gap-2">
                       {item.product.has_cover ? (
-                        <img
+                        <QueuedImg
                           src={api.getProductCoverImageUrl(item.product.id)}
                           alt=""
                           className="w-10 h-10 flex-shrink-0 rounded object-contain bg-bambu-dark"
