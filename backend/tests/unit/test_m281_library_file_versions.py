@@ -1,4 +1,4 @@
-"""m280: a library file keeps one previous version; a queue source and a product learn what they need for it."""
+"""m281: a library file keeps one previous version; a queue source and a product learn what they need for it."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from backend.app.migrations import m280_library_file_versions as m280
+from backend.app.migrations import m281_library_file_versions as m281
 
 
 async def _base(conn) -> None:
@@ -21,12 +21,12 @@ async def _columns(conn, table: str) -> set[str]:
     return {row[1] for row in (await conn.execute(text(f"PRAGMA table_info({table})"))).fetchall()}
 
 
-async def test_m280_creates_versions_table_and_columns():
+async def test_m281_creates_versions_table_and_columns():
     engine = create_async_engine("sqlite+aiosqlite://")
     try:
         async with engine.begin() as conn:
             await _base(conn)
-            await m280.upgrade(conn)
+            await m281.upgrade(conn)
             assert {
                 "id",
                 "library_file_id",
@@ -46,24 +46,24 @@ async def test_m280_creates_versions_table_and_columns():
         await engine.dispose()
 
 
-async def test_m280_upgrade_is_repeat_safe():
+async def test_m281_upgrade_is_repeat_safe():
     engine = create_async_engine("sqlite+aiosqlite://")
     try:
         async with engine.begin() as conn:
             await _base(conn)
-            await m280.upgrade(conn)
-            await m280.upgrade(conn)
-            await m280.replay(conn)
+            await m281.upgrade(conn)
+            await m281.upgrade(conn)
+            await m281.replay(conn)
     finally:
         await engine.dispose()
 
 
-async def test_m280_versions_unique_per_file():
+async def test_m281_versions_unique_per_file():
     engine = create_async_engine("sqlite+aiosqlite://")
     try:
         async with engine.begin() as conn:
             await _base(conn)
-            await m280.upgrade(conn)
+            await m281.upgrade(conn)
             await conn.exec_driver_sql("INSERT INTO library_files (id) VALUES (1)")
             insert = (
                 "INSERT INTO library_file_versions (library_file_id, file_hash, file_size, origin, created_at) "
@@ -76,12 +76,12 @@ async def test_m280_versions_unique_per_file():
         await engine.dispose()
 
 
-async def test_m280_refuses_an_unknown_origin():
+async def test_m281_refuses_an_unknown_origin():
     engine = create_async_engine("sqlite+aiosqlite://")
     try:
         async with engine.begin() as conn:
             await _base(conn)
-            await m280.upgrade(conn)
+            await m281.upgrade(conn)
             await conn.exec_driver_sql("INSERT INTO library_files (id) VALUES (1)")
             with pytest.raises(IntegrityError):
                 await conn.exec_driver_sql(
@@ -93,8 +93,8 @@ async def test_m280_refuses_an_unknown_origin():
 
 
 def test_the_migration_is_named_and_numbered():
-    assert m280.version == 280
-    assert m280.name == "library_file_versions"
+    assert m281.version == 281
+    assert m281.name == "library_file_versions"
 
 
 def test_the_models_declare_what_the_migration_adds():

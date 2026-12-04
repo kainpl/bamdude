@@ -19,7 +19,7 @@ may not exist. No data is written.
 
 from backend.app.migrations.helpers import add_column, json_column_type, table_exists
 
-version = 280
+version = 281
 name = "library_file_versions"
 
 

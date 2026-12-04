@@ -179,6 +179,6 @@ async def test_only_queue_sources_writes_the_metadata():
         p.relative_to(root).as_posix()
         for p in root.rglob("*.py")
         if assignment.search(p.read_text(encoding="utf-8"))
-        and p.name not in {"queue_source.py", "m280_library_file_versions.py"}
+        and p.name not in {"queue_source.py", "m281_library_file_versions.py"}
     )
     assert writers == ["services/queue_sources.py"]
