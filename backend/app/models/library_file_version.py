@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.core.database import Base
@@ -27,13 +27,13 @@ VERSION_ORIGINS: tuple[str, ...] = ("upload", "makerworld", "scan", "revert")
 class LibraryFileVersion(Base):
     __tablename__ = "library_file_versions"
     __table_args__ = (
+        # m281 names the one-row-per-file rule; a fresh schema carries the same constraint, not an unnamed index.
+        UniqueConstraint("library_file_id", name="uq_library_file_versions_library_file_id"),
         CheckConstraint("origin IN ('upload', 'makerworld', 'scan', 'revert')", name="ck_library_file_versions_origin"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    library_file_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("library_files.id"), nullable=False, unique=True, index=True
-    )
+    library_file_id: Mapped[int] = mapped_column(Integer, ForeignKey("library_files.id"), nullable=False)
     file_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     file_size: Mapped[int] = mapped_column(Integer, nullable=False)
     file_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
