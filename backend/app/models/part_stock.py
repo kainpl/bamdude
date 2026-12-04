@@ -83,6 +83,10 @@ class ProductPartStockMovement(Base):
     stock_issue_id: Mapped[int | None] = mapped_column(
         ForeignKey("stock_issues.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    #: The act a write-off belongs to (spec workshop-write-offs-and-manual-issue).
+    write_off_id: Mapped[int | None] = mapped_column(
+        ForeignKey("stock_write_offs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: NULL for the completion handler, which writes with no user (Decision 7).
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

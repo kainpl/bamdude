@@ -247,6 +247,14 @@
     "ondelete": "SET NULL",
     "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
   },
+  "stock_write_offs.created_by": {
+    "table": "stock_write_offs",
+    "column": "created_by",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
   "user_filament_presets.owner_user_id": {
     "table": "user_filament_presets",
     "column": "owner_user_id",

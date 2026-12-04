@@ -104,6 +104,10 @@ class StockItemMovement(Base):
     stock_issue_id: Mapped[int | None] = mapped_column(
         ForeignKey("stock_issues.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    #: The act a ``written_off`` movement belongs to (spec workshop-write-offs-and-manual-issue).
+    write_off_id: Mapped[int | None] = mapped_column(
+        ForeignKey("stock_write_offs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     #: Who did it; NULL — the system.
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)

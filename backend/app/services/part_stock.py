@@ -152,6 +152,10 @@ REASONS = (
     "issued_for_order",
     # spec workshop-order-issue-followups, rule 45 — broken while held, paired with hold_released.
     "written_off_for_order",
+    # spec workshop-write-offs-and-manual-issue — free parts written off under an act, and
+    # loose parts handed to a customer under a manual issue.
+    "written_off",
+    "issued",
 )
 
 #: Which way a reason is allowed to point. Banking a surplus, counting an
@@ -172,6 +176,8 @@ _REQUIRED_SIGN = {
     "hold_released": 1,  # the hold lifted — paired with issued_for_order, or alone on cancel
     "issued_for_order": -1,  # handed to the customer under an issue
     "written_off_for_order": -1,  # broken while held — paired with hold_released
+    "written_off": -1,  # free parts written off under an act
+    "issued": -1,  # free parts handed over under a manual issue
     "manual": 0,  # either
 }
 
