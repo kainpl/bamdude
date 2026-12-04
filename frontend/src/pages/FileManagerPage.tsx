@@ -127,7 +127,7 @@ import { ImagePreviewModal } from '../components/ImagePreviewModal';
 import { PdfPreviewModal } from '../components/PdfPreviewModal';
 import { LibraryFileDetailsModal } from '../components/LibraryFileDetailsModal';
 import { LibraryFileMarks } from '../components/LibraryFileMarks';
-import { isPdf, isViewableImage, previewKindOf } from '../utils/filePreview';
+import { hasModelViewer, isPdf, isViewableImage, previewKindOf } from '../utils/filePreview';
 import { BulkTagsPickerModal } from '../components/BulkTagsPickerModal';
 import { FileTagsPopover, type TagsPopoverAnchor } from '../components/FileTagsPopover';
 import { QueueSequencer } from '../components/QueueSequencer';
@@ -1159,7 +1159,7 @@ function FileListActions({ file, t, hasPermission, canModify, onPrint, onSchedul
                 {t('fileManager.assemble.relayoutAction')}
               </button>
             )}
-            {(file.file_type === '3mf' || file.file_type === 'gcode' || file.file_type === 'stl' || file.file_type === 'obj') && (
+            {hasModelViewer(file) && (
               // No `library:read` branch, here or on Download below: nothing on
               // these paths asks for that legacy key (see the model card entry).
               <button
@@ -1715,7 +1715,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
                   {t('fileManager.assemble.relayoutAction')}
                 </button>
               )}
-              {onPreview3d && (file.file_type === '3mf' || file.file_type === 'gcode' || file.file_type === 'stl' || file.file_type === 'obj') && (
+              {onPreview3d && hasModelViewer(file) && (
                 // No `library:read` branch, here or on Download below: nothing
                 // on these paths asks for that legacy key (see the model card entry).
                 <button
@@ -4512,7 +4512,7 @@ export function FileManagerPage() {
                           </button>
                         </>
                       )}
-                      {(file.file_type === '3mf' || file.file_type === 'gcode' || file.file_type === 'stl' || file.file_type === 'obj') && (
+                      {hasModelViewer(file) && (
                         <button
                           onClick={() => setViewerFile(file)}
                           className="p-1.5 rounded transition-colors hover:bg-bambu-dark text-bambu-gray hover:text-bambu-green"
@@ -4916,6 +4916,11 @@ export function FileManagerPage() {
           title={viewerFile.print_name || viewerFile.filename}
           fileType={viewerFile.file_type}
           onClose={() => setViewerFile(null)}
+          // "Prepare 3D" in the viewer makes the file's picture too: show it afresh, as the page's own jobs do
+          onStepMeshPrepared={(fileId) => {
+            setThumbnailVersions((prev) => ({ ...prev, [fileId]: Date.now() }));
+            queryClient.invalidateQueries({ queryKey: ['library-files'] });
+          }}
           onSliceWithBamDude={
             // Mirror the file-row Cog gate: only offer in-app slicing on a
             // sliceable source the user may upload. ModelViewerModal itself

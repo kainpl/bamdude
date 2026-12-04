@@ -143,6 +143,11 @@ class LibraryFile(Base):
     file_size: Mapped[int] = mapped_column(Integer)
     file_hash: Mapped[str | None] = mapped_column(String(64))  # SHA256 for duplicate detection
     thumbnail_path: Mapped[str | None] = mapped_column(String(500))
+    # A STEP file's view mesh (m279): the converter's own mesh of the thumbnail attempt, a binary STL beside the
+    # PNG in the library's thumbnails dir. Written ONLY by library_preview.attach_result, in the picture's CAS;
+    # valid only by services/library_view_mesh.view_mesh_state (identity = "<file_hash>|<VIEW_MESH_RECIPE>").
+    view_mesh_path: Mapped[str | None] = mapped_column(String(500))
+    view_mesh_identity: Mapped[str | None] = mapped_column(String(100))
 
     # Extracted metadata (from 3MF parser)
     file_metadata: Mapped[dict | None] = mapped_column(JSON)

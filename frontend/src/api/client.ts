@@ -12613,6 +12613,8 @@ export const api = {
       has_source: boolean;
       build_volume: { x: number; y: number; z: number };
       filament_colors: string[];
+      // a STEP file's view mesh, by the server's one reader (spec step-3d-viewer-mesh §6); absent for others
+      view_mesh?: ViewMeshState;
     }>(`/library/files/${id}/capabilities`),
   // Project Page
   getArchiveProjectPage: (id: number) =>
@@ -15907,6 +15909,8 @@ export const api = {
     request<{ success: boolean }>(`/library/notes/${noteId}`, { method: 'DELETE' }),
 
   getLibraryFileDownloadUrl: (id: number) => `${API_BASE}/library/files/${id}/download`,
+  // A STEP file's view mesh — a binary STL the 3D viewer reads under its bound, never the original STEP.
+  getLibraryFileViewMeshUrl: (id: number) => `${API_BASE}/library/files/${id}/view-mesh`,
   createLibrarySlicerToken: (fileId: number) =>
     request<{ token: string }>(`/library/files/${fileId}/slicer-token`, { method: 'POST' }),
   getLibrarySlicerDownloadUrl: (fileId: number, token: string, filename: string) =>
@@ -17302,6 +17306,9 @@ export interface BatchThumbnailResult {
   // Closed reason, additive: an older server sends none (`use_thumbnail_jobs` for a STEP id, `too_small`, …).
   error_code?: string | null;
 }
+
+// A STEP file's view mesh as the server's one reader sees it (`library_view_mesh.view_mesh_state`).
+export type ViewMeshState = 'ready' | 'missing' | 'stale' | 'too_large' | 'source_unverified';
 
 // STEP thumbnail jobs — a receipt per file, or the closed reason none was queued. Never another actor's identity.
 export type ThumbnailJobState = 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled';

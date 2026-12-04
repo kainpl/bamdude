@@ -1047,7 +1047,10 @@ async def run_scan(job_id: int, authority=None) -> None:
 
         runtime = get_library_file_runtime()
         try:
-            walk_token = await runtime.walk_start(root, show_hidden)
+            from backend.app.api.routes.library import get_library_thumbnails_dir
+
+            # never the library's own pictures and view meshes, whatever path reaches them (spec §7)
+            walk_token = await runtime.walk_start(root, show_hidden, exclude=get_library_thumbnails_dir())
         except Exception:
             await _fail_job(job_id, folder_id, f"external path is not accessible: {root}")
             return

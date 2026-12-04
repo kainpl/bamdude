@@ -185,3 +185,114 @@ def test_paths_are_relative_to_the_mount_not_absolute():
     root = Path("/mnt/share")
     rel = str(Path("/mnt/share/models/spools").relative_to(root)).replace("\\", "/")
     assert rel == "models/spools"
+
+
+def _names(walk) -> list[str]:
+    return sorted(entry["name"] for entry in walk if not entry["is_dir"])
+
+
+def test_the_walk_skips_the_excluded_directory_as_root_and_as_a_subdirectory(tmp_path):
+    """The library's thumbnails directory is never scanned: its view meshes and pictures are no one's files (spec
+    step-3d-viewer-mesh §7)."""
+    from backend.app.library_file_service import _walk
+
+    thumbnails = tmp_path / "library" / "thumbnails"
+    thumbnails.mkdir(parents=True)
+    (thumbnails / "mesh.stl").write_bytes(b"x")
+    (thumbnails / "picture.png").write_bytes(b"x")
+    (tmp_path / "library" / "own.stl").write_bytes(b"x")
+    assert _names(_walk(thumbnails, False, exclude=str(thumbnails))) == []
+    assert _names(_walk(tmp_path / "library", False, exclude=str(thumbnails))) == ["own.stl"]
+    assert _names(_walk(tmp_path / "library", False)) == ["mesh.stl", "own.stl", "picture.png"]  # nothing else
+
+
+def test_the_walk_skips_a_second_path_to_the_excluded_directory(tmp_path):
+    """A junction (Windows) or a linked root (POSIX) reaching the thumbnails directory is the same directory:
+    excluded by its resolved path and its (st_dev, st_ino)."""
+    from backend.app.library_file_service import _walk
+
+    thumbnails = tmp_path / "library" / "thumbnails"
+    thumbnails.mkdir(parents=True)
+    (thumbnails / "mesh.stl").write_bytes(b"x")
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    (mount / "own.stl").write_bytes(b"x")
+    second = mount / "pictures"
+    try:
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(thumbnails), str(second))
+        else:
+            second.symlink_to(thumbnails, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"this system cannot make a second path to a directory here: {exc}")
+    assert _names(_walk(mount, False, exclude=str(thumbnails))) == ["own.stl"]
+    assert _names(_walk(second, False, exclude=str(thumbnails))) == []  # the second path as the root itself
+
+
+def test_the_walk_fails_when_the_excluded_directory_cannot_be_identified(tmp_path, monkeypatch):
+    """An existing thumbnails directory whose identity cannot be read fails the walk; it never walks unexcluded."""
+    from backend.app import library_file_service
+    from backend.app.library_file_service import _walk
+
+    thumbnails = tmp_path / "library" / "thumbnails"
+    thumbnails.mkdir(parents=True)
+    (thumbnails / "mesh.stl").write_bytes(b"x")
+    blocked = str(thumbnails.resolve())
+    real = Path.stat
+
+    def stat(self, *args, **kwargs):
+        if str(self) == blocked and kwargs.get("follow_symlinks", True):  # is_symlink (lstat) still answers
+            raise PermissionError("denied")  # a transient lookup failure: the walk itself could still list it
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    with pytest.raises(OSError):
+        _names(_walk(tmp_path / "library", False, exclude=str(thumbnails)))
+
+
+def test_the_walk_fails_when_a_subdirectory_cannot_be_identified(tmp_path, monkeypatch):
+    """A subdirectory whose identity cannot be read may be the excluded directory: the walk fails, never descends."""
+    from backend.app import library_file_service
+    from backend.app.library_file_service import _walk
+
+    thumbnails = tmp_path / "library" / "thumbnails"
+    thumbnails.mkdir(parents=True)
+    other = tmp_path / "library" / "other"
+    other.mkdir()
+    (other / "mesh.stl").write_bytes(b"x")
+    blocked = str(other.resolve())
+    real = Path.stat
+
+    def stat(self, *args, **kwargs):
+        if str(self) == blocked and kwargs.get("follow_symlinks", True):  # is_symlink (lstat) still answers
+            raise PermissionError("denied")  # a transient lookup failure: the walk itself could still list it
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    with pytest.raises(OSError):
+        _names(_walk(tmp_path / "library", False, exclude=str(thumbnails)))
+
+
+def test_the_walk_skips_a_directory_with_the_excluded_device_and_inode(tmp_path, monkeypatch):
+    """Two resolved paths, one (st_dev, st_ino): the second is the excluded directory (a bind mount)."""
+    from backend.app import library_file_service
+    from backend.app.library_file_service import _walk
+
+    thumbnails = tmp_path / "library" / "thumbnails"
+    thumbnails.mkdir(parents=True)
+    mount = tmp_path / "mount"
+    (mount / "bound").mkdir(parents=True)
+    (mount / "bound" / "mesh.stl").write_bytes(b"x")
+    (mount / "own.stl").write_bytes(b"x")
+    real = library_file_service._directory_identity
+
+    def identity(path):
+        found = real(path)
+        if Path(path) == mount / "bound":
+            return found[0], real(thumbnails)[1]
+        return found
+
+    monkeypatch.setattr(library_file_service, "_directory_identity", identity)
+    assert _names(_walk(mount, False, exclude=str(thumbnails))) == ["own.stl"]

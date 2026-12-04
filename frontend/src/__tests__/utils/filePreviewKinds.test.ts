@@ -24,6 +24,13 @@ describe('previewKindOf', () => {
     expect(previewKindOf({ filename: 'a.3mf', file_type: '3mf' })).toBe('model');
     expect(previewKindOf({ filename: 'a.txt', file_type: 'txt' })).toBeNull();
   });
+
+  it('opens a STEP file in the 3D viewer, whatever its name looks like', () => {
+    expect(previewKindOf({ filename: 'part.step', file_type: 'step' })).toBe('model');
+    expect(previewKindOf({ filename: 'part.stp', file_type: 'stp' })).toBe('model');
+    expect(previewKindOf({ filename: 'Part.STP', file_type: 'step' })).toBe('model');
+    expect(previewKindOf({ filename: 'part (copy).step', file_type: 'step' })).toBe('model');
+  });
 });
 
 describe('thumbnail types', () => {

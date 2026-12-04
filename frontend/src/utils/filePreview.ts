@@ -8,8 +8,8 @@
 /** The picture types `GET /library/files/{id}/image` serves — every browser draws them in an `<img>`. */
 const VIEWABLE_IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
 
-/** The types the 3D / G-code viewer takes. */
-const MODEL_FILE_TYPES = new Set(['3mf', 'gcode', 'stl', 'obj']);
+/** The types the 3D / G-code viewer takes — a STEP file through the view mesh the server made of it. */
+const MODEL_FILE_TYPES = new Set(['3mf', 'gcode', 'stl', 'obj', 'step', 'stp']);
 
 export type PreviewKind = 'image' | 'model' | 'pdf';
 

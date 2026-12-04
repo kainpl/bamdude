@@ -23,11 +23,15 @@ EXPECTED = {
     "publication_in_flight_completed": True,
     "restored": True,
     "thumbnail_path": None,  # the backup's row: the in-flight picture went with the old state
+    "view_mesh_path": None,  # and its view mesh with it (spec step-3d-viewer-mesh §7)
+    "stls_in_flight": 1,  # the in-flight publication did write a mesh beside its picture
     "pngs": [],
+    "stls": [],
     "old_file_gone": True,
     "step_restored": True,
     "publication_after_restore": False,  # closed until the restart the restore asks for
     "pngs_after": [],
+    "stls_after": [],
 }
 
 

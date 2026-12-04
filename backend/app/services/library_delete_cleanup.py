@@ -106,8 +106,14 @@ async def finish(db):
             except Exception as error:
                 logger.warning("Virtual folder configuration sync failed: error=%s", type(error).__name__)
             continue
+        # a mesh path is removed only where GET would serve it from (resolve_view_mesh: inside the thumbnails
+        # directory), never another library file a malformed or restored row happens to name
+        from backend.app.services.library_view_mesh import resolve_view_mesh
+
+        mesh = removal.view_mesh_path if await disk(resolve_view_mesh, removal.view_mesh_path) else None
         candidates = (
             *((removal.thumbnail_path,) if removal.external else (removal.file_path, removal.thumbnail_path)),
+            *((mesh,) if mesh else ()),
             *removal.covers,
         )
         try:
@@ -124,7 +130,13 @@ async def finish(db):
                     names = {stored, str(path), path.relative_to(Path(settings.base_dir).resolve()).as_posix()}
                     shared = await check.scalar(
                         select(LibraryFile.id)
-                        .where(or_(LibraryFile.file_path.in_(names), LibraryFile.thumbnail_path.in_(names)))
+                        .where(
+                            or_(
+                                LibraryFile.file_path.in_(names),
+                                LibraryFile.thumbnail_path.in_(names),
+                                LibraryFile.view_mesh_path.in_(names),
+                            )
+                        )
                         .limit(1)
                     )
                     if shared is None:

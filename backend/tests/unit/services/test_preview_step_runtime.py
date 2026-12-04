@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from backend.app import step_runtime
-from backend.app.services.preview_protocol import STEP_WATCHDOG_BYTES
+from backend.app.services.preview_protocol import STEP_WATCHDOG_BYTES, VERSION
 from backend.app.services.preview_runtime import PreviewRuntime
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -287,7 +287,7 @@ async def test_the_png_phase_inherits_the_absolute_deadline(tmp_path, monkeypatc
     attempt = "a" * 32
     command = Command.parse(
         {
-            "protocol_version": 2,
+            "protocol_version": VERSION,
             "app_generation": "g",
             "service_epoch": "e",
             "attempt_id": attempt,

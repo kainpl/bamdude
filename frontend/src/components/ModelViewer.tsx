@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { loadBoundedStl, ViewMeshLoadError } from '../utils/boundedStl';
+import { framedPose, type Point3 } from '../utils/cameraPlanes';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import JSZip from 'jszip';
 import { Loader2, RotateCcw, ZoomIn, ZoomOut, Box, Grid3x3, Download } from 'lucide-react';
@@ -29,6 +31,12 @@ interface ModelViewerProps {
    *  to "model-preview" when caller didn't pass anything meaningful. */
   exportFilename?: string;
   className?: string;
+  /** Read an STL body under this bound (`readBoundedStl`), aborted when the file changes or the viewer goes —
+   *  a STEP file's view mesh. Without it an STL is read as it always was. */
+  maxTriangles?: number;
+  /** Told why the STL did not load: a refused response with its closed code (`{detail: {error}}`), or a body
+   *  the bound refused (status 200, code `too_large` / `malformed`). */
+  onLoadFailure?: (failure: { status: number; code: string | null }) => void;
 }
 
 interface MeshData {
@@ -644,13 +652,21 @@ export function ModelViewer({
   theme = 'dark',
   exportFilename,
   className = '',
+  maxTriangles,
+  onLoadFailure,
 }: ModelViewerProps) {
   const { t } = useTranslation();
+  const onLoadFailureRef = useRef(onLoadFailure);
+  useEffect(() => {
+    onLoadFailureRef.current = onLoadFailure;
+  }, [onLoadFailure]);
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+  // the pose the model was framed with — Reset returns to it (a STEP assembly of metres included)
+  const fittedPoseRef = useRef<{ position: Point3; target: Point3 } | null>(null);
   const modelGroupRef = useRef<THREE.Group | null>(null);
   const plateRef = useRef<THREE.Mesh | null>(null);
   const gridRef = useRef<THREE.GridHelper | null>(null);
@@ -781,7 +797,30 @@ export function ModelViewer({
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    if (normalizedType === 'stl') {
+    // A bounded read owns its request: closing the viewer or changing the file aborts it, and a late result is
+    // never applied (spec step-3d-viewer-mesh §8).
+    const bounded = maxTriangles != null ? new AbortController() : null;
+
+    if (normalizedType === 'stl' && bounded && maxTriangles != null) {
+      const signal = bounded.signal;
+      loadBoundedStl(url, headers, maxTriangles, signal)
+        .then((buffer) => {
+          if (signal.aborted) return;
+          const geometry = new STLLoader().parse(buffer);
+          geometry.computeVertexNormals();
+          geometry.rotateX(-Math.PI / 2);
+          setStlGeometry(geometry);
+        })
+        .catch((err) => {
+          if (signal.aborted) return;
+          // every failure — a refusal, the bound, no answer, a broken stream, the parser — is told with its
+          // status, so the caller explains it in its own words (never a raw browser message)
+          const failure = err instanceof ViewMeshLoadError ? err : new ViewMeshLoadError(0, null);
+          onLoadFailureRef.current?.({ status: failure.status, code: failure.code });
+          setError(t('modelViewer.errors.failedToLoad'));
+          setLoading(false);
+        });
+    } else if (normalizedType === 'stl') {
       fetch(url, { headers })
         .then((res) => {
           if (!res.ok) throw new Error(t('modelViewer.errors.failedToLoad'));
@@ -858,6 +897,7 @@ export function ModelViewer({
     resizeObserver.observe(container);
 
     return () => {
+      bounded?.abort();
       window.removeEventListener('resize', handleResize);
       resizeObserver.disconnect();
       cancelAnimationFrame(animationId);
@@ -873,7 +913,7 @@ export function ModelViewer({
     // would dispose and recreate the whole renderer on a theme toggle, and reset
     // the camera with it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, buildVolume, fileType, t]);
+  }, [url, buildVolume, fileType, maxTriangles, t]);
 
   useEffect(() => {
     if (!sceneRef.current || !cameraRef.current || !controlsRef.current) return;
@@ -1002,14 +1042,15 @@ export function ModelViewer({
 
     // Adjust camera to fit model
     const maxDim = Math.max(finalSize.x, finalSize.y, finalSize.z);
-    const cameraDistance = maxDim * 1.8;
-    cameraRef.current.position.set(
-      finalCenter.x + cameraDistance * 0.7,
-      finalCenter.y + cameraDistance * 0.5,
-      finalCenter.z + cameraDistance * 0.7
-    );
+    // the planes follow the model, so a STEP assembly of a few metres is not cut off by `far`
+    const pose = framedPose(finalCenter, maxDim);
+    cameraRef.current.position.set(pose.position.x, pose.position.y, pose.position.z);
+    cameraRef.current.near = pose.planes.near;
+    cameraRef.current.far = pose.planes.far;
+    cameraRef.current.updateProjectionMatrix();
     controlsRef.current.target.copy(finalCenter);
     controlsRef.current.update();
+    fittedPoseRef.current = { position: pose.position, target: pose.target };
 
     setLoading(false);
     // ``wireframe`` is intentionally NOT a dep — flipping it rebuilds the
@@ -1060,8 +1101,14 @@ export function ModelViewer({
 
   const resetView = () => {
     if (cameraRef.current && controlsRef.current) {
-      cameraRef.current.position.set(150, 150, 150);
-      controlsRef.current.target.set(0, 50, 0);
+      const fitted = fittedPoseRef.current;
+      if (fitted) {
+        cameraRef.current.position.set(fitted.position.x, fitted.position.y, fitted.position.z);
+        controlsRef.current.target.set(fitted.target.x, fitted.target.y, fitted.target.z);
+      } else {
+        cameraRef.current.position.set(150, 150, 150);
+        controlsRef.current.target.set(0, 50, 0);
+      }
       controlsRef.current.update();
     }
   };

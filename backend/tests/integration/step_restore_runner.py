@@ -28,6 +28,7 @@ async def main(out_dir: Path) -> dict:
     from backend.app.models.library import LibraryFile
     from backend.app.services import library_preview
     from backend.app.services.library_preview import Source
+    from backend.app.services.library_view_mesh import ViewMesh, identity_for
     from backend.app.services.preview_runtime import start_preview_runtime, stop_preview_runtime
 
     report: dict = {}
@@ -56,10 +57,18 @@ async def main(out_dir: Path) -> dict:
         attaching, release = asyncio.Event(), asyncio.Event()
         real = library_preview.attach_result
 
+        # the converter's own mesh as perform_step hands it over: the publication in flight carries a view
+        # mesh too, written in the same lease as the picture (spec step-3d-viewer-mesh §7)
+        stl = out_dir / "view_mesh.stl"
+        stl.write_bytes(b"BamDude".ljust(80, b"\0") + (1).to_bytes(4, "little") + bytes(50))
+
         async def held(db, src, png, **kwargs):
             attaching.set()
             await release.wait()  # inside the lease: the hand-off happened, the publication is in flight
-            return await real(db, src, png, **kwargs)
+            kwargs["view_mesh"] = ViewMesh(stl, identity_for(src.file_hash))
+            outcome = await real(db, src, png, **kwargs)
+            report["stls_in_flight"] = len(list(get_library_thumbnails_dir().glob("*.stl")))
+            return outcome
 
         library_preview.attach_result = held
 
@@ -85,11 +94,14 @@ async def main(out_dir: Path) -> dict:
         async with database.async_session() as db:
             row = await db.get(LibraryFile, source.id)
             report["thumbnail_path"] = row.thumbnail_path
+            report["view_mesh_path"] = row.view_mesh_path  # the mesh rides the picture's CAS and lease
             report["pngs"] = sorted(p.name for p in get_library_thumbnails_dir().glob("*.png"))
+            report["stls"] = sorted(p.name for p in get_library_thumbnails_dir().glob("*.stl"))
             report["old_file_gone"] = not (library / "after-backup.bin").exists()
             report["step_restored"] = step.is_file()
             report["publication_after_restore"] = await library_preview.generate(db, Source.capture(row))
         report["pngs_after"] = sorted(p.name for p in get_library_thumbnails_dir().glob("*.png"))
+        report["stls_after"] = sorted(p.name for p in get_library_thumbnails_dir().glob("*.stl"))
         report["dialect"] = database.engine.dialect.name
         return report
     finally:

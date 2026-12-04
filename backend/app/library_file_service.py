@@ -19,12 +19,46 @@ from backend.app.services.preview_protocol import PreviewError, decode, encode
 PAGE_SIZE = 32
 
 
-def _walk(root: Path, show_hidden: bool):
+def _directory_identity(path: Path) -> tuple[Path, tuple[int, int]] | None:
+    try:
+        resolved = path.resolve()
+        stat = resolved.stat()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return resolved, (stat.st_dev, stat.st_ino)
+
+
+def _is_excluded(path: Path, excluded: tuple[Path, tuple[int, int]] | None) -> bool:
+    """The excluded directory by its resolved path or, reached another way (a junction, a bind mount), by its
+    (st_dev, st_ino). A directory whose identity cannot be read may be it: the walk fails instead of descending
+    (the scan then deletes nothing, as for any failed walk)."""
+    if excluded is None:
+        return False
+    found = _directory_identity(path)
+    if found is None:
+        raise OSError(f"cannot identify directory {path}")
+    return found[0] == excluded[0] or found[1] == excluded[1]
+
+
+def _walk(root: Path, show_hidden: bool, exclude: str | None = None):
+    """``exclude``: a directory never walked — the library's thumbnails directory, whose pictures and STEP view
+    meshes are no one's files (spec step-3d-viewer-mesh §7). A root that is it, or inside it, walks nothing."""
+
     def onerror(error):
         raise error
 
+    excluded = _directory_identity(Path(exclude)) if exclude else None
+    if exclude and excluded is None and os.path.lexists(exclude):
+        # it exists but cannot be identified: walking without the exclusion could register its files
+        raise OSError(f"cannot identify the excluded directory {exclude}")
+    if excluded is not None:
+        start = _directory_identity(root)
+        if start is not None and (start[0].is_relative_to(excluded[0]) or start[1] == excluded[1]):
+            return
     for directory, directories, files in os.walk(root, onerror=onerror, followlinks=False):
         directories[:] = [name for name in directories if not (Path(directory) / name).is_symlink()]
+        if excluded is not None:
+            directories[:] = [name for name in directories if not _is_excluded(Path(directory) / name, excluded)]
         if not show_hidden:
             directories[:] = [name for name in directories if not name.startswith(".")]
             files = [name for name in files if not name.startswith(".")]
@@ -98,7 +132,10 @@ class LibraryFileService:
             if not await disk(root.is_dir):
                 raise ValueError("external root is not a directory")
             token = uuid.uuid4().hex
-            self.walks[token] = _walk(root, bool(source.get("show_hidden")))
+            exclude = source.get("exclude")
+            self.walks[token] = _walk(
+                root, bool(source.get("show_hidden")), exclude if isinstance(exclude, str) else None
+            )
             data = {"token": token}
         elif operation == "walk_next":
             token = source["token"]

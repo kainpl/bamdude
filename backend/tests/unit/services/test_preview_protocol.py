@@ -5,14 +5,17 @@ import uuid
 import pytest
 
 from backend.app.services.preview_protocol import (
+    CAD_TRIANGLES,
     OUTCOMES,
     STAGES,
     VERSION,
+    Artifact,
     Command,
     PreviewError,
     attempt_kind,
     decode,
     encode,
+    view_mesh_claim,
 )
 
 CAD = {"manifest_digest": "d" * 64, "bundle_key": "win-x64-cp312"}
@@ -97,8 +100,8 @@ async def test_service_failed_cleanup_cannot_leave_permanent_busy():
     assert await service.command(Command.parse(value, "a", "b")) == {"outcome": "ok"}
 
 
-def test_version_two_is_the_contract():
-    assert VERSION == 2
+def test_version_three_is_the_contract():
+    assert VERSION == 3  # 3 = a STEP attempt's view_mesh output
     assert "cad_unavailable" in OUTCOMES
     assert STAGES == ("snapshot", "cad_import", "transfer", "mesh", "mesh_write", "png", "publish")
 
@@ -169,3 +172,42 @@ def test_no_hardcoded_protocol_version_literal_in_the_preview_pair():
             ):
                 text = ast.unparse(node)
                 assert "protocol_version" not in text, (rel, node.lineno, text)
+
+
+def test_view_mesh_is_an_stl_output_role():
+    attempt = uuid.uuid4().hex
+    item = {"role": "view_mesh", "key": f"{attempt}_view_mesh", "kind": "stl", "size": 84, "digest": "a" * 64}
+    assert Artifact.parse(item, attempt).role == "view_mesh"
+    with pytest.raises(PreviewError):
+        Artifact.parse({**item, "kind": "png"}, attempt)
+
+
+def test_view_mesh_never_enters_an_input_manifest():
+    value = command()
+    value["manifest"] = [mesh(value, "step"), mesh(value, "stl", role="view_mesh")]
+    value["cad"] = dict(CAD)
+    with pytest.raises(PreviewError):
+        Command.parse(value, "a", "b")
+    value = command()
+    value["manifest"] = [mesh(value, "stl", role="view_mesh")]
+    with pytest.raises(PreviewError):
+        Command.parse(value, "a", "b")
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        {"triangles": 12, "stl_sha256": "a" * 64, "extra": 1},
+        {"triangles": 0, "stl_sha256": "a" * 64},
+        {"triangles": CAD_TRIANGLES + 1, "stl_sha256": "a" * 64},
+        {"triangles": True, "stl_sha256": "a" * 64},
+        {"triangles": 12, "stl_sha256": "A" * 64},
+        {"triangles": 12},
+        None,
+        [12, "a" * 64],
+    ],
+)
+def test_view_mesh_claim_is_closed(claim):
+    assert view_mesh_claim({"triangles": 12, "stl_sha256": "a" * 64}) == (12, "a" * 64)
+    assert view_mesh_claim({"triangles": CAD_TRIANGLES, "stl_sha256": "b" * 64}) == (CAD_TRIANGLES, "b" * 64)
+    assert view_mesh_claim(claim) is None

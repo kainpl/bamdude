@@ -272,8 +272,9 @@ class LibraryFileRuntime:
     async def hash(self, path: Path, *, root: Path) -> dict:
         return await self.request("hash", {"path": str(path), "root": str(root)})
 
-    async def walk_start(self, root: Path, show_hidden: bool) -> str:
-        data = await self.request("walk_start", {"root": str(root), "show_hidden": show_hidden})
+    async def walk_start(self, root: Path, show_hidden: bool, exclude: Path | None = None) -> str:
+        source = {"root": str(root), "show_hidden": show_hidden, "exclude": str(exclude) if exclude else None}
+        data = await self.request("walk_start", source)
         return data["token"]
 
     async def walk_next(self, root: Path, token: str) -> dict:

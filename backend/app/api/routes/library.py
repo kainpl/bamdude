@@ -5622,13 +5622,22 @@ async def get_library_file_capabilities(
     default_volume = {"x": 256, "y": 256, "z": 256}
 
     if not has_3mf_container:
-        return {
+        answer = {
             "has_model": has_model,
             "has_gcode": has_gcode,
             "has_source": False,
             "build_volume": default_volume,
             "filament_colors": [],
         }
+        from backend.app.services.library_view_mesh import view_mesh_state
+
+        state = view_mesh_state(file)
+        if state is not None:
+            # a STEP file is shown through its view mesh (spec step-3d-viewer-mesh §6) — by its type, whatever
+            # its cached tags say
+            answer["has_model"] = True
+            answer["view_mesh"] = state
+        return answer
 
     abs_path = to_absolute_path(file.file_path)
     if not abs_path or not abs_path.exists():
@@ -6646,6 +6655,74 @@ async def download_file(
         filename=file.filename,
         media_type="application/octet-stream",
     )
+
+
+def _view_mesh_refusal(state: str) -> HTTPException:
+    """A STEP file whose view mesh may not be shown: 404 naming the reader predicate's state (spec §6). The
+    frontend branches on ``error``; the sentence is for people."""
+    if state == "stale":
+        return HTTPException(
+            404, detail={"error": "stale", "message": "This model's view mesh was made for other bytes."}
+        )
+    if state == "too_large":
+        return HTTPException(404, detail={"error": "too_large", "message": "This model is too large for a view mesh."})
+    if state == "source_unverified":
+        return HTTPException(
+            404,
+            detail={
+                "error": "source_unverified",
+                "message": "This file's contents are not verified yet; scan its folder again.",
+            },
+        )
+    return HTTPException(404, detail={"error": "missing", "message": "This model has no view mesh yet."})
+
+
+@router.get("/files/{file_id}/view-mesh")
+async def get_library_file_view_mesh(
+    file_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    auth_result: tuple[User | None, bool] = Depends(
+        require_ownership_permission(
+            Permission.LIBRARY_READ_ALL,
+            Permission.LIBRARY_READ_OWN,
+        )
+    ),
+):
+    """The mesh a STEP file's thumbnail was drawn from, as a binary STL for the 3D viewer (spec
+    step-3d-viewer-mesh §6). The download's rule, asked first; then the one reader predicate. Never the CAD file."""
+    from backend.app.services.library_view_mesh import resolve_view_mesh, view_mesh_state
+
+    user, can_read_all = auth_result
+    result = await db.execute(select(LibraryFile).where(LibraryFile.id == file_id))
+    file = _ensure_library_file_visible(result.scalar_one_or_none(), user, can_read_all)
+    state = view_mesh_state(file)
+    if state is None:
+        raise HTTPException(404, "File not found")
+    if state != "ready":
+        raise _view_mesh_refusal(state)
+    path = await asyncio.to_thread(resolve_view_mesh, file.view_mesh_path)
+    if path is None:
+        if not await asyncio.to_thread(_stored_mesh_inside_thumbnails, file.view_mesh_path):
+            logger.warning("Library view_mesh_path_outside the thumbnails directory: file=%s", file.id)
+        raise _view_mesh_refusal("missing")
+    tag = hashlib.sha256(f"{file.view_mesh_identity}|{path.name}".encode()).hexdigest()[:32]
+    headers = {"ETag": f'"{tag}"', "Cache-Control": "private, no-cache"}
+    offered = request.headers.get("if-none-match", "")
+    if any(item.strip().removeprefix("W/") in (f'"{tag}"', "*") for item in offered.split(",") if item.strip()):
+        return Response(status_code=304, headers=headers)
+    return FastAPIFileResponse(str(path), media_type="model/stl", headers={**headers, "Content-Disposition": "inline"})
+
+
+def _stored_mesh_inside_thumbnails(stored: str | None) -> bool:
+    """Whether a stored mesh path names a place inside the thumbnails directory at all (it may simply be gone)."""
+    target = to_absolute_path(stored)
+    if target is None:
+        return True
+    try:
+        return target.resolve().is_relative_to(get_library_thumbnails_dir().resolve())
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 @router.post("/files/{file_id}/slicer-token")

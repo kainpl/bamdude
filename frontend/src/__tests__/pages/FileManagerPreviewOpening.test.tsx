@@ -53,6 +53,7 @@ const mockFiles = [
   { ...base, id: 9, filename: 'notes.txt', file_type: 'txt', file_tags: [], print_name: null },
   { ...base, id: 10, filename: 'scan.tiff', file_type: 'tiff', file_tags: [], print_name: null },
   { ...base, id: 11, filename: 'manual.pdf', file_type: 'pdf', file_tags: [], print_name: null },
+  { ...base, id: 12, filename: 'Part.STP', file_type: 'step', file_tags: ['step', 'geometry'], print_name: null },
 ];
 
 function mockLibrary() {
@@ -138,6 +139,16 @@ describe.each(['grid', 'list'] as const)('opening an image from the %s view', (v
     }
   });
 
+  it('opens a STEP file in the 3D viewer from its menu (spec step-3d-viewer-mesh §8)', async () => {
+    render(<FileManagerPage />);
+
+    await openMenuOf('Part.STP');
+    // the menu entry, not a row's inline button of the same name
+    const entries = await screen.findAllByRole('button', { name: '3D View' });
+    await userEvent.click(entries.find((b) => b.textContent?.includes('3D View'))!);
+    expect(await screen.findByTestId('model-viewer-modal')).toHaveTextContent('Part.STP');
+  });
+
   it('offers Generate thumbnail for a PDF', async () => {
     render(<FileManagerPage />);
 
@@ -155,5 +166,22 @@ describe.each(['grid', 'list'] as const)('opening an image from the %s view', (v
       expect(screen.queryByRole('button', { name: 'View image' })).not.toBeInTheDocument();
       await userEvent.keyboard('{Escape}');
     }
+  });
+});
+
+describe('the list view', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('library-view-mode', 'list');
+    mockLibrary();
+  });
+
+  it("shows the inline 3D button on a STEP file's row", async () => {
+    render(<FileManagerPage />);
+
+    const title = await screen.findByText('Part.STP');
+    const row = title.closest('[data-file-row]') as HTMLElement;
+    await userEvent.click(within(row).getByTitle('3D View'));
+    expect(await screen.findByTestId('model-viewer-modal')).toHaveTextContent('Part.STP');
   });
 });

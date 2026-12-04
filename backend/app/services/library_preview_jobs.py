@@ -759,6 +759,7 @@ async def perform_step(source: StepSource, *, order, wait_seconds, on_admit, on_
     from backend.app.api.routes.library import to_absolute_path
     from backend.app.core import database
     from backend.app.services import library_preview
+    from backend.app.services.library_view_mesh import ViewMesh, identity_for, verified_mesh
     from backend.app.services.preview_artifacts import disk
     from backend.app.services.preview_runtime import preview_attempt
 
@@ -790,6 +791,16 @@ async def perform_step(source: StepSource, *, order, wait_seconds, on_admit, on_
         png = result.files.get("preview")
         if png is None or result.input_digests.get("mesh") != source.file_hash:
             return "superseded"  # the bytes read are not the bytes the row names
+        view_mesh = None
+        if result.view_mesh is not None and "view_mesh" in result.files:
+            # main's own check of the converter's binding before publication (spec §4.4); optional, so a fault
+            # drops the mesh and the picture still attaches
+            triangles, sha256 = result.view_mesh
+            why = await disk(verified_mesh, result.files["view_mesh"], triangles, sha256)
+            if why is None:
+                view_mesh = ViewMesh(result.files["view_mesh"], identity_for(source.file_hash))
+            else:
+                logger.warning("Preview view_mesh_rejected file=%s why=%s", source.id, why)
         library_source = library_preview.Source(
             id=source.id,
             filename=source.filename,
@@ -801,7 +812,9 @@ async def perform_step(source: StepSource, *, order, wait_seconds, on_admit, on_
             recovery_identity=source.recovery_identity,
         )
         async with database.async_session() as db:
-            attached = await library_preview.attach_result(db, library_source, png, authorize=before_attach)
+            attached = await library_preview.attach_result(
+                db, library_source, png, authorize=before_attach, view_mesh=view_mesh
+            )
         return _ATTACHED.get(attached, "unavailable")
 
 

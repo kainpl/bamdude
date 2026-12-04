@@ -296,9 +296,9 @@ def _inprocess_library_worker() -> None:
         async def hash(self, path, *, root):
             return await asyncio.to_thread(hash_file, path, root=root)
 
-        async def walk_start(self, root, show_hidden):
+        async def walk_start(self, root, show_hidden, exclude=None):
             token = _uuid.uuid4().hex
-            self.walks[token] = _walk(root, show_hidden)
+            self.walks[token] = _walk(root, show_hidden, str(exclude) if exclude else None)
             return token
 
         async def walk_next(self, root, token):

@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from backend.app.core.database import take_write_lock
 from backend.app.models.library import LibraryFile
 from backend.app.services import preview_protocol
+from backend.app.services.library_view_mesh import ViewMesh
 from backend.app.services.mesh_preview_types import CAD_TYPES, is_pdf
 from backend.app.services.preview_artifacts import disk, owned
 from backend.app.services.preview_protocol import ACTIVE_SECONDS, PREVIEW_OWNER
@@ -158,10 +159,18 @@ def _publish(source: Path, target: Path):
         temporary.unlink(missing_ok=True)
 
 
-async def attach_result(db: AsyncSession, source: Source, png: Path, *, authorize=None) -> str:
+async def attach_result(
+    db: AsyncSession, source: Source, png: Path, *, authorize=None, view_mesh: ViewMesh | None = None
+) -> str:
     """Own a fresh short transaction; never commit the caller's pending work. The CAS -- live row, same path,
     bytes, type, mtime and picture -- and, when given, ``authorize(session)`` (the actor's rights read again) run
-    inside that one transaction before the write. Returns one of ATTACH_RESULTS."""
+    inside that one transaction before the write. Returns one of ATTACH_RESULTS.
+
+    A STEP source's picture carries its view mesh (spec step-3d-viewer-mesh §5): the mesh file is written beside
+    the PNG and the same UPDATE writes ``view_mesh_path`` / ``view_mesh_identity`` — or NULL into both when there is
+    no mesh, so a new picture never stands beside an older picture's mesh. The mesh is optional: a mesh that cannot
+    be written is dropped, the picture still attaches. This is the ONLY run-time writer of the mesh columns; other
+    types' attaches leave them untouched. Every new file is kept only while a row refers to it."""
     from backend.app.api.routes.library import get_library_thumbnails_dir, to_relative_path
 
     factory = async_sessionmaker(db.bind, expire_on_commit=False)
@@ -173,8 +182,33 @@ async def attach_result(db: AsyncSession, source: Source, png: Path, *, authoriz
         logger.warning("Preview picture could not be written for library file %s", source.id)
         return "unavailable"  # a publication failure, never file_missing: the source was read
 
+    step = source.file_type in CAD_TYPES
+    mesh_final = mesh_relative = None
+
+    async def write_mesh():
+        """Inside the owned tail: a cancel never separates the second write from the reference checks."""
+        nonlocal mesh_final, mesh_relative
+        if not step or view_mesh is None:
+            return
+        target = final.parent / f"{uuid.uuid4().hex}.stl"  # beside the picture: no second lookup (mkdir)
+        try:
+            await disk(_publish, view_mesh.path, target)
+        except OSError as exc:
+            logger.warning(
+                "Preview view_mesh_dropped why=write file=%s error=%s (the picture is published without it)",
+                source.id,
+                type(exc).__name__,
+            )
+            return
+        mesh_final, mesh_relative = target, to_relative_path(target)
+
     async def finish():
         outcome = "unavailable"
+        await write_mesh()
+        values = {"thumbnail_path": relative}
+        if step:
+            values["view_mesh_path"] = mesh_relative
+            values["view_mesh_identity"] = view_mesh.identity if mesh_relative is not None else None
         try:
             async with factory() as session:
                 if source.authority is not None:
@@ -214,23 +248,25 @@ async def attach_result(db: AsyncSession, source: Source, png: Path, *, authoriz
                                     else []
                                 ),
                             )
-                            .values(thumbnail_path=relative)
+                            .values(**values)
                             .execution_options(synchronize_session=False)
                         )
                         await session.commit()
                         outcome = "attached" if result.rowcount == 1 else "superseded"
         except Exception:
             logger.warning("Preview attachment uncertain for library file %s", source.id)
-        # Includes trash: a concurrently trashed row is still a durable owner.
-        try:
-            async with factory() as session:
-                referenced = await session.scalar(
-                    select(LibraryFile.id).where(LibraryFile.thumbnail_path == relative).limit(1)
-                )
-            if referenced is None:
-                await disk(final.unlink, True)
-        except Exception:
-            logger.warning("Retaining preview with unknown durable reference for library file %s", source.id)
+        # Each new file on its own. Includes trash: a concurrently trashed row is still a durable owner.
+        written = [(final, LibraryFile.thumbnail_path, relative)]
+        if mesh_final is not None:
+            written.append((mesh_final, LibraryFile.view_mesh_path, mesh_relative))
+        for path, column, stored in written:
+            try:
+                async with factory() as session:
+                    referenced = await session.scalar(select(LibraryFile.id).where(column == stored).limit(1))
+                if referenced is None:
+                    await disk(path.unlink, True)
+            except Exception:
+                logger.warning("Retaining preview with unknown durable reference for library file %s", source.id)
         return outcome
 
     return await owned(finish())

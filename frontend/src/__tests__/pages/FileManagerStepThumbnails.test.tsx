@@ -2,7 +2,8 @@
  * STEP thumbnails in the File Manager (spec §5, plan A6): the button belongs to library:update_all only and
  * queues a background job — never a picture at once; the old picture stays while it waits and when it fails;
  * the job's own closed reason reaches the operator (a newer server's code gets the generic sentence); an earlier
- * session's job makes the page read the file again; a cancel too late says so; a STEP file has no 3D view; and
+ * session's job makes the page read the file again; a cancel too late says so; a STEP file opens the 3D view
+ * through its view mesh (spec step-3d-viewer-mesh §8); and
  * the batch button queues the STEP files missing a picture beside the STL/OBJ ones, one page at a time.
  */
 
@@ -254,22 +255,22 @@ describe('File Manager — STEP thumbnails', () => {
     expect(await screen.findByRole('button', { name: /^Generate Thumbnail$/i })).toBeEnabled();
   });
 
-  it('a STEP file has no 3D view, in the card menu or the list row', async () => {
+  it('a STEP file offers the 3D view in the card menu', async () => {
     render(<FileManagerPage />);
     await openMenuOf('Bracket');
     expect(await screen.findByRole('button', { name: /^Download$/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^3D View$/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^3D View$/i })).toBeInTheDocument();
   });
 
-  it('a STEP row has no 3D view either and offers the STEP thumbnail', async () => {
+  it('a STEP row offers the 3D view and the STEP thumbnail', async () => {
     localStorage.setItem('library-view-mode', 'list');
     render(<FileManagerPage />);
     await openRowMenuOf('Bracket');
     const entry = await screen.findByRole('button', { name: /^Generate Thumbnail$/i });
     const menu = entry.parentElement as HTMLElement;
-    expect(within(menu).queryByRole('button', { name: /^3D View$/i })).not.toBeInTheDocument();
+    expect(within(menu).getByRole('button', { name: /^3D View$/i })).toBeInTheDocument();
     const row = screen.getByText('Bracket').closest('[data-file-row]') as HTMLElement;
-    expect(within(row).queryByTitle('3D View')).not.toBeInTheDocument(); // the STL row keeps its own
+    expect(within(row).getByTitle('3D View')).toBeInTheDocument();
   });
 
   it('the batch button queues the STEP files missing a picture beside the STL ones, one page at a time', async () => {
