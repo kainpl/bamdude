@@ -1599,6 +1599,7 @@ def _recipient_out(recipient: stock_issues.Recipient) -> RecipientOut:
         phone=recipient.phone,
         delivery_method=recipient.delivery_method,
         delivery_details=recipient.delivery_details,
+        contact_id=recipient.contact_id,
     )
 
 

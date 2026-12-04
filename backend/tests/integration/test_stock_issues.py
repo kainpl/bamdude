@@ -31,9 +31,9 @@ async def test_the_default_recipient_is_the_orders_contact_else_the_main_one(db_
     db_session.add(order)
     await db_session.flush()
     got = await stock_issues.default_recipient(db_session, project=order, customer_id=acme["customer"].id)
-    assert got == stock_issues.Recipient("Ihor", "+380 2", None, "Kyiv, branch 5")
+    assert got == stock_issues.Recipient("Ihor", "+380 2", None, "Kyiv, branch 5", contact_id=acme["other"].id)
     got = await stock_issues.default_recipient(db_session, project=None, customer_id=acme["customer"].id)
-    assert got == stock_issues.Recipient("Olena", "+380 1", "Нова пошта", None)
+    assert got == stock_issues.Recipient("Olena", "+380 1", "Нова пошта", None, contact_id=acme["main"].id)
 
 
 @pytest.mark.asyncio

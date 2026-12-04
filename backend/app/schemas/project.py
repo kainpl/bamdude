@@ -1061,6 +1061,8 @@ class RecipientOut(BaseModel):
     phone: str | None = None
     delivery_method: str | None = None
     delivery_details: str | None = None
+    #: The contact it starts from — the one keeping it as a contact speaks for among namesakes.
+    contact_id: int | None = None
 
 
 class FulfilmentPartIn(BaseModel):

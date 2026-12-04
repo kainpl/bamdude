@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import func, select
 
 from backend.app.models.customer import CustomerContact
+from backend.app.models.project import Project
 from backend.app.models.stock_issue import StockIssue
 from backend.tests.integration.test_order_fulfilment_api import order  # noqa: F401 - fixture
 from backend.tests.integration.test_stock_write_offs_api import _person, shelf  # noqa: F401 - fixture
@@ -156,6 +157,37 @@ async def test_search_needs_customers_read_and_plan_customers_update(async_clien
 async def test_fulfilment_state_names_the_customer(committing_client, order):  # noqa: F811
     body = (await committing_client.get(f"/api/v1/projects/{order['id']}/fulfilment")).json()
     assert body["customer_id"] == order["acme"].id
+
+
+@pytest.mark.asyncio
+async def test_the_dialog_starts_from_the_orders_own_contact_among_namesakes(
+    committing_client,
+    db_session,
+    order,  # noqa: F811
+):
+    """Two contacts of one person: the order's own one is the one the dialog's box speaks for, so an
+    untouched issue does not copy its delivery onto the other (final review, finding 1)."""
+    acme_id = order["acme"].id
+    first = (await _contacts(db_session, acme_id))[0]
+    second = CustomerContact(
+        customer_id=acme_id,
+        position=1,
+        name="Ivan",
+        phone="+380501112233",
+        delivery_method_id=first.delivery_method_id,
+        delivery_details="Branch 9",
+    )
+    db_session.add(second)
+    await db_session.flush()
+    second_id = second.id
+    (await db_session.get(Project, order["id"])).contact_id = second_id
+    await db_session.commit()
+    state = (await committing_client.get(f"/api/v1/projects/{order['id']}/fulfilment")).json()
+    recipient = state["recipient"]
+    assert (recipient["delivery_details"], recipient["contact_id"]) == ("Branch 9", second_id)
+    params = {k: v for k, v in recipient.items() if v is not None}
+    plan = (await committing_client.get(f"/api/v1/customers/{acme_id}/contact-plan", params=params)).json()
+    assert (plan["action"], plan["contact_id"]) == ("none", second_id)
 
 
 @pytest.mark.asyncio

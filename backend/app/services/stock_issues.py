@@ -98,7 +98,8 @@ async def default_recipient(db: AsyncSession, *, project: Project | None, custom
     if contact is None:
         return Recipient()
     method = contact.delivery_method.name if contact.delivery_method is not None else None
-    return Recipient(contact.name, contact.phone, method, contact.delivery_details)
+    # The contact it came from: among namesakes it is the one the issue's box speaks for.
+    return Recipient(contact.name, contact.phone, method, contact.delivery_details, contact_id=contact.id)
 
 
 async def create(
