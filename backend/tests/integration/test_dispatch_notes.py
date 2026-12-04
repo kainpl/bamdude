@@ -69,7 +69,7 @@ async def _line(db, shop, product, *, quantity, mode="product", counts=None):
 async def _apply(db, shop, requests):
     # A separate request, as in the app: the setup's locks are not the door's (WS-13 E1 BL2).
     await db.commit()
-    return await order_fulfilment.apply(
+    done = await order_fulfilment.apply(
         db,
         shop["order"],
         requests,
@@ -79,6 +79,7 @@ async def _apply(db, shop, requests):
         complete=False,
         actor=shop["clerk"],
     )
+    return done.issue
 
 
 async def _manual_issue(db, shop, item, qty):

@@ -1704,7 +1704,7 @@ async def fulfil_order(
             )
         )
     try:
-        issue = await order_fulfilment.apply(
+        done = await order_fulfilment.apply(
             db,
             project,
             requests,
@@ -1719,8 +1719,11 @@ async def fulfil_order(
         raise HTTPException(status_code=e.status, detail=str(e)) from e
     except part_stock.PartStockError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
+    issue, act = done.issue, done.write_off
     return FulfilmentOut(
         order=await _response(db, project.id),
+        write_off_id=act.id if act is not None else None,
+        write_off_code=code_for("write_off", act.id) if act is not None else None,
         issue_id=issue.id if issue is not None else None,
         issue_code=code_for("dispatch_note", issue.id) if issue is not None else None,
         issue_units=issue.units if issue is not None else None,

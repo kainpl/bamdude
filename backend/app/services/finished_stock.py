@@ -735,11 +735,18 @@ async def issue_from_line(
 
 
 async def write_off_from_line(
-    db: AsyncSession, line: ProjectLine, units: int, *, note: str, actor: User | None = None
+    db: AsyncSession,
+    line: ProjectLine,
+    units: int,
+    *,
+    note: str,
+    actor: User | None = None,
+    write_off_id: int | None = None,
 ) -> None:
     """``units`` of what the line holds written off — broken on the shelf (spec
     workshop-order-issue-followups, rules 44–47): off the shelf and out of the order's hold,
-    from its positions in id order like an issue; the order needs them made again."""
+    from its positions in id order like an issue; the order needs them made again. Each
+    movement names the act ``write_off_id`` (spec workshop-write-offs-and-manual-issue, item 14)."""
     _at_least_one(units)
     if not (note or "").strip():
         raise FinishedStockError("A write-off needs a note", 422)
@@ -756,7 +763,16 @@ async def write_off_from_line(
             continue
         item = await lock_item(db, item_id)
         await _record(
-            db, item, "written_off", -take, -take, note=note, actor=actor, line=line, counters={"written_off": take}
+            db,
+            item,
+            "written_off",
+            -take,
+            -take,
+            note=note,
+            actor=actor,
+            line=line,
+            counters={"written_off": take},
+            write_off_id=write_off_id,
         )
         left -= take
 

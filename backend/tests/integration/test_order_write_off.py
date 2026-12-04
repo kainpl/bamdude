@@ -229,7 +229,10 @@ async def test_the_journal_says_what_was_written_off(db_session, shop):
     events = (await db_session.execute(select(ProjectEvent).order_by(ProjectEvent.id))).scalars().all()
     assert [(e.kind, e.payload) for e in events] == [
         ("goods_received", {"line_id": line.id, "product": "Pipe", "units": 2}),
-        ("goods_written_off", {"line_id": line.id, "product": "Pipe", "units": 1, "note": "dropped"}),
+        (
+            "goods_written_off",
+            {"line_id": line.id, "product": "Pipe", "units": 1, "note": "dropped", "write_off_code": "WO-0001"},
+        ),
     ]
 
 

@@ -1211,10 +1211,18 @@ async def issue_parts_for_line(
 
 
 async def write_off_parts_for_line(
-    db: AsyncSession, line: ProjectLine, counts: Mapping[int, int], *, note: str, created_by: int | None
+    db: AsyncSession,
+    line: ProjectLine,
+    counts: Mapping[int, int],
+    *,
+    note: str,
+    created_by: int | None,
+    write_off_id: int | None = None,
 ) -> None:
     """A parts line's held parts written off (spec workshop-order-issue-followups, rule 45) —
-    a zero-sum pair, as an issue: the free balance never saw them."""
+    a zero-sum pair, as an issue: the free balance never saw them. The write-off row names
+    the act ``write_off_id``; its pair, the hold's release, does not (spec
+    workshop-write-offs-and-manual-issue, item 14)."""
     wanted = {pid: n for pid, n in counts.items() if n > 0}
     if not wanted:
         return
@@ -1228,7 +1236,7 @@ async def write_off_parts_for_line(
         n = wanted[part.id]
         common = {"project_line_id": line.id, "created_by": created_by, "note": note}
         await move(db, part_id=part.id, delta=n, reason="hold_released", **common)
-        await move(db, part_id=part.id, delta=-n, reason="written_off_for_order", **common)
+        await move(db, part_id=part.id, delta=-n, reason="written_off_for_order", write_off_id=write_off_id, **common)
         rows[part.id].written_off += n
     await db.flush()
 
