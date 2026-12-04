@@ -118,9 +118,13 @@ async def prepare_via_service(
     from backend.app.services import swap_compatibility
     from backend.app.services.library_file_preparation import EXTRACTION_VERSION, SCANNABLE_EXTENSIONS
     from backend.app.services.library_file_runtime import get_library_file_runtime
+    from backend.app.services.library_versions import VERSION_TEMP_PREFIX
 
     path = Path(dirpath) / filename  # SEC-PATH-OK: a name walk_next(root) listed; prepare_file keeps root
     if path.suffix.lower() not in SCANNABLE_EXTENSIONS:
+        return None
+    # A version being written lands under a hidden temporary name first; it is not a file of the share.
+    if filename.startswith(VERSION_TEMP_PREFIX):
         return None
     runtime = get_library_file_runtime()
     mtime = _mtime_to_utc(mtime_ns / 1e9)
@@ -211,6 +215,7 @@ async def write_batch(
         sync_system_tags,
     )
     from backend.app.services.library_ingest import _rows_with_hash
+    from backend.app.services.library_versions import share_write_in_progress
 
     # Check duplicate candidates before opening the write session. A mounted
     # share can stall on a presence check, and no DB transaction should stay
@@ -269,6 +274,8 @@ async def write_batch(
                     row is None
                     or row.file_path != item.file_path_str
                     or (item.metadata_complete and row.file_hash != item.expected_hash)
+                    # A version is replacing this file now; its door writes the row, the next scan sees the result.
+                    or share_write_in_progress(item.file_path_str)
                 ):
                     continue
                 values: dict = {}

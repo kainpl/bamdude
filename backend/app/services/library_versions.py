@@ -14,17 +14,28 @@ the version commits and inside its transaction:
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
+import os
+import shutil
+import uuid
 from collections import Counter
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.models.library import LibraryFile
+from backend.app.core.config import settings
+from backend.app.models.library import LibraryFile, LibraryFolder
+from backend.app.models.library_file_version import LibraryFileVersion
 from backend.app.models.product import Product, ProductPart, ProductPlate, product_files
-from backend.app.services.library_version_pairing import plate_sets
+from backend.app.services.library_version_pairing import pair_plates, plate_sets
 from backend.app.services.product_composition import (
     AliasTaken,
     AliasTooLong,
@@ -157,3 +168,292 @@ async def apply_pairing(
         if product is not None:
             product.version_notice = {"kind": kind, "library_file_id": library_file_id, "at": now}
     await db.flush()
+
+
+def auto_decision(old_meta: dict | None, new_meta: dict | None) -> PairingDecision:
+    """The pairing a door makes without asking: unambiguous pairs only, no renames (§2)."""
+    pairing = pair_plates(plate_sets(old_meta), plate_sets(new_meta))
+    return PairingDecision(plate_pairs=dict(pairing.pairs), unresolved=bool(pairing.ambiguous))
+
+
+# --------------------------------------------------------------------------- #
+# Part 2 — the door (§1)
+#
+# One door writes a version: from a staging file (never bytes in memory), every file action owned by
+# ``upload_writes`` so a restore drains it, the row's identity proven under its lock (409 ``source_changed``).
+# A managed row moves to a new UUID file and its old file becomes the previous version where it lies. A share
+# file is replaced in place in a safe order — the old bytes copied to managed storage and verified, the new
+# ones written under a hidden temporary name in the same folder, then ``os.replace`` — so the row's path never
+# holds nothing; nothing is deleted on the share.
+# --------------------------------------------------------------------------- #
+
+#: A version being written on a share is first written under this hidden name; the scan never reads it.
+VERSION_TEMP_PREFIX = ".bamdude-version-"
+#: A version is a re-slice: files the plan can print. CAD and images keep today's upload.
+PRINTABLE_TYPES = frozenset({"3mf", "gcode"})
+
+
+class VersionRefused(Exception):
+    """A version the door will not write; ``code`` is what the frontend reacts to."""
+
+    def __init__(self, code: str, message: str, *, duplicate_of: int | None = None):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.duplicate_of = duplicate_of
+
+
+@dataclass
+class VersionOutcome:
+    file: LibraryFile
+    kind: Literal["written", "same_bytes"]
+    previous: LibraryFileVersion | None = None
+
+
+def versions_dir() -> Path:
+    """Managed storage for the previous bytes of share files — under the library tree, so a full backup has it."""
+    return Path(settings.library_dir) / "versions"
+
+
+def _replace(source: Path, target: Path) -> None:
+    """``os.replace`` — a seam, so a refused replace can be proven to leave the share as it was."""
+    os.replace(source, target)
+
+
+_share_writes: set[str] = set()
+
+
+def _share_key(path: Path | str) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+@asynccontextmanager
+async def share_write_guard(path: Path | str) -> AsyncIterator[None]:
+    """Held while a version replaces a share file; the scan leaves the file alone meanwhile."""
+    key = _share_key(path)
+    _share_writes.add(key)
+    try:
+        yield
+    finally:
+        _share_writes.discard(key)
+
+
+def share_write_in_progress(path: Path | str) -> bool:
+    return _share_key(path) in _share_writes
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _copy_verified(source: Path, target: Path, expected: str) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".part")
+    shutil.copyfile(source, partial)
+    if _sha256_file(partial) != expected:
+        partial.unlink(missing_ok=True)
+        raise VersionRefused("source_changed", "The file changed while its previous version was being kept")
+    os.replace(partial, target)
+
+
+def _discard_copy(copy: Path) -> None:
+    """Drop a kept copy a refused version made, and its file's folder when nothing else is in it."""
+    copy.unlink(missing_ok=True)
+    copy.with_name(copy.name + ".part").unlink(missing_ok=True)
+    try:
+        copy.parent.rmdir()
+    except OSError:
+        pass
+
+
+def _restore_share(copy: Path, target: Path) -> None:
+    """Put the previous bytes back on the share after a replace whose commit failed — again by replace."""
+    temp = target.with_name(f"{VERSION_TEMP_PREFIX}{uuid.uuid4().hex}{target.suffix}")
+    shutil.copyfile(copy, temp)
+    os.replace(temp, target)
+
+
+async def _plated_products(db: AsyncSession, library_file_id: int) -> list[int]:
+    _plates, product_ids = await _linked_and_plated(db, library_file_id)
+    return product_ids
+
+
+async def write_version(
+    db: AsyncSession,
+    *,
+    identity,
+    staged: Path,
+    access,
+    actor,
+    origin: str,
+    decision: PairingDecision | None = None,
+) -> VersionOutcome:
+    """Write ``staged`` as the new version of the row ``identity`` names. The row keeps its id, folder, name,
+    owner and links; its previous bytes become its previous version.
+
+    ``decision`` is the operator's pairing (§2); ``None`` pairs automatically and marks what it cannot pair.
+    Raises :class:`VersionRefused` for a version the door will not write; the staging file is the caller's.
+    """
+    from backend.app.api.routes import library as routes
+    from backend.app.services import swap_compatibility
+    from backend.app.services.library_file_runtime import upload_writes
+    from backend.app.services.library_helpers import skip_objects_supported_from_metadata, sync_system_tags
+    from backend.app.services.product_gate import product_gate
+
+    row = await db.get(LibraryFile, identity.id, populate_existing=True)
+    if row is None or row.deleted_at is not None or not identity.matches(row) or not access.allows(row):
+        raise VersionRefused("source_changed", "The file changed since it was chosen")
+    if (row.file_type or "").lower() not in PRINTABLE_TYPES:
+        raise VersionRefused("version_not_printable", "Only a printable file can take a new version")
+    folder = await db.get(LibraryFolder, row.folder_id) if row.folder_id is not None else None
+    if row.is_external and folder is not None and folder.external_readonly:
+        raise VersionRefused("version_folder_readonly", "This folder is read-only")
+    routes.validate_print_file_upload(row.filename, await asyncio.to_thread(routes._file_head, staged))
+    new_hash = await asyncio.to_thread(_sha256_file, staged)
+    if new_hash == row.file_hash:
+        await db.commit()
+        return VersionOutcome(row, "same_bytes")
+    for other in (
+        await db.execute(
+            select(LibraryFile)
+            .where(LibraryFile.file_hash == new_hash, LibraryFile.id != row.id, LibraryFile.deleted_at.is_(None))
+            .order_by(LibraryFile.id)
+        )
+    ).scalars():
+        if access.allows(other):
+            raise VersionRefused(
+                "version_duplicate_of", "These bytes are already another file of the library", duplicate_of=other.id
+            )
+    old_path, old_hash, old_size = row.file_path, row.file_hash, row.file_size
+    old_type, old_meta, old_thumbnail = row.file_type, row.file_metadata, row.thumbnail_path
+    external = bool(row.is_external)
+    old_abs = routes.to_absolute_path(old_path)
+    suffix = old_abs.suffix if old_abs is not None and old_abs.suffix else ".3mf"
+    await db.commit()
+
+    # Files first, outside any transaction; every write owned by ``upload_writes``.
+    written: Path
+    copy: Path | None = None
+    thumbnail: str | None = None
+    if external:
+        copy = versions_dir() / str(row.id) / f"{old_hash}{suffix}"
+        written = old_abs.parent / f"{VERSION_TEMP_PREFIX}{uuid.uuid4().hex}{suffix}"
+    else:
+        written = routes.get_library_files_dir() / f"{uuid.uuid4().hex}{suffix}"
+    replaced = False
+    committed = False
+    superseded: str | None = None
+    try:
+        if copy is not None:
+            await upload_writes.run(_copy_verified, old_abs, copy, old_hash)
+        size = await upload_writes.run(routes._adopt_staged, written, staged)
+        prepared = await routes._prepare_library_source(written, row.filename)
+        if prepared.digest != new_hash:
+            raise VersionRefused("source_changed", "The new file changed while it was being read")
+        thumbnail = await routes._publish_prepared_thumbnail(prepared)
+
+        await product_gate(db, await _plated_products(db, row.id))
+        row = await db.scalar(
+            select(LibraryFile)
+            .where(LibraryFile.id == identity.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if row is None or row.deleted_at is not None or not identity.matches(row):
+            raise VersionRefused("source_changed", "The file changed since it was chosen")
+
+        previous = await db.scalar(select(LibraryFileVersion).where(LibraryFileVersion.library_file_id == row.id))
+        if previous is not None:
+            superseded = previous.relative_path
+            await db.delete(previous)
+            await db.flush()
+
+        async with share_write_guard(old_abs if external else written):
+            if external:
+                await upload_writes.run(_replace, written, old_abs)
+                replaced = True
+                row.fs_modified_at = routes._mtime_to_utc((await asyncio.to_thread(old_abs.stat)).st_mtime)
+            else:
+                row.file_path = routes.to_relative_path(written)
+                row.fs_modified_at = None
+            new_meta = routes._without_print_name(prepared.metadata)
+            row.file_size = size
+            row.file_hash = new_hash
+            row.file_metadata = new_meta
+            row.thumbnail_path = thumbnail
+            row.skip_objects_supported = skip_objects_supported_from_metadata(new_meta)
+            # New bytes declare again by the classifier: an operator's declaration was for the old ones.
+            swap_compatibility.declare_ingest(
+                row, swap_compatibility.classify_external_name(row.filename), origin="classifier"
+            )
+            chosen = decision if decision is not None else auto_decision(old_meta, new_meta)
+            version = LibraryFileVersion(
+                library_file_id=row.id,
+                file_hash=old_hash,
+                file_size=old_size or 0,
+                file_type=old_type,
+                relative_path=routes.to_relative_path(copy) if copy is not None else old_path,
+                file_metadata=old_meta,
+                plate_pairs={str(old): new for old, new in chosen.plate_pairs.items()},
+                origin=origin,
+                created_by_id=getattr(actor, "id", None),
+            )
+            db.add(version)
+            await db.flush()
+            await sync_system_tags(db, row)
+            await apply_pairing(db, row.id, old_meta, chosen)
+            await db.commit()
+            committed = True
+    except BaseException:
+        if not committed:
+            await db.rollback()
+            if replaced and copy is not None:
+                await upload_writes.run(_restore_share, copy, old_abs)
+            if copy is not None:
+                await asyncio.to_thread(_discard_copy, copy)
+            await routes._discard_ingest_stage(written if not replaced else None, thumbnail)
+        raise
+
+    await _discard_unreferenced(db, superseded)
+    await _discard_unreferenced_thumbnail(db, old_thumbnail)
+    await db.refresh(row)
+    await db.refresh(version)
+    return VersionOutcome(row, "written", version)
+
+
+async def _discard_unreferenced(db: AsyncSession, relative_path: str | None) -> None:
+    """Remove a superseded previous version's bytes once nothing names them — after the commit."""
+    from backend.app.api.routes import library as routes
+    from backend.app.models.archive import PrintArchive
+
+    if not relative_path:
+        return
+    named = await db.scalar(select(LibraryFile.id).where(LibraryFile.file_path == relative_path).limit(1))
+    kept = await db.scalar(
+        select(LibraryFileVersion.id).where(LibraryFileVersion.relative_path == relative_path).limit(1)
+    )
+    archived = await db.scalar(
+        select(PrintArchive.id)
+        .where((PrintArchive.file_path == relative_path) | (PrintArchive.source_3mf_path == relative_path))
+        .limit(1)
+    )
+    await db.commit()
+    if named is None and kept is None and archived is None:
+        path = routes.to_absolute_path(relative_path)
+        if path is not None:
+            await routes._discard_ingest_stage(path)
+
+
+async def _discard_unreferenced_thumbnail(db: AsyncSession, thumbnail_path: str | None) -> None:
+    from backend.app.api.routes import library as routes
+
+    if not thumbnail_path:
+        return
+    named = await db.scalar(select(LibraryFile.id).where(LibraryFile.thumbnail_path == thumbnail_path).limit(1))
+    await db.commit()
+    if named is None:
+        await routes._discard_ingest_stage(None, thumbnail_path)
