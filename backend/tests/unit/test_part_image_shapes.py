@@ -21,6 +21,7 @@ NOT_A_SURFACE = {
     "printer.AirductFan": "a printer fan's part number, not a product part",
     "product.ProductPartMerge": "a request body",
     "product.StockAdjustIn": "a request body",
+    "stock_batches.BatchLineIn": "a request body (a write-off or issue row)",
     "project.FulfilmentPartIn": "a request body",
     "product.EstimateSurplusOut": "the product estimate's surplus figures -- no surface of spec §12.2",
     "plate_fit.PlateFitPart": "the quantity calculator's what-if coverage figures, like EstimateSurplusOut; not a part-image surface",
