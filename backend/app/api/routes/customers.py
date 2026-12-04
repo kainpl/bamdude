@@ -118,12 +118,18 @@ def _masked(row: CustomerResponse, view: WorkshopView) -> CustomerResponse:
     )
 
 
-async def _sync_contacts(db: AsyncSession, customer_id: int, items: list[CustomerContactIn]) -> None:
+async def _sync_contacts(
+    db: AsyncSession, customer_id: int, items: list[CustomerContactIn], known: set[int] | None = None
+) -> None:
     """The form's list, synced by id (spec rule 13): an id updates its row, no id
     creates one, a contact missing from the list is removed — and every order
     that named it loses its contact (SQLite runs no SET NULL). The list's order
     is the new ``position``; the first row is the main contact. Every refusal is
-    raised before the first write, so a refused save changes nothing."""
+    raised before the first write, so a refused save changes nothing.
+
+    ``known`` — the contacts the form showed: only those can be removed by their
+    absence. A contact added since (an issue keeping its recipient) stays, after
+    the list (spec issue-recipient-as-contact)."""
     kept = [item for item in items if not item.is_empty()]
     existing = {
         c.id: c
@@ -149,7 +155,12 @@ async def _sync_contacts(db: AsyncSession, customer_id: int, items: list[Custome
             setattr(row, field, getattr(item, field))
         row.position = position
         db.add(row)
-    gone = sorted(set(existing) - seen)
+    gone = sorted(set(existing) - seen if known is None else (set(existing) & known) - seen)
+    unseen = sorted(
+        (c for i, c in existing.items() if i not in seen and i not in gone), key=lambda c: (c.position, c.id)
+    )
+    for offset, row in enumerate(unseen):
+        row.position = len(kept) + offset
     if gone:
         await db.execute(update(Project).where(Project.contact_id.in_(gone)).values(contact_id=None))
         await db.execute(delete(CustomerContact).where(CustomerContact.id.in_(gone)))
@@ -442,10 +453,11 @@ async def customer_recipients(
         None, max_length=255, description="Name, phone, delivery details or method; 3+ digits: phone"
     ),
     db: AsyncSession = Depends(get_db),
-    _: User | None = RequireAnyPermission(Permission.CUSTOMERS_READ, Permission.STOCK_MOVE),
+    _: User | None = RequirePermission(Permission.CUSTOMERS_READ),
 ):
     """The customer's contacts an issue may take its recipient from — at most twenty, in the list's
-    order: for whoever keeps the contacts or ships (WS-13 E13 O25; spec issue-recipient-as-contact)."""
+    order. The whole book is for whoever keeps the contacts: a shipper alone sees the default
+    recipient only, as before (``/recipient``, O25; spec issue-recipient-as-contact)."""
     if await db.get(Customer, customer_id) is None:
         raise HTTPException(status_code=404, detail="Customer not found")
     return [
@@ -470,10 +482,11 @@ async def customer_contact_plan(
     delivery_details: str | None = Query(None, max_length=255),
     contact_id: int | None = None,
     db: AsyncSession = Depends(get_db),
-    _: User | None = RequireAnyPermission(Permission.CUSTOMERS_READ, Permission.STOCK_MOVE),
+    _: User | None = RequirePermission(Permission.CUSTOMERS_UPDATE),
 ):
-    """What keeping this recipient as the customer's contact would do — the issue dialog's box. The
-    issue decides again when it is written (spec issue-recipient-as-contact)."""
+    """What keeping this recipient as the customer's contact would do — the issue dialog's box, shown
+    only to whoever may write the contacts. The issue decides again when it is written (spec
+    issue-recipient-as-contact)."""
     if await db.get(Customer, customer_id) is None:
         raise HTTPException(status_code=404, detail="Customer not found")
     plan = await customer_contacts.plan(
@@ -531,7 +544,8 @@ async def update_customer(
         if field_name in data.model_fields_set:  # explicit null clears; absent leaves alone
             setattr(customer, field_name, getattr(data, field_name))
     if "contacts" in data.model_fields_set:
-        await _sync_contacts(db, customer.id, data.contacts)
+        known = set(data.known_contact_ids) if data.known_contact_ids is not None else None
+        await _sync_contacts(db, customer.id, data.contacts, known)
     await db.flush()
     return await _response(db, customer.id)
 

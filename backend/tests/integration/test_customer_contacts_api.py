@@ -193,3 +193,33 @@ async def test_a_deleted_methods_id_is_never_handed_out_again(committing_client)
     await committing_client.delete(f"/api/v1/delivery-methods/{newest}")
     fresh = (await committing_client.post("/api/v1/delivery-methods", json={"name": "Reuse probe 2"})).json()["id"]
     assert fresh != newest
+
+
+@pytest.mark.asyncio
+async def test_update_keeps_a_contact_added_after_the_form_opened(committing_client, db_session):
+    """An issue may add a contact while the customer's form is open: saving the form removes only
+    the contacts it showed and dropped (spec issue-recipient-as-contact)."""
+    created = await committing_client.post(
+        "/api/v1/customers", json={"name": "Druk", "contacts": [{"name": "A"}, {"name": "B"}]}
+    )
+    cid = created.json()["id"]
+    a, b = [c["id"] for c in created.json()["contacts"]]
+    # Meanwhile an issue keeps its recipient.
+    db_session.add(CustomerContact(customer_id=cid, position=2, name="New"))
+    await db_session.commit()
+    r = await committing_client.patch(
+        f"/api/v1/customers/{cid}", json={"contacts": [{"id": a, "name": "A2"}], "known_contact_ids": [a, b]}
+    )
+    assert r.status_code == 200, r.text
+    assert [c["name"] for c in r.json()["contacts"]] == ["A2", "New"]
+
+
+@pytest.mark.asyncio
+async def test_update_without_known_ids_syncs_as_before(committing_client, db_session):
+    created = await committing_client.post("/api/v1/customers", json={"name": "Druk2", "contacts": [{"name": "A"}]})
+    cid = created.json()["id"]
+    [a] = [c["id"] for c in created.json()["contacts"]]
+    db_session.add(CustomerContact(customer_id=cid, position=1, name="New"))
+    await db_session.commit()
+    r = await committing_client.patch(f"/api/v1/customers/{cid}", json={"contacts": [{"id": a, "name": "A"}]})
+    assert [c["name"] for c in r.json()["contacts"]] == ["A"]

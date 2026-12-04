@@ -137,12 +137,19 @@ async def test_contact_plan_answers_the_action(committing_client, order):  # noq
 
 
 @pytest.mark.asyncio
-async def test_search_and_plan_follow_the_recipient_view(async_client, order):  # noqa: F811
-    stranger = await _person(async_client, "stranger", ["orders:read"])
+async def test_search_needs_customers_read_and_plan_customers_update(async_client, order):  # noqa: F811
+    """A shipper sees the default recipient only, as before: the whole contact book is for whoever keeps
+    the contacts, and the box's plan for whoever may write them (spec issue-recipient-as-contact)."""
     acme = order["acme"].id
-    for path in ("recipients", "contact-plan"):
-        r = await async_client.get(f"/api/v1/customers/{acme}/{path}", headers=stranger)
-        assert r.status_code == 403, (path, r.text)
+    shipper = await _person(async_client, "only_ships", ["stock:read", "stock:move"])
+    reader = await _person(async_client, "reads_customers", ["customers:read"])
+    keeper = await _person(async_client, "keeps_customers", ["customers:read", "customers:update"])
+    search, plan = f"/api/v1/customers/{acme}/recipients", f"/api/v1/customers/{acme}/contact-plan"
+    assert (await async_client.get(search, headers=shipper)).status_code == 403
+    assert (await async_client.get(plan, headers=shipper)).status_code == 403
+    assert (await async_client.get(search, headers=reader)).status_code == 200
+    assert (await async_client.get(plan, headers=reader)).status_code == 403
+    assert (await async_client.get(plan, headers=keeper)).status_code == 200
 
 
 @pytest.mark.asyncio

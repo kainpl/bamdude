@@ -76,6 +76,9 @@ class CustomerUpdate(BaseModel):
     notes: str | None = None
     # Sent whole: a contact missing from the list is removed. Absent = leave them alone.
     contacts: list[CustomerContactIn] | None = None
+    # The contacts the form showed: with it, only those are removed by their absence, so a contact
+    # an issue kept meanwhile survives the save (spec issue-recipient-as-contact). Absent = as before.
+    known_contact_ids: list[int] | None = Field(default=None, max_length=10000)
     # Renaming onto a namesake knowingly (WS-13 E11 A01); asked only when the name changes.
     allow_duplicate_name: bool = False
 
