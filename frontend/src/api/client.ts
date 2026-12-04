@@ -2653,6 +2653,10 @@ export interface LineConfigurationImpact {
 }
 
 export interface ProjectLine {
+  /** The line's product's mark: a new file version changed its parts or left a plate unpaired. */
+  version_notice?: VersionNotice | null;
+  /** The sum of the product's files' waiting jobs still on a previous version. */
+  version_lag?: VersionLag | null;
   id: number;
   product_id: number;
   product_name: string;
@@ -3920,6 +3924,8 @@ export interface ProductFileGroup {
   /** WS-13 E9 A03 — the file sits in a folder linked to the product NOW; it is unlinked
    *  through that folder (the server keeps no history of how a file joined). */
   in_linked_folder: boolean;
+  /** Waiting jobs of this file still on a previous version (spec library-file-new-version §5); null while a share's hash may be stale. */
+  version_lag?: VersionLag | null;
 }
 
 /** WS-13 E9 A03 — one folder linked to the product; named for any library reader. */
@@ -4064,6 +4070,10 @@ export interface ProductListItem {
 }
 
 export interface Product extends ProductListItem {
+  /** A new file version changed the parts or left a plate unpaired, until the operator clears it. */
+  version_notice?: VersionNotice | null;
+  /** The sum of the product's files' waiting jobs still on a previous version. */
+  version_lag?: VersionLag | null;
   description: string | null;
   notes: string | null;
   designer: string | null;
@@ -7546,6 +7556,8 @@ export type QueueSourceStorage = 'ready' | 'preparing' | 'legacy' | 'broken' | '
 
 // Print Queue types
 export interface PrintQueueItem {
+  /** Waiting, and its own copy is not its file's current bytes. */
+  on_previous_version?: boolean;
   auto_eject?: boolean;
   auto_eject_settings?: AutoEjectSettings;
   filament_routing?: FilamentRoutingSnapshot | null;
@@ -8176,6 +8188,8 @@ export interface AutoQueueFilamentOverride {
 }
 
 export interface AutoQueueItem {
+  /** Waiting, and its own copy is not its file's current bytes. */
+  on_previous_version?: boolean;
   auto_eject?: boolean;
   auto_eject_settings?: AutoEjectSettings;
   feed_policy?: FeedPolicy;
@@ -15793,6 +15807,22 @@ export const api = {
     }
     return response.json();
   },
+  /** The rows of the target folder under these names that the caller may give a new version. */
+  libraryNameCheck: (folderId: number | null, names: string[]) =>
+    request<{ matches: Record<string, LibraryNameMatch[]> }>('/library/name-check', {
+      method: 'POST',
+      body: JSON.stringify({ folder_id: folderId, names }),
+    }),
+  stageLibraryVersion: (fileId: number, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return sendForm<VersionComparison>(`/library/files/${fileId}/versions/stage`, form);
+  },
+  stagePreviousLibraryVersion: (fileId: number) =>
+    request<VersionComparison>(`/library/files/${fileId}/versions/stage-previous`, { method: 'POST' }),
+  commitLibraryVersion: (fileId: number, body: VersionCommitBody) =>
+    request<VersionWritten>(`/library/files/${fileId}/versions`, { method: 'POST', body: JSON.stringify(body) }),
+  getLibraryVersion: (fileId: number) => request<LibraryVersionState>(`/library/files/${fileId}/version`),
   extractZipFile: async (
     file: File,
     folderId?: number | null,
@@ -16985,6 +17015,8 @@ export interface ArchiveTrashSettings {
 }
 
 export interface LibraryFile {
+  /** Waiting jobs of this file still on a previous version (spec library-file-new-version §5); null while a share's hash may be stale. */
+  version_lag?: VersionLag | null;
   /** A project assembled here: "Re-layout" is offered for it. */
   can_relayout?: boolean;
   id: number;
@@ -17065,6 +17097,8 @@ export interface PlateSummary {
 }
 
 export interface LibraryFileListItem {
+  /** Waiting jobs of this file still on a previous version (spec library-file-new-version §5); null while a share's hash may be stale. */
+  version_lag?: VersionLag | null;
   id: number;
   folder_id: number | null;
   /** ⚠️ The LIST carries product IDS, not the `ProductRef[]` the single-file
@@ -17257,6 +17291,97 @@ export interface LibraryFileUpdate {
   // replace the whole list. ⚠️ A move without this field inherits the target
   // folder's products — send it explicitly when the move must NOT re-link.
   product_ids?: number[];
+}
+
+// -- A new version of a library file (spec library-file-new-version r3) ------------------------------
+
+export interface VersionLag {
+  /** Waiting jobs whose own copy is not the file's current bytes. */
+  pending_on_previous: number;
+  /** Waiting jobs without a copy of their own: they print the current file. */
+  prints_current_file: number;
+}
+
+export interface VersionNotice {
+  kind: 'parts_changed' | 'pairing_needed';
+  library_file_id: number;
+  at: string;
+}
+
+export interface LibraryNameMatch {
+  id: number;
+  filename: string;
+  /** The row as it was read; a stage and its commit are refused if it changed since. */
+  identity: string;
+}
+
+export interface VersionPlateSummary {
+  filaments: Array<Record<string, unknown>>;
+  grams: number | null;
+  time_seconds: number | null;
+  model: string | null;
+  nozzle: string | null;
+  sliced: boolean;
+}
+
+export interface PartDiff {
+  key: string;
+  name: string;
+  old: number;
+  new: number;
+  kind: 'same' | 'count_changed' | 'added' | 'vanished';
+}
+
+/** «A vanished part and a new one with the same count — the same part?» */
+export interface RenameOffer {
+  old_key: string;
+  new_key: string;
+  old_name: string;
+  new_name: string;
+  count: number;
+}
+
+export interface PlateComparison {
+  old: number | null;
+  new: number | null;
+  kind: 'paired' | 'ambiguous' | 'vanished' | 'added';
+  /** For an ambiguous old plate: the new plates that fit it equally well. */
+  candidates: number[];
+  parts: PartDiff[];
+  renames: RenameOffer[];
+  old_summary: VersionPlateSummary | null;
+  new_summary: VersionPlateSummary | null;
+}
+
+export interface VersionComparison {
+  stage_id: string;
+  identity: string;
+  same_bytes: boolean;
+  /** A visible file that already holds these bytes: the version is refused there. */
+  duplicate_of: number | null;
+  plates: PlateComparison[];
+  renames: RenameOffer[];
+}
+
+export interface VersionCommitBody {
+  stage_id: string;
+  identity: string;
+  /** Old plate → new plate, or null for "this plate is gone"; unanswered plates pair where unambiguous. */
+  plate_pairs: Record<number, number | null>;
+  accepted_renames: Array<[string, string]>;
+}
+
+export interface VersionWritten {
+  id: number;
+  filename: string;
+  file_hash?: string | null;
+  file_size?: number | null;
+  outcome: 'written' | 'same_bytes';
+}
+
+export interface LibraryVersionState {
+  previous: { file_hash: string; origin: string; created_at: string | null; has_bytes: boolean } | null;
+  lag: Record<string, unknown> | null;
 }
 
 export interface LibraryFileUploadResponse {

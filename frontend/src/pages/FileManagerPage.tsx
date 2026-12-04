@@ -4731,6 +4731,7 @@ export function FileManagerPage() {
           onUploadComplete={handleUploadComplete}
           onThumbnailJobs={stepJobs.track}
           initialFiles={droppedFiles.length > 0 ? droppedFiles : undefined}
+          askNewVersion
         />
       )}
 

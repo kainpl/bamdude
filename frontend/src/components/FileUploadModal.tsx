@@ -11,13 +11,14 @@ import {
   Printer,
   Image,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
-import type { LibraryFileUploadResponse, ThumbnailJobTicket } from '../api/client';
+import type { LibraryFileUploadResponse, LibraryNameMatch, ThumbnailJobTicket, VersionComparison } from '../api/client';
 import { isThumbnailUploadName } from '../utils/meshPreviewTypes';
 import { countByReason, thumbnailReasonKey } from '../utils/stepThumbnailReasons';
 import { Button } from './Button';
 import { Modal } from './Modal';
+import { VersionPairingStep } from './library/VersionPairingStep';
 
 interface UploadFile {
   file: File;
@@ -33,6 +34,19 @@ interface UploadFile {
   dedupOutcome?: 'deduped' | 'restored';
   dedupName?: string;
   skippedDuplicates?: number;
+  // «Is this a new version of X?» (spec library-file-new-version §1): the rows of the target folder under this
+  // name, the operator's answer (a row id, or 'separate' for today's upload) and what came of it.
+  nameChecked?: boolean;
+  versionMatches?: LibraryNameMatch[];
+  versionTarget?: number | 'separate';
+  versionNote?: 'same' | 'written' | 'duplicate' | 'source_changed';
+  duplicateOf?: number;
+}
+
+interface Pairing {
+  file: File;
+  fileId: number;
+  comparison: VersionComparison;
 }
 
 interface FileUploadModalProps {
@@ -55,9 +69,70 @@ interface FileUploadModalProps {
   initialFiles?: File[];
   /** Receipts of new STEP files' background pictures, for the page's one polling owner. */
   onThumbnailJobs?: (epoch: string, items: Array<{ receipt_id: string; file_id: number }>) => void;
+  /** The library's own upload: a file named like one in the folder asks whether it is that file's new version. */
+  askNewVersion?: boolean;
 }
 
-export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUploaded, autoUpload, validateFile, accept, initialFiles, onThumbnailJobs }: FileUploadModalProps) {
+/** «Is this a new version of X?» — one row of the target folder, or a choice among several. */
+function VersionQuestion({
+  matches,
+  answer,
+  onAnswer,
+}: {
+  matches: LibraryNameMatch[];
+  answer: number | 'separate' | undefined;
+  onAnswer: (answer: number | 'separate') => void;
+}) {
+  const { t } = useTranslation();
+  const [picked, setPicked] = useState<number>(typeof answer === 'number' ? answer : matches[0].id);
+  const chosen = (value: number | 'separate') => answer === value;
+  return (
+    <div className="mt-1 space-y-1">
+      <p className="text-xs text-white">
+        {matches.length === 1
+          ? t('fileManager.version.question', { name: matches[0].filename })
+          : t('fileManager.version.questionMany')}
+      </p>
+      <div className="flex items-center gap-2 flex-wrap">
+        {matches.length > 1 && (
+          <select
+            aria-label={t('fileManager.version.pickTarget')}
+            value={picked}
+            onChange={(e) => {
+              setPicked(Number(e.target.value));
+              if (typeof answer === 'number') onAnswer(Number(e.target.value));
+            }}
+            className="bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded px-2 py-0.5 text-xs text-white"
+          >
+            {matches.map((match) => (
+              <option key={match.id} value={match.id}>
+                {match.filename} (#{match.id})
+              </option>
+            ))}
+          </select>
+        )}
+        <button
+          type="button"
+          aria-pressed={typeof answer === 'number'}
+          onClick={() => onAnswer(picked)}
+          className={`px-2 py-0.5 rounded text-xs border ${typeof answer === 'number' ? 'border-bambu-green text-bambu-green' : 'border-bambu-dark-tertiary text-white'}`}
+        >
+          {t('fileManager.version.newVersion')}
+        </button>
+        <button
+          type="button"
+          aria-pressed={chosen('separate')}
+          onClick={() => onAnswer('separate')}
+          className={`px-2 py-0.5 rounded text-xs border ${chosen('separate') ? 'border-bambu-green text-bambu-green' : 'border-bambu-dark-tertiary text-white'}`}
+        >
+          {t('fileManager.version.separateFile')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUploaded, autoUpload, validateFile, accept, initialFiles, onThumbnailJobs, askNewVersion }: FileUploadModalProps) {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const [files, setFiles] = useState<UploadFile[]>([]);
@@ -67,7 +142,12 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
   const [createFolderFromZip, setCreateFolderFromZip] = useState(false);
   const [generateStlThumbnails, setGenerateStlThumbnails] = useState(true);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [committing, setCommitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // The rows as they are now: a pass resumed after the pairing step reads them, not the closure's copy.
+  const filesRef = useRef<UploadFile[]>([]);
+  filesRef.current = files;
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -92,11 +172,96 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
   };
 
   const updateFileStatus = (file: File, update: Partial<UploadFile>) => {
+    filesRef.current = filesRef.current.map((f) => (f.file === file ? { ...f, ...update } : f));
     setFiles((prev) => prev.map((f) => (f.file === file ? { ...f, ...update } : f)));
+  };
+
+  /** Ask the server which pending names already name a file the operator may give a new version. Returns whether
+   *  any did — then the pass stops until each is answered. A failed check asks nothing: today's upload stands. */
+  const askVersions = async (pending: UploadFile[]): Promise<boolean> => {
+    const unchecked = pending.filter((f) => !f.isZip && !f.nameChecked);
+    if (!askNewVersion || unchecked.length === 0) return false;
+    let matches: Record<string, LibraryNameMatch[]> = {};
+    try {
+      matches = (await api.libraryNameCheck(folderId, unchecked.map((f) => f.file.name))).matches;
+    } catch {
+      matches = {};
+    }
+    let asked = false;
+    for (const uf of unchecked) {
+      const found = matches[uf.file.name] ?? [];
+      if (found.length > 0) asked = true;
+      updateFileStatus(uf.file, { nameChecked: true, versionMatches: found.length > 0 ? found : undefined });
+    }
+    return asked;
+  };
+
+  /** Stage the bytes as the chosen file's new version. True when the pass may go on (nothing to pair). */
+  const stageVersion = async (uf: UploadFile, fileId: number): Promise<boolean> => {
+    updateFileStatus(uf.file, { status: 'uploading', versionNote: undefined });
+    const comparison = await api.stageLibraryVersion(fileId, uf.file);
+    if (comparison.same_bytes) {
+      updateFileStatus(uf.file, { status: 'success', versionNote: 'same' });
+      showToast(t('fileManager.version.sameVersion'), 'info');
+      return true;
+    }
+    if (comparison.duplicate_of !== null) {
+      updateFileStatus(uf.file, { status: 'error', versionNote: 'duplicate', duplicateOf: comparison.duplicate_of });
+      return true;
+    }
+    updateFileStatus(uf.file, { status: 'pending' });
+    setPairing({ file: uf.file, fileId, comparison });
+    return false;
+  };
+
+  const reviewAgain = async (uf: UploadFile) => {
+    if (typeof uf.versionTarget !== 'number') return;
+    setIsUploading(true);
+    try {
+      await stageVersion(uf, uf.versionTarget);
+    } catch (err) {
+      updateFileStatus(uf.file, { status: 'error', error: err instanceof Error ? err.message : t('fileManager.uploadFailed') });
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const commitPairing = async (platePairs: Record<number, number | null>, acceptedRenames: Array<[string, string]>) => {
+    if (!pairing) return;
+    const { file, fileId, comparison } = pairing;
+    setCommitting(true);
+    try {
+      const written = await api.commitLibraryVersion(fileId, {
+        stage_id: comparison.stage_id,
+        identity: comparison.identity,
+        plate_pairs: platePairs,
+        accepted_renames: acceptedRenames,
+      });
+      updateFileStatus(file, { status: 'success', versionNote: written.outcome === 'same_bytes' ? 'same' : 'written', dedupName: written.filename });
+      showToast(
+        written.outcome === 'same_bytes' ? t('fileManager.version.sameVersion') : t('fileManager.version.written', { name: written.filename }),
+        'success',
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'source_changed') {
+        updateFileStatus(file, { status: 'error', versionNote: 'source_changed', error: undefined });
+      } else {
+        updateFileStatus(file, { status: 'error', error: err instanceof Error ? err.message : t('fileManager.uploadFailed') });
+      }
+    } finally {
+      setCommitting(false);
+      setPairing(null);
+    }
+    // The other files of the pass go on.
+    await uploadFiles(filesRef.current);
   };
 
   const uploadFiles = async (filesToUpload: UploadFile[]) => {
     setIsUploading(true);
+    if (await askVersions(filesToUpload.filter((f) => f.status === 'pending'))) {
+      setIsUploading(false);
+      return;
+    }
     // Collected across the whole batch and announced once at the end. A toast
     // per file would stack five deep on a five-file drop, and the modal already
     // says which file was which on its own rows — the toast is for the case the
@@ -119,12 +284,20 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
       for (const [epoch, items] of byEpoch) onThumbnailJobs?.(epoch, items);
     };
 
-    for (const uf of filesToUpload) {
+    for (const listed of filesToUpload) {
+      const uf = filesRef.current.find((f) => f.file === listed.file) ?? listed;
       if (uf.status !== 'pending') continue;
 
-      updateFileStatus(uf.file, { status: 'uploading' });
-
       try {
+        if (typeof uf.versionTarget === 'number') {
+          if (!(await stageVersion(uf, uf.versionTarget))) {
+            // The pairing step is open: the pass resumes when the operator has answered it.
+            setIsUploading(false);
+            return;
+          }
+          continue;
+        }
+        updateFileStatus(uf.file, { status: 'uploading' });
         if (uf.isZip) {
           const result = await api.extractZipFile(uf.file, folderId, preserveZipStructure, createFolderFromZip, generateStlThumbnails);
           handOver((result.files ?? []).map((entry) => ({ ticket: entry.thumbnail_job, fileId: entry.file_id })));
@@ -242,6 +415,7 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
   const has3mfFiles = files.some((f) => f.is3mf && f.status === 'pending');
   const pendingCount = files.filter((f) => f.status === 'pending').length;
   const allDone = files.length > 0 && pendingCount === 0 && !isUploading;
+  const unanswered = files.some((f) => f.status === 'pending' && f.versionMatches && f.versionTarget === undefined);
 
   return (
     <Modal onClose={onClose} title={t('fileManager.uploadFiles')} size="lg">
@@ -394,6 +568,38 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
                   {uploadFile.status === 'error' && uploadFile.error && (
                     <p className="text-xs text-red-700 dark:text-red-400 mt-1 break-words">{uploadFile.error}</p>
                   )}
+                  {uploadFile.status === 'pending' && uploadFile.versionMatches && (
+                    <VersionQuestion
+                      matches={uploadFile.versionMatches}
+                      answer={uploadFile.versionTarget}
+                      onAnswer={(answer) => updateFileStatus(uploadFile.file, { versionTarget: answer })}
+                    />
+                  )}
+                  {uploadFile.versionNote === 'same' && (
+                    <p className="text-xs text-blue-700 dark:text-blue-400 mt-1">{t('fileManager.version.sameVersion')}</p>
+                  )}
+                  {uploadFile.versionNote === 'written' && (
+                    <p className="text-xs text-green-700 dark:text-green-400 mt-1">
+                      {t('fileManager.version.written', { name: uploadFile.dedupName })}
+                    </p>
+                  )}
+                  {uploadFile.versionNote === 'duplicate' && uploadFile.duplicateOf !== undefined && (
+                    <div className="text-xs text-amber-700 dark:text-amber-400 mt-1 space-y-0.5">
+                      <p>{t('fileManager.version.duplicateOf')}</p>
+                      <a href={`/files?selected=${uploadFile.duplicateOf}`} className="underline">
+                        {t('fileManager.version.openDuplicate')}
+                      </a>
+                      <p>{t('fileManager.version.duplicateHint')}</p>
+                    </div>
+                  )}
+                  {uploadFile.versionNote === 'source_changed' && (
+                    <div className="text-xs text-amber-700 dark:text-amber-400 mt-1 flex items-center gap-2 flex-wrap">
+                      <span>{t('fileManager.version.sourceChanged')}</span>
+                      <button type="button" className="underline" onClick={() => reviewAgain(uploadFile)}>
+                        {t('fileManager.version.reviewAgain')}
+                      </button>
+                    </div>
+                  )}
                 </div>
                 {uploadFile.status === 'pending' && (
                   <button
@@ -419,6 +625,10 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
           </div>
         )}
 
+        {pairing && (
+          <VersionPairingStep comparison={pairing.comparison} onDecide={commitPairing} busy={committing} />
+        )}
+
         {/* Compatibility Error */}
         {uploadError && (
           <div className="p-3 bg-red-50 dark:bg-red-500/10 border border-red-300 dark:border-red-500/30 rounded-lg">
@@ -437,7 +647,7 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
         {!allDone && (
           <Button
             onClick={() => uploadFiles(files)}
-            disabled={pendingCount === 0 || isUploading}
+            disabled={pendingCount === 0 || isUploading || unanswered || pairing !== null}
           >
             {isUploading ? (
               <>
