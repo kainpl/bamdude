@@ -530,8 +530,8 @@ def test_a_row_enters_a_queue_whose_header_held(tree, data):
     assert guard.rows_built_without_a_header_read(tree, data) == []
 
 
-def test_the_file_path_lock_has_exactly_four_takers():
-    """A26: the one in-process lock taken under database locks is bounded by its takers -- a fifth fails."""
+def test_the_file_path_lock_has_exactly_its_registered_takers():
+    """A26: the one in-process lock taken under database locks is bounded by its takers -- an unregistered one fails."""
     assert guard.path_lock_takers() == guard.PATH_LOCK_TAKERS
 
 

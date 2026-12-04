@@ -671,19 +671,25 @@ def rows_built_without_a_header_read(scan_: Scan, data: dict) -> list[str]:
     return out
 
 
-# ---------------------------------------------------------------- A26: the file-path lock has four takers
+# ---------------------------------------------------------------- A26: the file-path lock has six takers
 
 PATH_LOCK_TAKERS = {
     "services/archive.py::ArchiveService._attach_3mf_to_archive_locked",
     "services/archive.py::ArchiveService._delete_archive_locked",
     "services/archive.py::ArchiveService.cleanup_archive_removal",
     "services/user_content_delete.py::delete_content",
+    # A calibration row's 3MF prune (calibration-print-not-an-archive-entry, step 6): the hard delete's shape —
+    # under its archive's guard (SQLite's writer) and its own row FOR UPDATE, the path lock last, only its own row
+    # written under it -- then the post-commit check's shape: a fresh session holding no database lock, reads and
+    # the unlink only (pinned by test_calibration_archive_prune).
+    "services/calibration_archive_prune.py::_prune_if_due",
+    "services/calibration_archive_prune.py::_remove_if_unreferenced",
 }
 
 
 def path_lock_takers(app: Path = APP) -> set[str]:
     """Every module-level function or method that enters ``archive_file_reference_scope`` (A26 / A13: exactly the
-    four of :data:`PATH_LOCK_TAKERS`; a fifth fails)."""
+    takers of :data:`PATH_LOCK_TAKERS`; another one fails)."""
     found = set()
     for path in sorted(app.rglob("*.py")):
         rel = path.relative_to(app).as_posix()
