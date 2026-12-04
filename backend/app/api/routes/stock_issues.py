@@ -7,9 +7,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.api.routes._workshop_rights import bind_workshop_credentials, read_required, workshop_view
+from backend.app.api.routes._workshop_rights import bind_workshop_credentials, ensure, read_required, workshop_view
 from backend.app.api.routes.stock_write_offs import batch_refusal
-from backend.app.core.auth import RequireAnyPermission, RequirePermission, acting_user
+from backend.app.core.auth import (
+    RequestCredentials,
+    RequireAnyPermission,
+    RequirePermission,
+    acting_user,
+    request_credentials,
+)
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.models.stock_issue import StockIssue, StockIssueLine
@@ -125,9 +131,13 @@ async def create_manual_issue(
     request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = RequirePermission(Permission.STOCK_MOVE),
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     """One issue of several stock positions and loose parts to a customer — one dispatch note,
-    all rows or none (spec workshop-write-offs-and-manual-issue, items 12–13, 18)."""
+    all rows or none (spec workshop-write-offs-and-manual-issue, items 12–13, 18). Keeping the
+    recipient as the customer's contact asks ``customers:update`` (spec issue-recipient-as-contact)."""
+    if data.recipient is not None and data.recipient.save_as_contact:
+        await ensure(creds, Permission.CUSTOMERS_UPDATE)
     actor = await acting_user(request, db, current_user)
     lines = [BatchLine(line.item_id, line.part_id, line.qty, line.expected, line.from_reserve) for line in data.lines]
     try:

@@ -166,6 +166,27 @@ class CustomerOption(BaseModel):
     name: str
 
 
+class RecipientChoice(BaseModel):
+    """``GET /customers/{id}/recipients`` — a contact an issue may take its recipient from: what the
+    issue copies, for whoever keeps the contacts or ships (spec issue-recipient-as-contact)."""
+
+    id: int
+    code: str
+    name: str | None
+    phone: str | None
+    delivery_method: str | None
+    delivery_details: str | None
+
+
+class ContactPlanOut(BaseModel):
+    """``GET /customers/{id}/contact-plan`` — what keeping this recipient would do (``customer_contacts.plan``)."""
+
+    action: Literal["create", "update_delivery", "none"]
+    contact_id: int | None = None
+    contact_name: str | None = None
+    has_contacts: bool = False
+
+
 class ContactOption(BaseModel):
     """``GET /customers/{id}/contact-options`` — who may receive an order: what the order
     itself shows of its contact, never the phone or the address (WS-13 E13 O12)."""

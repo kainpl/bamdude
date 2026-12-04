@@ -762,6 +762,9 @@ async def move_stock(
     if data.kind == "issue" and data.customer_id is None:
         # Every issue is an issue TO somebody (spec workshop-order-issue, rule 16).
         raise HTTPException(status_code=422, detail="An issue names its customer")
+    if data.kind == "issue" and data.recipient is not None and data.recipient.save_as_contact:
+        # Keeping the recipient writes the customer's contacts (spec issue-recipient-as-contact).
+        await ensure(creds, Permission.CUSTOMERS_UPDATE)
     qty = data.qty if data.qty is not None else 0
     moved = True
     issue = None

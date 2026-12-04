@@ -1676,6 +1676,7 @@ async def get_fulfilment(
         can_issue=state.can_issue,
         closes_to_stock=state.closes_to_stock,
         can_complete=state.can_complete,
+        customer_id=project.customer_id,
         recipient=recipient,
     )
 
@@ -1707,6 +1708,9 @@ async def fulfil_order(
         await ensure(creds, Permission.STOCK_MOVE)
     if any(line.write_off or any(part.write_off for part in line.parts) for line in data.lines):
         await ensure(creds, Permission.STOCK_ADJUST)
+    if data.recipient.save_as_contact:
+        # Keeping the recipient writes the customer's contacts (spec issue-recipient-as-contact).
+        await ensure(creds, Permission.CUSTOMERS_UPDATE)
     project = await _get_project(db, project_id)
     requests = []
     for line in data.lines:

@@ -1050,6 +1050,10 @@ class RecipientIn(BaseModel):
     phone: str | None = Field(default=None, max_length=255)
     delivery_method: str | None = Field(default=None, max_length=255)
     delivery_details: str | None = Field(default=None, max_length=255)
+    #: Keep the recipient as the customer's contact — needs ``customers:update`` (spec issue-recipient-as-contact).
+    save_as_contact: bool = False
+    #: The contact the dialog's search picked: among namesakes of the same person, this one is updated.
+    contact_id: int | None = None
 
 
 class RecipientOut(BaseModel):
@@ -1147,6 +1151,8 @@ class FulfilmentStateOut(BaseModel):
     closes_to_stock: bool = False
     #: Can the order be closed now — fully issued, or fully on the shelf when it closes to stock.
     can_complete: bool = False
+    #: The order's customer — the dialog searches its contacts and asks what saving the recipient does.
+    customer_id: int | None = None
     #: The order's contact person, else the customer's main contact (rule 18).
     # Null for a caller who neither keeps the contacts nor ships the goods (WS-13 E13 O25).
     recipient: RecipientOut | None = None

@@ -54,6 +54,11 @@ class Recipient:
     phone: str | None = None
     delivery_method: str | None = None
     delivery_details: str | None = None
+    #: Keep the recipient as the customer's contact (``customer_contacts.remember``); the route has asked
+    #: ``customers:update`` (spec issue-recipient-as-contact).
+    save_as_contact: bool = False
+    #: The contact the dialog's search picked — preferred among namesakes of the same person.
+    contact_id: int | None = None
 
 
 def _clean(value: str | None) -> str | None:
@@ -124,6 +129,19 @@ async def create(
     )
     db.add(issue)
     await db.flush()
+    if recipient.save_as_contact:
+        from backend.app.services import customer_contacts
+
+        # In the issue's transaction: the contact and the dispatch note are written together or not at all.
+        await customer_contacts.remember(
+            db,
+            customer.id,
+            name=recipient.name,
+            phone=recipient.phone,
+            delivery_method=recipient.delivery_method,
+            delivery_details=recipient.delivery_details,
+            picked_id=recipient.contact_id,
+        )
     return issue
 
 

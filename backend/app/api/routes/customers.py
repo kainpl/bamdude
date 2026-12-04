@@ -1,6 +1,8 @@
 """Customers — who an order is for. Lives under the projects permissions:
 one domain, no new Permission (spec §API)."""
 
+from dataclasses import asdict
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +23,7 @@ from backend.app.models.project import Project
 from backend.app.models.user import User
 from backend.app.schemas.customer import (
     ContactOption,
+    ContactPlanOut,
     CustomerContactIn,
     CustomerContactOut,
     CustomerCreate,
@@ -30,10 +33,11 @@ from backend.app.schemas.customer import (
     CustomerOption,
     CustomerResponse,
     CustomerUpdate,
+    RecipientChoice,
 )
 from backend.app.schemas.listing import CustomerListPage, CustomersSummary
 from backend.app.schemas.project import RecipientOut
-from backend.app.services import finished_stock, stock_issues
+from backend.app.services import customer_contacts, finished_stock, stock_issues
 from backend.app.services.entity_codes import code_for, id_from_query
 from backend.app.services.list_paging import (
     SortSpec,
@@ -429,6 +433,59 @@ async def contact_options(
         )
     ).scalars()
     return [ContactOption(id=c.id, code=code_for("contact", c.id), name=c.name, role=c.role) for c in rows]
+
+
+@router.get("/{customer_id}/recipients", response_model=list[RecipientChoice])
+async def customer_recipients(
+    customer_id: int,
+    q: str | None = Query(
+        None, max_length=255, description="Name, phone, delivery details or method; 3+ digits: phone"
+    ),
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequireAnyPermission(Permission.CUSTOMERS_READ, Permission.STOCK_MOVE),
+):
+    """The customer's contacts an issue may take its recipient from — at most twenty, in the list's
+    order: for whoever keeps the contacts or ships (WS-13 E13 O25; spec issue-recipient-as-contact)."""
+    if await db.get(Customer, customer_id) is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return [
+        RecipientChoice(
+            id=c.id,
+            code=code_for("contact", c.id),
+            name=c.name,
+            phone=c.phone,
+            delivery_method=c.delivery_method.name if c.delivery_method is not None else None,
+            delivery_details=c.delivery_details,
+        )
+        for c in await customer_contacts.search(db, customer_id, q)
+    ]
+
+
+@router.get("/{customer_id}/contact-plan", response_model=ContactPlanOut)
+async def customer_contact_plan(
+    customer_id: int,
+    name: str | None = Query(None, max_length=255),
+    phone: str | None = Query(None, max_length=255),
+    delivery_method: str | None = Query(None, max_length=255),
+    delivery_details: str | None = Query(None, max_length=255),
+    contact_id: int | None = None,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequireAnyPermission(Permission.CUSTOMERS_READ, Permission.STOCK_MOVE),
+):
+    """What keeping this recipient as the customer's contact would do — the issue dialog's box. The
+    issue decides again when it is written (spec issue-recipient-as-contact)."""
+    if await db.get(Customer, customer_id) is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    plan = await customer_contacts.plan(
+        db,
+        customer_id,
+        name=name,
+        phone=phone,
+        delivery_method=delivery_method,
+        delivery_details=delivery_details,
+        picked_id=contact_id,
+    )
+    return ContactPlanOut(**asdict(plan))
 
 
 @router.get("/{customer_id}/recipient", response_model=RecipientOut)
