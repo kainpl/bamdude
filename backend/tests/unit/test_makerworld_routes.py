@@ -929,10 +929,10 @@ class TestRedownloadEndpoint:
 
         # DB row updated: size + hash differ from old; row id unchanged.
         await db_session.refresh(lf)
-        # Publish prepared bytes by pointer, then remove only the unreferenced old managed file.
+        # The new bytes take a new file; the old one stays, as the previous version (version door, §1).
         assert lf.file_path != "library/files/old.3mf"
         assert (tmp_path / lf.file_path).read_bytes() == new_bytes
-        assert not on_disk.exists()
+        assert on_disk.exists()
         assert lf.file_size == len(new_bytes)
         assert lf.file_hash != old_hash
 

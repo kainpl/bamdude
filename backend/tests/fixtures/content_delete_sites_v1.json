@@ -1650,6 +1650,22 @@
     },
     {
       "site": [
+        "services/library_versions.py::apply_pairing",
+        "db.delete",
+        "plate"
+      ],
+      "owner_policy": "Inside the library version door (spec library-file-new-version r3 §2): a product plate whose old plate has no pair in the new version goes, under the product gate, in the version's one transaction"
+    },
+    {
+      "site": [
+        "services/library_versions.py::supersede",
+        "db.delete",
+        "previous"
+      ],
+      "owner_policy": "Inside the library version door and content_delete_rows.library_rows: the file's one previous-version row goes in the caller's transaction; its bytes are a VersionRemoval for library_delete_cleanup.finish after the commit"
+    },
+    {
+      "site": [
         "services/line_config.py::_write_rows",
         "sqlalchemy.delete",
         "choice_model"

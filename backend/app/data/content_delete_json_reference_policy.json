@@ -373,5 +373,25 @@
     "table": "auth_ephemeral_tokens",
     "column": "oidc_login_evidence",
     "policy": "N07 login evidence of an OIDC state, exchange or pre-auth row: provider id, policy revision, subject, IdP group names and a deadline. It dies with its one-time token (consumption, expiry cleanup, unlink); the provider id is checked against the live row and its revision at use. Not a C parent reference."
+  },
+  "library_file_versions.file_metadata": {
+    "table": "library_file_versions",
+    "column": "file_metadata",
+    "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
+  },
+  "library_file_versions.plate_pairs": {
+    "table": "library_file_versions",
+    "column": "plate_pairs",
+    "policy": "Plate numbers of one file's two versions (old index -> new index), never row ids; deleted with its version row."
+  },
+  "products.version_notice": {
+    "table": "products",
+    "column": "version_notice",
+    "policy": "Names the library file whose new version marked the product (library_file_id); display only — a purged file leaves a notice the product page shows without a link."
+  },
+  "queue_sources.plate_metadata": {
+    "table": "queue_sources",
+    "column": "plate_metadata",
+    "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
   }
 }

@@ -42,6 +42,14 @@ class LibraryRemoval:
 
 
 @dataclass(frozen=True)
+class VersionRemoval:
+    """A file's previous-version bytes, removed after the commit once no record names them."""
+
+    library_file_id: int
+    relative_path: str
+
+
+@dataclass(frozen=True)
 class FolderRemoval:
     vp_ids: tuple[int, ...]
 
@@ -103,6 +111,10 @@ async def library_rows(db, file: LibraryFile, *, reason=queue_source_release.REA
     await forget_file_notes(db, [file.id])
     await db.execute(delete(LibraryFileTag).where(LibraryFileTag.file_id == file.id))
     await db.execute(delete(LibraryFileMakerworldMeta).where(LibraryFileMakerworldMeta.library_file_id == file.id))
+    from backend.app.services.library_versions import supersede
+
+    # Its previous version goes with it: the row now, the bytes after the commit.
+    await supersede(db, file.id)
     await db.delete(file)
     await db.flush()
     from backend.app.services.library_delete_cleanup import stage

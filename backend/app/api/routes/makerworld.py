@@ -20,6 +20,7 @@ its own storage and UI when it arrives.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import Any
@@ -588,6 +589,18 @@ async def redownload_import(
         raise HTTPException(400, "MakerWorld source is unavailable") from exc
     model_id = int(ref.external_id)
     service = await _build_service(db, makerworld_provider, current_user, api_key_cloud_owner)
+    if not old_external:
+        return await _redownload_as_version(
+            db,
+            service,
+            ref=ref,
+            identity=identity,
+            library_file_id=library_file_id,
+            model_id=model_id,
+            source_url=source_url,
+            authority=authority,
+            actor=current_user,
+        )
     stage = library_routes.get_library_files_dir() / f"{uuid.uuid4().hex}.3mf"
     committed = False
     commit_attempted = False
@@ -678,6 +691,99 @@ async def redownload_import(
             if referenced is None and archived is None:
                 await library_routes._discard_ingest_stage(old_path)
 
+    return MakerWorldImportResponse(
+        library_file_id=lib.id,
+        filename=lib.filename,
+        folder_id=lib.folder_id,
+        profile_id=profile_id,
+        was_existing=True,
+    )
+
+
+async def _redownload_as_version(
+    db: AsyncSession,
+    service,
+    *,
+    ref,
+    identity,
+    library_file_id: int,
+    model_id: int,
+    source_url: str,
+    authority,
+    actor,
+) -> MakerWorldImportResponse:
+    """A managed import's fresh bytes go through the version door (spec library-file-new-version r3, §1): the
+    row keeps its id and links, its old bytes become its previous version, its products follow the pairing."""
+    from backend.app.api.routes import library as library_routes
+    from backend.app.services import model_import
+    from backend.app.services.cloud_credentials import guard_snapshot
+    from backend.app.services.domain_authority import guard
+    from backend.app.services.library_file_runtime import upload_writes
+    from backend.app.services.library_ingest import read_access
+    from backend.app.services.library_versions import VersionRefused, refusal_http, write_version
+
+    stage = model_import.new_staging_file()
+    try:
+        try:
+            info = await service.get_download(ref)
+            download = await service.download(info)
+        except ProviderError as exc:
+            raise _map_service_error(exc) from exc
+        profile_id = int(info.ref.sub_id) if info.ref.sub_id else None
+        await upload_writes.run(library_routes._write_upload, stage, download.file_bytes)
+        meta = None
+        try:
+            meta = await _fetch_makerworld_meta(
+                service,
+                library_file_id=library_file_id,
+                model_id=model_id,
+                profile_id=profile_id,
+                variant_url=source_url,
+            )
+        except Exception:
+            logger.warning("MakerWorld metadata was unavailable during refresh")
+
+        async def publish_source(session: AsyncSession, lib: LibraryFile) -> None:
+            await guard(session, authority, permissions=(Permission.LIBRARY_UPLOAD.value,))
+            if service.credential_snapshot is not None:
+                await guard_snapshot(session, service.credential_snapshot)
+            if lib.source_url != source_url:
+                raise VersionRefused("source_changed", "The file changed since it was chosen")
+            if meta is None:
+                return
+            existing = await session.scalar(
+                select(LibraryFileMakerworldMeta).where(LibraryFileMakerworldMeta.library_file_id == lib.id)
+            )
+            if existing is None:
+                session.add(LibraryFileMakerworldMeta(**meta))
+            else:
+                for key, value in meta.items():
+                    if key != "library_file_id":
+                        setattr(existing, key, value)
+
+        try:
+            outcome = await write_version(
+                db,
+                identity=identity,
+                staged=stage,
+                access=await read_access(db, authority=authority),
+                actor=actor,
+                origin="makerworld",
+                before_commit=publish_source,
+            )
+            if outcome.kind == "same_bytes":
+                # The same bytes: no version, but the source's description and covers are still refreshed.
+                lib = await db.get(LibraryFile, library_file_id, populate_existing=True)
+                await publish_source(db, lib)
+                await db.commit()
+        except VersionRefused as refused:
+            await db.rollback()
+            raise refusal_http(refused) from refused
+    finally:
+        await service.close()
+        await asyncio.to_thread(stage.unlink, True)
+
+    lib = outcome.file
     return MakerWorldImportResponse(
         library_file_id=lib.id,
         filename=lib.filename,

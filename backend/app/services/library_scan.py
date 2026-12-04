@@ -118,13 +118,17 @@ async def prepare_via_service(
     from backend.app.services import swap_compatibility
     from backend.app.services.library_file_preparation import EXTRACTION_VERSION, SCANNABLE_EXTENSIONS
     from backend.app.services.library_file_runtime import get_library_file_runtime
-    from backend.app.services.library_versions import VERSION_TEMP_PREFIX
+    from backend.app.services.library_versions import VERSION_TEMP_PREFIX, share_write_in_progress
 
     path = Path(dirpath) / filename  # SEC-PATH-OK: a name walk_next(root) listed; prepare_file keeps root
     if path.suffix.lower() not in SCANNABLE_EXTENSIONS:
         return None
-    # A version being written lands under a hidden temporary name first; it is not a file of the share.
+    # A version being written lands under a hidden temporary name first; it is not a file of the share. One no
+    # version of this process is writing was left by a process that died mid-write: ours, so it goes.
     if filename.startswith(VERSION_TEMP_PREFIX):
+        if not share_write_in_progress(path):
+            with contextlib.suppress(OSError):
+                await asyncio.to_thread(path.unlink, True)
         return None
     runtime = get_library_file_runtime()
     mtime = _mtime_to_utc(mtime_ns / 1e9)
@@ -215,7 +219,7 @@ async def write_batch(
         sync_system_tags,
     )
     from backend.app.services.library_ingest import _rows_with_hash
-    from backend.app.services.library_versions import share_write_in_progress
+    from backend.app.services.library_versions import record_scan_previous, share_write_in_progress
 
     # Check duplicate candidates before opening the write session. A mounted
     # share can stall on a presence check, and no DB transaction should stay
@@ -247,6 +251,8 @@ async def write_batch(
     #: on disk, so a product that owns plates off them has to be reconciled.
     refreshed: list[int] = []
     retired_thumbnails: list[str] = []
+    #: Rows whose bytes changed on the share: the description they had and the automatic plate pairing (§2).
+    versions: dict[int, tuple[dict | None, object]] = {}
 
     from backend.app.core.database import take_write_lock
     from backend.app.services import swap_compatibility
@@ -288,6 +294,18 @@ async def write_batch(
                 if item.new_hash:
                     values["file_hash"] = item.new_hash
                     values["file_size"] = item.size
+                if (
+                    item.metadata_complete
+                    and item.new_hash
+                    and item.new_hash != row.file_hash
+                    and swap_compatibility.valid_hash(row.file_hash)
+                ):
+                    # The old bytes are gone from the share; their description stays as the previous version.
+                    old_meta = row.file_metadata
+                    versions[row.id] = (
+                        old_meta,
+                        await record_scan_previous(db, row, _without_print_name(item.file_metadata)),
+                    )
                 if item.metadata_complete:
                     values["file_metadata"] = _without_print_name(item.file_metadata)
                     values["skip_objects_supported"] = skip_objects_supported_from_metadata(item.file_metadata)
@@ -366,13 +384,33 @@ async def write_batch(
         # ⚠️ Best-effort, per file, like ``seed_archive_parts``: a scan must not
         # die because one product's composition could not be reconciled. The
         # batch's own writes are already made and still commit below.
+        # A file with a new version carries its products over by the pairing (§2): their gates, all ascending,
+        # after the file rows this batch locked — the lock order of every door.
+        if versions:
+            from backend.app.services.library_versions import _plated_products, apply_pairing
+            from backend.app.services.product_gate import product_gate
+
+            await db.flush()
+            gated: set[int] = set()
+            for library_file_id in sorted(versions):
+                gated.update(await _plated_products(db, library_file_id))
+            await product_gate(db, gated)
         for library_file_id in refreshed:
             try:
-                await resync_file_products(db, library_file_id)
+                async with db.begin_nested():
+                    if library_file_id in versions:
+                        old_meta, decision = versions[library_file_id]
+                        await apply_pairing(db, library_file_id, old_meta, decision)
+                    else:
+                        await resync_file_products(db, library_file_id)
             except Exception:
                 logger.warning("product resync failed for library file %s", library_file_id, exc_info=True)
 
         await db.commit()
+        if versions:
+            from backend.app.services.library_delete_cleanup import finish
+
+            await finish(db)
 
     if retired_thumbnails:
         from backend.app.api.routes.library import to_absolute_path

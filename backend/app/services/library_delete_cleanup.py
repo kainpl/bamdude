@@ -1,5 +1,6 @@
 """Exact library paths follow the root commit, never a SAVEPOINT or rollback."""
 
+import contextlib
 import logging
 from pathlib import Path
 
@@ -84,6 +85,41 @@ def _owned_path(stored):
     return path
 
 
+async def _remove_version_bytes(factory, removal) -> None:
+    """A superseded or purged previous version's bytes — only inside library storage and only when neither a
+    version record nor a file row names them any more."""
+    from backend.app.models.library_file_version import LibraryFileVersion
+    from backend.app.services.library_versions import versions_dir
+
+    path = _owned_path(removal.relative_path)
+    if path is None:
+        return
+    try:
+        async with queue_sources.storage_mutation(), factory() as check:
+            names = {
+                removal.relative_path,
+                str(path),
+                path.relative_to(Path(settings.base_dir).resolve()).as_posix(),
+            }
+            named = await check.scalar(
+                select(LibraryFileVersion.id).where(LibraryFileVersion.relative_path.in_(names)).limit(1)
+            )
+            if named is None:
+                named = await check.scalar(select(LibraryFile.id).where(LibraryFile.file_path.in_(names)).limit(1))
+            await check.rollback()
+            if named is None:
+                await disk(path.unlink, missing_ok=True)
+                if path.parent.resolve().is_relative_to(versions_dir().resolve()):
+                    with contextlib.suppress(OSError):
+                        await disk(path.parent.rmdir)
+    except Exception as error:
+        logger.warning(
+            "Previous-version cleanup after commit failed: file=%s error=%s",
+            removal.library_file_id,
+            type(error).__name__,
+        )
+
+
 async def finish(db):
     """Call outside the root mutation scope after commit. No new task/outbox is created."""
     # First, and before the early return: a plain trash stages no removal, but its
@@ -105,6 +141,11 @@ async def finish(db):
                 await virtual_printer_manager.sync_from_db()
             except Exception as error:
                 logger.warning("Virtual folder configuration sync failed: error=%s", type(error).__name__)
+            continue
+        from backend.app.services.content_delete_rows import VersionRemoval
+
+        if isinstance(removal, VersionRemoval):
+            await _remove_version_bytes(factory, removal)
             continue
         # a mesh path is removed only where GET would serve it from (resolve_view_mesh: inside the thumbnails
         # directory), never another library file a malformed or restored row happens to name

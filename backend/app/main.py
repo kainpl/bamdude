@@ -13074,6 +13074,17 @@ async def _application_lifespan(app: FastAPI):
     except Exception as _zb_exc:
         logging.getLogger(__name__).warning("Zigbee coordinator not started: %s", _zb_exc)
 
+    # Previous versions of library files: a dead process may have left a half-copied file or bytes no record
+    # names. Best-effort, before the first version of this run is written.
+    try:
+        from backend.app.services.library_versions import sweep_orphans
+
+        _removed_versions = await sweep_orphans()
+        if _removed_versions:
+            logging.getLogger(__name__).info("Removed %d stale previous-version file(s)", _removed_versions)
+    except Exception as _versions_sweep_exc:
+        logging.getLogger(__name__).warning("Previous-version sweep skipped: %s", type(_versions_sweep_exc).__name__)
+
     # Settle the timelapse frame directories earlier runs left. Sessions are
     # tracked in memory, so a restart mid-print leaves one nothing comes back
     # for: it becomes "retained" by its own manifest and the retention bounds

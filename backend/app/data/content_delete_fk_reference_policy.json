@@ -151,6 +151,22 @@
     "ondelete": "SET NULL",
     "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
   },
+  "library_file_versions.library_file_id": {
+    "table": "library_file_versions",
+    "column": "library_file_id",
+    "nullable": false,
+    "target": "library_files.id",
+    "ondelete": null,
+    "policy": "A file's one previous version (spec library-file-new-version r3): content_delete_rows.library_rows removes it before the file row through library_versions.supersede; its bytes are a VersionRemoval that library_delete_cleanup.finish deletes after the commit when no record names them. Trash keeps it."
+  },
+  "library_file_versions.created_by_id": {
+    "table": "library_file_versions",
+    "column": "created_by_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
   "library_files.created_by_id": {
     "table": "library_files",
     "column": "created_by_id",

@@ -392,6 +392,7 @@ def extract_zip(stream, staging: Path) -> None:
 _RESTORED_PATH_COLUMNS = {
     "print_archives": ("archive", ("file_path", "thumbnail_path", "timelapse_path", "source_3mf_path", "f3d_path")),
     "library_files": ("library", ("file_path", "thumbnail_path", "view_mesh_path")),
+    "library_file_versions": ("library", ("relative_path",)),
 }
 
 
