@@ -31,6 +31,7 @@ from backend.app.models.project import Project
 from backend.app.models.settings import Settings
 from backend.app.models.stock_issue import WAYBILL_MAX, StockIssue, StockIssueLine
 from backend.app.models.user import User
+from backend.app.services import product_skus
 from backend.app.services.entity_codes import code_for
 from backend.app.services.finished_stock_views import configuration_refs
 
@@ -215,6 +216,9 @@ async def seal(db: AsyncSession, issue: StockIssue, *, actor: User | None) -> li
         db, Product, [i.product_id for i in items.values()] + [p.product_id for p in part_rows.values()]
     )
     configurations = await configuration_refs(db, list(items.values()))
+    # The SKU of what left (spec workshop-variant-skus, rule 11): a position's by its
+    # configuration, a part's the product's own.
+    skus = await product_skus.load(db, products.keys())
 
     lines: list[StockIssueLine] = []
     for item_id, delta in finished:
@@ -226,7 +230,7 @@ async def seal(db: AsyncSession, issue: StockIssue, *, actor: User | None) -> li
             StockIssueLine(
                 product_id=product.id,
                 product_name=product.name,
-                sku=product.sku,
+                sku=product_skus.resolve(skus[product.id], product_skus.chosen_in(configurations[item_id][1])),
                 configuration=configurations[item_id][1].model_dump(include={"choices", "changed_parts"}),
                 quantity=quantity,
             )
@@ -241,7 +245,7 @@ async def seal(db: AsyncSession, issue: StockIssue, *, actor: User | None) -> li
             StockIssueLine(
                 product_id=product.id,
                 product_name=product.name,
-                sku=product.sku,
+                sku=product_skus.base(skus[product.id]),
                 configuration={},
                 part_name=part.name,
                 quantity=quantity,

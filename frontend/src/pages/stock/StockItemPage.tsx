@@ -122,7 +122,7 @@ function PositionView({ item, refreshFailed, onRetry }: { item: StockItemDetail;
             {item.product.name}
           </h1>
           <p data-testid="item-facts" className="text-sm text-bambu-gray">
-            <span className="font-mono">{item.product.sku || '—'}</span>
+            <span className="font-mono">{item.sku ?? item.product.sku ?? '—'}</span>
             {' · '}
             {item.code}
             {caption && (

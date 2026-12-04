@@ -21,7 +21,7 @@ from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
 from backend.app.schemas.product import KitsByOptionOut, ProductPartVariantOut, StockMovementOut
 from backend.app.schemas.stock_batches import PickablePage, PickableProduct, PickableRow
-from backend.app.services import part_stock
+from backend.app.services import part_stock, product_skus
 from backend.app.services.entity_codes import id_from_query
 from backend.app.services.finished_stock_views import configuration_refs
 from backend.app.services.line_composition import composition
@@ -217,7 +217,7 @@ async def pickable(
         needle = like_contains(q.strip())
         matches = [
             Product.name.ilike(needle, escape="\\"),
-            Product.sku.ilike(needle, escape="\\"),
+            product_skus.matches(needle),
             exists(
                 select(ProductPart.id).where(
                     ProductPart.product_id == Product.id,
@@ -252,6 +252,7 @@ async def pickable(
             )
         ).all()
         refs = await configuration_refs(db, [item for item, _held in found])
+        skus = await product_skus.load(db, product_ids)
         for item, by_lines in found:
             code, configuration = refs[item.id]
             rows[item.product_id].append(
@@ -260,6 +261,7 @@ async def pickable(
                     id=item.id,
                     label=code,
                     configuration=configuration,
+                    sku=product_skus.resolve(skus[item.product_id], product_skus.chosen_in(configuration)),
                     free=max(item.on_hand - item.reserved, 0),
                     manual_reserved=max(item.reserved - int(by_lines or 0), 0) if issue else 0,
                 )
@@ -271,7 +273,13 @@ async def pickable(
                 await db.execute(select(ProductPart).where(ProductPart.id.in_(positive)).order_by(ProductPart.id))
             ).scalars():
                 rows[part.product_id].append(
-                    PickableRow(kind="part", id=part.id, label=part.name, free=positive[part.id])
+                    PickableRow(
+                        kind="part",
+                        id=part.id,
+                        label=part.name,
+                        sku=product_skus.base(skus[part.product_id]),
+                        free=positive[part.id],
+                    )
                 )
     return PickablePage(
         items=[PickableProduct(product_id=p.id, product_name=p.name, sku=p.sku, rows=rows[p.id]) for p in products],

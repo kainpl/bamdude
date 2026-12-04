@@ -14,6 +14,7 @@ from backend.app.models.user import User
 from backend.app.services import part_stock
 from backend.tests.auth_helpers import bind_test_key, mint_test_access
 from backend.tests.fixtures.part_bindings import bind
+from backend.tests.fixtures.product_skus import give_sku
 
 pytestmark = pytest.mark.integration
 
@@ -24,9 +25,10 @@ _PW = "Str0ng-Passw0rd!"
 async def farm(db_session):
     """Pipe (Tail: straight standard / angled) and Lamp (no variants, SKU LMP-1)."""
     pipe = Product(name="Pipe")
-    lamp = Product(name="Lamp", sku="LMP-1", sku_key="lmp-1")
+    lamp = Product(name="Lamp")
     db_session.add_all([pipe, lamp])
     await db_session.flush()
+    await give_sku(db_session, lamp, "LMP-1")
     group = ProductVariantGroup(product_id=pipe.id, name="Tail")
     db_session.add(group)
     await db_session.flush()

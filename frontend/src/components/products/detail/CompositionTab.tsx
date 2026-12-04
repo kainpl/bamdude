@@ -20,6 +20,7 @@ import { deleteProductPart } from '../partMutations';
 import { bindingLabel, bindingVariants, variantsTitle } from '../partBinding';
 import { PartThumb } from '../../PartThumb';
 import { CombinationsTable } from './CombinationsTable';
+import { ProductSkusCard } from './ProductSkusCard';
 import { ModelChip } from './ModelChip';
 import { useUiPreferences } from '../../../hooks/useUiPreferences';
 
@@ -255,6 +256,9 @@ export function CompositionTab({
         {/* п. 24 — which combinations of the options an order can take, and what the others lack. */}
         <CombinationsTable product={product} />
       </div>
+
+      {/* SKUs of combinations — only where there are variants to combine (spec workshop-variant-skus, rule 15). */}
+      {groups.length > 0 && <ProductSkusCard product={product} />}
 
       {/* D02 / D04 — the printed parts, with the doors on the heading's right. */}
       <div className="space-y-2">

@@ -9462,6 +9462,27 @@ export default {
       },
     },
     // WS-13 E10 D01–D05: the variants manager — one draft, one PUT.
+    skus: {
+      title: 'SKUs',
+      hint: 'A SKU for a combination of options. A group left out takes any value; a configuration gets the most specific SKU that matches, else the product’s own.',
+      empty: 'No SKUs of combinations — every configuration takes the product’s SKU.',
+      add: 'Add SKU',
+      newTitle: 'New SKU',
+      editTitle: 'SKU “{{sku}}”',
+      field: 'SKU',
+      any: 'Any',
+      needOption: 'Choose at least one option — the product’s own SKU is set in the product’s form.',
+      overlaps:
+        'A configuration with both would have this SKU and “{{sku}}” equally specific. Add a SKU for their combination first, or choose other options.',
+      setTaken: 'These options already have the SKU “{{sku}}”.',
+      save: 'Save',
+      saving: 'Saving…',
+      deleteTitle: 'Delete SKU “{{sku}}”?',
+      deleteBody: 'Its configurations will take the next matching SKU or the product’s own. Documents already written keep it.',
+      willGo: 'Saving also deletes the SKUs that name a removed option: {{list}}',
+      deleteOverlaps:
+        'Without it, a configuration would have “{{sku}}” and another SKU equally specific. Delete or change one of those first.',
+    },
     variantsDialog: {
       title: 'Product variants',
       hint: 'A variant is a group of parts of which an order takes one option. Options are named here; a part is bound to an option in the part itself («Variant»). An option may have no parts at all (e.g. «no tray»).',

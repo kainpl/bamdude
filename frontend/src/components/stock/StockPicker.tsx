@@ -21,7 +21,8 @@ function choicesOf(product: PickableProduct, purpose: StockPickPurpose, t: TFunc
   const out: { key: string; row: PickableRow; fromReserve: boolean; label: string; amount: string }[] = [];
   for (const row of product.rows) {
     const caption = row.kind === 'item' ? lineConfigLabel(row.configuration ?? undefined, 'product', t) : '';
-    const label = [row.label, caption].filter(Boolean).join(' · ');
+    const sku = row.kind === 'item' && row.sku && row.sku !== product.sku ? row.sku : '';
+    const label = [row.label, sku, caption].filter(Boolean).join(' · ');
     if (row.free > 0)
       out.push({ key: pickKey(row.kind, row.id, false), row, fromReserve: false, label, amount: t('stock.batch.free', { n: row.free }) });
     if (purpose === 'issue' && row.kind === 'item' && row.manual_reserved > 0)

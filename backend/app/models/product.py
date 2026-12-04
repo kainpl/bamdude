@@ -27,9 +27,10 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    select,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from backend.app.core.database import Base
 
@@ -74,8 +75,6 @@ class Product(Base):
             sqlite_where=text("origin = 'adhoc_plate'"),
             postgresql_where=text("origin = 'adhoc_plate'"),
         ),
-        # Named as m191 names it, so create_all and a migrated database agree.
-        Index("ix_products_sku_key", "sku_key", unique=True),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -106,11 +105,10 @@ class Product(Base):
     # parts without the operator's word ("parts_changed") or left a plate unpaired ("pairing_needed").
     # ``{"kind", "library_file_id", "at"}``; the operator clears it. Order lines show their product's notice.
     version_notice: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    # spec workshop-product-catalog, rules 1 and 14–15: the operator's catalog
-    # fields. ``sku_key`` is ``sku_key(sku)`` — unique when set, computed in Python;
-    # wide enough for casefold(), which may lengthen a 64-character SKU threefold.
-    sku: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    sku_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # spec workshop-product-catalog, rules 1 and 14–15: the operator's catalog fields.
+    # The product's SKU is NOT a column (m282, spec workshop-variant-skus): it is the
+    # ``ProductSku`` row with the empty set, read as ``Product.sku`` (a column property
+    # below) and written only by ``services/product_skus.py``.
     version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     category_id: Mapped[int | None] = mapped_column(
         ForeignKey("product_categories.id", ondelete="SET NULL"), nullable=True, index=True
@@ -135,6 +133,9 @@ class Product(Base):
     variant_groups: Mapped[list["ProductVariantGroup"]] = relationship(
         cascade="all, delete-orphan", order_by="(ProductVariantGroup.position, ProductVariantGroup.id)"
     )
+    # spec workshop-variant-skus: every SKU of the product, its own included. Deleting the
+    # product takes them (SQLite runs no FK actions); nothing else writes through this.
+    skus: Mapped[list["ProductSku"]] = relationship(cascade="all, delete-orphan")
 
 
 class ProductPart(Base):
@@ -216,8 +217,64 @@ PRODUCT_STATUSES = ("draft", "ready")
 
 
 def sku_key(sku: str) -> str:
-    """``Product.sku_key`` — Python's Unicode-aware fold, whatever the database folds."""
+    """``ProductSku.sku_key`` — Python's Unicode-aware fold, whatever the database folds."""
     return sku.strip().casefold()
+
+
+class ProductSku(Base):
+    """One SKU of a product: the product plus a set of variant options (spec
+    workshop-variant-skus, rules 1–3, m282).
+
+    The EMPTY set (``set_key == ""``) is the product's own SKU. ``sku_key`` is
+    ``sku_key(sku)`` — unique across the whole database, the product's SKUs and every
+    combination's alike; wide enough for casefold(), which may lengthen a 64-character
+    SKU threefold. ``set_key`` is the option ids ascending joined by ``,`` — one SKU per
+    set. One writer: ``services/product_skus.py``.
+    """
+
+    __tablename__ = "product_skus"
+    __table_args__ = (
+        UniqueConstraint("product_id", "set_key", name="uq_product_skus_product_set"),
+        Index("ix_product_skus_sku_key", "sku_key", unique=True),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    sku: Mapped[str] = mapped_column(String(64), nullable=False)
+    sku_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    set_key: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+
+    choices: Mapped[list["ProductSkuOption"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+
+
+class ProductSkuOption(Base):
+    """One option of a SKU's set. ``group_id`` is the option's own group, stored so the
+    resolver needs no join (as ``product_part_options``)."""
+
+    __tablename__ = "product_sku_options"
+
+    sku_id: Mapped[int] = mapped_column(ForeignKey("product_skus.id", ondelete="CASCADE"), primary_key=True)
+    option_id: Mapped[int] = mapped_column(
+        ForeignKey("product_variant_options.id", ondelete="CASCADE"), primary_key=True
+    )
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("product_variant_groups.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+
+# The product's own SKU, read where ``product.sku`` was always read. Read-only: a write goes
+# through ``services/product_skus.set_base``, which refreshes it. ``expire_on_flush=False``:
+# saving the product's other fields does not touch it, and an expired attribute read again
+# under async SQLAlchemy is a ``MissingGreenlet``. A product flushed in this request never
+# had it loaded — read it with ``refresh(product, ["sku"])`` first.
+Product.sku = column_property(
+    select(ProductSku.sku)
+    .where(ProductSku.product_id == Product.id, ProductSku.set_key == "")
+    .correlate_except(ProductSku)
+    .scalar_subquery(),
+    expire_on_flush=False,
+)
 
 
 FACET_KINDS = ("material", "color", "model")

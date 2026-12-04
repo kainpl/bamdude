@@ -1,6 +1,10 @@
 """Variant groups and options — the ONE writer (WS-13 E1, spec VR1) — and of the parts'
 bindings to them.
 
+A deleted option or group takes every SKU naming it (spec workshop-variant-skus, rule 9):
+``delete_option``, ``delete_group`` and ``apply`` hand the doomed option ids to
+``product_skus.drop_for_options`` in the same transaction, under the gate they hold.
+
 Only this module writes ``product_variant_groups`` / ``product_variant_options``
 (``tests/unit/test_product_variants_have_one_writer.py``): the six variant routes,
 the atomic ``PUT /products/{id}/variants`` (``apply``), a product copy
@@ -43,7 +47,7 @@ from backend.app.models.product_variant import (
     ProductVariantOption,
     variant_key,
 )
-from backend.app.services import line_config
+from backend.app.services import line_config, product_skus
 from backend.app.services.product_gate import PRODUCT_BUSY, ProductBusy, lock_configurations, product_gate
 
 GROUP_TAKEN = "A group with this name already exists"
@@ -278,6 +282,7 @@ async def delete_group(db: AsyncSession, product_id: int, group_id: int) -> None
         raise VariantError(409, f"{bound} parts are bound to this group's options")
     # The group points at one of its options: clear that first, so the options
     # can go before the group on a backend that enforces the key.
+    await product_skus.drop_for_options(db, [o.id for o in group.options])
     group.default_option_id = None
     await db.flush()
     await db.delete(group)
@@ -326,6 +331,7 @@ async def delete_option(db: AsyncSession, product_id: int, group_id: int, option
         raise VariantError(409, f"Option held by {held} stock positions")
     if bound:
         raise VariantError(409, f"{bound} parts are bound to this option")
+    await product_skus.drop_for_options(db, [option.id])
     group.options.remove(option)
     await db.flush()
 
@@ -592,7 +598,10 @@ async def apply(db: AsyncSession, product_id: int, seen_revision: str, draft: Se
                 default = made_options[group.default]
             by_group[group.id].default_option_id = default
     await db.flush()
-    # (e) dropped options, (f) dropped groups — guarded above.
+    # (e) dropped options, (f) dropped groups — guarded above. Their SKUs go first (rule 9).
+    await product_skus.drop_for_options(
+        db, [o.id for o in dropped_options] + [o.id for g in dropped_groups for o in g.options]
+    )
     for option in dropped_options:
         by_group[owner[option.id]].options.remove(option)
     await db.flush()

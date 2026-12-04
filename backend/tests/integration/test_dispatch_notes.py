@@ -15,6 +15,7 @@ from backend.app.services import finished_stock, line_config, order_fulfilment, 
 from backend.app.services.order_fulfilment import LineRequest
 from backend.app.services.stock_issue_views import issue_rows, note_out
 from backend.app.services.stock_issues import Recipient
+from backend.tests.fixtures.product_skus import give_sku
 
 pytestmark = pytest.mark.integration
 
@@ -22,12 +23,14 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 async def shop(db_session):
     """Lamp (SKU LMP-1, 3 ready) and Pipe (flask ×1, cap ×1; 3 of each free); Acme's active order; clerk; supplier set."""
-    lamp = Product(name="Lamp", sku="LMP-1")
-    pipe = Product(name="Pipe", sku="PIP-1")
+    lamp = Product(name="Lamp")
+    pipe = Product(name="Pipe")
     acme = Customer(name="Acme")
     clerk = User(username="clerk", password_hash="x")
     db_session.add_all([lamp, pipe, acme, clerk])
     await db_session.flush()
+    await give_sku(db_session, lamp, "LMP-1")
+    await give_sku(db_session, pipe, "PIP-1")
     flask = ProductPart(product_id=pipe.id, kind="printed", name="flask", name_key="flask", qty_per_unit=1)
     cap = ProductPart(product_id=pipe.id, kind="printed", name="cap", name_key="cap", qty_per_unit=1)
     db_session.add_all([flask, cap])

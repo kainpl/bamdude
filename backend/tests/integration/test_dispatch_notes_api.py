@@ -11,6 +11,7 @@ from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.stock_issue import StockIssue
 from backend.app.services import finished_stock, line_config
+from backend.tests.fixtures.product_skus import give_sku
 
 pytestmark = pytest.mark.integration
 
@@ -18,11 +19,12 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 async def shop(db_session):
     """Lamp (SKU LMP-1) with 9 ready; Acme (Ivan, Nova Poshta) with two orders reserving 2 and 1; Beta."""
-    lamp = Product(name="Lamp", sku="LMP-1")
+    lamp = Product(name="Lamp")
     post = DeliveryMethod(name="Nova Poshta", name_key="nova poshta")
     acme, beta = Customer(name="Acme"), Customer(name="Beta")
     db_session.add_all([lamp, post, acme, beta])
     await db_session.flush()
+    await give_sku(db_session, lamp, "LMP-1")
     db_session.add(
         CustomerContact(customer_id=acme.id, name="Ivan", phone="+380", delivery_method_id=post.id, position=0)
     )

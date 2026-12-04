@@ -193,6 +193,7 @@ from backend.app.services import (
     plate_fit,
     product_delete,
     product_gate as product_gate_module,
+    product_skus,
     queue_rebalance,
     stock_issues,
     stock_offers,
@@ -370,13 +371,20 @@ def _line_counters(line: ProjectLine, parts: dict) -> dict[str, int]:
     }
 
 
-def _line_product(product: Product | None) -> dict:
+def _line_product(product: Product | None, line: ProjectLine, configuration, skus: list[product_skus.SkuRow]) -> dict:
     """WS-13 E4 H01: what the line table shows of its product, off the loaded row.
-    The cover is the EFFECTIVE one — the order lists' rule — never the column alone."""
+    The cover is the EFFECTIVE one — the order lists' rule — never the column alone.
+    The SKU is the line's configuration's (spec workshop-variant-skus, rule 12); a line
+    of parts only has no choice and shows the product's own."""
     if product is None:
         return {"product_sku": None, "product_origin": "catalog", "product_has_cover": False}
+    sku = (
+        product_skus.base(skus)
+        if line.mode == "parts"
+        else product_skus.resolve(skus, product_skus.chosen_in(configuration))
+    )
     return {
-        "product_sku": product.sku,
+        "product_sku": sku,
         "product_origin": product.origin,
         "product_has_cover": effective_cover(product) is not None,
     }
@@ -440,6 +448,7 @@ async def _response(db: AsyncSession, project_id: int) -> ProjectResponse:
     # itself shows who receives it — the name and the role.
     sees_contacts = (await workshop_view()).customers
     line_lags = await _line_version_lags(db, ctx.products_by_id)
+    skus = await product_skus.load(db, ctx.products_by_id.keys())
     lines = [
         ProjectLineResponse(
             version_notice=getattr(ctx.products_by_id.get(line.product_id), "version_notice", None),
@@ -447,7 +456,12 @@ async def _response(db: AsyncSession, project_id: int) -> ProjectResponse:
             id=line.id,
             product_id=line.product_id,
             product_name=ctx.products_by_id[line.product_id].name if line.product_id in ctx.products_by_id else "?",
-            **_line_product(ctx.products_by_id.get(line.product_id)),
+            **_line_product(
+                ctx.products_by_id.get(line.product_id),
+                line,
+                configurations[line.id],
+                skus.get(line.product_id, []),
+            ),
             # A parts line reads in parts (spec workshop-product-variants, rule 16).
             quantity=figs[line.id].quantity,
             material=line.material,

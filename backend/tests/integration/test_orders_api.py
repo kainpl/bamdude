@@ -36,6 +36,7 @@ from backend.tests.auth_helpers import mint_test_authority
 from backend.tests.fixtures.filament_routing_cases import write_routing_3mf
 from backend.tests.fixtures.order_fulfilment import complete_order
 from backend.tests.fixtures.part_bindings import bind
+from backend.tests.fixtures.product_skus import give_sku
 from backend.tests.fixtures.sliced_sources import slice_parts
 from backend.tests.unit.services.test_order_metrics import build_parity_fixture
 from backend.tests.unit.services.test_product_composition import counting_statements
@@ -3913,7 +3914,8 @@ async def test_a_line_names_its_products_sku_origin_and_cover(committing_client,
     """H01: SKU and origin off the product; the cover by the SAME rule the lists use —
     the column, else the first picture — never the column alone."""
     lamp = await db_session.get(Product, catalog["product"].id)
-    lamp.sku, lamp.cover_image_filename = "LMP-01", "cover.png"
+    lamp.cover_image_filename = "cover.png"
+    await give_sku(db_session, lamp, "LMP-01")
     pictured = Product(
         name="Pictured",
         origin=ProductOrigin.ADHOC_JOB,
@@ -4134,9 +4136,10 @@ async def _products_on_their_own_plates(db, n):
             file_type="gcode",
             file_metadata={"plates": [{"index": 1, "printable_objects": {"1": f"part{i}"}, "print_time_seconds": 60}]},
         )
-        product = Product(name=f"P{i}", sku=f"SKU-{i}")
+        product = Product(name=f"P{i}")
         db.add_all([file, product])
         await db.flush()
+        await give_sku(db, product, f"SKU-{i}")
         db.add_all(
             [
                 ProductPart(

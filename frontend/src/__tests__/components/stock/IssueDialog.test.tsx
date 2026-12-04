@@ -90,7 +90,7 @@ describe('IssueDialog', () => {
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith({
         customer_id: 9,
-        recipient: { name: null, phone: null, delivery_method: null, delivery_details: null },
+        recipient: { name: null, phone: null, delivery_method: null, delivery_details: null, contact_id: null },
         waybill: null,
         lines: [{ item_id: 5, qty: 2, expected: 2, from_reserve: true }],
       }),
@@ -117,7 +117,13 @@ describe('IssueDialog', () => {
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith({
         customer_id: 9,
-        recipient: { name: 'Ivan', phone: '+380', delivery_method: 'Nova Poshta', delivery_details: 'Branch 5' },
+        recipient: {
+          name: 'Ivan',
+          phone: '+380',
+          delivery_method: 'Nova Poshta',
+          delivery_details: 'Branch 5',
+          contact_id: 1,
+        },
         waybill: '2045',
         lines: [{ item_id: 5, qty: 3, expected: 3 }],
       }),

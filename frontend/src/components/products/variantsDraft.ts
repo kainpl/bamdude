@@ -79,6 +79,16 @@ export function draftFromProduct(product: Pick<Product, 'variant_groups'>): Vari
   return { groups: [...(product.variant_groups ?? [])].sort(byPosition).map(fromStored) };
 }
 
+/**
+ * The SKUs of combinations that saving this draft deletes (spec workshop-variant-skus, rule 10):
+ * each one naming an option the draft no longer holds — removed itself or with its group — in
+ * the product's order of SKUs.
+ */
+export function skusLetGo(product: Pick<Product, 'skus'>, draft: VariantsDraft): string[] {
+  const kept = new Set(draft.groups.flatMap((g) => g.options.map((o) => o.id)).filter((id) => id != null));
+  return (product.skus ?? []).filter((s) => s.options.some((o) => !kept.has(o.option_id))).map((s) => s.sku);
+}
+
 /** The batch's body: the whole draft in order, ids for what exists, temp ids for what is new. */
 export function draftToApply(draft: VariantsDraft, revision: string): VariantsApply {
   return {

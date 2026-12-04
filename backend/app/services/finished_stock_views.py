@@ -26,7 +26,7 @@ from backend.app.schemas.finished_stock import (
     StockProductRef,
     StockReservationOut,
 )
-from backend.app.services import part_stock
+from backend.app.services import part_stock, product_skus
 from backend.app.services.configuration_views import configuration_out, groups_by_product
 from backend.app.services.entity_codes import code_for
 from backend.app.services.line_composition import (
@@ -73,8 +73,9 @@ async def _parts_by_product(db: AsyncSession, product_ids: Sequence[int]) -> dic
 class _Context:
     """Everything a page of positions reads, loaded once."""
 
-    def __init__(self, products, groups, parts, configs, defaults, balances):
+    def __init__(self, products, groups, parts, configs, defaults, balances, skus):
         self.products = products
+        self.sku_rows = skus
         self.groups = groups
         self.parts = parts
         self.configs = configs
@@ -102,13 +103,15 @@ class _Context:
 
     def out(self, item: StockItem) -> StockItemOut:
         product = self.products[item.product_id]
+        configuration = self.configuration(item)
         return StockItemOut(
             id=item.id,
             code=code_for("stock_item", item.id),
             product=StockProductRef(
                 id=product.id, name=product.name, sku=product.sku, has_cover=effective_cover(product) is not None
             ),
-            configuration=self.configuration(item),
+            configuration=configuration,
+            sku=product_skus.resolve(self.sku_rows.get(item.product_id, []), product_skus.chosen_in(configuration)),
             location=item.location,
             on_hand=item.on_hand,
             reserved=item.reserved,
@@ -135,6 +138,7 @@ async def _context(db: AsyncSession, items: Sequence[StockItem], *, with_balance
         await load_item_configs(db, [item.id for item in items]),
         await default_options(db, product_ids),
         balances,
+        await product_skus.load(db, product_ids),
     )
 
 

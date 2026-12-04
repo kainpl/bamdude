@@ -39,6 +39,7 @@ NOT_A_ROW_UPDATE = {
     "ProjectUpdate": "name, status, priority and the auto-eject pair refuse null (422)",
     "ProductPartUpdate": "its required fields refuse null (422)",
     "ProductUpdate": "its required fields refuse null (422)",
+    "ProductSkuPatch": "sku and option_ids refuse null (422)",
     "VariantGroupUpdate": "its required fields refuse null (422)",
     "VariantOptionUpdate": "its required fields refuse null (422)",
     "VirtualPrinterUpdate": "the nozzle pair refuses null (422); the route reads None as 'not sent' for the rest",

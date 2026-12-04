@@ -76,6 +76,17 @@ describe('ProductVariantsDialog', () => {
     vi.mocked(invalidateProductVariants).mockClear();
   });
 
+  it('names the SKUs saving deletes with a removed option (spec workshop-variant-skus, rule 10)', () => {
+    const withSkus = {
+      ...product,
+      skus: [{ id: 9, sku: 'FL-W', options: [{ group_id: 1, group: 'Lid type', option_id: 12, option: 'Wood' }] }],
+    } as unknown as Product;
+    render(<ProductVariantsDialog product={withSkus} onClose={noop} />);
+    expect(screen.queryByTestId('variants-skus-going')).toBeNull();
+    fireEvent.click(within(group('g1')).getByRole('button', { name: 'Delete option “Wood”' }));
+    expect(screen.getByTestId('variants-skus-going')).toHaveTextContent('FL-W');
+  });
+
   describe('the frame and the draft (D01, D02)', () => {
     it('«Product variants», «code · name», the hint; the cursor in the first group’s name', async () => {
       render(<ProductVariantsDialog product={product} onClose={noop} />);

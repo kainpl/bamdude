@@ -17,6 +17,7 @@ import {
   restoreGroup,
   restoreOption,
   sameDraft,
+  skusLetGo,
 } from '../../../components/products/variantsDraft';
 
 const usage = { lines_count: 0, stock_count: 0, parts_count: 0 };
@@ -150,5 +151,29 @@ describe('variantsDraft', () => {
     expect(draft.groups.map((g) => g.name)).toEqual(['Tail', 'Base', 'Extra']);
     expect(draft.groups[0].options.map((o) => o.name)).toEqual(['A', 'B']);
     expect(sameDraft(draft, draftFromProduct(product))).toBe(true);
+  });
+});
+
+describe('skusLetGo', () => {
+  const choice = (group_id: number, option_id: number) => ({ group_id, group: '', option_id, option: '' });
+  const withSkus = {
+    ...product,
+    skus: [
+      { id: 1, sku: 'T-A', options: [choice(1, 11)] },
+      { id: 2, sku: 'T-B-X', options: [choice(1, 12), choice(2, 21)] },
+      { id: 3, sku: 'X', options: [choice(2, 21)] },
+    ],
+  } as unknown as Product;
+
+  it('names nothing while every option a SKU names stays', () => {
+    expect(skusLetGo(withSkus, draftFromProduct(withSkus))).toEqual([]);
+  });
+
+  it('names the SKUs of a removed option, and of every option of a removed group', () => {
+    const draft = draftFromProduct(withSkus);
+    const noA = { groups: draft.groups.map((g) => ({ ...g, options: g.options.filter((o) => o.id !== 11) })) };
+    expect(skusLetGo(withSkus, noA)).toEqual(['T-A']);
+    const noBase = { groups: draft.groups.filter((g) => g.id !== 2) };
+    expect(skusLetGo(withSkus, noBase)).toEqual(['T-B-X', 'X']);
   });
 });

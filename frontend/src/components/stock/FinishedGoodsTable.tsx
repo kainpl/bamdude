@@ -122,7 +122,7 @@ export function FinishedGoodsTable({ items, sort, onSortChange, canEdit, onActio
                           {item.product.name}
                         </Link>
                         <small className="block text-xs text-bambu-gray">
-                          <span className="font-mono">{item.product.sku || '—'}</span>
+                          <span className="font-mono">{item.sku ?? item.product.sku ?? '—'}</span>
                           {' · '}
                           <span className="whitespace-nowrap">{item.code}</span>
                           {caption && (

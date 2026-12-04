@@ -12,6 +12,7 @@ from backend.app.models.product import Product, ProductPart
 from backend.app.models.stock_write_off import StockWriteOffLine
 from backend.app.models.user import User
 from backend.app.services import finished_stock, part_stock, product_delete, stock_issues, stock_write_offs
+from backend.tests.fixtures.product_skus import give_sku
 
 pytestmark = pytest.mark.integration
 
@@ -26,9 +27,10 @@ async def user(db_session):
 
 @pytest.fixture
 async def lamp(db_session):
-    product = Product(name="Lamp", sku="LMP-1")
+    product = Product(name="Lamp")
     db_session.add(product)
     await db_session.flush()
+    await give_sku(db_session, product, "LMP-1")
     shade = ProductPart(product_id=product.id, kind="printed", name="shade", name_key="shade", qty_per_unit=1)
     db_session.add(shade)
     await db_session.commit()

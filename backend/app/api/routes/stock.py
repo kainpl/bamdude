@@ -68,6 +68,7 @@ from backend.app.services import (
     line_config,
     part_images,
     part_stock,
+    product_skus,
     stock_batches,
     stock_issues,
     stock_journal,
@@ -118,7 +119,7 @@ def _stock_word(word: str):
     """One search word against a shelf row: the product's name, its SKU or its code —
     ``%`` and ``_`` taken literally (WS-13 E1 ST4)."""
     needle = like_contains(word)
-    fields = [Product.name.ilike(needle, escape="\\"), Product.sku.ilike(needle, escape="\\")]
+    fields = [Product.name.ilike(needle, escape="\\"), product_skus.matches(needle)]
     if (product_id := id_from_query("product", word)) is not None:
         fields.append(Product.id == product_id)
     return or_(*fields)
@@ -345,7 +346,7 @@ def _item_word_matches(word: str):
 
     fields = [
         like(Product.name),
-        like(Product.sku),
+        product_skus.matches(needle),
         like(StockItem.location),
         exists().where(
             StockItemChoice.item_id == StockItem.id,
@@ -480,7 +481,7 @@ async def stock_catalog(
     if q and q.strip():
         # A `%` or `_` the person typed is a letter, never a pattern.
         needle = like_contains(q.strip())
-        query = query.where(or_(Product.name.ilike(needle, escape="\\"), Product.sku.ilike(needle, escape="\\")))
+        query = query.where(or_(Product.name.ilike(needle, escape="\\"), product_skus.matches(needle)))
     products = (await db.execute(query.order_by(Product.name, Product.id))).scalars().all()
     groups: dict[int, list[ProductVariantGroup]] = {}
     if products:

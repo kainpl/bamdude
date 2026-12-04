@@ -28,7 +28,6 @@ from typing import Literal
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import and_, case, delete, distinct, exists, func, inspect as sqla_inspect, or_, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from starlette.background import BackgroundTask
@@ -68,7 +67,6 @@ from backend.app.models.product import (
     ProductPlate,
     product_files,
     product_folders,
-    sku_key,
 )
 from backend.app.models.product_category import ProductCategory
 from backend.app.models.product_variant import ProductPartOption, ProductVariantGroup, ProductVariantOption
@@ -86,6 +84,7 @@ from backend.app.schemas.listing import (
 )
 from backend.app.schemas.product import (
     AttachmentOrderRequest,
+    CombinationChoiceOut,
     CombinationIn,
     CombinationStateOut,
     CoverPickRequest,
@@ -118,6 +117,9 @@ from backend.app.schemas.product import (
     ProductPartResponse,
     ProductPartUpdate,
     ProductResponse,
+    ProductSkuIn,
+    ProductSkuOut,
+    ProductSkuPatch,
     ProductSourcesOut,
     ProductStockOut,
     ProductUpdate,
@@ -144,6 +146,7 @@ from backend.app.services import (
     product_delete,
     product_facets,
     product_gate,
+    product_skus,
     product_variants,
     stock_views,
 )
@@ -302,24 +305,10 @@ async def _part_out(db: AsyncSession, part: ProductPart) -> ProductPartResponse:
 # spec workshop-product-catalog, rules 13–15: the catalog fields travel apart
 # from the plain columns — each has a rule the route checks before it writes.
 CATALOG_FIELDS = ("sku", "version", "category_id", "status")
-_SKU_TAKEN = "Another product already has this SKU"
 
 
-async def _sku_clash(db: AsyncSession, key: str, product_id: int) -> int | None:
-    """Another product holding this SKU key, if any."""
-    return await db.scalar(select(Product.id).where(Product.sku_key == key, Product.id != product_id))
-
-
-async def _flush_catalog(db: AsyncSession) -> None:
-    """Flush a product's catalog fields. The SKU is checked before the write, but
-    two saves can pass that check at once; the unique index settles the race, and
-    the loser hears the same 409 — never a 500."""
-    try:
-        await db.flush()
-    except IntegrityError as e:
-        if "sku_key" in str(e.orig):
-            raise HTTPException(status_code=409, detail=_SKU_TAKEN) from e
-        raise
+def _sku_refusal(e: product_skus.SkuError) -> HTTPException:
+    return HTTPException(status_code=e.status, detail=e.payload())
 
 
 def _catalog_out(product: Product) -> dict:
@@ -336,12 +325,10 @@ def _catalog_out(product: Product) -> dict:
 async def _apply_catalog_fields(db: AsyncSession, product: Product, fields: dict) -> None:
     """SKU, version, category and status with their rules (spec workshop-product-catalog, 14–15).
 
-    Every check runs before the first write, so a refusal leaves the row as it was.
+    Every check runs before the first write, so a refusal leaves the row as it was. The SKU
+    is the product's own row of ``product_skus`` (spec workshop-variant-skus): its writer
+    checks it and writes it first, and nothing after it can refuse.
     """
-    sku = fields.get("sku")
-    key = sku_key(sku) if sku else None
-    if "sku" in fields and key and await _sku_clash(db, key, product.id) is not None:
-        raise HTTPException(status_code=409, detail=_SKU_TAKEN)
     category_id = fields.get("category_id")
     if "category_id" in fields and category_id is not None and await db.get(ProductCategory, category_id) is None:
         raise HTTPException(status_code=422, detail="Category not found")
@@ -353,7 +340,10 @@ async def _apply_catalog_fields(db: AsyncSession, product: Product, fields: dict
             raise HTTPException(status_code=409, detail="A product needs parts and a plate to be ready to print")
 
     if "sku" in fields:
-        product.sku, product.sku_key = sku, key
+        try:
+            await product_skus.set_base(db, product, fields["sku"])
+        except product_skus.SkuError as e:
+            raise _sku_refusal(e) from e
     if "version" in fields:
         product.version = fields["version"]
     if "category_id" in fields:
@@ -495,6 +485,29 @@ def _masked(row, view: WorkshopView):
     return row.model_copy(update=update) if update else row
 
 
+async def _skus_out(db: AsyncSession, product_id: int, groups: list[ProductVariantGroup]) -> list[ProductSkuOut]:
+    """The product's SKUs of combinations (spec workshop-variant-skus, rule 13): each with its
+    options in the groups' order; by the size of the set, then the SKU."""
+    rows = (await product_skus.load(db, [product_id]))[product_id]
+    order = {g.id: i for i, g in enumerate(groups)}
+    names = {g.id: g.name for g in groups}
+    options = {o.id: o.name for g in groups for o in g.options}
+    out = []
+    for row in sorted((r for r in rows if r.options), key=lambda r: (len(r.options), r.sku.casefold(), r.id)):
+        chosen = sorted(row.groups.items(), key=lambda item: order.get(item[1], len(order)))
+        out.append(
+            ProductSkuOut(
+                id=row.id,
+                sku=row.sku,
+                options=[
+                    CombinationChoiceOut(group_id=g, group=names.get(g, ""), option_id=o, option=options.get(o, ""))
+                    for o, g in chosen
+                ],
+            )
+        )
+    return out
+
+
 async def _response(db: AsyncSession, product: Product, *, reload_links: bool = False) -> ProductResponse:
     return _masked(await _full_response(db, product, reload_links=reload_links), await workshop_view())
 
@@ -511,6 +524,9 @@ async def _full_response(db: AsyncSession, product: Product, *, reload_links: bo
     # neither: ``_get`` already eager-loaded all four.
     if reload_links or set(links) & sqla_inspect(product).unloaded:
         await db.refresh(product, links)
+    # The product's SKU is a column property: a row flushed in this request never loaded it.
+    if "sku" in sqla_inspect(product).unloaded:
+        await db.refresh(product, ["sku"])
     created_at, updated_at = await _timestamps(db, product)
     # ONE ledger read per response, feeding both the per-part balance and the
     # kit count — the two are the same numbers asked twice, and reading them
@@ -550,6 +566,7 @@ async def _full_response(db: AsyncSession, product: Product, *, reload_links: bo
         # unchanged draft then deleted it.
         variant_groups=await _variant_groups_out(db, groups),
         variants_revision=product_variants.revision(groups),
+        skus=await _skus_out(db, product.id, groups),
         library_file_ids=sorted(f.id for f in product.library_files),
         library_folder_ids=sorted(f.id for f in product.library_folders),
         units_printed_total=await units_printed_total(db, product.id),
@@ -719,7 +736,7 @@ def _word_matches(word: str, name_visible):
 
     fields = [
         like(Product.name),
-        like(Product.sku),
+        product_skus.matches(needle),
         like(Product.version),
         like(ProductCategory.name),
         exists().where(ProductPart.product_id == Product.id, like(ProductPart.name)),
@@ -1110,7 +1127,7 @@ def _part_word_matches(word: str, name_visible):
     fields = [
         ProductPart.name.ilike(needle, escape="\\"),
         Product.name.ilike(needle, escape="\\"),
-        Product.sku.ilike(needle, escape="\\"),
+        product_skus.matches(needle),
         exists().where(
             ProductPlate.product_id == Product.id,
             LibraryFile.id == ProductPlate.library_file_id,
@@ -1260,7 +1277,7 @@ async def create_product(
     db.add(product)
     await db.flush()
     await _apply_catalog_fields(db, product, data.model_dump(include=set(CATALOG_FIELDS)))
-    await _flush_catalog(db)
+    await db.flush()
     return await _response(db, product)
 
 
@@ -1431,7 +1448,7 @@ async def update_product(
     await _apply_catalog_fields(db, product, data.model_dump(include=data.model_fields_set & set(CATALOG_FIELDS)))
     for field_name in data.model_fields_set - set(CATALOG_FIELDS):  # explicit null clears; absent leaves alone
         setattr(product, field_name, getattr(data, field_name))
-    await _flush_catalog(db)
+    await db.flush()
     return await _response(db, product)
 
 
@@ -2155,6 +2172,57 @@ async def delete_variant_option(
         await product_variants.delete_option(db, product.id, group_id, option_id)
     except product_variants.VariantError as e:
         raise _variant_refusal(e) from e
+    return await _response(db, product)
+
+
+@router.post("/{product_id}/skus", response_model=ProductResponse)
+@part_images.attach
+async def create_product_sku(
+    product_id: int,
+    data: ProductSkuIn,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
+):
+    """A SKU of a combination of the product's variants (spec workshop-variant-skus, rule 7)."""
+    product = await _get(db, product_id)
+    try:
+        await product_skus.create(db, product.id, data.sku, data.option_ids)
+    except product_skus.SkuError as e:
+        raise _sku_refusal(e) from e
+    return await _response(db, product)
+
+
+@router.patch("/{product_id}/skus/{sku_id}", response_model=ProductResponse)
+@part_images.attach
+async def update_product_sku(
+    product_id: int,
+    sku_id: int,
+    data: ProductSkuPatch,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
+):
+    product = await _get(db, product_id)
+    try:
+        await product_skus.update(db, product.id, sku_id, sku=data.sku, option_ids=data.option_ids)
+    except product_skus.SkuError as e:
+        raise _sku_refusal(e) from e
+    return await _response(db, product)
+
+
+@router.delete("/{product_id}/skus/{sku_id}", response_model=ProductResponse)
+@part_images.attach
+async def delete_product_sku(
+    product_id: int,
+    sku_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
+):
+    """Refused when it would leave two others equally specific (rule 8)."""
+    product = await _get(db, product_id)
+    try:
+        await product_skus.delete(db, product.id, sku_id)
+    except product_skus.SkuError as e:
+        raise _sku_refusal(e) from e
     return await _response(db, product)
 
 

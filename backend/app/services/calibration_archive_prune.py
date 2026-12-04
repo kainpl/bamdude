@@ -21,8 +21,10 @@ a failed download); the row's terminal status is what keeps it out of the downlo
 recovery, which looks only at ``printing`` rows.
 
 The file goes the reference-counted way the archive delete uses: ``file_path`` is
-cleared and committed under the file's reference scope, the references are counted
-again in a fresh scope, and only an unreferenced file is removed — confined to the
+cleared and committed under the file's reference scope — entered under the archive's
+guard and its row ``FOR UPDATE``, last of the prune's locks — the references are counted
+again in a fresh scope holding no database lock (the post-commit check's shape), and
+only an unreferenced file is removed — confined to the
 archive root, with its ``.md5`` sidecars; the folder only when empty. The row stays.
 """
 
@@ -75,10 +77,23 @@ async def session_ended(session_id: int) -> None:
 async def _prune_if_due(archive_id: int) -> bool:
     """Prune when both facts hold and the row is over. True when this call cleared the row's 3MF."""
     from backend.app.models.calibration_session import CalibrationSession
-    from backend.app.services.archive_write_scope import archive_file_reference_scope, archive_write_scope
+    from backend.app.services.archive_write_scope import (
+        archive_file_reference_scope,
+        archive_write_scope,
+        locked_print,
+    )
 
     async with database.async_session() as db, archive_write_scope(db, archive_id):
-        archive = await db.get(PrintArchive, archive_id, populate_existing=True)
+        # The row is held before the file-path lock (A26 / L0(d)): a taker of that lock takes every row
+        # lock first, as the attach does, and writes under it only what it already holds.
+        archive = await locked_print(
+            db,
+            archive_id,
+            select(PrintArchive)
+            .where(PrintArchive.id == archive_id)
+            .with_for_update()
+            .execution_options(populate_existing=True),
+        )
         if (
             archive is None
             or archive_listing.is_listed(archive)

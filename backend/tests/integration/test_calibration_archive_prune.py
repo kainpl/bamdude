@@ -113,3 +113,26 @@ async def test_a_shared_file_stays_on_disk(db_session, archive_factory, printer_
     assert (await _row(db_session, archive.id)).file_path == ""
     assert path.exists()  # the twin still points at it
     assert (await _row(db_session, twin.id)).file_path
+
+
+async def test_the_prune_holds_its_row_before_the_path_lock(db_session, archive_factory, printer_factory, monkeypatch):
+    """A26 / L0(d): a taker of the file-path lock holds every row lock first (as the attach does), so its
+    own archive row is ``FOR UPDATE`` before it enters the path lock."""
+    from backend.app.core.lock_ledger import ledger
+    from backend.app.services import archive_write_scope
+
+    printer = await printer_factory()
+    session = await _session(db_session, printer.id, "saved")
+    archive, _ = await _calibration_row(
+        db_session, archive_factory, printer.id, session.id, extra_data={calibration_archive_prune.USAGE_CLOSED: True}
+    )
+    real = archive_write_scope.archive_file_reference_scope
+    held_on_entry = []
+
+    def spy(db, file_path):
+        held_on_entry.append(ledger(db).holds("print_archives", archive.id))
+        return real(db, file_path)
+
+    monkeypatch.setattr(archive_write_scope, "archive_file_reference_scope", spy)
+    assert await calibration_archive_prune._prune_if_due(archive.id) is True
+    assert held_on_entry[0] is True  # the prune's own row; the post-commit check holds none

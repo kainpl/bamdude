@@ -5,6 +5,7 @@ import pytest
 
 from backend.app.models.product import Product, ProductPart
 from backend.app.services import finished_stock, part_stock
+from backend.tests.fixtures.product_skus import give_sku
 
 pytestmark = pytest.mark.integration
 
@@ -14,11 +15,12 @@ async def shelves(db_session):
     """Lamp: a position of 2 free, «shade» ×3, «base» ×0, a purchased «bolt».
     Vase: a position of 2, both held without an order; nothing else.
     Cup: nothing at all."""
-    lamp = Product(name="Lamp", sku="LMP-1", sku_key="lmp-1")
+    lamp = Product(name="Lamp")
     vase = Product(name="Vase")
     cup = Product(name="Cup")
     db_session.add_all([lamp, vase, cup])
     await db_session.flush()
+    await give_sku(db_session, lamp, "LMP-1")
     shade = ProductPart(product_id=lamp.id, kind="printed", name="shade", name_key="shade", qty_per_unit=1)
     base = ProductPart(product_id=lamp.id, kind="printed", name="base", name_key="base", qty_per_unit=1)
     bolt = ProductPart(product_id=lamp.id, kind="purchased", name="bolt", name_key="bolt", qty_per_unit=1)
