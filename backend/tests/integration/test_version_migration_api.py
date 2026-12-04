@@ -136,3 +136,27 @@ async def test_jobs_on_printers_outside_the_callers_scope_are_counted_not_listed
     body = resp.json()
     assert [(j["table"], j["id"]) for j in body["jobs"]] == [("print_queue", seen.id)]
     assert body["hidden_jobs"] == 1
+
+
+async def test_order_figures_need_the_right_to_read_orders(async_client, db_session, sessions):  # noqa: F811
+    """An order line's need and what moving would add or remove are order figures: a caller who may move the queue
+    but not read orders sees the jobs, never the lines."""
+    jwt, _uid = await _make_user(
+        async_client,
+        username="migration_no_order_reader",
+        permissions=["library:read_all", "queue:read", "queue:update_all"],
+    )
+    file = await a_file(db_session, NEW, previous=OLD, pairs={"1": 1})
+    source = await old_source(db_session, OLD)
+    line = await a_line(db_session, file, 4)
+    job = auto_row(file, source, line=line)
+    db_session.add(job)
+    await db_session.commit()
+
+    resp = await async_client.post(url(file, "preview"), json={}, headers={"Authorization": f"Bearer {jwt}"})
+    admin = await async_client.post(url(file, "preview"), json={})
+
+    assert resp.status_code == 200, resp.text
+    assert [j["id"] for j in resp.json()["jobs"]] == [job.id]
+    assert resp.json()["lines"] == []
+    assert admin.json()["lines"] != []

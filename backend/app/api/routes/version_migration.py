@@ -13,7 +13,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.api.routes._workshop_rights import ensure_consequence
+from backend.app.api.routes._workshop_rights import GATES, ensure_consequence
 from backend.app.core.auth import (
     RequestCredentials,
     request_credentials,
@@ -83,6 +83,7 @@ async def preview_migration(
     db: AsyncSession = Depends(get_db),
     read: tuple[User | None, bool] = Depends(_READ),
     update: tuple[User | None, bool] = Depends(_QUEUE_UPDATE),
+    creds: RequestCredentials = Depends(request_credentials),
 ) -> MigrationPreviewOut:
     """What moving the file's waiting work to its current bytes (or to ``replacement_file_id``) would do."""
     await _visible(db, file_id, read)
@@ -93,7 +94,10 @@ async def preview_migration(
     # ``not_in_scope``) and is only counted here, not named.
     scope = request_printer_scope(request)
     shown = [job for job in out.jobs if job.table != "print_queue" or allows(scope, job.printer_id)]
-    return out.model_copy(update={"jobs": shown, "hidden_jobs": len(out.jobs) - len(shown)})
+    # An order line's need and what moving would add or remove are order figures: only for a reader of orders (the
+    # jobs' own line ids are what the queue already shows).
+    lines = out.lines if await creds.allows(GATES[Permission.ORDERS_READ]) else []
+    return out.model_copy(update={"jobs": shown, "hidden_jobs": len(out.jobs) - len(shown), "lines": lines})
 
 
 async def _ensure_consequences(
