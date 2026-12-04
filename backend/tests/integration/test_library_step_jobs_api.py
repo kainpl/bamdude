@@ -57,17 +57,26 @@ async def jobs():
         perform.hold.set()  # a failed test never leaves a handed-off attempt for the stop to wait on
 
 
-async def _file(db, n: int, *, file_type="step", owner=None, thumbnail=None, folder_id=None, trashed=False):
+async def _file(
+    db, n: int, *, file_type="step", owner=None, thumbnail=None, folder_id=None, trashed=False, mesh=None, **extra
+):
+    """``mesh``: "ready" (a valid view mesh for the row's bytes) or "stale" (one made for other bytes)."""
+    from backend.app.services.library_view_mesh import identity_for
+
+    file_hash = extra.pop("file_hash", f"{n:064x}")
     row = LibraryFile(
         filename=f"part{n}.{file_type}",
         file_path=f"library/part{n}.{file_type}",
         file_type=file_type,
-        file_size=100,
-        file_hash=f"{n:064x}",
+        file_size=extra.pop("file_size", 100),
+        file_hash=file_hash,
         thumbnail_path=thumbnail,
         folder_id=folder_id,
         created_by_id=owner.id if owner else None,
         deleted_at=datetime.now(timezone.utc) if trashed else None,
+        view_mesh_path=f"library/thumbnails/{n}.stl" if mesh else None,
+        view_mesh_identity=identity_for(file_hash if mesh == "ready" else "f" * 64) if mesh else None,
+        **extra,
     )
     db.add(row)
     await db.commit()
@@ -150,7 +159,7 @@ async def test_all_missing_is_read_as_keyset_pages_of_q_step_files_only(async_cl
     jobs.perform.hold.clear()  # nothing finishes: the pages are what is read, whatever the queue answers
     steps = [await _file(db_session, n) for n in range(1, QUEUE_LIMIT + 4)]
     await _file(db_session, 100, file_type="stl")
-    await _file(db_session, 101, thumbnail="thumbs/has.png")
+    await _file(db_session, 101, thumbnail="thumbs/has.png", mesh="ready")  # nothing missing: never read
     first = (await async_client.post(URL, json={"all_missing": True})).json()
     assert [item["file_id"] for item in first["results"]] == [row.id for row in steps[:QUEUE_LIMIT]]
     assert first["next_after_id"] == steps[QUEUE_LIMIT - 1].id
@@ -158,6 +167,28 @@ async def test_all_missing_is_read_as_keyset_pages_of_q_step_files_only(async_cl
     assert [item["file_id"] for item in second["results"]] == [row.id for row in steps[QUEUE_LIMIT:]]
     assert second["next_after_id"] is None
     assert {item["error_code"] for item in second["results"]} == {"queue_full"}  # Q pending: refused, not dropped
+    jobs.perform.hold.set()
+
+
+@pytest.mark.asyncio
+async def test_all_missing_picks_missing_or_stale_mesh(async_client, db_session, jobs):
+    """ "Generate missing" also prepares a STEP file's view mesh where it is missing or stale (spec V4); a row the
+    queue would refuse for its size or its hash is not picked for a mesh alone. Its PostgreSQL twin is in
+    ``test_library_step_jobs_postgres`` (Review Focus 5: a concatenation with NULL neither drops nor adds a row)."""
+    from backend.app.services.preview_protocol import STEP_INPUT_BYTES
+
+    jobs.perform.hold.clear()
+    no_png = await _file(db_session, 1)
+    no_mesh = await _file(db_session, 2, thumbnail="thumbs/2.png")
+    stale = await _file(db_session, 3, thumbnail="thumbs/3.png", mesh="stale")
+    await _file(db_session, 4, thumbnail="thumbs/4.png", mesh="ready")
+    await _file(db_session, 5, thumbnail="thumbs/5.png", file_size=STEP_INPUT_BYTES + 1)
+    await _file(db_session, 6, thumbnail="thumbs/6.png", file_hash=None)
+    null_identity = await _file(db_session, 7, thumbnail="thumbs/7.png", mesh="ready")
+    null_identity.view_mesh_identity = None
+    await db_session.commit()
+    body = (await async_client.post(URL, json={"all_missing": True})).json()
+    assert [item["file_id"] for item in body["results"]] == [no_png.id, no_mesh.id, stale.id, null_identity.id]
     jobs.perform.hold.set()
 
 

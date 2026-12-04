@@ -11,7 +11,7 @@ A receipt id or epoch is no right to anything: every answer is decided again her
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth import (
@@ -131,7 +131,10 @@ async def create_thumbnail_jobs(
         if body.folder_id is not None:
             query = query.where(LibraryFile.folder_id == body.folder_id)
         if body.all_missing:
-            query = query.where(LibraryFile.thumbnail_path.is_(None))
+            from backend.app.services.library_view_mesh import needs_view_mesh
+
+            # a STEP file without a picture, or without a valid view mesh (spec step-3d-viewer-mesh, V4)
+            query = query.where(or_(LibraryFile.thumbnail_path.is_(None), needs_view_mesh()))
         selected = list(
             (await db.execute(query.where(LibraryFile.id > body.after_id).order_by(LibraryFile.id).limit(page + 1)))
             .scalars()
