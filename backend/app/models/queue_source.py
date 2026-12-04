@@ -37,7 +37,7 @@ that pass matches by name, and an unnamed CHECK is silently skipped.
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Index, Integer, String, UniqueConstraint, func
+from sqlalchemy import JSON, CheckConstraint, DateTime, Index, Integer, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.core.database import Base
@@ -98,3 +98,10 @@ class QueueSource(Base):
     #: When the last owner was last seen to have let go. A hint for the GC's
     #: grace window, never on its own a licence to unlink (§9).
     unreferenced_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    #: The captured file's ``file_metadata`` as the library extractor reads it (plates, objects, filaments,
+    #: model, nozzle, time, grams) — so the plan counts a queued job by the bytes it will print
+    #: (spec library-file-new-version r3, §3). ``None`` until described; written only by
+    #: ``services/queue_sources.py``.
+    plate_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: ``library_file_preparation.EXTRACTION_VERSION`` the metadata was read with.
+    metadata_version: Mapped[int | None] = mapped_column(Integer, nullable=True)

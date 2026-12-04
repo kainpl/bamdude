@@ -444,6 +444,7 @@ def import_all_models() -> None:
         library_file_makerworld_meta,
         library_file_note,
         library_file_photo,
+        library_file_version,
         library_scan,
         line_config,
         local_preset,

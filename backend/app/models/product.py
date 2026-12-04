@@ -102,6 +102,10 @@ class Product(Base):
     # anyway; ``product_sync.purge_file_product_links`` nulls it in code.
     origin_file_id: Mapped[int | None] = mapped_column(ForeignKey("library_files.id"), nullable=True)
     origin_plate_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # spec library-file-new-version r3, §2/§5: a new version of one of this product's files changed its
+    # parts without the operator's word ("parts_changed") or left a plate unpaired ("pairing_needed").
+    # ``{"kind", "library_file_id", "at"}``; the operator clears it. Order lines show their product's notice.
+    version_notice: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # spec workshop-product-catalog, rules 1 and 14–15: the operator's catalog
     # fields. ``sku_key`` is ``sku_key(sku)`` — unique when set, computed in Python;
     # wide enough for casefold(), which may lengthen a 64-character SKU threefold.
