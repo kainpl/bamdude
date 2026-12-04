@@ -105,6 +105,23 @@ export function StockPicker({
     onChange(next);
   };
 
+  const pageItems = shelves.data?.items ?? [];
+  const pageChoices = pageItems.map((product) => ({ product, choices: choicesOf(product, purpose, t) }));
+  const pageKeys = pageChoices.flatMap(({ choices }) => choices.map((choice) => choice.key));
+  const pageAll = pageKeys.length > 0 && pageKeys.every((key) => selection.has(key));
+  const pageSome = pageKeys.some((key) => selection.has(key));
+  /** «Select all on this page» (spec item 23): every row of the products on screen. */
+  const togglePage = (on: boolean) => {
+    const next = new Map(selection);
+    for (const { product, choices } of pageChoices) {
+      for (const choice of choices) {
+        if (on && !next.has(choice.key)) next.set(choice.key, pick(product, choice));
+        if (!on) next.delete(choice.key);
+      }
+    }
+    onChange(next);
+  };
+
   const picked = [...selection.entries()];
   const units = picked.reduce((sum, [, row]) => sum + (qtyValid(row) ? (row.qty as number) : 0), 0);
 
@@ -121,6 +138,20 @@ export function StockPicker({
         }}
         className={FIELD_CLASS}
       />
+      {pageKeys.length > 0 && (
+        <label className="flex items-center gap-2 text-sm text-bambu-gray-light">
+          <input
+            type="checkbox"
+            checked={pageAll}
+            ref={(el) => {
+              if (el) el.indeterminate = pageSome && !pageAll;
+            }}
+            disabled={disabled}
+            onChange={() => togglePage(!pageAll)}
+          />
+          {t('stock.batch.selectPage')}
+        </label>
+      )}
       <div className="max-h-72 overflow-y-auto rounded-lg border border-bambu-dark-tertiary" data-testid="stock-picker-shelves">
         {shelves.isError && !shelves.isFetching ? (
           <div className="p-3">
@@ -190,7 +221,7 @@ export function StockPicker({
 
       <section aria-label={t('stock.batch.pickedTitle')} data-testid="stock-picker-picked">
         <h3 className="mb-1 text-sm font-medium text-white">
-          {t('stock.batch.picked', { rows: picked.length, units })}
+          {t('stock.batch.picked', { count: picked.length, units })}
         </h3>
         {picked.length === 0 ? (
           <p className="text-sm text-bambu-gray">{t('stock.batch.noneYet')}</p>

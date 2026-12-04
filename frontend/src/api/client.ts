@@ -774,10 +774,10 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
   if (code === 'stock_changed' && Array.isArray(detail?.rows)) {
     refusal.stockRows = (detail.rows as unknown[]).flatMap((entry): StockChangedRow[] => {
       if (!entry || typeof entry !== 'object') return [];
-      const { kind, id, expected, current } = entry as Record<string, unknown>;
+      const { kind, id, from_reserve, expected, current } = entry as Record<string, unknown>;
       if ((kind !== 'item' && kind !== 'part') || typeof id !== 'number') return [];
       if (typeof expected !== 'number' || typeof current !== 'number') return [];
-      return [{ kind, id, expected, current }];
+      return [{ kind, id, from_reserve: from_reserve === true, expected, current }];
     });
   }
   if (code === 'spool_in_use' && Array.isArray(detail?.reasons)) {
@@ -4651,6 +4651,8 @@ export interface StockBatchLine {
 export interface StockChangedRow {
   kind: 'item' | 'part';
   id: number;
+  /** A position's «from reserve» row — told apart from its free row. */
+  from_reserve: boolean;
   expected: number;
   current: number;
 }

@@ -47,6 +47,28 @@ describe('WriteOffDialog', () => {
     expect(screen.getByText('Picked: 2 rows, 7 pcs')).toBeInTheDocument();
   });
 
+  it('«select all on this page» ticks every row of the page, and again clears them (spec item 23)', async () => {
+    vi.spyOn(api, 'getStockPickable').mockResolvedValue({
+      ...shelves,
+      items: [
+        ...shelves.items,
+        {
+          product_id: 2,
+          product_name: 'Lamp',
+          sku: null,
+          rows: [{ kind: 'part', id: 21, label: 'shade', configuration: null, free: 2, manual_reserved: 0 }],
+        },
+      ],
+      meta: { ...shelves.meta, total: 2 },
+    });
+    render(<WriteOffDialog onClose={() => {}} />);
+    const all = await screen.findByRole('checkbox', { name: 'Select all on this page' });
+    fireEvent.click(all);
+    expect(screen.getByText('Picked: 3 rows, 9 pcs')).toBeInTheDocument();
+    fireEvent.click(all);
+    expect(screen.queryByText(/Picked: [1-9]/)).toBeNull();
+  });
+
   it('waits for a reason, then sends every row with what it showed', async () => {
     render(<WriteOffDialog onClose={() => {}} />);
     fireEvent.click(await screen.findByRole('checkbox', { name: /Pipe/ }));
@@ -79,7 +101,7 @@ describe('WriteOffDialog', () => {
   it('a changed shelf keeps the dialog, reads the shelves again and marks the rows with their new figures', async () => {
     const refusal = new ApiError('Stock changed since it was read', 409);
     refusal.code = 'stock_changed';
-    refusal.stockRows = [{ kind: 'part', id: 11, expected: 4, current: 1 }];
+    refusal.stockRows = [{ kind: 'part', id: 11, from_reserve: false, expected: 4, current: 1 }];
     create.mockRejectedValueOnce(refusal);
     const pickable = vi.spyOn(api, 'getStockPickable');
     const onClose = vi.fn();

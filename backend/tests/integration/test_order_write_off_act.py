@@ -86,6 +86,23 @@ async def test_an_order_write_off_opens_one_act(db_session, shop):
 
 
 @pytest.mark.asyncio
+async def test_a_refused_seal_is_the_batch_refusal(db_session, shop, monkeypatch):
+    # Final review M7: the act's sealing refusal is the batch's answer, as its opening is —
+    # never an unhandled error (a 500).
+    from backend.app.services import stock_write_offs
+
+    async def refuse(*_a, **_k):
+        raise stock_write_offs.StockWriteOffError("A write-off act is sealed once", 409)
+
+    monkeypatch.setattr(stock_write_offs, "seal", refuse)
+    line = await _line(db_session, shop, quantity=2)
+    await _print(db_session, shop, line, flask=2, cap=2)
+    with pytest.raises(order_fulfilment.FulfilmentError) as e:
+        await _apply(db_session, shop, [LineRequest(line.id, receive=2, write_off=1)], write_off_note="dropped")
+    assert e.value.status == 409
+
+
+@pytest.mark.asyncio
 async def test_a_batch_without_a_write_off_opens_no_act(db_session, shop):
     line = await _line(db_session, shop, quantity=2)
     await _print(db_session, shop, line, flask=2, cap=2)

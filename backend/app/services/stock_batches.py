@@ -66,6 +66,8 @@ def _check_shape(lines: Sequence[BatchLine], *, issue: bool) -> None:
             raise StockBatchError("A row names a stock position or a part", 422)
         if line.qty < 1:
             raise StockBatchError("Quantity must be at least 1", 422)
+        if line.expected is not None and line.qty > line.expected:
+            raise StockBatchError("A quantity is more than the row shows", 422)
         if line.from_reserve and (line.item_id is None or not issue):
             raise StockBatchError("Only a stock position is issued from its reserve", 422)
         key = ("item", line.item_id, line.from_reserve) if line.item_id is not None else ("part", line.part_id, False)
@@ -107,7 +109,15 @@ async def _lock_and_compare(db: AsyncSession, lines: Sequence[BatchLine]) -> dic
             current = await part_stock.balance_of(db, line.part_id)
             kind, row_id = "part", line.part_id
         if current != line.expected:
-            changed.append({"kind": kind, "id": row_id, "expected": line.expected, "current": current})
+            changed.append(
+                {
+                    "kind": kind,
+                    "id": row_id,
+                    "from_reserve": line.from_reserve,
+                    "expected": line.expected,
+                    "current": current,
+                }
+            )
     if changed:
         raise StockBatchError("Stock changed since it was read", 409, changed)
     return parts

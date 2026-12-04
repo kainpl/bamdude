@@ -67,7 +67,7 @@ describe('IssueDialog', () => {
   it('opened from a position, that position starts picked', async () => {
     render(<IssueDialog initialItem={pipeItem} onClose={() => {}} />);
     expect(await screen.findByLabelText('Quantity: Pipe · SK-0005 · standard')).toHaveValue(null);
-    expect(screen.getByText('Picked: 1 rows, 0 pcs')).toBeInTheDocument();
+    expect(screen.getByText('Picked: 1 row, 0 pcs')).toBeInTheDocument();
   });
 
   it('names its customer — without one the primary waits and says why', async () => {

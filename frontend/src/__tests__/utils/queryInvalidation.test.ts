@@ -203,6 +203,7 @@ describe('invalidateOrderViews', () => {
       'project-fulfilment',
       'stock-write-offs',
       'stock-write-off',
+      'stock-pickable',
     ]);
   });
 

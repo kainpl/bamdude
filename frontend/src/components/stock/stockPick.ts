@@ -20,9 +20,11 @@ export const pickKey = (kind: 'item' | 'part', id: number, fromReserve: boolean)
 export const qtyValid = (row: PickedRow) =>
   row.qty !== '' && Number.isInteger(row.qty) && row.qty >= 1 && row.qty <= row.expected;
 
-/** The selection after a `stock_changed` refusal: each changed row now expects what is there;
- *  a write-off takes it all again, an issue keeps its quantity unless it is now too much; a row
- *  with nothing left leaves the selection. */
+/** The selection after a `stock_changed` refusal: each changed row now expects what is there.
+ *  A write-off row still at everything there follows the shelf; a quantity the operator
+ *  typed — and an issue's — is kept, cut to what is there now (final review I1). A row with
+ *  nothing left leaves the selection. A position's free row and its «from reserve» row are
+ *  told apart (M4). */
 export function applyChangedRows(
   selection: Map<string, PickedRow>,
   rows: StockChangedRow[],
@@ -32,14 +34,20 @@ export function applyChangedRows(
   const changed = new Map<string, StockChangedRow>();
   for (const row of rows) {
     for (const [key, picked] of selection) {
-      if (picked.kind !== row.kind || picked.id !== row.id || picked.expected !== row.expected) continue;
+      if (
+        picked.kind !== row.kind ||
+        picked.id !== row.id ||
+        picked.fromReserve !== row.from_reserve ||
+        picked.expected !== row.expected
+      )
+        continue;
       changed.set(key, row);
       if (row.current <= 0) {
         next.delete(key);
         continue;
       }
-      const qty =
-        mode === 'write_off' ? row.current : picked.qty === '' ? '' : Math.min(picked.qty, row.current);
+      const untouched = mode === 'write_off' && picked.qty === picked.expected;
+      const qty = untouched ? row.current : picked.qty === '' ? '' : Math.min(picked.qty, row.current);
       next.set(key, { ...picked, expected: row.current, qty });
     }
   }

@@ -104,7 +104,7 @@ async def test_a_changed_row_refuses_the_whole_batch(db_session, user):
             actor=user,
         )
     assert e.value.status == 409
-    assert e.value.rows == [{"kind": "item", "id": item.id, "expected": 5, "current": 6}]
+    assert e.value.rows == [{"kind": "item", "id": item.id, "from_reserve": False, "expected": 5, "current": 6}]
     assert await _count(db_session, StockWriteOff) == 0
     assert (await part_stock.balances(db_session, lamp.id))[shade.id] == 2
     assert item.on_hand == 6
@@ -125,6 +125,23 @@ async def test_a_repeated_row_is_refused(db_session, user):
             actor=user,
         )
     assert (e.value.status, str(e.value)) == (422, "A row appears twice")
+    assert (await part_stock.balances(db_session, lamp.id))[shade.id] == 4
+
+
+@pytest.mark.asyncio
+async def test_more_than_the_window_saw_is_refused(db_session, user):
+    # Final review M6: a quantity above what the row showed is the caller's mistake, said
+    # plainly — not the ledger's sentence about a balance below zero.
+    lamp, (shade, _base) = await _product(db_session, "Lamp")
+    await _shelf(db_session, shade, 4)
+    with pytest.raises(StockBatchError) as e:
+        await write_off_batch(
+            db_session,
+            [BatchLine(item_id=None, part_id=shade.id, qty=5, expected=4)],
+            note="x",
+            actor=user,
+        )
+    assert (e.value.status, str(e.value)) == (422, "A quantity is more than the row shows")
     assert (await part_stock.balances(db_session, lamp.id))[shade.id] == 4
 
 
@@ -215,7 +232,7 @@ async def test_issue_from_manual_reserve_compares_the_reserve(db_session, user, 
             note=None,
             actor=user,
         )
-    assert e.value.rows == [{"kind": "item", "id": item.id, "expected": 2, "current": 3}]
+    assert e.value.rows == [{"kind": "item", "id": item.id, "from_reserve": True, "expected": 2, "current": 3}]
     issue = await issue_batch(
         db_session,
         [BatchLine(item.id, None, 2, 3, from_reserve=True)],

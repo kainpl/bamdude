@@ -24,6 +24,7 @@
   "A cell must be at least {} mm on each side.": "Кожна сторона комірки має бути не менша за {} мм.",
   "A client secret is required for an enabled OIDC provider": "Для ввімкненого OIDC-провайдера потрібен секрет клієнта",
   "A note is at most 500 characters": "Примітка — щонайбільше 500 символів",
+  "A quantity is more than the row shows": "Кількість більша, ніж показує рядок",
   "A row appears twice": "Рядок трапляється двічі",
   "A row names a stock position or a part": "Рядок називає складську позицію або деталь",
   "A write-off that takes nothing off has no act": "Списання, яке нічого не списує, не має акта",

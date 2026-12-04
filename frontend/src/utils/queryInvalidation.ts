@@ -218,6 +218,8 @@ export const STOCK_KEYS: readonly (readonly string[])[] = [
   // A write-off from the stock page is an act (spec workshop-write-offs-and-manual-issue).
   ['stock-write-offs'],
   ['stock-write-off'],
+  // The batch windows' picker reads the same shelves (final review I2).
+  ['stock-pickable'],
 ];
 
 export function invalidateStock(qc: QueryClient): void {

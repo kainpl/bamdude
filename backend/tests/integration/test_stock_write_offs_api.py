@@ -53,8 +53,8 @@ def _write_off(shelf, *, item_expected=5, part_expected=3):
     return {
         "note": "flooded",
         "lines": [
-            {"item_id": shelf["item"].id, "qty": 5, "expected": item_expected},
-            {"part_id": shelf["shade"].id, "qty": 3, "expected": part_expected},
+            {"item_id": shelf["item"].id, "qty": min(5, item_expected), "expected": item_expected},
+            {"part_id": shelf["shade"].id, "qty": min(3, part_expected), "expected": part_expected},
         ],
     }
 
@@ -107,7 +107,9 @@ async def test_stock_changed_is_structured(committing_client, shelf):
     assert r.status_code == 409, r.text
     detail = r.json()["detail"]
     assert detail["error"] == "stock_changed"
-    assert detail["rows"] == [{"kind": "item", "id": shelf["item"].id, "expected": 4, "current": 5}]
+    assert detail["rows"] == [
+        {"kind": "item", "id": shelf["item"].id, "from_reserve": False, "expected": 4, "current": 5}
+    ]
     assert (await committing_client.get("/api/v1/stock/write-offs")).json()["items"] == []
 
 

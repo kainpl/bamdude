@@ -275,6 +275,8 @@ describe('FulfilmentDialog · write-offs and closing to stock', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Write off…' }));
     fireEvent.change(screen.getByLabelText('Write off — Pipe'), { target: { value: '1' } });
     expect(screen.getByRole('button', { name: 'Execute' })).toBeDisabled();
+    // The act's reason is at most 500 characters on the server (final review M5).
+    expect(screen.getByLabelText('Write-off reason')).toHaveAttribute('maxLength', '500');
     fireEvent.change(screen.getByLabelText('Write-off reason'), { target: { value: ' dropped ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Execute' }));
     await waitFor(() =>

@@ -739,7 +739,10 @@ async def apply(
                 actor=actor,
             )
     if act is not None:
-        await stock_write_offs.seal(db, act, actor=actor)
+        try:
+            await stock_write_offs.seal(db, act, actor=actor)
+        except stock_write_offs.StockWriteOffError as e:
+            raise FulfilmentError(str(e), e.status) from e
 
     issue = None
     if issuing:
