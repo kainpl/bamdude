@@ -60,6 +60,7 @@ from backend.app.schemas.stock import (
     StockReservationOut,
     StockSummaryOut,
 )
+from backend.app.schemas.stock_batches import PickablePage
 from backend.app.services import (
     combination_gate,
     finished_stock,
@@ -688,6 +689,20 @@ async def get_stock_journal(
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail="Unreadable journal cursor") from e
+
+
+@router.get("/pickable", response_model=PickablePage)
+async def list_pickable(
+    purpose: Literal["write_off", "issue"] = Query(...),
+    q: str | None = Query(None, description="Product name, SKU, part name, SK code"),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(25, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.STOCK_READ),
+):
+    """What the write-off and issue dialogs may pick, paged by product (spec
+    workshop-write-offs-and-manual-issue, item 23)."""
+    return await stock_views.pickable(db, purpose=purpose, q=q, page=page, per_page=per_page)
 
 
 @router.get("/items/{item_id}", response_model=StockItemDetail)

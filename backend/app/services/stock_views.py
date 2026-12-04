@@ -8,18 +8,24 @@ single writer is ``services/part_stock.py``.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
+from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import exists, func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.models.finished_stock import StockItem, StockItemMovement
 from backend.app.models.part_stock import ProductPartStockMovement
 from backend.app.models.product import Product, ProductPart
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
 from backend.app.schemas.product import KitsByOptionOut, ProductPartVariantOut, StockMovementOut
+from backend.app.schemas.stock_batches import PickablePage, PickableProduct, PickableRow
 from backend.app.services import part_stock
+from backend.app.services.entity_codes import id_from_query
+from backend.app.services.finished_stock_views import configuration_refs
 from backend.app.services.line_composition import composition
+from backend.app.services.list_paging import like_contains, page_meta
 
 
 async def kits_by_option(
@@ -160,4 +166,114 @@ def movement_out(
         note=row.note,
         created_by=row.created_by,
         created_at=row.created_at,
+    )
+
+
+# ---------- the dialogs' picker (spec workshop-write-offs-and-manual-issue, item 23) ----------
+
+
+def _held_by_lines():
+    """``item_id → Σ delta_reserved`` of order lines — what the column holds for orders."""
+    return (
+        select(StockItemMovement.item_id, func.sum(StockItemMovement.delta_reserved).label("held"))
+        .where(StockItemMovement.project_line_id.is_not(None))
+        .group_by(StockItemMovement.item_id)
+        .subquery()
+    )
+
+
+def _pickable_item_clause(held, *, issue: bool):
+    """A position with free units — and, for an issue, one with a reserve held without an order."""
+    free = (StockItem.on_hand - StockItem.reserved) > 0
+    if not issue:
+        return free
+    return or_(free, (StockItem.reserved - func.coalesce(held.c.held, 0)) > 0)
+
+
+async def pickable(
+    db: AsyncSession, *, purpose: Literal["write_off", "issue"], q: str | None, page: int, per_page: int
+) -> PickablePage:
+    """Products with something to write off or issue, a page of them, each with all its rows:
+    positions with free units (for an issue also those holding a reserve without an order) and
+    counted parts with a balance. Paged by product, name then id, so a product's rows are never
+    split; a fixed number of statements for a page of any size."""
+    issue = purpose == "issue"
+    held = _held_by_lines()
+    with_items = (
+        select(StockItem.product_id.label("product_id"))
+        .outerjoin(held, held.c.item_id == StockItem.id)
+        .where(_pickable_item_clause(held, issue=issue))
+    )
+    with_parts = (
+        select(ProductPart.product_id.label("product_id"))
+        .join(ProductPartStockMovement, ProductPartStockMovement.product_part_id == ProductPart.id)
+        .where(part_stock.counted_part_clause())
+        .group_by(ProductPart.id, ProductPart.product_id)
+        .having(func.sum(ProductPartStockMovement.delta) > 0)
+    )
+    candidates = union(with_items, with_parts).subquery()
+    query = select(Product).where(Product.id.in_(select(candidates.c.product_id)))
+    if q and q.strip():
+        needle = like_contains(q.strip())
+        matches = [
+            Product.name.ilike(needle, escape="\\"),
+            Product.sku.ilike(needle, escape="\\"),
+            exists(
+                select(ProductPart.id).where(
+                    ProductPart.product_id == Product.id,
+                    part_stock.counted_part_clause(),
+                    ProductPart.name.ilike(needle, escape="\\"),
+                )
+            ),
+        ]
+        item_id = id_from_query("stock_item", q.strip(), require_prefix=True)
+        if item_id is not None:
+            matches.append(Product.id.in_(select(StockItem.product_id).where(StockItem.id == item_id)))
+        query = query.where(or_(*matches))
+    total = await db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    products = (
+        (
+            await db.execute(
+                query.order_by(func.lower(Product.name), Product.id).limit(per_page).offset((page - 1) * per_page)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    product_ids = [product.id for product in products]
+    rows: dict[int, list[PickableRow]] = {product_id: [] for product_id in product_ids}
+    if product_ids:
+        found = (
+            await db.execute(
+                select(StockItem, func.coalesce(held.c.held, 0))
+                .outerjoin(held, held.c.item_id == StockItem.id)
+                .where(StockItem.product_id.in_(product_ids), _pickable_item_clause(held, issue=issue))
+                .order_by(StockItem.id)
+            )
+        ).all()
+        refs = await configuration_refs(db, [item for item, _held in found])
+        for item, by_lines in found:
+            code, configuration = refs[item.id]
+            rows[item.product_id].append(
+                PickableRow(
+                    kind="item",
+                    id=item.id,
+                    label=code,
+                    configuration=configuration,
+                    free=max(item.on_hand - item.reserved, 0),
+                    manual_reserved=max(item.reserved - int(by_lines or 0), 0) if issue else 0,
+                )
+            )
+        balances = await part_stock.balances_for_products(db, product_ids)
+        positive = {pid: n for shelf in balances.values() for pid, n in shelf.items() if n > 0}
+        if positive:
+            for part in (
+                await db.execute(select(ProductPart).where(ProductPart.id.in_(positive)).order_by(ProductPart.id))
+            ).scalars():
+                rows[part.product_id].append(
+                    PickableRow(kind="part", id=part.id, label=part.name, free=positive[part.id])
+                )
+    return PickablePage(
+        items=[PickableProduct(product_id=p.id, product_name=p.name, sku=p.sku, rows=rows[p.id]) for p in products],
+        meta=page_meta(total, page, per_page, False),
     )
