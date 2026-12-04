@@ -1243,6 +1243,8 @@ async def _describe_pass(
         if _describe_failed:
             query = query.where(QueueSource.id.notin_(sorted(_describe_failed)))
         rows = (await db.execute(query)).all()
+    from backend.app.services.library_file_runtime import LibraryFileServiceUnavailable
+
     described = 0
     for source_id, sha256, fmt in rows:
         async with pin(source_id):
@@ -1250,6 +1252,11 @@ async def _describe_pass(
                 meta = await prepare(object_path(sha256, fmt))
             except asyncio.CancelledError:
                 raise
+            except LibraryFileServiceUnavailable:
+                # Not the source's failure: the service is not up (the first pass at start runs before it).
+                # Nothing is set aside; the lifespan wakes the describer once the service has started.
+                logger.info("Queue-source describer waits for the library file service")
+                return 0, described
             except Exception:
                 logger.warning("Queue source %s: its metadata could not be read", source_id, exc_info=True)
                 _describe_failed.add(source_id)

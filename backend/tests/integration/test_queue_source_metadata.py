@@ -171,6 +171,49 @@ async def test_backfill_skips_source_whose_hash_changed_under_it(sessions, tmp_p
     assert (await reread(sessions, source.id)).plate_metadata is None
 
 
+async def test_backfill_waits_for_the_library_file_service(sessions, tmp_path):
+    """At start the describer can run before the library file service is up: that is a wait, not the
+    source's failure — the source is not set aside, and the next pass describes it."""
+    from backend.app.services.library_file_runtime import LibraryFileServiceUnavailable
+
+    path = tmp_path / "a.3mf"
+    make_3mf(path)
+    source = await publish(sessions, path)
+
+    async def not_yet(_path: Path) -> dict:
+        raise LibraryFileServiceUnavailable("library file service unavailable")
+
+    assert await queue_sources.backfill_metadata(session_factory=sessions, prepare=not_yet) == 0
+    assert source.id not in queue_sources._describe_failed
+
+    async def ready(_path: Path) -> dict:
+        return {"plates": PLATES, EXTRACTION_KEY: {"version": EXTRACTION_VERSION, "hash": "x"}}
+
+    assert await queue_sources.backfill_metadata(session_factory=sessions, prepare=ready) == 1
+    assert (await reread(sessions, source.id)).plate_metadata == {"plates": PLATES}
+
+
+def test_the_library_file_service_getter_says_it_is_not_up():
+    from backend.app.services import library_file_runtime
+
+    saved = library_file_runtime.runtime
+    library_file_runtime.runtime = None
+    try:
+        with pytest.raises(library_file_runtime.LibraryFileServiceUnavailable):
+            library_file_runtime.get_library_file_runtime()
+    finally:
+        library_file_runtime.runtime = saved
+
+
+def test_the_describer_is_woken_once_the_library_file_service_is_up():
+    """The describer's first pass runs at start, before the library file service; the lifespan wakes
+    it again right after the service starts."""
+    source = (Path(__file__).resolve().parents[2] / "app" / "main.py").read_text(encoding="utf-8")
+    start = source.index("await start_library_file_runtime(")
+    wake = source.find("wake_describer()", start)
+    assert wake != -1 and wake - start < 600, "wake_describer() must follow start_library_file_runtime()"
+
+
 async def test_only_queue_sources_writes_the_metadata():
     """The column has one writer (inv-queue-job-owns-its-bytes)."""
     root = Path(__file__).resolve().parents[2] / "app"

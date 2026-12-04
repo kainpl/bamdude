@@ -13876,6 +13876,10 @@ async def _application_lifespan(app: FastAPI):
         await start_library_file_runtime(Path(app_settings.base_dir))
     except Exception:
         logging.getLogger(__name__).exception("Library file service unavailable at startup")
+    else:
+        from backend.app.services.queue_sources import wake_describer
+
+        wake_describer()  # its first pass ran before the service was up
     from backend.app.services.printer_file_lanes import printer_file_runtime
 
     # Only lifespan startup reopens printer file admission (a refused restore drain

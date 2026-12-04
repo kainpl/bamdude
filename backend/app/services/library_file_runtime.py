@@ -307,6 +307,10 @@ class LibraryFileRuntime:
 runtime: LibraryFileRuntime | None = None
 
 
+class LibraryFileServiceUnavailable(RuntimeError):
+    """The library file service is not running — not yet started, stopped, or failed to start."""
+
+
 def get_library_file_health():
     return runtime.health() if runtime else {"state": "unavailable", "reason": "not_started"}
 
@@ -332,5 +336,5 @@ async def stop_library_file_runtime():
 
 def get_library_file_runtime() -> LibraryFileRuntime:
     if runtime is None:
-        raise RuntimeError("library file service unavailable")
+        raise LibraryFileServiceUnavailable("library file service unavailable")
     return runtime
