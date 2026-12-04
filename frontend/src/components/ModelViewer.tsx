@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { BoundedStlError, readBoundedStl } from '../utils/boundedStl';
+import { cameraPlanesFor } from '../utils/cameraPlanes';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import JSZip from 'jszip';
 import { Loader2, RotateCcw, ZoomIn, ZoomOut, Box, Grid3x3, Download } from 'lucide-react';
@@ -29,6 +31,23 @@ interface ModelViewerProps {
    *  to "model-preview" when caller didn't pass anything meaningful. */
   exportFilename?: string;
   className?: string;
+  /** Read an STL body under this bound (`readBoundedStl`), aborted when the file changes or the viewer goes —
+   *  a STEP file's view mesh. Without it an STL is read as it always was. */
+  maxTriangles?: number;
+  /** Told why the STL did not load: a refused response with its closed code (`{detail: {error}}`), or a body
+   *  the bound refused (status 200, code `too_large` / `malformed`). */
+  onLoadFailure?: (failure: { status: number; code: string | null }) => void;
+}
+
+/** The closed code of a refused response (`{"detail": {"error": code}}`), else null. */
+async function refusalCode(response: Response): Promise<string | null> {
+  try {
+    const body = await response.json();
+    const detail = body?.detail;
+    return detail && typeof detail === 'object' && typeof detail.error === 'string' ? detail.error : null;
+  } catch {
+    return null;
+  }
 }
 
 interface MeshData {
@@ -644,8 +663,14 @@ export function ModelViewer({
   theme = 'dark',
   exportFilename,
   className = '',
+  maxTriangles,
+  onLoadFailure,
 }: ModelViewerProps) {
   const { t } = useTranslation();
+  const onLoadFailureRef = useRef(onLoadFailure);
+  useEffect(() => {
+    onLoadFailureRef.current = onLoadFailure;
+  }, [onLoadFailure]);
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -781,7 +806,40 @@ export function ModelViewer({
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    if (normalizedType === 'stl') {
+    // A bounded read owns its request: closing the viewer or changing the file aborts it, and a late result is
+    // never applied (spec step-3d-viewer-mesh §8).
+    const bounded = maxTriangles != null ? new AbortController() : null;
+
+    if (normalizedType === 'stl' && bounded && maxTriangles != null) {
+      const signal = bounded.signal;
+      fetch(url, { headers, signal })
+        .then(async (res) => {
+          if (!res.ok) {
+            const code = await refusalCode(res);
+            if (signal.aborted) return null;
+            onLoadFailureRef.current?.({ status: res.status, code });
+            throw new Error(t('modelViewer.errors.failedToLoad'));
+          }
+          return readBoundedStl(res, maxTriangles, signal);
+        })
+        .then((buffer) => {
+          if (signal.aborted || buffer === null) return;
+          const geometry = new STLLoader().parse(buffer);
+          geometry.computeVertexNormals();
+          geometry.rotateX(-Math.PI / 2);
+          setStlGeometry(geometry);
+        })
+        .catch((err) => {
+          if (signal.aborted) return;
+          if (err instanceof BoundedStlError) {
+            onLoadFailureRef.current?.({ status: 200, code: err.code });
+            setError(t('modelViewer.errors.failedToLoad'));
+          } else {
+            setError(err.message);
+          }
+          setLoading(false);
+        });
+    } else if (normalizedType === 'stl') {
       fetch(url, { headers })
         .then((res) => {
           if (!res.ok) throw new Error(t('modelViewer.errors.failedToLoad'));
@@ -858,6 +916,7 @@ export function ModelViewer({
     resizeObserver.observe(container);
 
     return () => {
+      bounded?.abort();
       window.removeEventListener('resize', handleResize);
       resizeObserver.disconnect();
       cancelAnimationFrame(animationId);
@@ -873,7 +932,7 @@ export function ModelViewer({
     // would dispose and recreate the whole renderer on a theme toggle, and reset
     // the camera with it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, buildVolume, fileType, t]);
+  }, [url, buildVolume, fileType, maxTriangles, t]);
 
   useEffect(() => {
     if (!sceneRef.current || !cameraRef.current || !controlsRef.current) return;
@@ -1008,6 +1067,11 @@ export function ModelViewer({
       finalCenter.y + cameraDistance * 0.5,
       finalCenter.z + cameraDistance * 0.7
     );
+    // the planes follow the model, so a STEP assembly of a few metres is not cut off by `far`
+    const planes = cameraPlanesFor(maxDim, cameraDistance);
+    cameraRef.current.near = planes.near;
+    cameraRef.current.far = planes.far;
+    cameraRef.current.updateProjectionMatrix();
     controlsRef.current.target.copy(finalCenter);
     controlsRef.current.update();
 

@@ -72,7 +72,29 @@ describe('useStepThumbnailJobs', () => {
     const { result } = renderHook(() => useStepThumbnailJobs(cb, { pollMs: 10 }));
     act(() => result.current.track(EPOCH, [{ receipt_id: 'r1', file_id: 7 }, { receipt_id: 'r2', file_id: 8 }]));
     await waitFor(() => expect(cb.onExpired).toHaveBeenCalledTimes(2));
+    expect(cb.onExpired).toHaveBeenCalledWith(7, 'gone');
+    expect(cb.onExpired).toHaveBeenCalledWith(8, 'gone');
     expect(result.current.activeFileIds.size).toBe(0);
+  });
+
+  it('a canceled receipt is reported as a failure with its reason, outside the summary', async () => {
+    server.use(
+      http.get(JOBS, () =>
+        answer([
+          { receipt_id: 'r1', file_id: 7, state: 'canceled', error_code: null },
+          { receipt_id: 'r2', file_id: 8, state: 'canceled', error_code: 'superseded' },
+        ]),
+      ),
+    );
+    const onSettled = vi.fn();
+    const cb = { ...callbacks(), onSettled };
+    const { result } = renderHook(() => useStepThumbnailJobs(cb, { pollMs: 10 }));
+    act(() => result.current.track(EPOCH, [{ receipt_id: 'r1', file_id: 7 }, { receipt_id: 'r2', file_id: 8 }]));
+    await waitFor(() => expect(cb.onFailed).toHaveBeenCalledTimes(2));
+    expect(cb.onFailed).toHaveBeenCalledWith(7, 'canceled');
+    expect(cb.onFailed).toHaveBeenCalledWith(8, 'superseded');
+    expect(onSettled).not.toHaveBeenCalled(); // the page's toasts stay as they were
+    await waitFor(() => expect(result.current.activeFileIds.size).toBe(0));
   });
 
   it('reports everything one poll ended together, once', async () => {
@@ -123,7 +145,7 @@ describe('useStepThumbnailJobs', () => {
     const cb = callbacks();
     const { result } = renderHook(() => useStepThumbnailJobs(cb, { pollMs: 10 }));
     act(() => result.current.track(EPOCH, [{ receipt_id: 'r1', file_id: 7 }]));
-    await waitFor(() => expect(cb.onExpired).toHaveBeenCalledWith(7));
+    await waitFor(() => expect(cb.onExpired).toHaveBeenCalledWith(7, 'missing'));
     expect(cb.onSucceeded).not.toHaveBeenCalled();
     expect(cb.onFailed).not.toHaveBeenCalled();
   });
@@ -146,7 +168,7 @@ describe('useStepThumbnailJobs', () => {
     const { result } = renderHook(() => useStepThumbnailJobs(cb, { pollMs: 10, maxMs: 60 }));
     act(() => result.current.track(EPOCH, [{ receipt_id: 'r1', file_id: 7 }]));
     await waitFor(() => {
-      expect(cb.onExpired).toHaveBeenCalledWith(7);
+      expect(cb.onExpired).toHaveBeenCalledWith(7, 'timed_out');
       expect(result.current.activeFileIds.size).toBe(0);
     });
   });
@@ -210,7 +232,7 @@ describe('useStepThumbnailJobs', () => {
     let code: string | null = null;
     await act(async () => { code = await result.current.cancel(7); });
     expect(code).toBe('job_expired');
-    expect(cb.onExpired).toHaveBeenCalledWith(7);
+    expect(cb.onExpired).toHaveBeenCalledWith(7, 'gone');
     expect(onSettled).toHaveBeenCalledWith({ succeeded: [], failed: [], expired: [7] });
   });
 

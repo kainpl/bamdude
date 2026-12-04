@@ -4,11 +4,12 @@ import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, Box, Code2, Cog, Loader2, Layers, Check, Maximize2, Minimize2, ChevronDown } from 'lucide-react';
 import { Modal } from './Modal';
 import { ModelViewer } from './ModelViewer';
+import { StepViewMeshPane } from './StepViewMeshPane';
 import { GcodePreview } from './GcodePreview';
 import { Button } from './Button';
 import { FullscreenButton } from './FullscreenButton';
 import { useElementFullscreen } from '../hooks/useElementFullscreen';
-import { api, withMediaToken } from '../api/client';
+import { api, withMediaToken, type ViewMeshState } from '../api/client';
 import { desktopSlicersFor, openInSlicer, type SlicerType, isApiSliceableFileType } from '../utils/slicer';
 import { useTheme } from '../contexts/ThemeContext';
 import type { ArchivePlatesResponse, LibraryFilePlatesResponse, PlateMetadata } from '../types/plates';
@@ -39,6 +40,13 @@ interface Capabilities {
   has_source: boolean;
   build_volume: { x: number; y: number; z: number };
   filament_colors: string[];
+  view_mesh?: ViewMeshState;
+}
+
+/** A STEP library file opens in the 3D tab through its view mesh, never as the original (spec step-3d-viewer-mesh §8). */
+function isStepType(fileType: string | undefined): boolean {
+  const normalized = (fileType || '').toLowerCase();
+  return normalized === 'step' || normalized === 'stp';
 }
 
 interface SlicerSplitButtonProps {
@@ -152,7 +160,10 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
   const isLibrary = libraryFileId != null;
   const [activeTab, setActiveTab] = useState<ViewTab | null>(null);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
+  // the capabilities probe failed: a STEP file then explains that instead of guessing its view mesh
+  const [probeFailed, setProbeFailed] = useState(false);
   const [loading, setLoading] = useState(true);
+  const isStepFile = isLibrary && isStepType(fileType);
   const [platesData, setPlatesData] = useState<ArchivePlatesResponse | LibraryFilePlatesResponse | null>(null);
   const [platesLoading, setPlatesLoading] = useState(false);
   const [selectedPlateId, setSelectedPlateId] = useState<number | null>(null);
@@ -177,6 +188,7 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
 
   useEffect(() => {
     setLoading(true);
+    setProbeFailed(false);
 
     // Library + archive both go through the same probe shape now —
     // backend service ``threemf_capabilities`` powers both endpoints,
@@ -213,9 +225,12 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
         // its filename/file_type implies and render with the default
         // bed. Better than blanking the modal entirely on a transient
         // backend error.
+        // A STEP file is never "assumed rendered": the 3D tab says the probe failed and shows no original.
         const normalizedType = (fileType || '').toLowerCase();
-        const fallbackHasModel = normalizedType === '3mf' || normalizedType === 'stl' || normalizedType === 'obj' || normalizedType === 'step' || normalizedType === 'stp';
+        const stepFile = isStepType(normalizedType);
+        const fallbackHasModel = normalizedType === '3mf' || normalizedType === 'stl' || normalizedType === 'obj' || stepFile;
         const fallbackHasGcode = normalizedType === 'gcode' || normalizedType === '3mf';
+        setProbeFailed(true);
         setCapabilities({
           has_model: fallbackHasModel || !fallbackHasGcode,
           has_gcode: fallbackHasGcode,
@@ -834,7 +849,16 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
               </div>
             )}
             <div className="flex-1 min-h-0 overflow-hidden">
-              {isLibrary && hasMultiplePlates && selectedPlateId == null ? (
+              {isStepFile ? (
+                <StepViewMeshPane
+                  fileId={libraryFileId!}
+                  initialState={probeFailed ? 'probe_failed' : (capabilities.view_mesh ?? 'probe_failed')}
+                  buildVolume={capabilities.build_volume}
+                  theme={themeMode}
+                  exportFilename={title}
+                  className="w-full h-full"
+                />
+              ) : isLibrary && hasMultiplePlates && selectedPlateId == null ? (
                 <div className="w-full h-full flex items-center justify-center text-bambu-gray text-sm">
                   {t('modelViewer.pickPlatePrompt', { defaultValue: 'Pick a plate from the panel above to preview it.' })}
                 </div>

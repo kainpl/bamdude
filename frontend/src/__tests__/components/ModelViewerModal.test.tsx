@@ -18,12 +18,16 @@ vi.mock('../../utils/slicer', async () => {
 });
 
 // Mock ModelViewer and GcodeViewer to avoid WebGL/Three.js issues in tests
+const viewerUrls = vi.hoisted(() => [] as string[]);
 vi.mock('../../components/ModelViewer', () => ({
-  ModelViewer: ({ className }: { className?: string }) => (
-    <div data-testid="model-viewer" className={className}>
-      Model Viewer Mock
-    </div>
-  ),
+  ModelViewer: ({ className, url }: { className?: string; url: string }) => {
+    viewerUrls.push(url);
+    return (
+      <div data-testid="model-viewer" className={className}>
+        Model Viewer Mock
+      </div>
+    );
+  },
 }));
 
 vi.mock('../../components/GcodeViewer', () => ({
@@ -519,6 +523,30 @@ describe('ModelViewerModal', () => {
       expect(screen.queryByRole('button', { name: 'More slicer options' })).not.toBeInTheDocument();
       fireEvent.click(primary);
       await waitFor(() => expect(openInSlicer).toHaveBeenCalledWith(expect.any(String), 'orcaslicer'));
+    });
+
+    it('shows a STEP file through its view mesh, never the original', async () => {
+      viewerUrls.length = 0;
+      server.use(
+        http.get('/api/v1/library/files/:id/capabilities', () =>
+          HttpResponse.json({ ...mockCapabilities, has_gcode: false, view_mesh: 'ready' }),
+        ),
+      );
+      render(<ModelViewerModal libraryFileId={5} title="Part.STEP" fileType="step" onClose={mockOnClose} />);
+      expect(await screen.findByTestId('model-viewer')).toBeInTheDocument();
+      expect(viewerUrls.length).toBeGreaterThan(0);
+      for (const url of viewerUrls) expect(url).toBe('/api/v1/library/files/5/view-mesh');
+    });
+
+    it('a failed probe of a STEP file is explained, never rendered from the original', async () => {
+      viewerUrls.length = 0;
+      server.use(
+        http.get('/api/v1/library/files/:id/capabilities', () => HttpResponse.json({ detail: 'boom' }, { status: 500 })),
+      );
+      render(<ModelViewerModal libraryFileId={5} title="part.stp" fileType="stp" onClose={mockOnClose} />);
+      expect(await screen.findByText(i18n.t('modelViewer.stepMesh.probeFailed'))).toBeInTheDocument();
+      expect(screen.queryByTestId('model-viewer')).not.toBeInTheDocument();
+      expect(viewerUrls).toEqual([]);
     });
   });
 

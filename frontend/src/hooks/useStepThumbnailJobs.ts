@@ -18,11 +18,16 @@ export const TRACK_MAX_MS = 40 * 60_000;
 const BATCH = 64;
 const TERMINAL = new Set(['succeeded', 'failed', 'canceled']);
 
+/** Why a receipt stopped being followed: an earlier session's (410, or a cancel the server does not know),
+ *  no longer this caller's to read, or followed past the bound. */
+export type ExpiryReason = 'gone' | 'missing' | 'timed_out';
+
 export interface StepThumbnailCallbacks {
   onSucceeded: (fileId: number) => void;
+  /** A failed job with its closed reason; a canceled one with its own code, else `canceled`. */
   onFailed: (fileId: number, code: string | null) => void;
   /** The job is gone for this caller (earlier session, access lost, bound passed): read the file again. */
-  onExpired: (fileId: number) => void;
+  onExpired: (fileId: number, reason: ExpiryReason) => void;
   /** Everything one poll (or one refused cancel) ended, once — what the operator is told, never one per file. */
   onSettled?: (summary: StepJobSummary) => void;
 }
@@ -88,15 +93,15 @@ export function useStepThumbnailJobs(
     const tick = async () => {
       timer = undefined;
       const summary: StepJobSummary = { succeeded: [], failed: [], expired: [] };
-      const expire = (fileId: number) => {
+      const expire = (fileId: number, reason: ExpiryReason) => {
         summary.expired.push(fileId);
-        callbacksRef.current.onExpired(fileId);
+        callbacksRef.current.onExpired(fileId, reason);
       };
       const now = Date.now();
       for (const [id, item] of tracked.current) {
         if (now - item.since > maxMs) {
           tracked.current.delete(id);
-          expire(item.fileId);
+          expire(item.fileId, 'timed_out');
         }
       }
       const byEpoch = new Map<string, Tracked[]>();
@@ -113,7 +118,7 @@ export function useStepThumbnailJobs(
             if (stopped) return;
             if (error instanceof ApiError && error.status === 410) {
               for (const item of items) {
-                if (tracked.current.delete(item.receiptId)) expire(item.fileId);
+                if (tracked.current.delete(item.receiptId)) expire(item.fileId, 'gone');
               }
               break;
             }
@@ -130,13 +135,17 @@ export function useStepThumbnailJobs(
             } else if (receipt.state === 'failed') {
               summary.failed.push({ fileId: item.fileId, code: receipt.error_code });
               callbacksRef.current.onFailed(item.fileId, receipt.error_code);
+            } else {
+              // canceled by someone else (a newer job for the same bytes, a cleanup): the caller learns it, the
+              // page's summary does not count it as a failure
+              callbacksRef.current.onFailed(item.fileId, receipt.error_code ?? 'canceled');
             }
           }
           for (const id of status.missing) {
             const item = tracked.current.get(id);
             if (item) {
               tracked.current.delete(id);
-              expire(item.fileId);
+              expire(item.fileId, 'missing');
             }
           }
         }
@@ -202,7 +211,7 @@ export function useStepThumbnailJobs(
         if (error instanceof ApiError && (error.status === 410 || error.status === 404)) {
           tracked.current.delete(item.receiptId);
           sync();
-          callbacksRef.current.onExpired(fileId);
+          callbacksRef.current.onExpired(fileId, 'gone');
           callbacksRef.current.onSettled?.({ succeeded: [], failed: [], expired: [fileId] });
           return 'job_expired';
         }

@@ -12204,6 +12204,24 @@ export default {
       failedToLoad: 'Failed to load file',
       noMeshes: 'No meshes found in 3MF file',
       unsupportedFormat: 'Unsupported file format'
+    },
+    // A STEP file is shown through the view mesh the server made of it, never the original.
+    stepMesh: {
+      caption: 'View mesh — for looking at, not the print geometry',
+      missing: 'This model has no 3D view yet.',
+      stale: 'The 3D view was made for an earlier version of this file.',
+      tooLarge: 'This model is too large for a 3D view.',
+      sourceUnverified: "This file's contents are not verified yet — scan its folder again.",
+      probeFailed: 'Could not find out whether this model has a 3D view. Close it and open it again.',
+      prepare: 'Prepare 3D',
+      preparing: 'Preparing the 3D view…',
+      prepareNotQueued: 'The 3D view was not queued: {{reason}}',
+      prepareEmpty: 'The server queued nothing for this file.',
+      prepareFailed: 'Preparing the 3D view failed: {{reason}}',
+      prepareCanceled: 'Preparing the 3D view was canceled.',
+      prepareGone: 'The preparation is no longer followed here (the server restarted or your access changed). The file was read again.',
+      prepareTimedOut: 'The preparation took too long to follow. The file was read again.',
+      failedToLoad: 'Could not load the 3D view.'
     }
   },
 
