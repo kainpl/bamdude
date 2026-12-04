@@ -348,3 +348,28 @@ def test_windows_open_file_without_delete_sharing_preserves_previous_state(tmp_p
         assert_original(live)
     finally:
         kernel.CloseHandle(handle)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows natively resolves backslashes")
+def test_restore_normalizes_view_mesh_path(tmp_path):
+    """A STEP view mesh's path is spelled like its picture's in a Windows backup: fixed the same way."""
+    staging = tmp_path / "staging"
+    (staging / "library" / "thumbnails").mkdir(parents=True)
+    (staging / "library" / "thumbnails" / "a.png").write_bytes(b"png")
+    (staging / "library" / "thumbnails" / "a.stl").write_bytes(b"stl")
+    database = tmp_path / "prepared.db"
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(
+            "CREATE TABLE library_files(id INTEGER PRIMARY KEY, file_path TEXT, thumbnail_path TEXT, "
+            "view_mesh_path TEXT, is_external BOOLEAN)"
+        )
+        db.execute(
+            "INSERT INTO library_files VALUES (1, NULL, ?, ?, 0)",
+            (r"library\thumbnails\a.png", r"library\thumbnails\a.stl"),
+        )
+
+    files.normalize_managed_restore_paths(database, staging, settings(tmp_path / "data"))
+
+    with closing(sqlite3.connect(database)) as db:
+        row = db.execute("SELECT thumbnail_path, view_mesh_path FROM library_files").fetchone()
+    assert row == ("library/thumbnails/a.png", "library/thumbnails/a.stl")

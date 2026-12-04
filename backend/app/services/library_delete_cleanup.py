@@ -108,6 +108,7 @@ async def finish(db):
             continue
         candidates = (
             *((removal.thumbnail_path,) if removal.external else (removal.file_path, removal.thumbnail_path)),
+            *((removal.view_mesh_path,) if removal.view_mesh_path else ()),
             *removal.covers,
         )
         try:
@@ -124,7 +125,13 @@ async def finish(db):
                     names = {stored, str(path), path.relative_to(Path(settings.base_dir).resolve()).as_posix()}
                     shared = await check.scalar(
                         select(LibraryFile.id)
-                        .where(or_(LibraryFile.file_path.in_(names), LibraryFile.thumbnail_path.in_(names)))
+                        .where(
+                            or_(
+                                LibraryFile.file_path.in_(names),
+                                LibraryFile.thumbnail_path.in_(names),
+                                LibraryFile.view_mesh_path.in_(names),
+                            )
+                        )
                         .limit(1)
                     )
                     if shared is None:

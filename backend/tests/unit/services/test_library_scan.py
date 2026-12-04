@@ -185,3 +185,47 @@ def test_paths_are_relative_to_the_mount_not_absolute():
     root = Path("/mnt/share")
     rel = str(Path("/mnt/share/models/spools").relative_to(root)).replace("\\", "/")
     assert rel == "models/spools"
+
+
+def _names(walk) -> list[str]:
+    return sorted(entry["name"] for entry in walk if not entry["is_dir"])
+
+
+def test_the_walk_skips_the_excluded_directory_as_root_and_as_a_subdirectory(tmp_path):
+    """The library's thumbnails directory is never scanned: its view meshes and pictures are no one's files (spec
+    step-3d-viewer-mesh §7)."""
+    from backend.app.library_file_service import _walk
+
+    thumbnails = tmp_path / "library" / "thumbnails"
+    thumbnails.mkdir(parents=True)
+    (thumbnails / "mesh.stl").write_bytes(b"x")
+    (thumbnails / "picture.png").write_bytes(b"x")
+    (tmp_path / "library" / "own.stl").write_bytes(b"x")
+    assert _names(_walk(thumbnails, False, exclude=str(thumbnails))) == []
+    assert _names(_walk(tmp_path / "library", False, exclude=str(thumbnails))) == ["own.stl"]
+    assert _names(_walk(tmp_path / "library", False)) == ["mesh.stl", "own.stl", "picture.png"]  # nothing else
+
+
+def test_the_walk_skips_a_second_path_to_the_excluded_directory(tmp_path):
+    """A junction (Windows) or a linked root (POSIX) reaching the thumbnails directory is the same directory:
+    excluded by its resolved path and its (st_dev, st_ino)."""
+    from backend.app.library_file_service import _walk
+
+    thumbnails = tmp_path / "library" / "thumbnails"
+    thumbnails.mkdir(parents=True)
+    (thumbnails / "mesh.stl").write_bytes(b"x")
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    (mount / "own.stl").write_bytes(b"x")
+    second = mount / "pictures"
+    try:
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(thumbnails), str(second))
+        else:
+            second.symlink_to(thumbnails, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"this system cannot make a second path to a directory here: {exc}")
+    assert _names(_walk(mount, False, exclude=str(thumbnails))) == ["own.stl"]
+    assert _names(_walk(second, False, exclude=str(thumbnails))) == []  # the second path as the root itself

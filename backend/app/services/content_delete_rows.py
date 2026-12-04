@@ -36,6 +36,9 @@ class LibraryRemoval:
     thumbnail_path: str | None
     external: bool
     covers: tuple[str, ...] = ()
+    # A STEP file's view mesh in the thumbnails directory: removed after the commit like the picture, for a managed
+    # file and an external one alike (spec step-3d-viewer-mesh §7).
+    view_mesh_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -82,7 +85,14 @@ async def library_rows(db, file: LibraryFile, *, reason=queue_source_release.REA
         select(LibraryFileMakerworldMeta).where(LibraryFileMakerworldMeta.library_file_id == file.id)
     )
     covers = tuple(path for path in (metadata.cover_path, metadata.variant_cover_path) if path) if metadata else ()
-    result = LibraryRemoval(file.id, file.file_path, file.thumbnail_path, bool(file.is_external), covers)
+    result = LibraryRemoval(
+        file.id,
+        file.file_path,
+        file.thumbnail_path,
+        bool(file.is_external),
+        covers,
+        view_mesh_path=file.view_mesh_path,
+    )
     await db.execute(update(PrintArchive).where(PrintArchive.library_file_id == file.id).values(library_file_id=None))
     await queue_source_release.source_purged(db, library_file_ids=[file.id], reason=reason)
     await purge_file_product_links(db, [file.id])

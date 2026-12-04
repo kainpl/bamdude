@@ -85,11 +85,14 @@ async def main(out_dir: Path) -> dict:
         async with database.async_session() as db:
             row = await db.get(LibraryFile, source.id)
             report["thumbnail_path"] = row.thumbnail_path
+            report["view_mesh_path"] = row.view_mesh_path  # the mesh rides the picture's CAS and lease
             report["pngs"] = sorted(p.name for p in get_library_thumbnails_dir().glob("*.png"))
+            report["stls"] = sorted(p.name for p in get_library_thumbnails_dir().glob("*.stl"))
             report["old_file_gone"] = not (library / "after-backup.bin").exists()
             report["step_restored"] = step.is_file()
             report["publication_after_restore"] = await library_preview.generate(db, Source.capture(row))
         report["pngs_after"] = sorted(p.name for p in get_library_thumbnails_dir().glob("*.png"))
+        report["stls_after"] = sorted(p.name for p in get_library_thumbnails_dir().glob("*.stl"))
         report["dialect"] = database.engine.dialect.name
         return report
     finally:
