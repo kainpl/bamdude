@@ -12823,6 +12823,7 @@ async def stop_library_objects_backfill() -> None:
 
 _queue_source_sweep_task: asyncio.Task | None = None
 _queue_source_gc_task: asyncio.Task | None = None
+_queue_source_describe_task: asyncio.Task | None = None
 
 
 async def _queue_source_sweep_once() -> None:
@@ -12880,11 +12881,15 @@ def start_queue_source_collector() -> None:
     ⚠️ The sweep is a task, never a step of the lifespan: it walks the spool and
     can unlink files, and uvicorn must be answering requests before that finishes.
     """
-    global _queue_source_sweep_task, _queue_source_gc_task
+    global _queue_source_sweep_task, _queue_source_gc_task, _queue_source_describe_task
     if _queue_source_sweep_task is None:
         _queue_source_sweep_task = spawn_background_task(_queue_source_sweep_once(), name="queue-source-sweep")
     if _queue_source_gc_task is None:
         _queue_source_gc_task = spawn_background_task(_queue_source_gc_loop(), name="queue-source-gc")
+    if _queue_source_describe_task is None:
+        from backend.app.services.queue_sources import run_metadata_backfill
+
+        _queue_source_describe_task = spawn_background_task(run_metadata_backfill(), name="queue-source-describe")
 
 
 async def stop_queue_source_collector() -> None:
@@ -12894,10 +12899,11 @@ async def stop_queue_source_collector() -> None:
     session and may be mid-unlink, and returning from the lifespan with that in
     flight is how a shutdown ends against a closed engine.
     """
-    global _queue_source_sweep_task, _queue_source_gc_task
-    tasks = [_queue_source_sweep_task, _queue_source_gc_task]
+    global _queue_source_sweep_task, _queue_source_gc_task, _queue_source_describe_task
+    tasks = [_queue_source_sweep_task, _queue_source_gc_task, _queue_source_describe_task]
     _queue_source_sweep_task = None
     _queue_source_gc_task = None
+    _queue_source_describe_task = None
     for task in tasks:
         if task is None:
             continue

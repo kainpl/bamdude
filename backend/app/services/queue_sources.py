@@ -73,6 +73,7 @@ from backend.app.models.queue_source import (
     QueueSource,
 )
 from backend.app.services.backup_files import _signature as _stat_signature, digest
+from backend.app.services.library_file_preparation import EXTRACTION_KEY, EXTRACTION_VERSION
 from backend.app.services.queue_source_descriptor import QueueSourceDescriptor, source_snapshot
 from backend.app.services.swap_compatibility import UNKNOWN_SOURCE, SourceFact, confirm as confirm_swap_fact
 from backend.app.utils.safe_path import PathTraversalError, assert_under, safe_join_under
@@ -416,6 +417,9 @@ def invalidate_receipts() -> int:
     global _epoch
     with _state_lock:
         _epoch += 1
+        # A replaced database reuses source ids: a failure remembered for the old tree says nothing of the new.
+        _describe_failed.clear()
+        wake_describer()
         return _epoch
 
 
@@ -436,6 +440,7 @@ def _reset_state() -> None:
         _backup_pins = 0
         _epoch = 0
         _last_collection = None
+        _describe_failed.clear()
 
 
 def _guard() -> asyncio.Lock:
@@ -1085,6 +1090,10 @@ async def publish(
                     await session.flush()
                 else:
                     row = await _reuse_or_repair(existing, receipt, publication)
+                if row.plate_metadata is None:
+                    # What the bytes hold, for the plan (library-file-new-version §3): copied from a library
+                    # row or a previous version of the same bytes; otherwise the describer reads it later.
+                    await describe_from_library(session, row)
 
                 commit_attempted = False
                 try:
@@ -1131,7 +1140,174 @@ async def publish(
     _unpin_staging(receipt.staging_path)
     # Reuse leaves the staged duplicate behind; an install already moved it.
     await _file_work(_drop, receipt.staging_path)
+    if row.plate_metadata is None:
+        wake_describer()
     return row
+
+
+# --------------------------------------------------------------------------- #
+# What a source holds (spec library-file-new-version r3, §3)
+#
+# The plan counts a queued job by the bytes it will print, so a source carries
+# the file's metadata as the library extractor reads it — plates, their objects,
+# filaments, model, nozzle, time, grams. This module is its only writer
+# (inv-queue-job-owns-its-bytes). A publication copies it from a library row or a
+# previous-version record of the same bytes, without reading the file; whatever
+# is left is read in the background, off the loop, by the library's own
+# extractor, with the blob pinned against the collector.
+# --------------------------------------------------------------------------- #
+
+
+def _described(meta: Any) -> dict | None:
+    """The metadata a source keeps: the library's, without its private ``_``-keys."""
+    if not isinstance(meta, dict):
+        return None
+    return {key: value for key, value in meta.items() if not str(key).startswith("_")}
+
+
+def _extraction_version(meta: Any) -> int:
+    """The extractor version the metadata was read with; ``0`` for a reading older than the marker."""
+    marker = meta.get(EXTRACTION_KEY) if isinstance(meta, dict) else None
+    version = marker.get("version") if isinstance(marker, dict) else None
+    return version if isinstance(version, int) else 0
+
+
+async def describe_from_library(db: AsyncSession, source: QueueSource) -> bool:
+    """Copy the metadata of a library row or a previous version holding the same bytes. No file is read.
+
+    Runs in the caller's transaction (``publish`` calls it under the storage guard). Returns whether it wrote.
+    """
+    from backend.app.models.library import LibraryFile
+    from backend.app.models.library_file_version import LibraryFileVersion
+
+    if source.plate_metadata is not None or source.format != FORMAT_3MF:
+        return False
+    candidates = list(
+        (
+            await db.execute(
+                select(LibraryFile.file_metadata).where(LibraryFile.file_hash == source.sha256).order_by(LibraryFile.id)
+            )
+        ).scalars()
+    ) + list(
+        (
+            await db.execute(
+                select(LibraryFileVersion.file_metadata)
+                .where(LibraryFileVersion.file_hash == source.sha256)
+                .order_by(LibraryFileVersion.id)
+            )
+        ).scalars()
+    )
+    for meta in candidates:
+        described = _described(meta)
+        if described:
+            source.plate_metadata = described
+            source.metadata_version = _extraction_version(meta)
+            return True
+    return False
+
+
+_describe_wake: asyncio.Event | None = None
+#: Sources whose reading failed in this process — not retried until the next start, so one unreadable file
+#: cannot hold the batch every other source is waiting behind.
+_describe_failed: set[int] = set()
+
+
+def wake_describer() -> None:
+    """Ask the background describer for another pass (a publication left a source undescribed)."""
+    if _describe_wake is not None:
+        _describe_wake.set()
+
+
+async def _prepare_with_library_runtime(path: Path) -> dict:
+    from backend.app.services.library_file_runtime import get_library_file_runtime
+
+    prepared = await get_library_file_runtime().prepare(path, root=objects_root(), filename=path.name)
+    return prepared.metadata
+
+
+async def _describe_pass(
+    factory: async_sessionmaker, batch: int, prepare: Callable[[Path], Awaitable[dict]]
+) -> tuple[int, int]:
+    """One batch: ``(sources examined, sources described)``."""
+    async with factory() as db:
+        query = (
+            select(QueueSource.id, QueueSource.sha256, QueueSource.format)
+            .where(
+                QueueSource.plate_metadata.is_(None),
+                QueueSource.state == STATE_READY,
+                QueueSource.format == FORMAT_3MF,
+            )
+            .order_by(QueueSource.id)
+            .limit(batch)
+        )
+        if _describe_failed:
+            query = query.where(QueueSource.id.notin_(sorted(_describe_failed)))
+        rows = (await db.execute(query)).all()
+    described = 0
+    for source_id, sha256, fmt in rows:
+        async with pin(source_id):
+            try:
+                meta = await prepare(object_path(sha256, fmt))
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("Queue source %s: its metadata could not be read", source_id, exc_info=True)
+                _describe_failed.add(source_id)
+                continue
+            async with storage_mutation(), factory() as db:
+                current = await db.get(QueueSource, source_id)
+                kept = _described(meta)
+                if (
+                    current is None
+                    or current.state != STATE_READY
+                    or current.sha256 != sha256
+                    or current.plate_metadata is not None
+                    or not kept
+                ):
+                    if not kept:
+                        _describe_failed.add(source_id)
+                    continue
+                current.plate_metadata = kept
+                current.metadata_version = _extraction_version(meta) or EXTRACTION_VERSION
+                await db.commit()
+                described += 1
+    return len(rows), described
+
+
+async def backfill_metadata(
+    *,
+    session_factory: async_sessionmaker | None = None,
+    batch: int = 20,
+    prepare: Callable[[Path], Awaitable[dict]] | None = None,
+) -> int:
+    """Describe sources that publication could not, one batch; returns how many were described.
+
+    Each source is pinned while its file is read, and written only if it is still the same ready bytes.
+    """
+    factory = session_factory or database.async_session
+    _examined, described = await _describe_pass(factory, batch, prepare or _prepare_with_library_runtime)
+    return described
+
+
+async def run_metadata_backfill() -> None:
+    """The background describer: a pass at start, another whenever a publication leaves a source bare."""
+    global _describe_wake
+    _describe_wake = asyncio.Event()
+    _describe_wake.set()
+    while True:
+        await _describe_wake.wait()
+        _describe_wake.clear()
+        try:
+            while True:
+                examined, _described_count = await _describe_pass(
+                    database.async_session, 20, _prepare_with_library_runtime
+                )
+                if examined == 0:
+                    break
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("Queue-source describer pass failed", exc_info=True)
 
 
 async def _install(receipt: CaptureReceipt, target: Path, publication: _Publication) -> None:

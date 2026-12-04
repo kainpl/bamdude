@@ -327,6 +327,7 @@ def canonical_check_cases():
             {"icon_data": b"x", "icon_content_type": None, "icon_etag": None},
             {"icon_data": None, "icon_content_type": None, "icon_etag": None},
         ),
+        "ck_library_file_versions_origin": ({"origin": "sidecar"}, {"origin": "upload"}),
         "ck_plate_renders_sha256": ({"file_sha256": ""}, {"file_sha256": "a" * 64}),
         "ck_plate_renders_status": ({"status": "bad"}, {"status": "pending"}),
         "ck_plate_renders_phase": ({"phase": "bad"}, {"phase": "render"}),

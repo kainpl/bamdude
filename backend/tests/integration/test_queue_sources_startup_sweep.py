@@ -256,7 +256,8 @@ async def test_the_sweep_does_not_block_the_lifespan(monkeypatch):
     main.start_queue_source_collector()  # must return immediately
 
     await asyncio.wait_for(started.wait(), timeout=5)
-    assert task_registry.active_task_count() == before + 2  # the sweep and the loop
+    # the sweep, the GC loop and the describer (library-file-new-version §3)
+    assert task_registry.active_task_count() == before + 3
     release.set()
     await main.stop_queue_source_collector()
 
