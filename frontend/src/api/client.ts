@@ -386,9 +386,21 @@ export function withStreamToken(url: string): string {
 // two tokens are NOT interchangeable: the camera refuses this one, and every other
 // picture refuses the camera's — so a URL picks by what it serves.
 let mediaToken: string | null = null;
+const mediaTokenListeners = new Set<() => void>();
 
 export function setMediaToken(token: string | null) {
+  if (token === mediaToken) return;
   mediaToken = token;
+  mediaTokenListeners.forEach((listener) => listener());
+}
+
+/** Told when the media token changes — for `useSyncExternalStore`. A queued picture rendered
+ *  before the token waits for it here (`QueuedImg`). */
+export function subscribeMediaToken(listener: () => void): () => void {
+  mediaTokenListeners.add(listener);
+  return () => {
+    mediaTokenListeners.delete(listener);
+  };
 }
 
 export function getMediaToken(): string | null {
@@ -417,6 +429,12 @@ export function withMediaToken(url: string): string {
   if (!mediaToken || !url.startsWith(`${API_BASE}/`)) return url;
   const sep = url.includes('?') ? '&' : '?';
   return `${url}${sep}token=${encodeURIComponent(mediaToken)}`;
+}
+
+/** Whether *url* is an API picture that takes the media token and carries no token yet — one that
+ *  rendered before the token arrived. */
+export function lacksMediaToken(url: string): boolean {
+  return url.startsWith(`${API_BASE}/`) && !isCameraMediaPath(url) && !/[?&]token=/.test(url);
 }
 
 /** `?v=…&size=…` for a part picture: the version first, so the token lands after both. */

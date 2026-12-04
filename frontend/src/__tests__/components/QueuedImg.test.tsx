@@ -10,6 +10,7 @@
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { setMediaToken, withMediaToken } from '../../api/client';
 import { QueuedImg } from '../../components/QueuedImg';
 import { MAX_ACTIVE_PICTURES, PICTURE_SLOT_MS, resetImageQueueForTests } from '../../utils/imageQueue';
 
@@ -50,17 +51,15 @@ function onScreen(elements: Element[], visible = true) {
   });
 }
 
-function List({ ids, firstVersion }: { ids: number[]; firstVersion?: number }) {
+/** Thumbnails as the app's pages render them: the address through `withMediaToken` — bare while
+ *  no media token has arrived, which *bare* forces. */
+function List({ ids, firstVersion, bare }: { ids: number[]; firstVersion?: number; bare?: boolean }) {
   return (
     <>
-      {ids.map((id, index) => (
-        <QueuedImg
-          key={id}
-          data-testid={`pic-${id}`}
-          src={`/api/v1/archives/${id}/thumbnail${index === 0 && firstVersion ? `?v=${firstVersion}` : ''}`}
-          alt=""
-        />
-      ))}
+      {ids.map((id, index) => {
+        const url = `/api/v1/archives/${id}/thumbnail${index === 0 && firstVersion ? `?v=${firstVersion}` : ''}`;
+        return <QueuedImg key={id} data-testid={`pic-${id}`} src={bare ? url : withMediaToken(url)} alt="" />;
+      })}
     </>
   );
 }
@@ -73,12 +72,14 @@ beforeEach(() => {
   FakeIntersectionObserver.reportAtOnce = false;
   vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
   resetImageQueueForTests();
+  setMediaToken('t');
 });
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   resetImageQueueForTests();
+  setMediaToken(null);
 });
 
 const IDS = Array.from({ length: MAX_ACTIVE_PICTURES + 2 }, (_, i) => i + 1);
@@ -89,7 +90,7 @@ describe('QueuedImg', () => {
     const [img] = pictures([1]);
     expect(img.hasAttribute('src')).toBe(false);
     onScreen([img]);
-    expect(img.getAttribute('src')).toBe('/api/v1/archives/1/thumbnail');
+    expect(img.getAttribute('src')).toBe('/api/v1/archives/1/thumbnail?token=t');
   });
 
   it('asks a few at a time, and the next when one loads or fails', () => {
@@ -153,12 +154,12 @@ describe('QueuedImg', () => {
     const [first] = pictures([1]);
     expect(first).toBe(images[0]);
     onScreen([first]);
-    expect(first.getAttribute('src')).toBe('/api/v1/archives/1/thumbnail');
+    expect(first.getAttribute('src')).toBe('/api/v1/archives/1/thumbnail?token=t');
     // Its turn comes after the picture that was waiting before it.
     fireEvent.load(images[1]);
-    expect(first.getAttribute('src')).toBe('/api/v1/archives/1/thumbnail');
+    expect(first.getAttribute('src')).toBe('/api/v1/archives/1/thumbnail?token=t');
     fireEvent.load(images[2]);
-    expect(first.getAttribute('src')).toBe('/api/v1/archives/1/thumbnail?v=2');
+    expect(first.getAttribute('src')).toBe('/api/v1/archives/1/thumbnail?v=2&token=t');
   });
 
   it('keeps its turn through StrictMode’s rehearsal of an unmount — the element never left the page', () => {
@@ -172,10 +173,49 @@ describe('QueuedImg', () => {
     expect(asked(images)).toBe(MAX_ACTIVE_PICTURES);
   });
 
+  it('waits for the media token before it asks a picture rendered without one', () => {
+    setMediaToken(null);
+    FakeIntersectionObserver.reportAtOnce = true; // as a browser does when an element is observed
+    render(<List ids={[1]} bare />);
+    const [img] = pictures([1]);
+    // Asked now, it would be refused (401) and asked again, outside the queue, when the token came.
+    expect(img.hasAttribute('src')).toBe(false);
+
+    act(() => setMediaToken('t'));
+
+    expect(img.getAttribute('src')).toBe('/api/v1/archives/1/thumbnail?token=t');
+  });
+
+  it('keeps a picture asked with the token when its page renders the same address with it', () => {
+    const view = render(<List ids={IDS} bare />);
+    const images = pictures(IDS);
+    onScreen(images);
+    fireEvent.load(images[0]);
+    expect(images[0].getAttribute('src')).toBe('/api/v1/archives/1/thumbnail?token=t');
+    FakeIntersectionObserver.reportAtOnce = true; // a picture watched again is reported on screen at once
+    // The page re-renders and wraps its addresses now; the pictures are not queued again: the next
+    // picture's turn still comes from the next load, and the first keeps the address it loaded with.
+    view.rerender(<List ids={IDS} />);
+    fireEvent.load(images[1]);
+    expect(images[MAX_ACTIVE_PICTURES + 1].hasAttribute('src')).toBe(true);
+    expect(images[0].getAttribute('src')).toBe('/api/v1/archives/1/thumbnail?token=t');
+  });
+
+  it('does not ask a loaded picture again when the token is refreshed', () => {
+    render(<List ids={[1]} bare />);
+    const [img] = pictures([1]);
+    onScreen([img]);
+    fireEvent.load(img);
+
+    act(() => setMediaToken('t2'));
+
+    expect(img.getAttribute('src')).toBe('/api/v1/archives/1/thumbnail?token=t');
+  });
+
   it('shows a picture at once where the browser cannot tell what is on screen', () => {
     vi.unstubAllGlobals();
     vi.stubGlobal('IntersectionObserver', undefined);
     render(<List ids={[1]} />);
-    expect(pictures([1])[0].getAttribute('src')).toBe('/api/v1/archives/1/thumbnail');
+    expect(pictures([1])[0].getAttribute('src')).toBe('/api/v1/archives/1/thumbnail?token=t');
   });
 });
