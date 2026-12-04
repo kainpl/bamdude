@@ -847,6 +847,22 @@
     "ondelete": "SET NULL",
     "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
   },
+  "stock_write_offs.project_id": {
+    "table": "stock_write_offs",
+    "column": "project_id",
+    "nullable": true,
+    "target": "projects.id",
+    "ondelete": "SET NULL",
+    "policy": "Existing project deletion owner: an order's write-off acts stay as documents with the snapshot of the order's code and name; the link is detached in code (stock_write_offs.detach_project). This named edge is not a generic C cascade: stock_write_offs.project_id"
+  },
+  "stock_write_offs.created_by": {
+    "table": "stock_write_offs",
+    "column": "created_by",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
   "user_filament_presets.owner_user_id": {
     "table": "user_filament_presets",
     "column": "owner_user_id",

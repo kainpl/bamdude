@@ -9,9 +9,11 @@ ALLOWED = {APP / "services" / "stock_issues.py", APP / "models" / "stock_issue.p
 _TABLES = {"StockIssue", "StockIssueLine"}
 #: Columns of the note's snapshot and the waybill — assigned only by the writer.
 _COLUMNS = {"waybill", "supplier", "created_by_name", "order_code", "order_name", "units"}
+#: The write-off act keeps a snapshot with the same column names; it may assign them, never the tables.
+_SAME_COLUMNS = {APP / "services" / "stock_write_offs.py"}
 
 
-def _writes(tree: ast.AST) -> list[int]:
+def _writes(tree: ast.AST, *, columns: bool = True) -> list[int]:
     hits = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
@@ -22,7 +24,7 @@ def _writes(tree: ast.AST) -> list[int]:
             elif name in {"insert", "update", "delete"} and node.args and isinstance(node.args[0], ast.Name):
                 if node.args[0].id in _TABLES:
                     hits.append(node.lineno)
-        elif isinstance(node, (ast.Assign, ast.AugAssign)):
+        elif columns and isinstance(node, (ast.Assign, ast.AugAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
                 if isinstance(target, ast.Attribute) and target.attr in _COLUMNS:
@@ -35,7 +37,8 @@ def test_nothing_but_the_writer_writes_issues():
     for path in APP.rglob("*.py"):
         if path in ALLOWED or "migrations" in path.parts:
             continue
-        offenders += [f"{path.relative_to(APP)}:{n}" for n in _writes(ast.parse(path.read_text(encoding="utf-8")))]
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        offenders += [f"{path.relative_to(APP)}:{n}" for n in _writes(tree, columns=path not in _SAME_COLUMNS)]
     assert offenders == []
 
 

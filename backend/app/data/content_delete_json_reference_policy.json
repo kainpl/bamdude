@@ -344,6 +344,16 @@
     "column": "configuration",
     "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
   },
+  "stock_write_offs.supplier": {
+    "table": "stock_write_offs",
+    "column": "supplier",
+    "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
+  },
+  "stock_write_off_lines.configuration": {
+    "table": "stock_write_off_lines",
+    "column": "configuration",
+    "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
+  },
   "swap_source_declaration_audit.jobs": {
     "table": "swap_source_declaration_audit",
     "column": "jobs",

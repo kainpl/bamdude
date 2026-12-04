@@ -1,6 +1,6 @@
 /**
  * «Рух готових» (WS-13 E12 G): one movement of a finished-goods position — receipt,
- * stocktake, reserve, release or issue — in the Workshop dialog, with the active limit
+ * stocktake, reserve or release (an issue is `IssueDialog`'s) — in the Workshop dialog, with the active limit
  * named (R03), a «No choice» group as a configuration of its own (R11) and every number
  * taken from a CURRENT read only (G08 / R04).
  */
@@ -10,8 +10,9 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '../../utils';
 import { api, ApiError } from '../../../api/client';
-import type { StockItemDetail, StockLookup, StockMoveKind } from '../../../api/client';
+import type { StockItemDetail, StockLookup } from '../../../api/client';
 import { StockMoveDialog } from '../../../components/stock/StockMoveDialog';
+import type { MoveDialogKind } from '../../../components/stock/StockMoveDialog';
 import { pipeDetail, pipeItem, pipeProduct } from './stockFixtures';
 
 /** 12 on hand: 4 held by hand, 2 by an order — 6 available (R03). */
@@ -24,12 +25,6 @@ const r03: StockItemDetail = {
     { project_line_id: null, project_id: null, project_code: null, project_name: null, qty: 4 },
     { project_line_id: 3, project_id: 42, project_code: 'OR-0042', project_name: 'Order for Ivan', qty: 2 },
   ],
-};
-const noManual: StockItemDetail = {
-  ...r03,
-  reserved: 2,
-  available: 10,
-  reservations: [{ project_line_id: 3, project_id: 42, project_code: 'OR-0042', project_name: 'Order for Ivan', qty: 2 }],
 };
 const found = (item = pipeItem): StockLookup => ({ item, configuration: pipeItem.configuration, can_assemble: 0, parts: [] });
 const none: StockLookup = { item: null, configuration: pipeItem.configuration, can_assemble: 0, parts: [] };
@@ -48,11 +43,6 @@ const submit = () => screen.getByTestId('stock-move-submit');
 const qty = () => screen.getByLabelText('Quantity, pcs');
 const limit = () => screen.getByTestId('stock-move-limit');
 
-async function pickCustomer() {
-  await screen.findByRole('option', { name: 'CU-0009 · ACME' });
-  fireEvent.change(screen.getByLabelText('Customer'), { target: { value: '9' } });
-}
-
 describe('StockMoveDialog', () => {
   let move: ReturnType<typeof vi.spyOn>;
   let getItem: ReturnType<typeof vi.spyOn>;
@@ -68,12 +58,11 @@ describe('StockMoveDialog', () => {
   });
 
   describe('the frame (G01)', () => {
-    it.each<[StockMoveKind, string, string]>([
+    it.each<[MoveDialogKind, string, string]>([
       ['receipt', 'Receipt', 'Receive'],
       ['stocktake', 'Stocktake', 'Save the count'],
       ['reserve', 'Reservation', 'Reserve'],
       ['release', 'Release of a reservation', 'Release'],
-      ['issue', 'Issue', 'Issue'],
     ])('%s: its own title and the primary named for the action', async (kind, title, primary) => {
       render(<StockMoveDialog kind={kind} item={pipeItem} onClose={() => {}} />);
       const dialog = await screen.findByRole('dialog', { name: title });
@@ -211,51 +200,11 @@ describe('StockMoveDialog', () => {
       expect(submit()).toBeDisabled();
     });
 
-    it('an issue: 6 of the available, or 4 from the manual reservation — the two never add up', async () => {
-      render(<StockMoveDialog kind="issue" item={pipeItem} onClose={() => {}} />);
-      await pickCustomer();
-      await waitFor(() => expect(limit()).toHaveTextContent('You can issue 6 (available)'));
-      fireEvent.change(qty(), { target: { value: '6' } });
-      expect(submit()).toBeEnabled();
-      fireEvent.change(qty(), { target: { value: '7' } });
-      expect(submit()).toBeDisabled();
-      fireEvent.change(qty(), { target: { value: '1' } });
-      fireEvent.click(screen.getByLabelText('From the manual reservation'));
-      expect(limit()).toHaveTextContent('You can issue 4 (from the manual reservation)');
-      fireEvent.change(qty(), { target: { value: '4' } });
-      expect(submit()).toBeEnabled();
-      fireEvent.change(qty(), { target: { value: '5' } });
-      expect(submit()).toBeDisabled();
-    });
-
     it('while the position is read the limit is «reading…», never 0, and the primary waits', async () => {
       getItem.mockReturnValue(new Promise(() => {}) as never);
       render(<StockMoveDialog kind="reserve" item={pipeItem} onClose={() => {}} />);
       await waitFor(() => expect(limit()).toHaveTextContent('reading…'));
       expect(limit()).not.toHaveTextContent('0');
-      expect(submit()).toBeDisabled();
-    });
-
-    it('the mark «from the manual reservation» shows only when there is one', async () => {
-      getItem.mockResolvedValue(noManual);
-      render(<StockMoveDialog kind="issue" item={pipeItem} onClose={() => {}} />);
-      await waitFor(() => expect(limit()).toHaveTextContent('You can issue 10 (available)'));
-      expect(screen.queryByLabelText('From the manual reservation')).toBeNull();
-    });
-
-    it('a ticked mark whose reservation a re-read emptied stays ticked and visible, and the primary says why', async () => {
-      move.mockRejectedValue(new ApiError('Only 0 reserved without an order', 409));
-      render(<StockMoveDialog kind="issue" item={pipeItem} onClose={() => {}} />);
-      await pickCustomer();
-      fireEvent.click(await screen.findByLabelText('From the manual reservation'));
-      fireEvent.change(qty(), { target: { value: '2' } });
-      getItem.mockResolvedValue(noManual);
-      fireEvent.click(submit());
-      expect(await screen.findByRole('alert')).toHaveTextContent('Only 0 reserved without an order');
-      await waitFor(() =>
-        expect(submit()).toHaveAccessibleDescription('Nothing is in the manual reservation — clear the mark'),
-      );
-      expect(screen.getByLabelText('From the manual reservation')).toBeChecked();
       expect(submit()).toBeDisabled();
     });
   });
@@ -344,144 +293,9 @@ describe('StockMoveDialog', () => {
     });
   });
 
-  describe('an issue (G05)', () => {
-    const acme = {
-      id: 9,
-      name: 'ACME',
-      contacts: [
-        { id: 1, name: 'Ivan', phone: '+380', delivery_method_name: 'Nova Poshta', delivery_details: 'Branch 5' },
-        { id: 2, name: 'Olena', phone: null, delivery_method_name: null, delivery_details: null },
-      ],
-    };
-
-    it('names its customer — without one the primary waits and says why', async () => {
-      render(<StockMoveDialog kind="issue" item={pipeItem} onClose={() => {}} />);
-      await screen.findByRole('option', { name: 'CU-0009 · ACME' });
-      expect(submit()).toBeDisabled();
-      expect(submit()).toHaveAccessibleDescription('An issue names its customer.');
-    });
-
-    it('takes the main contact as the recipient and sends the waybill', async () => {
-      vi.spyOn(api, 'getDeliveryMethods').mockResolvedValue([{ id: 1, name: 'Nova Poshta', position: 0, contacts_count: 1 }]);
-      vi.spyOn(api, 'getCustomer').mockResolvedValue(acme as never);
-      render(<StockMoveDialog kind="issue" item={pipeItem} onClose={() => {}} />);
-      await pickCustomer();
-      await waitFor(() => expect(screen.getByLabelText('Recipient name')).toHaveValue('Ivan'));
-      expect(screen.getByLabelText('Delivery method')).toHaveValue('Nova Poshta');
-      expect(screen.getByLabelText('Waybill no.')).toHaveAttribute('maxLength', '24');
-      fireEvent.change(screen.getByLabelText('Waybill no.'), { target: { value: '2045' } });
-      fireEvent.click(screen.getByLabelText('From the manual reservation'));
-      await waitFor(() => expect(submit()).toBeEnabled());
-      fireEvent.click(submit());
-      await waitFor(() =>
-        expect(move).toHaveBeenCalledWith({
-          kind: 'issue',
-          item_id: 5,
-          qty: 1,
-          customer_id: 9,
-          from_reserve: true,
-          recipient: { name: 'Ivan', phone: '+380', delivery_method: 'Nova Poshta', delivery_details: 'Branch 5' },
-          waybill: '2045',
-        }),
-      );
-    });
-
-    it('while the contacts are read it says so, and the fields stay open', async () => {
-      vi.spyOn(api, 'getCustomer').mockReturnValue(new Promise(() => {}) as never);
-      render(<StockMoveDialog kind="issue" item={pipeItem} onClose={() => {}} />);
-      await pickCustomer();
-      expect(await screen.findByText('Reading the contacts…')).toBeInTheDocument();
-      expect(screen.getByLabelText('Recipient name')).toBeEnabled();
-      expect(screen.getByLabelText('Recipient name')).toHaveValue('');
-    });
-
-    it('contacts that failed say so with a retry; nothing is filled in silently', async () => {
-      vi.spyOn(api, 'getCustomer').mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue(acme as never);
-      render(<StockMoveDialog kind="issue" item={pipeItem} onClose={() => {}} />);
-      await pickCustomer();
-      const note = await screen.findByText('Could not load the contacts');
-      expect(screen.getByLabelText('Recipient name')).toHaveValue('');
-      expect(screen.getByLabelText('Recipient name')).toBeEnabled();
-      fireEvent.click(within(note.closest('[data-testid="stock-move-contacts"]') as HTMLElement).getByRole('button', { name: 'Retry' }));
-      await waitFor(() => expect(screen.getByLabelText('Recipient name')).toHaveValue('Ivan'));
-    });
-
-    it('a customer with no contacts leaves the fields empty, with no note', async () => {
-      vi.spyOn(api, 'getCustomer').mockResolvedValue({ id: 9, name: 'ACME', contacts: [] } as never);
-      render(<StockMoveDialog kind="issue" item={pipeItem} onClose={() => {}} />);
-      await pickCustomer();
-      await waitFor(() => expect(screen.queryByText('Reading the contacts…')).toBeNull());
-      expect(screen.queryByText('Could not load the contacts')).toBeNull();
-      expect(screen.getByLabelText('Recipient name')).toHaveValue('');
-    });
-
-    it('what the operator typed is never overwritten by contacts that arrive later', async () => {
-      const read = deferred<typeof acme>();
-      vi.spyOn(api, 'getCustomer').mockReturnValue(read.promise as never);
-      render(<StockMoveDialog kind="issue" item={pipeItem} onClose={() => {}} />);
-      await pickCustomer();
-      fireEvent.change(screen.getByLabelText('Recipient name'), { target: { value: 'Petro' } });
-      await act(async () => read.resolve(acme));
-      expect(screen.getByLabelText('Recipient name')).toHaveValue('Petro');
-    });
-
-    // Final review M12 (G08): a customer read a minute ago is read again at the pick.
-    it('a cached customer is read again at the pick: «reading…» until it answers, then its contact', async () => {
-      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
-      client.setQueryData(['customer-recipient', 9], {
-        ...acme,
-        contacts: [{ id: 1, name: 'Old', phone: null, delivery_method_name: null, delivery_details: null }],
-      });
-      const read = deferred<typeof acme>();
-      const get = vi.spyOn(api, 'getCustomer').mockReturnValue(read.promise as never);
-      render(
-        <QueryClientProvider client={client}>
-          <StockMoveDialog kind="issue" item={pipeItem} onClose={() => {}} />
-        </QueryClientProvider>,
-      );
-      await pickCustomer();
-      await waitFor(() => expect(get).toHaveBeenCalledWith(9));
-      expect(screen.getByText('Reading the contacts…')).toBeInTheDocument();
-      await act(async () => read.resolve(acme));
-      await waitFor(() => expect(screen.getByLabelText('Recipient name')).toHaveValue('Ivan'));
-      expect(screen.queryByText('Reading the contacts…')).toBeNull();
-    });
-
-    it('an issue names the dispatch note it made', async () => {
-      move.mockResolvedValue({ ...pipeItem, moved: true, issue_id: 7, issue_code: 'DN-0007' });
-      vi.spyOn(api, 'getCustomer').mockResolvedValue({ id: 9, name: 'ACME', contacts: [] } as never);
-      const onClose = vi.fn();
-      render(<StockMoveDialog kind="issue" item={pipeItem} onClose={onClose} />);
-      await pickCustomer();
-      await waitFor(() => expect(submit()).toBeEnabled());
-      fireEvent.click(submit());
-      expect(await screen.findByRole('dialog', { name: 'Dispatch note issued' })).toHaveTextContent('DN-0007');
-      expect(onClose).not.toHaveBeenCalled();
-    });
-
-    // E6-V01 (Codex): the note's window names the units the request SENT.
-    it.each(['3', '9'])('the note names the issued quantity when the field reads %s by the answer', async (typedMeanwhile) => {
-      vi.spyOn(api, 'getCustomer').mockResolvedValue({ id: 9, name: 'ACME', contacts: [] } as never);
-      getItem.mockResolvedValue(r03);
-      let finish!: (value: never) => void;
-      move.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
-      render(<StockMoveDialog kind="issue" item={pipeItem} onClose={() => {}} />);
-      await pickCustomer();
-      fireEvent.change(qty(), { target: { value: '3' } });
-      await waitFor(() => expect(submit()).toBeEnabled());
-      fireEvent.click(submit());
-      await waitFor(() => expect(move).toHaveBeenCalledWith(expect.objectContaining({ qty: 3 })));
-      fireEvent.change(qty(), { target: { value: typedMeanwhile } });
-      await act(async () => finish({ ...pipeItem, moved: true, issue_id: 7, issue_code: 'DN-0007' } as never));
-      expect(await screen.findByRole('dialog', { name: 'Dispatch note issued' })).toHaveTextContent('DN-0007 · 3 pcs');
-      expect(move).toHaveBeenCalledTimes(1);
-    });
-  });
-
   describe('the note (G06)', () => {
-    it.each<[StockMoveKind, string, string]>([
+    it.each<[MoveDialogKind, string, string]>([
       ['receipt', 'Received from a partner…', "Increases the position's stock."],
-      ['issue', 'Shipped…', 'Decreases the stock; no more than is available, or within the manual reservation.'],
       ['reserve', '', 'Increases the reservation; no more than is available.'],
       ['release', '', "Decreases the manual reservation; an order's reservation is released in its order."],
       ['stocktake', '', 'Records the counted quantity; the difference goes into the journal.'],

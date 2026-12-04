@@ -79,3 +79,23 @@ describe('OrderTimeline · the order journal', () => {
     expect(await screen.findByText('Line removed: — × 5')).toBeInTheDocument();
   });
 });
+
+describe('OrderTimeline · a write-off names its act', () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it('links the act by its id, under the code the journal kept', async () => {
+    vi.spyOn(api, 'getProjectTimeline').mockResolvedValue([
+      ev('goods_written_off', { product: 'Pipe', units: 1, note: 'dropped', write_off_id: 7, write_off_code: 'WO-0007' }),
+    ]);
+    render(<OrderTimeline orderId={1} />);
+    const link = await screen.findByRole('link', { name: 'WO-0007' });
+    expect(link).toHaveAttribute('href', '/stock/write-offs/7');
+  });
+
+  it('an older entry without an act has no link', async () => {
+    vi.spyOn(api, 'getProjectTimeline').mockResolvedValue([ev('goods_written_off', { product: 'Pipe', units: 1 })]);
+    render(<OrderTimeline orderId={1} />);
+    expect(await screen.findByText(/Pipe: written off/)).toBeInTheDocument();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+});

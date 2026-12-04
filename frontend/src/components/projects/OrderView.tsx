@@ -24,6 +24,7 @@ import { useFulfilment } from '../../hooks/useFulfilment';
 import { useForgetOnUnmount } from '../../hooks/useForgetOnUnmount';
 import { useOrderDetail } from '../../hooks/useOrderDetail';
 import { DispatchNotesSection } from '../stock/DispatchNotesSection';
+import { WriteOffsSection } from '../stock/WriteOffsSection';
 import { WorkshopPanel } from '../workshop/WorkshopPanel';
 import { forecastView } from './orderForecastView';
 import { OrderForecastPanel } from './OrderForecastPanel';
@@ -316,7 +317,13 @@ export function OrderView({
       case 'procurement':
         return <ProcurementChecklist order={order} canEdit={canEdit} />;
       case 'issues':
-        return <DispatchNotesSection projectId={order.id} canEdit={canEdit} inTab />;
+        // The order's dispatch notes, and — when it has any — its write-off acts.
+        return (
+          <div className="space-y-6">
+            <DispatchNotesSection projectId={order.id} canEdit={canEdit} inTab />
+            <WriteOffsSection projectId={order.id} />
+          </div>
+        );
       case 'notes':
         return <OrderNotes order={order} canEdit={canEdit} />;
       case 'files':

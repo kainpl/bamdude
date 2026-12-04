@@ -152,6 +152,10 @@ REASONS = (
     "issued_for_order",
     # spec workshop-order-issue-followups, rule 45 — broken while held, paired with hold_released.
     "written_off_for_order",
+    # spec workshop-write-offs-and-manual-issue — free parts written off under an act, and
+    # loose parts handed to a customer under a manual issue.
+    "written_off",
+    "issued",
 )
 
 #: Which way a reason is allowed to point. Banking a surplus, counting an
@@ -172,6 +176,8 @@ _REQUIRED_SIGN = {
     "hold_released": 1,  # the hold lifted — paired with issued_for_order, or alone on cancel
     "issued_for_order": -1,  # handed to the customer under an issue
     "written_off_for_order": -1,  # broken while held — paired with hold_released
+    "written_off": -1,  # free parts written off under an act
+    "issued": -1,  # free parts handed over under a manual issue
     "manual": 0,  # either
 }
 
@@ -355,6 +361,12 @@ async def _balance_of(db: AsyncSession, part_id: int) -> int:
     return int(total or 0)
 
 
+async def balance_of(db: AsyncSession, part_id: int) -> int:
+    """The part's free balance — the sum of its movements. Callers deciding against it hold
+    :func:`lock_part` first (spec workshop-write-offs-and-manual-issue, item 13)."""
+    return await _balance_of(db, part_id)
+
+
 async def move(
     db: AsyncSession,
     *,
@@ -367,6 +379,7 @@ async def move(
     created_by: int | None = None,
     stock_item_id: int | None = None,
     stock_issue_id: int | None = None,
+    write_off_id: int | None = None,
 ) -> ProductPartStockMovement | None:
     """Write one movement and return it, or ``None`` when nothing moved.
 
@@ -437,9 +450,46 @@ async def move(
         created_by=created_by,
         stock_item_id=stock_item_id,
         stock_issue_id=stock_issue_id,
+        write_off_id=write_off_id,
     )
     db.add(movement)
     await db.flush()
+    return movement
+
+
+async def write_off(
+    db: AsyncSession, part_id: int, qty: int, *, note: str, created_by: int | None, write_off_id: int
+) -> ProductPartStockMovement:
+    """Free parts written off for good under the act ``write_off_id`` (spec
+    workshop-write-offs-and-manual-issue, item 9). More than the shelf holds is refused."""
+    if qty < 1:
+        raise ValueError("a write-off takes at least one part")
+    if not (note or "").strip():
+        raise PartStockError("A write-off needs a note")
+    movement = await move(
+        db,
+        part_id=part_id,
+        delta=-qty,
+        reason="written_off",
+        note=note.strip(),
+        created_by=created_by,
+        write_off_id=write_off_id,
+    )
+    assert movement is not None  # qty >= 1 and a refusal raises
+    return movement
+
+
+async def issue(
+    db: AsyncSession, part_id: int, qty: int, *, created_by: int | None, stock_issue_id: int
+) -> ProductPartStockMovement:
+    """Free parts handed to a customer under a manual issue (spec item 10). The customer
+    lives on the issue — the part ledger has no customer column."""
+    if qty < 1:
+        raise ValueError("an issue hands over at least one part")
+    movement = await move(
+        db, part_id=part_id, delta=-qty, reason="issued", created_by=created_by, stock_issue_id=stock_issue_id
+    )
+    assert movement is not None
     return movement
 
 
@@ -1161,10 +1211,18 @@ async def issue_parts_for_line(
 
 
 async def write_off_parts_for_line(
-    db: AsyncSession, line: ProjectLine, counts: Mapping[int, int], *, note: str, created_by: int | None
+    db: AsyncSession,
+    line: ProjectLine,
+    counts: Mapping[int, int],
+    *,
+    note: str,
+    created_by: int | None,
+    write_off_id: int | None = None,
 ) -> None:
     """A parts line's held parts written off (spec workshop-order-issue-followups, rule 45) —
-    a zero-sum pair, as an issue: the free balance never saw them."""
+    a zero-sum pair, as an issue: the free balance never saw them. The write-off row names
+    the act ``write_off_id``; its pair, the hold's release, does not (spec
+    workshop-write-offs-and-manual-issue, item 14)."""
     wanted = {pid: n for pid, n in counts.items() if n > 0}
     if not wanted:
         return
@@ -1178,7 +1236,7 @@ async def write_off_parts_for_line(
         n = wanted[part.id]
         common = {"project_line_id": line.id, "created_by": created_by, "note": note}
         await move(db, part_id=part.id, delta=n, reason="hold_released", **common)
-        await move(db, part_id=part.id, delta=-n, reason="written_off_for_order", **common)
+        await move(db, part_id=part.id, delta=-n, reason="written_off_for_order", write_off_id=write_off_id, **common)
         rows[part.id].written_off += n
     await db.flush()
 

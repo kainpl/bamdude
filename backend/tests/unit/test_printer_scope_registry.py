@@ -96,6 +96,7 @@ MODULES: dict[str, str] = {
     "slicer_presets": "slicer presets",
     "stock": "finished goods — not a printer's",
     "stock_issues": "stock issues — not a printer's",
+    "stock_write_offs": "stock write-off acts — not a printer's",
     "support": "an administrator's logs",
     "telegram": "chat configuration; a chat is its own authority, narrowed by its group (D4)",
     "updates": "BamDude updates",

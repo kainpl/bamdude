@@ -201,7 +201,8 @@ class StockJournalUser(BaseModel):
 
 
 class StockJournalIssue(BaseModel):
-    """The dispatch note a movement belongs to (spec workshop-dispatch-notes, rule 16)."""
+    """The dispatch note a movement belongs to (spec workshop-dispatch-notes, rule 16) — or,
+    as ``write_off``, the act a write-off belongs to (spec workshop-write-offs-and-manual-issue)."""
 
     id: int
     code: str
@@ -226,6 +227,7 @@ class StockJournalRow(BaseModel):
     customer: StockJournalCustomer | None = None
     project: StockJournalOrder | None = None
     issue: StockJournalIssue | None = None
+    write_off: StockJournalIssue | None = None
     user: StockJournalUser | None = None
     #: A parts-book row's part (plan E4, D1); ``None`` on a finished-goods row.
     part_id: int | None = None

@@ -1085,7 +1085,9 @@ class FulfilmentIn(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
     complete: bool = False
     #: Why the batch writes something off — required when it does (followups, rule 46).
-    write_off_note: str | None = Field(default=None, max_length=2000)
+    #: The write-off act's reason — one note per act, as the stock page's (spec
+    #: workshop-write-offs-and-manual-issue, item 14).
+    write_off_note: str | None = Field(default=None, max_length=500)
 
 
 class PartStateOut(BaseModel):
@@ -1158,6 +1160,9 @@ class FulfilmentOut(BaseModel):
     issue_code: str | None = None
     #: WS-13 E6 H03: the units the sealed note carries (``issue.units``); None without an issue.
     issue_units: int | None = None
+    #: The write-off act this batch opened, «WO-0007»; None when it wrote nothing off.
+    write_off_id: int | None = None
+    write_off_code: str | None = None
 
 
 # ---------- «take from stock» (spec workshop-order-issue, rules 17, 20) ----------

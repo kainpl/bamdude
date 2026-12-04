@@ -421,7 +421,7 @@ function FulfilmentForm({
                 <span className="text-bambu-gray-light">{t('orders.fulfil.writeOffNote')}</span>
                 <input
                   value={writeOffNote}
-                  maxLength={2000}
+                  maxLength={500}
                   onChange={(e) => setWriteOffNote(e.target.value)}
                   aria-label={t('orders.fulfil.writeOffNote')}
                   aria-invalid={noteMissing}

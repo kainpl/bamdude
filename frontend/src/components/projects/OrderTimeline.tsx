@@ -7,6 +7,7 @@ import { formatDateTime, type DateFormat, type TimeFormat } from '../../utils/da
 import { Button } from '../Button';
 import { LoadingBlock } from '../LoadingBlock';
 import { RefreshFailedNote } from '../workshop/RefreshFailedNote';
+import { SectionLink } from '../workshop/SectionLink';
 import { WorkshopPanel } from '../workshop/WorkshopPanel';
 import { journalText } from './orderJournal';
 import { JOURNAL_ICONS } from './orderJournalIcons';
@@ -96,6 +97,17 @@ export function OrderTimeline({ orderId, headingLevel = 2 }: OrderTimelineProps)
                         (i18n.exists(`orders.timeline.events.${event.event_type}`)
                           ? t(`orders.timeline.events.${event.event_type}`)
                           : event.title)}
+                      {/* A write-off names its act — opened by the id, shown by the code the entry kept. */}
+                      {event.event_type === 'goods_written_off' &&
+                        typeof event.metadata?.write_off_id === 'number' &&
+                        typeof event.metadata?.write_off_code === 'string' && (
+                          <>
+                            {' · '}
+                            <SectionLink to={`/stock/write-offs/${event.metadata.write_off_id}`} className="text-bambu-green hover:underline">
+                              {event.metadata.write_off_code}
+                            </SectionLink>
+                          </>
+                        )}
                     </p>
                     {event.description && <p className="truncate text-xs text-bambu-gray">{event.description}</p>}
                     <small className="mt-0.5 block text-xs text-bambu-gray">

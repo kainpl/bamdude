@@ -92,6 +92,8 @@ FORWARDED_EXCEPTIONS = frozenset(
         "StockPickError",
         "LineIntakeError",
         "StockIssueError",
+        "StockWriteOffError",
+        "StockBatchError",
         "FulfilmentError",
         "StockOfferError",
         "InvalidFilenameError",

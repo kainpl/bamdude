@@ -165,6 +165,9 @@ describe('invalidateOrderViews', () => {
       'project-stock-offers',
       'dispatch-notes',
       'dispatch-note',
+      // spec workshop-write-offs-and-manual-issue: an order's write-off is an act.
+      'stock-write-offs',
+      'stock-write-off',
     ]);
   });
 
@@ -198,6 +201,9 @@ describe('invalidateOrderViews', () => {
       'dispatch-note',
       'project-stock-offers',
       'project-fulfilment',
+      'stock-write-offs',
+      'stock-write-off',
+      'stock-pickable',
     ]);
   });
 
@@ -345,6 +351,16 @@ describe('invalidateAfterDelete', () => {
     expect(stale(qc, ['customers'])).toBe(true);
     expect(stale(qc, ['projects'])).toBe(true);
     expect(stale(qc, ['customer', 2])).toBe(false);
+  });
+
+  it('refreshes the write-off acts whose links an order or a product deletion leaves dangling', () => {
+    for (const kind of ['order', 'product'] as const) {
+      const qc = new QueryClient();
+      seed(qc, [['stock-write-offs', { page: 1 }], ['stock-write-off', 7]]);
+      invalidateAfterDelete(qc, kind);
+      expect(stale(qc, ['stock-write-offs', { page: 1 }])).toBe(true);
+      expect(stale(qc, ['stock-write-off', 7])).toBe(true);
+    }
   });
 
   it('refreshes the dispatch notes whose links a deletion leaves dangling (final review I1)', () => {

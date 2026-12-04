@@ -176,6 +176,10 @@ export function mockOrderDetailApi(order: Order, { forecast = makeForecast(), ne
       items: [],
       meta: { total: 0, current_page: 1, per_page: 20, last_page: 1 },
     } as never),
+    getWriteOffs: vi.spyOn(api, 'getWriteOffs').mockResolvedValue({
+      items: [],
+      meta: { total: 0, current_page: 1, per_page: 24, last_page: 1 },
+    }),
     getOrderForecast: vi.spyOn(api, 'getOrderForecast').mockResolvedValue(forecast),
     previewOrderDraft: vi.spyOn(api, 'previewOrderDraft').mockResolvedValue(makeDraftForecast(forecast)),
     previewDraftFilament: vi.spyOn(api, 'previewDraftFilament').mockResolvedValue(needs),

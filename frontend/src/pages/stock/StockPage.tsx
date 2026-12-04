@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
-import { ArrowDownToLine, Warehouse, Wrench, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Trash2, Warehouse, Wrench, X } from 'lucide-react';
 import type { StockItem, StockItemsMode, StockItemsParams, StockListItem, StockListParams } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../../components/Button';
@@ -17,6 +17,7 @@ import { StockDialogs } from '../../components/stock/StockDialogs';
 import type { StockDialogState } from '../../components/stock/StockDialogs';
 import { StockJournal } from '../../components/stock/StockJournal';
 import { DispatchNotesList } from '../../components/stock/DispatchNotesList';
+import { WriteOffsList } from '../../components/stock/WriteOffsSection';
 import { useDispatchNotesCount } from '../../hooks/useDispatchNotes';
 import { StockProductsTable } from '../../components/stock/StockProductsTable';
 import { StockTiles } from '../../components/stock/StockTiles';
@@ -32,7 +33,7 @@ import { useStockItems } from '../../hooks/useFinishedStock';
 import { useStockPage } from '../../hooks/useStock';
 import { WorkshopTabPanel, WorkshopTabs } from '../../components/workshop/WorkshopTabs';
 
-const TABS = ['finished', 'parts', 'journal', 'notes'] as const;
+const TABS = ['finished', 'parts', 'journal', 'notes', 'write-offs'] as const;
 type StockTab = (typeof TABS)[number];
 const MODES: StockItemsMode[] = ['tracked', 'low', 'reserved', 'all'];
 
@@ -51,6 +52,7 @@ export function StockPage() {
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
   const canEdit = hasPermission('stock:move');
+  const canAdjust = hasPermission('stock:adjust');
   const [dialog, setDialog] = useState<StockDialogState>(null);
   const tabsId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -70,6 +72,7 @@ export function StockPage() {
     parts: t('stock.tabs.parts'),
     journal: t('stock.tabs.journal'),
     notes: t('stock.tabs.notes'),
+    'write-offs': t('stock.tabs.writeOffs'),
   };
 
   return (
@@ -80,8 +83,18 @@ export function StockPage() {
         icon={<Warehouse className="w-6 h-6 text-bambu-green" />}
         headingRef={heading}
       >
+        {canAdjust && (
+          <Button variant="secondary" onClick={() => setDialog({ kind: 'write_off' })}>
+            <Trash2 className="w-4 h-4" />
+            {t('stock.writeOff.openButton')}
+          </Button>
+        )}
         {canEdit && (
           <>
+            <Button variant="secondary" onClick={() => setDialog({ kind: 'issue' })}>
+              <ArrowUpFromLine className="w-4 h-4" />
+              {t('stock.issue.openButton')}
+            </Button>
             <Button variant="secondary" onClick={() => setDialog({ kind: 'assemble' })}>
               <Wrench className="w-4 h-4" />
               {t('stock.finished.assembleOpen')}
@@ -114,6 +127,7 @@ export function StockPage() {
         {tab === 'parts' && <PartsTab onDialog={setDialog} />}
         {tab === 'journal' && <StockJournal />}
         {tab === 'notes' && <NotesTab headingRef={heading} />}
+        {tab === 'write-offs' && <WriteOffsTab />}
       </WorkshopTabPanel>
 
       <StockDialogs dialog={dialog} onClose={() => setDialog(null)} />
@@ -182,6 +196,70 @@ function NotesTab({ headingRef }: { headingRef: RefObject<HTMLHeadingElement | n
             <div className="py-8 text-center" data-testid="notes-empty">
               <p className="text-sm font-medium text-white">{t('stock.notes.emptyTabTitle')}</p>
               <p className="mt-1 text-sm text-bambu-gray">{t('stock.notes.emptyTabText')}</p>
+            </div>
+          )
+        }
+      />
+    </>
+  );
+}
+
+/**
+ * Write-off acts of the whole farm (spec workshop-write-offs-and-manual-issue, item 16) —
+ * searched, sorted and paged on the server, the place in the URL (`q`, `sort`, `page`), the
+ * page size a preference. Every write-off is an act: the stock page's and an order's.
+ */
+function WriteOffsTab() {
+  const { t } = useTranslation();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const { page, q, sort, setPage, setQ, setSort, resetFilters } = useListUrlState({
+    defaults: { sort: 'created-desc' },
+  });
+  const { typed, setTyped, forget } = useSearchBox(q, setQ);
+  const [perPage, setPerPage] = usePersistedState<number>('bamdude-write-offs-perPage', 24, parsePageSize);
+
+  return (
+    <>
+      <div className="flex items-center gap-x-4 gap-y-2 flex-wrap mb-4">
+        <ListSearchBox value={typed} onChange={setTyped} placeholder={t('stock.writeOffs.search')} inputRef={searchRef} />
+        <p className="text-xs text-bambu-gray basis-full lg:basis-auto lg:flex-1">{t('stock.writeOffs.hint')}</p>
+      </div>
+      <WriteOffsList
+        params={{
+          ...(q ? { q } : {}),
+          sort_by: sort,
+          page,
+          ...(perPage === -1 ? { all: true } : { per_page: perPage }),
+        }}
+        sort={sort}
+        onSortChange={setSort}
+        perPage={perPage}
+        onPageChange={setPage}
+        onPerPageChange={(n) => {
+          setPerPage(n);
+          setPage(1);
+        }}
+        empty={
+          q ? (
+            <WorkshopPanel>
+              <div className="px-4 py-10 text-center text-sm text-bambu-gray">
+                <p className="mb-2 text-base font-semibold text-white">{t('stock.writeOffs.emptyFiltered')}</p>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    forget();
+                    resetFilters();
+                    searchRef.current?.focus();
+                  }}
+                >
+                  {t('stock.page.resetFilters')}
+                </Button>
+              </div>
+            </WorkshopPanel>
+          ) : (
+            <div className="py-8 text-center">
+              <p className="text-sm font-medium text-white">{t('stock.writeOffs.emptyTitle')}</p>
+              <p className="mt-1 text-sm text-bambu-gray">{t('stock.writeOffs.emptyText')}</p>
             </div>
           )
         }

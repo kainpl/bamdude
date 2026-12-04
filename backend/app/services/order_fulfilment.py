@@ -24,8 +24,10 @@ from backend.app.models.product import Product, ProductPart
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine, ProjectLinePartStock
 from backend.app.models.stock_issue import StockIssue
+from backend.app.models.stock_write_off import StockWriteOff
 from backend.app.models.user import User
-from backend.app.services import finished_stock, order_journal, part_stock, stock_issues
+from backend.app.services import finished_stock, order_journal, part_stock, stock_issues, stock_write_offs
+from backend.app.services.entity_codes import code_for
 from backend.app.services.order_metrics import LineFigures, OrderContext, attribute, load_order_context
 from backend.app.services.product_gate import product_gate
 from backend.app.services.stock_issues import Recipient
@@ -566,6 +568,15 @@ async def stocked_line_ids(db: AsyncSession, lines: Sequence[ProjectLine]) -> se
     return out
 
 
+@dataclass(frozen=True)
+class Fulfilled:
+    """What one batch opened: its issue (one dispatch note) and its write-off act — each None
+    when the batch issued or wrote off nothing."""
+
+    issue: StockIssue | None
+    write_off: StockWriteOff | None
+
+
 async def apply(
     db: AsyncSession,
     project: Project,
@@ -577,8 +588,8 @@ async def apply(
     complete: bool,
     actor: User | None,
     write_off_note: str | None = None,
-) -> StockIssue | None:
-    """Perform one batch in the caller's transaction; the issue it opened, or None."""
+) -> Fulfilled:
+    """Perform one batch in the caller's transaction; the issue and the act it opened."""
     if project.status != "active":
         raise FulfilmentError("Only an active order can be fulfilled")
     # Read, not the relationship: a caller may hold the order without its lines loaded.
@@ -643,6 +654,14 @@ async def apply(
         raise FulfilmentError("An issue names its customer — set the order's customer first")
 
     created_by = actor.id if actor is not None else None
+    # One act for the batch's write-offs, its basis the order (spec
+    # workshop-write-offs-and-manual-issue, item 14) — opened at the first one.
+    act = None
+    if writing_off:
+        try:
+            act = await stock_write_offs.create(db, note=write_off_note, actor=actor, project=project)
+        except stock_write_offs.StockWriteOffError as e:
+            raise FulfilmentError(str(e), e.status) from e
     for line_id in sorted(asked):
         line, request, name = lines[line_id], asked[line_id], current[line_id].product_name
         if request.assemble:
@@ -682,17 +701,28 @@ async def apply(
                 actor=actor,
             )
         if request.write_off:
-            await finished_stock.write_off_from_line(db, line, request.write_off, note=write_off_note, actor=actor)
+            await finished_stock.write_off_from_line(
+                db, line, request.write_off, note=write_off_note, actor=actor, write_off_id=act.id
+            )
             await order_journal.record(
                 db,
                 project.id,
                 "goods_written_off",
-                {"line_id": line_id, "product": name, "units": request.write_off, "note": write_off_note.strip()},
+                {
+                    "line_id": line_id,
+                    "product": name,
+                    "units": request.write_off,
+                    "note": write_off_note.strip(),
+                    "write_off_id": act.id,
+                    "write_off_code": code_for("write_off", act.id),
+                },
                 actor=actor,
             )
         written_off = {pid: n for pid, n in request.parts_write_off.items() if n > 0}
         if written_off:
-            await part_stock.write_off_parts_for_line(db, line, written_off, note=write_off_note, created_by=created_by)
+            await part_stock.write_off_parts_for_line(
+                db, line, written_off, note=write_off_note, created_by=created_by, write_off_id=act.id
+            )
             names = {part.part_id: part.name for part in current[line_id].parts}
             await order_journal.record(
                 db,
@@ -703,9 +733,16 @@ async def apply(
                     "product": name,
                     "parts": [[names[pid], n] for pid, n in sorted(written_off.items())],
                     "note": write_off_note.strip(),
+                    "write_off_id": act.id,
+                    "write_off_code": code_for("write_off", act.id),
                 },
                 actor=actor,
             )
+    if act is not None:
+        try:
+            await stock_write_offs.seal(db, act, actor=actor)
+        except stock_write_offs.StockWriteOffError as e:
+            raise FulfilmentError(str(e), e.status) from e
 
     issue = None
     if issuing:
@@ -741,4 +778,4 @@ async def apply(
         await close(db, project, list(lines.values()), to_stock=to_stock, actor=actor)
         await order_journal.record(db, project.id, "status_changed", {"from": "active", "to": "completed"}, actor=actor)
     await db.flush()
-    return issue
+    return Fulfilled(issue=issue, write_off=act)

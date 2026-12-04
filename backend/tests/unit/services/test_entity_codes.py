@@ -11,7 +11,7 @@ def test_a_code_is_the_prefix_and_the_id_padded_to_four_digits():
 
 
 def test_every_prefix_is_two_latin_capitals_and_none_repeats():
-    assert set(PREFIXES) == {"customer", "contact", "order", "product", "stock_item", "dispatch_note"}
+    assert set(PREFIXES) == {"customer", "contact", "order", "product", "stock_item", "dispatch_note", "write_off"}
     values = list(PREFIXES.values())
     assert len(values) == len(set(values))
     assert all(len(p) == 2 and p.isascii() and p.isalpha() and p.isupper() for p in values)
@@ -39,3 +39,9 @@ def test_long_or_malformed_searches_do_not_stall_or_raise():
     assert id_from_query("order", "OR" + " " * 100_000 + "x") is None
     assert id_from_query("order", "9" * 100_000) is None
     assert id_from_query("order", "0" * 100_000 + "42") == 42
+
+
+def test_a_write_off_act_is_wo():
+    assert code_for("write_off", 7) == "WO-0007"
+    assert id_from_query("write_off", "wo7") == 7
+    assert id_from_query("write_off", "DN-7") is None

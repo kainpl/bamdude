@@ -184,7 +184,7 @@ async def seal(db: AsyncSession, issue: StockIssue, *, actor: User | None) -> li
             select(ProductPartStockMovement.product_part_id, func.sum(ProductPartStockMovement.delta))
             .where(
                 ProductPartStockMovement.stock_issue_id == issue.id,
-                ProductPartStockMovement.reason == "issued_for_order",
+                ProductPartStockMovement.reason.in_(("issued_for_order", "issued")),
             )
             .group_by(ProductPartStockMovement.product_part_id)
             .order_by(func.min(ProductPartStockMovement.id))

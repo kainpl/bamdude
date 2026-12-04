@@ -196,6 +196,7 @@ from backend.app.services import (
     queue_rebalance,
     stock_issues,
     stock_offers,
+    stock_write_offs,
 )
 from backend.app.services.archive_defects import DefectsWrite, record_defects
 from backend.app.services.archive_write_scope import archive_write_scope, lock_prints
@@ -1729,7 +1730,7 @@ async def fulfil_order(
             )
         )
     try:
-        issue = await order_fulfilment.apply(
+        done = await order_fulfilment.apply(
             db,
             project,
             requests,
@@ -1744,8 +1745,11 @@ async def fulfil_order(
         raise HTTPException(status_code=e.status, detail=str(e)) from e
     except part_stock.PartStockError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
+    issue, act = done.issue, done.write_off
     return FulfilmentOut(
         order=await _response(db, project.id),
+        write_off_id=act.id if act is not None else None,
+        write_off_code=code_for("write_off", act.id) if act is not None else None,
         issue_id=issue.id if issue is not None else None,
         issue_code=code_for("dispatch_note", issue.id) if issue is not None else None,
         issue_units=issue.units if issue is not None else None,
@@ -1922,6 +1926,8 @@ async def _delete_project_in_lanes(
     await finished_stock.detach_project(db, project_id)
     # Its issues stay with the customer (spec workshop-order-issue, rule 14).
     await stock_issues.detach_project(db, project_id)
+    # Its write-off acts stay as documents with the order's code and name.
+    await stock_write_offs.detach_project(db, project_id)
     # Read before the un-filing: after the UPDATE below, no archive names this
     # order any more and there is nothing left to look them up by.
     unfiled = (await db.execute(select(PrintArchive).where(PrintArchive.project_id == project_id))).scalars().all()

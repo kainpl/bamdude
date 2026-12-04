@@ -155,4 +155,22 @@ describe('OrderView tabs', () => {
     const issues = screen.getByRole('tabpanel', { name: /^Issues/ });
     await waitFor(() => expect(issues).toHaveTextContent(/No dispatch notes|No issues/));
   });
+
+  it('the issues tab also lists the order’s write-off acts, when there are any', async () => {
+    const spies = mockOrderDetailApi(makeOrder());
+    spies.getWriteOffs.mockResolvedValue({
+      items: [
+        {
+          id: 3, code: 'WO-0003', created_at: '2026-12-04T10:00:00', note: 'dropped', units: 1, lines_count: 1,
+          summary: [{ product_name: 'Flask', part_name: null, quantity: 1, configuration: null }],
+          created_by_name: 'olena', project_id: 1, order_code: 'OR-0001', order_name: 'Flasks',
+        },
+      ],
+      meta: { total: 1, current_page: 1, per_page: 24, last_page: 1 },
+    });
+    renderPage('/projects/1?section=issues');
+    const issues = await screen.findByRole('tabpanel', { name: /^Issues/ });
+    expect(await within(issues).findByRole('link', { name: 'WO-0003' })).toHaveAttribute('href', '/stock/write-offs/3');
+    expect(spies.getWriteOffs).toHaveBeenCalledWith(expect.objectContaining({ project_id: 1 }));
+  });
 });

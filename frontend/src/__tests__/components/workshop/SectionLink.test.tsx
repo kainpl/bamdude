@@ -27,6 +27,8 @@ describe('sectionReadOf', () => {
     expect(sectionReadOf('/stock/7')).toEqual(['stock:read']);
     // The document opens for any of the three reads (O25).
     expect(sectionReadOf('/stock/dispatch-notes/9')).toEqual(['stock:read', 'orders:read', 'customers:read']);
+    // An order's write-off act opens for the order's reader too.
+    expect(sectionReadOf('/stock/write-offs/7')).toEqual(['stock:read', 'orders:read']);
     expect(sectionReadOf('/archives')).toBeNull();
   });
 });

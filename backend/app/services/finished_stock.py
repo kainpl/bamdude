@@ -209,6 +209,7 @@ async def _record(
     d_line: int = 0,
     counters: Mapping[str, int] | None = None,
     stock_issue_id: int | None = None,
+    write_off_id: int | None = None,
 ) -> StockItemMovement:
     """Write one movement and move the columns by it — the only place both happen.
 
@@ -240,6 +241,7 @@ async def _record(
         project_id=line.project_id if line is not None else None,
         project_line_id=line.id if line is not None else None,
         stock_issue_id=stock_issue_id,
+        write_off_id=write_off_id,
     )
     db.add(move)
     locked.on_hand, locked.reserved = on_hand, reserved
@@ -353,6 +355,22 @@ async def issue(
     return await _record(
         db, item, "issue", -qty, 0, note=note, customer_id=customer_id, actor=actor, stock_issue_id=stock_issue_id
     )
+
+
+async def write_off(
+    db: AsyncSession, item: StockItem, qty: int, *, note: str, actor: User | None = None, write_off_id: int
+) -> StockItemMovement:
+    """Списати: free units off the shelf for good, under the act ``write_off_id`` (spec
+    workshop-write-offs-and-manual-issue, item 8). Out of what is available only — a
+    reservation, an order's or a manual one, is never written off here."""
+    _at_least_one(qty)
+    if not (note or "").strip():
+        raise FinishedStockError("A write-off needs a note", 422)
+    locked = await lock_item(db, item.id)
+    available = locked.on_hand - locked.reserved
+    if qty > available:
+        raise FinishedStockError(f"Only {available} available")
+    return await _record(db, item, "written_off", -qty, 0, note=note, actor=actor, write_off_id=write_off_id)
 
 
 # ---------- order lines (spec workshop-add-to-order, rules 1–9) ----------
@@ -717,11 +735,18 @@ async def issue_from_line(
 
 
 async def write_off_from_line(
-    db: AsyncSession, line: ProjectLine, units: int, *, note: str, actor: User | None = None
+    db: AsyncSession,
+    line: ProjectLine,
+    units: int,
+    *,
+    note: str,
+    actor: User | None = None,
+    write_off_id: int | None = None,
 ) -> None:
     """``units`` of what the line holds written off — broken on the shelf (spec
     workshop-order-issue-followups, rules 44–47): off the shelf and out of the order's hold,
-    from its positions in id order like an issue; the order needs them made again."""
+    from its positions in id order like an issue; the order needs them made again. Each
+    movement names the act ``write_off_id`` (spec workshop-write-offs-and-manual-issue, item 14)."""
     _at_least_one(units)
     if not (note or "").strip():
         raise FinishedStockError("A write-off needs a note", 422)
@@ -738,7 +763,16 @@ async def write_off_from_line(
             continue
         item = await lock_item(db, item_id)
         await _record(
-            db, item, "written_off", -take, -take, note=note, actor=actor, line=line, counters={"written_off": take}
+            db,
+            item,
+            "written_off",
+            -take,
+            -take,
+            note=note,
+            actor=actor,
+            line=line,
+            counters={"written_off": take},
+            write_off_id=write_off_id,
         )
         left -= take
 

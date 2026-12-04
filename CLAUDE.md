@@ -201,6 +201,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 - **What an order line takes from stock is decided by ONE function** (`services/stock_pick.suggest`), **and lines are added in ONE transaction**. Vault: `inv-stock-pick-one-function`.
 - **An order's goods are issued through ONE function** (`services/order_fulfilment.py`), **and an order completes only fully issued**. Vault: `inv-order-fulfilment-one-function`, `inv-stock-issues-single-writer`.
 - **Free stock of product parts is a LEDGER with one writer** (`services/part_stock.py`). Vault: `inv-stock-ledger-single-writer`.
+- **Every write-off is an act with one writer, and a batch moves only what its window saw** (`services/stock_write_offs.py`, `services/stock_batches.py`). Stock-page and order write-offs alike carry `write_off_id`; a manual issue of several rows is one dispatch note; a batch locks positions then parts ascending and refuses 409 `stock_changed` with the rows before any write. Guard: `test_stock_write_offs_have_one_writer.py`. Vault: `inv-write-offs-single-writer`.
 - **Defects have one writer, and the shelf follows them** (`services/archive_defects.record_defects`). Vault: `inv-defects-single-writer`.
 - **A working order plan is consumed only by committed publication receipts.** Vault: `inv-order-plan-consumption-is-publication`.
 - **A part's picture has one writer, one reader, and its name → part mapping is decided at read time** (`services/part_images.py`; frontend `components/PartThumb.tsx` only). Vault: `inv-part-image-resolved-at-read`.
