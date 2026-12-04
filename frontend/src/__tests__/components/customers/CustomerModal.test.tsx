@@ -230,6 +230,19 @@ describe('CustomerModal', () => {
       expect(screen.getByText('Customer saved')).toBeInTheDocument();
     });
 
+    it('a changed contact list names the contacts the dialog opened with — a contact added meanwhile stays', async () => {
+      const update = vi.spyOn(api, 'updateCustomer').mockResolvedValue(acme);
+      render(<CustomerModal customer={acme} onClose={() => {}} />);
+      // Olena has no orders: removing her asks nothing.
+      const row = screen.getAllByTestId('contact-row')[0];
+      fireEvent.click(within(row).getByRole('button', { name: 'Remove contact' }));
+      fireEvent.click(save());
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      const sent = update.mock.calls[0][1];
+      expect(sent.contacts?.map((c) => c.id)).toEqual([11]);
+      expect(sent.known_contact_ids).toEqual([10, 11]);
+    });
+
     it('nothing changed — nothing is sent, the dialog closes', async () => {
       const update = vi.spyOn(api, 'updateCustomer');
       const onClose = vi.fn();

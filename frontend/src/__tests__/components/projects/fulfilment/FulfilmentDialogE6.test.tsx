@@ -234,7 +234,7 @@ describe('FulfilmentDialog · recipient, performer, close mark (E08–E09)', () 
     unmount();
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
     expect(await screen.findByLabelText('Recipient name')).toHaveValue('Ivan');
-    expect(screen.getByRole('dialog')).toHaveTextContent('Changes only this issue, not the customer’s contact.');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Changes only this issue — the customer’s contacts change only by the box below.');
   });
 
   it('says how far this issue goes while it cannot close the order', async () => {

@@ -3539,6 +3539,8 @@ export interface CustomerUpdate {
   notes?: string | null;
   /** Sent whole; a contact missing from the list is removed. */
   contacts?: CustomerContactInput[];
+  /** The contacts the form showed: only they are removed by their absence (spec issue-recipient-as-contact). */
+  known_contact_ids?: number[];
   /** Renaming onto a namesake knowingly — after the server's `name_taken` warning. */
   allow_duplicate_name?: boolean;
 }
@@ -4436,6 +4438,28 @@ export interface FulfilmentRecipient {
   phone: string | null;
   delivery_method: string | null;
   delivery_details: string | null;
+  /** Keep the recipient as the customer's contact — `customers:update` (spec issue-recipient-as-contact). */
+  save_as_contact?: boolean;
+  /** The contact picked from the search — preferred among namesakes of the same person. */
+  contact_id?: number | null;
+}
+
+/** `GET /customers/{id}/recipients` — a contact an issue may take its recipient from. */
+export interface RecipientChoice {
+  id: number;
+  code: string;
+  name: string | null;
+  phone: string | null;
+  delivery_method: string | null;
+  delivery_details: string | null;
+}
+
+/** `GET /customers/{id}/contact-plan` — what keeping the recipient would do, decided by the server. */
+export interface ContactPlan {
+  action: 'create' | 'update_delivery' | 'none';
+  contact_id: number | null;
+  contact_name: string | null;
+  has_contacts: boolean;
 }
 
 /** One part of a parts line in the issue dialog. */
@@ -4495,6 +4519,8 @@ export interface FulfilmentState {
   can_complete: boolean;
   /** The order's contact, else the customer's main contact. */
   recipient: FulfilmentRecipient;
+  /** The order's customer — whose contacts the dialog searches. */
+  customer_id?: number | null;
 }
 
 export interface FulfilmentPartBody {
@@ -15248,6 +15274,17 @@ export const api = {
   getCustomerOptions: () => request<CustomerOption[]>('/customers/options'),
   /** A customer's contacts as an order form picks one: name and role, no phone or address. */
   getContactOptions: (customerId: number) => request<ContactOption[]>(`/customers/${customerId}/contact-options`),
+  searchCustomerRecipients: (customerId: number, q: string) =>
+    request<RecipientChoice[]>(`/customers/${customerId}/recipients?${new URLSearchParams({ q })}`),
+  getContactPlan: (customerId: number, recipient: FulfilmentRecipient) => {
+    const params = new URLSearchParams();
+    for (const key of ['name', 'phone', 'delivery_method', 'delivery_details'] as const) {
+      const value = recipient[key];
+      if (value) params.set(key, value);
+    }
+    if (recipient.contact_id != null) params.set('contact_id', String(recipient.contact_id));
+    return request<ContactPlan>(`/customers/${customerId}/contact-plan?${params}`);
+  },
   /** The customers page's list — the only caller that sends `page`. */
   getCustomersPaged: (params: PagedListParams & { with_active?: boolean; kind?: CustomerKind }) => {
     const qs = new URLSearchParams();

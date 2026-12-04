@@ -40,7 +40,7 @@ export function IssueRecipientFields({
           )}
         </div>
       )}
-      {customerId != null && <RecipientFields value={recipient} onChange={editRecipient} />}
+      {customerId != null && <RecipientFields value={recipient} onChange={editRecipient} customerId={customerId} />}
       <WorkshopField label={t('orders.fulfil.waybill')} htmlFor={waybillInputId}>
         <input
           id={waybillInputId}

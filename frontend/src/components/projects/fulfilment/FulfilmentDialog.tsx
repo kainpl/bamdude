@@ -435,7 +435,7 @@ function FulfilmentForm({
             <section aria-label={t('orders.fulfil.recipient')} className="space-y-1">
               <h3 className="text-sm font-semibold text-white">{t('orders.fulfil.recipient')}</h3>
               <WorkshopFormGrid>
-                <RecipientFields value={recipient} onChange={setRecipient} />
+                <RecipientFields value={recipient} onChange={setRecipient} customerId={state.customer_id ?? null} />
                 <label className="text-sm space-y-1">
                   <span className="text-bambu-gray">{t('orders.fulfil.waybill')}</span>
                   <input

@@ -140,7 +140,12 @@ export function CustomerModal({ customer, initialName, onCreated, onClose }: Cus
     if (kind !== base.kind) data.kind = kind;
     // Untouched is unchanged — a stored note with spaces around it is not a change.
     if (notes !== (base.notes ?? '') && cleanNotes(notes) !== (base.notes ?? null)) data.notes = cleanNotes(notes);
-    if (contactsChanged) data.contacts = draftsToInput(drafts);
+    if (contactsChanged) {
+      data.contacts = draftsToInput(drafts);
+      // Only the contacts this dialog showed are removed by their absence: one an issue kept
+      // while it was open stays (spec issue-recipient-as-contact).
+      data.known_contact_ids = base.contacts.map((c) => c.id);
+    }
     return data;
   };
 
