@@ -17416,6 +17416,10 @@ export interface MigrationJob {
   queue_id: number | null;
   position: number;
   fits: boolean;
+  /** `false` — «output not checked»: the job's bytes are not described, or older than the previous version. */
+  checked: boolean;
+  /** The job's parts against its own snapshot. */
+  parts: PartDiff[];
 }
 
 export interface MigrationLine {
@@ -17434,6 +17438,8 @@ export interface MigrationPreview {
   jobs: MigrationJob[];
   lines: MigrationLine[];
   held_printers: number[];
+  /** Jobs on printers outside the caller's printer scope: counted, never listed. */
+  hidden_jobs: number;
 }
 
 export interface MigrationResult {

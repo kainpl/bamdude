@@ -48,6 +48,7 @@ export function VersionPairingStep({
             <PlateHeader
               plate={plate}
               choice={plate.old !== null ? choices[plate.old] ?? '' : ''}
+              taken={takenBy(choices, plate.old)}
               onChoose={(value) => plate.old !== null && setChoices((prev) => ({ ...prev, [plate.old as number]: value }))}
             />
             {plate.new_summary && <SummaryLine summary={plate.new_summary} />}
@@ -106,13 +107,25 @@ export function VersionPairingStep({
   );
 }
 
+/** The new plates other ambiguous plates already took: one new plate answers one old plate (the server refuses a
+ * pair named twice), so a taken plate is offered disabled. */
+function takenBy(choices: Record<number, string>, old: number | null): Set<string> {
+  return new Set(
+    Object.entries(choices)
+      .filter(([plate, value]) => Number(plate) !== old && value !== '' && value !== 'gone')
+      .map(([, value]) => value),
+  );
+}
+
 function PlateHeader({
   plate,
   choice,
+  taken,
   onChoose,
 }: {
   plate: PlateComparison;
   choice: string;
+  taken: Set<string>;
   onChoose: (value: string) => void;
 }) {
   const { t } = useTranslation();
@@ -131,7 +144,7 @@ function PlateHeader({
         >
           <option value="">{t('fileManager.version.pairing.choosePlaceholder')}</option>
           {plate.candidates.map((candidate) => (
-            <option key={candidate} value={String(candidate)}>
+            <option key={candidate} value={String(candidate)} disabled={taken.has(String(candidate))}>
               {t('fileManager.version.pairing.plate', { n: shown(candidate) })}
             </option>
           ))}

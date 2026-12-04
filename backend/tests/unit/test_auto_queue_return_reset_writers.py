@@ -77,6 +77,10 @@ def test_auto_assignment_reset_writers_are_reviewed():
         # Same as FK SET NULL on PG: navigation only. Assignment time and
         # irreversible return facts/count survive; routing still requires pending.
         ("services/queue_counters.py", "detach_print_queue_refs", "assigned_to_item_id"),
+        # The version wizard re-arms the ancestor of a never-started job it moves to the AutoQueue, as the
+        # transfer does: placement only; return proof and counts survive.
+        ("services/version_migration.py", "_to_auto", "assigned_at"),
+        ("services/version_migration.py", "_to_auto", "assigned_to_item_id"),
     }, "Review a new reset writer: dispatched-return proof and count must survive"
 
 

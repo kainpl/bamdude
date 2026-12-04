@@ -86,8 +86,9 @@ def _owned_path(stored):
 
 
 async def _remove_version_bytes(factory, removal) -> None:
-    """A superseded or purged previous version's bytes — only inside library storage and only when neither a
-    version record nor a file row names them any more."""
+    """A superseded or purged previous version's bytes — only inside library storage and only when no version
+    record, file row or archive names them any more (an archive, as the MakerWorld refresh this replaced checked)."""
+    from backend.app.models.archive import PrintArchive
     from backend.app.models.library_file_version import LibraryFileVersion
     from backend.app.services.library_versions import versions_dir
 
@@ -106,6 +107,12 @@ async def _remove_version_bytes(factory, removal) -> None:
             )
             if named is None:
                 named = await check.scalar(select(LibraryFile.id).where(LibraryFile.file_path.in_(names)).limit(1))
+            if named is None:
+                named = await check.scalar(
+                    select(PrintArchive.id)
+                    .where(or_(PrintArchive.file_path.in_(names), PrintArchive.source_3mf_path.in_(names)))
+                    .limit(1)
+                )
             await check.rollback()
             if named is None:
                 await disk(path.unlink, missing_ok=True)

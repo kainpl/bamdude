@@ -17,9 +17,11 @@ from backend.tests.integration.test_version_migration_apply import (
     OLD,
     a_file,
     a_line,
+    a_printer,
     auto_row,
     fresh,
     old_source,
+    printer_row,
 )
 
 pytestmark = pytest.mark.integration
@@ -106,3 +108,31 @@ async def test_preview_needs_a_queue_update_right(async_client, db_session):
     resp = await async_client.post(url(file, "preview"), json={}, headers={"Authorization": f"Bearer {jwt}"})
 
     assert resp.status_code == 403, resp.text
+
+
+async def test_jobs_on_printers_outside_the_callers_scope_are_counted_not_listed(
+    async_client,
+    db_session,
+    sessions,
+    printer_factory,  # noqa: F811
+):
+    file = await a_file(db_session, NEW, previous=OLD, pairs={"1": 1})
+    source = await old_source(db_session, OLD)
+    mine = await a_printer(printer_factory, db_session, name="Mine")
+    theirs = await a_printer(printer_factory, db_session, name="Theirs")
+    seen = printer_row(mine, file, source)
+    hidden = printer_row(theirs, file, source)
+    db_session.add_all([seen, hidden])
+    await db_session.commit()
+    created = await async_client.post(
+        "/api/v1/api-keys/",
+        json={"name": "only-mine", "can_queue": True, "can_read_status": True, "printer_ids": [mine.id]},
+    )
+    assert created.status_code == 200, created.text
+
+    resp = await async_client.post(url(file, "preview"), json={}, headers={"X-API-Key": created.json()["key"]})
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [(j["table"], j["id"]) for j in body["jobs"]] == [("print_queue", seen.id)]
+    assert body["hidden_jobs"] == 1

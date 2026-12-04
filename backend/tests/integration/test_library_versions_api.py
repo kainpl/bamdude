@@ -142,6 +142,29 @@ async def test_name_check_hides_rows_actor_cannot_modify(async_client, db_sessio
     assert matches.get("scanned.3mf", []) == []
 
 
+async def test_name_check_offers_only_files_that_take_a_version(async_client, db_session):
+    # A same-named model file or a file of a read-only share cannot take a version: asking would end in a refusal.
+    from backend.app.models.library import LibraryFolder
+
+    model = await a_row(db_session, "box.stl", {1: ["a"]})
+    model.file_type = "stl"
+    share = LibraryFolder(name="ro", is_external=True, external_path="/nas/ro", external_readonly=True)
+    db_session.add(share)
+    await db_session.flush()
+    locked = await a_row(db_session, "lid.gcode.3mf", {1: ["a"]})
+    locked.folder_id, locked.is_external = share.id, True
+    await db_session.commit()
+
+    plain = await async_client.post("/api/v1/library/name-check", json={"folder_id": None, "names": ["box.stl"]})
+    shared = await async_client.post(
+        "/api/v1/library/name-check", json={"folder_id": share.id, "names": ["lid.gcode.3mf"]}
+    )
+
+    assert plain.status_code == shared.status_code == 200
+    assert plain.json()["matches"].get("box.stl", []) == []
+    assert shared.json()["matches"].get("lid.gcode.3mf", []) == []
+
+
 async def test_stage_returns_pairing_and_part_diff(async_client, db_session):
     row = await a_row(db_session, "box.gcode.3mf", {1: ["lid", "lid", "lid", "lid"]})
 
@@ -203,6 +226,24 @@ async def test_commit_with_expired_stage_is_409_version_stage_expired(async_clie
 
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["error"] == "version_stage_expired"
+
+
+async def test_a_failed_write_drops_its_stage(async_client, db_session, monkeypatch):
+    """A write that failed past the refusals may already have moved the staged file: the stage goes with it, so a
+    retry says «stage expired» (upload again), never a 500 on a file that is no longer there."""
+    import contextlib
+
+    row = await a_row(db_session, "box.gcode.3mf", {1: ["lid"]})
+    staged = (await stage(async_client, row, {1: ["lid", "lid"]})).json()
+
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("disk went away")
+
+    monkeypatch.setattr(library_versions, "write_version", broken)
+    with contextlib.suppress(RuntimeError):
+        await commit(async_client, row, staged)
+
+    assert staged["stage_id"] not in library_versions._stages
 
 
 async def test_stage_belongs_to_its_actor(async_client, db_session):

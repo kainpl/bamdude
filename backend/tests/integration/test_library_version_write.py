@@ -117,6 +117,29 @@ async def test_managed_version_keeps_row_id_name_folder_owner(db_session, tmp_pa
     assert names == ["lid", "lid", "lid"]
 
 
+async def test_a_written_version_tells_open_pages(db_session, tmp_path, monkeypatch):
+    from backend.app.core.websocket import ws_manager
+
+    told: list[int] = []
+
+    async def record(file_id: int):
+        told.append(file_id)
+
+    monkeypatch.setattr(ws_manager, "send_library_file_details_changed", record)
+    row = await a_managed_row(db_session, {1: ["lid"]})
+
+    await write_version(
+        db_session,
+        identity=LibraryIdentity.capture(row),
+        staged=staged(tmp_path, {1: ["lid", "lid"]}),
+        access=ALL,
+        actor=None,
+        origin="upload",
+    )
+
+    assert told == [row.id]
+
+
 async def test_second_version_supersedes_the_kept_one(db_session, tmp_path):
     row = await a_managed_row(db_session, {1: ["lid"]})
     first_path = row.file_path
@@ -215,6 +238,25 @@ async def test_share_version_replaces_in_place_and_keeps_copy(db_session, tmp_pa
     assert to_absolute_path(previous.relative_path).read_bytes() == old_bytes
 
 
+async def test_a_share_file_changed_since_the_scan_asks_for_a_scan(db_session, tmp_path):
+    """The share's bytes no longer match what the library last read: a retry cannot help until a scan reads them,
+    so the refusal says to scan, not to retry."""
+    row, path = await a_share_row(db_session, tmp_path, {1: ["lid"]})
+    sliced(path, {1: ["lid", "knob"]})  # rewritten outside BamDude, not scanned yet
+
+    with pytest.raises(VersionRefused) as refused:
+        await write_version(
+            db_session,
+            identity=LibraryIdentity.capture(row),
+            staged=staged(tmp_path, {1: ["lid", "lid"]}),
+            access=ALL,
+            actor=None,
+            origin="upload",
+        )
+
+    assert refused.value.code == "share_changed_unscanned"
+
+
 async def test_share_replace_failure_leaves_old_file(db_session, tmp_path, monkeypatch):
     row, path = await a_share_row(db_session, tmp_path, {1: ["lid"]})
     row_id = row.id
@@ -262,6 +304,15 @@ async def test_scan_waits_for_share_write_guard(tmp_path):
     assert not library_versions.share_write_in_progress(str(path))
 
 
+async def test_nested_share_write_guards_hold_until_the_last_ends(tmp_path):
+    path = tmp_path / "box.gcode.3mf"
+    async with library_versions.share_write_guard(path):
+        async with library_versions.share_write_guard(path):
+            pass
+        assert library_versions.share_write_in_progress(str(path))
+    assert not library_versions.share_write_in_progress(str(path))
+
+
 async def test_operator_swap_declaration_not_carried(db_session, tmp_path):
     from backend.app.services import swap_compatibility
 
@@ -294,3 +345,37 @@ async def test_readonly_share_refused(db_session, tmp_path):
             origin="upload",
         )
     assert refused.value.code == "version_folder_readonly"
+
+
+async def test_an_uncertain_commit_keeps_the_bytes_the_row_may_name(db_session, tmp_path, monkeypatch):
+    # The commit landed, but its answer was lost (a dropped PostgreSQL connection): the row names the new bytes, so
+    # the door must not remove them — an orphan file costs disk, a removed one costs the file.
+    row = await a_managed_row(db_session, {1: ["lid"]})
+    row_id, old_hash = row.id, row.file_hash
+    real_commit = type(db_session).commit
+    lost = []
+
+    async def landed_then_lost(self):
+        await real_commit(self)
+        if not lost:
+            stored = await self.scalar(select(LibraryFile.file_hash).where(LibraryFile.id == row_id))
+            if stored != old_hash:
+                lost.append(stored)
+                raise ConnectionError("connection lost after COMMIT")
+
+    monkeypatch.setattr(type(db_session), "commit", landed_then_lost)
+    with pytest.raises(ConnectionError):
+        await write_version(
+            db_session,
+            identity=LibraryIdentity.capture(row),
+            staged=staged(tmp_path, {1: ["lid", "lid"]}),
+            access=ALL,
+            actor=None,
+            origin="upload",
+        )
+    monkeypatch.setattr(type(db_session), "commit", real_commit)
+
+    assert lost  # the version's own commit was the one that lost its answer
+    fresh = await db_session.get(LibraryFile, row_id, populate_existing=True)
+    assert to_absolute_path(fresh.file_path).is_file()
+    assert digest(to_absolute_path(fresh.file_path)) == fresh.file_hash

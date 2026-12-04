@@ -189,6 +189,15 @@ def _plate_number(meta: dict | None, plate_index: int, key: str) -> int | float 
     return (meta or {}).get(key)
 
 
+@dataclass(frozen=True)
+class PlateAt:
+    """A plate as ``recipe_for`` reads it — whose file and which index — for a caller that holds no ProductPlate (a
+    queued job's own bytes, a version's comparison)."""
+
+    library_file_id: int
+    plate_index: int
+
+
 def recipe_for(
     plate: ProductPlate, meta: dict | None, file_type: str | None, parts: Iterable[ProductPart]
 ) -> PlateRecipe:

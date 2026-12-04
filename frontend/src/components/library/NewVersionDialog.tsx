@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
+import { Link } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import type { VersionComparison } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
@@ -153,9 +154,9 @@ export function NewVersionDialog({
         {note === 'duplicate' && duplicateOf !== null && (
           <div className="text-amber-700 dark:text-amber-400 space-y-1">
             <p>{t('fileManager.version.duplicateOf')}</p>
-            <a href={`/files?selected=${duplicateOf}`} className="underline">
+            <Link to={`/files?selected=${duplicateOf}`} onClick={onClose} className="underline">
               {t('fileManager.version.openDuplicate')}
-            </a>
+            </Link>
             <p>{t('fileManager.version.duplicateHint')}</p>
           </div>
         )}

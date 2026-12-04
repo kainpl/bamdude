@@ -38,6 +38,8 @@ class JobMoveOut(BaseModel):
     queue_id: int | None
     position: int
     fits: bool
+    checked: bool
+    parts: list[dict[str, Any]]
 
 
 class LineMoveOut(BaseModel):
@@ -60,6 +62,8 @@ class MigrationPreviewOut(BaseModel):
     jobs: list[JobMoveOut]
     lines: list[LineMoveOut]
     held_printers: list[int]
+    #: Jobs on printers outside the caller's printer scope: counted, never listed (they stay where they are).
+    hidden_jobs: int = 0
 
 
 class MigrationResultOut(BaseModel):

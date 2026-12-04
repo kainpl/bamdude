@@ -11,6 +11,7 @@ import {
   Printer,
   Image,
 } from 'lucide-react';
+import { Link } from 'react-router';
 import { api, ApiError } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import type { LibraryFileUploadResponse, LibraryNameMatch, ThumbnailJobTicket, VersionComparison } from '../api/client';
@@ -586,9 +587,9 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
                   {uploadFile.versionNote === 'duplicate' && uploadFile.duplicateOf !== undefined && (
                     <div className="text-xs text-amber-700 dark:text-amber-400 mt-1 space-y-0.5">
                       <p>{t('fileManager.version.duplicateOf')}</p>
-                      <a href={`/files?selected=${uploadFile.duplicateOf}`} className="underline">
+                      <Link to={`/files?selected=${uploadFile.duplicateOf}`} className="underline">
                         {t('fileManager.version.openDuplicate')}
-                      </a>
+                      </Link>
                       <p>{t('fileManager.version.duplicateHint')}</p>
                     </div>
                   )}

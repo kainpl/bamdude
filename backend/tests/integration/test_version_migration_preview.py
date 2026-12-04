@@ -417,3 +417,48 @@ async def test_preview_over_500_rows_refused(db_session):
 
     with pytest.raises(version_migration.VersionMigrationTooLarge):
         await run(db_session, file)
+
+
+@pytest.mark.parametrize("plate_id", [None, 1])
+async def test_preview_single_plate_job_follows_its_pair_onto_a_split_file(db_session, plate_id):
+    # A single-plate file's pair is filed under key 0; a row names plate 1, or none.
+    old = meta(plate(1, ["lid"] * 4, {1: "PLA"}))
+    new = meta(plate(1, ["base"], {1: "PLA"}), plate(2, ["lid"] * 6, {1: "PLA"}))
+    file = await a_file(db_session, new, old=old, pairs={"0": 2})
+    source = await a_source(db_session, OLD, old)
+    db_session.add(auto_row(file, source, plate_id=plate_id))
+
+    (row,) = (await run(db_session, file)).jobs
+
+    assert (row.action, row.new_plate) == ("move", 2)
+
+
+async def test_preview_shows_each_jobs_parts_against_its_own_snapshot(db_session):
+    old = meta(plate(1, ["lid"] * 4 + ["knob"], {1: "PLA"}))
+    new = meta(plate(1, ["lid"] * 6 + ["handle"], {1: "PLA"}))
+    file = await a_file(db_session, new, old=old, pairs={"0": 0})
+    source = await a_source(db_session, OLD, old)
+    db_session.add(auto_row(file, source))
+
+    (row,) = (await run(db_session, file)).jobs
+
+    changes = {part["key"]: (part["kind"], part["old"], part["new"]) for part in row.parts}
+    assert changes == {
+        "lid": ("count_changed", 4, 6),
+        "knob": ("vanished", 1, 0),
+        "handle": ("added", 0, 1),
+    }
+    assert row.checked
+
+
+async def test_preview_marks_a_job_two_versions_back_as_not_checked(db_session):
+    old = meta(plate(1, ["lid"] * 4, {1: "PLA"}))
+    older = meta(plate(1, ["lid"] * 2, {1: "PLA"}))
+    file = await a_file(db_session, meta(plate(1, ["lid"] * 6, {1: "PLA"})), old=old, pairs={"0": 0})
+    source = await a_source(db_session, "b" * 64, older)
+    db_session.add(auto_row(file, source))
+
+    (row,) = (await run(db_session, file)).jobs
+
+    assert row.action == "move" and not row.checked
+    assert [(part["key"], part["old"], part["new"]) for part in row.parts] == [("lid", 2, 6)]

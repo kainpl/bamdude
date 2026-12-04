@@ -41,6 +41,21 @@ describe('NewVersionDialog', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
+  it('opens_the_duplicate_inside_the_app_without_a_reload', async () => {
+    server.use(
+      http.post('/api/v1/library/files/7/versions/stage', () => HttpResponse.json({ ...comparison, duplicate_of: 9 })),
+    );
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<NewVersionDialog fileId={7} fileName="lid.gcode.3mf" mode="upload" onClose={onClose} />);
+    await user.upload(screen.getByLabelText('Choose the new version'), new File(['x'], 'lid.gcode.3mf'));
+
+    await user.click(await screen.findByRole('link', { name: 'Open that file' }));
+
+    expect(`${window.location.pathname}${window.location.search}`).toBe('/files?selected=9');
+    expect(onClose).toHaveBeenCalled();
+  });
+
   it('stages a chosen file as the new version', async () => {
     let staged = 0;
     server.use(

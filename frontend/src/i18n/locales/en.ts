@@ -6831,12 +6831,18 @@ export default {
     removed_other: '{{count}} jobs are no longer needed',
     untouched_one: '{{count}} job is left alone',
     untouched_other: '{{count}} jobs are left alone',
+    hiddenJobs_one: '{{count}} job on a printer outside your reach stays as it is',
+    hiddenJobs_other: '{{count}} jobs on printers outside your reach stay as they are',
     heldPrinters_one: 'Printer #{{ids}} waits until the move is done',
     heldPrinters_other: 'Printers #{{ids}} wait until the move is done',
     printerJob: 'Printer queue job #{{id}}',
     autoJob: 'AutoQueue job #{{id}}',
     platePair: 'plate {{old}} → plate {{new}}',
     nothing: 'No job of this file is waiting.',
+    notChecked: 'Output not checked',
+    partChange: '{{name}}: {{change}}',
+    prints: 'The new plate prints: {{what}}',
+    previewFailed: 'The preview could not be loaded: {{message}}',
     done: 'Moved {{moved}}, added {{added}}, removed {{removed}}, kept {{kept}}',
     failed: 'The move failed',
     decision: {
@@ -6863,7 +6869,7 @@ export default {
       version_preview_changed: 'The queue or the file changed since the preview. Nothing was moved — here is the new preview.',
       version_folder_linked:
         'This file belongs to a product through its folder, which would link it again. Unlink the folder from the product first.',
-      version_migration_too_large: 'Too many queue jobs to move at once. Move them line by line.',
+      version_migration_too_large: 'More than 500 queue jobs wait on this file, too many to move at once. They keep printing the version they were queued with.',
     },
     lag: {
       onPrevious_one: '{{count}} job on the previous version',

@@ -2458,6 +2458,22 @@
     },
     {
       "site": [
+        "services/version_migration.py::_to_auto",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Version wizard (spec library-file-new-version r3 §4.5), as queue_auto_transfer: a never-started printer job the operator moves to the AutoQueue — its new AutoQueue row (or re-armed ancestor) is written first, then the printer row is detached and deleted under the held lane and the locked AutoQueue set; one transaction"
+    },
+    {
+      "site": [
+        "services/version_migration.py::_write",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Version wizard (spec library-file-new-version r3 §4.2): a waiting job the operator cancels, or one its order line no longer needs, is detached and deleted under its held lane and the locked AutoQueue set (queue_cancel_scope's lanes, taken by the apply); one transaction, nothing returns to the plan draft"
+    },
+    {
+      "site": [
         "services/zigbee/device_settings.py::forget_device_row",
         "db.delete",
         "row"
@@ -2869,6 +2885,27 @@
         "service.delete_archive_rows"
       ],
       "owner_policy": "C-I2: bounded whole-account plan, guards and keeps before mutation; one root commit"
+    },
+    {
+      "site": [
+        "services/version_migration.py::_to_auto",
+        "backend.app.services.queue_counters.detach_print_queue_refs"
+      ],
+      "owner_policy": "Version wizard (spec library-file-new-version r3 §4.5), as queue_auto_transfer: a never-started printer job the operator moves to the AutoQueue — its new AutoQueue row (or re-armed ancestor) is written first, then the printer row is detached and deleted under the held lane and the locked AutoQueue set; one transaction"
+    },
+    {
+      "site": [
+        "services/version_migration.py::_write",
+        "backend.app.services.queue_counters.detach_auto_queue_refs"
+      ],
+      "owner_policy": "Version wizard (spec library-file-new-version r3 §4.2): a waiting job the operator cancels, or one its order line no longer needs, is detached and deleted under its held lane and the locked AutoQueue set (queue_cancel_scope's lanes, taken by the apply); one transaction, nothing returns to the plan draft"
+    },
+    {
+      "site": [
+        "services/version_migration.py::_write",
+        "backend.app.services.queue_counters.detach_print_queue_refs"
+      ],
+      "owner_policy": "Version wizard (spec library-file-new-version r3 §4.2): a waiting job the operator cancels, or one its order line no longer needs, is detached and deleted under its held lane and the locked AutoQueue set (queue_cancel_scope's lanes, taken by the apply); one transaction, nothing returns to the plan draft"
     }
   ],
   "caller_edges": [
@@ -3746,6 +3783,34 @@
         "backend.app.services.queue_counters.detach_print_queue_refs"
       ],
       "owner_policy": "C-I2: bounded whole-account plan, guards and keeps before mutation; one root commit"
+    },
+    {
+      "site": [
+        "services/version_migration.py::_to_auto",
+        "backend.app.services.queue_counters.detach_print_queue_refs"
+      ],
+      "owner_policy": "Version wizard (spec library-file-new-version r3 §4.5), as queue_auto_transfer: a never-started printer job the operator moves to the AutoQueue — its new AutoQueue row (or re-armed ancestor) is written first, then the printer row is detached and deleted under the held lane and the locked AutoQueue set; one transaction"
+    },
+    {
+      "site": [
+        "services/version_migration.py::_write",
+        "backend.app.services.queue_counters.detach_print_queue_refs"
+      ],
+      "owner_policy": "Version wizard (spec library-file-new-version r3 §4.2): a waiting job the operator cancels, or one its order line no longer needs, is detached and deleted under its held lane and the locked AutoQueue set (queue_cancel_scope's lanes, taken by the apply); one transaction, nothing returns to the plan draft"
+    },
+    {
+      "site": [
+        "services/version_migration.py::_write",
+        "backend.app.services.version_migration._to_auto"
+      ],
+      "owner_policy": "Version wizard (spec library-file-new-version r3 §4.5), as queue_auto_transfer: a never-started printer job the operator moves to the AutoQueue — its new AutoQueue row (or re-armed ancestor) is written first, then the printer row is detached and deleted under the held lane and the locked AutoQueue set; one transaction"
+    },
+    {
+      "site": [
+        "services/version_migration.py::apply.write",
+        "backend.app.services.version_migration._write"
+      ],
+      "owner_policy": "Version wizard apply: the one write of the move, inside its lanes and transaction"
     }
   ]
 }

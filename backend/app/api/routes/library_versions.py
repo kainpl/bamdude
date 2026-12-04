@@ -14,7 +14,7 @@ import shutil
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes._workshop_rights import GATES, ensure_consequence
@@ -24,7 +24,6 @@ from backend.app.core.auth import (
     require_ownership_permission,
     require_permission,
 )
-from backend.app.core.case_folding import sqlite_lower
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.models.library import LibraryFile
@@ -84,28 +83,37 @@ async def name_check(
     update: tuple[User | None, bool] = Depends(_UPDATE),
 ) -> NameCheckResponse:
     """The rows of ``folder_id`` (``None`` = the root) whose names equal the asked ones — Unicode case folding,
-    ``core/case_folding`` — that the caller sees and may change: the "is this a new version of X?" candidates."""
+    decided by the database through ``core/case_folding`` on both sides, never here — that the caller sees and may
+    change, and that can take a version (a sliced file outside a read-only share): the "is this a new version of
+    X?" candidates. A row that could not take a version is never offered — the answer would only be a refusal."""
     from backend.app.api.routes.library import _library_file_visible
+    from backend.app.models.library import LibraryFolder
 
     user, can_read_all = read
-    folded: dict[str, list[str]] = {}
-    for name in body.names:
-        folded.setdefault(sqlite_lower(name), []).append(name)
+    names = list(dict.fromkeys(body.names))
     matches: dict[str, list[NameMatch]] = {}
-    if folded:
-        query = select(LibraryFile).where(
-            LibraryFile.deleted_at.is_(None), func.lower(LibraryFile.filename).in_(sorted(folded))
-        )
-        query = query.where(
-            LibraryFile.folder_id.is_(None) if body.folder_id is None else LibraryFile.folder_id == body.folder_id
-        )
-        for row in (await db.execute(query.order_by(LibraryFile.id))).scalars():
-            if not _library_file_visible(row, user, can_read_all) or not _may_change(row, user, update[1]):
-                continue
-            for asked in folded.get(sqlite_lower(row.filename), []):
-                matches.setdefault(asked, []).append(
-                    NameMatch(id=row.id, filename=row.filename, identity=versions.identity_token(row))
-                )
+    if not names:
+        return NameCheckResponse(matches=matches)
+    folded_names = (await db.execute(select(*[func.lower(literal(name)) for name in names]))).one()
+    asked_by_fold: dict[str, list[str]] = {}
+    for name, folded in zip(names, folded_names, strict=True):
+        asked_by_fold.setdefault(folded, []).append(name)
+    query = (
+        select(LibraryFile, func.lower(LibraryFile.filename), LibraryFolder.external_readonly)
+        .outerjoin(LibraryFolder, LibraryFolder.id == LibraryFile.folder_id)
+        .where(LibraryFile.deleted_at.is_(None), func.lower(LibraryFile.filename).in_(sorted(asked_by_fold)))
+        .where(LibraryFile.folder_id.is_(None) if body.folder_id is None else LibraryFile.folder_id == body.folder_id)
+        .order_by(LibraryFile.id)
+    )
+    for row, folded, readonly in (await db.execute(query)).all():
+        if (row.file_type or "").lower() not in versions.PRINTABLE_TYPES or (row.is_external and readonly):
+            continue
+        if not _library_file_visible(row, user, can_read_all) or not _may_change(row, user, update[1]):
+            continue
+        for asked in asked_by_fold.get(folded, []):
+            matches.setdefault(asked, []).append(
+                NameMatch(id=row.id, filename=row.filename, identity=versions.identity_token(row))
+            )
     return NameCheckResponse(matches=matches)
 
 
@@ -222,21 +230,28 @@ async def commit_version(
         decision = versions.decision_for(row.file_metadata, stage.metadata, body.plate_pairs, body.accepted_renames)
         if decision.accepted_renames:
             await _ensure_rename_rights(db, creds, row.id, decision.accepted_renames)
+        access = await _access(db, request, current_user)
+    except versions.VersionRefused as refused:
+        versions.drop_stage(stage)
+        raise versions.refusal_http(refused) from refused
+    except HTTPException:
+        raise  # a missing right: nothing was written, the stage stays, the operator may retry without the rename
+    # Past this point the write may have moved the staged file, so the stage ends with the call whatever it says:
+    # a retry after a failure is «stage expired» (upload again), never a 500 on a file that is gone.
+    try:
         outcome = await versions.write_version(
             db,
             identity=LibraryIdentity.capture(row),
             staged=stage.path,
-            access=await _access(db, request, current_user),
+            access=access,
             actor=current_user,
             origin=stage.origin,
             decision=decision,
         )
     except versions.VersionRefused as refused:
-        versions.drop_stage(stage)
         raise versions.refusal_http(refused) from refused
-    except HTTPException:
-        raise  # a missing right: the stage stays, the operator may retry without the rename
-    versions.drop_stage(stage)
+    finally:
+        versions.drop_stage(stage)
     written = outcome.file
     return VersionWritten(
         id=written.id,

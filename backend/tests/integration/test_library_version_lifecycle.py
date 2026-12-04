@@ -272,3 +272,33 @@ async def test_scan_removes_a_stale_version_temp_but_not_a_pending_one(tmp_path)
 
     assert not stale.exists()
     assert pending.exists()
+
+
+async def test_superseded_bytes_an_archive_names_stay(db_session, tmp_path):
+    # As the MakerWorld refresh this door replaced: bytes an archive names are never removed under it.
+    from backend.app.models.archive import PrintArchive
+
+    row = await a_managed_row(db_session, {1: ["lid"]})
+    first_path = row.file_path
+    await write_version(
+        db_session,
+        identity=LibraryIdentity.capture(row),
+        staged=staged(tmp_path, {1: ["lid", "lid"]}),
+        access=ALL,
+        actor=None,
+        origin="upload",
+    )
+    db_session.add(PrintArchive(filename="box.gcode.3mf", file_path=first_path, file_size=1, status="completed"))
+    await db_session.commit()
+    row = await db_session.get(LibraryFile, row.id, populate_existing=True)
+
+    await write_version(
+        db_session,
+        identity=LibraryIdentity.capture(row),
+        staged=staged(tmp_path, {1: ["lid", "lid", "lid"]}),
+        access=ALL,
+        actor=None,
+        origin="upload",
+    )
+
+    assert to_absolute_path(first_path).exists()

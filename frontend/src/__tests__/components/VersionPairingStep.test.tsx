@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../utils';
 import { VersionPairingStep } from '../../components/library/VersionPairingStep';
@@ -61,6 +61,27 @@ describe('VersionPairingStep', () => {
     await user.click(save);
 
     expect(onDecide).toHaveBeenCalledWith({ 2: 3 }, []);
+  });
+
+  it('a_new_plate_chosen_for_one_plate_is_not_offered_to_another', async () => {
+    const user = userEvent.setup();
+    render(
+      <VersionPairingStep
+        comparison={comparison({
+          plates: [
+            { old: 1, new: null, kind: 'ambiguous', candidates: [2, 3], parts: [], renames: [], old_summary: summary, new_summary: null },
+            { old: 2, new: null, kind: 'ambiguous', candidates: [2, 3], parts: [], renames: [], old_summary: summary, new_summary: null },
+          ],
+        })}
+        onDecide={vi.fn()}
+      />,
+    );
+
+    await user.selectOptions(screen.getByLabelText('Plate 1: choose the new plate'), '3');
+
+    const other = screen.getByLabelText('Plate 2: choose the new plate');
+    expect(within(other).getByRole('option', { name: 'Plate 3' })).toBeDisabled();
+    expect(within(other).getByRole('option', { name: 'Plate 2' })).toBeEnabled();
   });
 
   it('shows how each part changed', () => {

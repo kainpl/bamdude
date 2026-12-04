@@ -22,7 +22,7 @@ from backend.app.core.auth import (
 )
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
-from backend.app.core.printer_scope import request_printer_scope
+from backend.app.core.printer_scope import allows, request_printer_scope
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.library import LibraryFile
 from backend.app.models.print_queue import PrintQueueItem
@@ -88,7 +88,12 @@ async def preview_migration(
     await _visible(db, file_id, read)
     await _visible(db, body.replacement_file_id, read)
     pre = await _preview(db, request, file_id, body.replacement_file_id, body.decide, update)
-    return MigrationPreviewOut.model_validate(pre)
+    out = MigrationPreviewOut.model_validate(pre)
+    # A reader narrows by the caller's printer scope: a job on a printer outside it is never moved (it is
+    # ``not_in_scope``) and is only counted here, not named.
+    scope = request_printer_scope(request)
+    shown = [job for job in out.jobs if job.table != "print_queue" or allows(scope, job.printer_id)]
+    return out.model_copy(update={"jobs": shown, "hidden_jobs": len(out.jobs) - len(shown)})
 
 
 async def _ensure_consequences(

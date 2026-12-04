@@ -60,6 +60,7 @@ from backend.app.services.order_metrics import (
 )
 from backend.app.services.order_queue import awaiting_auto_row_conditions, queued_printer_row_conditions
 from backend.app.services.product_composition import (
+    PlateAt,
     PlateRecipe,
     estimate_seconds,
     recipe_for,
@@ -716,14 +717,6 @@ class JobRecipes:
     on_previous_version: bool
 
 
-@dataclass(frozen=True)
-class _PlateAt:
-    """What ``recipe_for`` reads of a plate: whose file and which index."""
-
-    library_file_id: int
-    plate_index: int
-
-
 @dataclass
 class JobRecipeIndex:
     """Everything :func:`recipes_for_job` needs, loaded once for a set of jobs."""
@@ -819,25 +812,32 @@ def recipes_for_job(index: JobRecipeIndex, job: JobRef) -> JobRecipes:
     sha256, meta = source
     if meta is None:
         return JobRecipes(current, False, True)
+    from backend.app.services.product_sync import wanted_plate_indices
+
+    # ⚠️ Two numberings meet here. The plate pairs and the product's plates are keyed as ``plate_sets`` keys them,
+    # a single-plate file's one plate being ``0``; the row names the slicer's index (``1``). The job is read in its
+    # snapshot at the plate it prints — the whole snapshot only when that is the snapshot's one plate.
+    single = wanted_plate_indices(meta) == {0}
+    at = 0 if single else job.plate_index
     previous = index.previous.get(library_file_id)
     verified = True
-    new_index: int | None
-    if job.plate_index == 0:
-        new_index = 0
+    new_key: int | None
+    if at == 0 and not single:
+        # A row naming no plate of a multi-plate file prints the file as its whole-file plate reads it.
+        new_key = 0
     elif previous is not None and previous[0] == sha256:
-        new_index = previous[1].get(job.plate_index)
-        verified = new_index is not None
+        pairs = previous[1]
+        new_key = pairs.get(at, pairs.get(job.plate_index))
+        verified = new_key is not None
     else:
-        new_index = job.plate_index
+        new_key = job.plate_index
         verified = False
     out: dict[int, PlateRecipe] = {}
     for product_id in index.by_file.get(library_file_id, {}):
-        out[product_id] = recipe_for(_PlateAt(library_file_id, 0), meta, file_type, index.parts.get(product_id, []))
-    if new_index is not None:
-        for product_id in index.by_plate.get((library_file_id, new_index), {}):
-            out[product_id] = recipe_for(
-                _PlateAt(library_file_id, job.plate_index), meta, file_type, index.parts.get(product_id, [])
-            )
+        out[product_id] = recipe_for(PlateAt(library_file_id, at), meta, file_type, index.parts.get(product_id, []))
+    if new_key is not None:
+        for product_id in index.by_plate.get((library_file_id, new_key), {}):
+            out[product_id] = recipe_for(PlateAt(library_file_id, at), meta, file_type, index.parts.get(product_id, []))
     return JobRecipes(out, verified, True)
 
 

@@ -13,6 +13,7 @@ number computed against the old hash. The figures are one query per page and no 
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -25,6 +26,7 @@ from backend.app.models.library import LibraryFile
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer_queue import PrinterQueue
 from backend.app.models.queue_source import QueueSource
+from backend.app.services.order_queue import awaiting_auto_row_conditions
 
 
 @dataclass(frozen=True)
@@ -84,11 +86,7 @@ async def lag_for_files(db: AsyncSession, file_ids: Iterable[int], scope: Scope)
         AutoQueueItem,
         AutoQueueItem.library_file_id,
         AutoQueueItem.queue_source_id,
-        and_(
-            AutoQueueItem.status == "pending",
-            AutoQueueItem.assigned_to_item_id.is_(None),
-            AutoQueueItem.library_file_id.in_(ids),
-        ),
+        and_(*awaiting_auto_row_conditions(), AutoQueueItem.library_file_id.in_(ids)),
     )
     jobs = union_all(printer, auto).subquery()
     # The files themselves ride on the same statement: a share's size and mtime decide whether its hash stands.
@@ -143,16 +141,54 @@ def _stale(path: str | None, file_hash: str | None, size: int | None, mtime) -> 
     return external_hash_is_stale(row, size=stat.st_size, mtime=_mtime_to_utc(stat.st_mtime_ns / 1e9))
 
 
+#: How long a page waits for its share stats before it calls them unknown (no mark). The queue pages are polled.
+SHARE_STAT_SECONDS = 2.0
+#: The stat thread of the last check, while it runs: a share that stalls holds this one thread, never another.
+_running: threading.Thread | None = None
+
+
+def _settle(done: asyncio.Future, result: set[int] | None, error: BaseException | None) -> None:
+    if done.done():
+        return
+    if error is not None:
+        done.set_exception(error)
+    else:
+        done.set_result(result)
+
+
 async def stale_shares(files: list[tuple[int, str | None, str | None, int | None, object]]) -> set[int]:
-    """The share files (``(id, file_path, file_hash, file_size, fs_modified_at)``) whose stored hash may be stale —
-    one thread for the page's stats, never the event loop."""
+    """The share files (``(id, file_path, file_hash, file_size, fs_modified_at)``) whose stored hash may be stale.
+
+    ⚠️ **A share that does not answer is unknown, never a held page.** The stats run on one daemon thread of their
+    own — not the event loop, not the shared executor, and never a reason to wait at shutdown — bounded by
+    :data:`SHARE_STAT_SECONDS`; past it every file of the page counts as stale (no mark). While a stat still hangs,
+    the next poll starts none and answers unknown at once."""
+    global _running
     if not files:
         return set()
+    every = {file_id for file_id, *_ in files}
+    if _running is not None and _running.is_alive():
+        return every
+    loop = asyncio.get_running_loop()
+    done: asyncio.Future = loop.create_future()
 
-    def check() -> set[int]:
-        return {file_id for file_id, *facts in files if _stale(*facts)}
+    def check() -> None:
+        result, error = None, None
+        try:
+            result = {file_id for file_id, *facts in files if _stale(*facts)}
+        except BaseException as exc:  # noqa: BLE001 — handed to the waiting request
+            error = exc
+        try:
+            loop.call_soon_threadsafe(_settle, done, result, error)
+        except RuntimeError:
+            pass  # the loop is gone: nobody waits any more
 
-    return await asyncio.to_thread(check)
+    _running = threading.Thread(target=check, name="version-lag-share-stat", daemon=True)
+    _running.start()
+    try:
+        return await asyncio.wait_for(asyncio.shield(done), SHARE_STAT_SECONDS)
+    except TimeoutError:
+        return every
 
 
 async def fresh_shares(items: Iterable) -> frozenset[int]:

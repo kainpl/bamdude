@@ -314,7 +314,7 @@ describe('LibraryFileDetailsModal — versions (spec library-file-new-version r3
     serve(detail({ version_lag: { pending_on_previous: 2, prints_current_file: 0 } }));
     server.use(
       http.post('/api/v1/library/files/7/version-migration/preview', () =>
-        HttpResponse.json({ revision: 'r1', file_id: 7, replacement_id: null, plates: [], jobs: [], lines: [], held_printers: [] }),
+        HttpResponse.json({ revision: 'r1', file_id: 7, replacement_id: null, plates: [], jobs: [], lines: [], held_printers: [], hidden_jobs: 0 }),
       ),
     );
     const user = userEvent.setup();

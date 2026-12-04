@@ -120,6 +120,7 @@ ALLOWED: dict[str, str] = {
     "services/finish_photo_store.py::settle_uncertain": FILES,
     "services/git_restore_identity.py::candidates": FILES,
     "services/git_restore_identity.py::usage_basis": ACCOUNTING,
+    "services/library_delete_cleanup.py::_remove_version_bytes": FILES,
     "services/library_delete_scope.py::footprint": FILES,
     "services/library_trash.py::LibraryTrashService._active_archive_refs": FILES,
     "services/publication_authority.py::original_source_access": FILES,

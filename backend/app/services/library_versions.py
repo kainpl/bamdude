@@ -199,6 +199,7 @@ PRINTABLE_TYPES = frozenset({"3mf", "gcode"})
 #: (``i18n/api_errors`` translates it at the boundary; ``scripts/api_error_catalog.py`` lists this table).
 VERSION_MESSAGES = {
     "source_changed": "The file changed since it was chosen. Open it again and retry.",
+    "share_changed_unscanned": "The file on the share changed outside BamDude since the last scan. Scan its folder, then upload the version again.",
     "version_not_printable": "Only a printable file (3MF or G-code) can take a new version.",
     "version_folder_readonly": "This folder is read-only, so its files cannot take a new version.",
     "version_duplicate_of": "These bytes are already another file of the library.",
@@ -247,7 +248,9 @@ def _replace(source: Path, target: Path) -> None:
     os.replace(source, target)
 
 
-_share_writes: set[str] = set()
+#: Share paths a version is replacing, with how many writers hold each (a nested or overlapping guard on one path
+#: keeps the mark until the last one ends).
+_share_writes: Counter[str] = Counter()
 
 
 def _share_key(path: Path | str) -> str:
@@ -258,11 +261,13 @@ def _share_key(path: Path | str) -> str:
 async def share_write_guard(path: Path | str) -> AsyncIterator[None]:
     """Held while a version replaces a share file; the scan leaves the file alone meanwhile."""
     key = _share_key(path)
-    _share_writes.add(key)
+    _share_writes[key] += 1
     try:
         yield
     finally:
-        _share_writes.discard(key)
+        _share_writes[key] -= 1
+        if _share_writes[key] <= 0:
+            del _share_writes[key]
 
 
 def share_write_in_progress(path: Path | str) -> bool:
@@ -282,8 +287,9 @@ def _copy_verified(source: Path, target: Path, expected: str) -> None:
     partial = target.with_name(target.name + ".part")
     shutil.copyfile(source, partial)
     if sha256_file(partial) != expected:
+        # The share no longer holds what the library last read: only a scan can bring the row up to date.
         partial.unlink(missing_ok=True)
-        raise VersionRefused("source_changed")
+        raise VersionRefused("share_changed_unscanned")
     os.replace(partial, target)
 
 
@@ -393,6 +399,7 @@ async def write_version(
     thumbnail: str | None = None
     replaced = False
     committed = False
+    committing = False
     try:
         # The hidden temporary name is ours from its first byte: the scan leaves it alone while this runs.
         async with share_write_guard(written):
@@ -450,10 +457,15 @@ async def write_version(
                 await apply_pairing(db, row.id, old_meta, chosen)
                 if before_commit is not None:
                     await before_commit(db, row)
+                committing = True
                 await db.commit()
                 committed = True
     except BaseException:
-        if not committed:
+        if committing and not committed:
+            # ⚠️ A commit that raised may still have landed (an answer lost with its connection): the row may name the
+            # new bytes and the kept copy. Nothing is removed — an orphan costs disk; a removed file costs the file.
+            logger.warning("Library file %s: the version's commit did not answer; its files are kept", identity.id)
+        elif not committed:
             await db.rollback()
             if replaced and copy is not None:
                 await upload_writes.run(_restore_share, copy, old_abs)
@@ -468,6 +480,10 @@ async def write_version(
     row = await db.get(LibraryFile, identity.id, populate_existing=True)
     version = await db.scalar(select(LibraryFileVersion).where(LibraryFileVersion.library_file_id == identity.id))
     await db.commit()
+    from backend.app.core.websocket import ws_manager
+
+    # An invalidation only (the id): open lists and the file's details re-read its version and lag.
+    await ws_manager.send_library_file_details_changed(identity.id)
     return VersionOutcome(row, "written", version)
 
 
@@ -547,21 +563,13 @@ def discard_stages() -> int:
     return len(stages)
 
 
-@dataclass(frozen=True)
-class _PlateAt:
-    """What ``product_composition.recipe_for`` reads of a plate."""
-
-    library_file_id: int
-    plate_index: int
-
-
 def plate_sliced(meta: dict | None, file_type: str | None, index: int) -> bool:
     """Whether one plate of a slice carries G-code — ``product_composition.recipe_for``'s own rule: a plate by its
     own estimate, the whole file (index 0) by the content flag. A file-level flag says nothing about which plates
     of a multi-plate file were sliced."""
-    from backend.app.services.product_composition import recipe_for
+    from backend.app.services.product_composition import PlateAt, recipe_for
 
-    return recipe_for(_PlateAt(0, index), meta or {}, file_type, []).sliced
+    return recipe_for(PlateAt(0, index), meta or {}, file_type, []).sliced
 
 
 def plate_summary(meta: dict | None, index: int, file_type: str | None = None) -> dict:
@@ -583,7 +591,8 @@ def plate_summary(meta: dict | None, index: int, file_type: str | None = None) -
     }
 
 
-def _part_rows(old: Counter[str], new: Counter[str], names: dict[str, str]) -> list[dict]:
+def part_rows(old: Counter[str], new: Counter[str], names: dict[str, str]) -> list[dict]:
+    """Each part of a plate before and after: same, count changed, vanished or added (by object name)."""
     diff = part_diff(old, new)
     rows = []
     for kind, entries in (
@@ -639,17 +648,17 @@ def compare(old_meta: dict | None, new_meta: dict | None, file_type: str | None 
         ]
         for offer in renames:
             offers.setdefault((offer["old_key"], offer["new_key"]), offer)
-        plates.append(entry(old, new, "paired", parts=_part_rows(old_sets[old], new_sets[new], names), renames=renames))
+        plates.append(entry(old, new, "paired", parts=part_rows(old_sets[old], new_sets[new], names), renames=renames))
     for old, candidates in sorted(pairing.ambiguous.items()):
         plates.append(
             entry(
-                old, None, "ambiguous", candidates=sorted(candidates), parts=_part_rows(old_sets[old], Counter(), names)
+                old, None, "ambiguous", candidates=sorted(candidates), parts=part_rows(old_sets[old], Counter(), names)
             )
         )
     for old in sorted(pairing.vanished):
-        plates.append(entry(old, None, "vanished", parts=_part_rows(old_sets[old], Counter(), names)))
+        plates.append(entry(old, None, "vanished", parts=part_rows(old_sets[old], Counter(), names)))
     for new in sorted(pairing.added):
-        plates.append(entry(None, new, "added", parts=_part_rows(Counter(), new_sets[new], names)))
+        plates.append(entry(None, new, "added", parts=part_rows(Counter(), new_sets[new], names)))
     return {"plates": plates, "renames": list(offers.values())}
 
 

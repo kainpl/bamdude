@@ -31,6 +31,9 @@ KNOWN = {
     ("services/auto_queue_return.py", "return_ready"),
     # A proven unsent return re-arms the AutoQueue ancestor only.
     ("services/auto_queue_unsent_return.py", "_build_return"),
+    # The version wizard's move to the AutoQueue: re-arms only the AutoQueue ancestor of a never-started
+    # printer job it deletes, as queue_auto_transfer.apply (spec library-file-new-version r3 §4.5).
+    ("services/version_migration.py", "_to_auto"),
 }
 
 

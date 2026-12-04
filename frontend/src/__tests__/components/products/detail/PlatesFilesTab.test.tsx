@@ -388,7 +388,7 @@ describe('PlatesFilesTab — versions (spec library-file-new-version r3, §5)', 
       files: [file({ library_file_id: 30, filename: 'body.3mf', version_lag: { pending_on_previous: 2, prints_current_file: 0 } })],
     });
     vi.spyOn(api, 'previewVersionMigration').mockResolvedValue({
-      revision: 'r1', file_id: 30, replacement_id: null, plates: [], jobs: [], lines: [], held_printers: [],
+      revision: 'r1', file_id: 30, replacement_id: null, plates: [], jobs: [], lines: [], held_printers: [], hidden_jobs: 0,
     });
     render(<VersionHost shown={product} />);
 

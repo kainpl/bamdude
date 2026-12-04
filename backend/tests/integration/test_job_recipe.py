@@ -237,3 +237,72 @@ async def test_whole_file_plate_reads_the_snapshot_whole(db_session):
 
     lid = (await parts_of(db_session, product))["lid"]
     assert got.by_product[product.id].yield_by_part == {lid: 4}
+
+
+# Real keys (final review, Critical 2): a single-plate file's plate is ``0`` in ``plate_sets``, in the plate pairs
+# and on the product's plate, while the queue row names the slicer's index ``1``.
+
+
+async def a_previous(db, file: LibraryFile, plates: list[dict], pairs: dict[str, int]) -> None:
+    db.add(
+        LibraryFileVersion(
+            library_file_id=file.id,
+            file_hash=OLD,
+            file_size=1,
+            file_metadata={"plates": plates},
+            plate_pairs=pairs,
+            origin="upload",
+        )
+    )
+    await db.flush()
+
+
+@pytest.mark.parametrize("job_plate", [1, 0])
+async def test_single_plate_job_follows_its_pair_onto_a_split_file(db_session, job_plate):
+    old = [plate(1, *["lid"] * 4)]
+    file = await a_file(db_session, [plate(1, *["lid"] * 6), plate(2, "base", "base")])
+    product = await a_product(db_session, "Box", file, [1, 2], ["lid", "base"])
+    await a_previous(db_session, file, old, {"0": 1})
+    source = await a_source(db_session, OLD, old)
+    job = JobRef(file.id, job_plate, source.id)
+
+    got = plan_engine.recipes_for_job(await index_for(db_session, [job]), job)
+
+    lid = (await parts_of(db_session, product))["lid"]
+    assert got.by_product[product.id].yield_by_part == {lid: 4}
+    assert got.verified and got.on_previous_version
+
+
+async def test_job_on_a_plate_of_a_merged_file_counts_only_its_plate(db_session):
+    old = [plate(1, *["lid"] * 4), plate(2, "base", "base")]
+    file = await a_file(db_session, [plate(1, *["lid"] * 6)])
+    product = await a_product(db_session, "Box", file, [0], ["lid", "base"])
+    await a_previous(db_session, file, old, {"1": 0})
+    source = await a_source(db_session, OLD, old)
+    paired, vanished = JobRef(file.id, 1, source.id), JobRef(file.id, 2, source.id)
+    index = await index_for(db_session, [paired, vanished])
+
+    on_paired = plan_engine.recipes_for_job(index, paired)
+    on_vanished = plan_engine.recipes_for_job(index, vanished)
+
+    keys = await parts_of(db_session, product)
+    assert on_paired.by_product[product.id].yield_by_part == {keys["lid"]: 4}
+    assert on_paired.verified
+    # The product holds the whole file: the job prints its own plate's bases, never the whole old file.
+    assert on_vanished.by_product[product.id].yield_by_part == {keys["base"]: 2}
+    assert not on_vanished.verified
+
+
+async def test_single_plate_job_on_single_plate_versions_is_verified(db_session):
+    old = [plate(1, *["lid"] * 4)]
+    file = await a_file(db_session, [plate(1, *["lid"] * 6)])
+    product = await a_product(db_session, "Box", file, [0], ["lid"])
+    await a_previous(db_session, file, old, {"0": 0})
+    source = await a_source(db_session, OLD, old)
+    job = JobRef(file.id, 1, source.id)
+
+    got = plan_engine.recipes_for_job(await index_for(db_session, [job]), job)
+
+    lid = (await parts_of(db_session, product))["lid"]
+    assert got.by_product[product.id].yield_by_part == {lid: 4}
+    assert got.verified

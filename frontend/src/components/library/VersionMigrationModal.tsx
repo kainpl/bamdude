@@ -55,6 +55,11 @@ export function VersionMigrationModal({
   });
   const data: MigrationPreview | undefined = preview.data;
   const previewRefusal = preview.error instanceof ApiError ? (preview.error.code as Refusal | undefined) : undefined;
+  // A refusal the wizard has no words of its own for (a mistyped file ID, a lost file) is still said, never swallowed.
+  const previewFailure =
+    preview.error && !(previewRefusal && (REFUSALS as readonly string[]).includes(previewRefusal))
+      ? preview.error.message
+      : null;
 
   const decisionOf = (job: MigrationJob): MigrationDecision => decide[jobKey(job)] ?? job.options[0] ?? 'keep';
 
@@ -147,6 +152,11 @@ export function VersionMigrationModal({
         </div>
 
         {!data && preview.isLoading && <Loader2 className="w-5 h-5 animate-spin text-bambu-gray" />}
+        {previewFailure && (
+          <p role="alert" className="text-amber-700 dark:text-amber-400">
+            {t('versionMigration.previewFailed', { message: previewFailure })}
+          </p>
+        )}
 
         {data && (
           <>
@@ -187,6 +197,7 @@ export function VersionMigrationModal({
                 {moving.map((job) => (
                   <li key={jobKey(job)}>
                     {jobName(t, job)} · {t('versionMigration.platePair', { old: job.old_plate || 1, new: job.new_plate || 1 })}
+                    <JobChanges job={job} />
                   </li>
                 ))}
               </Section>
@@ -199,6 +210,7 @@ export function VersionMigrationModal({
                     <span>
                       <label htmlFor={`decide-${jobKey(job)}`}>{jobName(t, job)}</label>
                       <span className="block text-xs text-bambu-gray">{t(`versionMigration.reason.${job.reason ?? 'unknown'}`)}</span>
+                      <JobChanges job={job} />
                     </span>
                     <select
                       id={`decide-${jobKey(job)}`}
@@ -237,6 +249,10 @@ export function VersionMigrationModal({
               </Section>
             )}
 
+            {data.hidden_jobs > 0 && (
+              <p className="text-xs text-bambu-gray">{t('versionMigration.hiddenJobs', { count: data.hidden_jobs })}</p>
+            )}
+
             {data.held_printers.length > 0 && (
               <p className="text-xs text-bambu-gray">
                 {t('versionMigration.heldPrinters', { count: data.held_printers.length, ids: data.held_printers.join(', ') })}
@@ -255,6 +271,41 @@ function jobName(t: (key: string, options?: Record<string, unknown>) => string, 
   return job.table === 'print_queue'
     ? t('versionMigration.printerJob', { id: job.id })
     : t('versionMigration.autoJob', { id: job.id });
+}
+
+/** «Was → becomes» for one job: its parts against its own snapshot (changed ones only), whether that output could be
+ * checked, and what the new plate prints (spec §4.1). */
+function JobChanges({ job }: { job: MigrationJob }) {
+  const { t } = useTranslation();
+  const changed = job.parts.filter((part) => part.kind !== 'same');
+  const seconds = job.recomputed.print_time_seconds;
+  const slots = job.recomputed.filament_slots as Record<string, string> | undefined;
+  const prints = [
+    typeof seconds === 'number' ? formatDuration(seconds, t) : null,
+    slots && Object.keys(slots).length > 0 ? Object.values(slots).join(', ') : null,
+  ].filter(Boolean);
+  if (changed.length === 0 && job.checked && prints.length === 0) return null;
+  return (
+    <span className="block text-xs text-bambu-gray space-y-0.5">
+      {!job.checked && (
+        <span className="inline-block mr-2 px-1.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+          {t('versionMigration.notChecked')}
+        </span>
+      )}
+      {changed.map((part) => (
+        <span key={part.key} className="block text-amber-700 dark:text-amber-400">
+          {t('versionMigration.partChange', {
+            name: part.name,
+            change:
+              part.kind === 'count_changed'
+                ? `${part.old} → ${part.new}`
+                : t(`fileManager.version.pairing.part.${part.kind}`),
+          })}
+        </span>
+      ))}
+      {prints.length > 0 && <span className="block">{t('versionMigration.prints', { what: prints.join(' · ') })}</span>}
+    </span>
+  );
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {

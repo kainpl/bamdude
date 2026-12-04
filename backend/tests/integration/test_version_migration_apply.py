@@ -170,8 +170,9 @@ async def a_line(db, file: LibraryFile, quantity: int, *, plates=(1,)) -> Projec
 
 async def migrate(db, file, *, decide=None, replacement=None, before=None):
     await db.commit()
+    # As the wizard does: the preview the operator applies is the one computed with their decisions.
     pre = await version_migration.preview(
-        db, library_file_id=file.id, replacement_file_id=replacement.id if replacement else None
+        db, library_file_id=file.id, replacement_file_id=replacement.id if replacement else None, decide=decide
     )
     await db.commit()
     if before is not None:
@@ -425,3 +426,144 @@ async def test_apply_500_rows_on_sqlite_under_10s(db_session, sessions):  # noqa
 
     assert result.moved == version_migration.MAX_ROWS
     assert time.monotonic() - started < 10
+
+
+async def test_apply_keeps_the_moved_jobs_incarnation(db_session, sessions, printer_factory):  # noqa: F811
+    # The row is the same job on new bytes: its incarnation is kept, or a later transfer or refresh refuses it.
+    file = await a_file(db_session, NEW, previous=OLD, pairs={"1": 1})
+    source = await old_source(db_session, OLD)
+    printer = await a_printer(printer_factory, db_session)
+    job = printer_row(printer, file, source)
+    db_session.add(job)
+    await db_session.flush()
+    identity = job.swap_declaration_identity
+    assert identity
+
+    await migrate(db_session, file)
+
+    assert (await fresh(sessions, PrintQueueItem, job.id)).swap_declaration_identity == identity
+
+
+async def test_apply_locks_every_auto_row_once_whatever_the_order(db_session, sessions, printer_factory):  # noqa: F811
+    # Dispatch follows position, not id: the lower printer row may hold the higher AutoQueue ancestor. Removing
+    # both locks the complete set first, ascending — never one ancestor after a higher one.
+    old = sliced({1: (["lid"], {1: "PLA"}), 2: (["knob"], {1: "PLA"})})
+    new = sliced({1: (["lid"], {1: "PLA"})})
+    file = await a_file(db_session, new, previous=old, pairs={"1": 1})
+    source = await old_source(db_session, old)
+    printer = await a_printer(printer_factory, db_session)
+    low_ancestor = auto_row(file, source, plate_id=2, status="assigned")
+    high_ancestor = auto_row(file, source, plate_id=2, status="assigned")
+    db_session.add_all([low_ancestor, high_ancestor])
+    await db_session.flush()
+    first = printer_row(printer, file, source, plate_id=2, position=1, source_auto_item_id=high_ancestor.id)
+    second = printer_row(printer, file, source, plate_id=2, position=2, source_auto_item_id=low_ancestor.id)
+    db_session.add_all([first, second])
+    await db_session.flush()
+    high_ancestor.assigned_to_item_id, low_ancestor.assigned_to_item_id = first.id, second.id
+
+    result = await migrate(
+        db_session, file, decide={f"print_queue:{first.id}": "cancel", f"print_queue:{second.id}": "cancel"}
+    )
+
+    assert result.removed == 2
+    assert await fresh(sessions, PrintQueueItem, first.id) is None
+    assert await fresh(sessions, PrintQueueItem, second.id) is None
+
+
+async def test_apply_refuses_to_rearm_an_ancestor_that_moved_on(db_session, sessions, printer_factory):  # noqa: F811
+    old = sliced({1: (["lid"], {1: "PLA"})}, model="C12")
+    new = sliced({1: (["lid"], {1: "PLA"})}, model="N2S")  # an A1: not for a P1S
+    file = await a_file(db_session, new, previous=old, pairs={"1": 1})
+    source = await old_source(db_session, old)
+    printer = await a_printer(printer_factory, db_session, model="P1S")
+    ancestor = auto_row(file, source, status="assigned")
+    db_session.add(ancestor)
+    await db_session.flush()
+    job = printer_row(printer, file, source, source_auto_item_id=ancestor.id)
+    db_session.add(job)
+    await db_session.flush()
+    ancestor.assigned_to_item_id = job.id
+
+    async def returned():
+        async with sessions() as db:
+            row = await db.get(AutoQueueItem, ancestor.id)
+            row.status = "failed"
+            await db.commit()
+
+    with pytest.raises(version_migration.VersionPreviewChanged):
+        await migrate(db_session, file, decide={f"print_queue:{job.id}": "to_auto"}, before=returned)
+    assert (await fresh(sessions, PrintQueueItem, job.id)).queue_source_id == source.id
+
+
+ORDER_OPTIONS = {
+    "P1S": {
+        "bed_levelling": "off",
+        "flow_cali": "off",
+        "layer_inspect": False,
+        "timelapse": True,
+        "mesh_mode_fast_check": True,
+        "gcode_injection": False,
+        "nozzle_offset_cali": "off",
+    }
+}
+
+
+async def test_apply_adds_prints_with_the_orders_print_options(db_session, sessions):  # noqa: F811
+    file = await a_file(db_session, NEW, previous=OLD, pairs={"1": 1})
+    line = await a_line(db_session, file, 12)
+    (await db_session.get(Project, line.project_id)).order_print_options = ORDER_OPTIONS
+    source = await old_source(db_session, OLD)
+    kept = auto_row(file, source, line=line, filament_overrides=json.dumps([{"slot_id": 1, "type": "ABS"}]))
+    db_session.add(kept)
+    await db_session.flush()
+
+    result = await migrate(db_session, file)
+
+    assert result.added >= 1
+    async with sessions() as db:
+        added = (await db.scalars(select(AutoQueueItem).where(AutoQueueItem.id != kept.id))).all()
+    assert len(added) == result.added
+    assert all(row.order_print_options["P1S"]["timelapse"] is True for row in added)
+    assert all(row.timelapse is True and row.bed_levelling is False for row in added)
+
+
+async def test_apply_to_auto_carries_the_orders_print_options(db_session, sessions, printer_factory):  # noqa: F811
+    old = sliced({1: (["lid"], {1: "PLA"})}, model="C12")
+    new = sliced({1: (["lid"], {1: "PLA"})}, model="N2S")  # an A1: not for a P1S
+    file = await a_file(db_session, new, previous=old, pairs={"1": 1})
+    line = await a_line(db_session, file, 1)
+    options = {"A1": ORDER_OPTIONS["P1S"]}
+    (await db_session.get(Project, line.project_id)).order_print_options = options
+    source = await old_source(db_session, old)
+    printer = await a_printer(printer_factory, db_session, model="P1S")
+    job = printer_row(printer, file, source, line=line, auto_eject=True)
+    db_session.add(job)
+    await db_session.flush()
+
+    await migrate(db_session, file, decide={f"print_queue:{job.id}": "to_auto"})
+
+    async with sessions() as db:
+        (created,) = (await db.scalars(select(AutoQueueItem))).all()
+    assert created.order_print_options["A1"]["timelapse"] is True
+    assert created.auto_eject is True
+
+
+async def test_apply_refuses_when_the_product_changed_since_preview(db_session, sessions):  # noqa: F811
+    # The rows are the same, but the line's need is computed from the product: a different need, a different apply.
+    file = await a_file(db_session, NEW, previous=OLD, pairs={"1": 1})
+    line = await a_line(db_session, file, 12)
+    source = await old_source(db_session, OLD)
+    kept = auto_row(file, source, line=line, filament_overrides=json.dumps([{"slot_id": 1, "type": "ABS"}]))
+    db_session.add(kept)
+    await db_session.flush()
+
+    async def recompose():
+        async with sessions() as db:
+            await db.delete(await db.scalar(select(ProductPlate)))
+            await db.commit()
+
+    with pytest.raises(version_migration.VersionPreviewChanged):
+        await migrate(db_session, file, before=recompose)
+    async with sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(AutoQueueItem)) == 1

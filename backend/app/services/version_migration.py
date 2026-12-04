@@ -24,7 +24,7 @@ import json
 import math
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from types import SimpleNamespace
 from typing import Any, Literal
 
@@ -44,8 +44,9 @@ from backend.app.models.queue_source import QueueSource
 from backend.app.services import queue_sources
 from backend.app.services.library_version_pairing import pair_plates, plate_sets
 from backend.app.services.library_versions import plate_sliced, plate_summary
+from backend.app.services.order_queue import awaiting_auto_row_conditions
 
-#: The most queue rows one apply moves (spec §4, plan decision): more is refused, to be moved line by line.
+#: The most queue rows one apply moves (spec §4, plan decision): more is refused; those jobs keep their own bytes.
 MAX_ROWS = 500
 
 KEEP_OR_CANCEL = ["keep", "cancel"]
@@ -86,6 +87,11 @@ class JobMove:
     position: int = 0
     #: The new plate takes the job's slots as they were (``{slot: type}``): its pins and rack pick still land.
     fits: bool = False
+    #: ``False`` — «output not checked»: the job's bytes are not described yet, or are older than the previous
+    #: version (no recorded plate pairs), so its plate was paired by content alone (spec §3, Review Focus 4).
+    checked: bool = True
+    #: The job's parts against its own snapshot: ``{key, name, old, new, kind}`` (``library_versions.part_rows``).
+    parts: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -163,13 +169,12 @@ class _Pairing:
         self._by_meta: dict[str, dict[int, int]] = {}
 
     def new_plate(self, sha256: str, old_meta: Mapping | None, old_plate: int) -> int | None:
-        if old_plate == 0:
-            return 0 if len(self.target_sets) <= 1 else None
         # Pairs are filed by ``plate_sets`` keys, where a single-plate file's plate is ``0``; a job names
-        # the plate by its index in the file. Ask in the key and answer in the target's own index.
-        old_key = old_plate
-        if old_meta is not None and set(plate_sets(dict(old_meta))) == {0}:
-            old_key = 0
+        # the plate by its index in the file, or none. Ask in the key and answer in the target's own index.
+        single = old_meta is not None and set(plate_sets(dict(old_meta))) == {0}
+        if old_plate == 0 and not single:
+            return 0 if len(self.target_sets) <= 1 else None
+        old_key = 0 if single else old_plate
         new_key: int | None = None
         previous = self.previous
         if previous is not None and previous.file_hash == sha256:
@@ -185,6 +190,16 @@ class _Pairing:
         if new_key == 0:
             return _sole_plate_index(self.target_meta)
         return new_key
+
+
+def _parts_against(old_meta: Mapping, old_plate: int, new_meta: Mapping, new_plate: int) -> list[dict]:
+    """What the job printed on its plate against what the new plate prints (by object name and count)."""
+    from backend.app.services.library_versions import part_rows
+    from backend.app.services.product_composition import plate_key_counts
+
+    old_counts, old_names = plate_key_counts(dict(old_meta), old_plate)
+    new_counts, new_names = plate_key_counts(dict(new_meta), new_plate)
+    return part_rows(old_counts, new_counts, {**new_names, **old_names})
 
 
 def _sole_plate_index(meta: Mapping | None) -> int:
@@ -208,11 +223,7 @@ async def _rows(db: AsyncSession, file_id: int) -> tuple[list[tuple[PrintQueueIt
         (
             await db.execute(
                 select(AutoQueueItem)
-                .where(
-                    AutoQueueItem.library_file_id == file_id,
-                    AutoQueueItem.status == "pending",
-                    AutoQueueItem.assigned_to_item_id.is_(None),
-                )
+                .where(AutoQueueItem.library_file_id == file_id, *awaiting_auto_row_conditions())
                 .order_by(AutoQueueItem.id)
             )
         )
@@ -376,6 +387,9 @@ async def preview(
             return job
         new_plate = pairing.new_plate(sha256, old_meta, old_plate)
         job.new_plate = new_plate
+        job.checked = old_meta is not None and (option_two or (previous is not None and previous.file_hash == sha256))
+        if new_plate is not None and old_meta is not None:
+            job.parts = _parts_against(old_meta, old_plate, target_meta, new_plate)
         job.action = "decide"
         if new_plate is None:
             job.reason, job.options = "plate_unpaired", list(KEEP_OR_CANCEL)
@@ -437,8 +451,14 @@ async def preview(
 
     lines, line_rows = await _line_moves(db, file, target, target_meta, jobs, dict(decide or {}), option_two)
     held = sorted({job.printer_id for job in jobs if job.table == "print_queue" and job.action != "untouched"} - {None})
+    plates = [
+        {"index": index, **plate_summary(target_meta, index, target.file_type)} for index in _plates_of(target_meta)
+    ]
+    # What the preview read AND what it concluded: a product recomposed, or a snapshot described, since the preview
+    # is another move under the same rows, and the operator did not see it.
     revision = digest(
         {
+            "computed": [[asdict(job) for job in jobs], [asdict(line) for line in lines], plates],
             "file": identity_token(file),
             "target": identity_token(target) if option_two else None,
             "epoch": current_epoch(),
@@ -450,9 +470,6 @@ async def preview(
             "lines": sorted([line.id, row_basis(line)] for line in line_rows),
         }
     )
-    plates = [
-        {"index": index, **plate_summary(target_meta, index, target.file_type)} for index in _plates_of(target_meta)
-    ]
     return MigrationPreview(
         revision=revision,
         file_id=file.id,
@@ -618,7 +635,7 @@ async def _line_moves(
 #: What a refused apply says; the frontend reacts to the code (``{"error": code, "message": …}``).
 VERSION_MIGRATION_MESSAGES = {
     "version_preview_changed": "The queue or the file changed since the preview. Nothing was moved; review it again.",
-    "version_migration_too_large": "Too many queue jobs to move at once. Move them line by line.",
+    "version_migration_too_large": "More than 500 queue jobs wait on this file, too many to move at once. They keep printing the version they were queued with.",
     "version_folder_linked": (
         "This file belongs to a product through its folder, which would link it again. "
         "Unlink the folder from the product first."
@@ -908,6 +925,7 @@ async def apply(
             async with AsyncExitStack() as held:
                 for queue_id in lanes:
                     await held.enter_async_context(queue_claim_scope(session, queue_id, process_held=True))
+                await _lock_auto_rows_of(session, library_file_id)
                 again = await fresh_preview(session)
                 if again.revision != decisions.revision:
                     raise VersionPreviewChanged()
@@ -943,6 +961,34 @@ async def apply(
         await discard_staged(staged)
         raise
     return result[0]
+
+
+async def _lock_auto_rows_of(db: AsyncSession, file_id: int) -> None:
+    """Every AutoQueue row the apply may write, locked once, ascending, before the preview is read again — the
+    file's waiting rows, its printer jobs' ancestors, companions and back-references (``queue_counters.
+    lock_auto_rows``: one complete set per transaction). The detach helpers then ask for rows already held."""
+    from backend.app.services.queue_counters import companion_auto_ids, lock_auto_rows
+
+    waiting = set(
+        await db.scalars(
+            select(AutoQueueItem.id).where(AutoQueueItem.library_file_id == file_id, *awaiting_auto_row_conditions())
+        )
+    )
+    jobs = (
+        await db.execute(
+            select(PrintQueueItem.id, PrintQueueItem.source_auto_item_id).where(
+                PrintQueueItem.library_file_id == file_id, PrintQueueItem.status == "pending"
+            )
+        )
+    ).all()
+    job_ids = [job_id for job_id, _ in jobs]
+    ancestors = {ancestor for _, ancestor in jobs if ancestor is not None}
+    backrefs: set[int] = set()
+    companions: list[int] = []
+    if job_ids:
+        backrefs = set(await db.scalars(select(AutoQueueItem.id).where(AutoQueueItem.assigned_to_item_id.in_(job_ids))))
+        companions = await companion_auto_ids(db, job_ids)
+    await lock_auto_rows(db, waiting | ancestors | backrefs | set(companions))
 
 
 async def _lines_of(db: AsyncSession, ids: list[int]) -> list[ProjectLine]:
@@ -1078,8 +1124,8 @@ def _move_printer_row(row: PrintQueueItem, job: JobMove, target, source, snapsho
         row.ams_mapping = None
         row.nozzle_mapping = None
         row.nozzle_rack_choice = None
-    # An operator's swap declaration was made for the bytes the job held (inv-operator-swap-declaration-bound-to-bytes).
-    row.swap_declaration_identity = None
+    # The swap fact travels in the new snapshot, confirmed for the new bytes; the job's incarnation is kept — it is
+    # the same job (inv-operator-swap-declaration-bound-to-bytes).
     row.waiting_reason = None
     row.waiting_reason_code = None
     row.waiting_reason_checked_at = None
@@ -1101,9 +1147,34 @@ def _move_auto_row(row: AutoQueueItem, job: JobMove, target, source, snapshot, r
     row.waiting_reason = None
 
 
+#: What a printer job hands to the AutoQueue row that takes it over — the fields ``queue_auto_transfer`` carries,
+#: but the nozzle mapping, which was read for the old slice. Print options are not among them: the distributor
+#: composes them for the printer it picks, from the creator's profile and the order's options.
+_CARRIED_TO_AUTO = (
+    "scheduled_time",
+    "auto_off_after",
+    "require_previous_success",
+    "batch_id",
+    "auto_eject",
+    "auto_eject_settings",
+)
+
+
+async def _order_overrides(db: AsyncSession, project_id: int | None) -> dict | None:
+    """The order's print options, as every writer snapshots them onto a job at creation."""
+    from backend.app.models.project import Project
+    from backend.app.schemas.order_print_options import OrderPrintOptions
+
+    project = await db.get(Project, project_id) if project_id is not None else None
+    if project is None:
+        return None
+    return OrderPrintOptions(overrides=project.order_print_options or {}).model_dump()["overrides"] or None
+
+
 async def _to_auto(db: AsyncSession, row: PrintQueueItem, job: JobMove, target, source, receipt, reqs) -> None:
     """A printer job whose printer the new slice is not for, written anew into the AutoQueue with the new bytes —
     an explicit row of its own, not ``queue_auto_transfer`` (spec §4). An AutoQueue ancestor is re-armed instead."""
+    from copy import deepcopy
     from types import SimpleNamespace as Creator
 
     from backend.app.schemas.auto_queue import AutoQueueItemCreate
@@ -1111,31 +1182,31 @@ async def _to_auto(db: AsyncSession, row: PrintQueueItem, job: JobMove, target, 
     from backend.app.services.queue_counters import detach_print_queue_refs
 
     ancestor = await db.get(AutoQueueItem, row.source_auto_item_id) if row.source_auto_item_id is not None else None
+    if ancestor is not None and (ancestor.status != "assigned" or ancestor.assigned_to_item_id != row.id):
+        # Not this job's to re-arm any more (a return, a cancel): the preview no longer describes the queue.
+        raise VersionPreviewChanged()
     if ancestor is not None:
         _move_auto_row(ancestor, job, target, source, queue_sources.snapshot_for(receipt, source), reqs)
         ancestor.target_model = reqs.model
+        ancestor.nozzle_mapping = None
         ancestor.status = "pending"
         ancestor.assigned_to_item_id = None
         ancestor.assigned_at = None
         ancestor.position = (
             await db.scalar(select(func.max(AutoQueueItem.position)).where(AutoQueueItem.status == "pending")) or 0
         ) + 1
+        taken = [ancestor]
     else:
         data = AutoQueueItemCreate(
             library_file_id=target.id,
             plate_id=job.new_plate or None,
             project_id=row.project_id,
             project_line_id=row.project_line_id,
-            scheduled_time=row.scheduled_time,
             manual_start=row.manual_start,
-            auto_off_after=row.auto_off_after,
-            require_previous_success=row.require_previous_success,
             execute_swap_macros=row.execute_swap_macros,
             use_ams=row.use_ams,
-            timelapse=row.timelapse,
-            layer_inspect=row.layer_inspect,
         )
-        await build_auto_queue_rows(
+        taken = await build_auto_queue_rows(
             db,
             data,
             receipt=receipt,
@@ -1144,9 +1215,12 @@ async def _to_auto(db: AsyncSession, row: PrintQueueItem, job: JobMove, target, 
             project_id=row.project_id,
             current_user=Creator(id=row.created_by_id) if row.created_by_id is not None else None,
             library_file=target,
-            order_print_options=None,
+            order_print_options=await _order_overrides(db, row.project_id),
             batch_id=None,
         )
+    for auto in taken:
+        for name in _CARRIED_TO_AUTO:
+            setattr(auto, name, deepcopy(getattr(row, name)))
     row.source_auto_item_id = None
     await db.flush()
     await detach_print_queue_refs(db, [row.id])
@@ -1154,27 +1228,39 @@ async def _to_auto(db: AsyncSession, row: PrintQueueItem, job: JobMove, target, 
 
 
 async def _add_for_line(db, line: ProjectLine, add: dict, target, source, receipt, evidence, actor) -> list:
+    """New AutoQueue prints for an order line, written as the order's plan writes them: the operator's saved
+    options for the slice's model, the order's explicit options over them, the order's snapshot on the row."""
     from backend.app.schemas.auto_queue import AutoQueueItemCreate
     from backend.app.services.auto_queue_add import build_auto_queue_rows
+    from backend.app.services.order_print_options import override_options
+    from backend.app.services.print_color_defaults import default_force_color_match
+    from backend.app.services.print_option_defaults import preference_options
 
     plate = add["plate_index"] or None
+    reqs = evidence.requirements[add["plate_index"]]
+    overrides = await _order_overrides(db, line.project_id)
+    profile = await preference_options(db, actor, reqs.model)
+    options = profile.for_auto_queue() if profile else {}
+    options.update(override_options(overrides, reqs.model))
+    options.setdefault("force_color_match", await default_force_color_match(db))
     data = AutoQueueItemCreate(
         library_file_id=target.id,
         plate_id=plate,
         project_id=line.project_id,
         project_line_id=line.id,
         quantity=add["quantity"],
+        **options,
     )
     return await build_auto_queue_rows(
         db,
         data,
         receipt=receipt,
         source=source,
-        resolved=[(plate, evidence.requirements[add["plate_index"]])],
+        resolved=[(plate, reqs)],
         project_id=line.project_id,
         current_user=actor,
         library_file=target,
-        order_print_options=None,
+        order_print_options=overrides,
         batch_id=None,
     )
 

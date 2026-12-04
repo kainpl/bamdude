@@ -28,6 +28,8 @@ const job = {
   queue_id: 2,
   position: 1,
   fits: false,
+  checked: true,
+  parts: [] as unknown[],
 };
 
 function preview(revision: string, overrides: Record<string, unknown> = {}) {
@@ -39,6 +41,7 @@ function preview(revision: string, overrides: Record<string, unknown> = {}) {
     jobs: [job, { ...job, id: 6, table: 'auto_queue', action: 'move', reason: null, options: [], printer_id: null, queue_id: null }],
     lines: [],
     held_printers: [2],
+    hidden_jobs: 0,
     ...overrides,
   };
 }
@@ -135,5 +138,57 @@ describe('VersionMigrationModal', () => {
         'This file belongs to a product through its folder, which would link it again. Unlink the folder from the product first.',
       ),
     ).toBeInTheDocument();
+  });
+
+  it('shows_each_jobs_parts_against_its_snapshot_and_unchecked_output', async () => {
+    const moving = {
+      ...job,
+      id: 6,
+      table: 'auto_queue',
+      action: 'move',
+      reason: null,
+      options: [],
+      checked: false,
+      recomputed: { print_time_seconds: 720, filament_slots: { 1: 'PLA', 2: 'PETG' } },
+      parts: [
+        { key: 'lid', name: 'Lid', old: 4, new: 6, kind: 'count_changed' },
+        { key: 'knob', name: 'Knob', old: 1, new: 0, kind: 'vanished' },
+        { key: 'base', name: 'Base', old: 1, new: 1, kind: 'same' },
+      ],
+    };
+    server.use(
+      http.post('/api/v1/library/files/7/version-migration/preview', () =>
+        HttpResponse.json(preview('r1', { jobs: [moving] })),
+      ),
+    );
+    render(<VersionMigrationModal {...props()} />);
+
+    expect(await screen.findByText('Lid: 4 → 6')).toBeInTheDocument();
+    expect(screen.getByText('Knob: gone')).toBeInTheDocument();
+    expect(screen.queryByText(/Base:/)).not.toBeInTheDocument();
+    expect(screen.getByText('Output not checked')).toBeInTheDocument();
+    expect(screen.getByText(/PLA, PETG/)).toBeInTheDocument();
+  });
+
+  it('a_preview_refused_without_a_known_code_says_so', async () => {
+    server.use(
+      http.post('/api/v1/library/files/7/version-migration/preview', () =>
+        HttpResponse.json({ detail: 'Library file not found' }, { status: 404 }),
+      ),
+    );
+    render(<VersionMigrationModal {...props()} />);
+
+    expect(await screen.findByText('The preview could not be loaded: Library file not found')).toBeInTheDocument();
+  });
+
+  it('counts_jobs_on_printers_outside_the_callers_reach', async () => {
+    server.use(
+      http.post('/api/v1/library/files/7/version-migration/preview', () =>
+        HttpResponse.json(preview('r1', { hidden_jobs: 3 })),
+      ),
+    );
+    render(<VersionMigrationModal {...props()} />);
+
+    expect(await screen.findByText('3 jobs on printers outside your reach stay as they are')).toBeInTheDocument();
   });
 });
