@@ -543,6 +543,11 @@ function JournalContext({ row }: { row: StockJournalRow }) {
         {row.issue.code}
       </Link>
     ) : null,
+    row.write_off ? (
+      <Link key="write-off" to={`/stock/write-offs/${row.write_off.id}`} className="text-bambu-green hover:underline">
+        {row.write_off.code}
+      </Link>
+    ) : null,
     row.customer && !row.project ? <span key="customer">{row.customer.name}</span> : null,
     note ? (
       <span key="note" className="text-bambu-gray">

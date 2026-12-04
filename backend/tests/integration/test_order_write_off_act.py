@@ -80,7 +80,9 @@ async def test_an_order_write_off_opens_one_act(db_session, shop):
         .scalars()
         .all()
     )
-    assert {event["write_off_code"] for event in events} == {code_for("write_off", act.id)}
+    assert {(event["write_off_id"], event["write_off_code"]) for event in events} == {
+        (act.id, code_for("write_off", act.id))
+    }
 
 
 @pytest.mark.asyncio

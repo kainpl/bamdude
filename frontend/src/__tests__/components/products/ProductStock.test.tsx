@@ -393,6 +393,8 @@ describe('ProductStock', () => {
       'hold_released',
       'issued_for_order',
       'written_off_for_order',
+      'written_off',
+      'issued',
     ]);
 
     for (const bundle of [en, uk]) {

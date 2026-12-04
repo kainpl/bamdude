@@ -9463,6 +9463,8 @@ export default {
       hold_released: 'Released from an order',
       issued_for_order: 'Issued with an order',
       written_off_for_order: 'Written off under an order',
+      written_off: 'Written off',
+      issued: 'Issued',
     },
     note: {
       order_cancelled: 'the order was cancelled',
@@ -9610,6 +9612,37 @@ export default {
       noRows: 'Type a quantity for at least one row',
       submit: 'Issue',
       hint: 'A row with no quantity is not issued.',
+    },
+    // Spec workshop-write-offs-and-manual-issue, items 16–17: the acts' list and the act.
+    writeOffs: {
+      search: 'Search by WO or OR code, reason, order, product, SKU or part',
+      hint: 'Each write-off — from the stock page or an order — is an act.',
+      code: 'Act',
+      date: 'Date',
+      reason: 'Reason',
+      order: 'Order',
+      what: 'Written off',
+      units: 'Pcs',
+      by: 'By',
+      noOrder: 'stock',
+      items: 'acts',
+      error: 'Could not load the write-offs',
+      emptyTitle: 'No write-offs yet',
+      emptyText: 'Acts appear here when stock is written off.',
+      emptyFiltered: 'No act matches the search',
+      orderTitle: 'Write-off acts',
+    },
+    writeOffAct: {
+      heading: 'Write-off act {{code}}',
+      basisStock: 'Write-off from stock',
+      organisation: 'Organisation',
+      reason: 'Reason',
+      compiledBy: 'Compiled by',
+      approvedBy: 'Approved by',
+      backToList: 'Back to the write-offs',
+      notFound: 'Write-off act not found',
+      restricted: 'This act is the stock’s — it opens for a stock reader',
+      loadError: 'Could not load the write-off act',
     },
     move: {
       // WS-13 E12 G01: a title and a primary per kind.
@@ -9779,6 +9812,7 @@ export default {
       parts: 'Free parts',
       journal: 'Movements',
       notes: 'Dispatch notes',
+      writeOffs: 'Write-offs',
     },
     // spec workshop-dispatch-notes, rules 20–22: the notes' table in three places.
     notes: {

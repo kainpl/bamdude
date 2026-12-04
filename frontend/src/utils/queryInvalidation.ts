@@ -106,6 +106,10 @@ export const ORDER_VIEW_KEYS = [
   'project-stock-offers',
   'dispatch-notes',
   'dispatch-note',
+  // An order's write-off is an act (spec workshop-write-offs-and-manual-issue): the acts'
+  // lists and the act.
+  'stock-write-offs',
+  'stock-write-off',
 ] as const;
 
 /**
@@ -211,6 +215,9 @@ export const STOCK_KEYS: readonly (readonly string[])[] = [
   // same shelves (WS-13 E13 F02).
   ['project-stock-offers'],
   ['project-fulfilment'],
+  // A write-off from the stock page is an act (spec workshop-write-offs-and-manual-issue).
+  ['stock-write-offs'],
+  ['stock-write-off'],
 ];
 
 export function invalidateStock(qc: QueryClient): void {
@@ -248,10 +255,21 @@ const DELETE_KEYS: Record<DeletedKind, readonly string[]> = {
     'stock-journal-page',
     'stock-lookup',
     'product-kits',
+    'stock-write-offs',
+    'stock-write-off',
   ],
   // An order card renders the product's cover off the `projects` query; the
   // catalog's filter choices and category counts lose the product too.
-  product: ['products', 'projects', 'product-facets', 'product-categories', 'dispatch-notes', 'dispatch-note'],
+  product: [
+    'products',
+    'projects',
+    'product-facets',
+    'product-categories',
+    'dispatch-notes',
+    'dispatch-note',
+    'stock-write-offs',
+    'stock-write-off',
+  ],
   // The orders survive their customer and lose the denormalised name.
   customer: ['customers', 'projects', 'dispatch-notes', 'dispatch-note'],
 };

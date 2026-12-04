@@ -8,6 +8,8 @@ import type { Permission } from '../api/client';
 export function sectionReadOf(to: string): Permission[] | null {
   const path = to.split(/[?#]/)[0];
   if (/^\/stock\/dispatch-notes(\/|$)/.test(path)) return ['stock:read', 'orders:read', 'customers:read'];
+  // An order's write-off act opens for the order's reader too.
+  if (/^\/stock\/write-offs(\/|$)/.test(path)) return ['stock:read', 'orders:read'];
   const section = path.split('/')[1];
   if (section === 'projects') return ['orders:read'];
   if (section === 'products') return ['products:read'];

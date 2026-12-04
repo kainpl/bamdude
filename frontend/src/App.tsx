@@ -21,6 +21,7 @@ import { CustomersPage } from './pages/customers/CustomersPage';
 import { CustomerPage } from './pages/customers/CustomerPage';
 import { StockItemPage } from './pages/stock/StockItemPage';
 import { DispatchNotePage } from './pages/stock/DispatchNotePage';
+import { WriteOffPage } from './pages/stock/WriteOffPage';
 import { StockPage } from './pages/stock/StockPage';
 import { OrderPage } from './pages/orders/OrderPage';
 import { FileManagerPage } from './pages/FileManagerPage';
@@ -275,6 +276,10 @@ export function AppRoutes() {
           <Route
             path="stock/dispatch-notes/:id"
             element={<PermissionRoute permission={['stock:read', 'orders:read', 'customers:read']}><DispatchNotePage /></PermissionRoute>}
+          />
+          <Route
+            path="stock/write-offs/:id"
+            element={<PermissionRoute permission={['stock:read', 'orders:read']}><WriteOffPage /></PermissionRoute>}
           />
           <Route path="inventory" element={<InventoryPage />} />
           <Route path="files" element={<FileManagerPage />} />

@@ -127,6 +127,13 @@ describe('StockJournal', () => {
       expect(within(part).getByText(/counted by the operator/)).toBeInTheDocument();
     });
 
+    it('a written-off row links its act', async () => {
+      get.mockResolvedValue(answer([{ ...issue, issue: null, customer: null, write_off: { id: 3, code: 'WO-0003' } }, shelf]));
+      render(<StockJournal />);
+      const finished = await screen.findByTestId('journal-row-finished-4');
+      expect(within(finished).getByRole('link', { name: 'WO-0003' })).toHaveAttribute('href', '/stock/write-offs/3');
+    });
+
     // Final review (declined, ruled a finding): E03 names the customer only without an order.
     it('the customer is named only without an order — the order already says whose it is', async () => {
       get.mockResolvedValue(answer([{ ...issue, project: { id: 42, code: 'OR-0042', name: 'Order for Ivan' } }]));

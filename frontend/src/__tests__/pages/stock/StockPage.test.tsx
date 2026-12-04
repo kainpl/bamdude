@@ -440,6 +440,37 @@ describe('StockPage', () => {
     await waitFor(() => expect(getNotes).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'acme', page: 1 })));
   });
 
+  describe('the write-offs tab (write-offs item 16)', () => {
+    const acts = {
+      items: [
+        {
+          id: 3, code: 'WO-0003', created_at: '2026-12-04T10:00:00', note: 'flooded', units: 2, lines_count: 1,
+          summary: [{ product_name: 'Flask', part_name: null, quantity: 2, configuration: null }],
+          created_by_name: 'olena', project_id: null, order_code: null, order_name: null,
+        },
+      ],
+      meta: { total: 1, current_page: 1, per_page: 24, last_page: 1 },
+    };
+
+    it('lists the acts with their code links and searches on the server', async () => {
+      const get = vi.spyOn(api, 'getWriteOffs').mockResolvedValue(acts);
+      window.history.pushState({}, '', '/stock?tab=write-offs');
+      render(<StockPage />);
+      expect(await screen.findByRole('link', { name: 'WO-0003' })).toHaveAttribute('href', '/stock/write-offs/3');
+      expect(screen.getByRole('tab', { name: 'Write-offs' })).toHaveAttribute('aria-selected', 'true');
+      expect(get).toHaveBeenCalledWith({ sort_by: 'created-desc', page: 1, per_page: 24 });
+      fireEvent.change(screen.getByPlaceholderText(/Search by WO or OR code/), { target: { value: 'flood' } });
+      await waitFor(() => expect(get).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'flood', page: 1 })));
+    });
+
+    it('nothing yet says where acts come from', async () => {
+      vi.spyOn(api, 'getWriteOffs').mockResolvedValue({ ...acts, items: [], meta: { ...acts.meta, total: 0 } });
+      window.history.pushState({}, '', '/stock?tab=write-offs');
+      render(<StockPage />);
+      expect(await screen.findByText('No write-offs yet')).toBeInTheDocument();
+    });
+  });
+
   describe('the dispatch notes tab (WS-13 E12 J02)', () => {
     const empty = { items: [], meta: { total: 0, current_page: 1, per_page: 24, last_page: 1 } };
     beforeEach(() => {

@@ -4117,6 +4117,9 @@ export const STOCK_REASONS = [
   'issued_for_order',
   // spec workshop-order-issue-followups, rule 45: broken while held, paired with hold_released.
   'written_off_for_order',
+  // spec workshop-write-offs-and-manual-issue: free parts under an act, loose parts under a manual issue.
+  'written_off',
+  'issued',
 ] as const;
 
 export type StockReason = (typeof STOCK_REASONS)[number];

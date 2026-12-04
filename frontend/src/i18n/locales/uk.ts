@@ -9687,6 +9687,8 @@ export default {
       hold_released: 'Знято з-під замовлення',
       issued_for_order: 'Видано за замовленням',
       written_off_for_order: 'Списано під замовленням',
+      written_off: 'Списано',
+      issued: 'Видано',
     },
     note: {
       order_cancelled: 'замовлення скасовано',
@@ -9840,6 +9842,37 @@ export default {
       noRows: 'Вкажіть кількість хоча б для одного рядка',
       submit: 'Видати',
       hint: 'Рядок без кількості не видається.',
+    },
+    // Spec workshop-write-offs-and-manual-issue, items 16–17: the acts' list and the act.
+    writeOffs: {
+      search: 'Пошук за кодом WO чи OR, причиною, замовленням, виробом, артикулом або деталлю',
+      hint: 'Кожне списання — зі складу чи із замовлення — оформлюється актом.',
+      code: 'Акт',
+      date: 'Дата',
+      reason: 'Причина',
+      order: 'Замовлення',
+      what: 'Списано',
+      units: 'Шт.',
+      by: 'Хто',
+      noOrder: 'склад',
+      items: 'актів',
+      error: 'Не вдалося завантажити списання',
+      emptyTitle: 'Списань ще немає',
+      emptyText: 'Акти з’являться тут, коли склад щось спише.',
+      emptyFiltered: 'Жоден акт не відповідає пошуку',
+      orderTitle: 'Акти списання',
+    },
+    writeOffAct: {
+      heading: 'Акт списання {{code}}',
+      basisStock: 'Списання зі складу',
+      organisation: 'Організація',
+      reason: 'Причина',
+      compiledBy: 'Склав',
+      approvedBy: 'Затвердив',
+      backToList: 'До списань',
+      notFound: 'Акт списання не знайдено',
+      restricted: 'Цей акт складський — його відкриває той, хто бачить склад',
+      loadError: 'Не вдалося завантажити акт списання',
     },
     move: {
       // WS-13 E12 G01: заголовок і основна дія за видом.
@@ -10011,6 +10044,7 @@ export default {
       parts: 'Вільні деталі',
       journal: 'Журнал руху',
       notes: 'Накладні',
+      writeOffs: 'Списання',
     },
     // spec workshop-dispatch-notes, rules 20–22: таблиця накладних у трьох місцях.
     notes: {

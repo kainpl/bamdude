@@ -78,7 +78,6 @@ export function WriteOffDialog({ onClose }: { onClose: () => void }) {
     mutationFn: (body: WriteOffBody) => api.createWriteOff(body),
     onSuccess: (result) => {
       invalidateStock(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['stock-write-offs'] });
       setCreated(result);
     },
     onError: (error) => {

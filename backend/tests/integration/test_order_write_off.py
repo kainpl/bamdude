@@ -231,7 +231,14 @@ async def test_the_journal_says_what_was_written_off(db_session, shop):
         ("goods_received", {"line_id": line.id, "product": "Pipe", "units": 2}),
         (
             "goods_written_off",
-            {"line_id": line.id, "product": "Pipe", "units": 1, "note": "dropped", "write_off_code": "WO-0001"},
+            {
+                "line_id": line.id,
+                "product": "Pipe",
+                "units": 1,
+                "note": "dropped",
+                "write_off_id": 1,
+                "write_off_code": "WO-0001",
+            },
         ),
     ]
 
