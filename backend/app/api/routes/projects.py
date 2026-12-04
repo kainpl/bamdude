@@ -196,6 +196,7 @@ from backend.app.services import (
     queue_rebalance,
     stock_issues,
     stock_offers,
+    stock_write_offs,
 )
 from backend.app.services.archive_defects import DefectsWrite, record_defects
 from backend.app.services.archive_write_scope import archive_write_scope, lock_prints
@@ -1896,6 +1897,8 @@ async def _delete_project_in_lanes(
     await finished_stock.detach_project(db, project_id)
     # Its issues stay with the customer (spec workshop-order-issue, rule 14).
     await stock_issues.detach_project(db, project_id)
+    # Its write-off acts stay as documents with the order's code and name.
+    await stock_write_offs.detach_project(db, project_id)
     # Read before the un-filing: after the UPDATE below, no archive names this
     # order any more and there is nothing left to look them up by.
     unfiled = (await db.execute(select(PrintArchive).where(PrintArchive.project_id == project_id))).scalars().all()

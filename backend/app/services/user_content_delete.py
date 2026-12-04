@@ -394,7 +394,7 @@ async def _keep_checks(db, planned):
 
 async def detach_account_rows(db, capture):
     """The reviewed 36 user edges. No SQLite FK inference or anonymous preference."""
-    from backend.app.services import library_file_photos, stock_issues
+    from backend.app.services import library_file_photos, stock_issues, stock_write_offs
 
     owners = {
         "library_file_photos.uploaded_by_id": library_file_photos.detach_user,
@@ -402,6 +402,7 @@ async def detach_account_rows(db, capture):
         "product_part_stock_movements.created_by": part_stock.detach_user,
         "stock_item_movements.created_by": finished_stock.detach_user,
         "stock_issues.created_by": stock_issues.detach_user,
+        "stock_write_offs.created_by": stock_write_offs.detach_user,
     }
 
     await db.execute(delete(AuthEphemeralToken).where(await _token_condition(db, capture)))

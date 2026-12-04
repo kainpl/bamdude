@@ -373,6 +373,7 @@ async def move(
     created_by: int | None = None,
     stock_item_id: int | None = None,
     stock_issue_id: int | None = None,
+    write_off_id: int | None = None,
 ) -> ProductPartStockMovement | None:
     """Write one movement and return it, or ``None`` when nothing moved.
 
@@ -443,9 +444,46 @@ async def move(
         created_by=created_by,
         stock_item_id=stock_item_id,
         stock_issue_id=stock_issue_id,
+        write_off_id=write_off_id,
     )
     db.add(movement)
     await db.flush()
+    return movement
+
+
+async def write_off(
+    db: AsyncSession, part_id: int, qty: int, *, note: str, created_by: int | None, write_off_id: int
+) -> ProductPartStockMovement:
+    """Free parts written off for good under the act ``write_off_id`` (spec
+    workshop-write-offs-and-manual-issue, item 9). More than the shelf holds is refused."""
+    if qty < 1:
+        raise ValueError("a write-off takes at least one part")
+    if not (note or "").strip():
+        raise PartStockError("A write-off needs a note")
+    movement = await move(
+        db,
+        part_id=part_id,
+        delta=-qty,
+        reason="written_off",
+        note=note.strip(),
+        created_by=created_by,
+        write_off_id=write_off_id,
+    )
+    assert movement is not None  # qty >= 1 and a refusal raises
+    return movement
+
+
+async def issue(
+    db: AsyncSession, part_id: int, qty: int, *, created_by: int | None, stock_issue_id: int
+) -> ProductPartStockMovement:
+    """Free parts handed to a customer under a manual issue (spec item 10). The customer
+    lives on the issue — the part ledger has no customer column."""
+    if qty < 1:
+        raise ValueError("an issue hands over at least one part")
+    movement = await move(
+        db, part_id=part_id, delta=-qty, reason="issued", created_by=created_by, stock_issue_id=stock_issue_id
+    )
+    assert movement is not None
     return movement
 
 
