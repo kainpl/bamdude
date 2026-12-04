@@ -85,3 +85,15 @@ describe('VersionPairingStep', () => {
     expect(onDecide).toHaveBeenCalledWith({}, [['lid', 'lid_v2']]);
   });
 });
+
+describe('VersionPairingStep — a one-plate file', () => {
+  it('names its plate «Plate 1», never «Plate 0»', () => {
+    const one = comparison();
+    one.plates = [{ ...one.plates[0], old: 0, new: 0, parts: [] }];
+    render(<VersionPairingStep comparison={one} onDecide={vi.fn()} busy={false} />);
+
+    const pair = screen.getByText('Compare with the current version').parentElement as HTMLElement;
+    expect(pair.textContent).toContain('Plate 1Plate 1');
+    expect(pair.textContent).not.toContain('Plate 0');
+  });
+});

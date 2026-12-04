@@ -121,7 +121,7 @@ function PlateHeader({
     return (
       <div className="flex items-center gap-2 flex-wrap">
         <label htmlFor={id} className="text-sm text-white">
-          {t('fileManager.version.pairing.choose', { old: plate.old })}
+          {t('fileManager.version.pairing.choose', { old: shown(plate.old) })}
         </label>
         <select
           id={id}
@@ -132,7 +132,7 @@ function PlateHeader({
           <option value="">{t('fileManager.version.pairing.choosePlaceholder')}</option>
           {plate.candidates.map((candidate) => (
             <option key={candidate} value={String(candidate)}>
-              {t('fileManager.version.pairing.plate', { n: candidate })}
+              {t('fileManager.version.pairing.plate', { n: shown(candidate) })}
             </option>
           ))}
           <option value="gone">{t('fileManager.version.pairing.noPair')}</option>
@@ -141,18 +141,23 @@ function PlateHeader({
     );
   }
   if (plate.kind === 'vanished') {
-    return <p className="text-sm text-amber-700 dark:text-amber-400">{t('fileManager.version.pairing.vanished', { old: plate.old })}</p>;
+    return <p className="text-sm text-amber-700 dark:text-amber-400">{t('fileManager.version.pairing.vanished', { old: shown(plate.old) })}</p>;
   }
   if (plate.kind === 'added') {
-    return <p className="text-sm text-white">{t('fileManager.version.pairing.added', { new: plate.new })}</p>;
+    return <p className="text-sm text-white">{t('fileManager.version.pairing.added', { new: shown(plate.new) })}</p>;
   }
   return (
     <p className="text-sm text-white flex items-center gap-1">
-      {t('fileManager.version.pairing.plate', { n: plate.old })}
+      {t('fileManager.version.pairing.plate', { n: shown(plate.old) })}
       <ArrowRight className="w-3 h-3 text-bambu-gray" />
-      {t('fileManager.version.pairing.plate', { n: plate.new })}
+      {t('fileManager.version.pairing.plate', { n: shown(plate.new) })}
     </p>
   );
+}
+
+/** A one-plate file's plate is keyed 0 by the server; the operator knows it as plate 1. */
+function shown(plate: number | null): number | null {
+  return plate === 0 ? 1 : plate;
 }
 
 function PartChange({ part }: { part: PartDiff }) {
