@@ -1564,5 +1564,9 @@
   "Unable to read filament information.\nFilament is currently loaded in the feeding inlet. Please pull it out first and try again.": "Не вдалося прочитати відомості про філамент.\nУ вхідному отворі вже є філамент. Спершу витягніть його й спробуйте ще раз.",
   "A file named {} in this folder belongs to a library entry whose file is missing from the share. Scan the folder to clear it, then upload again": "Файл з назвою {} у цій теці належить записові бібліотеки, чий файл зник із шару. Проскануйте теку, щоб прибрати цей запис, і завантажте файл знову",
   "Library photo writers have not stopped; retry restore after they finish": "Записувачі фото бібліотеки ще не зупинилися; повторіть відновлення після їх завершення",
-  "Library photos are unavailable while storage is being restored": "Фото бібліотеки недоступні, поки відновлюється сховище"
+  "Library photos are unavailable while storage is being restored": "Фото бібліотеки недоступні, поки відновлюється сховище",
+  "This model has no view mesh yet.": "Для цієї моделі ще немає сітки для перегляду.",
+  "This model's view mesh was made for other bytes.": "Сітку для перегляду цієї моделі зроблено для іншого вмісту файла.",
+  "This model is too large for a view mesh.": "Ця модель завелика, щоб мати сітку для перегляду.",
+  "This file's contents are not verified yet; scan its folder again.": "Вміст цього файла ще не перевірено; проскануйте його теку ще раз."
 }
