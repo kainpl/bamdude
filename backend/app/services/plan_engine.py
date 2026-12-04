@@ -32,7 +32,7 @@ import heapq
 import logging
 import math
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
@@ -43,9 +43,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.library import LibraryFile
+from backend.app.models.library_file_version import LibraryFileVersion
 from backend.app.models.print_queue import PrintQueueItem
-from backend.app.models.product import ProductPlate
+from backend.app.models.product import ProductPart, ProductPlate
 from backend.app.models.project_line import ProjectLine
+from backend.app.models.queue_source import QueueSource
 from backend.app.services.filament_cost import default_rate_per_kg
 from backend.app.services.forecast_operator_hours import OperatorHours
 from backend.app.services.order_filing import line_for_plate
@@ -57,7 +59,12 @@ from backend.app.services.order_metrics import (
     line_accepts_materials,
 )
 from backend.app.services.order_queue import awaiting_auto_row_conditions, queued_printer_row_conditions
-from backend.app.services.product_composition import PlateRecipe, estimate_seconds, recipes_for_products
+from backend.app.services.product_composition import (
+    PlateRecipe,
+    estimate_seconds,
+    recipe_for,
+    recipes_for_products,
+)
 from backend.app.utils.model_compatibility import model_compatibility
 from backend.app.utils.printer_models import normalize_model_name
 
@@ -683,6 +690,157 @@ def recipes_for_row(
     return {**by_file.get(library_file_id, {}), **by_plate.get((library_file_id, plate_index), {})}
 
 
+@dataclass(frozen=True)
+class JobRef:
+    """One pending queue row, as far as its yield is concerned.
+
+    ``plate_index`` is the row's ``plate_id`` — the plate INDEX, ``0`` when the row names none.
+    ``queue_source_id`` names the bytes the row will print; ``None`` for a row without its own copy, which prints
+    the file's current bytes.
+    """
+
+    library_file_id: int | None
+    plate_index: int
+    queue_source_id: int | None
+
+
+@dataclass
+class JobRecipes:
+    """``product_id → recipe`` for one job, and how far the answer is known."""
+
+    by_product: dict[int, PlateRecipe]
+    #: ``False`` when the job's own bytes could not be read as they are: its snapshot has no metadata yet, or it is
+    #: on a version older than the previous one (no plate pairs) and was matched by its plate index.
+    verified: bool
+    #: The job holds bytes other than the file's current ones.
+    on_previous_version: bool
+
+
+@dataclass(frozen=True)
+class _PlateAt:
+    """What ``recipe_for`` reads of a plate: whose file and which index."""
+
+    library_file_id: int
+    plate_index: int
+
+
+@dataclass
+class JobRecipeIndex:
+    """Everything :func:`recipes_for_job` needs, loaded once for a set of jobs."""
+
+    by_plate: dict[tuple[int, int], dict[int, PlateRecipe]]
+    by_file: dict[int, dict[int, PlateRecipe]]
+    #: ``library_file_id → (file_hash, file_type)`` of the files the products' plates name.
+    files: dict[int, tuple[str | None, str | None]]
+    #: ``queue_source_id → (sha256, plate_metadata)``.
+    sources: dict[int, tuple[str, dict | None]]
+    #: ``library_file_id → (previous version's hash, its plate pairs old → new)``.
+    previous: dict[int, tuple[str, dict[int, int]]]
+    #: ``product_id → its parts``, loaded only when a job is on other bytes.
+    parts: dict[int, list[ProductPart]]
+
+
+def _int_pairs(raw) -> dict[int, int]:
+    pairs: dict[int, int] = {}
+    if isinstance(raw, dict):
+        for old, new in raw.items():
+            try:
+                pairs[int(old)] = int(new)
+            except (TypeError, ValueError):
+                continue
+    return pairs
+
+
+async def job_recipe_index(
+    db: AsyncSession, recipes_by_product: dict[int, list[Candidate]], jobs: Iterable[JobRef]
+) -> JobRecipeIndex:
+    """Load what reading ``jobs`` by their own bytes takes: their snapshots, the previous versions, the parts.
+
+    Three small queries at most, and the last two only when some job is on bytes other than its file's current
+    ones — the common queue, every job on the current slice, costs one.
+    """
+    jobs = list(jobs)
+    by_plate, by_file = plate_recipe_index(recipes_by_product)
+    files: dict[int, tuple[str | None, str | None]] = {}
+    for rows in recipes_by_product.values():
+        for _plate, file, _recipe in rows:
+            files[file.id] = (file.file_hash, file.file_type)
+    source_ids = sorted(
+        {job.queue_source_id for job in jobs if job.queue_source_id is not None and job.library_file_id in files}
+    )
+    sources: dict[int, tuple[str, dict | None]] = {}
+    if source_ids:
+        rows = await db.execute(
+            select(QueueSource.id, QueueSource.sha256, QueueSource.plate_metadata).where(QueueSource.id.in_(source_ids))
+        )
+        for source_id, sha256, meta in rows.all():
+            sources[source_id] = (sha256, meta if isinstance(meta, dict) else None)
+    stale = {
+        job.library_file_id
+        for job in jobs
+        if job.queue_source_id in sources and sources[job.queue_source_id][0] != files[job.library_file_id][0]
+    }
+    previous: dict[int, tuple[str, dict[int, int]]] = {}
+    parts: dict[int, list[ProductPart]] = {}
+    if stale:
+        rows = await db.execute(
+            select(
+                LibraryFileVersion.library_file_id, LibraryFileVersion.file_hash, LibraryFileVersion.plate_pairs
+            ).where(LibraryFileVersion.library_file_id.in_(sorted(stale)))
+        )
+        for library_file_id, file_hash, pairs in rows.all():
+            previous[library_file_id] = (file_hash, _int_pairs(pairs))
+        part_rows = await db.execute(
+            select(ProductPart).where(ProductPart.product_id.in_(sorted(recipes_by_product))).order_by(ProductPart.id)
+        )
+        for part in part_rows.scalars():
+            parts.setdefault(part.product_id, []).append(part)
+    return JobRecipeIndex(by_plate, by_file, files, sources, previous, parts)
+
+
+def recipes_for_job(index: JobRecipeIndex, job: JobRef) -> JobRecipes:
+    """``product_id → recipe`` for one pending job, read from the bytes the job will print.
+
+    ⚠️ **The one reader** (spec library-file-new-version r3, §3; guard ``test_job_recipe_has_one_reader.py``).
+    A job on the file's current bytes — or with no copy of its own, which prints the current file — reads the
+    current slice exactly as :func:`recipes_for_row` does. A job still holding other bytes is read from its own
+    snapshot: its plate follows the previous version's plate pairs to the product plate it became (an unpaired
+    plate belongs to no plate of the product, only to a whole-file plate); a job older than the previous version
+    keeps its index, unverified. A snapshot not yet described reads the current slice, unverified.
+    """
+    library_file_id = job.library_file_id
+    if library_file_id is None:
+        return JobRecipes({}, True, False)
+    current = recipes_for_row(index.by_plate, index.by_file, library_file_id, job.plate_index)
+    source = index.sources.get(job.queue_source_id) if job.queue_source_id is not None else None
+    file_hash, file_type = index.files.get(library_file_id, (None, None))
+    if source is None or file_hash is None or source[0] == file_hash:
+        return JobRecipes(current, True, False)
+    sha256, meta = source
+    if meta is None:
+        return JobRecipes(current, False, True)
+    previous = index.previous.get(library_file_id)
+    verified = True
+    new_index: int | None
+    if job.plate_index == 0:
+        new_index = 0
+    elif previous is not None and previous[0] == sha256:
+        new_index = previous[1].get(job.plate_index)
+        verified = new_index is not None
+    else:
+        new_index = job.plate_index
+        verified = False
+    out: dict[int, PlateRecipe] = {}
+    for product_id in index.by_file.get(library_file_id, {}):
+        out[product_id] = recipe_for(_PlateAt(library_file_id, 0), meta, file_type, index.parts.get(product_id, []))
+    if new_index is not None:
+        for product_id in index.by_plate.get((library_file_id, new_index), {}):
+            out[product_id] = recipe_for(
+                _PlateAt(library_file_id, job.plate_index), meta, file_type, index.parts.get(product_id, [])
+            )
+    return JobRecipes(out, verified, True)
+
+
 def counted_parts_by_line(figures_by_project: dict[int, dict[int, LineFigures]]) -> dict[int, set[int]]:
     """``line_id → the part ids that line COUNTS``, from one ``attribute`` pass.
 
@@ -1247,6 +1405,11 @@ async def queued_yield_by_line(
     claims every plate of its file. ⚠️ ``plate_id`` on a queue row is the plate
     INDEX, not a ``ProductPlate.id``.
 
+    ⚠️ **A row is counted by the bytes it will print** (spec library-file-new-version
+    r3, §3): every row goes through :func:`recipes_for_job`, which reads a row
+    still holding a previous version from its own snapshot. Counting it by the
+    file's current slice would plan against parts the printer will not make.
+
     ⚠️ A row whose file belongs to no plate of the line's product counts
     NOTHING — the file was unlinked, or the row points somewhere else entirely,
     and there is no yield to invent. Same for a row queued from an archive
@@ -1282,10 +1445,6 @@ async def queued_yield_by_line(
     lines_by_project: dict[int, list[ProjectLine]] = {}
     for line in lines:
         lines_by_project.setdefault(line.project_id, []).append(line)
-    by_plate, by_file = plate_recipe_index(recipes_by_product)
-
-    def _recipes_for(library_file_id: int, plate_index: int) -> dict[int, PlateRecipe]:
-        return recipes_for_row(by_plate, by_file, library_file_id, plate_index)
 
     def _count(line_id: int, recipe: PlateRecipe) -> None:
         bucket = out[line_id]
@@ -1296,7 +1455,12 @@ async def queued_yield_by_line(
     waiting = list(
         (
             await db.execute(
-                select(PrintQueueItem.project_line_id, PrintQueueItem.library_file_id, PrintQueueItem.plate_id).where(
+                select(
+                    PrintQueueItem.project_line_id,
+                    PrintQueueItem.library_file_id,
+                    PrintQueueItem.plate_id,
+                    PrintQueueItem.queue_source_id,
+                ).where(
                     PrintQueueItem.project_line_id.in_(line_ids),
                     *queued_printer_row_conditions(),
                     PrintQueueItem.id.notin_(exclude_printer_ids),
@@ -1306,7 +1470,12 @@ async def queued_yield_by_line(
     ) + list(
         (
             await db.execute(
-                select(AutoQueueItem.project_line_id, AutoQueueItem.library_file_id, AutoQueueItem.plate_id).where(
+                select(
+                    AutoQueueItem.project_line_id,
+                    AutoQueueItem.library_file_id,
+                    AutoQueueItem.plate_id,
+                    AutoQueueItem.queue_source_id,
+                ).where(
                     AutoQueueItem.project_line_id.in_(line_ids),
                     *awaiting_auto_row_conditions(),
                     AutoQueueItem.id.notin_(exclude_auto_ids),
@@ -1314,22 +1483,16 @@ async def queued_yield_by_line(
             )
         ).all()
     )
-    for line_id, library_file_id, plate_id in waiting:
-        if library_file_id is None:
-            continue
-        product_id = product_by_line.get(line_id)
-        if product_id is None:
-            continue
-        recipe = _recipes_for(library_file_id, plate_id or 0).get(product_id)
-        if recipe is None:
-            continue
-        _count(line_id, recipe)
-
     project_ids = list(lines_by_project)
     unfiled = list(
         (
             await db.execute(
-                select(PrintQueueItem.project_id, PrintQueueItem.library_file_id, PrintQueueItem.plate_id).where(
+                select(
+                    PrintQueueItem.project_id,
+                    PrintQueueItem.library_file_id,
+                    PrintQueueItem.plate_id,
+                    PrintQueueItem.queue_source_id,
+                ).where(
                     PrintQueueItem.project_id.in_(project_ids),
                     PrintQueueItem.project_line_id.is_(None),
                     *queued_printer_row_conditions(),
@@ -1340,7 +1503,12 @@ async def queued_yield_by_line(
     ) + list(
         (
             await db.execute(
-                select(AutoQueueItem.project_id, AutoQueueItem.library_file_id, AutoQueueItem.plate_id).where(
+                select(
+                    AutoQueueItem.project_id,
+                    AutoQueueItem.library_file_id,
+                    AutoQueueItem.plate_id,
+                    AutoQueueItem.queue_source_id,
+                ).where(
                     AutoQueueItem.project_id.in_(project_ids),
                     AutoQueueItem.project_line_id.is_(None),
                     *awaiting_auto_row_conditions(),
@@ -1349,7 +1517,28 @@ async def queued_yield_by_line(
             )
         ).all()
     )
-    for project_id, library_file_id, plate_id in unfiled:
+    # Each job by the bytes it will print (library-file-new-version §3): one index for both branches.
+    jobs = await job_recipe_index(
+        db,
+        recipes_by_product,
+        (JobRef(fid, plate or 0, sid) for _key, fid, plate, sid in waiting + unfiled),
+    )
+
+    def _recipes_for(library_file_id: int, plate_index: int, queue_source_id: int | None) -> dict[int, PlateRecipe]:
+        return recipes_for_job(jobs, JobRef(library_file_id, plate_index, queue_source_id)).by_product
+
+    for line_id, library_file_id, plate_id, queue_source_id in waiting:
+        if library_file_id is None:
+            continue
+        product_id = product_by_line.get(line_id)
+        if product_id is None:
+            continue
+        recipe = _recipes_for(library_file_id, plate_id or 0, queue_source_id).get(product_id)
+        if recipe is None:
+            continue
+        _count(line_id, recipe)
+
+    for project_id, library_file_id, plate_id, queue_source_id in unfiled:
         if library_file_id is None:
             continue
         order_lines = lines_by_project.get(project_id) or []
@@ -1366,7 +1555,7 @@ async def queued_yield_by_line(
         # does — narrowing it per row would drop the legacy rows this branch was
         # added to count. A row the writers DID file never reaches here at all;
         # the two branches are disjoint.
-        for product_id, recipe in _recipes_for(library_file_id, plate_id or 0).items():
+        for product_id, recipe in _recipes_for(library_file_id, plate_id or 0, queue_source_id).items():
             line = line_for_plate(order_lines, product_id, recipe.materials)
             if line is not None:
                 hits[line.id] = recipe

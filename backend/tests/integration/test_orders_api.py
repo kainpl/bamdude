@@ -1516,6 +1516,51 @@ async def test_queued_yield_counts_a_pending_print_queue_row(committing_client, 
 
 
 @pytest.mark.asyncio
+async def test_queued_yield_by_line_counts_old_job_by_snapshot(committing_client, db_session, catalog):
+    """A row still holding the previous version's bytes counts what those bytes print (library-file-new-version §3)."""
+    from backend.app.models.library_file_version import LibraryFileVersion
+    from backend.app.models.queue_source import QueueSource
+
+    pid, line_id = await _order_with_line(committing_client, catalog["product"].id, 4)
+    parts = await _parts_of(db_session, catalog["product"].id)
+    old_plates = [{"index": 1, "printable_objects": {"1": "shade"}, "print_time_seconds": 90}]
+    source = QueueSource(
+        sha256="a" * 64,
+        size_bytes=1,
+        relative_path="queue-sources/objects/aa/x.3mf",
+        format="3mf",
+        plate_metadata={"plates": old_plates},
+        metadata_version=1,
+    )
+    db_session.add_all(
+        [
+            source,
+            LibraryFileVersion(
+                library_file_id=catalog["file"].id,
+                file_hash="a" * 64,
+                file_size=1,
+                file_metadata={"plates": old_plates},
+                plate_pairs={"1": 1},
+                origin="upload",
+            ),
+        ]
+    )
+    await db_session.flush()
+    db_session.add(
+        AutoQueueItem(
+            project_line_id=line_id,
+            library_file_id=catalog["file"].id,
+            plate_id=1,
+            queue_source_id=source.id,
+            status="pending",
+        )
+    )
+    await db_session.commit()
+
+    assert await _queued_yield(db_session, pid) == {line_id: {parts["shade"]: 1}}
+
+
+@pytest.mark.asyncio
 async def test_queued_yield_counts_a_pending_unassigned_auto_queue_row(committing_client, db_session, catalog):
     pid, line_id = await _order_with_line(committing_client, catalog["product"].id, 4)
     parts = await _parts_of(db_session, catalog["product"].id)

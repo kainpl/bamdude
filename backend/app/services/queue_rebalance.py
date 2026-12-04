@@ -99,11 +99,13 @@ from backend.app.services.order_metrics import attribute, batch_contexts, line_a
 from backend.app.services.order_print_options import override_options
 from backend.app.services.order_queue import awaiting_auto_row_conditions
 from backend.app.services.plan_engine import (
+    JobRecipeIndex,
+    JobRef,
     _pick_key,
     counted_parts_by_line,
+    job_recipe_index,
     line_yield,
-    plate_recipe_index,
-    recipes_for_row,
+    recipes_for_job,
 )
 from backend.app.services.print_option_defaults import preference_options
 from backend.app.services.print_scheduler import scheduler
@@ -117,7 +119,7 @@ from backend.app.services.printer_pick_order import (
     pick_key,
     read_pick_order,
 )
-from backend.app.services.product_composition import PlateRecipe, estimate_seconds, recipes_for_products
+from backend.app.services.product_composition import estimate_seconds, recipes_for_products
 from backend.app.services.queue_source_capture import (
     StagedSource,
     capture_staged,
@@ -1221,22 +1223,25 @@ class LineCatalog:
     ``options_by_line`` are the candidate plates the plan would consider —
     sliced, material accepted, a known model, a positive yield for the line —
     and :meth:`yield_of` reads a queued row's yield through the plan engine's
-    own ``recipes_for_row``, so a rebalanced row and the plan on screen resolve
-    the same plate to the same recipe. ⚠️ ``plate_id`` on a queue row is the
-    plate INDEX, not a ``ProductPlate.id``.
+    own ``recipes_for_job`` — by the bytes the row will print — so a rebalanced
+    row and the plan on screen resolve the same plate to the same recipe.
+    ⚠️ ``plate_id`` on a queue row is the plate INDEX, not a ``ProductPlate.id``.
     """
 
     options_by_line: dict[int, list[PlateOption]]
     counted_by_line: dict[int, set[int]]
     product_by_line: dict[int, int]
-    by_plate: dict[tuple[int, int], dict[int, PlateRecipe]]
-    by_file: dict[int, dict[int, PlateRecipe]]
+    jobs: JobRecipeIndex
 
-    def yield_of(self, line_id: int, library_file_id: int, plate_id: int | None) -> int:
+    def yield_of(
+        self, line_id: int, library_file_id: int, plate_id: int | None, queue_source_id: int | None = None
+    ) -> int:
         product_id = self.product_by_line.get(line_id)
         if product_id is None:
             return 0
-        recipe = recipes_for_row(self.by_plate, self.by_file, library_file_id, plate_id or 0).get(product_id)
+        recipe = recipes_for_job(self.jobs, JobRef(library_file_id, plate_id or 0, queue_source_id)).by_product.get(
+            product_id
+        )
         if recipe is None:
             return 0
         return sum(line_yield(recipe, self.counted_by_line.get(line_id) or set()).values())
@@ -1249,7 +1254,17 @@ async def load_line_catalog(db: AsyncSession, project_ids: list[int]) -> LineCat
     products_by_id = {pid: product for ctx in contexts for pid, product in ctx.products_by_id.items()}
     recipes_by_product = await recipes_for_products(db, products_by_id.values()) if products_by_id else {}
     counted_by_line = counted_parts_by_line(figures_by_project)
-    by_plate, by_file = plate_recipe_index(recipes_by_product)
+    line_ids = [line.id for ctx in contexts for line in ctx.lines]
+    pending: list[JobRef] = []
+    if line_ids:
+        # The rebalancer reads only AutoQueue rows; their snapshots are what the index needs.
+        rows = await db.execute(
+            select(AutoQueueItem.library_file_id, AutoQueueItem.plate_id, AutoQueueItem.queue_source_id).where(
+                AutoQueueItem.project_line_id.in_(line_ids), AutoQueueItem.status == "pending"
+            )
+        )
+        pending.extend(JobRef(fid, plate or 0, sid) for fid, plate, sid in rows.all())
+    jobs = await job_recipe_index(db, recipes_by_product, pending)
     options_by_line: dict[int, list[PlateOption]] = {}
     product_by_line: dict[int, int] = {}
     for ctx in contexts:
@@ -1279,7 +1294,7 @@ async def load_line_catalog(db: AsyncSession, project_ids: list[int]) -> LineCat
                     )
                 )
             options_by_line[line.id] = options
-    return LineCatalog(options_by_line, counted_by_line, product_by_line, by_plate, by_file)
+    return LineCatalog(options_by_line, counted_by_line, product_by_line, jobs)
 
 
 async def _compatible_models_allowed(db: AsyncSession) -> bool:
@@ -2035,7 +2050,7 @@ async def rebalance(
     probe_of = {probe.item_id: probe for probe in forecast.probes}
     keyed: list[tuple[tuple[int, int, int], MovableItem]] = []
     for row, _home in candidates:
-        parts = catalog.yield_of(row.project_line_id, row.library_file_id, row.plate_id)
+        parts = catalog.yield_of(row.project_line_id, row.library_file_id, row.plate_id, row.queue_source_id)
         if parts <= 0:
             result.skipped.append((row.id, "no_yield"))
             continue
@@ -2303,7 +2318,8 @@ async def _still_holds(
     )
     if (
         option != move.plate
-        or catalog.yield_of(fresh.project_line_id, fresh.library_file_id, fresh.plate_id) != move.moved_parts
+        or catalog.yield_of(fresh.project_line_id, fresh.library_file_id, fresh.plate_id, fresh.queue_source_id)
+        != move.moved_parts
     ):
         return "eligibility_changed"
     rows = {

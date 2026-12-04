@@ -164,13 +164,18 @@ async def load(
             pending = list((await db.execute(stmt)).scalars())
         except DBAPIError as exc:
             raise FitError("stale") from exc
-        by_plate, by_file = plan_engine.plate_recipe_index(recipes)
+        jobs = await plan_engine.job_recipe_index(
+            db,
+            recipes,
+            [plan_engine.JobRef(item.library_file_id, item.plate_id or 0, item.queue_source_id) for item in pending],
+        )
         for item in pending:
             if queue_rebalance.refusal(item) is not None:
                 continue
-            recipe = plan_engine.recipes_for_row(by_plate, by_file, item.library_file_id, item.plate_id or 0).get(
-                line.product_id
-            )
+            # By the bytes the row will print (library-file-new-version §3), as the plan counts it.
+            recipe = plan_engine.recipes_for_job(
+                jobs, plan_engine.JobRef(item.library_file_id, item.plate_id or 0, item.queue_source_id)
+            ).by_product.get(line.product_id)
             if recipe is None or not any(recipe.yield_by_part.get(p.id, 0) for p, _per in comp):
                 continue
             removable.append(item)
