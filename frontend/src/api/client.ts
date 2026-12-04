@@ -218,6 +218,10 @@ export class ApiError extends Error {
   stockRows?: StockChangedRow[];
   /** The reason codes of a Spoolman delete refused as in use (C047 §C2): `usage_history`, `print_tag`, `open_print`. */
   spoolInUseReasons?: string[];
+  /** `sku_ambiguous` (spec workshop-variant-skus, rule 8): the SKU this one would be as specific as. */
+  skuWith?: { id: number; sku: string };
+  /** `sku_set_taken`: the SKU that already holds this set of options. */
+  skuHolder?: string;
   constructor(message: string, status: number, code?: string, retryAfterMs?: number) {
     super(message);
     this.name = 'ApiError';
@@ -798,6 +802,11 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
       return [{ kind, id, from_reserve: from_reserve === true, expected, current }];
     });
   }
+  if (code === 'sku_ambiguous' && detail?.with && typeof detail.with === 'object') {
+    const { id, sku } = detail.with as Record<string, unknown>;
+    if (typeof id === 'number' && typeof sku === 'string') refusal.skuWith = { id, sku };
+  }
+  if (code === 'sku_set_taken' && typeof detail?.sku === 'string') refusal.skuHolder = detail.sku;
   if (code === 'spool_in_use' && Array.isArray(detail?.reasons)) {
     refusal.spoolInUseReasons = detail.reasons.filter((r: unknown): r is string => typeof r === 'string');
   }
@@ -3771,6 +3780,19 @@ export interface CombinationChoice {
   option: string;
 }
 
+/** A SKU of a combination: the options it names, in the groups' order; a group it leaves out
+ *  takes any value (spec workshop-variant-skus, rule 2). */
+export interface ProductSku {
+  id: number;
+  sku: string;
+  options: CombinationChoice[];
+}
+
+export interface ProductSkuWrite {
+  sku: string;
+  option_ids: number[];
+}
+
 /** One combination of the table: a value of every group, in the groups' order. */
 export interface CombinationRow {
   choices: CombinationChoice[];
@@ -4097,6 +4119,9 @@ export interface Product extends ProductListItem {
   variant_groups: VariantGroup[];
   /** WS-13 E1 VR4 — the revision a variants draft is applied against. */
   variants_revision: string;
+  /** The SKUs of combinations (spec workshop-variant-skus); the product's own SKU is `sku`.
+   *  Ordered by the size of the set, then the SKU. */
+  skus?: ProductSku[];
   library_file_ids: number[];
   library_folder_ids: number[];
   /** Units made for orders — every order status, the usable units attributed
@@ -4759,6 +4784,8 @@ export interface PickableRow {
   /** `SK-0012` for a position; the part's name for a part. */
   label: string;
   configuration: LineConfiguration | null;
+  /** A position's SKU by its configuration; a part's is the product's own. */
+  sku?: string | null;
   free: number;
   /** A position's reserve held without an order — offered «from reserve» in an issue. */
   manual_reserved: number;
@@ -4833,6 +4860,9 @@ export interface StockItem {
   product: StockProductRef;
   /** The same shape as an order line's — `lineConfigLabel` captions both. */
   configuration: LineConfiguration;
+  /** This configuration's SKU — a combination's when one matches, else the product's
+   *  (resolved on the server; `product.sku` stays the product's own). */
+  sku?: string | null;
   /** Null — «not assigned». */
   location: string | null;
   on_hand: number;
@@ -15461,6 +15491,13 @@ export const api = {
     request<Product>(`/products/${productId}/variant-groups/${groupId}/options/${optionId}`, {
       method: 'DELETE',
     }),
+  // SKUs of combinations (spec workshop-variant-skus) — every call answers the product.
+  createProductSku: (productId: number, data: ProductSkuWrite) =>
+    request<Product>(`/products/${productId}/skus`, { method: 'POST', body: JSON.stringify(data) }),
+  updateProductSku: (productId: number, skuId: number, data: Partial<ProductSkuWrite>) =>
+    request<Product>(`/products/${productId}/skus/${skuId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteProductSku: (productId: number, skuId: number) =>
+    request<Product>(`/products/${productId}/skus/${skuId}`, { method: 'DELETE' }),
   mergeProductPart: (productId: number, targetPartId: number, sourcePartId: number) =>
     request<ProductPart>(`/products/${productId}/parts/${targetPartId}/merge`, {
       method: 'POST',

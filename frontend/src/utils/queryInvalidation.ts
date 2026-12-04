@@ -435,6 +435,17 @@ export function invalidateProductVariants(qc: QueryClient, productId: number): v
   qc.invalidateQueries({ queryKey: [PRODUCT_COMBINATIONS_KEY, productId] });
 }
 
+/**
+ * A product's SKUs changed (spec workshop-variant-skus): the product, the catalog, and every
+ * order line and stock row that shows a configuration's SKU.
+ */
+export function invalidateProductSkus(qc: QueryClient, productId: number): void {
+  qc.invalidateQueries({ queryKey: ['product', productId] });
+  invalidateProductCatalog(qc);
+  invalidateOrderViews(qc);
+  invalidateStock(qc);
+}
+
 /** The DETAIL key of one deleted row — an order's page is `['project', id]`. */
 const DETAIL_KEY: Record<DeletedKind, string> = {
   order: 'project',

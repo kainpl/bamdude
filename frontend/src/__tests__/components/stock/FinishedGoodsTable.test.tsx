@@ -87,6 +87,9 @@ describe('FinishedGoodsTable', () => {
     expect(within(row).getByRole('link', { name: /Lamp/ })).toHaveAttribute('href', '/stock/3');
     expect(within(row).getByText('LMP-1')).toBeInTheDocument();
     expect(within(row).getByText('SK-0003')).toBeInTheDocument();
+    // The configuration's own SKU, when the server resolved one (spec workshop-variant-skus, rule 12).
+    renderTable({ items: [{ ...lamp, sku: 'LMP-1L' }] });
+    expect(within(screen.getAllByTestId('finished-row-3')[1]).getByText('LMP-1L')).toBeInTheDocument();
     // The configuration's accent is the order lines' own (`CONFIG_ACCENT_CLASS`).
     expect(within(row).getByText('Shade: Large')).toHaveAttribute('data-config-accent');
     const plain = screen.getByTestId('finished-row-4');

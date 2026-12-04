@@ -20,6 +20,7 @@ import {
   restoreGroup,
   restoreOption,
   sameDraft,
+  skusLetGo,
   type DraftGroup,
   type DraftOption,
   type VariantsDraft,
@@ -62,6 +63,8 @@ export function ProductVariantsDialog({ product, onClose }: { product: Product; 
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [reloading, setReloading] = useState(false);
   const errors = draftErrors(draft);
+  // The SKUs saving deletes with a removed option (spec workshop-variant-skus, rule 10).
+  const skusGoing = skusLetGo(base, draft);
 
   /** Every edit of the draft ends the last refusal: it was about the draft as it was. */
   const update = (next: (d: VariantsDraft) => VariantsDraft) => {
@@ -250,6 +253,11 @@ export function ProductVariantsDialog({ product, onClose }: { product: Product; 
           className="space-y-3"
         >
           <p className="text-xs text-bambu-gray">{t('products.variantsDialog.hint')}</p>
+          {skusGoing.length > 0 && (
+            <p data-testid="variants-skus-going" className="text-xs text-amber-700 dark:text-amber-400">
+              {t('products.skus.willGo', { list: skusGoing.join(', ') })}
+            </p>
+          )}
           {draft.groups.length === 0 && (
             <p className="text-sm text-bambu-gray">{t('products.variantsDialog.empty')}</p>
           )}

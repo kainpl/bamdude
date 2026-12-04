@@ -47,6 +47,17 @@ describe('WriteOffDialog', () => {
     expect(screen.getByText('Picked: 2 rows, 7 pcs')).toBeInTheDocument();
   });
 
+  it('a position whose configuration has its own SKU names it (spec workshop-variant-skus, rule 12)', async () => {
+    vi.spyOn(api, 'getStockPickable').mockResolvedValue({
+      ...shelves,
+      items: [{ ...shelves.items[0], rows: [{ ...shelves.items[0].rows[0], sku: 'PP-1-L' }, shelves.items[0].rows[1]] }],
+    });
+    render(<WriteOffDialog onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Pipe/ }));
+    expect(screen.getByLabelText('Quantity: Pipe · SK-0005 · PP-1-L · standard')).toHaveValue(3);
+    expect(screen.getByLabelText('Quantity: Pipe · flask')).toHaveValue(4);
+  });
+
   it('«select all on this page» ticks every row of the page, and again clears them (spec item 23)', async () => {
     vi.spyOn(api, 'getStockPickable').mockResolvedValue({
       ...shelves,
