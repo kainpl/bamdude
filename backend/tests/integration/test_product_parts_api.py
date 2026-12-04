@@ -11,6 +11,7 @@ from backend.app.models.product import Product, ProductOrigin, ProductPart
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption
 from backend.app.services import finished_stock
 from backend.tests.fixtures.part_bindings import bind
+from backend.tests.fixtures.product_skus import give_sku
 from backend.tests.integration.test_product_catalog_list import seeded_catalog  # noqa: F401 — shared fixture
 
 pytestmark = pytest.mark.integration
@@ -19,9 +20,10 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 async def pipe(db_session):
     """Pipe: flask always, a straight tail (standard) or an angled one, a bought screw."""
-    product = Product(name="Pipe", sku="PP-1")
+    product = Product(name="Pipe")
     db_session.add(product)
     await db_session.flush()
+    await give_sku(db_session, product, "PP-1")
     group = ProductVariantGroup(product_id=product.id, name="Tail")
     db_session.add(group)
     await db_session.flush()

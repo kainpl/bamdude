@@ -7,10 +7,11 @@ import pytest
 from sqlalchemy import select, update
 
 from backend.app.models.library import LibraryFile
-from backend.app.models.product import Product, ProductPart, sku_key
+from backend.app.models.product import Product, ProductPart
 from backend.app.models.product_category import ProductCategory, category_key
 from backend.app.services import part_stock
 from backend.app.services.product_sync import sync_product_for_file
+from backend.tests.fixtures.product_skus import give_sku
 
 pytestmark = pytest.mark.integration
 
@@ -32,9 +33,10 @@ async def seeded_catalog(db_session):
     db_session.add(hooks)
     await db_session.flush()
     lamp = Product(name="Lamp", status="ready")
-    hook = Product(name="Hook", sku="HK-1", sku_key=sku_key("HK-1"), category_id=hooks.id)
+    hook = Product(name="Hook", category_id=hooks.id)
     db_session.add_all([lamp, hook])
     await db_session.flush()
+    await give_sku(db_session, hook, "HK-1")
     files = {}
     for product, name, obj, material, model in (
         (lamp, "lamp.gcode.3mf", "shade.stl", "PETG", "P1S"),
@@ -145,14 +147,11 @@ async def test_the_model_filter_takes_any_spelling_of_the_model(committing_clien
 
 @pytest.mark.asyncio
 async def test_like_wildcards_in_a_search_word_are_literal(committing_client, db_session, seeded_catalog):
-    db_session.add_all(
-        [
-            Product(name="Underscore", sku="LMP_01", sku_key=sku_key("LMP_01")),
-            Product(name="Letter", sku="LMPX01", sku_key=sku_key("LMPX01")),
-            Product(name="Percent 100%"),
-            Product(name="Percent 1000"),
-        ]
-    )
+    underscore, letter = Product(name="Underscore"), Product(name="Letter")
+    db_session.add_all([underscore, letter, Product(name="Percent 100%"), Product(name="Percent 1000")])
+    await db_session.flush()
+    await give_sku(db_session, underscore, "LMP_01")
+    await give_sku(db_session, letter, "LMPX01")
     await db_session.commit()
     assert await _names(committing_client, q="lmp_01") == ["Underscore"]
     assert await _names(committing_client, q="100%") == ["Percent 100%"]

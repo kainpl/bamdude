@@ -9,6 +9,7 @@ from backend.app.models.product import Product, ProductPart
 from backend.app.models.project import Project
 from backend.app.services import finished_stock, part_stock, stock_write_offs
 from backend.tests.auth_helpers import mint_test_access
+from backend.tests.fixtures.product_skus import give_sku
 
 pytestmark = pytest.mark.integration
 
@@ -18,9 +19,10 @@ _PW = "Str0ng-Passw0rd!"
 @pytest.fixture
 async def shelf(db_session):
     """Lamp (SKU LMP-1) with 5 on the shelf and its part «shade» ×3; customer Acme."""
-    lamp = Product(name="Lamp", sku="LMP-1", sku_key="lmp-1")
+    lamp = Product(name="Lamp")
     db_session.add(lamp)
     await db_session.flush()
+    await give_sku(db_session, lamp, "LMP-1")
     shade = ProductPart(product_id=lamp.id, kind="printed", name="shade", name_key="shade", qty_per_unit=1)
     acme = Customer(name="Acme")
     db_session.add_all([shade, acme])
