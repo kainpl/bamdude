@@ -1,10 +1,11 @@
-import { useRef, type KeyboardEvent } from 'react';
+import { useRef, type ComponentType, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Globe, Library } from 'lucide-react';
 
 import { api } from '../api/client';
+import { MakerWorldIcon } from '../components/BrandIcons';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { ManyfoldTab } from '../components/ManyfoldTab';
 import { MANYFOLD_TRANSPORT_UNAVAILABLE, manyfoldUnusableQuery } from '../components/manyfoldRefusal';
@@ -51,8 +52,8 @@ export function ModelSourcesPage() {
     canViewManyfold &&
     (manyfoldStatus.data?.usable === true || transportGone || statusFailed || hasPermission('settings:update'));
 
-  const tabs: { id: SourceTab; label: string; icon: typeof Globe }[] = [];
-  if (hasPermission('makerworld:view')) tabs.push({ id: 'makerworld', label: t('modelSources.tabMakerworld'), icon: Globe });
+  const tabs: { id: SourceTab; label: string; icon: ComponentType<{ className?: string }> }[] = [];
+  if (hasPermission('makerworld:view')) tabs.push({ id: 'makerworld', label: t('modelSources.tabMakerworld'), icon: MakerWorldIcon });
   if (showManyfold) tabs.push({ id: 'manyfold', label: t('modelSources.tabManyfold'), icon: Library });
 
   const requested = searchParams.get('tab');

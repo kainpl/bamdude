@@ -2,8 +2,8 @@ import { useQueueStatus, useMaintenanceAttention } from '../hooks/useQueueStatus
 import { FarmStartupBanner } from './FarmStartupBanner';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, Fragment } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router';
-import { Printer, Archive, Calendar, BarChart3, Cloud, Settings, Sun, Moon, Monitor, ChevronLeft, ChevronRight, Keyboard, GripVertical, ArrowUpCircle, Wrench, FolderKanban, FolderOpen, X, Menu, Info, Plug, Bug, LogOut, Key, Loader2, Disc3, ShieldAlert, Bell, BookOpen, Cpu, Thermometer, type LucideIcon } from 'lucide-react';
-import { GitHubIcon, TelegramIcon, MakerWorldIcon } from './BrandIcons';
+import { Globe, Printer, Archive, Calendar, BarChart3, Cloud, Settings, Sun, Moon, Monitor, ChevronLeft, ChevronRight, Keyboard, GripVertical, ArrowUpCircle, Wrench, FolderKanban, FolderOpen, X, Menu, Info, Plug, Bug, LogOut, Key, Loader2, Disc3, ShieldAlert, Bell, BookOpen, Cpu, Thermometer, type LucideIcon } from 'lucide-react';
+import { GitHubIcon, TelegramIcon } from './BrandIcons';
 import { useTranslation } from 'react-i18next';
 import { useHoverIntent } from '../hooks/useHoverIntent';
 import { useTheme } from '../contexts/ThemeContext';
@@ -79,7 +79,7 @@ export const defaultNavItems: NavItem[] = [
   ] },
   { id: 'files', to: '/files', icon: FolderOpen, labelKey: 'nav.files', group: 'workshop' },
   // The id is from when the page was MakerWorld's alone: saved sidebar orders and hidden items still apply.
-  { id: 'makerworld', to: '/model-sources', icon: MakerWorldIcon, labelKey: 'nav.modelSources', group: 'workshop' },
+  { id: 'makerworld', to: '/model-sources', icon: Globe, labelKey: 'nav.modelSources', group: 'workshop' },
   // Resources — consumables + slicer presets
   { id: 'inventory', to: '/inventory', icon: Disc3, labelKey: 'nav.inventory', group: 'resources' },
   { id: 'profiles', to: '/profiles', icon: Cloud, labelKey: 'nav.profiles', group: 'resources' },
