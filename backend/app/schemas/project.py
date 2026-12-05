@@ -294,6 +294,14 @@ OrderName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 #: overflow is a 422 here rather than a database error on PostgreSQL.
 OrderColor = Annotated[str, StringConstraints(max_length=20)]
 OrderUrl = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2048)]
+#: The order's number in another system (m285, ``projects.external_id`` 128): trimmed
+#: before its length is checked; blank is no ID (``_blank_is_none``). Not unique.
+OrderExternalId = Annotated[str, StringConstraints(strip_whitespace=True, max_length=128)]
+
+
+def _blank_is_none(value: str | None) -> str | None:
+    """A trimmed empty string is no value — stored as NULL, never as ``''``."""
+    return value or None
 
 
 class ProjectCreate(AutoEjectSelection):
@@ -310,6 +318,7 @@ class ProjectCreate(AutoEjectSelection):
     priority: str = "normal"
     price: float | None = Field(default=None, ge=0)
     url: OrderUrl | None = None
+    external_id: OrderExternalId | None = None
     # Absent → the author of the request (spec workshop-order-stage, rule 10); null → nobody.
     responsible_id: int | None = None
     lines: list[ProjectLineCreate] = Field(default_factory=list)
@@ -318,6 +327,11 @@ class ProjectCreate(AutoEjectSelection):
     @classmethod
     def _url(cls, v: str | None) -> str | None:
         return validate_http_url(v)
+
+    @field_validator("external_id")
+    @classmethod
+    def _external_id(cls, v: str | None) -> str | None:
+        return _blank_is_none(v)
 
     @field_validator("priority")
     @classmethod
@@ -341,6 +355,8 @@ class ProjectUpdate(AutoEjectSelection):
     priority: str | None = None
     price: float | None = Field(default=None, ge=0)
     url: OrderUrl | None = None
+    # Null or blank clears it, like ``url`` (the column is nullable).
+    external_id: OrderExternalId | None = None
     responsible_id: int | None = None
 
     @field_validator("name", "status", "priority", "auto_eject_enabled", "auto_eject_settings")
@@ -352,6 +368,11 @@ class ProjectUpdate(AutoEjectSelection):
     @classmethod
     def _url(cls, v: str | None) -> str | None:
         return validate_http_url(v)
+
+    @field_validator("external_id")
+    @classmethod
+    def _external_id(cls, v: str | None) -> str | None:
+        return _blank_is_none(v)
 
 
 class ProjectStageUpdate(BaseModel):
@@ -615,6 +636,7 @@ class ProjectResponse(BaseModel):
     priority: str
     price: float | None
     url: str | None
+    external_id: str | None = None
     cover_image_filename: str | None
     created_at: datetime
     updated_at: datetime
@@ -630,6 +652,8 @@ class ProjectResponse(BaseModel):
 class ProjectListResponse(BaseModel):
     id: int
     code: str
+    #: Shown beside ``code`` (spec workshop-variant-order-and-order-external-id, rule 7).
+    external_id: str | None = None
     name: str
     customer_id: int | None
     customer_name: str | None
