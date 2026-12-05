@@ -12,10 +12,12 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-from sqlalchemy import select, text, update
+from sqlalchemy import func, or_, select, text, update
 
 from backend.app.core import database
+from backend.app.models.api_key import APIKey
 from backend.app.models.credential_rollout import CredentialRolloutEpisode
+from backend.app.models.long_lived_token import LongLivedToken
 from backend.app.services.notification_inbox import dispatch_staged, stage_admin_event
 from backend.app.services.notification_service import InternalTemplateNotReady, render_internal_event
 from backend.app.services.preview_artifacts import owned
@@ -258,15 +260,29 @@ def _counts(episode: CredentialRolloutEpisode) -> dict:
     }
 
 
+async def _retired_still_listed(db, model) -> int:
+    """Retired rows still in their list: the ones the operator has yet to reissue and remove."""
+    retired = or_(model.retired_at.is_not(None), model.retired_reason.is_not(None))
+    return await db.scalar(select(func.count()).select_from(model).where(retired)) or 0
+
+
 async def status(db) -> dict:
-    """Safe scalar projection; caller supplies the authenticated/authorized session."""
+    """Safe scalar projection; caller supplies the authenticated/authorized session.
+
+    The episode's counts are history (what the rollout retired); the outstanding counts are the
+    retired API keys and tokens still listed. Settings shows the notice while any is outstanding.
+    """
     with db.no_autoflush:
         episode = (
             await db.execute(
                 select(CredentialRolloutEpisode).where(CredentialRolloutEpisode.contract_key == CONTRACT_KEY)
             )
         ).scalar_one_or_none()
+        outstanding_keys = await _retired_still_listed(db, APIKey)
+        outstanding_tokens = await _retired_still_listed(db, LongLivedToken)
     return {
+        "outstanding_api_key_count": outstanding_keys,
+        "outstanding_long_lived_token_count": outstanding_tokens,
         "contract_key": CONTRACT_KEY,
         "episode_id": episode.id if episode else None,
         **(

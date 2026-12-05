@@ -22,6 +22,8 @@ class CredentialRolloutStatus(BaseModel):
     ownerless_api_key_count: int
     owned_api_key_count: int
     long_lived_token_count: int
+    outstanding_api_key_count: int
+    outstanding_long_lived_token_count: int
     created_at: datetime | None
     delivered_at: datetime | None
     notification_state: Literal["none", "pending", "delivered"]

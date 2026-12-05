@@ -5257,6 +5257,9 @@ export interface CredentialRolloutStatus {
   ownerless_api_key_count: number;
   owned_api_key_count: number;
   long_lived_token_count: number;
+  /** Retired keys and tokens still listed: the notice stays until none is left to reissue. */
+  outstanding_api_key_count: number;
+  outstanding_long_lived_token_count: number;
   created_at: string | null;
   delivered_at: string | null;
   notification_state: 'none' | 'pending' | 'delivered';

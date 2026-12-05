@@ -18,6 +18,8 @@ export function CredentialRolloutNotice() {
     <button type="button" className="text-bambu-green underline" onClick={() => void refetch()}>{t('common.retry')}</button>
   </p>;
   if (!data?.episode_id) return null;
+  // The counts below are history; the notice is over once no retired key or token is left to reissue.
+  if (data.outstanding_api_key_count + data.outstanding_long_lived_token_count === 0) return null;
   return <section aria-label={t('credentialRollout.title')} className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 space-y-2">
     <h3 className="font-semibold text-white">{t('credentialRollout.title')}</h3>
     <p className="text-sm text-bambu-gray">{t('credentialRollout.counts', {

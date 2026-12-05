@@ -30,7 +30,10 @@ Legacy browser sessions and unbound login/setup/reset attempts are rejected;
 sign in again. Current-contract credentials survive an ordinary restart.
 
 An administrator sees retirement counts and pending/delivered notice state in
-Settings and the support projection. Retired rows remain identifiable. Create
+Settings and the support projection. Retired rows remain identifiable. The
+Settings notice stays while any retired API key or long-lived token is still
+listed (`outstanding_*` in the status) and is gone once every one has been
+removed; the support projection keeps the historical counts. Create
 replacement keys for a specific active owner and choose their scopes and
 printers explicitly; a replacement form does not copy old broad permissions.
 Generate new camera and monitor tokens through their existing Settings flow.
@@ -40,7 +43,7 @@ retired row.
 Owners and administrators can remove a retired camera/monitor token record
 after confirmation, using the existing scope permissions. This only removes
 its list entry: the old secret stays invalid, and historical retirement counts
-remain available in Settings and support.
+remain available in support.
 
 Token lists include their non-secret `token_identity`. Settings sends it as
 `expected_identity` for both revoke and metadata removal, adding

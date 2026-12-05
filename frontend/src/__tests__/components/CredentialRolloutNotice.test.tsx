@@ -17,6 +17,7 @@ vi.mock('../../contexts/AuthContext', async importOriginal => ({
 const rollout = {
   contract_key: 'g01-credential-contract-v1', episode_id: 'episode',
   ownerless_api_key_count: 2, owned_api_key_count: 3, long_lived_token_count: 4,
+  outstanding_api_key_count: 1, outstanding_long_lived_token_count: 0,
   created_at: '2026-11-12T00:00:00', delivered_at: null, notification_state: 'pending', runtime_phase: 'pending',
 };
 const retiredToken = { id: 9, token_identity: '11111111-1111-4111-8111-111111111111', user_id: 1, name: 'Old TV', scope: 'monitor', lookup_prefix: 'bdll_old',
@@ -71,6 +72,29 @@ describe('Credential rollout visibility', () => {
     server.use(http.get('/api/v1/api-keys/rollout', () => HttpResponse.json({ ...rollout, episode_id: null, notification_state: 'none' })));
     render(<CredentialRolloutNotice />);
     await waitFor(() => expect(screen.queryByRole('region')).not.toBeInTheDocument());
+  });
+
+  it('is over once no retired key or token is left to reissue', async () => {
+    let calls = 0;
+    server.use(http.get('/api/v1/api-keys/rollout', () => {
+      calls++;
+      return HttpResponse.json({ ...rollout, outstanding_api_key_count: 0, outstanding_long_lived_token_count: 0 });
+    }));
+    render(<CredentialRolloutNotice />);
+    await waitFor(() => expect(calls).toBe(1));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(screen.queryByRole('region')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [1, 0],
+    [0, 1],
+  ])('stays while %i retired keys and %i retired tokens are still listed', async (keys, tokens) => {
+    server.use(http.get('/api/v1/api-keys/rollout', () => HttpResponse.json({
+      ...rollout, outstanding_api_key_count: keys, outstanding_long_lived_token_count: tokens,
+    })));
+    render(<CredentialRolloutNotice />);
+    expect(await screen.findByRole('region', { name: 'Integration credentials need reissuing' })).toBeInTheDocument();
   });
 
   it('uses finite copy for an unknown reason rather than reflecting server prose', () => {

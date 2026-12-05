@@ -315,6 +315,44 @@ async def test_fresh_install_has_no_episode_and_safe_status_uses_historical_coun
 
 
 @pytest.mark.asyncio
+async def test_status_counts_retired_credentials_still_listed(db_session):
+    """The notice is over once nothing retired is left to reissue: the episode's counts are history,
+    the outstanding ones are the retired rows still in the API-key and token lists."""
+    from datetime import datetime
+
+    from backend.app.models.api_key import APIKey
+    from backend.app.models.long_lived_token import LongLivedToken
+
+    user, _episode = await seed(db_session)
+    retired_key = APIKey(
+        name="Old HA", key_hash="x", key_prefix="bb_old", retired_reason="legacy_ownerless_reissue_required"
+    )
+    current_key = APIKey(name="New HA", key_hash="y", key_prefix="bd_new")
+    retired_token = LongLivedToken(
+        user_id=user.id,
+        name="Old TV",
+        lookup_prefix="bdll_old",
+        secret_hash="x",
+        expires_at=datetime(2030, 1, 1),
+        retired_at=datetime(2026, 11, 12),
+    )
+    db_session.add_all([retired_key, current_key, retired_token])
+    await db_session.commit()
+    result = await cr.status(db_session)
+    assert result["outstanding_api_key_count"] == 1
+    assert result["outstanding_long_lived_token_count"] == 1
+    await db_session.delete(retired_key)
+    await db_session.delete(retired_token)
+    await db_session.commit()
+    result = await cr.status(db_session)
+    assert result["outstanding_api_key_count"] == 0
+    assert result["outstanding_long_lived_token_count"] == 0
+    # The historical counts stay: support still says what the rollout retired.
+    assert result["owned_api_key_count"] == 3 and result["long_lived_token_count"] == 4
+    assert result["episode_id"] is not None
+
+
+@pytest.mark.asyncio
 async def test_required_readiness_sql_is_inside_its_budget_and_cleanup_stays_owned(db_session):
     await seed(db_session)
     entered, cleaned = asyncio.Event(), asyncio.Event()
