@@ -21,6 +21,7 @@ from backend.app.services.entity_codes import code_for, id_from_query
 from backend.app.services.farm_diagnostics import paging
 from backend.app.services.farm_diagnostics.access import DiagnosticError
 from backend.app.services.farm_diagnostics.contracts import PositiveId
+from backend.app.services.line_composition import standard_per
 from backend.app.services.list_paging import like_contains
 from backend.app.services.mcp_reads import common
 from backend.app.services.product_composition import recipes_for_product
@@ -144,7 +145,7 @@ async def get_product(db, access, args: ProductIdInput, request_id):
                 "id": part.id,
                 "name": part.name,
                 "kind": part.kind,
-                "qty_per_unit": part.qty_per_unit,
+                "qty_per_unit": standard_per(part),
                 "extra_percent": part.extra_percent,
                 "unit_price": part.unit_price,
                 "ignored": part.ignored,
