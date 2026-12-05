@@ -9771,6 +9771,17 @@ export default {
       reload: 'Перечитати',
       reloadTitle: 'Перечитати варіанти?',
       reloadBody: 'Ваші незбережені зміни буде втрачено.',
+      // spec workshop-variant-order-and-order-external-id, правило 1: ручки ⠿ груп і опцій.
+      moveGroup: 'Пересунути групу «{{name}}»',
+      moveOption: 'Пересунути опцію «{{name}}»',
+      a11y: {
+        instructions:
+          'Щоб узяти рядок, натисніть пробіл або Enter. Стрілки вгору й униз пересувають його; пробіл або Enter — покласти, Escape — скасувати.',
+        picked: 'Узято «{{name}}», місце {{position}} з {{total}}.',
+        over: '«{{name}}» — на місці {{position}} з {{total}}.',
+        dropped: '«{{name}}» покладено на місце {{position}} з {{total}}.',
+        cancelled: 'Переміщення «{{name}}» скасовано.',
+      },
     },
     plates: {
       // WS-13 E1 CL2: бібліотека не дає цьому користувачу відкрити файл; його платформа лишається.

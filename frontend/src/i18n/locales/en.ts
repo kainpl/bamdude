@@ -9530,6 +9530,17 @@ export default {
       reload: 'Reload',
       reloadTitle: 'Reload the variants?',
       reloadBody: 'Your unsaved changes will be lost.',
+      // spec workshop-variant-order-and-order-external-id, rule 1: the ⠿ handles of groups and options.
+      moveGroup: 'Move group “{{name}}”',
+      moveOption: 'Move option “{{name}}”',
+      a11y: {
+        instructions:
+          'To pick up a row, press Space or Enter. The up and down arrows move it; Space or Enter drops it, Escape cancels.',
+        picked: 'Picked up “{{name}}”, place {{position}} of {{total}}.',
+        over: '“{{name}}” is at place {{position}} of {{total}}.',
+        dropped: '“{{name}}” dropped at place {{position}} of {{total}}.',
+        cancelled: 'Moving “{{name}}” cancelled.',
+      },
     },
     plates: {
       // WS-13 E1 CL2: the library does not let this user open the file; its plate stays.
