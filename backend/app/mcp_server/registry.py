@@ -11,7 +11,7 @@ from backend.app.mcp_server.limits import (
     CONCURRENT_CALLS_PER_KEY,
     CONCURRENT_CALLS_PER_PROCESS,
 )
-from backend.app.mcp_server.tools import Tool, diagnostics, orders
+from backend.app.mcp_server.tools import Tool, diagnostics, orders, reports
 from backend.app.services.farm_diagnostics.access import DiagnosticError
 from backend.app.services.farm_diagnostics.contracts import ReadResult
 from backend.app.services.queue_sources import current_epoch
@@ -39,10 +39,31 @@ TOOLS = (
     Tool("bamdude_get_usage_guide", "Read BamDude's read-only diagnostic and connection guidance.", GuideInput),
 )
 REGISTERED_MODULES = ["base", "diagnostics", "orders"]
+ERROR_CODES = frozenset(
+    {"forbidden", "not_found", "invalid_cursor", "state_changed", "busy", "log_changed", "range_too_large"}
+)
+REPORT_LIMITS = {
+    "rows_page_max": 100,
+    "groups_page_max": 500,
+    "aggregate_sql_rows_max": 200000,
+    "orders_per_aggregate_page": 500,
+}
+
+
+def enabled_modules() -> list[str]:
+    return list(dict.fromkeys([*REGISTERED_MODULES, *reports.modules()]))
+
+
+def readers():
+    return (*diagnostics.TOOLS, *orders.TOOLS, *reports.TOOLS)
+
+
+def visible(granted):
+    return (*diagnostics.visible(granted), *orders.visible(granted), *reports.visible(granted))
 
 
 def tool_names() -> frozenset[str]:
-    return frozenset(tool.name for tool in (*TOOLS, *diagnostics.TOOLS, *orders.TOOLS))
+    return frozenset(tool.name for tool in (*TOOLS, *readers()))
 
 
 def create_server():
@@ -65,7 +86,7 @@ def create_server():
                 output_schema=(DiagnosticResult if tool in TOOLS else ReadResult).model_json_schema(),
                 annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False),
             )
-            for tool in (*TOOLS, *diagnostics.visible(granted), *orders.visible(granted))
+            for tool in (*TOOLS, *visible(granted))
         ]
 
     async def list_tools(ctx, params):
@@ -103,7 +124,7 @@ def create_server():
                 ],
             )
 
-        tool = next((item for item in (*TOOLS, *diagnostics.TOOLS, *orders.TOOLS) if item.name == params.name), None)
+        tool = next((item for item in (*TOOLS, *readers()) if item.name == params.name), None)
         if tool is None:
             return error("not_found")
         try:
@@ -114,17 +135,13 @@ def create_server():
             return error("state_changed")
         if tool not in TOOLS:
             try:
-                reader = orders if tool in orders.TOOLS else diagnostics
+                reader = orders if tool in orders.TOOLS else reports if tool in reports.TOOLS else diagnostics
                 result = await reader.read(
                     tool.name, granted, arguments, request_id, owner=scope["bamdude_mcp_runtime"]
                 )
             except DiagnosticError as exc:
                 code = str(exc)
-                return error(
-                    code
-                    if code in {"forbidden", "not_found", "invalid_cursor", "state_changed", "busy", "log_changed"}
-                    else "source_unavailable"
-                )
+                return error(code if code in ERROR_CODES else "source_unavailable")
             except Exception:
                 return error("source_unavailable")
             if granted.epoch != current_epoch():
@@ -139,8 +156,9 @@ def create_server():
                 "diagnostic_contract": 1,
                 "skill_contract": 1,
                 "orders_contract": 1,
-                "enabled_modules": REGISTERED_MODULES,
-                "tool_names": [item.name for item in (*TOOLS, *diagnostics.visible(granted), *orders.visible(granted))],
+                "reports_contract": 1,
+                "enabled_modules": enabled_modules(),
+                "tool_names": [item.name for item in (*TOOLS, *visible(granted))],
                 "auth": "api_key",
                 "transport": "streamable_http",
                 "timezone": "UTC",
@@ -150,6 +168,7 @@ def create_server():
                     "lines_per_order": 2000,
                     "parts_per_line": 100,
                 },
+                "report_limits": REPORT_LIMITS,
                 "limits": {
                     "page_default": 50,
                     "page_max": 100,

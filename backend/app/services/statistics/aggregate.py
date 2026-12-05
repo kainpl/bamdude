@@ -185,7 +185,7 @@ def split_multi(
 # is the intended shape, and it is why the indexes came first.
 
 
-def _base_filters(
+def base_filters(
     tz: ZoneInfo,
     date_from: date | None,
     date_to: date | None,
@@ -223,28 +223,28 @@ _ENDED = func.coalesce(PrintArchive.completed_at, PrintArchive.created_at)
 # ⚠️ NULLIF, not COALESCE alone: the frontend reads
 # ``actual_time_seconds || print_time_seconds``, and in JavaScript a stored 0 is
 # falsy and falls through to the estimate. Plain COALESCE would keep the 0.
-_SECONDS = func.coalesce(func.nullif(PrintArchive.actual_time_seconds, 0), PrintArchive.print_time_seconds, 0)
-_IS_DONE = case((PrintArchive.status == "completed", 1), else_=0)
+SECONDS = func.coalesce(func.nullif(PrintArchive.actual_time_seconds, 0), PrintArchive.print_time_seconds, 0)
+IS_DONE = case((PrintArchive.status == "completed", 1), else_=0)
 # A dispatch error is not a print that failed — the attempt to START one ended —
 # so it is never a «failed» in these charts or a break in the success streak
 # (post-rebuild D-R7). ``cancelled`` stays here on purpose: these aggregates are
 # the spent time and material, not the rate.
-_IS_FAILED = case((and_(PrintArchive.status.in_(FAILURE_STATUSES), outcomes.not_dispatch_failure()), 1), else_=0)
+IS_FAILED = case((and_(PrintArchive.status.in_(FAILURE_STATUSES), outcomes.not_dispatch_failure()), 1), else_=0)
 
 # What a print's energy figure is (spec plug-meter-watchdog W11): an estimate is summed like a
 # measurement and counted so the page can say so; an unknown one adds nothing and is counted too,
 # never read as zero consumption.
-_ENERGY_KIND = PrintArchive.extra_data["energy_provenance"]["kind"].as_string()
+ENERGY_KIND = PrintArchive.extra_data["energy_provenance"]["kind"].as_string()
 
 _METRIC_COLUMNS = (
     func.count().label("prints"),
-    func.sum(_IS_DONE).label("completed"),
-    func.sum(_IS_FAILED).label("failed"),
+    func.sum(IS_DONE).label("completed"),
+    func.sum(IS_FAILED).label("failed"),
     func.sum(func.coalesce(PrintArchive.filament_used_grams, 0.0)).label("grams"),
     func.sum(func.coalesce(PrintArchive.cost, 0.0)).label("cost"),
     func.sum(func.coalesce(PrintArchive.energy_cost, 0.0)).label("energy_cost"),
     func.sum(func.coalesce(PrintArchive.quantity, 0)).label("quantity"),
-    func.sum(_SECONDS).label("seconds"),
+    func.sum(SECONDS).label("seconds"),
 )
 _METRIC_NAMES = ("prints", "completed", "failed", "grams", "cost", "energy_cost", "quantity", "seconds")
 
@@ -280,7 +280,7 @@ async def _hour_of_day(db, filters: list, tz: ZoneInfo) -> list[dict]:
     bucket = bucket_expr(PrintArchive.started_at).label("bucket")
     rows = (
         await db.execute(
-            select(bucket, func.count().label("prints"), func.sum(_IS_FAILED).label("failures"))
+            select(bucket, func.count().label("prints"), func.sum(IS_FAILED).label("failures"))
             .where(*filters, PrintArchive.started_at.is_not(None))
             .group_by(bucket)
         )
@@ -300,9 +300,9 @@ async def _by_printer(db, filters: list) -> list[dict]:
                 PrintArchive.printer_id,
                 func.count().label("prints"),
                 func.sum(func.coalesce(PrintArchive.filament_used_grams, 0.0)).label("grams"),
-                func.sum(_SECONDS).label("seconds"),
-                func.sum(_IS_DONE).label("completed"),
-                func.sum(_IS_FAILED).label("failed"),
+                func.sum(SECONDS).label("seconds"),
+                func.sum(IS_DONE).label("completed"),
+                func.sum(IS_FAILED).label("failed"),
             )
             .where(*filters)
             .group_by(PrintArchive.printer_id)
@@ -334,9 +334,9 @@ async def _grouped_by_text(db, filters: list, column, *, with_seconds: bool) -> 
     ]
     if with_seconds:
         columns += [
-            func.sum(_SECONDS).label("seconds"),
-            func.sum(_IS_DONE).label("completed"),
-            func.sum(_IS_FAILED).label("failed"),
+            func.sum(SECONDS).label("seconds"),
+            func.sum(IS_DONE).label("completed"),
+            func.sum(IS_FAILED).label("failed"),
         ]
     rows = (await db.execute(select(*columns).where(*filters).group_by(column))).all()
     keys = ("key", "prints", "grams", "seconds", "completed", "failed") if with_seconds else ("key", "prints", "grams")
@@ -346,12 +346,10 @@ async def _grouped_by_text(db, filters: list, column, *, with_seconds: bool) -> 
 async def _by_duration(db, filters: list) -> list[dict]:
     """Bucketed in SQL — the boundaries need the per-archive duration, so this
     cannot stay in the browser once the rows do not travel."""
-    whens = [(upper >= _SECONDS, name) for name, upper in DURATION_BUCKETS[:-1]]
+    whens = [(upper >= SECONDS, name) for name, upper in DURATION_BUCKETS[:-1]]
     labelled = case(*whens, else_=DURATION_BUCKETS[-1][0]).label("bucket")
     rows = (
-        await db.execute(
-            select(labelled, func.count().label("prints")).where(*filters, _SECONDS > 0).group_by(labelled)
-        )
+        await db.execute(select(labelled, func.count().label("prints")).where(*filters, SECONDS > 0).group_by(labelled))
     ).all()
     counts = {row[0]: row[1] or 0 for row in rows}
     return [{"bucket": name, "prints": counts.get(name, 0)} for name, _ in DURATION_BUCKETS]
@@ -364,8 +362,8 @@ async def _totals(db, filters: list) -> dict:
                 *_METRIC_COLUMNS,
                 func.sum(func.coalesce(PrintArchive.energy_kwh, 0.0)).label("energy_kwh"),
                 func.count(func.distinct(PrintArchive.printer_id)).label("printers"),
-                func.sum(case((_ENERGY_KIND == "estimated", 1), else_=0)).label("energy_estimated"),
-                func.sum(case((_ENERGY_KIND == "unavailable", 1), else_=0)).label("energy_unavailable"),
+                func.sum(case((ENERGY_KIND == "estimated", 1), else_=0)).label("energy_estimated"),
+                func.sum(case((ENERGY_KIND == "unavailable", 1), else_=0)).label("energy_unavailable"),
             ).where(*filters)
         )
     ).one()
@@ -410,13 +408,13 @@ async def _success_streak(db, filters: list) -> int:
     """
     ordered = (
         select(
-            _IS_DONE.label("done"),
+            IS_DONE.label("done"),
             # ⚠️ id is the tiebreak, not decoration: two prints that end on the
             # same timestamp otherwise order arbitrarily, and the run length
             # then depends on which the planner happened to emit first — the
             # two dialects disagreed on exactly that in a seeded check.
             func.row_number().over(order_by=(_ENDED, PrintArchive.id)).label("rn_all"),
-            func.row_number().over(partition_by=_IS_DONE, order_by=(_ENDED, PrintArchive.id)).label("rn_grp"),
+            func.row_number().over(partition_by=IS_DONE, order_by=(_ENDED, PrintArchive.id)).label("rn_grp"),
         )
         .where(*filters, PrintArchive.status.in_(TERMINAL_STATUSES), outcomes.not_dispatch_failure())
         .subquery()
@@ -504,7 +502,7 @@ async def collect(
     """Everything the Stats page and the archive calendar fold, folded here — of the printers
     ``printer_scope`` reaches (N62; None = every printer)."""
     granularity = granularity_for(date_from, date_to)
-    filters = _base_filters(tz, date_from, date_to, user_id, printer_scope)
+    filters = base_filters(tz, date_from, date_to, user_id, printer_scope)
 
     started = await _bucket_metrics(db, filters, PrintArchive.created_at, tz, granularity)
     ended = await _bucket_metrics(db, filters, _ENDED, tz, granularity)
@@ -546,7 +544,7 @@ async def collect(
         "by_duration": await _by_duration(db, filters),
         "totals": await _totals(db, filters),
         "records": {
-            "longest": await _one_record(db, filters, _SECONDS, "seconds"),
+            "longest": await _one_record(db, filters, SECONDS, "seconds"),
             "heaviest": await _one_record(db, filters, func.coalesce(PrintArchive.filament_used_grams, 0.0), "grams"),
             # Filament AND measured electricity, with the split beside it: the
             # page shows «filament X + energy Y» whenever electricity actually

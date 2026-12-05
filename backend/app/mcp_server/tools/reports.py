@@ -1,0 +1,109 @@
+"""Report reads: typed building blocks the assistant composes into any report.
+
+Each tool asks the rights of the screen that shows the same data — the key owner's rights
+(``DiagnosticAccess.permissions``), not the key's REST scopes. A printer-scoped key keeps its own
+prints but never reads figures summed across printers (orders, customers).
+"""
+
+from backend.app.mcp_server.tools import Tool
+from backend.app.services.farm_diagnostics.access import DiagnosticError
+from backend.app.services.mcp_reads import prints
+
+PRINTS = ("printers:read", "archives:read_all", "stats:read")
+ORDERS = ("orders:read", "archives:read_all")
+
+TOOLS = (
+    Tool(
+        "bamdude_list_prints",
+        "List archived prints newest first: printer, times, measured or estimated duration, status, file identity, "
+        "order, product, customer, filament, energy with its provenance, wear and total cost. Unknown is null, never 0.",
+        prints.PrintFilters,
+    ),
+    Tool(
+        "bamdude_get_print",
+        "Read one archived print: the list row plus the spools it booked and its parts with defects.",
+        prints.PrintIdInput,
+    ),
+)
+
+REQUIREMENTS: dict[str, tuple[str, ...]] = {
+    "bamdude_list_prints": PRINTS,
+    "bamdude_get_print": PRINTS,
+    "bamdude_aggregate_prints": PRINTS,
+    "bamdude_list_spools": ("inventory:read",),
+    "bamdude_aggregate_spool_usage": ("inventory:read", "printers:read"),
+    "bamdude_list_products": ("products:read",),
+    "bamdude_get_product": ("products:read",),
+    "bamdude_list_orders": ORDERS,
+    "bamdude_get_order": ORDERS,
+    "bamdude_aggregate_orders": ORDERS,
+    "bamdude_list_stock": ("stock:read",),
+    "bamdude_list_stock_movements": ("stock:read",),
+    "bamdude_list_write_offs": ("stock:read",),
+    "bamdude_list_customers": ("customers:read",),
+    "bamdude_get_customer": ("customers:read",),
+    "bamdude_list_maintenance": ("maintenance:read", "printers:read"),
+}
+# The dispatch-note list opens to any one of these, as ``GET /stock-issues/`` does.
+ANY_OF: dict[str, tuple[str, ...]] = {
+    "bamdude_list_dispatch_notes": ("stock:read", "orders:read", "customers:read"),
+}
+MODULE_OF: dict[str, str] = {
+    "bamdude_list_prints": "prints",
+    "bamdude_get_print": "prints",
+    "bamdude_aggregate_prints": "prints",
+    "bamdude_list_spools": "filament",
+    "bamdude_aggregate_spool_usage": "filament",
+    "bamdude_list_products": "catalog",
+    "bamdude_get_product": "catalog",
+    "bamdude_list_orders": "orders",
+    "bamdude_get_order": "orders",
+    "bamdude_aggregate_orders": "orders",
+    "bamdude_list_stock": "stock",
+    "bamdude_list_stock_movements": "stock",
+    "bamdude_list_dispatch_notes": "stock",
+    "bamdude_list_write_offs": "stock",
+    "bamdude_list_customers": "customers",
+    "bamdude_get_customer": "customers",
+    "bamdude_list_maintenance": "maintenance",
+}
+SCOPED_KEYS_DENIED = frozenset(
+    {
+        "bamdude_list_orders",
+        "bamdude_get_order",
+        "bamdude_aggregate_orders",
+        "bamdude_list_customers",
+        "bamdude_get_customer",
+    }
+)
+READERS = {
+    "bamdude_list_prints": prints.list_prints,
+    "bamdude_get_print": prints.get_print,
+}
+
+
+def available(access, name) -> bool:
+    if name in SCOPED_KEYS_DENIED and access.printer_ids is not None:
+        return False
+    if name in ANY_OF:
+        return any(access.permits(permission) for permission in ANY_OF[name])
+    required = REQUIREMENTS.get(name)
+    return bool(required and access.permits(*required))
+
+
+def visible(access):
+    return tuple(tool for tool in TOOLS if available(access, tool.name))
+
+
+def modules() -> list[str]:
+    """The report modules that have at least one implemented tool, in catalog order."""
+    return list(dict.fromkeys(MODULE_OF[tool.name] for tool in TOOLS))
+
+
+async def read(name, access, args, request_id, *, owner=None):
+    from backend.app.core import database
+
+    if not available(access, name) or name not in READERS:
+        raise DiagnosticError("forbidden")
+    async with database.async_session() as db:
+        return await READERS[name](db, access, args, request_id)

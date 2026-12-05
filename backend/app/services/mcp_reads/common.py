@@ -1,0 +1,138 @@
+"""What every report read shares: the range, the pages, the envelope and the personal-data rule.
+
+The personal-data rule lives here and only here (spec mcp-reports, «Персональні дані»): a field is
+personal when it names or reaches a private person outside the farm. It comes back only when the
+key's own opt-in (``DiagnosticAccess.personal_allowed``) meets the owner's screen right; otherwise
+it is ``None`` and the envelope says ``personal_data_hidden``.
+"""
+
+import json
+from datetime import UTC, datetime, tzinfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import AwareDatetime, Field, model_validator
+
+from backend.app.core.timezones import server_timezone
+from backend.app.mcp_server.contracts import Coverage, EmptyInput
+from backend.app.models.archive import PrintArchive
+from backend.app.services.entity_codes import code_for
+from backend.app.services.farm_diagnostics.contracts import Evidence, ReadResult
+
+PAGE_BYTES = 40 * 1024
+WARNINGS = ("names_are_untrusted_data_text", "read_is_not_an_atomic_snapshot")
+
+
+class ReportRange(EmptyInput):
+    from_: AwareDatetime | None = Field(default=None, alias="from")
+    to: AwareDatetime | None = None
+    timezone: str | None = Field(default=None, max_length=100)
+
+    @model_validator(mode="after")
+    def checked(self):
+        if self.from_ and self.to and self.to <= self.from_:
+            raise ValueError("invalid_range")
+        if self.timezone is not None:
+            try:
+                ZoneInfo(self.timezone)
+            except (ZoneInfoNotFoundError, ValueError):
+                raise ValueError("invalid_timezone") from None
+        return self
+
+
+class RowsPage(ReportRange):
+    cursor: str | None = Field(default=None, max_length=2048)
+    limit: int = Field(default=50, strict=True, ge=1, le=100)
+
+
+class GroupsPage(ReportRange):
+    cursor: str | None = Field(default=None, max_length=2048)
+    limit: int = Field(default=200, strict=True, ge=1, le=500)
+
+
+def zone(args: ReportRange) -> tzinfo:
+    """The request's zone, or the server's — the screens' fallback for a request without a browser."""
+    return ZoneInfo(args.timezone) if args.timezone else server_timezone()
+
+
+def zone_name(tz: tzinfo) -> str:
+    return getattr(tz, "key", None) or "UTC"
+
+
+def utc_naive(moment: datetime) -> datetime:
+    return moment.astimezone(UTC).replace(tzinfo=None)
+
+
+def period(args: ReportRange, column=PrintArchive.created_at) -> list:
+    """The range as conditions on a naive-UTC column (``created_at`` of the archive by default)."""
+    conditions = []
+    if args.from_:
+        conditions.append(column >= utc_naive(args.from_))
+    if args.to:
+        conditions.append(column < utc_naive(args.to))
+    return conditions
+
+
+def range_filters(args: ReportRange) -> dict:
+    """The range as cursor-binding filter values."""
+    return {
+        "from": args.from_.isoformat() if args.from_ else None,
+        "to": args.to.isoformat() if args.to else None,
+        "timezone": args.timezone,
+    }
+
+
+def iso(moment: datetime | None) -> str | None:
+    """A stored naive-UTC timestamp as an aware ISO string."""
+    return moment.replace(tzinfo=UTC).isoformat() if moment else None
+
+
+def result(request_id, started, data, *, missing=(), cursor=None, hidden=False, source="report_readers") -> ReadResult:
+    finished = datetime.now(UTC)
+    return ReadResult(
+        request_id=request_id,
+        collection_started_at=started,
+        collection_finished_at=finished,
+        data=data,
+        coverage=Coverage(
+            complete=not missing, missing=sorted(set(missing)), truncated=any("truncated" in gap for gap in missing)
+        ),
+        next_cursor=cursor,
+        evidence=[Evidence(id="reports:read", source=source, collected_at=finished)],
+        warnings=[*WARNINGS, *(["personal_data_hidden"] if hidden else [])],
+    )
+
+
+def personal(access, *, recipient: bool = False) -> bool:
+    """Whether personal fields may leave: the key's opt-in AND the owner's screen right."""
+    if not access.personal_allowed:
+        return False
+    if recipient:
+        return access.permits("customers:read") or access.permits("stock:move")
+    return access.permits("customers:read")
+
+
+def customer_ref(customer, access) -> dict | None:
+    """A customer as a row reference; a private person's name is personal."""
+    if customer is None:
+        return None
+    hidden = customer.kind == "person" and not personal(access)
+    return {
+        "id": customer.id,
+        "code": code_for("customer", customer.id),
+        "name": None if hidden else customer.name,
+        "kind": customer.kind,
+    }
+
+
+def hides(customer, access) -> bool:
+    return customer is not None and customer.kind == "person" and not personal(access)
+
+
+def fit(rows: list[dict], budget: int = PAGE_BYTES) -> int:
+    """How many leading rows fit the page's byte budget (at least one, so a page always moves)."""
+    used = 2
+    for index, row in enumerate(rows):
+        used += len(json.dumps(row, default=str).encode()) + 1
+        if used > budget:
+            return max(index, 1)
+    return len(rows)

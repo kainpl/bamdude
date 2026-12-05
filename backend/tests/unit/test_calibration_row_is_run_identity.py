@@ -40,7 +40,7 @@ DELEGATES: dict[str, str] = {
     "unchecked_clause": "services/archive_outcome.py",
     "live_archive_conditions": "services/order_queue.py",
     "counted": "services/statistics/outcomes.py",
-    "_base_filters": "services/statistics/aggregate.py",
+    "base_filters": "services/statistics/aggregate.py",
 }
 ASKS = LISTING_NAMES | DELEGATES.keys()
 
