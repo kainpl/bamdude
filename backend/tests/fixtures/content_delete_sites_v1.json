@@ -810,6 +810,14 @@
     },
     {
       "site": [
+        "api/routes/products.py::delete_product_sku",
+        "backend.app.services.product_skus.delete",
+        "db"
+      ],
+      "owner_policy": "Outside C parent purge: api/routes/products.py::delete_product_sku retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "api/routes/products.py::merge_part",
         "db.delete",
         "source"
@@ -2071,6 +2079,30 @@
         "backend.app.models.product.ProductFacet"
       ],
       "owner_policy": "non-parent / facet owner: Replaces derived product facets, not a parent LibraryFile row."
+    },
+    {
+      "site": [
+        "services/product_skus.py::delete",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Outside C parent purge: services/product_skus.py::delete retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/product_skus.py::drop_for_options",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Outside C parent purge: services/product_skus.py::drop_for_options retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/product_skus.py::set_base",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Outside C parent purge: services/product_skus.py::set_base retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
     },
     {
       "site": [

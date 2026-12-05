@@ -113,6 +113,7 @@ def test_cad_is_built_exported_and_verified_after_the_backend_also_with_skip_pip
         "export_cad_bundle": build.STAGING / "app" / "b",
         "run_helper": None,
         "drop_bytecode": None,
+        "stage_notices": None,
         "write_version_file": None,
     }.items():
         monkeypatch.setattr(build, name, note(name, value))
@@ -121,8 +122,10 @@ def test_cad_is_built_exported_and_verified_after_the_backend_also_with_skip_pip
     monkeypatch.setattr(build, "_report_sizes", lambda *a, **k: None, raising=False)
     (build.REPO_ROOT / "static").exists() or pytest.skip("named skip: no built static/ in this checkout")
     assert build.main(["--skip-frontend", "--allow-non-windows", "--allow-candidate-cad", *argv]) == 0
-    tail = [c for c in calls if c in {"stage_backend", "stage_render_runtime"} or not c.startswith("stage_")]
+    shown = {"stage_backend", "stage_render_runtime", "stage_notices"}
+    tail = [c for c in calls if c in shown or not c.startswith("stage_")]
     order = [c for c in tail if c not in {"install_requirements", "verify_requirements"}]
+    # The notices are staged last but before the version include: the longest-path bound counts them too.
     assert order == [
         "build_ai_packages",
         "stage_backend",
@@ -132,6 +135,7 @@ def test_cad_is_built_exported_and_verified_after_the_backend_also_with_skip_pip
         "run_helper:verify",
         "drop_bytecode",
         "step_payload_problems",
+        "stage_notices",
         "write_version_file",
     ]
 

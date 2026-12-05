@@ -67,6 +67,14 @@ READERS = {
     # N62: the History routes narrow the rows to the printers the caller reaches
     # (``_usage_scope``); every route refuses first while Spoolman is off (``_require_spoolman_mode``).
     APP / "api" / "routes" / "spoolman_usage.py",
+    # MCP reports (spec mcp-reports, п. 5): the usage aggregate reads the journal of the
+    # inventory mode — this table only while Spoolman is on, and only the current
+    # Spoolman's rows (``current_token``); the printer scope narrows before aggregation.
+    APP / "services" / "mcp_reads" / "filament.py",
+    # MCP's one-print read lists what the print consumed, each slot labelled with its
+    # source; Spoolman rows of the current Spoolman only, a previous one's said as omitted.
+    # A print's detail, not an inventory screen: no spool list mixes the two.
+    APP / "services" / "mcp_reads" / "prints.py",
     APP / "models" / "spoolman_usage_history.py",
     APP / "models" / "__init__.py",
 }

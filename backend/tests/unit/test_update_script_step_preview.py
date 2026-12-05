@@ -289,7 +289,7 @@ def test_update_sh_remembers_the_pin_of_the_code_it_replaces(tmp_path, had_a_pin
 def test_update_sh_remembers_the_pin_before_anything_changes_and_hands_it_to_the_prune():
     text = UPDATE_SH.read_text(encoding="utf-8").replace("\r\n", "\n")
     remembered = text.index("\nremember_rollback_pin\n")
-    assert remembered < text.index("\ncreate_backup\n") < text.index('systemctl stop "$SERVICE_NAME"')
+    assert remembered < text.index("\nplan_backup\n") < text.index('systemctl stop "$SERVICE_NAME"')
     assert text.index('systemctl stop "$SERVICE_NAME"') < text.index('as_owner git reset --hard "origin/$BRANCH"')
     assert "chmod 0644" not in _lifted("remember_rollback_pin")
     assert "STEP_PREVIEW_ROLLBACK_MANIFEST" in _lifted("remember_rollback_pin")

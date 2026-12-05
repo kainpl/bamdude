@@ -206,7 +206,10 @@ def test_a_working_tree_that_cannot_be_read_stops_the_update(tmp_path):
 def test_the_build_and_the_tree_are_checked_before_the_stop():
     text = _without_heredocs(_text())
     stop = text.index('systemctl stop "$SERVICE_NAME"')
-    assert text.index("\ncheck_owner_can_build\n") < text.index("\ncreate_backup\n") < stop
+    # The backup's space is checked before the stop; the copy itself is taken with the service stopped,
+    # before the code changes.
+    assert text.index("\ncheck_owner_can_build\n") < text.index("\nplan_backup\n") < stop
+    assert stop < text.index("\ncreate_backup\n") < text.index('as_owner git reset --hard "origin/$BRANCH"')
     assert "if local_edits; then" in text and text.index("if local_edits; then") < stop
     assert 'if [ "$FRONTEND_BUILD" = 1 ]' in text
 
@@ -230,7 +233,7 @@ def test_the_owner_is_checked_before_anything_changes():
     assert len(calls) == 1 and len(checks) == 1
     first_git = text.index("as_owner git", text.index("\nresolve_install_owner\n"))
     assert calls[0] < first_git
-    assert calls[0] < checks[0] < text.index("\ncreate_backup\n") < text.index('systemctl stop "$SERVICE_NAME"')
+    assert calls[0] < checks[0] < text.index("\nplan_backup\n") < text.index('systemctl stop "$SERVICE_NAME"')
 
 
 def _posix_root_with_a_user() -> str:
