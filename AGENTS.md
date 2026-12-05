@@ -39,7 +39,8 @@ The seven things that most often go wrong for an agent here:
 
 7. **A change is not done until what describes it is current.** When behaviour
    changes, update in the same batch the CHANGELOG, the documentation site
-   (`docs.bamdude.top`, English and Ukrainian pages), the landing when a
+   (`docs.bamdude.top`, Astro Starlight: English and Ukrainian pages, written
+   as its `CONTRIBUTING.md` says), the landing when a
    feature is new or its scope changes, an invariant's short entry in
    `CLAUDE.md` and its full text in `docs/development/invariants/` when a rule
    changes, and the maintainer's knowledge base — and correct the statements

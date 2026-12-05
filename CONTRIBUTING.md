@@ -438,9 +438,11 @@ The bot is a full aiogram 3.x interface, not just a notification channel.
 
 - **User documentation** lives in its own repo,
   [kainpl/docs.bamdude.top](https://github.com/kainpl/docs.bamdude.top)
-  (MkDocs). A feature that changes what a user sees or configures deserves a
-  docs PR there — or at least a paragraph in your PR description that the
-  maintainer can lift into one.
+  (Astro Starlight, English and Ukrainian). A feature that changes what a user
+  sees or configures deserves a docs PR there, against `dev` — or at least a
+  paragraph in your PR description that the maintainer can lift into one. How
+  to write a page is in that repository's
+  [`CONTRIBUTING.md`](https://github.com/kainpl/docs.bamdude.top/blob/dev/CONTRIBUTING.md).
 - The README's feature list is for headline features only.
 - Engineering contracts live in the code, tests, `CLAUDE.md` and
   `docs/development/invariants/`; release operations are maintainer-only.
