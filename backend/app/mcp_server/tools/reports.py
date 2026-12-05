@@ -7,7 +7,7 @@ prints but never reads figures summed across printers (orders, customers).
 
 from backend.app.mcp_server.tools import Tool
 from backend.app.services.farm_diagnostics.access import DiagnosticError
-from backend.app.services.mcp_reads import catalog, filament, orders, prints, prints_aggregate
+from backend.app.services.mcp_reads import catalog, filament, orders, prints, prints_aggregate, stock
 
 PRINTS = ("printers:read", "archives:read_all", "stats:read")
 ORDERS = ("orders:read", "archives:read_all")
@@ -72,6 +72,29 @@ TOOLS = (
         "procurement. Pages read whole batches of orders; totals are the page's and pages add up.",
         orders.OrdersAggregateInput,
     ),
+    Tool(
+        "bamdude_list_stock",
+        "List stock levels as the stock page shows them: finished positions (code, product, configuration, SKU, on "
+        "hand, reserved, available, minimum, below_min) and free printed parts on the shelf.",
+        stock.StockInput,
+    ),
+    Tool(
+        "bamdude_list_stock_movements",
+        "List one stock ledger newest first: finished positions (kind, on-hand and reserved deltas) or parts "
+        "(delta, reason), with the order, dispatch note or write-off each movement served.",
+        stock.MovementsInput,
+    ),
+    Tool(
+        "bamdude_list_dispatch_notes",
+        "List dispatch notes (DN-…) newest first: customer, order, units and lines; the recipient, phone, delivery "
+        "details and waybill only with the personal-data opt-in.",
+        stock.DispatchNotesInput,
+    ),
+    Tool(
+        "bamdude_list_write_offs",
+        "List write-off acts (WO-…) newest first: reason, order, units and lines.",
+        stock.WriteOffsInput,
+    ),
 )
 
 REQUIREMENTS: dict[str, tuple[str, ...]] = {
@@ -87,14 +110,15 @@ REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "bamdude_aggregate_orders": ORDERS,
     "bamdude_list_stock": ("stock:read",),
     "bamdude_list_stock_movements": ("stock:read",),
-    "bamdude_list_write_offs": ("stock:read",),
     "bamdude_list_customers": ("customers:read",),
     "bamdude_get_customer": ("customers:read",),
     "bamdude_list_maintenance": ("maintenance:read", "printers:read"),
 }
-# The dispatch-note list opens to any one of these, as ``GET /stock-issues/`` does.
+# Lists that open to any one of these, as their routes do; the reader then asks the context
+# (an order's or a customer's documents) of a caller without the stock right.
 ANY_OF: dict[str, tuple[str, ...]] = {
     "bamdude_list_dispatch_notes": ("stock:read", "orders:read", "customers:read"),
+    "bamdude_list_write_offs": ("stock:read", "orders:read"),
 }
 MODULE_OF: dict[str, str] = {
     "bamdude_list_prints": "prints",
@@ -135,6 +159,10 @@ READERS = {
     "bamdude_list_orders": orders.list_orders,
     "bamdude_get_order": orders.get_order,
     "bamdude_aggregate_orders": orders.aggregate_orders,
+    "bamdude_list_stock": stock.list_stock,
+    "bamdude_list_stock_movements": stock.list_stock_movements,
+    "bamdude_list_dispatch_notes": stock.list_dispatch_notes,
+    "bamdude_list_write_offs": stock.list_write_offs,
 }
 
 
