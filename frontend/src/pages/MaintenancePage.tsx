@@ -538,6 +538,8 @@ function SettingsSection({
   isRestoringDefaults,
   onAssignType,
   onRemoveItem,
+  confirmReset,
+  onConfirmResetChange,
   hasPermission,
   t,
 }: {
@@ -552,6 +554,8 @@ function SettingsSection({
   isRestoringDefaults: boolean;
   onAssignType: (printerId: number, typeId: number) => void;
   onRemoveItem: (itemId: number) => void;
+  confirmReset: boolean;
+  onConfirmResetChange: (confirm: boolean) => void;
   hasPermission: (permission: Permission) => boolean;
   t: TFunction;
 }) {
@@ -684,8 +688,28 @@ function SettingsSection({
   const systemTypes = types.filter(t => t.is_system);
   const customTypes = types.filter(t => !t.is_system);
 
+  const canChangeSettings = hasPermission('settings:update');
+
   return (
     <div className="space-y-4">
+      {/* The farm-wide reset dialog switch (a setting, so settings:update changes it). */}
+      <Card>
+        <CardContent className="py-4 flex items-start justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium text-white">{t('maintenance.confirmReset.label')}</p>
+            <p className="text-xs text-bambu-gray mt-1">{t('maintenance.confirmReset.description')}</p>
+          </div>
+          <span title={canChangeSettings ? undefined : t('settings.toast.noPermissionUpdate')}>
+            <Toggle
+              checked={confirmReset}
+              onChange={onConfirmResetChange}
+              disabled={!canChangeSettings}
+              label={t('maintenance.confirmReset.label')}
+            />
+          </span>
+        </CardContent>
+      </Card>
+
       {/* Maintenance Types */}
       <div>
         <div className="flex items-center justify-between mb-4">
@@ -1613,8 +1637,27 @@ export function MaintenancePage() {
     queryFn: macrosApi.getMacroMeta,
   });
 
-  // N09: a reset asks first and takes an optional comment.
+  // N09: a reset asks first and takes an optional comment — unless the farm switched the
+  // dialog off (maintenance_confirm_reset), then it resets at once with no comment. Read
+  // through ui-preferences: whoever resets tasks may lack settings:read. Until it is known
+  // the page asks.
   const [performTarget, setPerformTarget] = useState<MaintenanceStatus | null>(null);
+  const { data: uiPreferences } = useQuery({
+    queryKey: ['ui-preferences'],
+    queryFn: api.getUiPreferences,
+  });
+  const confirmReset = uiPreferences?.maintenance_confirm_reset !== false;
+
+  const confirmResetMutation = useMutation({
+    mutationFn: (confirm: boolean) => api.updateSettings({ maintenance_confirm_reset: confirm }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['ui-preferences'] });
+      queryClient.invalidateQueries({ queryKey: ['settings'] });
+    },
+    onError: (error: Error) => {
+      showToast(error.message, 'error');
+    },
+  });
 
   const performMutation = useMutation({
     mutationFn: ({ id, notes }: { id: number; notes?: string }) =>
@@ -1726,7 +1769,9 @@ export function MaintenancePage() {
 
   const handlePerform = (id: number) => {
     const item = overview?.flatMap((printer) => printer.maintenance_items).find((candidate) => candidate.id === id);
-    if (item) setPerformTarget(item);
+    if (!item) return;
+    if (confirmReset) setPerformTarget(item);
+    else performMutation.mutate({ id: item.id });
   };
 
   const handleToggle = (id: number, enabled: boolean) => {
@@ -1962,6 +2007,8 @@ export function MaintenancePage() {
             isRestoringDefaults={restoreDefaultsMutation.isPending}
             onAssignType={(printerId, typeId) => assignTypeMutation.mutate({ printerId, typeId })}
             onRemoveItem={(itemId) => removeItemMutation.mutate(itemId)}
+            confirmReset={confirmResetMutation.isPending ? confirmResetMutation.variables : confirmReset}
+            onConfirmResetChange={(confirm) => confirmResetMutation.mutate(confirm)}
             hasPermission={hasPermission}
             t={t}
           />

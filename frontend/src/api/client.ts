@@ -5522,6 +5522,8 @@ export interface AppSettings {
   zigbee_enabled: boolean;
   /** Direct-to-device label printing. Off unless somebody runs a bridge. */
   device_labels_enabled: boolean;
+  /** A maintenance reset asks first and takes an optional comment (on by default). Off: it resets at once, no comment. */
+  maintenance_confirm_reset: boolean;
   zigbee_transport: string;
   zigbee_path: string;
   check_updates: boolean;

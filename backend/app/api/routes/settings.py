@@ -516,6 +516,7 @@ def _parse_stored(key: str, value: str):
         "library_all_files_recursive",
         "local_login_enabled",
         "runout_archive_spool_enabled",
+        "maintenance_confirm_reset",
     ]:
         return value.lower() == "true"
     elif key in ["runout_zero_point_enabled", "ams_sync_bidirectional"]:
@@ -1066,6 +1067,7 @@ _UI_PREFERENCE_FIELDS: tuple[str, ...] = (
     "library_all_files_recursive",
     "library_disk_warning_gb",
     "device_labels_enabled",
+    "maintenance_confirm_reset",
     "user_notifications_enabled",
     "check_updates",
     # ams_temp_alarm deliberately NOT here: this endpoint serves the colour

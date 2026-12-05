@@ -209,6 +209,12 @@ class AppSettings(BaseModel):
         default=False,
         description="Print spool labels directly on a printer attached to a desktop bridge",
     )
+    # On by default: a reset asks first and takes an optional comment. Off, the Maintenance
+    # page resets at once and the history entry has no comment.
+    maintenance_confirm_reset: bool = Field(
+        default=True,
+        description="Ask for confirmation (and an optional comment) before a maintenance task is reset",
+    )
     zigbee_transport: str = Field(default="ethernet", description="Zigbee dongle transport: ethernet or usb")
     zigbee_path: str = Field(
         default="",
@@ -1005,6 +1011,7 @@ class AppSettingsUpdate(BaseModel):
     spoolman_enabled: bool | None = None
     zigbee_enabled: bool | None = None
     device_labels_enabled: bool | None = None
+    maintenance_confirm_reset: bool | None = None
     zigbee_transport: str | None = None
     zigbee_path: str | None = None
     spoolman_url: str | None = None

@@ -3191,6 +3191,10 @@ export default {
     deleteHistoryEntry: 'Delete entry',
     deleteHistoryEntryMessage: 'Delete the record of "{{task}}" on {{printer}}? The task itself stays as it is.',
     historyEntryDeleted: 'History entry deleted',
+    confirmReset: {
+      label: 'Show the reset confirmation dialog',
+      description: 'Before a task is reset, ask for confirmation and an optional comment. Off: Reset resets the task at once and its history entry has no comment. Applies to everyone on this farm.',
+    },
     performDialog: {
       title: 'Reset maintenance',
       message: 'Reset "{{task}}" on {{printer}}? Its counter starts again.',

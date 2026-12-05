@@ -184,6 +184,42 @@ describe('the maintenance page', () => {
     expect(posted).toEqual([]);
   });
 
+  it('resets at once with an empty comment when the dialog is switched off', async () => {
+    server.use(
+      http.get('/api/v1/settings/ui-preferences', () =>
+        HttpResponse.json({ date_format: 'system', time_format: 'system', maintenance_confirm_reset: false }),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<MaintenancePage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Expand' }));
+    await user.click(await screen.findByRole('button', { name: 'Reset' }));
+
+    await waitFor(() => expect(posted).toEqual([{ url: 'perform 7', method: 'POST', body: {} }]));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('the Settings tab switches the reset dialog off for the whole farm', async () => {
+    const saved: unknown[] = [];
+    server.use(
+      http.put('/api/v1/settings/', async ({ request }) => {
+        saved.push(await request.json());
+        return HttpResponse.json({});
+      }),
+    );
+    const user = userEvent.setup();
+    render(<MaintenancePage />);
+
+    await user.click(await screen.findByRole('button', { name: /^Settings$/ }));
+    const toggle = await screen.findByRole('switch', { name: 'Show the reset confirmation dialog' });
+    // A farm that never saved the switch asks first.
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    await user.click(toggle);
+    await waitFor(() => expect(saved).toEqual([{ maintenance_confirm_reset: false }]));
+  });
+
   async function openHistory(user: ReturnType<typeof userEvent.setup>) {
     render(<MaintenancePage />);
     await user.click(await screen.findByRole('button', { name: /^History$/ }));
