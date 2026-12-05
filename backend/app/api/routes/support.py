@@ -1742,6 +1742,35 @@ async def _stream_pack(pack) -> AsyncIterator[bytes]:
         discard(pack)
 
 
+class _PackResponse(StreamingResponse):
+    """Own the pack's directory, including when the client leaves before the body starts.
+
+    The generator's ``finally`` covers a stream that began; a response cancelled
+    or failed before its first chunk never starts the generator, so the
+    response itself removes the directory (``discard`` is idempotent).
+    """
+
+    def __init__(self, pack, filename: str):
+        self.pack = pack
+        super().__init__(
+            _stream_pack(pack),
+            media_type="application/zip",
+            headers={"Content-Disposition": build_content_disposition(filename), "Content-Length": str(pack.size)},
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        from backend.app.services.support_pack import discard
+
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            discard(self.pack)
+
+
+def _bundle_response(pack, filename: str) -> StreamingResponse:
+    return _PackResponse(pack, filename)
+
+
 @router.get("/bundle")
 async def generate_support_bundle(
     request: Request = None,
@@ -1797,11 +1826,7 @@ async def generate_support_bundle(
 
     filename = f"bamdude-support-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
     logger.info("Generated support bundle: %s", filename)
-    return StreamingResponse(
-        _stream_pack(pack),
-        media_type="application/zip",
-        headers={"Content-Disposition": build_content_disposition(filename), "Content-Length": str(pack.size)},
-    )
+    return _bundle_response(pack, filename)
 
 
 async def init_debug_logging():

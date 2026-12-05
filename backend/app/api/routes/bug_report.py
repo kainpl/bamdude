@@ -2,6 +2,7 @@
 
 import logging
 import platform
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -44,6 +45,26 @@ from backend.app.services.support_projection import project_for_issue
 router = APIRouter(prefix="/bug-report", tags=["bug-report"])
 logger = logging.getLogger(__name__)
 
+# «My reports» polls every 5 s while a pack is in flight, and every relay status
+# call asks GitHub once per open issue. Issue states change on a human scale, so
+# the relay is asked at most once a minute; in between the last answer stands.
+_STATUS_SYNC_INTERVAL_S = 60.0
+_status_sync: dict = {"at": None, "result": False}
+
+
+def _reset_status_sync() -> None:
+    _status_sync.update(at=None, result=False)
+
+
+async def _sync_statuses_throttled(db: AsyncSession) -> bool:
+    now = time.monotonic()
+    at = _status_sync["at"]
+    if at is not None and now - at < _STATUS_SYNC_INTERVAL_S:
+        return _status_sync["result"]
+    _status_sync["at"] = now
+    _status_sync["result"] = await sync_report_statuses(db)
+    return _status_sync["result"]
+
 
 @router.get("/environment", response_model=BugReportEnvironment)
 async def get_environment(
@@ -69,7 +90,7 @@ async def list_bug_reports(
     _: User | None = RequirePermission(Permission.SETTINGS_READ),
 ):
     """This install's submitted reports, statuses refreshed through the relay."""
-    synced = await sync_report_statuses(db)
+    synced = await _sync_statuses_throttled(db)
     # A pack key past its expiry is good for nothing: it is dropped rather than kept.
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     await db.execute(
