@@ -113,6 +113,10 @@ MODULES: dict[str, str] = {
 
 # Routes of mixed modules that are not about a printer.
 ROUTES: dict[tuple[str, str], str] = {
+    ("POST", "/api/v1/support/bundle-jobs"): (
+        "an administrator's support bundle: its print-state section is narrowed in support._print_state_access, "
+        "and the job keeps those printers for its doors to recheck"
+    ),
     ("GET", "/api/v1/archives/trash/settings"): "the trash retention setting",
     ("PUT", "/api/v1/archives/trash/settings"): "the trash retention setting",
     ("GET", "/api/v1/archives/cleanup/status"): "the 3MF clean-up loop's status (archives:read)",

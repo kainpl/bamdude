@@ -125,7 +125,8 @@ def write_log_window(
     try:
         for name in names:
             try:
-                stream = open(log_dir / name, "rb")  # noqa: SIM115 — closed in the finally below
+                path = log_dir / name  # SEC-PATH-OK: names built here (the live log, a dated archive)
+                stream = open(path, "rb")  # noqa: SIM115 — closed in the finally below
             except FileNotFoundError:
                 continue
             streams.append((stream, os.fstat(stream.fileno()).st_size))

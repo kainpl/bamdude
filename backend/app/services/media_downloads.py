@@ -239,9 +239,12 @@ class Source:
 class JobScope:
     """What a job belongs to, and what its caller must still be allowed to do while it runs."""
 
-    kind: str  # "printer" | "archive"
+    kind: str  # "printer" | "archive" | "support"
     resource_id: int
     descriptor: LiveDescriptor = field(repr=False)
+    # The printers whose data the job's file carries beyond ``descriptor.printer_id``; ``None`` = every
+    # printer. A door hands the job to a caller only while their printer scope still covers them.
+    printers: frozenset[int] | None = frozenset()
 
 
 class ReaderLease:

@@ -185,3 +185,82 @@ async def test_a_reopened_page_finds_its_job(async_client, bundle):
     listed = (await async_client.get(BASE)).json()["jobs"]
 
     assert [job["job_id"] for job in listed] == [created["job_id"]]
+
+
+PASSWORD = "UserPass1!"
+
+
+@pytest.fixture
+async def alice(async_client, printer_factory):
+    """A person whose limited group reaches printer A only, with the right to the support bundle."""
+    a = await printer_factory(name="A")
+    b = await printer_factory(name="B")
+    team = await async_client.post(
+        "/api/v1/groups/",
+        json={
+            "name": "Support team",
+            "permissions": ["settings:read", "printers:read"],
+            "restrict_printers": True,
+            "printer_ids": [a.id],
+        },
+    )
+    assert team.status_code == 201, team.text
+    user = await async_client.post(
+        "/api/v1/users/",
+        json={"username": "alice", "password": PASSWORD, "role": "user", "group_ids": [team.json()["id"]]},
+    )
+    assert user.status_code in (200, 201), user.text
+    login = await async_client.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD})
+    token = login.json().get("access_token")
+    assert token, login.text
+
+    async def narrow_to(printer_ids):
+        response = await async_client.patch(f"/api/v1/groups/{team.json()['id']}", json={"printer_ids": printer_ids})
+        assert response.status_code == 200, response.text
+
+    return SimpleNamespace(a=a, b=b, headers={"Authorization": f"Bearer {token}"}, narrow_to=narrow_to)
+
+
+async def _ready_for(async_client, alice):
+    response = await async_client.post(f"{BASE}?mqtt_printer_ids={alice.a.id}", headers=alice.headers)
+    assert response.status_code == 202, response.text
+    job = response.json()
+    await _until(async_client, f"{BASE}/{job['job_id']}", headers=alice.headers)
+    return job
+
+
+async def test_a_bundle_with_a_printer_the_person_lost_is_no_longer_theirs(async_client, bundle, alice):
+    job = await _ready_for(async_client, alice)
+
+    await alice.narrow_to([alice.b.id])
+
+    status = await async_client.get(f"{BASE}/{job['job_id']}", headers=alice.headers)
+    minted = await async_client.post(f"{BASE}/{job['job_id']}/download-token", json={}, headers=alice.headers)
+    listed = await async_client.get(BASE, headers=alice.headers)
+    assert status.status_code == 403
+    assert minted.status_code == 403
+    assert listed.json()["jobs"] == []
+
+
+async def test_a_minted_link_is_refused_once_the_printer_is_lost(async_client, bundle, alice):
+    job = await _ready_for(async_client, alice)
+    minted = await async_client.post(f"{BASE}/{job['job_id']}/download-token", json={}, headers=alice.headers)
+    assert minted.status_code == 200, minted.text
+
+    await alice.narrow_to([alice.b.id])
+
+    answer = await async_client.get(minted.json()["url"], headers={"Authorization": ""})
+    assert answer.status_code != 200
+    assert answer.content != _zip_bytes()
+
+
+async def test_a_bundle_still_in_reach_is_saved(async_client, bundle, alice):
+    job = await _ready_for(async_client, alice)
+
+    await alice.narrow_to([alice.a.id, alice.b.id])
+
+    minted = await async_client.post(f"{BASE}/{job['job_id']}/download-token", json={}, headers=alice.headers)
+    assert minted.status_code == 200, minted.text
+    answer = await async_client.get(minted.json()["url"], headers={"Authorization": ""})
+    assert answer.status_code == 200
+    assert answer.content == _zip_bytes()

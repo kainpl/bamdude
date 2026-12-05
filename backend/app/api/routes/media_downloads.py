@@ -66,7 +66,7 @@ from backend.app.core.auth import (
 )
 from backend.app.core.config import settings
 from backend.app.core.permissions import Permission
-from backend.app.core.printer_scope import in_request_scope
+from backend.app.core.printer_scope import Scope, in_request_scope, request_printer_scope, user_scope
 from backend.app.i18n import current_language
 from backend.app.i18n.api_errors import translate_detail
 from backend.app.services import media_downloads
@@ -218,6 +218,18 @@ async def _prove_job(request: Request, job: DownloadJob) -> None:
         raise
     finally:
         live_authority.release(handle)
+    if not _covers(request_printer_scope(request), job.scope.printers):
+        raise HTTPException(403, _SCOPE_LOST)
+
+
+_SCOPE_LOST = "Required permission is no longer granted"
+
+
+def _covers(scope: Scope, printers: frozenset[int] | None) -> bool:
+    """Whether a caller's printer scope (``None`` = every printer) still reaches every printer a job's file carries."""
+    if scope is None:
+        return True
+    return printers is not None and printers <= scope
 
 
 async def _own_job(request: Request, job_id: str, kind: str, resource_id: int) -> DownloadJob:
@@ -237,7 +249,7 @@ async def _own_jobs(request: Request, kind: str, resource_id: int) -> list[dict]
     verdicts: dict = {}
     shown = []
     for job in media_download_runtime.jobs_of(_capture(request), kind, resource_id):
-        wanted = _job_requirements(request, job)
+        wanted = (_job_requirements(request, job), job.scope.printers)
         if wanted not in verdicts:
             try:
                 await _prove_job(request, job)
@@ -503,6 +515,8 @@ async def redeem_download_grant(
     job = media_download_runtime.find(job_id)
     if job is None or filename != job.filename:
         raise NativeDownloadFailure(404, _NOT_FOUND)
+    if job.scope.printers != frozenset() and not await _session_still_covers(job):
+        raise NativeDownloadFailure(403, _SCOPE_LOST)
     # The download runs under the job's own requirements, on the session that minted the grant.
     _bind_job(request, job)
     try:
@@ -513,11 +527,27 @@ async def redeem_download_grant(
     return _NativeDelivery(response, request)
 
 
+async def _session_still_covers(job: DownloadJob) -> bool:
+    """The grant door's printer-scope check: no gate ran here, so the minting person's scope is read now.
+
+    A grant is minted for a browser session only, so the caller is a person.
+    """
+    from backend.app.core.database import async_session
+    from backend.app.models.user import User
+
+    async with async_session() as db:
+        user = await db.get(User, job.capture.user_id)
+        scope = await user_scope(db, user) if user is not None else frozenset()
+    return _covers(scope, job.scope.printers)
+
+
 # -- the support bundle ------------------------------------------------------------------
 #
 # A bundle of a day of DEBUG log takes minutes to build; the page starts this job and
 # saves the ready ZIP by a one-time URL. Same right as the one-request download
 # (``settings:read``); the printer-scope gate reads ``mqtt_printer_ids`` on this path too.
+# The ZIP carries the printers its MQTT recordings and print-state section name, read in the
+# scope of the moment it was started: every door hands it only to a caller who still reaches them.
 
 _SUPPORT = "support"
 
@@ -539,16 +569,18 @@ async def create_support_bundle_job(
 
     await support_routes.require_debug_logging()
     allowed, scope = await support_routes._print_state_access(request, creds)
+    mqtt_ids = support_routes.requested_mqtt_printer_ids(mqtt_printer_ids)
     filename = support_routes.bundle_filename()
     source = bundle_source(
         name=filename,
         print_state_allowed=allowed,
         print_state_scope=scope,
-        mqtt_printer_ids=support_routes.requested_mqtt_printer_ids(mqtt_printer_ids),
+        mqtt_printer_ids=mqtt_ids,
     )
+    printers = None if allowed and scope is None else frozenset(mqtt_ids) | (scope if allowed else frozenset())
     try:
         job = await media_download_runtime.create(
-            JobScope(_SUPPORT, 0, _support_descriptor(request)), [source], as_zip=False, filename=filename
+            JobScope(_SUPPORT, 0, _support_descriptor(request), printers), [source], as_zip=False, filename=filename
         )
     except DownloadRefused as exc:
         raise _refusal(exc) from None
