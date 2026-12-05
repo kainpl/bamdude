@@ -75,6 +75,28 @@
     "plate_owner_requeued": "The print on this plate was put back in the queue. Cancel that queue job or restore it in Print state diagnostics, then answer the plate.",
     "next_in_queue": "Next: {name}"
   },
+  "power": {
+    "btn_screen": "Plugs & sensors",
+    "btn_power_on": "Turn power on",
+    "title": "plugs & sensors",
+    "btn_on": "Turn on",
+    "btn_off": "Turn off",
+    "btn_run": "Run",
+    "btn_confirm_off": "Yes, turn off {name}",
+    "btn_cancel": "Cancel",
+    "off_confirm": "Turn off {name}?",
+    "off_warning_printing": "WARNING: \"{name}\" is currently printing! Are you sure you want to turn OFF the power? This will interrupt the print and may damage the printer.",
+    "unreachable": "No connection to the device",
+    "needs_setup": "needs setup in the web app",
+    "changed": "The plug has changed — refresh",
+    "done_on": "Turned on",
+    "done_off": "Turned off",
+    "done_run": "Started",
+    "stale": "stale",
+    "power_line": "Power",
+    "unit_w": "W",
+    "empty": "No plugs or sensors to show"
+  },
   "maintenance": {
     "title": "Maintenance",
     "no_items": "No maintenance items configured.",

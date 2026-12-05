@@ -254,6 +254,7 @@ async def _start_locked() -> None:
     from backend.app.services.telegram_handlers.library_scene import router as library_router
     from backend.app.services.telegram_handlers.library_upload_scene import router as library_upload_router
     from backend.app.services.telegram_handlers.maintenance_handlers import router as maintenance_router
+    from backend.app.services.telegram_handlers.power import router as power_router
     from backend.app.services.telegram_handlers.printer_add_scene import router as printer_add_router
     from backend.app.services.telegram_handlers.printers import router as printers_router
     from backend.app.services.telegram_handlers.queue import router as queue_router
@@ -277,6 +278,8 @@ async def _start_locked() -> None:
     # printers_router, which is included earlier for exactly this.
     _dispatcher.include_router(defects_router)
     _dispatcher.include_router(actions_router)
+    # A printer's plugs and sensors: ``power:*``, which collides with no catch-all above.
+    _dispatcher.include_router(power_router)
     # Its own callbacks are ``skipobj:*``, so it collides with nothing above —
     # in particular not with actions_router's catch-all ``action:*``, which is
     # why the entry button is NOT called ``action:skip_objects``.
