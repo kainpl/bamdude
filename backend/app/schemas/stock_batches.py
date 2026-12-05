@@ -74,6 +74,8 @@ class WriteOffRow(BaseModel):
     project_id: int | None = None
     order_code: str | None = None
     order_name: str | None = None
+    #: The order's external ID as the act recorded it (m285).
+    order_external_id: str | None = None
 
 
 class WriteOffPage(BaseModel):

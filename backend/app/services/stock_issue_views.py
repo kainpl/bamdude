@@ -32,6 +32,7 @@ def _row(issue: StockIssue, count: int, summary: list[StockIssueSummaryLine]) ->
         project_id=issue.project_id,
         order_code=issue.order_code,
         order_name=issue.order_name,
+        order_external_id=issue.order_external_id,
         customer_id=issue.customer_id,
         customer_name=issue.customer_name,
         units=issue.units,

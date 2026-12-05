@@ -265,6 +265,7 @@ async def seal(db: AsyncSession, issue: StockIssue, *, actor: User | None) -> li
         if project is not None:
             issue.order_code = code_for("order", project.id)
             issue.order_name = project.name
+            issue.order_external_id = project.external_id
     await db.flush()
     return lines
 

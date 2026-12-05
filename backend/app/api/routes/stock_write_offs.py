@@ -45,6 +45,7 @@ def _search(q: str):
         StockWriteOff.note.ilike(needle, escape="\\"),
         StockWriteOff.order_code.ilike(needle, escape="\\"),
         StockWriteOff.order_name.ilike(needle, escape="\\"),
+        StockWriteOff.order_external_id.ilike(needle, escape="\\"),
         exists(
             select(StockWriteOffLine.id).where(
                 StockWriteOffLine.write_off_id == StockWriteOff.id,

@@ -45,7 +45,13 @@ def _search(q: str, *, sensitive: bool = True):
     """The note's code, the order's, the names and the lines' text (spec workshop-dispatch-notes, rule 12).
     The recipient only for a caller who may see it (WS-13 E13 O25) — a search is an oracle too."""
     needle = like_contains(q)
-    columns = [StockIssue.customer_name, StockIssue.waybill, StockIssue.order_code, StockIssue.order_name]
+    columns = [
+        StockIssue.customer_name,
+        StockIssue.waybill,
+        StockIssue.order_code,
+        StockIssue.order_name,
+        StockIssue.order_external_id,
+    ]
     if sensitive:
         columns.insert(1, StockIssue.recipient_name)
     matches = [column.ilike(needle, escape="\\") for column in columns]
