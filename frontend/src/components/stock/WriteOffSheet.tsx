@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import type { WriteOff } from '../../api/client';
 import { DocumentHeader, DocumentLinesTable, DocumentSheet, DocumentSignatures } from './DocumentSheet';
 import { documentDate } from './documentText';
+import { orderCodeLabel } from '../projects/orderCode';
 
 /**
  * The write-off act as paper (spec workshop-write-offs-and-manual-issue, item 17) — on the
@@ -40,7 +41,9 @@ export function WriteOffSheet({ act }: { act: WriteOff }) {
           <div className="text-xs text-gray-600">{t('stock.dispatchNote.basis')}</div>
           <div className="font-semibold">
             {act.order_code
-              ? t('stock.dispatchNote.basisOrder', { code: act.order_code })
+              ? t('stock.dispatchNote.basisOrder', {
+                  code: orderCodeLabel(t, act.order_code, act.order_external_id),
+                })
               : t('stock.writeOffAct.basisStock')}
           </div>
           {act.order_name && <div className="text-gray-600">{act.order_name}</div>}

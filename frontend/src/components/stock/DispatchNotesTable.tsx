@@ -5,6 +5,7 @@ import { FileText } from 'lucide-react';
 import type { StockIssueRow } from '../../api/client';
 import { SortableHeader } from '../SortableHeader';
 import { CONFIG_ACCENT_CLASS, isNonStandardConfiguration, lineConfigLabel } from '../projects/lineConfigLabel';
+import { orderCodeLabel } from '../projects/orderCode';
 import { formatDateTime } from '../../utils/date';
 import type { DateFormat, TimeFormat } from '../../utils/date';
 import { WorkshopPanel, WorkshopTableScroll } from '../workshop/WorkshopPanel';
@@ -110,11 +111,20 @@ export function DispatchNotesTable({
                   {!hideOrder && (
                     <td className="p-2 whitespace-nowrap">
                       {note.project_id != null && note.order_code ? (
-                        <SectionLink to={`/projects/${note.project_id}`} className="hover:underline">
-                          {note.order_code}
+                        // A long external ID is cut at its end and read whole in the title.
+                        <SectionLink
+                          to={`/projects/${note.project_id}`}
+                          className="block max-w-[14rem] truncate hover:underline"
+                          title={note.order_external_id ? orderCodeLabel(t, note.order_code, note.order_external_id) : undefined}
+                        >
+                          {orderCodeLabel(t, note.order_code, note.order_external_id)}
                         </SectionLink>
                       ) : (
-                        <small className="text-xs text-bambu-gray">{note.order_code ?? t('stock.notes.noOrder')}</small>
+                        <small className="text-xs text-bambu-gray">
+                          {note.order_code
+                            ? orderCodeLabel(t, note.order_code, note.order_external_id)
+                            : t('stock.notes.noOrder')}
+                        </small>
                       )}
                     </td>
                   )}

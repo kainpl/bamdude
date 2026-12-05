@@ -59,6 +59,23 @@ describe('WriteOffsList', () => {
     expect(screen.getByTestId('write-off-8')).toHaveTextContent('stock');
   });
 
+  it('the order carries the external ID the act recorded', async () => {
+    vi.spyOn(api, 'getWriteOffs').mockResolvedValue(page([{ ...row, order_external_id: 'DA-7' }]));
+    render(
+      <WriteOffsList
+        params={{ page: 1, per_page: 24, sort_by: 'created-desc' }}
+        sort="created-desc"
+        onSortChange={() => {}}
+        perPage={24}
+        onPageChange={() => {}}
+        onPerPageChange={() => {}}
+        empty={<p>nothing</p>}
+      />,
+    );
+    const first = await screen.findByTestId('write-off-7');
+    expect(within(first).getByRole('link', { name: 'OR-0005 (DA-7)' })).toHaveAttribute('href', '/projects/5');
+  });
+
   it('an empty answer says what the place says', async () => {
     vi.spyOn(api, 'getWriteOffs').mockResolvedValue(page([]));
     render(

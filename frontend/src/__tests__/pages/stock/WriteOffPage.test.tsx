@@ -83,6 +83,12 @@ describe('WriteOffPage', () => {
     expect(sheet).toHaveTextContent('Approved by');
   });
 
+  it('names the order with the external ID it recorded (spec workshop-variant-order-and-order-external-id, rule 10)', async () => {
+    vi.spyOn(api, 'getWriteOff').mockResolvedValue({ ...act, order_external_id: '12345' });
+    renderAt();
+    expect(await screen.findByTestId('write-off-sheet')).toHaveTextContent('Order OR-0005 (12345)');
+  });
+
   it('an act without an order is the stock’s', async () => {
     vi.spyOn(api, 'getWriteOff').mockResolvedValue({ ...act, project_id: null, order_code: null, order_name: null });
     renderAt();

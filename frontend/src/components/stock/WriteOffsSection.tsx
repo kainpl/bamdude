@@ -13,6 +13,7 @@ import { useUiPreferences } from '../../hooks/useUiPreferences';
 import { PaginationBar } from '../PaginationBar';
 import { SortableHeader } from '../SortableHeader';
 import { CONFIG_ACCENT_CLASS, isNonStandardConfiguration, lineConfigLabel } from '../projects/lineConfigLabel';
+import { orderCodeLabel } from '../projects/orderCode';
 import { LoadFailedNote } from '../workshop/LoadFailedNote';
 import { RefreshFailedNote } from '../workshop/RefreshFailedNote';
 import { SectionLink } from '../workshop/SectionLink';
@@ -169,11 +170,20 @@ export function WriteOffsList({
                       {!hideOrder && (
                         <td className="p-2 whitespace-nowrap">
                           {act.project_id != null && act.order_code ? (
-                            <SectionLink to={`/projects/${act.project_id}`} className="hover:underline">
-                              {act.order_code}
+                            // A long external ID is cut at its end and read whole in the title.
+                            <SectionLink
+                              to={`/projects/${act.project_id}`}
+                              className="block max-w-[14rem] truncate hover:underline"
+                              title={act.order_external_id ? orderCodeLabel(t, act.order_code, act.order_external_id) : undefined}
+                            >
+                              {orderCodeLabel(t, act.order_code, act.order_external_id)}
                             </SectionLink>
                           ) : (
-                            <small className="text-xs text-bambu-gray">{act.order_code ?? t('stock.writeOffs.noOrder')}</small>
+                            <small className="text-xs text-bambu-gray">
+                              {act.order_code
+                                ? orderCodeLabel(t, act.order_code, act.order_external_id)
+                                : t('stock.writeOffs.noOrder')}
+                            </small>
                           )}
                         </td>
                       )}

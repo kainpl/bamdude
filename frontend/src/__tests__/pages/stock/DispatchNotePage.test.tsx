@@ -91,6 +91,15 @@ describe('DispatchNotePage', () => {
     expect(within(sheet).getByText('fragile')).toBeInTheDocument();
   });
 
+  it('names the order with the external ID it recorded, in the basis and above the sheet', async () => {
+    // Spec workshop-variant-order-and-order-external-id, rule 10.
+    vi.spyOn(api, 'getDispatchNote').mockResolvedValue({ ...note, order_external_id: '12345' });
+    renderAt();
+    const sheet = await screen.findByTestId('dispatch-note-sheet');
+    expect(within(sheet).getByText('Order OR-0005 (12345)')).toBeInTheDocument();
+    expect(within(screen.getByTestId('dispatch-note-controls')).getByText('OR-0005 (12345)')).toBeInTheDocument();
+  });
+
   it('is a white sheet marked for print, and the controls above it do not print', async () => {
     vi.spyOn(api, 'getDispatchNote').mockResolvedValue(note);
     renderAt();

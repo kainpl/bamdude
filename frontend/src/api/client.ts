@@ -4636,6 +4636,8 @@ export interface StockIssueRow {
   project_id: number | null;
   order_code: string | null;
   order_name: string | null;
+  /** The order's external ID as the note recorded it (m285); always sent — optional only for older fixtures. */
+  order_external_id?: string | null;
   customer_id: number | null;
   customer_name: string;
   units: number;
@@ -4786,6 +4788,8 @@ export interface WriteOffRow {
   project_id: number | null;
   order_code: string | null;
   order_name: string | null;
+  /** The order's external ID as the act recorded it (m285); always sent — optional only for older fixtures. */
+  order_external_id?: string | null;
 }
 
 export interface WriteOffPage {

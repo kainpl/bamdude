@@ -16,6 +16,7 @@ import { WorkshopPanel, WorkshopTableScroll } from '../../components/workshop/Wo
 import { useDispatchNote } from '../../hooks/useDispatchNotes';
 import { useUiPreferences } from '../../hooks/useUiPreferences';
 import { SectionLink } from '../../components/workshop/SectionLink';
+import { orderCodeLabel } from '../../components/projects/orderCode';
 
 /**
  * `/stock/dispatch-notes/:id` — the note (spec workshop-dispatch-notes, rule 19; WS-13 E12
@@ -100,10 +101,10 @@ export function DispatchNotePage() {
     subtitle.push(
       note.project_id != null ? (
         <SectionLink key="order" to={`/projects/${note.project_id}`} className="text-bambu-green hover:underline">
-          {note.order_code}
+          {orderCodeLabel(t, note.order_code, note.order_external_id)}
         </SectionLink>
       ) : (
-        <span key="order">{note.order_code}</span>
+        <span key="order">{orderCodeLabel(t, note.order_code, note.order_external_id)}</span>
       ),
     );
   }
