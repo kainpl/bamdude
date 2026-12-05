@@ -7,7 +7,7 @@ prints but never reads figures summed across printers (orders, customers).
 
 from backend.app.mcp_server.tools import Tool
 from backend.app.services.farm_diagnostics.access import DiagnosticError
-from backend.app.services.mcp_reads import catalog, filament, prints, prints_aggregate
+from backend.app.services.mcp_reads import catalog, filament, orders, prints, prints_aggregate
 
 PRINTS = ("printers:read", "archives:read_all", "stats:read")
 ORDERS = ("orders:read", "archives:read_all")
@@ -53,6 +53,24 @@ TOOLS = (
         "Read one product: parts (kind, quantity per unit, price of purchased ones), printable plates with the parts "
         "each yields, variant groups and SKUs.",
         catalog.ProductIdInput,
+    ),
+    Tool(
+        "bamdude_list_orders",
+        "List orders newest first with the order card's own figures: printed and ordered units, filament, energy and "
+        "wear cost, total cost, margin, procurement. basis=completed bounds the period by the journal's completion.",
+        orders.OrdersInput,
+    ),
+    Tool(
+        "bamdude_get_order",
+        "Read one order: the card's figures, lines with their parts, purchased parts, the stage journal; "
+        "the contact only with the personal-data opt-in.",
+        orders.OrderIdInput,
+    ),
+    Tool(
+        "bamdude_aggregate_orders",
+        "Group orders by month, customer, status or stage: orders, price, total cost, margin of priced orders, "
+        "procurement. Pages read whole batches of orders; totals are the page's and pages add up.",
+        orders.OrdersAggregateInput,
     ),
 )
 
@@ -114,6 +132,9 @@ READERS = {
     "bamdude_aggregate_spool_usage": filament.aggregate_spool_usage,
     "bamdude_list_products": catalog.list_products,
     "bamdude_get_product": catalog.get_product,
+    "bamdude_list_orders": orders.list_orders,
+    "bamdude_get_order": orders.get_order,
+    "bamdude_aggregate_orders": orders.aggregate_orders,
 }
 
 
