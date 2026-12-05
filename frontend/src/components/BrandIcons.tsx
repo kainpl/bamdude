@@ -47,7 +47,9 @@ export function MakerWorldIcon({ className }: IconProps) {
 /**
  * Manyfold, drawn for this app: Manyfold's own mark is a neon hexagon around a wireframe
  * polyhedron, in gradients that blur at tab size, so this is its outline in one colour —
- * the hexagon and an icosahedron's edges, stroked like the Lucide icons beside it.
+ * the hexagon and an icosahedron's edges. The hexagon runs the box's full height and its
+ * outline is heavier than the edges inside, so it weighs as much as the filled MakerWorld
+ * mark beside it on the Model libraries tabs.
  */
 export function ManyfoldIcon({ className }: IconProps) {
   return (
@@ -56,15 +58,15 @@ export function ManyfoldIcon({ className }: IconProps) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.6"
       strokeLinecap="round"
       strokeLinejoin="round"
       xmlns="http://www.w3.org/2000/svg"
     >
-      <path d="M12 2 20.66 7v10L12 22l-8.66-5V7z" />
-      <path d="M12 6.5 16.76 14.75H7.24z" />
-      <path d="M12 2v4.5M20.66 17l-3.9-2.25M3.34 17l3.9-2.25" />
-      <path d="M3.34 7 12 6.5 20.66 7M20.66 7l-3.9 7.75L12 22l-4.76-7.25L3.34 7" />
+      <path d="M12 1 21.53 6.5v11L12 23l-9.53-5.5v-11z" strokeWidth="2" />
+      <path
+        d="M12 5.95 17.24 15.03H6.76zM12 1v4.95M21.53 17.5l-4.29-2.47M2.47 17.5l4.29-2.47M2.47 6.5 12 5.95 21.53 6.5M21.53 6.5l-4.29 8.53L12 23l-5.24-7.97L2.47 6.5"
+        strokeWidth="1.6"
+      />
     </svg>
   );
 }
