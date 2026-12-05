@@ -178,7 +178,7 @@ def make_source_router(provider: ModelProvider) -> APIRouter:
         service = await provider.build_service(db=db, user=user)
         if not isinstance(service, BrowsableService):
             await service.close()
-            raise HTTPException(status_code=404, detail="This model source has no catalogue")
+            raise HTTPException(status_code=404, detail="This model library has no catalogue")
         return service
 
     @router.get("/status", response_model=SourceStatus)
@@ -323,7 +323,7 @@ def make_source_router(provider: ModelProvider) -> APIRouter:
                         status_code=409,
                         detail={
                             "error": "source_connection_changed",
-                            "message": "The connection to the model source changed during the import.",
+                            "message": "The connection to the model library changed during the import.",
                         },
                     )
 
