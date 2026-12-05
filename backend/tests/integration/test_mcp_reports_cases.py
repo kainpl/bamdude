@@ -10,7 +10,7 @@ from backend.app.models.archive import PrintArchive
 from backend.app.models.library import LibraryFile
 from backend.app.models.project import Project
 from backend.tests.integration.test_mcp_base_transport import key, live_app, runtime  # noqa: F401
-from backend.tests.integration.test_mcp_farm_diagnostics import data, rpc
+from backend.tests.integration.test_mcp_farm_diagnostics import data, error, rpc
 from backend.tests.integration.test_workshop_stock_plan_regressions import archive, shop  # noqa: F401
 
 pytestmark = pytest.mark.integration
@@ -86,6 +86,35 @@ async def test_order_cost_and_margin(committing_client, db_session, shop, runtim
     assert listed["figures"]["margin"] == card["margin"] == 21.25
 
 
+async def test_a_key_reads_only_what_its_own_scope_allows(committing_client, runtime):  # noqa: F811
+    """A key is its owner's rights ∩ its own scope, as on REST: customers are the Manage Workshop
+    scope's, so a status-read key does not reach them through MCP either."""
+    status_only = (
+        await committing_client.post(
+            "/api/v1/api-keys/",
+            json={
+                "name": "status only",
+                "can_access_mcp": True,
+                "can_queue": False,
+                "can_control_printer": False,
+                "can_manage_projects": False,
+            },
+        )
+    ).json()
+    workshop = await key(committing_client)
+    assert (
+        await committing_client.get("/api/v1/customers/", headers={"X-API-Key": status_only["key"]})
+    ).status_code == 403
+    async with live_app() as url, httpx.AsyncClient() as http:
+        refused = await rpc(http, url, status_only["key"], "bamdude_list_customers")
+        allowed = await rpc(http, url, workshop["key"], "bamdude_list_customers")
+        capabilities = data(await rpc(http, url, status_only["key"], "bamdude_get_capabilities"))["data"]
+    assert error(refused) in {"forbidden", "unknown_tool"}
+    assert "customers" in data(allowed)["data"]
+    assert "bamdude_list_customers" not in capabilities["tool_names"]
+    assert "bamdude_list_orders" in capabilities["tool_names"]
+
+
 async def test_files_printed_how_often_and_what_they_cost(
     committing_client,
     db_session,
@@ -126,6 +155,9 @@ async def test_files_printed_how_often_and_what_they_cost(
     assert (metrics["prints"], metrics["completed"], metrics["failed"]) == (3, 2, 1)
     assert metrics["filament_cost"] == pytest.approx(2.9)
     assert metrics["energy_cost"] == pytest.approx(0.5)
+    # A print with no energy figure (no plug measured it) is counted, not read as 0 kWh.
+    assert metrics["energy_cost_unknown_prints"] == 1
+    assert metrics["energy_kwh_unknown_prints"] == 3
     assert metrics["wear_cost"] == pytest.approx(0.2)
     assert metrics["total_cost"] == pytest.approx(3.6)
     assert group["labels"]["file"]

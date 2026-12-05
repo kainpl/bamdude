@@ -77,8 +77,8 @@ TOOLS = (
     ),
     Tool(
         "bamdude_aggregate_orders",
-        "Group orders by month, customer, status or stage: orders, price, total cost, margin of priced orders, "
-        "procurement. Pages read whole batches of orders; totals are the page's and pages add up.",
+        "Group orders by month, customer, status or stage: orders, price and margin of priced orders not cancelled, "
+        "total cost, procurement. Pages read whole batches of orders; totals are the page's and pages add up.",
         orders.OrdersAggregateInput,
     ),
     Tool(

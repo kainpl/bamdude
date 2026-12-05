@@ -73,7 +73,8 @@ Same rights and filters. `group_by`: 1–3 of `printer`, `day`, `week`, `month`,
 groups per page.
 Metrics per group and in `totals`: `prints`, `completed`, `failed`, `quantity`, `seconds`,
 `seconds_estimated_prints`, `filament_grams`, `filament_grams_unknown_prints`, `filament_cost`,
-`filament_cost_unknown_prints`, `energy_kwh`, `energy_cost`, `energy_estimated_prints`,
+`filament_cost_unknown_prints`, `energy_kwh`, `energy_kwh_unknown_prints`, `energy_cost`,
+`energy_cost_unknown_prints` (no figure — a printer without a measuring plug), `energy_estimated_prints`,
 `energy_unavailable_prints`, `wear_cost`, `wear_unknown_prints`, `defective`, `total_cost`
 (filament + energy + wear, known parts).
 `labels` name each key (printer, product, order, customer, user, file). `totals` are the whole
@@ -119,7 +120,8 @@ prints in progress/queued, `archive_ids`, per-part need/usable/remaining), `proc
 purchased part: need, acquired, price, planned and acquired cost), `other_archive_ids` (the
 order's prints on no line) and `events` (the journal: `kind`, `created_at`, `user_name`, `payload`).
 `bamdude_aggregate_orders`: `group_by` 1–2 of `month`, `customer`, `status`, `stage`. Metrics:
-`orders`, `price` (sum of set prices), `total_cost`, `margin` (sum over priced orders only),
+`orders`, `price` (sum of set prices; a cancelled order is not revenue and is left out), `total_cost` (every
+order's, a cancelled one's too), `margin` (sum over priced orders not cancelled),
 `orders_with_price`, `procurement_cost` (known part), `procurement_partial_orders`,
 `energy_estimated_orders`, `energy_unavailable_orders`. It reads orders in batches
 (`report_limits.orders_per_aggregate_page`, at most `limit`): **`totals` are the page's, and

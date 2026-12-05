@@ -171,6 +171,26 @@ async def test_aggregate_orders_by_customer_month(db_session):
     assert [g["key"]["status"] for g in by_status.data["groups"]] == ["active"]
 
 
+async def test_aggregate_a_cancelled_order_is_not_revenue(committing_client, db_session):
+    """The farm's rule (``order_metrics``): a cancelled order is not revenue — its price and margin
+    stay out, as the customers page's total price does; what was spent on it stays a cost."""
+    acme = Customer(name="Acme", kind="company")
+    db_session.add(acme)
+    await db_session.flush()
+    done = await make_order(db_session, "Done", customer=acme, price=40.0, status="completed")
+    await add_cost(db_session, done, cost=5.0)
+    dropped = await make_order(db_session, "Dropped", customer=acme, price=10.0, status="cancelled")
+    await add_cost(db_session, dropped, cost=2.0)
+    await db_session.commit()
+    [group] = (await groups(db_session, group_by=["customer"])).data["groups"]
+    screen = {row["id"]: row for row in (await committing_client.get("/api/v1/customers/")).json()}
+    assert group["metrics"]["price"] == screen[acme.id]["figures"]["total_price"] == 40.0
+    assert group["metrics"]["orders_with_price"] == 1
+    assert group["metrics"]["margin"] == 35.0
+    assert group["metrics"]["total_cost"] == 7.0
+    assert group["metrics"]["orders"] == 2
+
+
 async def test_order_contact_hidden_without_personal(db_session):
     shopper = Customer(name="Jane Roe", kind="private")
     db_session.add(shopper)

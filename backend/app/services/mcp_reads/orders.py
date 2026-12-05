@@ -327,7 +327,9 @@ METRICS = (
 def _add(target: dict, project, figures) -> None:
     target["orders"] += 1
     target["total_cost"] += figures["total_cost"]
-    if project.price is not None:
+    # A cancelled order is not revenue (``order_metrics``, the customers page's total price): its
+    # price and margin stay out; what was spent on it stays in the cost.
+    if project.price is not None and project.status != "cancelled":
         target["orders_with_price"] += 1
         target["price"] += project.price
         target["margin"] += figures["margin"]

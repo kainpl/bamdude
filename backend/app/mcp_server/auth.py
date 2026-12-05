@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from backend.app.core.auth import (
+    _APIKEY_SCOPE_BY_PERMISSION,
     APIKeyValidationFailure,
     authorize_api_key,
     is_api_key_token,
@@ -31,6 +32,17 @@ def credential(scope) -> str:
     return values[0]
 
 
+def key_permissions(authority) -> frozenset[str]:
+    """What the key may exercise: each permission its own scope grants AND its owner holds (an
+    administrator holds them all) — the REST gate's rule (``authorize_api_key``). The owner's
+    rights alone would let a status-read key read customers, which its scope does not give."""
+    return frozenset(
+        perm.value
+        for perm, scope in _APIKEY_SCOPE_BY_PERMISSION.items()
+        if scope in authority.scope_flags and (authority.owner_is_admin or perm.value in authority.owner_permissions)
+    )
+
+
 async def authenticate(scope) -> DiagnosticAccess:
     token = credential(scope)
     epoch = current_epoch()
@@ -55,8 +67,10 @@ async def authenticate(scope) -> DiagnosticAccess:
     return DiagnosticAccess(
         key_id=key.id,
         owner_id=owner.id,
-        permissions=authority.owner_permissions,
-        is_admin=authority.owner_is_admin,
+        permissions=key_permissions(authority),
+        # An administrator's reach is already in ``permissions``; ``is_admin`` would let every
+        # check pass past the key's own scope.
+        is_admin=False,
         printer_ids=printers,
         logs_allowed=authority.mcp_logs_allowed,
         epoch=epoch,
