@@ -320,3 +320,35 @@ def test_group_by_is_validated():
         PrintAggregateInput(group_by=["printer", "month", "status", "user"])
     with pytest.raises(ValueError):
         PrintAggregateInput(group_by=[])
+
+
+async def test_split_groups_count_against_the_cap(db_session, printer_factory, monkeypatch):
+    """One SQL row of a three-material print is three groups: the cap counts what is held."""
+    await add_print(db_session, await printer_factory(), filament_type="PLA,PETG,ABS")
+    await db_session.commit()
+    monkeypatch.setattr(prints_aggregate, "SQL_ROWS_MAX", 2)
+    with pytest.raises(DiagnosticError, match="range_too_large"):
+        await agg(db_session, group_by=["material"])
+
+
+async def test_product_names_need_the_catalog_screen(db_session, printer_factory):
+    printer = await printer_factory()
+    product = Product(name="Secret widget")
+    db_session.add(product)
+    await db_session.flush()
+    order = Project(name="Order")
+    db_session.add(order)
+    await db_session.flush()
+    line = ProjectLine(project_id=order.id, product_id=product.id, quantity=1)
+    db_session.add(line)
+    await db_session.flush()
+    await add_print(db_session, printer, project_id=order.id, project_line_id=line.id)
+    await db_session.commit()
+    result = await agg(db_session, grant(is_admin=False, permissions=PRINTS), group_by=["product"])
+    [group] = result.data["groups"]
+    assert group["key"] == {"product": product.id}
+    assert group["labels"]["product"] is None
+    assert "product_names_hidden" in result.warnings
+    allowed = await agg(db_session, grant(is_admin=False, permissions=PRINTS | {"products:read"}), group_by=["product"])
+    assert allowed.data["groups"][0]["labels"]["product"] == "Secret widget"
+    assert "product_names_hidden" not in allowed.warnings

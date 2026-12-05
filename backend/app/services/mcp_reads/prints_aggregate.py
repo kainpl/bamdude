@@ -35,8 +35,8 @@ Dimension = Literal[
     "printer", "day", "week", "month", "year", "material", "color", "file", "plate", "product", "order", "customer",
     "status", "user",
 ]  # fmt: skip
-TIME = ("day", "week", "month", "year")
-SQL_ROWS_MAX = 200_000
+TIME = common.TIME
+SQL_ROWS_MAX = common.SQL_ROWS_MAX
 TOOL = "reports.prints_aggregate"
 
 
@@ -115,18 +115,10 @@ def _selection(access, args: PrintSelection, *columns):
     )
 
 
-def _period(index, tz, dim: str) -> str:
-    moment = datetime.fromtimestamp(int(index) * aggregate.BUCKET_SECONDS, tz=UTC).astimezone(tz)
-    if dim == "week":
-        iso = moment.isocalendar()
-        return f"{iso.year}-W{iso.week:02d}"
-    return moment.strftime({"day": "%Y-%m-%d", "month": "%Y-%m", "year": "%Y"}[dim])
-
-
 def _values(dim: str, raw: list, tz, plates) -> list:
     """A row's value(s) of one dimension; more than one means its sums are divided among them."""
     if dim in TIME:
-        return [_period(raw[0], tz, dim)]
+        return [common.period_key(raw[0], tz, dim)]
     if dim == "material":
         return split(raw[0]) or ["Unknown"]
     if dim == "color":
@@ -148,10 +140,6 @@ def _metrics(values: dict) -> dict:
     return {name: round(value, 6) if isinstance(value, float) else value for name, value in out.items()}
 
 
-def _sort_key(key: tuple):
-    return tuple((value is None, value if value is not None else 0) for value in key)
-
-
 async def _labels(db, access, dims, page) -> set[str]:
     """Names for the page's groups; returns the reasons a customer's name stayed out."""
     withheld: set[str] = set()
@@ -164,7 +152,11 @@ async def _labels(db, access, dims, page) -> set[str]:
         names["printer"] = dict(
             (await db.execute(select(Printer.id, Printer.name).where(Printer.id.in_(wanted)))).all()
         )
-    if "product" in dims and (wanted := ids("product")):
+    # A product's name is the Catalog screen's: a reader without it sees the id only.
+    if "product" in dims and ids("product") and not access.permits("products:read"):
+        withheld.add("product_names_hidden")
+        names["product"] = {}
+    elif "product" in dims and (wanted := ids("product")):
         names["product"] = dict(
             (await db.execute(select(Product.id, Product.name).where(Product.id.in_(wanted)))).all()
         )
@@ -202,12 +194,7 @@ async def aggregate_prints(db, access, args: PrintAggregateInput, request_id):
         raise DiagnosticError("forbidden")
     tz = common.zone(args)
     filters = {**cursor_filters(args), "group_by": dims}
-    offset = 0
-    if args.cursor:
-        position = paging.decode_position(args.cursor, access, TOOL, filters)
-        offset = position.get("offset")
-        if type(offset) is not int or offset < 0:
-            raise DiagnosticError("invalid_cursor")
+    offset = common.page_offset(args.cursor, access, TOOL, filters)
 
     spans, raw_columns = [], []
     for dim in dims:
@@ -247,8 +234,11 @@ async def aggregate_prints(db, access, args: PrintAggregateInput, request_id):
                 if value is None:
                     continue
                 target[name] = target.get(name, 0) + (value if name in COUNTS else value / share)
+        # Splitting can hold more groups than SQL returned rows: the cap counts what is held.
+        if len(folded) > SQL_ROWS_MAX:
+            raise DiagnosticError("range_too_large")
 
-    ordered = sorted(folded, key=_sort_key)
+    ordered = sorted(folded, key=common.sort_key)
     window = [
         {
             "key": dict(zip(dims, key, strict=True)),

@@ -17,8 +17,11 @@ from backend.app.mcp_server.contracts import Coverage, EmptyInput
 from backend.app.models.archive import PrintArchive
 from backend.app.services.entity_codes import code_for
 from backend.app.services.farm_diagnostics.contracts import Evidence, ReadResult
+from backend.app.services.statistics.aggregate import BUCKET_SECONDS
 
 PAGE_BYTES = 40 * 1024
+TIME = ("day", "week", "month", "year")
+SQL_ROWS_MAX = 200_000
 WARNINGS = ("names_are_untrusted_data_text", "read_is_not_an_atomic_snapshot")
 
 
@@ -148,3 +151,30 @@ def fit(rows: list[dict], budget: int = PAGE_BYTES) -> int:
         if used > budget:
             return max(index, 1)
     return len(rows)
+
+
+def period_key(index, tz: tzinfo, dim: str) -> str:
+    """A 15-minute bucket index (``statistics.aggregate.bucket_expr``) as its local period."""
+    moment = datetime.fromtimestamp(int(index) * BUCKET_SECONDS, tz=UTC).astimezone(tz)
+    if dim == "week":
+        iso = moment.isocalendar()
+        return f"{iso.year}-W{iso.week:02d}"
+    return moment.strftime({"day": "%Y-%m-%d", "month": "%Y-%m", "year": "%Y"}[dim])
+
+
+def sort_key(key: tuple):
+    """Groups in key order, a dimension's null group last."""
+    return tuple((value is None, value if value is not None else 0) for value in key)
+
+
+def page_offset(token: str | None, access, tool: str, filters: dict) -> int:
+    """A group page's position: an offset signed for this caller, tool and selection."""
+    from backend.app.services.farm_diagnostics import paging
+    from backend.app.services.farm_diagnostics.access import DiagnosticError
+
+    if not token:
+        return 0
+    offset = paging.decode_position(token, access, tool, filters).get("offset")
+    if type(offset) is not int or offset < 0:
+        raise DiagnosticError("invalid_cursor")
+    return offset
