@@ -448,26 +448,10 @@ async def sensor_payloads(request: Request, db: AsyncSession) -> dict:
     the device actually accepted, so "reporting is configured" never has to be
     inferred from silence.
     """
-    from backend.app.models.zigbee_device import ZigbeeDevice
-    from backend.app.services.zigbee.device_settings import resolve_reporting, resolve_stale_after_seconds
-    from backend.app.services.zigbee.measurements import BY_KEY
-    from backend.app.services.zigbee.reporting_targets import targets_for
-    from backend.app.services.zigbee.sensors import PowerClass, power_class, sensor_store
-
     rows = (await db.execute(select(SmartSensor))).scalars().all()
-    if not rows:
-        return {"sensors": []}
-
-    # What the radio recorded when the device paired. It is the only thing we
-    # still know about a device that is no longer on the mesh.
-    hardware_names = {
-        str(ieee).lower(): name for ieee, name in (await db.execute(select(ZigbeeDevice.ieee, ZigbeeDevice.name))).all()
-    }
-
-    app = zigbee_coordinator.app
-    sensors = []
     printer_scope = request_printer_scope(request)
     places: dict = {}
+    selected = []
     for row in rows:
         if printer_scope is not None:
             # N62 §12.2: each target by its own rule (``api_key_scope.target_in_request_scope``).
@@ -491,6 +475,35 @@ async def sensor_payloads(request: Request, db: AsyncSession) -> dict:
                 continue
         else:
             visible_bindings = row.bindings
+        selected.append((row, visible_bindings))
+    return {"sensors": await sensor_entries(db, selected)}
+
+
+async def sensor_entries(db: AsyncSession, selected: list[tuple[SmartSensor, list]]) -> list[dict]:
+    """One entry per sensor, with the bindings its caller may see — no request needed.
+
+    ``sensor_payloads`` passes the rows its scope admits; the Telegram bot passes a printer's own
+    sensors (``services/printer_sensors.py``). One builder, so the two never read a sensor
+    differently. Returns the entries in the order of ``selected``.
+    """
+    from backend.app.models.zigbee_device import ZigbeeDevice
+    from backend.app.services.zigbee.device_settings import resolve_reporting, resolve_stale_after_seconds
+    from backend.app.services.zigbee.measurements import BY_KEY
+    from backend.app.services.zigbee.reporting_targets import targets_for
+    from backend.app.services.zigbee.sensors import PowerClass, power_class, sensor_store
+
+    if not selected:
+        return []
+
+    # What the radio recorded when the device paired. It is the only thing we
+    # still know about a device that is no longer on the mesh.
+    hardware_names = {
+        str(ieee).lower(): name for ieee, name in (await db.execute(select(ZigbeeDevice.ieee, ZigbeeDevice.name))).all()
+    }
+
+    app = zigbee_coordinator.app
+    sensors = []
+    for row, visible_bindings in selected:
         ieee = str(row.zigbee_ieee).lower()
         device = _find_device(app, ieee) if app is not None else None
         bindings = [_binding_out(binding) for binding in visible_bindings]
@@ -583,7 +596,7 @@ async def sensor_payloads(request: Request, db: AsyncSession) -> dict:
                 "measurements": measurements,
             }
         )
-    return {"sensors": sensors}
+    return sensors
 
 
 def _binding_out(binding: SmartSensorBinding) -> dict:

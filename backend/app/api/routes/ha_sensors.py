@@ -28,6 +28,7 @@ from backend.app.schemas.printer_ha_sensor import (
 )
 from backend.app.services.ha_sensor_manager import POLL_INTERVAL, ha_sensor_manager, utcnow_naive
 from backend.app.services.homeassistant import homeassistant_service
+from backend.app.services.printer_sensors import ha_card_readings
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +175,7 @@ async def get_printer_sensor_readings(
     """
     if not in_request_scope(request, printer_id):
         raise HTTPException(403, "API key does not have access to this printer")
-    return (await _card_readings(db, {printer_id})).get(printer_id, [])
+    return (await ha_card_readings(db, {printer_id})).get(printer_id, [])
 
 
 @router.get("/readings/batch", response_model=dict[int, list[PrinterHASensorReading]])
@@ -190,43 +191,8 @@ async def get_sensor_readings_batch(
     card sensor answers an empty list; one outside an API key's list is left out.
     """
     wanted = {pid for pid in ids if in_request_scope(request, pid)}
-    readings = await _card_readings(db, wanted)
+    readings = await ha_card_readings(db, wanted)
     return {pid: readings.get(pid, []) for pid in sorted(wanted)}
-
-
-async def _card_readings(db: AsyncSession, printer_ids: set[int]) -> dict[int, list[PrinterHASensorReading]]:
-    by_printer: dict[int, list[PrinterHASensorReading]] = {}
-    if not printer_ids:
-        return by_printer
-    result = await db.execute(
-        select(PrinterHASensor)
-        .where(
-            PrinterHASensor.printer_id.in_(printer_ids),
-            PrinterHASensor.show_on_printer_card.is_(True),
-        )
-        .order_by(PrinterHASensor.sort_order, PrinterHASensor.id)
-    )
-
-    for sensor in result.scalars().all():
-        readings = by_printer.setdefault(sensor.printer_id, [])
-        cached = ha_sensor_manager.get_reading(sensor.id)
-        readings.append(
-            PrinterHASensorReading(
-                id=sensor.id,
-                name=sensor.name,
-                entity_id=sensor.entity_id,
-                kind=sensor.kind,
-                device_class=sensor.device_class,
-                unit=sensor.unit,
-                state=cached.state if cached else sensor.last_state,
-                value=cached.value if cached else None,
-                alerting=cached.alerting if cached else False,
-                block_print=sensor.block_print,
-                reachable=cached.reachable if cached else False,
-                last_changed=sensor.last_changed,
-            )
-        )
-    return by_printer
 
 
 @router.post("/", response_model=PrinterHASensorResponse)
