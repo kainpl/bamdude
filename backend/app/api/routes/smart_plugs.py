@@ -42,6 +42,7 @@ from backend.app.services.discovery import tasmota_scanner
 from backend.app.services.homeassistant import HA_TEST_FAILURES, homeassistant_service
 from backend.app.services.mqtt_relay import mqtt_relay
 from backend.app.services.mqtt_smart_plug import subscribe_plug_to_mqtt
+from backend.app.services.plug_control import is_script_plug, pick_main_plug
 from backend.app.services.printer_manager import printer_manager
 from backend.app.services.rest_smart_plug import rest_smart_plug_service
 from backend.app.services.smart_plug_manager import can_auto_turn_off, plug_switched, smart_plug_manager
@@ -154,7 +155,7 @@ async def list_smart_plugs(
     for plug in plugs:
         if plug.printer_id is not None:
             by_printer.setdefault(plug.printer_id, []).append(plug)
-    main_ids = {main.id for group in by_printer.values() if (main := _pick_main_plug(group)) is not None}
+    main_ids = {main.id for group in by_printer.values() if (main := pick_main_plug(group)) is not None}
 
     responses = []
     for plug in plugs:
@@ -285,91 +286,6 @@ async def _printer_has_other_tasmota_plug(db: AsyncSession, printer_id: int, exc
     return (await db.execute(query.limit(1))).scalar() is not None
 
 
-def _is_script_plug(plug: SmartPlug) -> bool:
-    """Whether the plug is a Home Assistant script rather than a switchable device."""
-    return bool(plug.plug_type == "homeassistant" and plug.ha_entity_id and plug.ha_entity_id.startswith("script."))
-
-
-def _can_be_switched(plug: SmartPlug) -> bool:
-    """Whether the control endpoint can actually turn this plug on and off.
-
-    ⚠️ Two kinds cannot, and the card's on/off button is useless on both:
-
-    - A Home Assistant **script**. It can be run, not switched.
-    - An **MQTT** plug. We subscribe to it and never publish, so the control
-      endpoint rejects it as monitor-only — and an MQTT plug is exactly the kind
-      that reports watts, so without this ahead of the power tiebreak below it
-      would take the row off a plug that can actually be switched.
-    """
-    return not _is_script_plug(plug) and plug.plug_type != "mqtt"
-
-
-def _reports_power(plug: SmartPlug) -> bool:
-    """Whether the plug is CONFIGURED with somewhere to read watts from.
-
-    ⚠️ Read from the configuration rather than measured: this runs on every
-    printer card render, and probing each plug would mean an HTTP round trip per
-    plug. So it is approximate in both directions — an HA plug with no dedicated
-    power sensor may still report watts from the switch entity's own attribute,
-    and a Tasmota device without energy metering is counted here as if it had
-    it. Only a live read could tell, and this only ever breaks a tie between
-    plugs that are otherwise equally eligible, so neither miss decides anything
-    on its own.
-    """
-    if plug.plug_type == "homeassistant":
-        return bool(plug.ha_power_entity)
-    if plug.plug_type == "mqtt":
-        return bool(plug.mqtt_power_topic or plug.mqtt_topic)
-    if plug.plug_type == "rest":
-        return bool(plug.rest_power_path)
-    return True  # Tasmota and zigbee, whose firmware reports power when the hardware has it
-
-
-def _main_plug_rank(plug: SmartPlug) -> tuple:
-    """Sort key for choosing the printer's main power plug, best first.
-
-    ⚠️ A printer's plugs are NOT interchangeable. The card's Power row carries
-    the power on/off and auto-off-after-print controls, so it has to land on the
-    plug that actually feeds the printer — pointing those at an enclosure fan is
-    the same harm ``controls_printer_power`` was added to prevent for the
-    scheduler's power-on. Ordered:
-
-    1. It can be switched at all — the row's buttons are the point of it.
-    2. ``controls_printer_power`` — the flag that says this plug feeds the
-       printer, as opposed to an accessory that merely follows the print cycle.
-    3. ``enabled`` — a disabled plug ignores automation, so its auto-off toggle
-       would sit there doing nothing.
-    4. ``show_on_printer_card`` — ⚠️ RANKED, not filtered: excluding hidden plugs
-       outright would strip the Power row, and with it the on/off button, from a
-       printer whose only plug has the flag off. It sorts below the power flag
-       because a display preference must not hand power control to an accessory.
-    5. Reports power, so the row shows watts rather than "--" where there is a
-       choice.
-    6. Lowest id, so the answer never depends on row order. The query had no
-       ORDER BY at all, which on PostgreSQL means a plain UPDATE can move a row
-       and silently swap which plug the card calls the printer's power.
-
-    ⚠️ Deliberately NOT shared with the energy helper in ``main.py``. That one
-    wants the plug that METERS the printer, and an MQTT monitor-only plug is an
-    ideal answer there while being useless here — switchability leads this rank
-    and would push exactly the best meter to the bottom. Two questions, two
-    answers; merging them would silently spoil one.
-    """
-    return (
-        not _can_be_switched(plug),
-        not plug.controls_printer_power,
-        not plug.enabled,
-        not plug.show_on_printer_card,
-        not _reports_power(plug),
-        plug.id,
-    )
-
-
-def _pick_main_plug(plugs: list[SmartPlug]) -> SmartPlug | None:
-    """The plug the printer card shows as its power, or None if there are none."""
-    return min(plugs, key=_main_plug_rank, default=None)
-
-
 async def _plugs_for_printer(db: AsyncSession, printer_id: int) -> list[SmartPlug]:
     result = await db.execute(select(SmartPlug).where(SmartPlug.printer_id == printer_id).order_by(SmartPlug.id))
     return list(result.scalars().all())
@@ -403,7 +319,7 @@ async def get_card_plugs_batch(
         return SmartPlugResponse.of(plug) if plug is not None else None
 
     return {
-        pid: PrinterCardPlugs(main=shown(_pick_main_plug(plugs)), scripts=[shown(p) for p in _card_script_plugs(plugs)])
+        pid: PrinterCardPlugs(main=shown(pick_main_plug(plugs)), scripts=[shown(p) for p in _card_script_plugs(plugs)])
         for pid, plugs in by_printer.items()
     }
 
@@ -418,9 +334,9 @@ async def get_smart_plug_by_printer(
 
     When several are assigned — a printer outlet, an enclosure fan, a script —
     returns the one that best fits the card's power controls. See
-    ``_main_plug_rank`` for the order and why.
+    ``plug_control.main_plug_rank`` for the order and why.
     """
-    main = _pick_main_plug(await _plugs_for_printer(db, printer_id))
+    main = pick_main_plug(await _plugs_for_printer(db, printer_id))
     return SmartPlugResponse.of(main) if main is not None else None
 
 
@@ -447,8 +363,8 @@ async def get_script_plugs_by_printer(
 
 
 def _card_script_plugs(plugs: list[SmartPlug]) -> list[SmartPlug]:
-    main_plug = _pick_main_plug(plugs)
-    duplicate_of_power_row = main_plug.id if main_plug and not _is_script_plug(main_plug) else None
+    main_plug = pick_main_plug(plugs)
+    duplicate_of_power_row = main_plug.id if main_plug and not is_script_plug(main_plug) else None
 
     return [
         plug
