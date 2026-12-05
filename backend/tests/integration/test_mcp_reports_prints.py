@@ -202,6 +202,32 @@ async def test_customer_person_name_hidden_without_personal(db_session, printer_
     assert row["customer"]["name"] is None
 
 
+async def test_customer_name_needs_the_customers_screen(db_session, printer_factory):
+    """The Archive screen shows an order's name, never its customer's: that is the Customers screen's."""
+    printer = await printer_factory()
+    company = Customer(name="Acme Ltd", kind="company")
+    db_session.add(company)
+    await db_session.flush()
+    order = Project(name="Acme order", customer_id=company.id)
+    db_session.add(order)
+    await db_session.flush()
+    await add_print(db_session, printer, project_id=order.id)
+    await db_session.commit()
+    prints_only = grant(is_admin=False, permissions=frozenset({"printers:read", "archives:read_all", "stats:read"}))
+    result, [row] = await rows(db_session, prints_only)
+    assert row["customer"] == {"id": company.id, "code": f"CU-{company.id:04d}", "name": None, "kind": "company"}
+    assert row["order"]["name"] == "Acme order"
+    assert "customer_names_hidden" in result.warnings
+    assert "personal_data_hidden" not in result.warnings
+    with_customers = grant(
+        is_admin=False,
+        permissions=frozenset({"printers:read", "archives:read_all", "stats:read", "customers:read"}),
+    )
+    result, [row] = await rows(db_session, with_customers)
+    assert row["customer"]["name"] == "Acme Ltd"
+    assert "customer_names_hidden" not in result.warnings
+
+
 async def test_get_print_parts_and_slots(db_session, printer_factory):
     printer = await printer_factory()
     row = await add_print(db_session, printer, filament_used_grams=20)

@@ -123,10 +123,11 @@ def _rows_query(access):
     )
 
 
-def _rows(records, access) -> tuple[list[dict], bool]:
-    rows, hidden = [], False
+def _rows(records, access) -> tuple[list[dict], set[str]]:
+    rows, withheld = [], set()
     for archive, printer_name, order, customer, product_id, user_name in records:
-        hidden |= common.hides(customer, access)
+        if reason := common.customer_name_withheld(customer, access):
+            withheld.add(reason)
         rows.append(
             print_row(
                 archive,
@@ -137,7 +138,7 @@ def _rows(records, access) -> tuple[list[dict], bool]:
                 user_name=user_name,
             )
         )
-    return rows, hidden
+    return rows, withheld
 
 
 def request_filters(args: PrintFilters) -> list:
@@ -187,7 +188,7 @@ async def list_prints(db, access, args: PrintFilters, request_id):
             .limit(args.limit + 1)
         )
     ).all()
-    rows, hidden = _rows(records[: args.limit], access)
+    rows, withheld = _rows(records[: args.limit], access)
     count = common.fit(rows)
     page = rows[:count]
     cursor = (
@@ -200,7 +201,8 @@ async def list_prints(db, access, args: PrintFilters, request_id):
         started,
         {"timezone": common.zone_name(tz), "prints": page},
         cursor=cursor,
-        hidden=hidden,
+        hidden="personal_data_hidden" in withheld,
+        notes=withheld - {"personal_data_hidden"},
     )
 
 
@@ -209,7 +211,7 @@ async def get_print(db, access, args: PrintIdInput, request_id):
     records = (await db.execute(_rows_query(access).where(PrintArchive.id == args.archive_id))).all()
     if not records:
         raise DiagnosticError("not_found")
-    [row], hidden = _rows(records, access)
+    [row], withheld = _rows(records, access)
     parts = (
         await db.execute(
             select(PrintArchivePart.name, PrintArchivePart.quantity, PrintArchivePart.defective)
@@ -258,4 +260,10 @@ async def get_print(db, access, args: PrintIdInput, request_id):
         }
         for usage in spoolman
     ]
-    return common.result(request_id, started, {"print": row}, hidden=hidden)
+    return common.result(
+        request_id,
+        started,
+        {"print": row},
+        hidden="personal_data_hidden" in withheld,
+        notes=withheld - {"personal_data_hidden"},
+    )

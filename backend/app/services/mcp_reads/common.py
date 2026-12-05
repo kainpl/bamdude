@@ -86,7 +86,9 @@ def iso(moment: datetime | None) -> str | None:
     return moment.replace(tzinfo=UTC).isoformat() if moment else None
 
 
-def result(request_id, started, data, *, missing=(), cursor=None, hidden=False, source="report_readers") -> ReadResult:
+def result(
+    request_id, started, data, *, missing=(), cursor=None, hidden=False, notes=(), source="report_readers"
+) -> ReadResult:
     finished = datetime.now(UTC)
     return ReadResult(
         request_id=request_id,
@@ -98,7 +100,7 @@ def result(request_id, started, data, *, missing=(), cursor=None, hidden=False, 
         ),
         next_cursor=cursor,
         evidence=[Evidence(id="reports:read", source=source, collected_at=finished)],
-        warnings=[*WARNINGS, *(["personal_data_hidden"] if hidden else [])],
+        warnings=[*WARNINGS, *(["personal_data_hidden"] if hidden else []), *sorted(set(notes))],
     )
 
 
@@ -111,21 +113,31 @@ def personal(access, *, recipient: bool = False) -> bool:
     return access.permits("customers:read")
 
 
-def customer_ref(customer, access) -> dict | None:
-    """A customer as a row reference; a private person's name is personal."""
+def customer_name_withheld(customer, access) -> str | None:
+    """Why a customer's name stays out, if it does.
+
+    A name is the Customers screen's (``customers:read``) — a reader of prints or stock sees the
+    customer's id and code, not its name; a private person's name is personal on top of that.
+    """
     if customer is None:
         return None
-    hidden = customer.kind == "person" and not personal(access)
+    if not access.permits("customers:read"):
+        return "customer_names_hidden"
+    if customer.kind == "person" and not personal(access):
+        return "personal_data_hidden"
+    return None
+
+
+def customer_ref(customer, access) -> dict | None:
+    """A customer as a row reference, its name subject to :func:`customer_name_withheld`."""
+    if customer is None:
+        return None
     return {
         "id": customer.id,
         "code": code_for("customer", customer.id),
-        "name": None if hidden else customer.name,
+        "name": None if customer_name_withheld(customer, access) else customer.name,
         "kind": customer.kind,
     }
-
-
-def hides(customer, access) -> bool:
-    return customer is not None and customer.kind == "person" and not personal(access)
 
 
 def fit(rows: list[dict], budget: int = PAGE_BYTES) -> int:
