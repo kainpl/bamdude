@@ -2,7 +2,7 @@
 
 import logging
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
@@ -42,10 +42,9 @@ from backend.app.services.discovery import tasmota_scanner
 from backend.app.services.homeassistant import HA_TEST_FAILURES, homeassistant_service
 from backend.app.services.mqtt_relay import mqtt_relay
 from backend.app.services.mqtt_smart_plug import subscribe_plug_to_mqtt
-from backend.app.services.plug_control import is_script_plug, pick_main_plug
-from backend.app.services.printer_manager import printer_manager
+from backend.app.services.plug_control import is_script_plug, pick_main_plug, read_live, switch_by_person
 from backend.app.services.rest_smart_plug import rest_smart_plug_service
-from backend.app.services.smart_plug_manager import can_auto_turn_off, plug_switched, smart_plug_manager
+from backend.app.services.smart_plug_manager import can_auto_turn_off, smart_plug_manager
 from backend.app.services.tasmota import tasmota_service
 
 logger = logging.getLogger(__name__)
@@ -989,19 +988,6 @@ async def delete_smart_plug(
     return {"message": "Smart plug deleted"}
 
 
-async def _get_service_for_plug(plug: SmartPlug, db: AsyncSession):
-    """Resolve the driver for a plug.
-
-    Delegates rather than deciding: this was a verbatim second copy of
-    ``SmartPlugManager.get_service_for_plug`` — same branches, same Tasmota
-    fallthrough — and the two drifted the moment a fourth plug type gained a
-    driver. Routing a plug differently depending on whether the request came
-    through the API or through automation is the kind of split that only shows
-    up as "the button does nothing while the schedule works".
-    """
-    return await smart_plug_manager.get_service_for_plug(plug, db)
-
-
 @router.post("/{plug_id}/control")
 async def control_smart_plug(
     plug_id: int,
@@ -1009,70 +995,21 @@ async def control_smart_plug(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.SMART_PLUGS_CONTROL),
 ):
-    """Manual control: on/off/toggle."""
+    """Manual control: on/off/toggle — through the one door a person switches a plug by.
+
+    Everything that follows a switch (stored state, auto-off reset, offline mark, linked scripts)
+    lives in ``plug_control.switch_by_person``, which the Telegram bot calls too.
+    """
     result = await db.execute(select(SmartPlug).where(SmartPlug.id == plug_id))
     plug = result.scalar_one_or_none()
     if not plug:
         raise HTTPException(404, "Smart plug not found")
 
-    _refuse_incomplete(plug)
-
-    # MQTT plugs used to be refused here as monitor-only. They now have a
-    # command channel (mqtt_command_topic + payloads), and a plug configured
-    # without one is handled a layer down: the driver returns False and this
-    # endpoint reports it the same way it reports an unreachable Tasmota.
-    service = await _get_service_for_plug(plug, db)
-
-    if control.action == "on":
-        success = await service.turn_on(plug)
-        expected_state = "ON"
-    elif control.action == "off":
-        success = await service.turn_off(plug)
-        expected_state = "OFF"
-    elif control.action == "toggle":
-        success = await service.toggle(plug)
-        expected_state = None  # Unknown after toggle
-    else:
-        raise HTTPException(400, f"Invalid action: {control.action}")
-
-    if not success:
+    outcome = await switch_by_person(db, plug, control.action)
+    if outcome == "incomplete":
+        _refuse_incomplete(plug)
+    if outcome == "unreachable":
         raise HTTPException(503, "Failed to communicate with device")
-
-    # What a toggle left the plug in is the device's to say. Read once, for the stored state and the
-    # relay only: the automation below (scripts, the printer's offline mark) keeps reacting to an
-    # explicit on / off alone, as before.
-    toggled_state = None
-    if control.action == "toggle":
-        try:
-            toggled_state = (await service.get_status(plug) or {}).get("state")
-        except Exception:
-            toggled_state = None
-        if toggled_state not in ("ON", "OFF"):
-            toggled_state = None
-        else:
-            plug.last_state = toggled_state
-
-    # Update last state and reset auto_off_executed when turning on
-    if expected_state:
-        plug.last_state = expected_state
-        if expected_state == "ON":
-            plug.auto_off_executed = False  # Reset flag when manually turning on
-        elif expected_state == "OFF" and plug.printer_id and plug.controls_printer_power:
-            # Mark printer offline immediately for faster UI update. Only for the
-            # plug that actually feeds the printer's mains — switching off an
-            # accessory plug (filter / light / dryer) must leave the printer's
-            # state alone, or a stuck "unknown" stalls both queue tiers (#2629).
-            printer_manager.mark_printer_offline(plug.printer_id)
-    plug.last_checked = datetime.now(timezone.utc)
-    await db.commit()
-
-    # The relay announce and, after an explicit on / off of a plug that is not itself a script,
-    # the scripts linked to its printer. A toggle runs none, as before: the state it ended in is
-    # the device's to say.
-    switched_to = expected_state or toggled_state
-    if switched_to:
-        await plug_switched(plug, switched_to == "ON", scripts="manual" if expected_state else "none", db=db)
-
     return {"success": True, "action": control.action}
 
 
@@ -1103,69 +1040,21 @@ async def get_plug_status(
 
     # Polled by every card: an incomplete row answers "unreachable" without asking a driver, and
     # its card says why (``needs_attention``) — an error per poll would only repeat that.
-    if plug_type_problems(plug):
-        return SmartPlugStatus(state=None, reachable=False, device_name=None, energy=None)
+    reading = await read_live(db, plug)
 
-    # Handle MQTT plugs - get data from subscription service
-    if plug.plug_type == "mqtt":
-        data = mqtt_relay.smart_plug_service.get_plug_data(plug_id)
-        is_reachable = mqtt_relay.smart_plug_service.is_reachable(plug_id)
-
-        if data:
-            # Update last state in database
-            if is_reachable and data.state:
-                plug.last_state = data.state
-                plug.last_checked = datetime.now(timezone.utc)
-                await db.commit()
-
-            energy_data = None
-            if data.power is not None or data.energy is not None:
-                energy_data = SmartPlugEnergy(
-                    power=data.power,
-                    today=data.energy,
-                )
-
-            return SmartPlugStatus(
-                state=data.state,
-                reachable=is_reachable,
-                device_name=None,
-                energy=energy_data,
-            )
-
-        # No data received yet
-        return SmartPlugStatus(
-            state=None,
-            reachable=False,
-            device_name=None,
-            energy=None,
-        )
-
-    # Handle Tasmota/HomeAssistant plugs
-    service = await _get_service_for_plug(plug, db)
-    status = await service.get_status(plug)
-
-    # Update last state in database
-    if status["reachable"]:
-        plug.last_state = status["state"]
-        plug.last_checked = datetime.now(timezone.utc)
-        await db.commit()
-
-    # Fetch energy data if device is reachable
-    energy_data = None
-    if status["reachable"]:
-        energy = await service.get_energy(plug)
-        if energy:
-            if energy.get("today") is None:
-                energy = {**energy, "today": await _today_from_snapshots(db, plug.id, energy.get("total"), request)}
-            if energy.get("yesterday") is None:
-                energy = {**energy, "yesterday": await _yesterday_from_snapshots(db, plug.id, request)}
-            energy_data = SmartPlugEnergy(**energy)
+    energy = reading.energy
+    if energy and plug.plug_type != "mqtt":
+        # Today / yesterday for plugs whose protocol has no such figure, in the caller's timezone.
+        if energy.get("today") is None:
+            energy = {**energy, "today": await _today_from_snapshots(db, plug.id, energy.get("total"), request)}
+        if energy.get("yesterday") is None:
+            energy = {**energy, "yesterday": await _yesterday_from_snapshots(db, plug.id, request)}
 
     return SmartPlugStatus(
-        state=status["state"],
-        reachable=status["reachable"],
-        device_name=status.get("device_name"),
-        energy=energy_data,
+        state=reading.state,
+        reachable=reading.reachable,
+        device_name=reading.device_name,
+        energy=SmartPlugEnergy(**energy) if energy else None,
     )
 
 

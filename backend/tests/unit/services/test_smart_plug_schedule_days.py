@@ -15,7 +15,7 @@ def schedule(monkeypatch):
     from backend.app.api.routes import smart_plugs as routes
     from backend.app.core import database
     from backend.app.schemas.smart_plug import SmartPlugControl
-    from backend.app.services import smart_plug_manager as module
+    from backend.app.services import plug_control, smart_plug_manager as module
 
     manager = SmartPlugManager()
     # A complete row: the control route refuses a Tasmota plug saved without its address.
@@ -68,7 +68,8 @@ def schedule(monkeypatch):
     monkeypatch.setattr(database, "async_session", session)
     monkeypatch.setattr(module, "datetime", Clock)
     monkeypatch.setattr(manager, "get_service_for_plug", AsyncMock(return_value=service))
-    monkeypatch.setattr(routes, "_get_service_for_plug", AsyncMock(return_value=service))
+    # The control route reaches its driver through the person's door, ``plug_control``.
+    monkeypatch.setattr(plug_control, "_driver", AsyncMock(return_value=service))
     monkeypatch.setattr("backend.app.services.mqtt_relay.mqtt_relay.on_smart_plug_state", AsyncMock())
 
     async def tick(at):

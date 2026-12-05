@@ -230,6 +230,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 ### Energy, smart plugs and sensors · [full text](docs/development/invariants/energy-and-plugs.md)
 
 - **Every automatic plug switch goes through one seam** — `smart_plug_manager.plug_switched(..., scripts=…)`, no default.
+- **A person's plug switch has one door** — `services/plug_control.switch_by_person` (web and bot); a person's door never calls a driver's on / off / toggle, and the live read is `plug_control.read_live`. Guard: `test_plug_switch_has_one_door.py`. Vault: `inv-person-plug-switch-one-door`.
 - **Per-print energy.** The END read is forced (`force_read=True`), the start is not; a forced read that does not land answers `stale` and the print is approximate, no end reading is `unavailable` (`end_not_read`, not final); route by driver attribute, never `plug_type`; never in-memory dicts.
 - **The electricity price has a history with one writer, and money is worked out at the price of its own time** (`services/energy_price.py`). Vault: `inv-energy-price-history-one-writer`.
 - **A stalled plug counter is a suspicion; a print's estimate is marked, never a zero and never a total.** Vault: `inv-plug-meter-stall-is-a-marked-estimate`.

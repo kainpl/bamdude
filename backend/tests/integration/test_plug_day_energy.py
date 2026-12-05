@@ -157,7 +157,7 @@ class TestTheEndpointActuallyAsksForIt:
             get_energy=AsyncMock(return_value={"power": 12.0, "total": 105.0}),
         )
         monkeypatch.setattr(
-            "backend.app.api.routes.smart_plugs._get_service_for_plug",
+            "backend.app.services.plug_control._driver",
             AsyncMock(return_value=service),
         )
 

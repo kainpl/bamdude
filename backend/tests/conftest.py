@@ -990,7 +990,11 @@ def mock_mqtt_client():
 @pytest.fixture
 def mock_mqtt_smart_plug_service():
     """Mock the MQTT smart plug service for MQTT plug tests."""
-    with patch("backend.app.api.routes.smart_plugs.mqtt_relay") as mock:
+    # The routes subscribe through it; the live read (``plug_control.read_live``) reads through it.
+    with (
+        patch("backend.app.api.routes.smart_plugs.mqtt_relay") as mock,
+        patch("backend.app.services.plug_control.mqtt_relay", mock),
+    ):
         # Create a mock smart_plug_service
         mock_service = MagicMock()
         mock_service.is_configured = MagicMock(return_value=True)

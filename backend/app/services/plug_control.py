@@ -7,7 +7,9 @@ second door cannot grow a second answer (spec telegram-printer-plugs-and-sensors
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Literal
 
 from sqlalchemy import select
@@ -15,18 +17,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.smart_plug import SmartPlug
 from backend.app.schemas.smart_plug import plug_type_problems
-from backend.app.services.smart_plug_manager import is_monitor_only, is_script_plug
+from backend.app.services.mqtt_relay import mqtt_relay
+from backend.app.services.printer_manager import printer_manager
+from backend.app.services.smart_plug_manager import is_monitor_only, is_script_plug, plug_switched, smart_plug_manager
 
 __all__ = [
     "PlugKind",
+    "PlugReading",
     "PrinterPlugs",
+    "SwitchOutcome",
     "can_be_switched",
     "is_script_plug",
     "main_plug_rank",
     "pick_main_plug",
     "plug_kind",
     "printer_plugs",
+    "read_live",
     "reports_power",
+    "switch_by_person",
 ]
 
 
@@ -151,3 +159,141 @@ async def printer_plugs(db: AsyncSession, printer_id: int) -> PrinterPlugs:
     main = pick_main_plug(plugs)
     others = [plug for plug in plugs if plug is not main and plug.show_on_printer_card]
     return PrinterPlugs(main, others)
+
+
+async def _driver(plug: SmartPlug, db: AsyncSession):
+    """The plug's driver, from the single place a plug type becomes one (``get_service_for_plug``)."""
+    return await smart_plug_manager.get_service_for_plug(plug, db)
+
+
+SwitchOutcome = Literal["done", "incomplete", "unreachable"]
+
+
+async def switch_by_person(db: AsyncSession, plug: SmartPlug, action: Literal["on", "off", "toggle"]) -> SwitchOutcome:
+    """THE door a person switches a plug through — the web's control button and the Telegram bot.
+
+    ⚠️ A door that calls a driver itself copies what has to follow a switch, and copies drift
+    (``test_plug_switch_has_one_door.py``). After the driver accepts:
+
+    - the stored state; an explicit ON clears ``auto_off_executed`` (a manual ON re-arms auto-off);
+    - an explicit OFF of a plug that FEEDS its printer (``controls_printer_power``) marks the printer
+      offline at once — an accessory switching off leaves the printer's state alone (#2629);
+    - a toggle reads back the state the device ended in, for the stored state and the relay only;
+    - ``plug_switched``: the relay announce, and after an explicit on / off the scripts linked to the
+      printer (``"manual"``); a toggle runs none (``"none"``).
+
+    ``incomplete`` — the row's own type's rule refuses it (``plug_type_problems``) and no driver is
+    asked; ``unreachable`` — the driver did not accept, and nothing is written. Running a Home
+    Assistant script is ``"on"``.
+    """
+    if plug_type_problems(plug):
+        return "incomplete"
+
+    # MQTT plugs have a command channel (mqtt_command_topic + payloads); one configured without it
+    # is handled a layer down: the driver returns False and the switch reads as unreachable.
+    service = await _driver(plug, db)
+    if action == "on":
+        success = await service.turn_on(plug)
+        expected_state = "ON"
+    elif action == "off":
+        success = await service.turn_off(plug)
+        expected_state = "OFF"
+    else:
+        success = await service.toggle(plug)
+        expected_state = None  # the device says what a toggle left it in
+    if not success:
+        return "unreachable"
+
+    toggled_state = None
+    if action == "toggle":
+        try:
+            toggled_state = (await service.get_status(plug) or {}).get("state")
+        except Exception:
+            toggled_state = None
+        if toggled_state not in ("ON", "OFF"):
+            toggled_state = None
+        else:
+            plug.last_state = toggled_state
+
+    if expected_state:
+        plug.last_state = expected_state
+        if expected_state == "ON":
+            plug.auto_off_executed = False
+        elif plug.printer_id and plug.controls_printer_power:
+            printer_manager.mark_printer_offline(plug.printer_id)
+    plug.last_checked = datetime.now(timezone.utc)
+    await db.commit()
+
+    switched_to = expected_state or toggled_state
+    if switched_to:
+        await plug_switched(plug, switched_to == "ON", scripts="manual" if expected_state else "none", db=db)
+    return "done"
+
+
+@dataclass(frozen=True)
+class PlugReading:
+    """What a plug says right now. ``energy`` holds the driver's figures as it gave them."""
+
+    state: str | None
+    reachable: bool
+    device_name: str | None
+    energy: dict | None
+
+    @property
+    def watts(self) -> float | None:
+        """The draw now, or None when the plug gave no figure — never a made-up 0.
+
+        A known OFF is 0 W whatever the figure says (``inv-plug-power-off-is-zero``): an open relay
+        carries no load, and cheap plugs keep repeating their last reading after switching off.
+        """
+        power = (self.energy or {}).get("power")
+        if power is None:
+            return None
+        return 0.0 if self.state == "OFF" else power
+
+
+_UNREACHABLE = PlugReading(None, False, None, None)
+
+
+async def read_live(db: AsyncSession, plug: SmartPlug, *, timeout: float | None = None) -> PlugReading:
+    """Ask the plug what it is doing now, and store the state it reports.
+
+    An incomplete row answers unreachable without asking a driver. An MQTT plug is read from its
+    subscription, never asked. Every other type asks its driver; ``timeout`` bounds those device
+    calls only, and a device that does not answer in time reads as unreachable with nothing
+    written — a screen waiting on several plugs must not hang on one.
+    """
+    if plug_type_problems(plug):
+        return _UNREACHABLE
+
+    if plug.plug_type == "mqtt":
+        data = mqtt_relay.smart_plug_service.get_plug_data(plug.id)
+        if not data:
+            return _UNREACHABLE
+        reachable = mqtt_relay.smart_plug_service.is_reachable(plug.id)
+        if reachable and data.state:
+            plug.last_state = data.state
+            plug.last_checked = datetime.now(timezone.utc)
+            await db.commit()
+        energy = None
+        if data.power is not None or data.energy is not None:
+            energy = {"power": data.power, "today": data.energy}
+        return PlugReading(data.state, reachable, None, energy)
+
+    service = await _driver(plug, db)
+
+    async def ask() -> tuple[dict, dict | None]:
+        status = await service.get_status(plug)
+        energy = await service.get_energy(plug) if status["reachable"] else None
+        return status, energy
+
+    try:
+        status, energy = await asyncio.wait_for(ask(), timeout) if timeout is not None else await ask()
+    except TimeoutError:
+        return _UNREACHABLE
+
+    if status["reachable"]:
+        plug.last_state = status["state"]
+        plug.last_checked = datetime.now(timezone.utc)
+        await db.commit()
+    return PlugReading(status["state"], status["reachable"], status.get("device_name"), energy or None)
