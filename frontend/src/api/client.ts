@@ -5221,6 +5221,8 @@ export interface APIKey {
   can_access_cloud: boolean;
   can_access_mcp?: boolean;
   can_read_mcp_logs?: boolean;
+  /** Personal data over MCP (m283) — on top of the owner's screen right. */
+  can_read_mcp_personal?: boolean;
   /** Narrowly-scoped opt-in for POST /settings/electricity-price so HA
    *  dynamic-tariff integrations can update energy_cost_per_kwh. Does NOT
    *  grant general SETTINGS_UPDATE. Default false. */
@@ -5269,6 +5271,8 @@ export interface APIKeyCreate {
   can_access_cloud?: boolean;
   can_access_mcp?: boolean;
   can_read_mcp_logs?: boolean;
+  /** Personal data over MCP (m283) — on top of the owner's screen right. */
+  can_read_mcp_personal?: boolean;
   can_update_energy_cost?: boolean;
   can_send_notifications?: boolean;
   can_manage_library?: boolean;
@@ -5293,6 +5297,8 @@ export interface APIKeyUpdate {
   can_access_cloud?: boolean;
   can_access_mcp?: boolean;
   can_read_mcp_logs?: boolean;
+  /** Personal data over MCP (m283) — on top of the owner's screen right. */
+  can_read_mcp_personal?: boolean;
   can_update_energy_cost?: boolean;
   can_send_notifications?: boolean;
   can_manage_library?: boolean;

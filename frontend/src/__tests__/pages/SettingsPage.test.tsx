@@ -540,6 +540,33 @@ describe('SettingsPage', () => {
       }
     });
 
+    it('the personal-data grant needs MCP and falls with it', async () => {
+      const user = userEvent.setup();
+      let submitted: Record<string, unknown> | undefined;
+      server.use(http.post('/api/v1/api-keys/', async ({ request }) => {
+        submitted = await request.json() as Record<string, unknown>;
+        return HttpResponse.json({ id: 52, ...submitted, key: 'bd_synthetic_test_key' });
+      }));
+      render(<SettingsPage />);
+      const tab = (await screen.findAllByText('API Keys')).find((element) => element.tagName === 'BUTTON');
+      await user.click(tab!);
+      await user.click(await screen.findByRole('button', { name: 'Create Key' }));
+      const personal = screen.getByRole('checkbox', { name: /Allow personal data/ });
+      const mcp = screen.getByRole('checkbox', { name: /MCP access|Allow MCP/ });
+      expect(personal).toBeDisabled();
+      await user.click(mcp);
+      expect(personal).toBeEnabled();
+      await user.click(personal);
+      expect(personal).toBeChecked();
+      await user.click(mcp);
+      expect(personal).not.toBeChecked();
+      await user.click(mcp);
+      await user.click(personal);
+      await user.click(screen.getAllByRole('button', { name: 'Create Key' }).at(-1)!);
+      await waitFor(() => expect(submitted).toBeDefined());
+      expect(submitted).toMatchObject({ can_access_mcp: true, can_read_mcp_personal: true });
+    });
+
     it('can switch to API Keys tab', async () => {
       const user = userEvent.setup();
       render(<SettingsPage />);
