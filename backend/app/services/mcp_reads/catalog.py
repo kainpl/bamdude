@@ -1,7 +1,9 @@
 """Products for reports: the catalog's identity, composition, plates and SKUs.
 
 A product is found by its name, a SKU or its code (``PR-…``); the description is the farm's own
-text, not personal data. Plate counts are the catalog's (``product_listing.plates_count``: a plate
+text, not personal data. The list is the catalogue's: a product made for one job or one plate
+(``adhoc_*``) shows only on ``include_adhoc``, which is the orders screen's right, as on the
+products page. Plate counts are the catalog's (``product_listing.plates_count``: a plate
 of a trashed file is not one a printer could still be sent).
 """
 
@@ -12,7 +14,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
 from backend.app.mcp_server.contracts import EmptyInput
-from backend.app.models.product import Product, ProductPart, ProductSku
+from backend.app.models.product import Product, ProductOrigin, ProductPart, ProductSku
 from backend.app.models.product_variant import ProductVariantGroup
 from backend.app.services import product_listing, product_skus
 from backend.app.services.entity_codes import code_for, id_from_query
@@ -29,6 +31,7 @@ TOOL = "reports.products"
 class ProductsInput(common.RowsPage):
     query: str = Field(default="", max_length=255)
     category_id: PositiveId | None = None
+    include_adhoc: bool = False
 
 
 class ProductIdInput(EmptyInput):
@@ -51,8 +54,12 @@ def _matches(word: str):
 async def list_products(db, access, args: ProductsInput, request_id):
     started = datetime.now(UTC)
     words = args.query.split()
-    filters = {"query": " ".join(words), "category_id": args.category_id}
+    if args.include_adhoc and not access.permits("orders:read"):
+        raise DiagnosticError("forbidden")
+    filters = {"query": " ".join(words), "category_id": args.category_id, "include_adhoc": args.include_adhoc}
     conditions = [_matches(word) for word in words]
+    if not args.include_adhoc:
+        conditions.append(Product.origin == ProductOrigin.CATALOG.value)
     if args.category_id is not None:
         conditions.append(Product.category_id == args.category_id)
     if args.cursor:

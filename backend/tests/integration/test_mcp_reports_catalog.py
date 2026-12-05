@@ -113,3 +113,17 @@ async def test_get_product_parts_plates_skus(db_session):
     assert data["sku"] == "LAMP"
     with pytest.raises(DiagnosticError, match="not_found"):
         await get_product(db_session, grant(), ProductIdInput(product_id=product.id + 99), "test")
+
+
+async def test_adhoc_products_only_on_ask_with_orders_right(db_session):
+    """The catalogue never saw an adhoc product; asking for one is the orders screen's right."""
+    await make_product(db_session, "Shelf")
+    adhoc = Product(name="One-off plate", origin="adhoc_plate")
+    db_session.add(adhoc)
+    await db_session.commit()
+    assert [r["name"] for r in await products(db_session)] == ["Shelf"]
+    asked = await list_products(db_session, grant(), ProductsInput(include_adhoc=True), "test")
+    assert {r["name"] for r in asked.data["products"]} == {"Shelf", "One-off plate"}
+    no_orders = grant(is_admin=False, permissions=frozenset({"products:read"}))
+    with pytest.raises(DiagnosticError, match="forbidden"):
+        await list_products(db_session, no_orders, ProductsInput(include_adhoc=True), "test")
