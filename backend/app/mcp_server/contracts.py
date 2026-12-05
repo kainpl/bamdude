@@ -30,7 +30,8 @@ class EmptyInput(BaseModel):
 
 
 class GuideInput(EmptyInput):
-    section: Literal["connect", "diagnose", "limits"] | None = None
+    #: ``reports`` is the reports data map; every other section is the diagnostic guide.
+    section: Literal["connect", "diagnose", "limits", "reports"] | None = None
 
 
 class Coverage(BaseModel):

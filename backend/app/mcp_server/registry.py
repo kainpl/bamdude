@@ -16,18 +16,17 @@ from backend.app.services.farm_diagnostics.access import DiagnosticError
 from backend.app.services.farm_diagnostics.contracts import ReadResult
 from backend.app.services.queue_sources import current_epoch
 
-GUIDE_PATH = (
-    Path(__file__).resolve().parents[3]
-    / "integrations"
-    / "agent-skills"
-    / "bamdude-diagnostics"
-    / "references"
-    / "diagnostics.md"
+REFERENCES = (
+    Path(__file__).resolve().parents[3] / "integrations" / "agent-skills" / "bamdude-diagnostics" / "references"
 )
+GUIDE_PATH = REFERENCES / "diagnostics.md"
+REPORTS_GUIDE_PATH = REFERENCES / "reports.md"
 
 
-def usage_guide() -> str:
-    with GUIDE_PATH.open("rb") as stream:
+def usage_guide(section: str | None = None) -> str:
+    """The diagnostic guide, or the reports data map for ``section="reports"``."""
+    path = REPORTS_GUIDE_PATH if section == "reports" else GUIDE_PATH
+    with path.open("rb") as stream:
         content = stream.read(65537)
     if len(content) > 65536:
         raise ValueError("guide_asset_too_large")
@@ -48,6 +47,15 @@ REPORT_LIMITS = {
     "aggregate_sql_rows_max": 200000,
     "orders_per_aggregate_page": 500,
 }
+
+
+async def farm_currency() -> str:
+    from backend.app.api.routes.settings import get_setting
+    from backend.app.core import database
+    from backend.app.schemas.settings import AppSettings
+
+    async with database.async_session() as db:
+        return await get_setting(db, "currency") or AppSettings.model_fields["currency"].default
 
 
 def enabled_modules() -> list[str]:
@@ -151,6 +159,10 @@ def create_server():
                 structured_content=result.model_dump(mode="json"),
             )
         if tool.name == "bamdude_get_capabilities":
+            try:
+                currency = await farm_currency()
+            except Exception:
+                return error("source_unavailable")
             data = {
                 "bamdude_version": app_version,
                 "diagnostic_contract": 1,
@@ -169,6 +181,8 @@ def create_server():
                     "parts_per_line": 100,
                 },
                 "report_limits": REPORT_LIMITS,
+                # The Workshop's prices are in it; a UI preference, readable without settings:read.
+                "currency": currency,
                 "limits": {
                     "page_default": 50,
                     "page_max": 100,
@@ -184,7 +198,7 @@ def create_server():
             }
         else:
             try:
-                data = {"guide": usage_guide()}
+                data = {"guide": usage_guide(arguments.section)}
             except Exception:
                 return error("source_unavailable")
         result = DiagnosticResult(request_id=request_id, data=data)

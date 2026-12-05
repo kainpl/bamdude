@@ -1,6 +1,6 @@
 ---
 name: bamdude-diagnostics
-description: Investigate a BamDude printer farm through its configured read-only MCP connection. Use for queue claims, interrupted prints, energy gaps, camera or Telegram evidence, service health and period reviews. Discover permitted capabilities first; unavailable evidence stays unknown.
+description: Investigate a BamDude printer farm through its configured read-only MCP connection, and build the farm reports a person asks for. Use for queue claims, interrupted prints, energy gaps, camera or Telegram evidence, service health, period reviews, and reports on prints, filament, costs, orders, stock, customers and maintenance. Discover permitted capabilities first; unavailable evidence stays unknown.
 ---
 
 # BamDude diagnostics
@@ -38,6 +38,20 @@ Choose the relevant route in [the diagnostic reference](references/diagnostics.m
 
 For a period review, use the reference's period-summary rules: repeated totals
 are not additive and print intervals do not establish idle time or OEE.
+
+## Reports
+
+When the person asks for a report or figures (filament per printer and month,
+cost and margin of orders, which files were printed and what they cost, stock,
+customers, maintenance) and `reports_contract=1`, read
+[the reports data map](references/reports.md) — also served by
+`bamdude_get_usage_guide` with `section="reports"` — before the first report
+tool. BamDude has no built-in reports: compose one from the advertised
+`bamdude_list_*`, `bamdude_get_*` and `bamdude_aggregate_*` tools. Sums come
+from aggregates, never from adding rows; join by id, never by name; money is in
+the `currency` capabilities name. State unknown figures, hidden personal data
+and truncated pages in the report itself. A report may take more calls than a
+diagnosis; still fetch only what the question needs.
 
 Aim for at most eight calls in the first report, including discovery/guide and
 any retry. This is a working budget, not a server quota. Stop when the narrow

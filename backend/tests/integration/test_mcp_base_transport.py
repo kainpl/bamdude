@@ -123,6 +123,10 @@ async def test_sdk_base_over_real_socket(async_client, runtime, mode):
                 "maintenance",
             ]
             assert data["orders_contract"] == 1
+            assert data["reports_contract"] == 1
+            assert data["currency"] == "USD"
+            reports_guide = await client.call_tool("bamdude_get_usage_guide", {"section": "reports"})
+            assert "# BamDude reports: the data map" in reports_guide.structured_content["data"]["guide"]
             assert data["auth"] == "api_key"
             guide = await client.call_tool("bamdude_get_usage_guide", {})
             assert "never in a chat" in guide.structured_content["data"]["guide"]
@@ -496,6 +500,7 @@ async def test_skill_download_matches_guide_and_requires_permission(async_client
         assert set(archive.namelist()) == {
             "bamdude-diagnostics/SKILL.md",
             "bamdude-diagnostics/references/diagnostics.md",
+            "bamdude-diagnostics/references/reports.md",
             "bamdude-diagnostics/manifest.json",
         }
         manifest = json.loads(archive.read("bamdude-diagnostics/manifest.json"))

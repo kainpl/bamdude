@@ -33,12 +33,15 @@ def client_package(package_id: str, root: Path = PACKAGE_ROOT) -> tuple[bytes, s
     manifest = json.loads(_bounded_file(root / "packages.json", 65536))
     guide_hash = hashlib.sha256((SKILL_ROOT / "references/diagnostics.md").read_bytes()).hexdigest()
     skill_hash = hashlib.sha256((SKILL_ROOT / "SKILL.md").read_bytes()).hexdigest()
+    reports_hash = hashlib.sha256((SKILL_ROOT / "references/reports.md").read_bytes()).hexdigest()
     if (
         manifest["package_version"] != APP_VERSION
         or manifest["diagnostic_contract"] != 1
         or manifest["skill_contract"] != 1
         or manifest["guide_sha256"] != guide_hash
         or manifest["skill_sha256"] != skill_hash
+        # A package without the reports map, or with an older one, would teach the old tools.
+        or manifest.get("reports_sha256") != reports_hash
     ):
         raise ValueError("package_contract_mismatch")
     filename = PACKAGE_FILES[package_id]
@@ -81,15 +84,20 @@ def package_catalog():
 
 
 def skill_archive(root: Path = SKILL_ROOT) -> tuple[bytes, str]:
-    contents = {name: (root / name).read_bytes() for name in ("SKILL.md", "references/diagnostics.md")}
+    from backend.app.mcp_server.registry import enabled_modules
+
+    contents = {
+        name: (root / name).read_bytes() for name in ("SKILL.md", "references/diagnostics.md", "references/reports.md")
+    }
     if any(len(content) > 65536 for content in contents.values()):
         raise ValueError("skill_asset_too_large")
     manifest = {
         "package_version": APP_VERSION,
         "skill_contract": 1,
         "diagnostic_contract": 1,
-        "supported_modules": ["base", "diagnostics", "orders"],
+        "supported_modules": enabled_modules(),
         "orders_contract": 1,
+        "reports_contract": 1,
         "sha256": {name: hashlib.sha256(content).hexdigest() for name, content in contents.items()},
     }
     contents["manifest.json"] = json.dumps(manifest, sort_keys=True).encode()

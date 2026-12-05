@@ -40,3 +40,20 @@ def test_every_tool_has_requirements_and_a_module():
     for tool in reports.TOOLS:
         assert tool.name in reports.REQUIREMENTS or tool.name in reports.ANY_OF, tool.name
         assert tool.name in reports.MODULE_OF, tool.name
+
+
+def test_reports_map_names_every_tool():
+    from backend.app.mcp_server.registry import REPORTS_GUIDE_PATH
+
+    text = REPORTS_GUIDE_PATH.read_text(encoding="utf-8")
+    assert len(text.encode()) <= 65536
+    missing = [tool.name for tool in reports.TOOLS if tool.name not in text]
+    assert missing == []
+
+
+def test_guide_reports_section():
+    from backend.app.mcp_server.registry import GUIDE_PATH, REPORTS_GUIDE_PATH, usage_guide
+
+    # Bytes as served: a checkout's line endings are the file's.
+    assert usage_guide("reports") == REPORTS_GUIDE_PATH.read_bytes().decode()
+    assert usage_guide() == usage_guide("diagnose") == GUIDE_PATH.read_bytes().decode()

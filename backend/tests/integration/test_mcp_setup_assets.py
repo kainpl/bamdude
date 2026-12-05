@@ -120,6 +120,7 @@ def matching_manifest(tmp_path):
         "skill_contract": 1,
         "guide_sha256": hashlib.sha256((packages.SKILL_ROOT / "references/diagnostics.md").read_bytes()).hexdigest(),
         "skill_sha256": hashlib.sha256((packages.SKILL_ROOT / "SKILL.md").read_bytes()).hexdigest(),
+        "reports_sha256": hashlib.sha256((packages.SKILL_ROOT / "references/reports.md").read_bytes()).hexdigest(),
         "sha256": {filename: digest},
     }
     (tmp_path / "packages.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -180,3 +181,28 @@ async def test_setup_and_download_require_the_existing_read_scope(async_client):
             "/api/v1/integrations/mcp" + path, headers={"Authorization": f"Bearer {created['key']}"}
         )
         assert response.status_code == 403, response.text
+
+
+def test_package_rejects_stale_reports_hash(tmp_path):
+    manifest, _, _ = matching_manifest(tmp_path)
+    manifest["reports_sha256"] = hashlib.sha256(b"an older data map").hexdigest()
+    (tmp_path / "packages.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="package_contract_mismatch"):
+        packages.client_package("claude-desktop", tmp_path)
+    del manifest["reports_sha256"]
+    (tmp_path / "packages.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="package_contract_mismatch"):
+        packages.client_package("claude-desktop", tmp_path)
+
+
+def test_skill_archive_carries_reports():
+    import io
+    import zipfile
+
+    archive, _ = packages.skill_archive()
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        reports_map = z.read("bamdude-diagnostics/references/reports.md")
+        manifest = json.loads(z.read("bamdude-diagnostics/manifest.json"))
+    assert reports_map == (packages.SKILL_ROOT / "references/reports.md").read_bytes()
+    assert manifest["sha256"]["references/reports.md"] == hashlib.sha256(reports_map).hexdigest()
+    assert manifest["reports_contract"] == 1

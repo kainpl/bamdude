@@ -47,15 +47,19 @@ export async function buildPackages(output) {
   const skillRoot = join(root, 'integrations/agent-skills/bamdude-diagnostics');
   const skill = await readFile(join(skillRoot, 'SKILL.md'));
   const guide = await readFile(join(skillRoot, 'references/diagnostics.md'));
+  const reports = await readFile(join(skillRoot, 'references/reports.md'));
   const bundled = await build({ entryPoints: ['src/index.mjs'], absWorkingDir: adapter, bundle: true,
     platform: 'node', target: 'node22', format: 'cjs', write: false, metafile: true, logLevel: 'silent',
     define: { 'process.env.NODE_ENV': '"production"' } });
   const common = {
     'README.md': await readFile(join(here, 'README.package.md')),
     'LICENSE': await readFile(join(root, 'LICENSE')),
-    'bamdude-contract.json': json({ package_version: version, min_bamdude: version, diagnostic_contract: 1, skill_contract: 1, modules: ['base', 'diagnostics'] }),
+    'bamdude-contract.json': json({ package_version: version, min_bamdude: version, diagnostic_contract: 1, skill_contract: 1,
+      orders_contract: 1, reports_contract: 1,
+      modules: ['base', 'diagnostics', 'orders', 'prints', 'filament', 'catalog', 'stock', 'customers', 'maintenance'] }),
     'skills/bamdude-diagnostics/SKILL.md': skill,
     'skills/bamdude-diagnostics/references/diagnostics.md': guide,
+    'skills/bamdude-diagnostics/references/reports.md': reports,
   };
   const runtime = { 'server/index.cjs': bundled.outputFiles[0].contents, 'THIRD_PARTY_NOTICES.json': await notices(bundled.metafile.inputs) };
   for (const name of ['src/index.mjs', 'src/connection.mjs', 'package.json', 'package-lock.json']) runtime['source/integrations/mcp-adapter/' + name] = await readFile(join(adapter, name));
@@ -65,6 +69,7 @@ export async function buildPackages(output) {
   runtime['source/LICENSE'] = common['LICENSE'];
   runtime['source/integrations/agent-skills/bamdude-diagnostics/SKILL.md'] = skill;
   runtime['source/integrations/agent-skills/bamdude-diagnostics/references/diagnostics.md'] = guide;
+  runtime['source/integrations/agent-skills/bamdude-diagnostics/references/reports.md'] = reports;
   for (const name of ['claude-desktop', 'claude-code', 'portable-plugin', 'claude-marketplace', 'portable-marketplace']) runtime[`source/integrations/ai-plugins/templates/${name}.json`] = await readFile(join(here, `templates/${name}.json`));
   const template = async name => JSON.parse((await readFile(join(here, `templates/${name}.json`), 'utf8')).replaceAll('@VERSION@', version));
   const desktop = await template('claude-desktop');
@@ -92,7 +97,7 @@ export async function buildPackages(output) {
     digests[filename] = hash(bytes);
   }
   const catalog = { package_version: version, diagnostic_contract: 1, skill_contract: 1,
-    guide_sha256: hash(guide), skill_sha256: hash(skill), sha256: digests };
+    guide_sha256: hash(guide), skill_sha256: hash(skill), reports_sha256: hash(reports), sha256: digests };
   await writeFile(join(output, 'packages.json'), json(catalog));
   await writeFile(join(output, 'SHA256SUMS'), Object.entries(digests).map(([file, digest]) => `${digest}  ${file}`).join('\n') + '\n');
   return catalog;
