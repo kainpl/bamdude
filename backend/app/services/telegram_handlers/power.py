@@ -32,6 +32,7 @@ from backend.app.services.plug_control import (
     read_live,
     switch_by_person,
 )
+from backend.app.services.plug_power_summary import PowerSummary, power_summary
 from backend.app.services.printer_sensors import SensorLine, printer_sensor_lines
 from backend.app.services.telegram_handlers.common import NS, deny_out_of_scope, get_printers_data, has_perm
 
@@ -171,6 +172,65 @@ async def render_power_screen(
         ]
     )
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def _summary_text(lang: str, summary: PowerSummary) -> str:
+    if not summary.fresh:
+        return "—"
+    parts = [summary.state] if summary.state in ("ON", "OFF") else []
+    if summary.watts is not None:
+        parts.append(f"{_number(summary.watts)} {t(lang, NS, 'power.unit_w')}")
+    return " · ".join(parts) or "—"
+
+
+async def card_power_parts(
+    printer: dict, tg_chat: TelegramChat | None, lang: str
+) -> tuple[str | None, list[list[InlineKeyboardButton]], list[InlineKeyboardButton]]:
+    """What the printer card shows of its power: (the line, rows first on the card, the screen's row).
+
+    The line is the power plug's last COLLECTED reading (``power_summary``) — the card asks no
+    device, so it opens as fast as before. «⚡ Turn power on» is offered on an offline printer
+    whose power plug is a switch not known to be ON; its tap ends on the screen, whose live read
+    shows the new state — the card would still show the reading taken before the switch.
+    """
+    can_read = has_perm(tg_chat, READ_PLUGS)
+    can_control = can_read and has_perm(tg_chat, CONTROL_PLUGS)
+    can_sensors = has_perm(tg_chat, READ_SENSORS)
+    if not (can_read or can_sensors):
+        return None, [], []
+    printer_id = printer["id"]
+
+    async with database.async_session() as db:
+        plugs = await printer_plugs(db, printer_id) if can_read else PrinterPlugs(None, [])
+        main = plugs.main
+        main_id, main_kind = (main.id, plug_kind(main)) if main is not None else (None, None)
+        summary = await power_summary(db, main) if main is not None else None
+        has_plug = main is not None or bool(plugs.others)
+        sensors = await printer_sensor_lines(db, printer_id) if can_sensors else []
+
+    line = None
+    # A script has no power to show; its button is on the screen.
+    if summary is not None and main_kind != "script":
+        line = f"\U0001f50c {escape_md(t(lang, NS, 'power.power_line'))}: {escape_md(_summary_text(lang, summary))}"
+
+    first: list[list[InlineKeyboardButton]] = []
+    known_on = summary is not None and summary.fresh and summary.state == "ON"
+    if not printer.get("connected") and can_control and main_kind == "switch" and not known_on:
+        first.append(
+            [
+                InlineKeyboardButton(
+                    text=f"⚡ {t(lang, NS, 'power.btn_power_on')}", callback_data=f"power:on:{printer_id}:{main_id}"
+                )
+            ]
+        )
+
+    screen: list[InlineKeyboardButton] = []
+    if has_plug or sensors:
+        label = f"\U0001f50c {t(lang, NS, 'power.btn_screen')}"
+        if any(sensor.alarm for sensor in sensors):
+            label += " ⚠️"
+        screen.append(InlineKeyboardButton(text=label, callback_data=f"power:show:{printer_id}"))
+    return line, first, screen
 
 
 async def _printer(tg_chat: TelegramChat | None, printer_id: int) -> dict | None:

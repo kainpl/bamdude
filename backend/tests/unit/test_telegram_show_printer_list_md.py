@@ -82,6 +82,7 @@ async def test_show_printer_detail_int_casts_float_progress(fake_running_printer
         patch.object(printers_mod, "get_printers_data", new=AsyncMock(return_value=[fake_running_printer])),
         patch.object(printers_mod, "get_total_hours", new=AsyncMock(return_value=12.3)),
         patch.object(printers_mod, "get_next_queue_item", new=AsyncMock(return_value=None)),
+        patch.object(printers_mod, "card_power_parts", new=AsyncMock(return_value=(None, [], []))),
     ):
         await printers_mod.show_printer_detail(callback, printer_id=1)
 

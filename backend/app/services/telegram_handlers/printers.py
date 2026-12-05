@@ -21,6 +21,7 @@ from backend.app.services.telegram_handlers.common import (
     has_perm,
     state_emoji,
 )
+from backend.app.services.telegram_handlers.power import card_power_parts
 
 if TYPE_CHECKING:
     from backend.app.models.telegram_chat import TelegramChat
@@ -167,6 +168,11 @@ async def show_printer_detail(
     total_hours = await get_total_hours(printer_id)
     lines.append(f"\u23f0 {escape_md(t(lang, NS, 'printers.total_hours'))}: {escape_md(f'{total_hours:.1f}')}")
 
+    # The power plug's last collected reading, \u00ab\u26a1 Turn power on\u00bb and the plugs-and-sensors screen.
+    power_line, power_first_rows, power_screen_row = await card_power_parts(printer, tg_chat, lang)
+    if power_line:
+        lines.append(power_line)
+
     if printer["state"] == "RUNNING":
         lines.append(f"\n\U0001f4c4 {escape_md(printer['current_file'] or '–')}")
         lines.append(f"\U0001f4ca {escape_md(t(lang, NS, 'printers.progress'))}: {int(printer['progress'])}%")
@@ -174,8 +180,8 @@ async def show_printer_detail(
             f"\u23f1 {escape_md(t(lang, NS, 'printers.remaining'))}: {escape_md(format_time(lang, printer['remaining_time']))}"
         )
 
-    # Control buttons
-    btns = []
+    # Control buttons. «⚡ Turn power on» (an offline printer only) comes first.
+    btns = list(power_first_rows)
     can_control = has_perm(tg_chat, "printers:control")
 
     if printer["connected"] and can_control:
@@ -258,6 +264,9 @@ async def show_printer_detail(
                 )
             )
             btns.append(answers)
+
+    if power_screen_row:
+        btns.append(power_screen_row)
 
     # Maintenance
     maint_btns = []
