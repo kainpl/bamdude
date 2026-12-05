@@ -116,17 +116,24 @@ def personal(access, *, recipient: bool = False) -> bool:
     return access.permits("customers:read")
 
 
+def is_company(kind: str | None) -> bool:
+    """Only a company's name is the farm's to give: a private person's is personal, and so is a
+    regular customer's, which may be a person as well (``Customer.kind``: company | regular | private)."""
+    return kind == "company"
+
+
 def customer_name_withheld(customer, access) -> str | None:
     """Why a customer's name stays out, if it does.
 
     A name is the Customers screen's (``customers:read``) — a reader of prints or stock sees the
-    customer's id and code, not its name; a private person's name is personal on top of that.
+    customer's id and code, not its name; a name that may be a person's (:func:`is_company`) is
+    personal on top of that.
     """
     if customer is None:
         return None
     if not access.permits("customers:read"):
         return "customer_names_hidden"
-    if customer.kind == "person" and not personal(access):
+    if not is_company(customer.kind) and not personal(access):
         return "personal_data_hidden"
     return None
 

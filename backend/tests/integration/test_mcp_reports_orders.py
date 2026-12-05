@@ -172,7 +172,7 @@ async def test_aggregate_orders_by_customer_month(db_session):
 
 
 async def test_order_contact_hidden_without_personal(db_session):
-    shopper = Customer(name="Jane Roe", kind="person")
+    shopper = Customer(name="Jane Roe", kind="private")
     db_session.add(shopper)
     await db_session.flush()
     contact = CustomerContact(customer_id=shopper.id, name="Jane", phone="+380000000000", email="j@example.test")

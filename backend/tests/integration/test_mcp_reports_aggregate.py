@@ -259,7 +259,7 @@ async def test_scoped_key_customer_dimension(db_session, printer_factory):
 
 async def test_customer_dimension_hides_a_person(db_session, printer_factory):
     printer = await printer_factory()
-    person = Customer(name="Olena", kind="person")
+    person = Customer(name="Olena", kind="private")
     db_session.add(person)
     await db_session.flush()
     order = Project(name="Gift", customer_id=person.id)

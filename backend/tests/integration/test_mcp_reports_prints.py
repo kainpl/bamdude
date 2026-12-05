@@ -175,7 +175,7 @@ async def test_filters_narrow_the_rows(db_session, printer_factory):
 
 async def test_customer_person_name_hidden_without_personal(db_session, printer_factory):
     printer = await printer_factory()
-    person = Customer(name="Ivan Petrenko", kind="person")
+    person = Customer(name="Ivan Petrenko", kind="private")
     db_session.add(person)
     await db_session.flush()
     order = Project(name="Gift order", customer_id=person.id)
@@ -185,7 +185,7 @@ async def test_customer_person_name_hidden_without_personal(db_session, printer_
     await db_session.commit()
 
     result, [row] = await rows(db_session)
-    assert row["customer"] == {"id": person.id, "code": f"CU-{person.id:04d}", "name": None, "kind": "person"}
+    assert row["customer"] == {"id": person.id, "code": f"CU-{person.id:04d}", "name": None, "kind": "private"}
     assert row["order"]["name"] == "Gift order"
     assert "personal_data_hidden" in result.warnings
 
