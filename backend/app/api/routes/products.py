@@ -206,6 +206,7 @@ from backend.app.services.product_files import (
     safe_attachment_name,
     sorted_attachments,
 )
+from backend.app.services.product_listing import plates_count
 from backend.app.services.product_sync import apply_folder_products, is_plan_eligible, sync_product_for_file
 from backend.app.services.stock_views import movement_out, orders_of_lines
 from backend.app.utils.http import build_content_disposition
@@ -242,24 +243,8 @@ async def _lines_count(db: AsyncSession, product_id: int) -> int:
     ).scalar() or 0
 
 
-async def _plates_count(db: AsyncSession, product_ids: list[int]) -> dict[int, int]:
-    """Plates per product, counting only those a printer could still be sent.
-
-    ⚠️ NOT ``len(product.plates)``. A trashed file is restorable, so its
-    ``product_plates`` rows stay — and ``recipes_for_product`` (which is what
-    ``GET /plates`` lists and what the plan engine offers) drops them. Counting
-    the links instead made the card promise plates the plate list did not show.
-    One grouped query, so the list endpoint pays for it once.
-    """
-    if not product_ids:
-        return {}
-    rows = await db.execute(
-        select(ProductPlate.product_id, func.count(ProductPlate.id))
-        .join(LibraryFile, LibraryFile.id == ProductPlate.library_file_id)
-        .where(ProductPlate.product_id.in_(product_ids), LibraryFile.deleted_at.is_(None))
-        .group_by(ProductPlate.product_id)
-    )
-    return dict(rows.all())
+# The catalog's plate count lives in a service; the MCP reports read the same one.
+_plates_count = plates_count
 
 
 async def _timestamps(db: AsyncSession, product: Product) -> tuple[datetime, datetime]:

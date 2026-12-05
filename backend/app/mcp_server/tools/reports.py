@@ -7,7 +7,7 @@ prints but never reads figures summed across printers (orders, customers).
 
 from backend.app.mcp_server.tools import Tool
 from backend.app.services.farm_diagnostics.access import DiagnosticError
-from backend.app.services.mcp_reads import filament, prints, prints_aggregate
+from backend.app.services.mcp_reads import catalog, filament, prints, prints_aggregate
 
 PRINTS = ("printers:read", "archives:read_all", "stats:read")
 ORDERS = ("orders:read", "archives:read_all")
@@ -42,6 +42,17 @@ TOOLS = (
         "Group the spool usage journal (built-in or the local Spoolman journal, by inventory mode) by spool, "
         "material, brand, colour, printer and period: grams and cost per spool, not per print.",
         filament.SpoolUsageInput,
+    ),
+    Tool(
+        "bamdude_list_products",
+        "List catalog products found by name, SKU or code (PR-…): category, origin, SKU, part, plate and SKU counts.",
+        catalog.ProductsInput,
+    ),
+    Tool(
+        "bamdude_get_product",
+        "Read one product: parts (kind, quantity per unit, price of purchased ones), printable plates with the parts "
+        "each yields, variant groups and SKUs.",
+        catalog.ProductIdInput,
     ),
 )
 
@@ -101,6 +112,8 @@ READERS = {
     "bamdude_aggregate_prints": prints_aggregate.aggregate_prints,
     "bamdude_list_spools": filament.list_spools,
     "bamdude_aggregate_spool_usage": filament.aggregate_spool_usage,
+    "bamdude_list_products": catalog.list_products,
+    "bamdude_get_product": catalog.get_product,
 }
 
 
