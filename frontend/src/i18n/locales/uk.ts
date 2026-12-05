@@ -5357,6 +5357,8 @@ export default {
       not_attempted: 'не пробували',
       busy: 'принтер був зайнятий',
       cancelled: 'скасовано',
+      build_failed: 'не вдалося зібрати',
+      build_timeout: 'збирання тривало задовго',
       other: 'помилка',
     },
     close: {
@@ -6132,6 +6134,8 @@ export default {
     supportBundleDescription: 'Завантажити системну інформацію та логи у ZIP-файлі',
     enableDebugFirst: 'Спочатку увімкніть налагоджувальне логування',
     bundleGenerating: 'Генерування пакета...',
+    bundleNotBuilt: 'Пакет підтримки не зібрано.',
+    bundleStartFailed: 'Не вдалося почати збирання пакета підтримки.',
     bundleStepConnection: 'Виконання перевірок підключення принтерів',
     bundleStepVirtualPrinters: 'Виконання перевірок налаштування віртуальних принтерів',
     bundleStepLogScan: 'Сканування нещодавніх логів на відомі проблеми',

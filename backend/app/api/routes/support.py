@@ -1771,26 +1771,10 @@ def _bundle_response(pack, filename: str) -> StreamingResponse:
     return _PackResponse(pack, filename)
 
 
-@router.get("/bundle")
-async def generate_support_bundle(
-    request: Request = None,
-    mqtt_printer_ids: str = "",
-    _: User | None = RequirePermission(Permission.SETTINGS_READ),
-    creds: RequestCredentials = Depends(request_credentials),
-):
-    """Generate a support bundle ZIP file for issue reporting.
-
-    The same pack the bug report uploads (``services/support_pack.py``): sanitized
-    support info, push statuses and the last 24 hours of log. ``mqtt_printer_ids``
-    is a comma-separated list of printers whose MQTT recording should be attached.
-    Empty by default and never implied: those files are the only unsanitised thing
-    this ZIP can contain, and only this manual download may carry them.
-    """
-    from backend.app.services.support_pack import PackBusy, build_support_pack
-
+async def require_debug_logging() -> None:
+    """A bundle (download or job) is built only while debug logging is on: it is the log that matters."""
     async with async_session() as db:
         enabled, _enabled_at = await _get_debug_setting(db)
-
     if not enabled:
         raise HTTPException(
             status_code=400,
@@ -1798,15 +1782,44 @@ async def generate_support_bundle(
             "Please enable debug logging, reproduce the issue, then generate the bundle.",
         )
 
-    allowed, scope = await _print_state_access(request, creds)
 
-    # Anything unparseable is ignored rather than a 400: a bad query parameter
-    # must not stand between somebody and their support bundle.
-    requested_mqtt_ids: list[int] = []
-    for token in mqtt_printer_ids.split(","):
-        token = token.strip()
-        if token.isdigit():
-            requested_mqtt_ids.append(int(token))
+def requested_mqtt_printer_ids(raw: str) -> list[int]:
+    """The printers whose MQTT recording a bundle attaches: a comma-separated list, anything unparseable ignored.
+
+    Not a 400: a bad query parameter must not stand between somebody and their
+    support bundle. The printer-scope gate already read the same list.
+    """
+    return [int(token) for token in (t.strip() for t in raw.split(",")) if token.isdigit()]
+
+
+def bundle_filename() -> str:
+    return f"bamdude-support-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
+
+
+@router.get("/bundle")
+async def generate_support_bundle(
+    request: Request = None,
+    mqtt_printer_ids: str = "",
+    _: User | None = RequirePermission(Permission.SETTINGS_READ),
+    creds: RequestCredentials = Depends(request_credentials),
+):
+    """Generate a support bundle ZIP file for issue reporting, in one request.
+
+    The same pack the bug report uploads (``services/support_pack.py``): sanitized
+    support info, push statuses and the last 24 hours of log. ``mqtt_printer_ids``
+    is a comma-separated list of printers whose MQTT recording should be attached.
+    Empty by default and never implied: those files are the only unsanitised thing
+    this ZIP can contain, and only the manual download may carry them.
+
+    Kept for API clients. The page builds the bundle as a download job
+    (``POST /support/bundle-jobs``): a build of minutes held in one request is cut
+    by a reverse proxy's timeout.
+    """
+    from backend.app.services.support_pack import PackBusy, build_support_pack
+
+    await require_debug_logging()
+    allowed, scope = await _print_state_access(request, creds)
+    requested_mqtt_ids = requested_mqtt_printer_ids(mqtt_printer_ids)
 
     try:
         # No ZIP cap here: the relay's limit is the upload's, and the log window's raw cap still bounds this one.
@@ -1824,7 +1837,7 @@ async def generate_support_bundle(
     except LogReadDeadlineExceeded:
         raise HTTPException(503, "Building the support bundle took too long. Try again later.") from None
 
-    filename = f"bamdude-support-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
+    filename = bundle_filename()
     logger.info("Generated support bundle: %s", filename)
     return _bundle_response(pack, filename)
 

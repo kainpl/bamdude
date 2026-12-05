@@ -18,11 +18,17 @@ refused (:class:`PackTooLarge`): the newest entries are what stays.
 One pack is built at a time (:class:`PackBusy` otherwise), on its own worker
 thread — never the log viewer's slot, which a whole day of DEBUG log would hold
 for minutes.
+
+The manual download is a download job (``services/media_downloads``, kind
+``support``): :func:`bundle_source` builds the pack as the job's one file, so the
+page follows the job and saves the result by a one-time URL instead of holding a
+request open for minutes, which a reverse proxy cuts off.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -43,6 +49,11 @@ from backend.app.services.log_reader import _file_context
 from backend.app.services.log_window import LogWindow, write_log_window
 
 logger = logging.getLogger(__name__)
+
+#: How long a bundle job waits before it asks again for a build slot a bug report's upload holds.
+_BUSY_WAIT_SECONDS = 2.0
+#: How often a build in progress looks whether its job was asked to stop.
+_STOP_POLL_SECONDS = 0.2
 
 PACK_MARKER = ".bamdude-support-pack"
 PACK_NAME = "support-pack.zip"
@@ -288,3 +299,87 @@ async def build_support_pack(
         _window_json(pack.log_window),
     )
     return pack
+
+
+async def _until_built(build: asyncio.Future, stop: threading.Event) -> SupportPack | None:
+    """The build's pack, or None once ``stop`` is set (the build is then cancelled and awaited)."""
+    try:
+        while True:
+            done, _ = await asyncio.wait({build}, timeout=_STOP_POLL_SECONDS)
+            if done:
+                return build.result()
+            if stop.is_set():
+                break
+    except asyncio.CancelledError:
+        build.cancel()
+        raise
+    build.cancel()
+    with contextlib.suppress(BaseException):
+        await build
+    return None
+
+
+async def _pause(seconds: float, stop: threading.Event) -> None:
+    deadline = time.monotonic() + seconds
+    while not stop.is_set() and time.monotonic() < deadline:
+        await asyncio.sleep(min(_STOP_POLL_SECONDS, max(0.0, deadline - time.monotonic())))
+
+
+def bundle_source(
+    *,
+    name: str,
+    print_state_allowed: bool,
+    print_state_scope: frozenset | None,
+    mqtt_printer_ids: Sequence[int],
+):
+    """The manual bundle as a download job's one file: built when the job runs, then copied into its scratch.
+
+    A build slot a bug report's upload holds is waited for; a build that fails is
+    the file's failure (``build_timeout`` past its deadline, ``build_failed``
+    otherwise), so the job fails with nothing to save. A stop asked for by the
+    job cancels the build. The pack's own directory goes whatever happens.
+    """
+    from backend.app.services.log_reader import LogReadDeadlineExceeded  # noqa: PLC0415
+    from backend.app.services.media_downloads import Source, local_source  # noqa: PLC0415
+    from backend.app.services.printer_files.base import TRANSFER_CANCELLED, TransferOutcome  # noqa: PLC0415
+
+    async def fetch(destination: Path, *, byte_budget, reserve_bytes, progress, stop) -> TransferOutcome:
+        pack: SupportPack | None = None
+        try:
+            while True:
+                if stop.is_set():
+                    return TransferOutcome(TRANSFER_CANCELLED, reason="cancelled")
+                build = asyncio.ensure_future(
+                    build_support_pack(
+                        purpose="download",
+                        print_state_allowed=print_state_allowed,
+                        print_state_scope=print_state_scope,
+                        mqtt_printer_ids=mqtt_printer_ids,
+                        # No ZIP cap: the relay's limit is the upload's; the log window's raw cap bounds this one.
+                        max_zip_bytes=None,
+                    )
+                )
+                try:
+                    pack = await _until_built(build, stop)
+                except PackBusy:
+                    await _pause(_BUSY_WAIT_SECONDS, stop)
+                    continue
+                except LogReadDeadlineExceeded:
+                    logger.warning("Support bundle: the build ran past its deadline")
+                    return TransferOutcome("build_timeout", reason="deadline")
+                except Exception:
+                    logger.warning("Support bundle: the build failed", exc_info=True)
+                    return TransferOutcome("build_failed", reason="error")
+                if pack is None:
+                    return TransferOutcome(TRANSFER_CANCELLED, reason="cancelled")
+                break
+            logger.info("Support bundle built (%d bytes)", pack.size)
+            copy = local_source(pack.path, name=name, advisory_size=pack.size)
+            return await copy.fetch(
+                destination, byte_budget=byte_budget, reserve_bytes=reserve_bytes, progress=progress, stop=stop
+            )
+        finally:
+            if pack is not None:
+                await asyncio.to_thread(discard, pack)
+
+    return Source(name, fetch, None, "local")

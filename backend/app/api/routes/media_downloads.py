@@ -28,6 +28,10 @@ neither the file nor its state. Both doors always answer the whole file (200,
 
 A failure on the native door before the headers is ``download-failed.txt`` with
 a safe sentence, not JSON saved under the archive's name.
+
+The support bundle is a job too (kind ``support``): its one file is built when
+the job runs (``support_pack.bundle_source``). It has no header door; an API
+client keeps the one-request ``GET /support/bundle``.
 """
 
 from __future__ import annotations
@@ -258,7 +262,8 @@ def _headers_only(request: Request) -> None:
 
 
 def _media_type(job: DownloadJob) -> str:
-    if job.as_zip:
+    # A .zip is application/zip on every host (Windows maps it to x-zip-compressed).
+    if job.as_zip or job.filename.lower().endswith(".zip"):
         return "application/zip"
     from mimetypes import guess_type
 
@@ -506,6 +511,76 @@ async def redeem_download_grant(
     except HTTPException as exc:
         raise NativeDownloadFailure(exc.status_code, exc.detail, exc.headers) from None
     return _NativeDelivery(response, request)
+
+
+# -- the support bundle ------------------------------------------------------------------
+#
+# A bundle of a day of DEBUG log takes minutes to build; the page starts this job and
+# saves the ready ZIP by a one-time URL. Same right as the one-request download
+# (``settings:read``); the printer-scope gate reads ``mqtt_printer_ids`` on this path too.
+
+_SUPPORT = "support"
+
+
+def _support_descriptor(request: Request) -> LiveDescriptor:
+    return LiveDescriptor(_capture(request), (Permission.SETTINGS_READ.value,))
+
+
+@router.post("/support/bundle-jobs", status_code=202)
+async def create_support_bundle_job(
+    request: Request,
+    mqtt_printer_ids: str = "",
+    _=RequirePermission(Permission.SETTINGS_READ),
+    creds: RequestCredentials = Depends(request_credentials),
+):
+    """Start building the support bundle. Answers at once; poll the job, then mint its URL."""
+    from backend.app.api.routes import support as support_routes
+    from backend.app.services.support_pack import bundle_source
+
+    await support_routes.require_debug_logging()
+    allowed, scope = await support_routes._print_state_access(request, creds)
+    filename = support_routes.bundle_filename()
+    source = bundle_source(
+        name=filename,
+        print_state_allowed=allowed,
+        print_state_scope=scope,
+        mqtt_printer_ids=support_routes.requested_mqtt_printer_ids(mqtt_printer_ids),
+    )
+    try:
+        job = await media_download_runtime.create(
+            JobScope(_SUPPORT, 0, _support_descriptor(request)), [source], as_zip=False, filename=filename
+        )
+    except DownloadRefused as exc:
+        raise _refusal(exc) from None
+    return job.status()
+
+
+@router.get("/support/bundle-jobs")
+async def list_support_bundle_jobs(request: Request, _=RequirePermission(Permission.SETTINGS_READ)):
+    """The caller's own bundle jobs — what a reopened page picks up again."""
+    return {"jobs": await _own_jobs(request, _SUPPORT, 0)}
+
+
+@router.get("/support/bundle-jobs/{job_id}")
+async def get_support_bundle_job(job_id: str, request: Request, _=RequirePermission(Permission.SETTINGS_READ)):
+    return (await _own_job(request, job_id, _SUPPORT, 0)).status()
+
+
+@router.delete("/support/bundle-jobs/{job_id}")
+async def cancel_support_bundle_job(job_id: str, request: Request, _=RequirePermission(Permission.SETTINGS_READ)):
+    return _cancel_or_discard(await _own_job(request, job_id, _SUPPORT, 0))
+
+
+@router.post("/support/bundle-jobs/{job_id}/download-token")
+async def mint_support_bundle_token(
+    job_id: str,
+    request: Request,
+    body: TokenRequest | None = None,
+    _=RequirePermission(Permission.SETTINGS_READ),
+):
+    """A one-time URL for the browser to save the ready bundle. Browser sessions only."""
+    job = await _own_job(request, job_id, _SUPPORT, 0)
+    return await _mint(request, job, accept_partial=bool(body and body.accept_partial))
 
 
 # -- an archive's videos -----------------------------------------------------------------

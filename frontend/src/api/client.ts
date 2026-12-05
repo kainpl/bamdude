@@ -1467,7 +1467,7 @@ export interface DownloadJobFailure {
 }
 export interface DownloadJob {
   job_id: string;
-  kind: 'printer' | 'archive';
+  kind: 'printer' | 'archive' | 'support';
   phase: DownloadJobPhase;
   as_zip: boolean;
   filename: string;
@@ -18247,38 +18247,28 @@ export const supportApi = {
       body: JSON.stringify({ enabled }),
     }),
 
-  /** Download the support bundle.
+  /** Start building the support bundle on the server: a download job (kind ``support``).
    *
+   * A day of DEBUG log can take minutes to pack, longer than a reverse proxy
+   * keeps one request open; the page follows the job and saves the ready ZIP
+   * through the browser's own download (``mintSupportBundleUrl``).
    * ``mqttPrinterIds`` attaches those printers' MQTT recordings. Empty by
    * default and never implied: unlike everything else in the ZIP those files
    * are raw, carrying the printer's serial and LAN addresses.
    */
-  downloadSupportBundle: async (mqttPrinterIds: number[] = []) => {
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
+  createSupportBundleJob: (mqttPrinterIds: number[] = []) => {
     const query = mqttPrinterIds.length ? `?mqtt_printer_ids=${mqttPrinterIds.join(',')}` : '';
-    const response = await fetch(`${API_BASE}/support/bundle${query}`, { headers });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    // Get filename from Content-Disposition header or use default
-    const disposition = response.headers.get('Content-Disposition');
-    const filename = parseContentDispositionFilename(disposition) || 'bamdude-support.zip';
-
-    // Download the blob
-    const blob = await response.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.URL.revokeObjectURL(url);
+    return request<DownloadJob>(`/support/bundle-jobs${query}`, { method: 'POST' });
   },
+  listSupportBundleJobs: () => request<{ jobs: DownloadJob[] }>('/support/bundle-jobs'),
+  getSupportBundleJob: (jobId: string) => request<DownloadJob>(`/support/bundle-jobs/${jobId}`),
+  cancelSupportBundleJob: (jobId: string) =>
+    request<DownloadJob>(`/support/bundle-jobs/${jobId}`, { method: 'DELETE' }),
+  mintSupportBundleUrl: (jobId: string, acceptPartial = false) =>
+    request<DownloadUrl>(`/support/bundle-jobs/${jobId}/download-token`, {
+      method: 'POST',
+      body: JSON.stringify({ accept_partial: acceptPartial }),
+    }),
 
   getLogs: (params?: { limit?: number; level?: string; search?: string }) => {
     const searchParams = new URLSearchParams();

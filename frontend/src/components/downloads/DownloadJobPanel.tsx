@@ -14,6 +14,10 @@ interface DownloadJobPanelProps {
   onSave: (acceptPartial: boolean) => void;
   /** Drop a finished job from the dialog (and, for a ready one, from the server). */
   onDismiss: () => void;
+  /** Where the panel sits; a dialog's inset by default. */
+  className?: string;
+  /** A failed job in the caller's own words (a job that builds its file, not one reading a printer's). */
+  failedMessage?: string | null;
 }
 
 const KNOWN_FILE_STATUSES = [
@@ -25,6 +29,8 @@ const KNOWN_FILE_STATUSES = [
   'not_attempted',
   'busy',
   'cancelled',
+  'build_failed',
+  'build_timeout',
 ];
 
 function FailureList({ failures }: { failures: DownloadJobFailure[] }) {
@@ -53,7 +59,17 @@ function FailureList({ failures }: { failures: DownloadJobFailure[] }) {
  * phase. The phase is the server's: "cancelling" stays until the server says
  * the transfer has stopped.
  */
-export function DownloadJobPanel({ job, lost, saving, saveError, onCancel, onSave, onDismiss }: DownloadJobPanelProps) {
+export function DownloadJobPanel({
+  job,
+  lost,
+  saving,
+  saveError,
+  onCancel,
+  onSave,
+  onDismiss,
+  className = 'mx-4 mb-3',
+  failedMessage = null,
+}: DownloadJobPanelProps) {
   const { t } = useTranslation();
   const phase = lost ? 'expired' : job.phase;
   const done = job.succeeded + job.failed;
@@ -64,7 +80,7 @@ export function DownloadJobPanel({ job, lost, saving, saveError, onCancel, onSav
 
   return (
     <div
-      className="mx-4 mb-3 rounded-lg border border-bambu-dark-tertiary bg-bambu-dark p-3 text-sm"
+      className={`${className} rounded-lg border border-bambu-dark-tertiary bg-bambu-dark p-3 text-sm`}
       role="status"
       aria-live="polite"
       data-testid="download-job"
@@ -151,7 +167,7 @@ export function DownloadJobPanel({ job, lost, saving, saveError, onCancel, onSav
               <span>
                 {phase === 'cancelled' && t('downloads.cancelled')}
                 {phase === 'expired' && t('downloads.expired')}
-                {phase === 'failed' && t(`downloads.errors.${job.error ?? 'internal'}`)}
+                {phase === 'failed' && (failedMessage ?? t(`downloads.errors.${job.error ?? 'internal'}`))}
               </span>
             </div>
             <Button variant="secondary" size="sm" onClick={onDismiss}>

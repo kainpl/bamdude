@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -32,6 +32,8 @@ import {
 import { api, supportApi, type Printer as PrinterModel } from '../api/client';
 import { Card } from '../components/Card';
 import { LogViewer } from '../components/LogViewer';
+import { DownloadJobPanel } from '../components/downloads/DownloadJobPanel';
+import { isTerminal, useDownloadJob, type DownloadJobApi } from '../components/downloads/useDownloadJob';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { ConnectionDiagnosticModal } from '../components/ConnectionDiagnostic';
 import { SystemHealthPanel } from '../components/SystemHealthPanel';
@@ -118,7 +120,7 @@ export function SystemInfoPage() {
   const { data: zigbeeDevices } = useQuery({ queryKey: ['zigbee-devices'], queryFn: api.getZigbeeDevices });
   const queryClient = useQueryClient();
   const [bundleError, setBundleError] = useState<string | null>(null);
-  const [bundleDownloading, setBundleDownloading] = useState(false);
+  const [bundleStarting, setBundleStarting] = useState(false);
   const [debugToggling, setDebugToggling] = useState(false);
   const [diagnosticPrinter, setDiagnosticPrinter] = useState<PrinterModel | null>(null);
 
@@ -195,16 +197,60 @@ export function SystemInfoPage() {
   // status round-trip per printer.
   const recordingPrinters = printersForMqtt.filter((p) => p.mqtt_recording);
 
+  // The bundle is built by a download job on the server: a day of DEBUG log can
+  // take minutes to pack, longer than a reverse proxy keeps one request open.
+  // The page follows the job and saves the ready ZIP through the browser's own
+  // download; the file never passes through JavaScript.
+  const bundleApi = useMemo<DownloadJobApi>(
+    () => ({
+      get: supportApi.getSupportBundleJob,
+      cancel: supportApi.cancelSupportBundleJob,
+      mint: supportApi.mintSupportBundleUrl,
+    }),
+    [],
+  );
+  const bundleJob = useDownloadJob(bundleApi);
+  const adoptBundle = bundleJob.adopt;
+  // A bundle started before the page was left is found again — shown, never saved by itself.
+  useEffect(() => {
+    let ignore = false;
+    supportApi
+      .listSupportBundleJobs()
+      .then(({ jobs }) => {
+        if (ignore) return;
+        const current = [...jobs]
+          .reverse()
+          .find((job) => job.phase === 'queued' || job.phase === 'preparing' || job.phase === 'cancelling' || job.phase === 'ready');
+        if (current) adoptBundle(current);
+      })
+      .catch(() => {
+        // Nothing to pick up.
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [adoptBundle]);
+  const bundleBuilding = bundleStarting || (bundleJob.job !== null && !bundleJob.lost && !isTerminal(bundleJob.job));
+
   const handleDownloadBundle = async () => {
     setBundleError(null);
-    setBundleDownloading(true);
+    setBundleStarting(true);
     try {
-      await supportApi.downloadSupportBundle(selectedMqttPrinters);
+      const created = await supportApi.createSupportBundleJob(selectedMqttPrinters);
+      bundleJob.adopt(created, { autoSave: true });
     } catch (err) {
-      setBundleError(err instanceof Error ? err.message : 'Failed to download support bundle');
+      setBundleError(err instanceof Error ? err.message : t('support.bundleStartFailed'));
     } finally {
-      setBundleDownloading(false);
+      setBundleStarting(false);
     }
+  };
+
+  const dismissBundle = () => {
+    const job = bundleJob.job;
+    if (job && job.phase === 'ready' && !bundleJob.lost) {
+      void supportApi.cancelSupportBundleJob(job.job_id).catch(() => {});
+    }
+    bundleJob.adopt(null);
   };
 
   // ⚠️ The title and the Refresh button are drawn before the numbers arrive,
@@ -373,12 +419,12 @@ export function SystemInfoPage() {
             </div>
             <button
               onClick={handleDownloadBundle}
-              disabled={bundleDownloading || !debugLoggingState?.enabled}
+              disabled={bundleBuilding || !debugLoggingState?.enabled}
               className="px-4 py-2 rounded-lg font-medium bg-bambu-green/20 text-bambu-green hover:bg-bambu-green/30 transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
               title={!debugLoggingState?.enabled ? t('support.enableDebugFirst', 'Enable debug logging first') : undefined}
             >
-              {bundleDownloading && <Loader2 className="w-4 h-4 animate-spin" />}
-              {bundleDownloading
+              {bundleBuilding && <Loader2 className="w-4 h-4 animate-spin" />}
+              {bundleBuilding
                 ? t('support.bundleGenerating', 'Generating...')
                 : t('common.download', 'Download')}
             </button>
@@ -411,11 +457,26 @@ export function SystemInfoPage() {
             </div>
           )}
 
+          {/* The job: its phase, Cancel while it builds, Save once it is ready. */}
+          {bundleJob.job && (
+            <DownloadJobPanel
+              job={bundleJob.job}
+              lost={bundleJob.lost}
+              saving={bundleJob.saving}
+              saveError={bundleJob.saveError}
+              onCancel={() => void bundleJob.cancel()}
+              onSave={(acceptPartial) => void bundleJob.save(acceptPartial)}
+              onDismiss={dismissBundle}
+              className=""
+              failedMessage={bundleJob.job.error === 'nothing_downloaded' ? t('support.bundleNotBuilt') : null}
+            />
+          )}
+
           {/* Progress indicator — bundle generation now runs connection +
               virtual-printer diagnostics and the log-health scan before
               writing the ZIP (#1506 follow-up), so the wait is longer than
               a pure file-export. List what's running so it's not opaque. */}
-          {bundleDownloading && (
+          {bundleBuilding && (
             <div className="p-3 bg-bambu-dark-tertiary/40 rounded-lg space-y-1">
               <p className="text-sm font-medium text-white flex items-center gap-2">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-bambu-green" />

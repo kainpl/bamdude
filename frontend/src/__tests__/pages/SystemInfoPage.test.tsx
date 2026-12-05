@@ -3,10 +3,11 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { render } from '../utils';
 import { SystemInfoPage } from '../../pages/SystemInfoPage';
-import { api } from '../../api/client';
+import { api, supportApi, type DownloadJob } from '../../api/client';
+import { startNativeDownload } from '../../utils/nativeDownload';
 import i18n from '../../i18n';
 
 // Mock the API client
@@ -33,9 +34,23 @@ vi.mock('../../api/client', () => ({
   supportApi: {
     getDebugLoggingState: vi.fn().mockResolvedValue({ enabled: false, enabled_at: null, duration_seconds: null }),
     setDebugLogging: vi.fn().mockResolvedValue({ enabled: true, enabled_at: new Date().toISOString(), duration_seconds: 0 }),
-    downloadSupportBundle: vi.fn().mockResolvedValue(undefined),
+    createSupportBundleJob: vi.fn(),
+    listSupportBundleJobs: vi.fn().mockResolvedValue({ jobs: [] }),
+    getSupportBundleJob: vi.fn(),
+    cancelSupportBundleJob: vi.fn(),
+    mintSupportBundleUrl: vi.fn(),
   },
+  ApiError: class ApiError extends Error {
+    status: number;
+    constructor(status: number, message: string) {
+      super(message);
+      this.status = status;
+    }
+  },
+  DOWNLOAD_JOB_TERMINAL: ['ready', 'failed', 'cancelled', 'expired'],
 }));
+
+vi.mock('../../utils/nativeDownload', () => ({ startNativeDownload: vi.fn() }));
 
 /** GET /system/database — a healthy bundled PostgreSQL with one slow query. */
 const mockDbHealth = {
@@ -733,5 +748,95 @@ describe('SystemInfoPage Zigbee diagnostics', () => {
       render(<SystemInfoPage />);
       expect(await screen.findByText(/size_bytes/)).toBeInTheDocument();
     });
+  });
+});
+
+describe('SystemInfoPage support bundle', () => {
+  /**
+   * A day of DEBUG log takes minutes to pack; one request held open that long
+   * is cut by a reverse proxy (a 504, nothing saved). The page starts a job on
+   * the server, follows it, and hands the finished ZIP to the browser's own
+   * download — the file never passes through JavaScript.
+   */
+  const job = (over: Partial<DownloadJob> = {}): DownloadJob => ({
+    job_id: 'job-1',
+    kind: 'support',
+    phase: 'preparing',
+    as_zip: false,
+    filename: 'bamdude-support-20261205-120000.zip',
+    requested: 1,
+    succeeded: 0,
+    failed: 0,
+    bytes_received: 0,
+    bytes_expected: null,
+    current: null,
+    partial: false,
+    failures: [],
+    error: null,
+    size: null,
+    expires_in: null,
+    ...over,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSystemInfo).mockResolvedValue(mockSystemInfo as never);
+    vi.mocked(api.getDatabaseHealth).mockResolvedValue(mockDbHealth);
+    vi.mocked(supportApi.getDebugLoggingState).mockResolvedValue({
+      enabled: true,
+      enabled_at: new Date().toISOString(),
+      duration_seconds: 60,
+    });
+    vi.mocked(supportApi.listSupportBundleJobs).mockResolvedValue({ jobs: [] });
+  });
+
+  it('builds the bundle as a job and saves it through a one-time URL', async () => {
+    vi.mocked(supportApi.createSupportBundleJob).mockResolvedValue(job());
+    vi.mocked(supportApi.getSupportBundleJob).mockResolvedValue(job({ phase: 'ready', succeeded: 1, size: 2048 }));
+    vi.mocked(supportApi.mintSupportBundleUrl).mockResolvedValue({ url: '/api/v1/media-downloads/g/x.zip', expires_in: 60 });
+
+    render(<SystemInfoPage />);
+    const button = await screen.findByRole('button', { name: 'Download' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+
+    await waitFor(() => expect(startNativeDownload).toHaveBeenCalledWith('/api/v1/media-downloads/g/x.zip'), {
+      timeout: 3000,
+    });
+    expect(supportApi.createSupportBundleJob).toHaveBeenCalledWith([]);
+    expect(supportApi.mintSupportBundleUrl).toHaveBeenCalledWith('job-1', false);
+  });
+
+  it('finds a bundle built while the page was closed, without saving it by itself', async () => {
+    vi.mocked(supportApi.listSupportBundleJobs).mockResolvedValue({
+      jobs: [job({ phase: 'ready', succeeded: 1, size: 2048 })],
+    });
+
+    render(<SystemInfoPage />);
+
+    expect(await screen.findByText(/bamdude-support-20261205-120000\.zip is ready/)).toBeInTheDocument();
+    expect(startNativeDownload).not.toHaveBeenCalled();
+    expect(supportApi.mintSupportBundleUrl).not.toHaveBeenCalled();
+  });
+
+  it('says that the bundle could not be built, not that a printer did not answer', async () => {
+    vi.mocked(supportApi.createSupportBundleJob).mockResolvedValue(job());
+    vi.mocked(supportApi.getSupportBundleJob).mockResolvedValue(
+      job({
+        phase: 'failed',
+        failed: 1,
+        error: 'nothing_downloaded',
+        failures: [{ name: 'bamdude-support-20261205-120000.zip', status: 'build_timeout' }],
+      }),
+    );
+
+    render(<SystemInfoPage />);
+    const button = await screen.findByRole('button', { name: 'Download' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+
+    expect(await screen.findByText(/took too long to build/, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText('The support bundle was not built.')).toBeInTheDocument();
+    expect(screen.queryByText(/could be read from the printer/)).not.toBeInTheDocument();
   });
 });

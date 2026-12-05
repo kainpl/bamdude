@@ -103,6 +103,15 @@ class TestADirectlyNamedPrinter:
 
         assert response.status_code == 403
 
+    async def test_a_bundle_job_names_each_printer_too(self, async_client, farm):
+        a, b, *_, keys = farm
+
+        response = await async_client.post(
+            f"/api/v1/support/bundle-jobs?mqtt_printer_ids={a.id}, {b.id}", headers=_as(keys["only_a"])
+        )
+
+        assert response.status_code == 403
+
     async def test_an_unrestricted_key_and_a_user_reach_every_printer(self, async_client, farm):
         _a, b, *_, keys = farm
 

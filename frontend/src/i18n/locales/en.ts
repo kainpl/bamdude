@@ -5299,6 +5299,8 @@ export default {
       not_attempted: 'not attempted',
       busy: 'the printer was busy',
       cancelled: 'cancelled',
+      build_failed: 'could not be built',
+      build_timeout: 'took too long to build',
       other: 'failed',
     },
     close: {
@@ -6074,6 +6076,8 @@ export default {
     supportBundleDescription: 'Download system info and logs as a ZIP file',
     enableDebugFirst: 'Enable debug logging first',
     bundleGenerating: 'Generating bundle...',
+    bundleNotBuilt: 'The support bundle was not built.',
+    bundleStartFailed: 'The support bundle could not be started.',
     bundleStepConnection: 'Running printer connectivity checks',
     bundleStepVirtualPrinters: 'Running virtual-printer setup checks',
     bundleStepLogScan: 'Scanning recent logs for known issues',
