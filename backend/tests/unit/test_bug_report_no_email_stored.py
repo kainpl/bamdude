@@ -1,6 +1,7 @@
-"""A bug report's e-mail address goes to the relay and is not kept here.
+"""A bug report's contacts go to the relay and are not kept here.
 
-Nothing on the installation read the stored copy (upstream 346b58ed8).
+Nothing on the installation read the stored e-mail copy (upstream 346b58ed8);
+the private contacts that replaced it travel the same way and only that way.
 """
 
 from unittest.mock import MagicMock
@@ -54,8 +55,15 @@ def stored(monkeypatch, test_engine):
     return rows, factory
 
 
-async def submit():
-    return await service.submit_report("It broke", "me@example.org", None, None)
+async def submit(contacts=None):
+    return await service.submit_report(
+        description="It broke",
+        contacts=contacts or [{"channel": "email", "value": "me@example.org"}],
+        environment_survey=None,
+        pack_requested=False,
+        screenshot_base64=None,
+        support_info=None,
+    )
 
 
 @pytest.mark.asyncio
@@ -78,7 +86,8 @@ async def test_no_outcome_stores_the_address(monkeypatch, stored, outcome):
     saved = await rows()
     assert len(saved) == 1
     assert saved[0].reporter_email is None
-    assert sent["payload"]["reporter_email"] == "me@example.org"
+    assert sent["payload"]["contacts"] == [{"channel": "email", "value": "me@example.org"}]
+    assert "reporter_email" not in sent["payload"]
 
 
 @pytest.mark.asyncio
@@ -95,3 +104,21 @@ async def test_addresses_stored_before_are_cleared_once(stored):
     saved = await rows()
     assert len(saved) == 2
     assert all(row.reporter_email is None for row in saved)
+
+
+@pytest.mark.asyncio
+async def test_contacts_not_stored_locally(monkeypatch, stored):
+    rows, _factory = stored
+    relay(monkeypatch)
+    contacts = [
+        {"channel": "phone", "value": "+380 44 000 0000"},
+        {"channel": "signal", "value": "operator.42"},
+        {"channel": "email", "value": "ops@example.org"},
+    ]
+
+    await submit(contacts)
+
+    (row,) = await rows()
+    values = [getattr(row, column.key) for column in BugReport.__table__.columns]
+    for contact in contacts:
+        assert not any(contact["value"] in str(value) for value in values if value is not None)

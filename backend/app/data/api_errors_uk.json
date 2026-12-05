@@ -1421,6 +1421,7 @@
   "This spool's filament states no weight in Spoolman": "Для філаменту цієї котушки у Spoolman не вказано ваги",
   "This Spoolman server has no native tags": "Цей сервер Spoolman не має власних міток",
   "This SQLite source is older than the supported PostgreSQL import level or has invalid migration history. Upgrade a COPY of the SQLite database to a supported BamDude version and create a new backup.": "Це джерело SQLite старіше за підтримуваний рівень імпорту в PostgreSQL або має некоректну історію міграцій. Оновіть КОПІЮ бази SQLite до підтримуваної версії BamDude та створіть нову резервну копію.",
+  "This support pack cannot be sent again.": "Цей пакет підтримки вже не можна надіслати повторно.",
   "This tag is a staggered-start group. Un-choose it under Settings → Printing → Queue & Scheduling → Staggered start first.": "Цей тег — група поетапного запуску. Спочатку зніміть його вибір у Налаштування → Друк → Черги та планування → Поетапний запуск.",
   "This thumbnail job belongs to an earlier session; read the file again": "Це завдання мініатюри належить до попереднього сеансу; оновіть файл",
   "This tool cannot take filament": "Цей інструмент не бере філамент",

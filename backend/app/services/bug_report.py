@@ -10,6 +10,8 @@ default on every install.
 import json
 import logging
 import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import ValidationError
@@ -65,12 +67,22 @@ def _check_rate_limit() -> bool:
 
 
 async def submit_report(
+    *,
     description: str,
-    reporter_email: str | None,
+    contacts: list[dict],
+    environment_survey: dict | None,
+    pack_requested: bool,
     screenshot_base64: str | None,
     support_info: dict | None,
 ) -> dict:
-    """Submit a bug report via the configured relay (default ``https://cloud.bamdude.top/api/bug-report``)."""
+    """Submit a bug report via the configured relay (default ``https://cloud.bamdude.top/api/bug-report``).
+
+    ``contacts`` go to the relay and nowhere else: not into the local row, not into
+    the public issue (the relay prints only that a contact exists). With
+    ``pack_requested`` the relay answers a one-time upload key, kept on the row
+    for the background upload (``services/bug_report_pack.py``); a relay that
+    answers none is an older one, and the pack is ``unsupported``.
+    """
     if not _check_rate_limit():
         return {
             "success": False,
@@ -99,10 +111,14 @@ async def submit_report(
     from backend.app.core.install_id import get_install_id
 
     payload: dict = {"description": description, "install_id": get_install_id()}
-    # The address travels with the report so the maintainers can answer. It is
-    # NOT kept on the local row: nothing here ever read it.
-    if reporter_email:
-        payload["reporter_email"] = reporter_email
+    # ⚠️ Never ``reporter_email``: the relay used to print it into the public
+    # issue. Contacts are private to the relay; none of them is kept here.
+    if contacts:
+        payload["contacts"] = contacts
+    if environment_survey:
+        payload["environment_survey"] = environment_survey
+    if pack_requested:
+        payload["pack_requested"] = True
     if screenshot_base64:
         payload["screenshot_base64"] = screenshot_base64
     if support_info:
@@ -167,23 +183,58 @@ async def submit_report(
     issue_number = relay_data["issue_number"]
     issue_url = relay_data["issue_url"]
 
+    pack_status = "none"
+    offer = None
+    if pack_requested:
+        offer = _pack_offer(relay_data)
+        pack_status = "pending" if offer else "unsupported"
+
     async with async_session() as db:
         report = BugReport(
             description=description,
             github_issue_number=issue_number,
             github_issue_url=issue_url,
             status="submitted",
-            email_sent=True,
+            email_sent=bool(contacts),
+            pack_status=pack_status,
         )
+        if offer:
+            report.pack_upload_url, report.pack_token, report.pack_token_expires_at = offer
         db.add(report)
         await db.commit()
+        report_id = report.id
 
     return {
         "success": True,
         "message": "Bug report submitted successfully!",
         "issue_url": issue_url,
         "issue_number": issue_number,
+        "report_id": report_id,
+        "pack_status": pack_status,
     }
+
+
+def _pack_offer(relay_data: dict) -> tuple[str, str, datetime] | None:
+    """The relay's upload grant, if it made one this install may use.
+
+    The pack goes only where the relay says, and only over https — or, for a
+    self-hosted relay on plain http, to the relay's own origin. A grant without a
+    usable URL is treated as no grant: the pack is not sent anywhere else.
+    """
+    url, token = relay_data.get("pack_upload_url"), relay_data.get("pack_token")
+    if not isinstance(url, str) or not isinstance(token, str) or not url or not token or len(token) > 100:
+        return None
+    target, relay = urlsplit(url), urlsplit(BUG_REPORT_RELAY_URL or "")
+    same_origin = (target.scheme, target.netloc) == (relay.scheme, relay.netloc)
+    if not target.netloc or len(url) > 500 or not (target.scheme == "https" or same_origin):
+        logger.warning("Bug-report relay offered a pack URL this install will not use")
+        return None
+    try:
+        expires = datetime.fromisoformat(str(relay_data.get("pack_token_expires_at")).replace("Z", "+00:00"))
+        expires = expires.astimezone(timezone.utc).replace(tzinfo=None)
+    except ValueError:
+        expires = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=24)
+    return url, token, expires
 
 
 def _status_from_issue(state: str, state_reason: str | None) -> str | None:

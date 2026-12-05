@@ -57,7 +57,9 @@ async def test_the_payload_carries_a_top_level_install_id(monkeypatch):
     with patch("backend.app.core.install_id.get_install_id", return_value=INSTALL_ID):
         await bug_report.submit_report(
             description="it broke",
-            reporter_email=None,
+            contacts=[],
+            environment_survey=None,
+            pack_requested=False,
             screenshot_base64=None,
             support_info={"app": {"install_id": INSTALL_ID}},
         )
@@ -73,7 +75,9 @@ async def test_the_id_is_sent_even_without_support_info(monkeypatch):
     with patch("backend.app.core.install_id.get_install_id", return_value=INSTALL_ID):
         await bug_report.submit_report(
             description="it broke",
-            reporter_email=None,
+            contacts=[],
+            environment_survey=None,
+            pack_requested=False,
             screenshot_base64=None,
             support_info=None,
         )

@@ -13193,12 +13193,17 @@ async def _application_lifespan(app: FastAPI):
     # Restore debug logging state from previous session
     await init_debug_logging()
 
-    # A build cut short by a crash leaves its marked support-pack directory behind.
+    # A build or upload cut short by a stop leaves its marked support-pack directory and a
+    # pending/uploading report behind: the directory goes, the report becomes retryable.
     try:
+        from backend.app.services.bug_report_pack import pack_uploader
         from backend.app.services.support_pack import sweep_stale
 
         if removed := sweep_stale():
             logging.info("Removed %d support pack(s) left by an interrupted build", removed)
+        async with async_session() as db:
+            if interrupted := await pack_uploader.mark_interrupted(db):
+                logging.info("Marked %d bug-report pack upload(s) as interrupted", interrupted)
     except Exception as e:
         logging.warning("Failed to sweep stale support packs: %s", e)
 
@@ -14025,6 +14030,9 @@ async def _application_lifespan(app: FastAPI):
     await asyncio.gather(app.state.print_scheduler_task, app.state.auto_queue_scheduler_task, return_exceptions=True)
     stock_forecast_alerts.stop()
     await background_dispatch.stop()
+    from backend.app.services.bug_report_pack import pack_uploader
+
+    await pack_uploader.stop()
     from backend.app.services.macro_trigger import stop_event_macro_tasks
     from backend.app.services.print_completion_tasks import stop_print_completion_tasks
 
