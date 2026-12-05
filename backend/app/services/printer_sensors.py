@@ -108,25 +108,45 @@ async def printer_sensor_lines(db: AsyncSession, printer_id: int) -> list[Sensor
     sensor must not look like no sensor. The alarm is the per-target state the alert loop keeps:
     the binding's own row for a bound sensor, the sensor's threshold for an old unbound row.
     """
-    from backend.app.api.routes import zigbee as zigbee_routes
+    # Imported here: the builder pulls in the Zigbee coordinator, which the bot's import need not.
+    from backend.app.services.zigbee import sensor_entries as zigbee_entries
 
     picked = await _zigbee_of(db, printer_id)
-    entries = await zigbee_routes.sensor_entries(db, [(row, [binding] if binding else []) for row, binding in picked])
+    entries = await zigbee_entries.sensor_entries(db, [(row, [binding] if binding else []) for row, binding in picked])
 
     binding_ids = [binding.id for _row, binding in picked if binding is not None]
     legacy_ids = [row.id for row, binding in picked if binding is None]
     binding_alarms = set()
     if binding_ids:
-        binding_alarms = set(
+        # ⚠️ An inherited state counts only while its rule exists: deleting the sensor's rule
+        # leaves the binding's state row behind, and the alert loop never visits that quantity
+        # again — the state would stay «above» for ever.
+        sensor_of = {binding.id: row.id for row, binding in picked if binding is not None}
+        defaults = set(
             (
                 await db.execute(
-                    select(SmartSensorBindingThreshold.binding_id, SmartSensorBindingThreshold.kind).where(
+                    select(SmartSensorThreshold.sensor_id, SmartSensorThreshold.kind).where(
+                        SmartSensorThreshold.sensor_id.in_(set(sensor_of.values()))
+                    )
+                )
+            ).all()
+        )
+        binding_alarms = {
+            (binding_id, kind)
+            for binding_id, kind, custom in (
+                await db.execute(
+                    select(
+                        SmartSensorBindingThreshold.binding_id,
+                        SmartSensorBindingThreshold.kind,
+                        SmartSensorBindingThreshold.custom,
+                    ).where(
                         SmartSensorBindingThreshold.binding_id.in_(binding_ids),
                         SmartSensorBindingThreshold.state != OK,
                     )
                 )
             ).all()
-        )
+            if custom or (sensor_of[binding_id], kind) in defaults
+        }
     sensor_alarms = set()
     if legacy_ids:
         sensor_alarms = set(

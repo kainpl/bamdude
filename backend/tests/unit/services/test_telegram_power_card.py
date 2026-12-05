@@ -249,6 +249,50 @@ async def test_sensors_without_the_right_give_no_button(printer, summaries, sens
     assert await power.card_power_parts(p, Chat({"smart_plugs:read"}), "en") == (None, [], [])
 
 
+async def test_a_failing_power_reader_does_not_break_the_card(
+    printer, smart_plug_factory, summaries, monkeypatch, caplog
+):
+    """The card carries Pause and Stop; a thermometer integration that throws must not take them."""
+    p = await printer(connected=True)
+    await smart_plug_factory(name="Mains", printer_id=p["id"], controls_printer_power=True)
+    monkeypatch.setattr(power, "printer_sensor_lines", AsyncMock(side_effect=RuntimeError("sensor bug")))
+
+    text, rows = await _card(p["id"], Chat())
+
+    assert "*X1C\\-03*" in text
+    assert "Power" not in text
+    assert not [d for d in _datas(rows) if d.startswith("power:")]
+    assert any("sensor bug" in (r.exc_text or "") or r.exc_info for r in caplog.records)
+
+
+async def test_a_polled_mains_known_on_by_its_last_switch_offers_no_power_on(
+    printer, smart_plug_factory, sensors, monkeypatch
+):
+    """Tasmota, REST and HA readings carry no relay state; the last switch or live read does."""
+    from datetime import datetime, timezone
+
+    from backend.app.services import plug_power_summary
+    from backend.app.services.measurement_buffer import MeasurementBuffer
+
+    buffer = MeasurementBuffer()
+    monkeypatch.setattr(plug_power_summary, "measurement_buffer", buffer)
+    p = await printer()
+    mains = await smart_plug_factory(
+        name="Mains",
+        printer_id=p["id"],
+        controls_printer_power=True,
+        plug_type="tasmota",
+        last_state="ON",
+        last_checked=datetime.now(timezone.utc).replace(tzinfo=None),
+    )
+    buffer.record_power(mains.id, 182.0)  # as the sampler records a polled plug: no state
+
+    line, first, _screen = await power.card_power_parts(p, Chat(), "en")
+
+    assert line == "🔌 Power: ON · 182 W"
+    assert first == []
+
+
 async def test_power_on_from_the_card_ends_on_the_screen(printer, smart_plug_factory, summaries, sensors, monkeypatch):
     p = await printer()
     mains = await smart_plug_factory(name="Mains", printer_id=p["id"], controls_printer_power=True)

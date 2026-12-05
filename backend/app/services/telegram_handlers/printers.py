@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from aiogram import F, Router
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from backend.app.models.telegram_chat import TelegramChat
 
 router = Router()
+logger = logging.getLogger(__name__)
 
 
 class PrinterHoursState(StatesGroup):
@@ -169,7 +171,13 @@ async def show_printer_detail(
     lines.append(f"\u23f0 {escape_md(t(lang, NS, 'printers.total_hours'))}: {escape_md(f'{total_hours:.1f}')}")
 
     # The power plug's last collected reading, \u00ab\u26a1 Turn power on\u00bb and the plugs-and-sensors screen.
-    power_line, power_first_rows, power_screen_row = await card_power_parts(printer, tg_chat, lang)
+    # \u26a0\ufe0f Contained: the card carries Pause and Stop, and a plug or sensor integration that throws
+    # must not take them with it (the web's rule: a card never breaks over a thermometer).
+    try:
+        power_line, power_first_rows, power_screen_row = await card_power_parts(printer, tg_chat, lang)
+    except Exception:  # noqa: BLE001
+        logger.exception("Telegram printer card: the power and sensor parts of printer %s failed", printer_id)
+        power_line, power_first_rows, power_screen_row = None, [], []
     if power_line:
         lines.append(power_line)
 

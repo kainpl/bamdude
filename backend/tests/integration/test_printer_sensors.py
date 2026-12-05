@@ -13,7 +13,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.app.api.routes import zigbee as zigbee_routes
 from backend.app.models.printer_ha_sensor import PrinterHASensor
 from backend.app.models.printer_location import PrinterLocation
 from backend.app.models.smart_sensor import SmartSensor
@@ -21,6 +20,7 @@ from backend.app.models.smart_sensor_binding import SmartSensorBinding, SmartSen
 from backend.app.models.smart_sensor_threshold import SmartSensorThreshold
 from backend.app.services import printer_sensors
 from backend.app.services.printer_sensors import SensorLine, printer_sensor_lines
+from backend.app.services.zigbee import sensor_entries as zigbee_entries
 
 pytestmark = pytest.mark.asyncio
 
@@ -39,7 +39,7 @@ def entries(monkeypatch):
     async def fake(db, selected):
         return [by_name[row.name] for row, _bindings in selected]
 
-    monkeypatch.setattr(zigbee_routes, "sensor_entries", fake)
+    monkeypatch.setattr(zigbee_entries, "sensor_entries", fake)
     return by_name
 
 
@@ -59,6 +59,15 @@ async def _sensor(db, name: str, *, printer_id=None, bindings=()):
         rows.append(binding)
     await db.commit()
     return sensor, rows
+
+
+async def test_the_reader_asks_no_route_module():
+    """A service reaching into an API route module inverts the layers: the sensor builder lives
+    in ``services/zigbee/sensor_entries.py`` and the route uses it from there."""
+    from pathlib import Path
+
+    source = Path(printer_sensors.__file__).read_text(encoding="utf-8")
+    assert "backend.app.api" not in source
 
 
 async def test_visible_binding_to_the_printer_is_listed_with_its_display_name(db_session, printer_factory, entries):
@@ -127,7 +136,8 @@ async def test_absent_sensor_is_one_dash_line(db_session, printer_factory, entri
 
 async def test_threshold_above_is_an_alarm(db_session, printer_factory, entries):
     printer = await printer_factory()
-    _sensor_row, (binding,) = await _sensor(db_session, "th-1", bindings=[{"printer_id": printer.id}])
+    sensor, (binding,) = await _sensor(db_session, "th-1", bindings=[{"printer_id": printer.id}])
+    db_session.add(SmartSensorThreshold(sensor_id=sensor.id, kind="temperature", max_value=40))
     db_session.add(SmartSensorBindingThreshold(binding_id=binding.id, kind="temperature", state="above"))
     await db_session.commit()
     entries["th-1"] = {"present": True, "measurements": {"temperature": _measure(45.0), "humidity": _measure(20, "%")}}
@@ -135,6 +145,30 @@ async def test_threshold_above_is_an_alarm(db_session, printer_factory, entries)
     lines = await printer_sensor_lines(db_session, printer.id)
 
     assert [(line.kind, line.alarm) for line in lines] == [("temperature", True), ("humidity", False)]
+
+
+async def test_a_custom_rule_of_the_binding_alarms_without_a_default(db_session, printer_factory, entries):
+    printer = await printer_factory()
+    _sensor_row, (binding,) = await _sensor(db_session, "th-2", bindings=[{"printer_id": printer.id}])
+    db_session.add(
+        SmartSensorBindingThreshold(binding_id=binding.id, kind="temperature", custom=True, max_value=40, state="above")
+    )
+    await db_session.commit()
+    entries["th-2"] = {"present": True, "measurements": {"temperature": _measure(45.0)}}
+
+    assert (await printer_sensor_lines(db_session, printer.id))[0].alarm is True
+
+
+async def test_an_inherited_state_whose_rule_was_deleted_is_no_alarm(db_session, printer_factory, entries):
+    """Deleting the sensor's rule leaves the inherited per-target state behind, and the alert loop
+    no longer visits that quantity — the state is an orphan, not a live alarm."""
+    printer = await printer_factory()
+    _sensor_row, (binding,) = await _sensor(db_session, "th-3", bindings=[{"printer_id": printer.id}])
+    db_session.add(SmartSensorBindingThreshold(binding_id=binding.id, kind="temperature", state="above"))
+    await db_session.commit()
+    entries["th-3"] = {"present": True, "measurements": {"temperature": _measure(45.0)}}
+
+    assert (await printer_sensor_lines(db_session, printer.id))[0].alarm is False
 
 
 async def test_legacy_row_alarm_is_the_sensors_own_threshold(db_session, printer_factory, entries):

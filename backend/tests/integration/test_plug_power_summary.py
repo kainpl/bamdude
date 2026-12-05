@@ -86,6 +86,71 @@ async def test_no_readings_is_not_fresh(db_session, smart_plug_factory, buffer):
     assert await power_summary(db_session, plug) == PowerSummary(None, None, False)
 
 
+async def _checked(db, plug, state: str, seconds_ago: float) -> None:
+    plug.last_state = state
+    plug.last_checked = (datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)).replace(tzinfo=None)
+    await db.commit()
+
+
+async def test_a_polled_plug_takes_its_state_from_its_last_check(db_session, smart_plug_factory, buffer):
+    """Tasmota, REST and HA readings carry no relay state (``sample_polled_plugs``): the last
+    switch or live read (``last_state``) speaks for it while it is as fresh as the reading."""
+    plug = await smart_plug_factory(plug_type="tasmota")
+    buffer.record_power(plug.id, 182.0)  # as the sampler records a polled plug: no state
+    await _checked(db_session, plug, "ON", 20)
+
+    assert await power_summary(db_session, plug) == PowerSummary("ON", 182.0, True)
+
+
+async def test_an_old_last_check_gives_no_state(db_session, smart_plug_factory, buffer):
+    plug = await smart_plug_factory(plug_type="tasmota")
+    buffer.record_power(plug.id, 182.0)
+    await _checked(db_session, plug, "ON", 400)
+
+    assert await power_summary(db_session, plug) == PowerSummary(None, 182.0, True)
+
+
+async def test_a_reported_state_beats_the_last_check(db_session, smart_plug_factory, buffer):
+    plug = await smart_plug_factory(plug_type="tasmota")
+    buffer.record_power(plug.id, 5.0, state="OFF")
+    await _checked(db_session, plug, "ON", 20)
+
+    assert await power_summary(db_session, plug) == PowerSummary("OFF", 0.0, True)
+
+
+async def test_an_mqtt_plug_is_fresh_within_its_own_cadence(db_session, smart_plug_factory, buffer):
+    """An MQTT plug publishes on the device's own period (TelePeriod, 300 s by default), not on the
+    sampler's: its window is the source's own (``meter_source.cadence_of``)."""
+    plug = await smart_plug_factory(plug_type="mqtt", mqtt_topic="tele/plug/SENSOR")
+    await _row(db_session, plug.id, 75.0, 600)
+
+    assert await power_summary(db_session, plug) == PowerSummary(None, 75.0, True)
+
+    plug.mqtt_expected_power_interval_seconds = 60
+    await db_session.commit()
+    assert await power_summary(db_session, plug) == PowerSummary(None, None, False)
+
+
+async def test_the_history_read_stops_at_the_window(db_session, smart_plug_factory, buffer, test_engine):
+    """A plug whose recent rows are all unusable must not cost a walk through its whole retention."""
+    from sqlalchemy import event
+
+    plug = await smart_plug_factory()
+    statements: list[str] = []
+
+    def capture(_conn, _cursor, statement, *_args):
+        if "smart_plug_power_history" in statement:
+            statements.append(statement)
+
+    event.listen(test_engine.sync_engine, "before_cursor_execute", capture)
+    try:
+        await power_summary(db_session, plug)
+    finally:
+        event.remove(test_engine.sync_engine, "before_cursor_execute", capture)
+
+    assert statements and all("recorded_at >=" in s for s in statements)
+
+
 async def test_another_plugs_readings_do_not_count(db_session, smart_plug_factory, buffer):
     plug = await smart_plug_factory(name="mine")
     other = await smart_plug_factory(name="other")

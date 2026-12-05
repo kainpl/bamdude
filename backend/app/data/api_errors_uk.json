@@ -541,7 +541,6 @@
   "Inspect pending jobs and their options before restarting and resuming. Resending can duplicate a job.": "Перед перезапуском і відновленням роботи перевірте завдання в черзі та їхні параметри. Повторне надсилання може створити дубль.",
   "internal_only and external_only are mutually exclusive": "internal_only і external_only взаємовиключні",
   "Invalid 3MF file": "Некоректний файл 3MF",
-  "Invalid action: {}": "Некоректна дія: {}",
   "Invalid additional-part percentage": "Неприпустимий відсоток додаткових деталей",
   "Invalid archive IDs format": "Некоректний формат ID архівів",
   "Invalid backup database: damaged or incompatible. Check server logs.": "Некоректна база резервної копії: файл пошкоджений або несумісний. Перевірте журнали сервера.",

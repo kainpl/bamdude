@@ -389,3 +389,107 @@ def test_power_keys_in_both_languages():
 
     assert set(en) == set(uk)
     assert all(uk[key].strip() for key in uk)
+
+
+async def test_the_printing_warning_fits_telegrams_alert_limit(printer, smart_plug_factory, readings, no_sensors):
+    """An alert over 200 characters is refused by Telegram, and then Off could not be asked at all —
+    exactly while the printer prints. A long printer name is cut instead."""
+    p = await printer()
+    p["state"] = "RUNNING"
+    p["name"] = "Workshop" + " A" * 46  # 100 characters, the column's limit
+    mains = await smart_plug_factory(name="Mains", printer_id=p["id"], controls_printer_power=True)
+    callback = _callback(f"power:off_ask:{p['id']}:{mains.id}")
+
+    await power.cb_power_off_ask(callback, Chat())
+
+    text = callback.answer.await_args.args[0]
+    assert len(text) <= 200
+    assert text.startswith('WARNING: "Workshop A A') and "…" in text and "is currently printing" in text
+    callback.message.edit_reply_markup.assert_awaited_once()
+
+
+async def test_a_raising_device_reads_unreachable_and_the_rest_render(
+    printer, smart_plug_factory, no_sensors, monkeypatch
+):
+    p = await printer()
+    broken = await smart_plug_factory(name="Broken", printer_id=p["id"])
+    await smart_plug_factory(name="Fine", printer_id=p["id"])
+
+    async def status(plug):
+        if plug.id == broken.id:
+            raise RuntimeError("driver bug")
+        return {"state": "ON", "reachable": True}
+
+    driver = SimpleNamespace(get_status=status, get_energy=AsyncMock(return_value={"power": 5.0}))
+    monkeypatch.setattr(plug_control, "_driver", AsyncMock(return_value=driver))
+
+    text, _markup = await power.render_power_screen(p, Chat(), "en")
+
+    assert "Broken · No connection to the device" in text
+    assert "Fine · ON · 5 W" in text
+
+
+async def test_a_figure_that_is_not_a_number_is_not_shown(printer, smart_plug_factory, readings, no_sensors):
+    p = await printer()
+    strip = await smart_plug_factory(name="Strip", printer_id=p["id"])
+    readings[strip.id] = PlugReading("ON", True, None, {"power": [10.0, 20.0]})  # a multi-channel figure
+
+    text, _markup = await power.render_power_screen(p, Chat(), "en")
+
+    assert "⚡ Strip · ON" in text.split("\n")
+
+
+async def test_a_late_answer_still_redraws(printer, smart_plug_factory, readings, no_sensors, switch):
+    """Linked scripts can keep the switch past Telegram's answer window; the switch happened, so the
+    screen is still redrawn."""
+    from aiogram.exceptions import TelegramBadRequest
+
+    p = await printer()
+    fan = await smart_plug_factory(name="Fan", printer_id=p["id"])
+    callback = _callback(f"power:on:{p['id']}:{fan.id}")
+    callback.answer.side_effect = TelegramBadRequest(
+        method=MagicMock(), message="Bad Request: query is too old and response timeout expired or query ID is invalid"
+    )
+
+    await power.cb_power_on(callback, Chat())
+
+    switch.assert_awaited_once()
+    callback.message.edit_text.assert_awaited_once()
+
+
+async def test_control_without_read_is_refused(printer, smart_plug_factory, readings, no_sensors, switch):
+    p = await printer()
+    fan = await smart_plug_factory(name="Fan", printer_id=p["id"])
+    callback = _callback(f"power:on:{p['id']}:{fan.id}")
+
+    await power.cb_power_on(callback, Chat({"smart_plugs:control"}))
+
+    switch.assert_not_awaited()
+    callback.answer.assert_awaited_once_with("No permission", show_alert=True)
+
+
+async def test_a_printer_gone_from_the_chats_list_is_refused(
+    printer, smart_plug_factory, readings, no_sensors, switch, monkeypatch
+):
+    """An archived or deactivated printer leaves the bot's list; an old keyboard must not switch
+    its plug and then fail to redraw."""
+    p = await printer()
+    fan = await smart_plug_factory(name="Fan", printer_id=p["id"])
+    monkeypatch.setattr(power, "get_printers_data", AsyncMock(return_value=[]))
+    callback = _callback(f"power:on:{p['id']}:{fan.id}")
+
+    await power.cb_power_on(callback, Chat())
+
+    switch.assert_not_awaited()
+    callback.answer.assert_awaited_once_with("Printer not found", show_alert=True)
+
+
+async def test_an_incomplete_plug_is_answered_needs_setup(printer, smart_plug_factory, readings, no_sensors, switch):
+    p = await printer()
+    broken = await smart_plug_factory(name="Broken", ip_address=None, printer_id=p["id"])
+    callback = _callback(f"power:on:{p['id']}:{broken.id}")
+
+    await power.cb_power_on(callback, Chat())
+
+    switch.assert_not_awaited()
+    callback.answer.assert_awaited_once_with("needs setup in the web app", show_alert=True)

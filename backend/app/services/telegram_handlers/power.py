@@ -50,6 +50,9 @@ READ_SENSORS = "smart_sensors:read"
 # the screen of several plugs must not hang on one (HA, Tasmota and REST are asked over HTTP).
 LIVE_READ_SECONDS = 5.0
 LABEL_NAME_MAX = 24
+# Telegram refuses a callback answer longer than this — and a refused question is an Off that
+# cannot be asked at all.
+ALERT_MAX = 200
 PRINTING = ("RUNNING", "PAUSE")
 _SENSOR_ICONS = {"temperature": "\U0001f321", "humidity": "\U0001f4a7"}
 _SENSOR_ICON = "\U0001f4df"
@@ -66,13 +69,38 @@ def _cut(name: str) -> str:
     return name if len(name) <= LABEL_NAME_MAX else name[:LABEL_NAME_MAX] + "…"
 
 
+def _alert(lang: str, key: str, name: str) -> str:
+    """A callback answer naming ``name``, the name cut so the whole text fits Telegram's limit."""
+    text = t(lang, NS, key, name=name)
+    excess = len(text) - ALERT_MAX
+    if excess <= 0:
+        return text
+    return t(lang, NS, key, name=name[: max(len(name) - excess - 1, 1)] + "…")
+
+
+def _watts(reading: PlugReading) -> float | None:
+    """The draw as a number, or None — a figure that is not one (a multi-channel list) is not shown."""
+    watts = reading.watts
+    if isinstance(watts, bool) or not isinstance(watts, int | float):
+        return None
+    return float(watts)
+
+
 async def _read(plug_id: int) -> PlugReading:
-    """One plug's live state on a session of its own — the screen reads its plugs side by side."""
-    async with database.async_session() as db:
-        plug = await db.get(SmartPlug, plug_id)
-        if plug is None:
-            return _NO_READING
-        return await read_live(db, plug, timeout=LIVE_READ_SECONDS)
+    """One plug's live state on a session of its own — the screen reads its plugs side by side.
+
+    A device that fails reads as unreachable, as one that does not answer does: one plug must not
+    take the screen of the others with it.
+    """
+    try:
+        async with database.async_session() as db:
+            plug = await db.get(SmartPlug, plug_id)
+            if plug is None:
+                return _NO_READING
+            return await read_live(db, plug, timeout=LIVE_READ_SECONDS)
+    except Exception:  # noqa: BLE001 — the screen of several plugs outlives one failing device
+        logger.warning("Telegram plugs screen: reading plug %s failed", plug_id, exc_info=True)
+        return _NO_READING
 
 
 async def _no_read() -> PlugReading:
@@ -90,8 +118,9 @@ def _plug_line(lang: str, name: str, kind: str, is_main: bool, reading: PlugRead
     parts = []
     if reading.state in ("ON", "OFF"):
         parts.append(reading.state)
-    if reading.watts is not None:
-        parts.append(f"{_number(reading.watts)} {t(lang, NS, 'power.unit_w')}")
+    watts = _watts(reading)
+    if watts is not None:
+        parts.append(f"{_number(watts)} {t(lang, NS, 'power.unit_w')}")
     return f"{icon} {escape_md(name)} · {escape_md(' · '.join(parts) or '—')}"
 
 
@@ -286,10 +315,16 @@ async def _plug_for_tap(callback: CallbackQuery, tg_chat, db, lang: str, kinds: 
     """
     _prefix, _verb, printer_id, plug_id = callback.data.split(":")
     printer_id, plug_id = int(printer_id), int(plug_id)
-    if not has_perm(tg_chat, CONTROL_PLUGS):
+    # Both rights, as the buttons were drawn: the tap ends on the screen, which shows plugs only
+    # to a chat that may read them.
+    if not (has_perm(tg_chat, READ_PLUGS) and has_perm(tg_chat, CONTROL_PLUGS)):
         await callback.answer(t(lang, NS, "auth.no_permission"), show_alert=True)
         return None, printer_id
     if await deny_out_of_scope(callback, tg_chat, printer_id):
+        return None, printer_id
+    # An archived or deactivated printer has left the bot: an old keyboard does not reach it.
+    if await _printer(tg_chat, printer_id) is None:
+        await callback.answer(t(lang, NS, "printers.not_found"), show_alert=True)
         return None, printer_id
     plug = await db.get(SmartPlug, plug_id)
     if plug is None or plug.printer_id != printer_id:
@@ -304,6 +339,17 @@ async def _plug_for_tap(callback: CallbackQuery, tg_chat, db, lang: str, kinds: 
 
 
 _DONE = {"on": "power.done_on", "off": "power.done_off", "run": "power.done_run"}
+
+
+async def _answer_late(callback: CallbackQuery, text: str, show_alert: bool = False) -> None:
+    """Answer after the switch. Linked scripts can keep it past Telegram's answer window; the switch
+    has happened by then, so a refused answer must not cost the redraw."""
+    try:
+        await (callback.answer(text, show_alert=True) if show_alert else callback.answer(text))
+    except TelegramBadRequest as exc:
+        if "query is too old" not in str(exc) and "query ID is invalid" not in str(exc):
+            raise
+        logger.info("Telegram plug: the answer came after Telegram's window (%s)", exc)
 
 
 async def _act(callback: CallbackQuery, tg_chat: TelegramChat | None, verb: str) -> None:
@@ -326,11 +372,11 @@ async def _act(callback: CallbackQuery, tg_chat: TelegramChat | None, verb: str)
                 outcome,
             )
             if outcome == "done":
-                await callback.answer(t(lang, NS, _DONE[verb]))
+                await _answer_late(callback, t(lang, NS, _DONE[verb]))
             elif outcome == "incomplete":
-                await callback.answer(t(lang, NS, "power.needs_setup"), show_alert=True)
+                await _answer_late(callback, t(lang, NS, "power.needs_setup"), show_alert=True)
             else:
-                await callback.answer(t(lang, NS, "power.unreachable"), show_alert=True)
+                await _answer_late(callback, t(lang, NS, "power.unreachable"), show_alert=True)
     await _redraw(callback, tg_chat, printer_id, lang)
 
 
@@ -373,9 +419,9 @@ async def cb_power_off_ask(callback: CallbackQuery, tg_chat: TelegramChat | None
     printer = await _printer(tg_chat, printer_id)
     printing = bool(printer and printer.get("connected") and printer.get("state") in PRINTING)
     if feeds and printing:
-        await callback.answer(t(lang, NS, "power.off_warning_printing", name=printer["name"]), show_alert=True)
+        await callback.answer(_alert(lang, "power.off_warning_printing", printer["name"]), show_alert=True)
     else:
-        await callback.answer(t(lang, NS, "power.off_confirm", name=plug_name), show_alert=False)
+        await callback.answer(_alert(lang, "power.off_confirm", plug_name), show_alert=False)
     await callback.message.edit_reply_markup(
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
