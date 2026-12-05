@@ -29,7 +29,6 @@ from backend.app.schemas.customer import (
     CustomerCreate,
     CustomerFigures,
     CustomerKind,
-    CustomerListFigures,
     CustomerOption,
     CustomerResponse,
     CustomerUpdate,
@@ -48,7 +47,7 @@ from backend.app.services.list_paging import (
     slice_page,
     sort_computed,
 )
-from backend.app.services.order_metrics import customer_figures
+from backend.app.services.order_metrics import customer_figures, empty_light_figures, light_figures_by_customer
 
 router = APIRouter(prefix="/customers", tags=["customers"], dependencies=[Depends(bind_workshop_credentials)])
 
@@ -175,52 +174,6 @@ async def _response(db: AsyncSession, customer_id: int) -> CustomerResponse:
     return _masked(_customer_out(customer, figures, await _contact_orders(db, customer.id)), await workshop_view())
 
 
-def _empty_light_figures() -> CustomerListFigures:
-    """A customer with no orders at all: zeros, never a missing key."""
-    return CustomerListFigures(projects=0, active=0, completed=0, cancelled=0, total_price=0.0)
-
-
-async def _light_figures_by_customer(db: AsyncSession) -> dict[int, CustomerListFigures]:
-    """Figures for the LIST endpoint, in one grouped query.
-
-    ``customer_figures`` loads a full ``OrderContext`` per PROJECT — several
-    queries plus every archive row — which is right for one customer and wrong
-    once per row of a list. Everything the list actually shows is counts and a
-    price sum, and one GROUP BY answers that for the whole table.
-
-    The archive-derived keys (``ordered`` / ``printed`` / ``total_cost``) are
-    deliberately ABSENT rather than zero: an absent key cannot be mistaken for a
-    measured zero, and the detail endpoint is where the frontend asks for them.
-    Unknown statuses are counted under their own key, as ``customer_figures``
-    does, so a status added later shows up instead of vanishing.
-    """
-    rows = await db.execute(
-        select(
-            Project.customer_id,
-            Project.status,
-            func.count(Project.id),
-            func.coalesce(func.sum(Project.price), 0.0),
-        )
-        .where(Project.customer_id.is_not(None))
-        .group_by(Project.customer_id, Project.status)
-    )
-    out: dict[int, dict] = {}
-    for customer_id, status, count, price_sum in rows:
-        figures = out.get(customer_id)
-        if figures is None:
-            # Not ``setdefault``: its default is evaluated on EVERY row, so a
-            # customer with six statuses built (and threw away) five models.
-            figures = out[customer_id] = _empty_light_figures().model_dump()
-        figures["projects"] += count
-        figures[status] = figures.get(status, 0) + count
-        # A cancelled order is not revenue (spec workshop-lists, rule 6).
-        if status != "cancelled":
-            figures["total_price"] += float(price_sum or 0)
-    for figures in out.values():
-        figures["total_price"] = round(figures["total_price"], 2)
-    return {customer_id: CustomerListFigures.model_validate(figures) for customer_id, figures in out.items()}
-
-
 async def _get_or_404(db: AsyncSession, customer_id: int) -> Customer:
     # ``populate_existing``: after a write this re-reads the contacts instead of
     # handing back the collection the session loaded before it.
@@ -326,12 +279,12 @@ async def list_customers(
             if not all:
                 query = query.limit(per_page).offset((page - 1) * per_page)
     rows = (await db.execute(query)).scalars().all()
-    figures = await _light_figures_by_customer(db)
+    figures = await light_figures_by_customer(db)
     orders = await _contact_orders(db)
     # ``.get(default)``, never ``or``: the question is whether the customer HAS
     # a row in the grouped result, not whether the model it holds is truthy —
     # two different questions that happen to agree.
-    items = [_masked(_customer_out(c, figures.get(c.id, _empty_light_figures()), orders), view) for c in rows]
+    items = [_masked(_customer_out(c, figures.get(c.id, empty_light_figures()), orders), view) for c in rows]
     if not paged:
         return items
     if computed:
@@ -417,7 +370,7 @@ async def customers_summary(
     """The customers page's tiles — the whole farm, never the list's search
     (spec workshop-lists, rules 1, 3). One grouped query, the list's own.
     Declared above ``/{customer_id}``, or ``summary`` would be parsed as an id."""
-    figures = (await _light_figures_by_customer(db)).values()
+    figures = (await light_figures_by_customer(db)).values()
     # The order tiles are the orders' (WS-13 E13 O12).
     orders = (await workshop_view()).orders
     return CustomersSummary(

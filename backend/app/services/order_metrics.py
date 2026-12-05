@@ -30,6 +30,7 @@ from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.product import Product, ProductPart, ProductPlate
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine, ProjectLinePartStock, ProjectProcurement
+from backend.app.schemas.customer import CustomerListFigures
 from backend.app.services import meter_watch
 from backend.app.services.line_composition import (
     Composition,
@@ -1469,6 +1470,52 @@ async def customer_figures(db: AsyncSession, customer_id: int) -> dict:
     return out
 
 
+def empty_light_figures() -> CustomerListFigures:
+    """A customer with no orders at all: zeros, never a missing key."""
+    return CustomerListFigures(projects=0, active=0, completed=0, cancelled=0, total_price=0.0)
+
+
+async def light_figures_by_customer(db: AsyncSession) -> dict[int, CustomerListFigures]:
+    """Figures for the LIST endpoint, in one grouped query.
+
+    ``customer_figures`` loads a full ``OrderContext`` per PROJECT — several
+    queries plus every archive row — which is right for one customer and wrong
+    once per row of a list. Everything the list actually shows is counts and a
+    price sum, and one GROUP BY answers that for the whole table.
+
+    The archive-derived keys (``ordered`` / ``printed`` / ``total_cost``) are
+    deliberately ABSENT rather than zero: an absent key cannot be mistaken for a
+    measured zero, and the detail endpoint is where the frontend asks for them.
+    Unknown statuses are counted under their own key, as ``customer_figures``
+    does, so a status added later shows up instead of vanishing.
+    """
+    rows = await db.execute(
+        select(
+            Project.customer_id,
+            Project.status,
+            func.count(Project.id),
+            func.coalesce(func.sum(Project.price), 0.0),
+        )
+        .where(Project.customer_id.is_not(None))
+        .group_by(Project.customer_id, Project.status)
+    )
+    out: dict[int, dict] = {}
+    for customer_id, status, count, price_sum in rows:
+        figures = out.get(customer_id)
+        if figures is None:
+            # Not ``setdefault``: its default is evaluated on EVERY row, so a
+            # customer with six statuses built (and threw away) five models.
+            figures = out[customer_id] = empty_light_figures().model_dump()
+        figures["projects"] += count
+        figures[status] = figures.get(status, 0) + count
+        # A cancelled order is not revenue (spec workshop-lists, rule 6).
+        if status != "cancelled":
+            figures["total_price"] += float(price_sum or 0)
+    for figures in out.values():
+        figures["total_price"] = round(figures["total_price"], 2)
+    return {customer_id: CustomerListFigures.model_validate(figures) for customer_id, figures in out.items()}
+
+
 __all__ = [
     "IN_CHUNK",
     "GroupedLineFigures",
@@ -1482,6 +1529,8 @@ __all__ = [
     "attribute",
     "batch_contexts",
     "customer_figures",
+    "empty_light_figures",
+    "light_figures_by_customer",
     "grouped_figures",
     "line_accepts_materials",
     "load_order_context",

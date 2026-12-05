@@ -7,7 +7,7 @@ prints but never reads figures summed across printers (orders, customers).
 
 from backend.app.mcp_server.tools import Tool
 from backend.app.services.farm_diagnostics.access import DiagnosticError
-from backend.app.services.mcp_reads import catalog, filament, orders, prints, prints_aggregate, stock
+from backend.app.services.mcp_reads import catalog, customers, filament, orders, prints, prints_aggregate, stock
 
 PRINTS = ("printers:read", "archives:read_all", "stats:read")
 ORDERS = ("orders:read", "archives:read_all")
@@ -95,6 +95,18 @@ TOOLS = (
         "List write-off acts (WO-…) newest first: reason, order, units and lines.",
         stock.WriteOffsInput,
     ),
+    Tool(
+        "bamdude_list_customers",
+        "List customers found by name or code (CU-…): kind and the customers page's order counts and price sum. "
+        "A private person's name, and search by it, only with the personal-data opt-in.",
+        customers.CustomersInput,
+    ),
+    Tool(
+        "bamdude_get_customer",
+        "Read one customer: the customer page's figures (orders, price, cost, units) and its orders; contacts and "
+        "notes only with the personal-data opt-in.",
+        customers.CustomerIdInput,
+    ),
 )
 
 REQUIREMENTS: dict[str, tuple[str, ...]] = {
@@ -163,6 +175,8 @@ READERS = {
     "bamdude_list_stock_movements": stock.list_stock_movements,
     "bamdude_list_dispatch_notes": stock.list_dispatch_notes,
     "bamdude_list_write_offs": stock.list_write_offs,
+    "bamdude_list_customers": customers.list_customers,
+    "bamdude_get_customer": customers.get_customer,
 }
 
 
