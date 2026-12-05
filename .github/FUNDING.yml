@@ -5,5 +5,10 @@
 # was about. Funding IS enabled — it just points at our own jar.
 #
 # PayPal (pushkar.valeriy@gmail.com) and USDT TRC20 are listed in README.md and on
-# bamdude.top instead: `custom` takes URLs, and neither of those is one.
-custom: ["https://send.monobank.ua/jar/2vREyf3SrF"]
+# bamdude.top instead: `custom` takes URLs, and neither of those is one. The second
+# link opens the Support section of the maintainer's profile README, which lists them
+# too. Every kainpl repository shows the same two links (their default lives in
+# kainpl/.github).
+custom:
+  - https://send.monobank.ua/jar/2vREyf3SrF
+  - https://github.com/kainpl/kainpl#support
