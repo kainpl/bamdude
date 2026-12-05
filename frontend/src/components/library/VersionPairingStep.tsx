@@ -4,6 +4,7 @@ import { ArrowRight } from 'lucide-react';
 import type { PartDiff, PlateComparison, VersionComparison, VersionPlateSummary } from '../../api/client';
 import { formatDuration } from '../../utils/date';
 import { Button } from '../Button';
+import { Select } from '../Select';
 
 /**
  * The comparison of a new version with the current one, and the operator's answers (spec library-file-new-version
@@ -136,12 +137,7 @@ function PlateHeader({
         <label htmlFor={id} className="text-sm text-white">
           {t('fileManager.version.pairing.choose', { old: shown(plate.old) })}
         </label>
-        <select
-          id={id}
-          value={choice}
-          onChange={(e) => onChoose(e.target.value)}
-          className="bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded px-2 py-1 text-sm text-white"
-        >
+        <Select size="sm" tone="raised" id={id} value={choice} onChange={(e) => onChoose(e.target.value)}>
           <option value="">{t('fileManager.version.pairing.choosePlaceholder')}</option>
           {plate.candidates.map((candidate) => (
             <option key={candidate} value={String(candidate)} disabled={taken.has(String(candidate))}>
@@ -149,7 +145,7 @@ function PlateHeader({
             </option>
           ))}
           <option value="gone">{t('fileManager.version.pairing.noPair')}</option>
-        </select>
+        </Select>
       </div>
     );
   }
