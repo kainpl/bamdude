@@ -7,7 +7,7 @@ prints but never reads figures summed across printers (orders, customers).
 
 from backend.app.mcp_server.tools import Tool
 from backend.app.services.farm_diagnostics.access import DiagnosticError
-from backend.app.services.mcp_reads import prints, prints_aggregate
+from backend.app.services.mcp_reads import filament, prints, prints_aggregate
 
 PRINTS = ("printers:read", "archives:read_all", "stats:read")
 ORDERS = ("orders:read", "archives:read_all")
@@ -30,6 +30,18 @@ TOOLS = (
         "plate, product, order, customer, status, user) with counts, time, filament, energy, wear and total cost. "
         "Totals of the whole selection repeat on every page; split_dimensions name where sums were divided.",
         prints_aggregate.PrintAggregateInput,
+    ),
+    Tool(
+        "bamdude_list_spools",
+        "List built-in inventory spools: material, brand, colour, label weight, remaining grams, price per kg, "
+        "where a spool sits. Under Spoolman the list is not read here (coverage says spoolman_mode).",
+        filament.SpoolsInput,
+    ),
+    Tool(
+        "bamdude_aggregate_spool_usage",
+        "Group the spool usage journal (built-in or the local Spoolman journal, by inventory mode) by spool, "
+        "material, brand, colour, printer and period: grams and cost per spool, not per print.",
+        filament.SpoolUsageInput,
     ),
 )
 
@@ -87,6 +99,8 @@ READERS = {
     "bamdude_list_prints": prints.list_prints,
     "bamdude_get_print": prints.get_print,
     "bamdude_aggregate_prints": prints_aggregate.aggregate_prints,
+    "bamdude_list_spools": filament.list_spools,
+    "bamdude_aggregate_spool_usage": filament.aggregate_spool_usage,
 }
 
 

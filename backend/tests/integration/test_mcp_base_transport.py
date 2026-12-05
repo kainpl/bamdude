@@ -94,10 +94,12 @@ async def test_sdk_base_over_real_socket(async_client, runtime, mode):
                 "bamdude_list_prints",
                 "bamdude_get_print",
                 "bamdude_aggregate_prints",
+                "bamdude_list_spools",
+                "bamdude_aggregate_spool_usage",
             }
             result = await client.call_tool("bamdude_get_capabilities", {})
             data = result.structured_content["data"]
-            assert data["enabled_modules"] == ["base", "diagnostics", "orders", "prints"]
+            assert data["enabled_modules"] == ["base", "diagnostics", "orders", "prints", "filament"]
             assert data["orders_contract"] == 1
             assert data["auth"] == "api_key"
             guide = await client.call_tool("bamdude_get_usage_guide", {})

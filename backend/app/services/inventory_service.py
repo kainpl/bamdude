@@ -114,7 +114,7 @@ def _display_name_columns() -> dict[str, Any]:
     keeps and Python strips ("1.0" vs "1"), which a search for the number itself
     still finds.
     """
-    net = _net_weight_expr()
+    net = net_weight_expr()
     return {
         "id": _as_text(Spool.id),
         "brand": _as_text(Spool.brand),
@@ -281,7 +281,7 @@ async def spool_display_template(db: AsyncSession) -> str:
 _DEFAULT_ORDER = (Spool.material, Spool.brand, Spool.color_name)
 
 
-def _net_weight_expr():
+def net_weight_expr():
     """``max(0, label_weight - weight_used)`` as a portable CASE.
 
     Not ``func.max(0, ...)`` — SQLite's multi-arg ``max()`` is a scalar
@@ -298,21 +298,21 @@ def _remaining_pct_expr():
     usage filter's scale (matches ``_warn_if_low_stock``'s arithmetic in
     ``usage_tracker.py`` exactly: a low-stock notification that disagreed with
     this filter would be worse than neither existing)."""
-    net = _net_weight_expr()
+    net = net_weight_expr()
     return case((Spool.label_weight <= 0, 0), else_=(net * 100.0 / Spool.label_weight))
 
 
 def _remaining_ratio_expr():
     """0..1 remaining ratio, 0 when ``label_weight<=0`` — the ``remaining``
     sort key's scale (distinct from the lowstock filter's 0..100 percent)."""
-    net = _net_weight_expr()
+    net = net_weight_expr()
     return case((Spool.label_weight <= 0, 0), else_=(net * 1.0 / Spool.label_weight))
 
 
 def _weight_check_expr():
     """``CASE WHEN last_scale_weight IS NULL THEN -1 ELSE abs(last_scale_weight
     - (net + core_weight)) END`` — port of columnSortValues.weight_check."""
-    net = _net_weight_expr()
+    net = net_weight_expr()
     expected_gross = net + Spool.core_weight
     return case((Spool.last_scale_weight.is_(None), -1), else_=func.abs(Spool.last_scale_weight - expected_gross))
 
@@ -353,7 +353,7 @@ def _spool_sort_columns() -> dict[str, Any]:
     server-driven list at stage C, not per-list here. Do not add ``lower()``
     to these without re-opening that ruling.
     """
-    net = _net_weight_expr()
+    net = net_weight_expr()
     return {
         "id": Spool.id,
         "added_time": Spool.created_at,
@@ -910,7 +910,7 @@ async def inventory_stats(db: AsyncSession) -> dict[str, Any]:
 
     Every arithmetic piece reuses the expressions the ``lowstock`` list filter
     and the ``filament_low`` notification already share
-    (:func:`_net_weight_expr`, :func:`_remaining_pct_expr`,
+    (:func:`net_weight_expr`, :func:`_remaining_pct_expr`,
     ``usage_tracker._global_low_stock_threshold``): a stats card that
     disagreed with the filter beside it would be worse than no card.
 
@@ -923,7 +923,7 @@ async def inventory_stats(db: AsyncSession) -> dict[str, Any]:
     global_threshold = await _global_low_stock_threshold(db)
 
     is_live = Spool.archived_at.is_(None)
-    net = _net_weight_expr()  # max(0, label_weight - weight_used)
+    net = net_weight_expr()  # max(0, label_weight - weight_used)
     # ``Math.max(0, weight_used - (weight_used_baseline ?? 0))``, clamped PER
     # SPOOL: an over-reset row (baseline above the counter — a reset, then an
     # AMS correction downward) must not eat a healthy spool's grams.
