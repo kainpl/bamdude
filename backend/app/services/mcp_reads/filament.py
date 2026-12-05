@@ -151,9 +151,12 @@ async def aggregate_spool_usage(db, access, args: SpoolUsageInput, request_id):
     started = datetime.now(UTC)
     tz = common.zone(args)
     dims = list(args.group_by)
-    filters = {**common.range_filters(args), "group_by": dims}
-    offset = common.page_offset(args.cursor, access, USAGE_TOOL, filters)
     spoolman = await spoolman_mode(db)
+    token = await spoolman_usage_history.current_token(db) if spoolman else None
+    # A cursor's offset counts the groups of one journal: the mode and the Spoolman are in its filters.
+    journal = f"spoolman:{token or ''}" if spoolman else "inventory"
+    filters = {**common.range_filters(args), "group_by": dims, "journal": journal}
+    offset = common.page_offset(args.cursor, access, USAGE_TOOL, filters)
     row, columns = _source(spoolman)
     columns["printer"] = Printer.id
     query_columns = [aggregate.bucket_expr(row.created_at) if dim in common.TIME else columns[dim] for dim in dims]
@@ -162,7 +165,6 @@ async def aggregate_spool_usage(db, access, args: SpoolUsageInput, request_id):
         conditions.append(in_scope)
     missing = []
     if spoolman:
-        token = await spoolman_usage_history.current_token(db)
         if token is None:
             missing.append("spoolman_source_unknown")
         conditions.append(row.source_token == (token or ""))

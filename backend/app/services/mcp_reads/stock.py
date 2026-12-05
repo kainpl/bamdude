@@ -182,12 +182,12 @@ async def list_stock_movements(db, access, args: MovementsInput, request_id):
         upper = await db.scalar(select(func.max(row.id))) or 0
         position = [row.id <= upper]
     reader = _finished_movements if args.kind == "finished" else _part_movements
-    rows, withheld = await reader(db, access, args, [*common.period(args, row.created_at), *position], args.limit + 1)
-    shown = rows[: args.limit]
-    count = common.fit(shown)
-    page = shown[:count]
+    rows, reasons = await reader(db, access, args, [*common.period(args, row.created_at), *position], args.limit + 1)
+    page, withheld = common.page(rows[: args.limit], reasons)
     cursor = (
-        paging.encode(access, MOVEMENTS_TOOL, filters, last=page[-1]["id"], upper=upper) if len(rows) > count else None
+        paging.encode(access, MOVEMENTS_TOOL, filters, last=page[-1]["id"], upper=upper)
+        if len(rows) > len(page)
+        else None
     )
     return common.result(
         request_id,
@@ -227,9 +227,10 @@ async def _finished_movements(db, access, args, conditions, limit):
             .limit(limit)
         )
     ).all()
-    withheld: set[str] = set()
-    rows = []
+    rows, reasons = [], []
     for movement, product_id, product_name, order_name, customer, user_name in records:
+        withheld: set[str] = set()
+        reasons.append(withheld)
         if reason := common.customer_name_withheld(customer, access):
             withheld.add(reason)
         rows.append(
@@ -251,7 +252,7 @@ async def _finished_movements(db, access, args, conditions, limit):
                 "created_at": common.iso(movement.created_at),
             }
         )
-    return rows, withheld
+    return rows, reasons
 
 
 async def _part_movements(db, access, args, conditions, limit):
@@ -279,7 +280,7 @@ async def _part_movements(db, access, args, conditions, limit):
             .limit(limit)
         )
     ).all()
-    withheld: set[str] = set()
+    reasons = [set() for _ in records]
     rows = [
         {
             "id": movement.id,
@@ -300,9 +301,11 @@ async def _part_movements(db, access, args, conditions, limit):
             "user_name": user_name,
             "created_at": common.iso(movement.created_at),
         }
-        for movement, part_name, product_id, product_name, order_id, order_name, user_name in records
+        for (movement, part_name, product_id, product_name, order_id, order_name, user_name), withheld in zip(
+            records, reasons, strict=True
+        )
     ]
-    return rows, withheld
+    return rows, reasons
 
 
 # ---------- documents ----------
@@ -375,9 +378,10 @@ async def list_dispatch_notes(db, access, args: DispatchNotesInput, request_id):
     lines = await _document_lines(db, StockIssueLine, StockIssueLine.issue_id, [issue.id for issue, _ in shown])
     screen = access.permits("customers:read") or access.permits("stock:move")
     personal = common.personal(access, recipient=True)
-    withheld: set[str] = set()
-    rows = []
+    rows, reasons = [], []
     for issue, customer in shown:
+        withheld: set[str] = set()
+        reasons.append(withheld)
         row = {
             "id": issue.id,
             "code": code_for("dispatch_note", issue.id),
@@ -396,10 +400,11 @@ async def list_dispatch_notes(db, access, args: DispatchNotesInput, request_id):
             if value is not None and not personal:
                 withheld.add("personal_data_hidden")
         rows.append(row)
-    count = common.fit(rows)
-    page = rows[:count]
+    page, withheld = common.page(rows, reasons)
     cursor = (
-        paging.encode(access, NOTES_TOOL, filters, last=page[-1]["id"], upper=upper) if len(records) > count else None
+        paging.encode(access, NOTES_TOOL, filters, last=page[-1]["id"], upper=upper)
+        if len(records) > len(page)
+        else None
     )
     return common.result(
         request_id,

@@ -412,7 +412,8 @@ async def aggregate_orders(db, access, args: OrdersAggregateInput, request_id):
     more = len(taken) < len(records)
     cursor = paging.encode(access, AGGREGATE_TOOL, filters, last=taken[-1][0].id, upper=upper) if more else None
     unknown = await unknown_completions(db, args, done)
-    withheld = withheld_notes(labels.values(), access) if "customer" in dims else set()
+    # Only the orders the page kept: a customer of an order the budget dropped is on a later page.
+    withheld = withheld_notes([customer for _, customer, _ in taken], access) if "customer" in dims else set()
     return common.result(
         request_id,
         started,

@@ -11,9 +11,11 @@ from backend.app.models.archive_part import PrintArchivePart
 from backend.app.models.customer import Customer
 from backend.app.models.library import LibraryFile
 from backend.app.models.project import Project
+from backend.app.models.settings import Settings
 from backend.app.models.spool import Spool
 from backend.app.models.spool_usage_history import SpoolUsageHistory
 from backend.app.models.spoolman_usage_history import SpoolmanUsageHistory
+from backend.app.services import spoolman_usage_history
 from backend.app.services.farm_diagnostics.access import DiagnosticError
 from backend.app.services.mcp_reads.prints import PrintFilters, PrintIdInput, get_print, list_prints
 from backend.app.services.queue_sources import current_epoch
@@ -230,6 +232,11 @@ async def test_customer_name_needs_the_customers_screen(db_session, printer_fact
 
 async def test_get_print_parts_and_slots(db_session, printer_factory):
     printer = await printer_factory()
+    db_session.add_all(
+        [Settings(key="spoolman_enabled", value="true"), Settings(key="spoolman_url", value="http://spoolman.test")]
+    )
+    await db_session.commit()
+    token = await spoolman_usage_history.source_token(db_session)
     row = await add_print(db_session, printer, filament_used_grams=20)
     spool = Spool(material="PLA", brand="Acme", color_name="Red")
     db_session.add(spool)
@@ -239,13 +246,23 @@ async def test_get_print_parts_and_slots(db_session, printer_factory):
             PrintArchivePart(archive_id=row.id, name="Gear", name_key="gear", quantity=4, defective=1),
             SpoolUsageHistory(spool_id=spool.id, printer_id=printer.id, archive_id=row.id, weight_used=15, cost=0.3),
             SpoolmanUsageHistory(
-                source_token="t" * 32,
+                source_token=token,
                 spoolman_spool_id=77,
                 printer_id=printer.id,
                 archive_id=row.id,
                 weight_used=5,
                 created_at=datetime.now(timezone.utc).replace(tzinfo=None),
                 material="PETG",
+            ),
+            # A previous Spoolman's row: its spool 78 is a spool of another database (the screens'
+            # rule, ``current_token``), so the card leaves it out and says so.
+            SpoolmanUsageHistory(
+                source_token="another-spoolman",
+                spoolman_spool_id=78,
+                printer_id=printer.id,
+                archive_id=row.id,
+                weight_used=900,
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None),
             ),
         ]
     )
@@ -259,6 +276,8 @@ async def test_get_print_parts_and_slots(db_session, printer_factory):
     assert slots["inventory", spool.id]["material"] == "PLA"
     assert slots["spoolman", 77]["grams"] == 5
     assert slots["spoolman", 77]["material"] == "PETG"
+    assert ("spoolman", 78) not in slots
+    assert "previous_spoolman_usage_omitted" in result.warnings
 
     scoped = grant(printer_ids=frozenset({printer.id + 100}))
     with pytest.raises(DiagnosticError, match="not_found"):

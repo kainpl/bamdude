@@ -150,6 +150,12 @@ def customer_ref(customer, access) -> dict | None:
     }
 
 
+def page(rows: list[dict], reasons: list[set[str]]) -> tuple[list[dict], set[str]]:
+    """The leading rows that fit, and what those rows withheld — never a row cut off the page."""
+    count = fit(rows)
+    return rows[:count], set().union(*reasons[:count])
+
+
 def fit(rows: list[dict], budget: int = PAGE_BYTES) -> int:
     """How many leading rows fit the page's byte budget (at least one, so a page always moves)."""
     used = 2

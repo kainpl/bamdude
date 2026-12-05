@@ -23,6 +23,7 @@ from backend.app.models.spool import Spool
 from backend.app.models.spool_usage_history import SpoolUsageHistory
 from backend.app.models.spoolman_usage_history import SpoolmanUsageHistory
 from backend.app.models.user import User
+from backend.app.services import spoolman_usage_history
 from backend.app.services.entity_codes import code_for
 from backend.app.services.farm_diagnostics import paging
 from backend.app.services.farm_diagnostics.access import DiagnosticError
@@ -129,11 +130,12 @@ def _rows_query(access):
     )
 
 
-def _rows(records, access) -> tuple[list[dict], set[str]]:
-    rows, withheld = [], set()
+def _rows(records, access) -> tuple[list[dict], list[set[str]]]:
+    """The rows, and what each one withheld (a page names only its own rows')."""
+    rows, reasons = [], []
     for archive, printer_name, order, customer, product_id, user_name in records:
-        if reason := common.customer_name_withheld(customer, access):
-            withheld.add(reason)
+        reason = common.customer_name_withheld(customer, access)
+        reasons.append({reason} if reason else set())
         rows.append(
             print_row(
                 archive,
@@ -144,7 +146,7 @@ def _rows(records, access) -> tuple[list[dict], set[str]]:
                 user_name=user_name,
             )
         )
-    return rows, withheld
+    return rows, reasons
 
 
 def request_filters(args: PrintSelection) -> list:
@@ -194,12 +196,10 @@ async def list_prints(db, access, args: PrintFilters, request_id):
             .limit(args.limit + 1)
         )
     ).all()
-    rows, withheld = _rows(records[: args.limit], access)
-    count = common.fit(rows)
-    page = rows[:count]
+    page, withheld = common.page(*_rows(records[: args.limit], access))
     cursor = (
         paging.encode(access, "reports.prints", filters, last=page[-1]["id"], upper=upper)
-        if len(records) > count
+        if len(records) > len(page)
         else None
     )
     return common.result(
@@ -217,7 +217,7 @@ async def get_print(db, access, args: PrintIdInput, request_id):
     records = (await db.execute(_rows_query(access).where(PrintArchive.id == args.archive_id))).all()
     if not records:
         raise DiagnosticError("not_found")
-    [row], withheld = _rows(records, access)
+    [row], [withheld] = _rows(records, access)
     parts = (
         await db.execute(
             select(PrintArchivePart.name, PrintArchivePart.quantity, PrintArchivePart.defective)
@@ -234,13 +234,19 @@ async def get_print(db, access, args: PrintIdInput, request_id):
             .order_by(SpoolUsageHistory.id)
         )
     ).all()
-    spoolman = (
-        await db.scalars(
-            select(SpoolmanUsageHistory)
-            .where(SpoolmanUsageHistory.archive_id == args.archive_id)
-            .order_by(SpoolmanUsageHistory.id)
-        )
-    ).all()
+    # Spoolman rows of the current Spoolman only, as its screens read them (``current_token``): a
+    # previous Spoolman's spool ids name spools of another database. Their omission is said.
+    token = await spoolman_usage_history.current_token(db) or ""
+    spoolman = []
+    for usage in await db.scalars(
+        select(SpoolmanUsageHistory)
+        .where(SpoolmanUsageHistory.archive_id == args.archive_id)
+        .order_by(SpoolmanUsageHistory.id)
+    ):
+        if usage.source_token == token:
+            spoolman.append(usage)
+        else:
+            withheld.add("previous_spoolman_usage_omitted")
     row["filament_slots"] = [
         {
             "source": "inventory",

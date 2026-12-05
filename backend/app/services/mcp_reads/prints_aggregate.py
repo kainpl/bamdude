@@ -142,9 +142,9 @@ def _metrics(values: dict) -> dict:
     return {name: round(value, 6) if isinstance(value, float) else value for name, value in out.items()}
 
 
-async def _labels(db, access, dims, page) -> set[str]:
-    """Names for the page's groups; returns the reasons a customer's name stayed out."""
-    withheld: set[str] = set()
+async def _labels(db, access, dims, page) -> list[set[str]]:
+    """Names for the page's groups; returns, per group, what its labels withheld."""
+    reasons: list[set[str]] = [set() for _ in page]
 
     def ids(dim):
         return {group["key"][dim] for group in page if group["key"][dim] is not None}
@@ -156,7 +156,9 @@ async def _labels(db, access, dims, page) -> set[str]:
         )
     # A product's name is the Catalog screen's: a reader without it sees the id only.
     if "product" in dims and ids("product") and not access.permits("products:read"):
-        withheld.add("product_names_hidden")
+        for group, withheld in zip(page, reasons, strict=True):
+            if group["key"]["product"] is not None:
+                withheld.add("product_names_hidden")
         names["product"] = {}
     elif "product" in dims and (wanted := ids("product")):
         names["product"] = dict(
@@ -170,7 +172,10 @@ async def _labels(db, access, dims, page) -> set[str]:
     if "customer" in dims and (wanted := ids("customer")):
         customers = (await db.scalars(select(Customer).where(Customer.id.in_(wanted)))).all()
         names["customer"] = {customer.id: common.customer_ref(customer, access) for customer in customers}
-        withheld |= {reason for c in customers if (reason := common.customer_name_withheld(c, access))}
+        why = {c.id: reason for c in customers if (reason := common.customer_name_withheld(c, access))}
+        for group, withheld in zip(page, reasons, strict=True):
+            if (reason := why.get(group["key"]["customer"])) is not None:
+                withheld.add(reason)
     if "file" in dims:
         latest = {group["latest"] for group in page if group["key"]["file"] is not None}
         rows = (
@@ -186,7 +191,7 @@ async def _labels(db, access, dims, page) -> set[str]:
     for group in page:
         for dim, table in names.items():
             group["labels"][dim] = table.get(group["key"][dim])
-    return withheld
+    return reasons
 
 
 async def aggregate_prints(db, access, args: PrintAggregateInput, request_id):
@@ -250,11 +255,11 @@ async def aggregate_prints(db, access, args: PrintAggregateInput, request_id):
         }
         for key in ordered[offset : offset + args.limit]
     ]
-    withheld = await _labels(db, access, dims, window)
+    reasons = await _labels(db, access, dims, window)
     for group in window:
         group.pop("latest")
-    count = common.fit(window)
-    page = window[:count]
+    page, withheld = common.page(window, reasons)
+    count = len(page)
     cursor = (
         paging.encode_position(access, TOOL, filters, {"offset": offset + count})
         if offset + count < len(ordered)
