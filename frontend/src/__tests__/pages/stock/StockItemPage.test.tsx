@@ -73,7 +73,7 @@ describe('StockItemPage', () => {
       const facts = screen.getByTestId('item-facts');
       expect(within(facts).getByText('PP-1')).toHaveClass('font-mono');
       expect(facts).toHaveTextContent('SK-0005');
-      expect(within(facts).getByText('standard')).toHaveAttribute('data-config-accent');
+      expect(within(facts).getByText('Tail: straight')).toHaveAttribute('data-config-accent');
       expect(facts).toHaveTextContent('location A-1');
       expect(screen.getByRole('link', { name: 'Open the product' })).toHaveAttribute('href', '/products/1');
     });

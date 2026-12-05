@@ -134,7 +134,7 @@ describe('FulfilmentDialog · rows (E04–E06)', () => {
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
     const white = await screen.findByTestId('fulfil-line-7');
     const amber = screen.getByTestId('fulfil-line-8');
-    expect(white).toHaveTextContent('standard');
+    expect(white).toHaveTextContent('Colour: white');
     expect(white).not.toHaveTextContent('cell');
     expect(amber).toHaveTextContent('Colour: amber');
     expect(amber).toHaveTextContent('cell A-3');
@@ -157,7 +157,7 @@ describe('FulfilmentDialog · rows (E04–E06)', () => {
   it('names the fields of two lines of one product apart by their configuration (E05)', async () => {
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
     const white = await screen.findByTestId('fulfil-line-7');
-    expect(within(white).getByLabelText('Receive printed — Diffuser (standard)')).toBeInTheDocument();
+    expect(within(white).getByLabelText('Receive printed — Diffuser (Colour: white)')).toBeInTheDocument();
     expect(within(screen.getByTestId('fulfil-line-8')).getByLabelText('Assemble from kits — Diffuser (Colour: amber)')).toBeInTheDocument();
   });
 
@@ -420,7 +420,7 @@ describe('FulfilmentDialog · first focus and success (E14–E16)', () => {
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
     const line = await screen.findByTestId('fulfil-line-7');
     // Line 7 has nothing to assemble — its first number is «Receive printed».
-    await waitFor(() => expect(document.activeElement).toBe(within(line).getByLabelText('Receive printed — Diffuser (standard)')));
+    await waitFor(() => expect(document.activeElement).toBe(within(line).getByLabelText('Receive printed — Diffuser (Colour: white)')));
   });
 
   it('puts the first focus on «Cancel» when the table has no number to type (E16)', async () => {

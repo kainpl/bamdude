@@ -23,7 +23,7 @@ describe('StockParamsDialog', () => {
   it('the narrow frame: «Storage settings» over the position, two fields side by side', async () => {
     render(<StockParamsDialog item={pipeItem} onClose={() => {}} />);
     const dialog = await screen.findByRole('dialog', { name: 'Storage settings' });
-    expect(dialog).toHaveAccessibleDescription('Pipe · SK-0005 · standard');
+    expect(dialog).toHaveAccessibleDescription('Pipe · SK-0005 · Tail: straight');
     expect(dialog).toHaveStyle({ maxWidth: '448px' });
     const location = screen.getByLabelText('Location');
     expect(location).toHaveValue('A-1');

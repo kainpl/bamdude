@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api/client';
 import type { Order, ProjectLine, ProjectLineUpdate, StockSuggestItem } from '../../api/client';
-import { LivePartThumb } from '../PartThumb';
 import { useToast } from '../../contexts/ToastContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { canReadStock, canTakeStock } from '../../utils/workshopRights';
@@ -14,12 +13,13 @@ import { useConfigurationKits } from '../../hooks/useConfigurationKits';
 import { invalidateOrderViews } from '../../utils/queryInvalidation';
 import { getColorName } from '../../utils/colors';
 import { Button } from '../Button';
-import { ActionConfirm } from '../workshop/ActionConfirm';
 import { Select } from '../Select';
 import { WorkshopDialog } from '../workshop/WorkshopDialog';
 import { WorkshopField, WorkshopFormGrid } from '../workshop/WorkshopFormGrid';
 import { lineConfigLabel } from './lineConfigLabel';
 import { configBlockedReason, liveKits, stockMoved } from './lineGates';
+import { LineKitSection } from './LineKitSection';
+import { useLineKitDraft } from './useLineKitDraft';
 
 const FIELD_CLASS =
   'w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:border-bambu-green focus:outline-none disabled:opacity-50';
@@ -100,15 +100,9 @@ function changedFields(initial: Draft, draft: Draft, line: ProjectLine): Project
   return patch;
 }
 
-function sameDraft(a: Draft, b: Draft): boolean {
-  return (
-    a.quantity === b.quantity &&
-    a.material === b.material &&
-    a.color === b.color &&
-    a.note === b.note &&
-    a.fromStock === b.fromStock &&
-    a.fromFinished === b.fromFinished
-  );
+/** Whether the quantity or the stock boxes moved — what the configuration's dry run counts from. */
+function stockFieldsMoved(a: Draft, b: Draft): boolean {
+  return a.quantity !== b.quantity || a.fromStock !== b.fromStock || a.fromFinished !== b.fromFinished;
 }
 
 /** The product's values, then the line's own ones the product does not offer. */
@@ -122,31 +116,34 @@ interface LineEditDialogProps {
   order: Order;
   line: ProjectLine;
   onClose: () => void;
-  /** Open the configuration dialog (F05) for this line — «Change part quantities…». */
-  onConfigure: () => void;
 }
 
 /**
- * «Edit line» (WS-13 E4 D, F03).
+ * «Edit line» (WS-13 E4 D, F03) — the one place a line is edited (spec
+ * order-line-edit-one-dialog): its configuration (variants, the kit, the dry run's impact —
+ * `LineKitSection`) above its own fields.
  *
  * The draft, the PATCH of changed fields, the stock ceilings and the locks are the
  * table's former inline editor, moved here WITHOUT changing a rule; the table only
  * shows. The draft is this dialog's own state from the moment it opens: a background
  * re-read of the order or the product never overwrites what the operator typed.
  *
- * ⚠️ **A parts line's quantities are not edited here.** A part count moves the
- * reservation and the surplus, and only the configuration dialog's dry run shows
- * that — so this dialog lists the parts and hands over to it, asking first when the
- * draft would be lost. Material, colour and note stay here for both kinds of line.
+ * ⚠️ **The configuration and the quantity / stock are saved one after the other, never
+ * together.** The configuration's dry run counts from the SAVED quantity and reservation,
+ * so while one of them is changed the other is locked and says why; material, colour and
+ * note go with either. One Save sends the configuration first, then the PATCH; a PATCH
+ * refused after a saved configuration keeps the dialog open and says the configuration
+ * is saved — the next Save sends the PATCH alone.
  */
-export function LineEditDialog({ order, line, onClose, onConfigure }: LineEditDialogProps) {
+export function LineEditDialog({ order, line, onClose }: LineEditDialogProps) {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
   const [initial] = useState<Draft>(() => draftOf(line));
   const [draft, setDraft] = useState<Draft>(initial);
   const [error, setError] = useState<string | null>(null);
-  const [leaving, setLeaving] = useState(false);
+  // The configuration went through and the PATCH did not: the next Save sends the PATCH alone.
+  const [kitSaved, setKitSaved] = useState(false);
   // ⚠️ **What is typed is text until the box is left** (final review I1). The quantity's
   // rule — a floor, and «lowering takes kits first» — applied per keystroke turned
   // retyping 10 → 12 into «1» and lowered the reservation to one kit for good; on a
@@ -161,6 +158,9 @@ export function LineEditDialog({ order, line, onClose, onConfigure }: LineEditDi
   const quantityFloor = moved ? Math.max(1, line.issued + line.held) : 1;
   const configLabel = lineConfigLabel(line.configuration, line.mode, t);
   const blocked = configBlockedReason(order, line, t);
+  const kit = useLineKitDraft({ orderId: order.id, line });
+  // A parts line's kit IS the line, and a line with changed counts shows what changed.
+  const [kitOpen, setKitOpen] = useState(() => partsMode || (line.configuration?.changed_parts.length ?? 0) > 0);
 
   const product = useProductDetail(line.product_id);
   // The shelf's figures are the stock's read, taking from it the stock's move (WS-13 E13 O06):
@@ -213,10 +213,6 @@ export function LineEditDialog({ order, line, onClose, onConfigure }: LineEditDi
   const save = useMutation({
     mutationFn: (data: ProjectLineUpdate) => api.updateOrderLine(order.id, line.id, data),
     onSuccess: (saved, data) => {
-      // ⚠️ The whole set: a line's quantity, material or colour is what the plan block
-      // plans, and a rewritten reservation moved the product's shelf — `ORDER_VIEW_KEYS`
-      // carries those keys (Ruling 29), so they are not invalidated a second time here.
-      invalidateOrderViews(queryClient, { orderId: order.id });
       const after = saved.lines.find((l) => l.id === line.id);
       if (after && data.from_finished != null && after.from_finished < data.from_finished) {
         showToast(t('stock.line.clampedFinished', { count: after.from_finished }), 'warning');
@@ -226,12 +222,10 @@ export function LineEditDialog({ order, line, onClose, onConfigure }: LineEditDi
       if (after && data.from_stock_units != null && after.from_kit_units < data.from_stock_units) {
         showToast(t('stock.line.clamped', { n: after.from_kit_units }), 'warning');
       }
-      onClose();
     },
-    onError: (e: Error) => setError(e.message),
   });
 
-  const busy = save.isPending || pick.isPending;
+  const busy = save.isPending || pick.isPending || kit.pending;
 
   /** The quantity's rule, applied to a typed value. */
   const withQuantity = (d: Draft, raw: string): Draft => {
@@ -270,26 +264,58 @@ export function LineEditDialog({ order, line, onClose, onConfigure }: LineEditDi
     return d;
   };
 
+  // ⚠️ The whole set after any write: a line's quantity, material, colour or kit is what the
+  // plan block plans, and a rewritten reservation moved the product's shelf — `ORDER_VIEW_KEYS`
+  // carries those keys (Ruling 29).
+  const refreshViews = () => invalidateOrderViews(queryClient, { orderId: order.id });
+
   /**
    * Save, unless there is nothing to save. A `PATCH {}` asks the server to change
    * nothing and bumps the order's `updated_at`; pressing Save on an untouched draft
    * is the same gesture as Cancel, so it does the same thing.
+   *
+   * The configuration first, then the PATCH: the configuration's own refusal stays in the
+   * dialog (its error, its refresh), and a PATCH refused after it says the configuration is
+   * already saved.
    */
-  const submit = () => {
+  const submit = async () => {
     const data = changedFields(initial, settle(), line);
-    if (Object.keys(data).length === 0) {
+    const sendsKit = kit.dirty && !kitSaved;
+    const sendsLine = Object.keys(data).length > 0;
+    if (!sendsKit && !sendsLine) {
+      if (kitSaved) refreshViews();
       onClose();
       return;
     }
     setError(null);
-    save.mutate(data);
+    if (sendsKit) {
+      try {
+        await kit.submit();
+      } catch {
+        return;
+      }
+      setKitSaved(true);
+      refreshViews();
+    }
+    if (sendsLine) {
+      try {
+        await save.mutateAsync(data);
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        setError(sendsKit || kitSaved ? t('orders.lineEdit.kitSavedOnly', { message }) : message);
+        return;
+      }
+    }
+    refreshViews();
+    onClose();
   };
 
-  /** D03 / R01: to the configuration — straight from a clean draft, asked from a dirty one. */
-  const toConfiguration = () => {
-    if (sameDraft(settle(), initial)) onConfigure();
-    else setLeaving(true);
-  };
+  // The configuration and the quantity / stock are saved one after the other (see above).
+  const stockLocked = kit.dirty && !kitSaved;
+  const kitLockedReason =
+    blocked ?? (stockFieldsMoved(draft, initial) || quantityText != null || finishedText != null
+      ? t('orders.lineEdit.lockedByQuantity')
+      : null);
 
   // D02: the product's values, the line's own (as it opened) and the draft's (final review M4).
   const materials = withCurrent(product.data?.materials ?? [], initial.material, draft.material);
@@ -318,59 +344,55 @@ export function LineEditDialog({ order, line, onClose, onConfigure }: LineEditDi
         title={t('orders.lineEdit.title')}
         subtitle={subtitle}
         size="lg"
-        pending={save.isPending}
-        error={error ?? undefined}
+        pending={save.isPending || kit.pending}
+        error={kit.error ?? error ?? undefined}
+        summary={kit.note}
         onClose={onClose}
         footer={
           <>
-            <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
+            <Button variant="secondary" onClick={onClose} disabled={save.isPending || kit.pending}>
               {t('orders.lineEdit.cancel')}
             </Button>
-            <Button onClick={submit} disabled={busy}>
+            <Button
+              onClick={() => void submit()}
+              disabled={busy || (stockLocked && !kit.canSave)}
+              aria-describedby={kit.note ? kit.noteId : undefined}
+            >
               {t('orders.lineEdit.save')}
             </Button>
           </>
         }
       >
+        <div className="mb-4">
+          <LineKitSection
+            kit={kit}
+            disabledReason={kitSaved ? t('orders.lineEdit.kitSavedHere') : kitLockedReason}
+            open={kitOpen}
+            onToggle={() => setKitOpen((v) => !v)}
+          />
+        </div>
         <WorkshopFormGrid>
-          {partsMode ? (
-            <div className="col-span-full flex flex-col gap-2">
-              <p className="text-sm text-bambu-gray-light">{t('orders.lineEdit.parts')}</p>
-              <ul className="text-sm text-white space-y-0.5">
-                {line.parts.map((p) => (
-                  <li key={p.part_id} className="flex items-center gap-2">
-                    <LivePartThumb partId={p.part_id} image={p.image} name={p.name} size="sm" />
-                    {`${p.name} × ${p.qty_per_unit}`}
-                  </li>
-                ))}
-              </ul>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={toConfiguration}
-                  disabled={blocked != null}
-                  title={blocked ?? undefined}
-                >
-                  {t('orders.lineEdit.changeParts')}
-                </Button>
-                {blocked && <span className="text-xs text-bambu-gray">{blocked}</span>}
-              </div>
-            </div>
-          ) : (
+          {partsMode ? null : (
             <>
               <WorkshopField
                 label={t('orders.lineEdit.quantity')}
                 htmlFor={`line-${line.id}-quantity`}
                 // M9: a moved line's floor is said, not only enforced.
-                hint={moved ? t('orders.lineEdit.quantityFloor', { count: quantityFloor }) : undefined}
+                hint={
+                  stockLocked
+                    ? t('orders.lineEdit.lockedByKit')
+                    : moved
+                      ? t('orders.lineEdit.quantityFloor', { count: quantityFloor })
+                      : undefined
+                }
               >
                 <input
                   id={`line-${line.id}-quantity`}
                   type="number"
                   min={quantityFloor}
                   value={quantityText ?? draft.quantity}
-                  aria-describedby={moved ? `line-${line.id}-quantity-hint` : undefined}
+                  disabled={stockLocked}
+                  aria-describedby={moved || stockLocked ? `line-${line.id}-quantity-hint` : undefined}
                   onChange={(e) => setQuantityText(e.target.value)}
                   onBlur={() => settle()}
                   className={FIELD_CLASS}
@@ -378,7 +400,7 @@ export function LineEditDialog({ order, line, onClose, onConfigure }: LineEditDi
               </WorkshopField>
               <div aria-hidden className="max-[761px]:hidden" />
               {!takes ? null : moved ? (
-                <MovedKits line={line} draft={draft} setDraft={setDraft} />
+                <MovedKits line={line} draft={draft} setDraft={setDraft} disabled={stockLocked} />
               ) : (
                 <>
                   <WorkshopField
@@ -401,7 +423,7 @@ export function LineEditDialog({ order, line, onClose, onConfigure }: LineEditDi
                       min={0}
                       max={Math.min(editFreeFinished, draft.quantity)}
                       value={finishedText ?? draft.fromFinished}
-                      disabled={!orderActive}
+                      disabled={!orderActive || stockLocked}
                       aria-describedby={`line-${line.id}-from-finished-hint`}
                       onChange={(e) => setFinishedText(e.target.value)}
                       onBlur={() => settle()}
@@ -415,13 +437,19 @@ export function LineEditDialog({ order, line, onClose, onConfigure }: LineEditDi
                     // ⚠️ The ceiling is what is FREE plus what this line already holds —
                     // an edit releases its own reservation before making the new one.
                     pool={editFreeKits + line.from_kit_units}
+                    disabled={stockLocked}
                     hint={availability(kitsSource, () =>
                       t('orders.lineEdit.kitsAvailable', { count: editFreeKits + line.from_kit_units }),
                     )}
                   />
                   {orderActive && (
                     <div className="col-span-full flex flex-wrap items-center gap-2">
-                      <Button variant="ghost" size="sm" onClick={() => pick.mutate(settle().quantity)} disabled={busy}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => pick.mutate(settle().quantity)}
+                        disabled={busy || stockLocked}
+                      >
                         {t('stock.line.pick')}
                       </Button>
                       <span className="text-xs text-bambu-gray">{t('orders.lineEdit.pickHint')}</span>
@@ -483,21 +511,6 @@ export function LineEditDialog({ order, line, onClose, onConfigure }: LineEditDi
           </WorkshopField>
         </WorkshopFormGrid>
       </WorkshopDialog>
-
-      {leaving && (
-        <ActionConfirm
-          title={t('orders.lineEdit.discardTitle')}
-          body={<p className="text-sm text-bambu-gray">{t('orders.lineEdit.discardMessage')}</p>}
-          primaryLabel={t('orders.lineEdit.discardConfirm')}
-          cancelLabel={t('orders.lineEdit.stay')}
-          danger
-          send={async () => {
-            setLeaving(false);
-            onConfigure();
-          }}
-          onClose={() => setLeaving(false)}
-        />
-      )}
     </>
   );
 }
@@ -509,12 +522,14 @@ function KitsField({
   setDraft,
   pool,
   hint,
+  disabled,
 }: {
   line: ProjectLine;
   draft: Draft;
   setDraft: (d: Draft) => void;
   pool: number;
   hint: string;
+  disabled?: boolean;
 }) {
   const { t } = useTranslation();
   // Ready units come first; kits fit under what is left (spec workshop-add-to-order, rule 6).
@@ -526,6 +541,7 @@ function KitsField({
         min={0}
         max={Math.min(pool, kitsRoom)}
         value={draft.fromStock}
+        disabled={disabled}
         aria-describedby={`line-${line.id}-from-stock-hint`}
         // ⚠️ **The DRAFT is clamped, not the display** (finding I2): while the ceiling was
         // applied only to `value`, the box showed 2 and the draft held the 7 that was
@@ -542,7 +558,17 @@ function KitsField({
 }
 
 /** A moved line's kits: they only come DOWN — back onto the shelf (followups, rule 42). */
-function MovedKits({ line, draft, setDraft }: { line: ProjectLine; draft: Draft; setDraft: (d: Draft) => void }) {
+function MovedKits({
+  line,
+  draft,
+  setDraft,
+  disabled,
+}: {
+  line: ProjectLine;
+  draft: Draft;
+  setDraft: (d: Draft) => void;
+  disabled?: boolean;
+}) {
   const { t } = useTranslation();
   const live = liveKits(line);
   if (live === 0) {
@@ -559,6 +585,7 @@ function MovedKits({ line, draft, setDraft }: { line: ProjectLine; draft: Draft;
         min={0}
         max={live}
         value={draft.fromStock}
+        disabled={disabled}
         aria-describedby={`line-${line.id}-from-stock-hint`}
         onChange={(v) => setDraft({ ...draft, fromStock: v })}
         fallback={0}

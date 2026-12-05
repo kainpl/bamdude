@@ -3,7 +3,9 @@
  * lived in the table's cells, moved into a dialog WITHOUT changing a rule. The tests
  * that pinned those rules in the cells are here, addressed to the dialog, with the
  * same assertion; the rest are the dialog's own — its sources' states, the error
- * above the footer, and the step into the configuration dialog.
+ * above the footer, and the line's configuration that lives in it since spec
+ * order-line-edit-one-dialog (its own tests: LineEditDialogKit.test.tsx and the ported
+ * LineConfig*.test.tsx).
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -73,17 +75,19 @@ const suggestion = {
   position_id: 4,
   position_code: 'SK-0004',
 };
-const product = { id: 1, name: 'Flask', materials: ['PETG', 'PLA'], colors: ['#FFFFFF', '#000000'] };
+const product = {
+  id: 1,
+  name: 'Flask',
+  materials: ['PETG', 'PLA'],
+  colors: ['#FFFFFF', '#000000'],
+  parts: [{ id: 1, kind: 'printed', name: 'flask', qty_per_unit: 1, sort_order: 0, variant_option_ids: [] }],
+  variant_groups: [],
+};
 
-function open(line: ProjectLine, over: Partial<Order> = {}, handlers: { onClose?: () => void; onConfigure?: () => void } = {}) {
+function open(line: ProjectLine, over: Partial<Order> = {}, handlers: { onClose?: () => void } = {}) {
   const current = { ...order, ...over, lines: order.lines.map((l) => (l.id === line.id ? line : l)) };
   return render(
-    <LineEditDialog
-      order={current}
-      line={line}
-      onClose={handlers.onClose ?? vi.fn()}
-      onConfigure={handlers.onConfigure ?? vi.fn()}
-    />,
+    <LineEditDialog order={current} line={line} onClose={handlers.onClose ?? vi.fn()} />,
   );
 }
 
@@ -186,7 +190,7 @@ describe('LineEditDialog · moved from the table cells', () => {
       <>
         <ProductProbe id={1} onFetch={mine} />
         <ProductProbe id={99} onFetch={other} />
-        <LineEditDialog order={order} line={flask} onClose={vi.fn()} onConfigure={vi.fn()} />
+        <LineEditDialog order={order} line={flask} onClose={vi.fn()} />
       </>,
     );
     await waitFor(() => expect(mine).toHaveBeenCalledTimes(1));
@@ -435,7 +439,7 @@ describe('LineEditDialog · its own rules (E4 D02, D03, D05)', () => {
     render(
       <>
         <Refetch id={1} />
-        <LineEditDialog order={order} line={flask} onClose={vi.fn()} onConfigure={vi.fn()} />
+        <LineEditDialog order={order} line={flask} onClose={vi.fn()} />
       </>,
     );
     const material = await screen.findByLabelText('Material');
@@ -491,11 +495,14 @@ describe('LineEditDialog · its own rules (E4 D02, D03, D05)', () => {
       vi.spyOn(api, 'getProduct').mockResolvedValue(product as never);
     });
 
-    it('lists its parts instead of quantity and stock fields, and keeps material, colour and note', async () => {
+    it('shows its parts table instead of quantity and stock fields, and keeps material, colour and note', async () => {
       open(partsLine);
       const dialog = await screen.findByRole('dialog', { name: 'Edit line' });
       expect(dialog).toHaveTextContent('Lid · parts only');
-      expect(within(dialog).getByText('flask × 2')).toBeInTheDocument();
+      // spec order-line-edit-one-dialog: the kit IS a parts line, so its table shows without a toggle.
+      expect(await within(dialog).findByRole('spinbutton', { name: /flask/ })).toBeInTheDocument();
+      expect(within(dialog).queryByRole('button', { name: /Kit composition/ })).not.toBeInTheDocument();
+      expect(within(dialog).queryByRole('button', { name: 'Change part quantities…' })).not.toBeInTheDocument();
       expect(screen.queryByLabelText('Quantity, pcs')).not.toBeInTheDocument();
       expect(screen.queryByLabelText('From stock — part kits')).not.toBeInTheDocument();
       expect(screen.getByLabelText('Material')).toBeInTheDocument();
@@ -503,52 +510,24 @@ describe('LineEditDialog · its own rules (E4 D02, D03, D05)', () => {
       expect(screen.getByLabelText('Note')).toBeInTheDocument();
     });
 
-    it('goes straight to the configuration from a clean draft', async () => {
-      const onConfigure = vi.fn();
-      open(partsLine, {}, { onConfigure });
-      fireEvent.click(await screen.findByRole('button', { name: 'Change part quantities…' }));
-      expect(onConfigure).toHaveBeenCalledTimes(1);
-      expect(screen.queryByText('Discard unsaved changes to the line?')).not.toBeInTheDocument();
-    });
-
-    it('asks before dropping a dirty draft: «Stay» keeps the fields, «Discard» sends nothing', async () => {
-      const onConfigure = vi.fn();
+    it('a blocked line shows its parts read-only and says why; its note still saves', async () => {
       const patch = vi.spyOn(api, 'updateOrderLine').mockResolvedValue(order);
-      open(partsLine, {}, { onConfigure });
-      fireEvent.change(await screen.findByLabelText('Note'), { target: { value: 'spares' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Change part quantities…' }));
-      const ask = await screen.findByRole('dialog', { name: 'Discard unsaved changes to the line?' });
-      // The Workshop's one confirmation (E13 E02), not the generic ConfirmModal.
-      expect(ask.querySelector('[data-workshop-dialog-footer]')).not.toBeNull();
-      fireEvent.click(within(ask).getByRole('button', { name: 'Stay' }));
-      await waitFor(() =>
-        expect(screen.queryByRole('dialog', { name: 'Discard unsaved changes to the line?' })).not.toBeInTheDocument(),
-      );
-      expect(screen.getByLabelText('Note')).toHaveValue('spares');
-      expect(onConfigure).not.toHaveBeenCalled();
-
-      fireEvent.click(screen.getByRole('button', { name: 'Change part quantities…' }));
-      fireEvent.click(
-        within(await screen.findByRole('dialog', { name: 'Discard unsaved changes to the line?' })).getByRole('button', {
-          name: 'Discard and continue',
-        }),
-      );
-      await waitFor(() => expect(onConfigure).toHaveBeenCalledTimes(1));
-      expect(patch).not.toHaveBeenCalled();
-    });
-
-    it('closes the step to the configuration where the menu closes it, and says why', async () => {
+      const put = vi.spyOn(api, 'setLineConfiguration');
       const { unmount } = open(partsLine, { status: 'completed' });
-      let button = await screen.findByRole('button', { name: 'Change part quantities…' });
-      expect(button).toBeDisabled();
-      expect(button).toHaveAttribute('title', 'The order is completed — reopen it to change a line’s configuration');
-      expect(screen.getByText('The order is completed — reopen it to change a line’s configuration')).toBeInTheDocument();
+      expect(await screen.findByTestId('line-kit-locked')).toHaveTextContent(
+        'The order is completed — reopen it to change a line’s configuration',
+      );
+      expect(await screen.findByRole('spinbutton', { name: /flask/ })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'spares' } });
+      save();
+      await waitFor(() => expect(patch).toHaveBeenCalledWith(1, 11, { note: 'spares' }));
+      expect(put).not.toHaveBeenCalled();
       unmount();
 
       open({ ...partsLine, issued: 1 });
-      button = await screen.findByRole('button', { name: 'Change part quantities…' });
-      expect(button).toBeDisabled();
-      expect(button).toHaveAttribute('title', "This line's stock has moved — take more from stock instead");
+      expect(await screen.findByTestId('line-kit-locked')).toHaveTextContent(
+        "This line's stock has moved — take more from stock instead",
+      );
     });
   });
 });
@@ -615,7 +594,7 @@ describe('LineEditDialog · final review (I1, M3, M4, M9)', () => {
     // Another session: a note, another material, and a kit assembled off the reservation.
     const fresh = { ...big, note: 'from elsewhere', material: 'PLA', from_kit_units: 7 };
     view.rerender(
-      <LineEditDialog order={{ ...order, lines: [fresh, lid] }} line={fresh} onClose={vi.fn()} onConfigure={vi.fn()} />,
+      <LineEditDialog order={{ ...order, lines: [fresh, lid] }} line={fresh} onClose={vi.fn()} />,
     );
     fireEvent.change(screen.getByLabelText('Quantity, pcs'), { target: { value: '11' } });
     save();
@@ -629,7 +608,7 @@ describe('LineEditDialog · final review (I1, M3, M4, M9)', () => {
     await screen.findByLabelText('Note');
     const fresh = { ...legacy, material: 'PLA' };
     view.rerender(
-      <LineEditDialog order={{ ...order, lines: [flask, fresh] }} line={fresh} onClose={vi.fn()} onConfigure={vi.fn()} />,
+      <LineEditDialog order={{ ...order, lines: [flask, fresh] }} line={fresh} onClose={vi.fn()} />,
     );
     fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'urgent' } });
     save();

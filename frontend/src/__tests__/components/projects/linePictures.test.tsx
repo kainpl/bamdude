@@ -10,11 +10,25 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { render } from '../../utils';
 import { api } from '../../../api/client';
 import type { LinePurchasedPart, PartFigures, PartImageRef, Product, ProjectLine } from '../../../api/client';
-import { LineConfigDialog } from '../../../components/projects/LineConfigDialog';
 import { LineEditDialog } from '../../../components/projects/LineEditDialog';
 import { LinePartsTable } from '../../../components/projects/LinePartsTable';
 import { invalidatePartImageViews } from '../../../utils/queryInvalidation';
 import { makeLine, makeOrder } from '../../fixtures/orderDetail';
+
+/**
+ * The line's configuration lives in «Edit line» (spec order-line-edit-one-dialog); these tests
+ * address it there, on the line as order OR-0009 holds it.
+ */
+function EditLine({ line, onClose }: { line: ProjectLine; onClose: () => void }) {
+  const full = makeLine(line);
+  return (
+    <LineEditDialog
+      order={makeOrder({ id: 9, code: 'OR-0009', status: 'active', lines: [full] })}
+      line={full}
+      onClose={onClose}
+    />
+  );
+}
 
 // The test's handle on the dialog's client — set in an effect, as `partImagesEvent.test.tsx` does (E5).
 const handle = vi.hoisted(() => ({ client: null as QueryClient | null }));
@@ -65,12 +79,21 @@ describe('an order line’s parts table', () => {
 describe('a «parts only» line in the line editor', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    vi.spyOn(api, 'getProduct').mockResolvedValue({ id: 2, name: 'Lid', materials: [], colors: [] } as never);
+    vi.spyOn(api, 'getProduct').mockResolvedValue({
+      id: 2,
+      name: 'Lid',
+      materials: [],
+      colors: [],
+      parts: [{ id: 1, kind: 'printed', name: 'flask', qty_per_unit: 1, sort_order: 0, variant_option_ids: [], image: ready('f1') }],
+      variant_groups: [],
+    } as never);
+    vi.spyOn(api, 'getProductSources').mockResolvedValue({ parts: [] } as never);
     vi.spyOn(api, 'getProductStock').mockResolvedValue({ kits_available: 0, balances: [], movements: [] } as never);
     vi.spyOn(api, 'suggestStock').mockResolvedValue({ items: [] } as never);
   });
 
-  it('lists each part with its picture', async () => {
+  // spec order-line-edit-one-dialog: a parts line's kit table stands in the dialog, open.
+  it('shows each part of its kit with its picture', async () => {
     const line = makeLine({
       id: 11,
       product_id: 2,
@@ -79,10 +102,10 @@ describe('a «parts only» line in the line editor', () => {
       quantity: 1,
       parts: [figures({ part_id: 1, name: 'flask', qty_per_unit: 2, image: ready('f1') })],
     });
-    render(<LineEditDialog order={makeOrder({ lines: [line] })} line={line} onClose={() => {}} onConfigure={() => {}} />);
+    render(<LineEditDialog order={makeOrder({ lines: [line] })} line={line} onClose={() => {}} />);
     const dialog = await screen.findByRole('dialog', { name: 'Edit line' });
-    const item = within(dialog).getByText('flask × 2');
-    expect(within(item).getByTestId('part-thumb-img')).toHaveAttribute('src', src(1, 'f1'));
+    const row = await within(dialog).findByTestId('config-part-1');
+    expect(within(row).getByTestId('part-thumb-img')).toHaveAttribute('src', src(1, 'f1'));
   });
 });
 
@@ -133,7 +156,7 @@ const configLine = {
 
 const noImpact = { reserved_before: 0, reserved_after: 0, finished_before: 0, finished_after: 0, dropping: [] };
 
-describe('the line’s configuration dialog', () => {
+describe('the line’s configuration in «Edit line»', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(api, 'getProduct').mockResolvedValue(product);
@@ -142,7 +165,8 @@ describe('the line’s configuration dialog', () => {
 
   it('each part of the kit shows its picture; a queued one says so; a bought one the bought glyph', async () => {
     vi.spyOn(api, 'previewLineConfiguration').mockResolvedValue(noImpact);
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={configLine} onClose={() => {}} />);
+    render(<EditLine line={configLine} onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Kit composition/ }));
     const row = await screen.findByTestId('config-part-5');
     expect(within(row).getByTestId('part-thumb-img')).toHaveAttribute('src', src(5, 'k5'));
     expect(
@@ -172,7 +196,7 @@ describe('the line’s configuration dialog', () => {
         },
       ],
     });
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={configLine} onClose={() => {}} />);
+    render(<EditLine line={configLine} onClose={() => {}} />);
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
     const sentence = await screen.findByText('straight tail: 3 printed, 1 queued will become surplus');
     expect(within(sentence).getByTestId('part-thumb-img')).toHaveAttribute('src', src(6, 't6'));
@@ -223,7 +247,7 @@ describe('the line’s configuration dialog', () => {
       ],
     });
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={configLine} onClose={() => {}} />);
+    render(<EditLine line={configLine} onClose={() => {}} />);
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
     const lines = await screen.findAllByText('straight tail: 3 printed, 1 queued will become surplus');
     expect(lines.map((p) => within(p).getByTestId('part-thumb-img').getAttribute('src'))).toEqual([src(6, 't6'), src(11, 's11')]);
@@ -236,5 +260,5 @@ function ConfigHost() {
   useEffect(() => {
     handle.client = qc;
   }, [qc]);
-  return <LineConfigDialog orderId={9} orderCode="OR-0009" line={configLine} onClose={() => {}} />;
+  return <EditLine line={configLine} onClose={() => {}} />;
 }

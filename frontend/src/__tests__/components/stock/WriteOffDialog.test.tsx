@@ -42,7 +42,7 @@ describe('WriteOffDialog', () => {
   it('a product ticks all its rows, each at everything there', async () => {
     render(<WriteOffDialog onClose={() => {}} />);
     fireEvent.click(await screen.findByRole('checkbox', { name: /Pipe/ }));
-    expect(screen.getByLabelText('Quantity: Pipe · SK-0005 · standard')).toHaveValue(3);
+    expect(screen.getByLabelText('Quantity: Pipe · SK-0005 · Tail: straight')).toHaveValue(3);
     expect(screen.getByLabelText('Quantity: Pipe · flask')).toHaveValue(4);
     expect(screen.getByText('Picked: 2 rows, 7 pcs')).toBeInTheDocument();
   });
@@ -54,7 +54,7 @@ describe('WriteOffDialog', () => {
     });
     render(<WriteOffDialog onClose={() => {}} />);
     fireEvent.click(await screen.findByRole('checkbox', { name: /Pipe/ }));
-    expect(screen.getByLabelText('Quantity: Pipe · SK-0005 · PP-1-L · standard')).toHaveValue(3);
+    expect(screen.getByLabelText('Quantity: Pipe · SK-0005 · PP-1-L · Tail: straight')).toHaveValue(3);
     expect(screen.getByLabelText('Quantity: Pipe · flask')).toHaveValue(4);
   });
 

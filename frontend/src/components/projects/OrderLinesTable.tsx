@@ -14,7 +14,6 @@ import { LinePartsTable } from './LinePartsTable';
 import { LineEditDialog } from './LineEditDialog';
 import { AddToOrderDialog } from './add-to-order/AddToOrderDialog';
 import { Button } from '../Button';
-import { LineConfigDialog } from './LineConfigDialog';
 import { AddLinePartDialog } from './AddLinePartDialog';
 import { CONFIG_ACCENT_CLASS, isNonStandardConfiguration, lineConfigLabel } from './lineConfigLabel';
 import { configBlockedReason } from './lineGates';
@@ -81,8 +80,6 @@ export function OrderLinesTable({ order, canEdit, headingLevel = 2, onQueuePlan,
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [editing, setEditing] = useState<ProjectLine | null>(null);
   const [deleting, setDeleting] = useState<ProjectLine | null>(null);
-  const [configuringId, setConfiguringId] = useState<number | null>(null);
-  const configuring = order.lines.find((line) => line.id === configuringId);
   const [addingPart, setAddingPart] = useState<ProjectLine | null>(null);
   const [adding, setAdding] = useState(false);
   const orderActive = order.status === 'active';
@@ -359,16 +356,6 @@ export function OrderLinesTable({ order, canEdit, headingLevel = 2, onQueuePlan,
                             )}
                             {canEdit && (
                               <>
-                                <CardActionMenuItem
-                                  disabled={blocked != null}
-                                  title={blocked ?? undefined}
-                                  onSelect={() => {
-                                    close();
-                                    setConfiguringId(line.id);
-                                  }}
-                                >
-                                  {t('orders.lines.menuConfigure')}
-                                </CardActionMenuItem>
                                 {orderActive && hasPermission('products:read') && (
                                   <CardActionMenuItem
                                     disabled={blocked != null}
@@ -457,16 +444,9 @@ export function OrderLinesTable({ order, canEdit, headingLevel = 2, onQueuePlan,
           // The CURRENT line; the dialog's draft is its own from the moment it opened.
           line={order.lines.find((l) => l.id === editing.id) ?? editing}
           onClose={() => setEditing(null)}
-          onConfigure={() => {
-            setConfiguringId(editing.id);
-            setEditing(null);
-          }}
         />
       )}
 
-      {configuring && (
-        <LineConfigDialog orderId={order.id} orderCode={order.code} line={configuring} onClose={() => setConfiguringId(null)} />
-      )}
       {addingPart && (
         <AddLinePartDialog
           orderId={order.id}
