@@ -134,3 +134,60 @@ def test_no_log_at_all_is_an_empty_window(tmp_path):
 
     assert text == ""
     assert window.start is None and window.end is None and window.raw_bytes == 0
+
+
+class _CountingFile(io.FileIO):
+    """A raw file that counts what is read from it, per file name."""
+
+    reads: dict[str, int] = {}
+
+    def readinto(self, buffer):
+        n = super().readinto(buffer)
+        name = str(self.name).replace("\\", "/").rsplit("/", 1)[-1]
+        _CountingFile.reads[name] = _CountingFile.reads.get(name, 0) + (n or 0)
+        return n
+
+
+@pytest.fixture
+def counted(monkeypatch):
+    from backend.app.services import log_window
+
+    _CountingFile.reads = {}
+    monkeypatch.setattr(
+        log_window, "open", lambda path, mode="rb": io.BufferedReader(_CountingFile(path, "r")), raising=False
+    )
+    return _CountingFile.reads
+
+
+def _old_bulk(now: datetime, count: int) -> list[str]:
+    return [_line(now - timedelta(hours=30), f"old {n:06d} " + "x" * 80) for n in range(count)]
+
+
+def test_the_archive_is_read_only_as_far_as_the_budget_reaches(tmp_path, counted):
+    now = datetime(2026, 12, 5, 12, 0)
+    archive = _archive(tmp_path, now - timedelta(days=1))
+    _write(archive, *_old_bulk(now, 40_000), _line(now - timedelta(hours=20), "in the window"))
+    _write(tmp_path / "bamdude.log", _line(now - timedelta(hours=1), "today"))
+    budget = 256 * 1024
+
+    window, text = _run(tmp_path, now, max_raw_bytes=budget)
+
+    assert "in the window" in text and "today" in text and "old 0" not in text
+    assert window.truncated is False
+    assert archive.stat().st_size > 12 * budget
+    assert counted[archive.name] < 2 * budget
+
+
+def test_a_spent_budget_only_peeks_at_the_archive(tmp_path, counted):
+    now = datetime(2026, 12, 5, 12, 0)
+    archive = _archive(tmp_path, now - timedelta(days=1))
+    _write(archive, *_old_bulk(now, 40_000))
+    today = _line(now - timedelta(hours=1), "today")
+    _write(tmp_path / "bamdude.log", today)
+
+    window, text = _run(tmp_path, now, max_raw_bytes=len(today.encode()))
+
+    assert text == today
+    # Nothing in the archive is inside the window, so the cap cut nothing.
+    assert window.truncated is False
+    assert counted[archive.name] < 256 * 1024

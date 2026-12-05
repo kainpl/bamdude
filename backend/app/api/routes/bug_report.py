@@ -3,11 +3,10 @@
 import logging
 import platform
 import time
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes.support import (
@@ -37,7 +36,7 @@ from backend.app.schemas.bug_report import (
     StopLoggingResponse,
 )
 from backend.app.services.bug_report import load_survey, save_survey, submit_report, sync_report_statuses
-from backend.app.services.bug_report_pack import pack_uploader, retry_available
+from backend.app.services.bug_report_pack import erase_expired_keys, pack_uploader, retry_available
 from backend.app.services.discovery import detect_container_runtime, is_running_in_docker
 from backend.app.services.printer_manager import printer_manager
 from backend.app.services.support_projection import project_for_issue
@@ -91,13 +90,8 @@ async def list_bug_reports(
 ):
     """This install's submitted reports, statuses refreshed through the relay."""
     synced = await _sync_statuses_throttled(db)
-    # A pack key past its expiry is good for nothing: it is dropped rather than kept.
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    await db.execute(
-        update(BugReport)
-        .where(BugReport.pack_token_expires_at.is_not(None), BugReport.pack_token_expires_at <= now)
-        .values(pack_token=None, pack_upload_url=None, pack_token_expires_at=None)
-    )
+    # A pack key past its expiry is good for nothing; the sweep drops it too, this keeps the list exact.
+    await erase_expired_keys(db)
     await db.commit()
     rows = (await db.execute(select(BugReport).order_by(BugReport.id.desc()).limit(50))).scalars().all()
     return BugReportListResponse(
@@ -115,7 +109,7 @@ async def list_bug_reports(
                 pack_status=r.pack_status,
                 pack_error=r.pack_error,
                 pack_bytes=r.pack_bytes,
-                pack_retry_available=retry_available(r, now),
+                pack_retry_available=retry_available(r),
             )
             for r in rows
         ],

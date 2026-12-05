@@ -13204,6 +13204,8 @@ async def _application_lifespan(app: FastAPI):
         async with async_session() as db:
             if interrupted := await pack_uploader.mark_interrupted(db):
                 logging.info("Marked %d bug-report pack upload(s) as interrupted", interrupted)
+        # Every minute: outcomes a locked database refused, and pack keys past their expiry.
+        pack_uploader.start_sweeps()
     except Exception as e:
         logging.warning("Failed to sweep stale support packs: %s", e)
 

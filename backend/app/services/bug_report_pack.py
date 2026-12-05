@@ -15,6 +15,11 @@ cannot, since the same pack would be refused the same way.
 A process that stops mid-upload leaves ``pending`` / ``uploading`` rows: the next
 start marks them ``failed`` / ``interrupted`` (:meth:`PackUploader.mark_interrupted`)
 and removes their directories (``support_pack.sweep_stale``).
+
+An outcome the database refuses (a locked SQLite) is written again a few times;
+one it still refuses is held in memory and written by the sweep, which runs every
+minute from start-up and also erases keys past their expiry
+(:func:`erase_expired_keys`), whether or not anyone opens the report list.
 """
 
 from __future__ import annotations
@@ -42,6 +47,10 @@ FINAL_ERRORS = frozenset({"too_large", "not_a_zip"})
 _BUSY_WAIT_SECONDS = 5.0
 _BUSY_ATTEMPTS = 60
 _CHUNK = 1024 * 1024
+#: Pauses between attempts to write an upload's outcome; after the last, the sweep takes it over.
+_FINISH_DELAYS = (0.5, 1.0, 2.0)
+#: How often the sweep writes held outcomes and erases expired keys.
+SWEEP_INTERVAL_SECONDS = 60.0
 
 _REFUSALS = {
     401: "token_expired",
@@ -82,6 +91,16 @@ def _error_for(response: httpx.Response) -> str | None:
     return _REFUSALS.get(response.status_code, "network")
 
 
+async def erase_expired_keys(db: AsyncSession) -> int:
+    """Drop every pack key past its expiry, in the caller's transaction: it is good for nothing."""
+    result = await db.execute(
+        update(BugReport)
+        .where(BugReport.pack_token_expires_at.is_not(None), BugReport.pack_token_expires_at <= _utcnow())
+        .values(pack_token=None, pack_upload_url=None, pack_token_expires_at=None)
+    )
+    return result.rowcount or 0
+
+
 async def _file_chunks(pack: SupportPack) -> AsyncIterator[bytes]:
     with pack.path.open("rb") as stream:
         while chunk := await asyncio.to_thread(stream.read, _CHUNK):
@@ -95,6 +114,9 @@ class PackUploader:
         self._queue: asyncio.Queue | None = None
         self._task: asyncio.Task | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._sweeps: asyncio.Task | None = None
+        #: Outcomes the database refused, by report id, written by the next sweep.
+        self._held: dict[int, dict] = {}
 
     def _ensure_worker(self) -> asyncio.Queue:
         loop = asyncio.get_running_loop()
@@ -116,14 +138,44 @@ class PackUploader:
         if self._queue is not None and self._loop is asyncio.get_running_loop():
             await self._queue.join()
 
+    def start_sweeps(self, interval: float = SWEEP_INTERVAL_SECONDS) -> None:
+        """Run :meth:`sweep` every ``interval`` seconds until :meth:`stop`."""
+        if self._sweeps is None or self._sweeps.done():
+            self._sweeps = spawn_background_task(self._sweep_loop(interval), name="bug-report-pack-sweep")
+
+    async def _sweep_loop(self, interval: float) -> None:
+        while True:
+            try:
+                await self.sweep()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("Bug-report pack sweep failed; the next one tries again", exc_info=True)
+            await asyncio.sleep(interval)
+
+    async def sweep(self) -> None:
+        """Write the outcomes the database refused, then erase expired keys."""
+        for report_id, values in list(self._held.items()):
+            await self._set(report_id, **values)
+            if self._held.get(report_id) is values:
+                del self._held[report_id]
+            logger.info("Bug report %s support pack: held outcome written", report_id)
+        async with database.async_session() as db:
+            if erased := await erase_expired_keys(db):
+                logger.info("Erased %d expired bug-report pack key(s)", erased)
+            await db.commit()
+
     async def stop(self) -> None:
-        task, self._task = self._task, None
-        if task is not None and not task.done():
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        for name in ("_task", "_sweeps"):
+            task = getattr(self, name)
+            setattr(self, name, None)
+            if task is not None and not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
         self._queue = None
         self._loop = None
+        self._held.clear()
 
     async def mark_interrupted(self, db: AsyncSession) -> int:
         """At start-up: uploads a stopped process left half-way are failed, ``interrupted`` (retryable)."""
@@ -158,8 +210,20 @@ class PackUploader:
         if status == "uploaded":
             # The key has done its one job.
             values.update(pack_bytes=size, pack_token=None, pack_upload_url=None, pack_token_expires_at=None)
-        await self._set(report_id, **values)
         logger.info("Bug report %s support pack: %s%s", report_id, status, f" ({error})" if error else "")
+        for delay in (*_FINISH_DELAYS, None):
+            try:
+                await self._set(report_id, **values)
+                return
+            except Exception:
+                if delay is None:
+                    # The row would stay pending/uploading, and the form would wait on it for ever.
+                    logger.warning(
+                        "Bug report %s support pack outcome not written; the sweep will", report_id, exc_info=True
+                    )
+                    self._held[report_id] = values
+                    return
+                await asyncio.sleep(delay)
 
     async def _build(self, allowed: bool, scope: frozenset | None) -> SupportPack:
         for _ in range(_BUSY_ATTEMPTS):

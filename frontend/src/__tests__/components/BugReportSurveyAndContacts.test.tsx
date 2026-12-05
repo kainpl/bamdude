@@ -199,6 +199,22 @@ describe('sending', () => {
     expect(sent[0].contacts).toEqual([]);
   });
 
+  it('clearing every answer clears the saved survey', async () => {
+    const user = userEvent.setup();
+    const sent = captureSubmit();
+    server.use(environment('sqlite', { install_method: 'compose' }));
+
+    await openPanel(user);
+    await waitFor(() => expect(screen.getByLabelText('How BamDude was installed')).toHaveValue('compose'));
+    await user.type(screen.getByPlaceholderText(/what went wrong/i), 'Queue stalls');
+    await user.selectOptions(screen.getByLabelText('How BamDude was installed'), '');
+
+    await recordAndSend(user);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // An empty survey, not a missing one: the server replaces what it kept.
+    expect(sent[0].environment_survey).toEqual({});
+  });
+
   it('restores an old draft email as an email contact', async () => {
     const user = userEvent.setup();
     const sent = captureSubmit();

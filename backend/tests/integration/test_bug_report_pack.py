@@ -6,6 +6,7 @@ small ZIP where the real one would, so the uploader's own cleanup is what is tes
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import uuid
@@ -172,6 +173,15 @@ async def test_survey_saved_on_submit(async_client, relay, db_session):
     assert body["survey"]["host"] == "nas" and body["survey"]["notes"] == "Synology"
 
 
+async def test_an_empty_survey_clears_the_saved_one(async_client, relay):
+    await _submit(async_client, environment_survey={"install_method": "compose"})
+    await _submit(async_client, environment_survey={})
+
+    assert "environment_survey" not in relay.payloads[-1]
+    body = (await async_client.get("/api/v1/bug-report/environment")).json()
+    assert body["survey"] is None
+
+
 async def test_pack_uploaded_after_report(async_client, relay):
     result = await _submit(async_client, include_pack=True)
     assert result["pack_status"] == "pending"
@@ -324,6 +334,88 @@ async def test_expired_token_is_erased_on_list(async_client, relay, db_session):
     by_id = {r["id"]: r for r in listed}
     assert by_id[expired.id]["pack_retry_available"] is False
     assert by_id[live.id]["pack_retry_available"] is True
+    rows = {r.id: r for r in await relay.rows()}
+    assert rows[expired.id].pack_token is None and rows[expired.id].pack_upload_url is None
+    assert rows[live.id].pack_token == "tok-live"
+
+
+def _refuse_uploaded_writes(monkeypatch, refusals: int | None):
+    """The database refuses the first ``refusals`` writes of an upload's outcome (None: every one)."""
+    from sqlalchemy.exc import OperationalError
+
+    original = pack_uploader._set
+    state = {"left": refusals}
+
+    async def flaky(report_id, **values):
+        if values.get("pack_status") == "uploaded" and (state["left"] is None or state["left"] > 0):
+            if state["left"] is not None:
+                state["left"] -= 1
+            raise OperationalError("UPDATE bug_reports", {}, Exception("database is locked"))
+        await original(report_id, **values)
+
+    monkeypatch.setattr(pack_uploader, "_set", flaky)
+    monkeypatch.setattr(bug_report_pack, "_FINISH_DELAYS", (0.0, 0.0, 0.0))
+    return state
+
+
+async def test_a_refused_outcome_write_is_tried_again(async_client, relay, monkeypatch):
+    _refuse_uploaded_writes(monkeypatch, refusals=2)
+    await _submit(async_client, include_pack=True)
+    await pack_uploader.join()
+
+    row = (await relay.rows())[-1]
+    assert (row.pack_status, row.pack_error) == ("uploaded", None)
+
+
+async def test_an_outcome_the_database_kept_refusing_is_written_by_the_sweep(async_client, relay, monkeypatch):
+    state = _refuse_uploaded_writes(monkeypatch, refusals=None)
+    await _submit(async_client, include_pack=True)
+    await pack_uploader.join()
+    assert (await relay.rows())[-1].pack_status == "uploading"
+
+    state["left"] = 0
+    await pack_uploader.sweep()
+
+    row = (await relay.rows())[-1]
+    assert (row.pack_status, row.pack_token) == ("uploaded", None)
+
+
+async def test_the_sweep_erases_expired_keys_without_the_list(relay, db_session, monkeypatch):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    expired = BugReport(
+        description="old",
+        status="submitted",
+        pack_status="failed",
+        pack_error="network",
+        pack_upload_url=PACK_URL,
+        pack_token="tok-old",
+        pack_token_expires_at=now - timedelta(minutes=1),
+    )
+    live = BugReport(
+        description="new",
+        status="submitted",
+        pack_status="failed",
+        pack_error="network",
+        pack_upload_url=PACK_URL,
+        pack_token="tok-live",
+        pack_token_expires_at=now + timedelta(hours=1),
+    )
+    db_session.add_all([expired, live])
+    await db_session.commit()
+
+    swept = asyncio.Event()
+    real_sweep = pack_uploader.sweep
+
+    async def sweep_and_tell():
+        await real_sweep()
+        swept.set()
+
+    monkeypatch.setattr(pack_uploader, "sweep", sweep_and_tell)
+    # Nobody opens the list: the loop alone runs the sweep.
+    pack_uploader.start_sweeps(interval=0.01)
+    await asyncio.wait_for(swept.wait(), timeout=10)
+    await pack_uploader.stop()
+
     rows = {r.id: r for r in await relay.rows()}
     assert rows[expired.id].pack_token is None and rows[expired.id].pack_upload_url is None
     assert rows[live.id].pack_token == "tok-live"

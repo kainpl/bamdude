@@ -29,7 +29,7 @@ export function contactsToSend(contacts: Contact[]): Contact[] {
 export function surveyToSend(
   survey: EnvironmentSurvey,
   detected: BugReportEnvironment | undefined,
-): EnvironmentSurvey | undefined {
+): EnvironmentSurvey {
   const out: Record<string, string> = {};
   const fields: SurveyChoiceField[] = ['install_method', 'host', 'front'];
   if (detected?.database_mode === 'external_postgres') fields.push('database_location');
@@ -42,5 +42,7 @@ export function surveyToSend(
   }
   const notes = survey.notes?.trim();
   if (notes) out.notes = notes;
-  return Object.keys(out).length ? (out as EnvironmentSurvey) : undefined;
+  // Always an object, empty when nothing is answered: the server replaces what it kept,
+  // so clearing every answer clears the saved survey too.
+  return out as EnvironmentSurvey;
 }

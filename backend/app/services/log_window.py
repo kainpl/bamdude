@@ -5,9 +5,12 @@ The live log is ``bamdude.log``; at midnight it rotates into
 a 24-hour window reaches into yesterday's archive. Both files are opened once
 and their sizes captured, then read twice without ever holding their content:
 
-1. a bounded forward scan over entry headers finds where the window starts in
-   each file (the first entry whose header time is inside the window), newest
-   file first, against a raw-byte budget — the budget keeps the NEWEST entries;
+1. a forward scan over entry headers finds where the window starts in each
+   file (the first entry whose header time is inside the window), newest file
+   first, against a raw-byte budget that keeps the NEWEST entries. The scan
+   starts where the budget reaches, never earlier, so a large archive is read
+   only as far as its kept tail; one look back at the entry before says whether
+   the budget cut the window. A spent budget only asks a file's last entry;
 2. ``log_reader.write_sanitized_log_snapshot`` writes each file from that offset
    to its captured size, by whole logical entries, through the one sanitizer.
 
@@ -132,20 +135,25 @@ def write_log_window(
         # (stream, start offset, size, start time), newest file first.
         plan: list[tuple[BinaryIO, int, int, datetime]] = []
         for stream, size in streams:
-            first = _first_entry_in_window(stream, size, 0, cutoff)
-            if first is None:
-                continue
             if budget <= 0:
-                truncated = True
+                # Nothing more fits: this file only says whether the cap cut the window.
+                last = _last_entry_time(stream, size, 0)
+                truncated = last is not None and last >= cutoff
                 break
-            start, moment = first
-            cap_point = size - budget
-            if start < cap_point:
-                truncated = True
-                capped = _first_entry_in_window(stream, size, cap_point, cutoff)
-                if capped is None:
+            lower = max(size - budget, 0)
+            first = _first_entry_in_window(stream, size, lower, cutoff)
+            if first is None:
+                # Nothing in the window from ``lower`` on; an entry in it before ``lower`` did not fit.
+                last = _last_entry_time(stream, size, 0) if lower else None
+                if last is not None and last >= cutoff:
+                    truncated = True
                     break
-                start, moment = capped
+                continue
+            start, moment = first
+            if start > 0:
+                # The entry just before ``start`` (a header boundary) is whole: in the window, it did not fit.
+                before = _last_entry_time(stream, start, 0)
+                truncated = before is not None and before >= cutoff
             plan.append((stream, start, size, moment))
             budget -= size - start
             if truncated:

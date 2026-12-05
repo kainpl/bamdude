@@ -30,17 +30,19 @@ SURVEY_SETTING_KEY = "bug_report_environment"
 
 
 async def load_survey(db: AsyncSession) -> EnvironmentSurvey | None:
-    """The saved survey, or None — also for one saved under choices that no longer exist."""
+    """The saved survey, or None — also for an empty one, or one saved under choices that no longer exist."""
     from backend.app.api.routes.settings import get_setting
 
     stored = await get_setting(db, SURVEY_SETTING_KEY)
     if not stored:
         return None
     try:
-        return EnvironmentSurvey.model_validate_json(stored)
+        survey = EnvironmentSurvey.model_validate_json(stored)
     except ValidationError:
         logger.info("Saved bug-report environment survey no longer parses; starting empty")
         return None
+    # An operator who cleared every answer sent an empty survey: nothing is kept.
+    return survey if survey.model_dump(exclude_none=True) else None
 
 
 async def save_survey(db: AsyncSession, survey: EnvironmentSurvey) -> None:
