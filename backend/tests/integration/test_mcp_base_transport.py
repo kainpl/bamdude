@@ -107,6 +107,7 @@ async def test_sdk_base_over_real_socket(async_client, runtime, mode):
                 "bamdude_list_write_offs",
                 "bamdude_list_customers",
                 "bamdude_get_customer",
+                "bamdude_list_maintenance",
             }
             result = await client.call_tool("bamdude_get_capabilities", {})
             data = result.structured_content["data"]
@@ -119,6 +120,7 @@ async def test_sdk_base_over_real_socket(async_client, runtime, mode):
                 "catalog",
                 "stock",
                 "customers",
+                "maintenance",
             ]
             assert data["orders_contract"] == 1
             assert data["auth"] == "api_key"

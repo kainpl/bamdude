@@ -7,7 +7,16 @@ prints but never reads figures summed across printers (orders, customers).
 
 from backend.app.mcp_server.tools import Tool
 from backend.app.services.farm_diagnostics.access import DiagnosticError
-from backend.app.services.mcp_reads import catalog, customers, filament, orders, prints, prints_aggregate, stock
+from backend.app.services.mcp_reads import (
+    catalog,
+    customers,
+    filament,
+    maintenance,
+    orders,
+    prints,
+    prints_aggregate,
+    stock,
+)
 
 PRINTS = ("printers:read", "archives:read_all", "stats:read")
 ORDERS = ("orders:read", "archives:read_all")
@@ -107,6 +116,12 @@ TOOLS = (
         "notes only with the personal-data opt-in.",
         customers.CustomerIdInput,
     ),
+    Tool(
+        "bamdude_list_maintenance",
+        "List maintenance history newest written first: printer, type (code and name), when, at how many printing "
+        "hours, who, and the note.",
+        maintenance.MaintenanceInput,
+    ),
 )
 
 REQUIREMENTS: dict[str, tuple[str, ...]] = {
@@ -177,6 +192,7 @@ READERS = {
     "bamdude_list_write_offs": stock.list_write_offs,
     "bamdude_list_customers": customers.list_customers,
     "bamdude_get_customer": customers.get_customer,
+    "bamdude_list_maintenance": maintenance.list_maintenance,
 }
 
 

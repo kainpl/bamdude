@@ -12,6 +12,7 @@ from backend.tests.integration.test_mcp_reports_aggregate import *  # noqa: F403
 from backend.tests.integration.test_mcp_reports_catalog import *  # noqa: F403
 from backend.tests.integration.test_mcp_reports_customers import *  # noqa: F403
 from backend.tests.integration.test_mcp_reports_filament import *  # noqa: F403
+from backend.tests.integration.test_mcp_reports_maintenance import *  # noqa: F403
 from backend.tests.integration.test_mcp_reports_orders import *  # noqa: F403
 from backend.tests.integration.test_mcp_reports_prints import *  # noqa: F403
 from backend.tests.integration.test_mcp_reports_stock import *  # noqa: F403
