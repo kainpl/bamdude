@@ -40,6 +40,13 @@ describe('OrderCard (WS-13 E7 E)', () => {
     expect(top).toHaveTextContent('Printing');
   });
 
+  it('puts the external ID in brackets after the code, whole in the title when cut', () => {
+    card({ ...base, external_id: 'DA-12345' });
+    const code = screen.getByTestId('order-1-card').querySelector('[data-code]') as HTMLElement;
+    expect(code).toHaveTextContent(/^OR-0001 \(DA-12345\)$/);
+    expect(code).toHaveAttribute('title', 'OR-0001 (DA-12345)');
+  });
+
   it('draws the order colour as a 3 px rail, a neutral one without a colour', () => {
     const { unmount } = card();
     const rail = screen.getByTestId('order-1-card').querySelector('[data-part="rail"]') as HTMLElement;

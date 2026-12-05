@@ -72,6 +72,11 @@ describe('OrderHeader · meta line and title', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Ten flasks' })).toBeInTheDocument();
   });
 
+  it('puts the external ID in brackets after the code', () => {
+    mount(makeOrder({ external_id: 'DA-7' }));
+    expect(screen.getByTestId('order-meta')).toHaveTextContent(/^OR-0001 \(DA-7\) · created /);
+  });
+
   it('is an h2 inside the workspace, where the page has its own h1', () => {
     mount(makeOrder(), { embedded: true });
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();

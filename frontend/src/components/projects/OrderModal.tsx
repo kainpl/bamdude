@@ -166,6 +166,7 @@ function OrderForm({
     color: useId(),
     description: useId(),
     url: useId(),
+    externalId: useId(),
     status: useId(),
   };
   // The cursor starts in the name, as the mockup's dialogs start in their first field. The
@@ -189,6 +190,7 @@ function OrderForm({
     priority: (base?.priority ?? 'normal') as ProjectPriority,
     price: base?.price ?? null,
     url: base?.url ?? '',
+    externalId: base?.external_id ?? '',
     status: (base?.status ?? 'active') as ProjectStatus,
   };
 
@@ -226,6 +228,7 @@ function OrderForm({
   const [priority, setPriority] = useState<ProjectPriority>(initial.priority);
   const [price, setPrice] = useState(initial.price != null ? String(initial.price) : '');
   const [url, setUrl] = useState(initial.url);
+  const [externalId, setExternalId] = useState(initial.externalId);
   const [status, setStatus] = useState<ProjectStatus>(initial.status);
 
   // A colour from outside the palette is one more, chosen swatch — saving must not lose it.
@@ -259,6 +262,8 @@ function OrderForm({
     if (normPrice !== initial.price) data.price = normPrice;
     const normUrl = url.trim() === '' ? null : url.trim();
     if (normUrl !== (initial.url === '' ? null : initial.url)) data.url = normUrl;
+    const normExternalId = externalId.trim() === '' ? null : externalId.trim();
+    if (normExternalId !== (initial.externalId === '' ? null : initial.externalId)) data.external_id = normExternalId;
     return data;
   }
 
@@ -334,6 +339,7 @@ function OrderForm({
       priority,
       price: readPrice(price, null),
       url: url.trim() === '' ? null : url.trim(),
+      external_id: externalId.trim() === '' ? null : externalId.trim(),
     });
   }
 
@@ -531,6 +537,26 @@ function OrderForm({
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
+              className={FIELD_CLASS}
+              disabled={pending}
+            />
+          </WorkshopField>
+
+          {/* Spec workshop-variant-order-and-order-external-id, rule 6: beside the link — the two
+              name the order in another system. */}
+          <WorkshopField
+            label={t('orders.modal.externalId')}
+            htmlFor={ids.externalId}
+            hint={t('orders.modal.externalIdHint')}
+            full
+          >
+            <input
+              id={ids.externalId}
+              type="text"
+              maxLength={128}
+              value={externalId}
+              onChange={(e) => setExternalId(e.target.value)}
+              aria-describedby={`${ids.externalId}-hint`}
               className={FIELD_CLASS}
               disabled={pending}
             />

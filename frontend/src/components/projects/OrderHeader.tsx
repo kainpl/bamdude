@@ -10,6 +10,7 @@ import { isOverdue } from '../../utils/orderDates';
 import { Button } from '../Button';
 import { contactTitle } from '../customers/contactFormat';
 import { OrderCoverThumb } from './OrderCover';
+import { orderCodeLabel } from './orderCode';
 import { StatusBadge } from './StatusBadge';
 import { PriorityBadge } from './PriorityBadge';
 import { ResponsibleName } from './ResponsibleName';
@@ -86,8 +87,9 @@ export function OrderHeader({
       <div className="flex min-w-0 grow basis-80 items-start gap-3">
         <OrderCoverThumb order={order} canEdit={canUpdate} onOpen={() => actions.run('cover', ref, extra)} />
         <div className="min-w-0">
-          <p data-testid="order-meta" className="text-xs text-bambu-gray">
-            {order.code} · {t('orders.header.created', { date: shortDate(order.created_at) })}
+          <p data-testid="order-meta" className="text-xs text-bambu-gray break-words">
+            {orderCodeLabel(t, order.code, order.external_id)} ·{' '}
+            {t('orders.header.created', { date: shortDate(order.created_at) })}
           </p>
           <Title className="mt-0.5 mb-2 text-2xl leading-8 font-semibold text-white break-words">{order.name}</Title>
 

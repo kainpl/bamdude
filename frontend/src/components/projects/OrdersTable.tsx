@@ -6,6 +6,7 @@ import { SortableHeader } from '../SortableHeader';
 import { WorkshopPanel, WorkshopTableScroll } from '../workshop/WorkshopPanel';
 import { PriorityBadge } from './PriorityBadge';
 import { StageBadge } from './StageBadge';
+import { orderCodeLabel } from './orderCode';
 import { OrderActionMenu } from './orderActions/OrderActionMenu';
 import { toOrderRef } from './orderActions/orderRef';
 import type { OrderActions } from './orderActions/useOrderActions';
@@ -84,7 +85,9 @@ export function OrdersTable({
                 className="border-t border-bambu-dark-tertiary text-white align-top hover:bg-bambu-dark-tertiary/30 [&>td]:px-3 [&>td]:py-2.5"
               >
                 <td className="min-w-[12rem]">
-                  <span className="block text-xs text-bambu-gray">{o.code}</span>
+                  <span className="block text-xs text-bambu-gray break-words">
+                    {orderCodeLabel(t, o.code, o.external_id)}
+                  </span>
                   <Link to={`/projects/${o.id}`} className="font-medium hover:underline">
                     {o.name}
                   </Link>

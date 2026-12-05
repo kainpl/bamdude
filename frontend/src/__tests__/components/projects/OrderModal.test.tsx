@@ -64,6 +64,37 @@ describe('OrderModal', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  // ---- spec workshop-variant-order-and-order-external-id, rules 5–6 ----
+
+  it('takes the external ID beside the link and sends it trimmed, a blank one as none', async () => {
+    const update = vi.spyOn(api, 'updateOrder').mockResolvedValue(order);
+    const withId = { ...(order as object), external_id: 'DA-7' } as never;
+    const { unmount } = render(<OrderModal order={withId} onClose={() => {}} />);
+    const field = screen.getByLabelText('External ID');
+    expect(field).toHaveValue('DA-7');
+    expect(field).toHaveAttribute('maxLength', '128');
+    fireEvent.change(field, { target: { value: '  DA-8 ' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(5, { external_id: 'DA-8' }));
+    unmount();
+
+    update.mockClear();
+    render(<OrderModal order={withId} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText('External ID'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(5, { external_id: null }));
+  });
+
+  it('a new order sends the external ID it was given', async () => {
+    vi.spyOn(api, 'getOrderAssignees').mockResolvedValue([]);
+    const create = vi.spyOn(api, 'createOrder').mockResolvedValue({ id: 9 } as never);
+    render(<OrderModal onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Lamps' } });
+    fireEvent.change(screen.getByLabelText('External ID'), { target: { value: 'DA-7' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ external_id: 'DA-7' })));
+  });
+
   // ---- WS-13 E2 T4: the Workshop frame, nothing else ----
 
   it('sits in the Workshop frame, with its actions in the dialog footer and the submit bound to the one form', () => {
