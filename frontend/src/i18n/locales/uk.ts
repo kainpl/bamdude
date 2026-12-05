@@ -8011,6 +8011,8 @@ export default {
       noRisksBody: 'Усі активні замовлення встигають до дедлайну.',
       loadFailed: 'Не вдалося завантажити терміни.',
     },
+    // spec workshop-variant-order-and-order-external-id, правило 7: код із зовнішнім ID.
+    codeWithExternal: '{{code}} ({{external}})',
     list: {
       title: 'Замовлення',
       subtitle: 'Що виготовити, для кого й до якого терміну — цифри рахуються з друків і складу',
@@ -8035,7 +8037,7 @@ export default {
       stageChip: 'Етап: {{stage}}',
       stageChipRemove: 'Зняти фільтр етапу',
       groupByCustomer: 'Групувати за замовником',
-      searchPlaceholder: 'Пошук: назва, код, замовник, тег…',
+      searchPlaceholder: 'Пошук: назва, код, зовнішній ID, замовник, тег…',
       items_one: 'замовлення',
       items_few: 'замовлення',
       items_many: 'замовлень',
@@ -8132,6 +8134,8 @@ export default {
       price: 'Ціна, {{currency}}',
       url: 'Посилання',
       urlPlaceholder: 'https://…',
+      externalId: 'Зовнішній ID',
+      externalIdHint: 'Номер замовлення в іншій системі — показується біля коду і в його видаткових накладних.',
       status: 'Статус',
       statusLocked: 'Щоб виконати чи скасувати, спершу відновіть замовлення.',
       statusTwoSteps: 'Спершу зберігаються поля, потім зміна статусу — окремим кроком; її скасування збережених полів не відкочує.',
@@ -8725,6 +8729,7 @@ export default {
         priority: 'пріоритет',
         price: 'ціна',
         url: 'посилання',
+        external_id: 'зовнішній ID',
         quantity: 'кількість',
         material: 'матеріал',
         note: 'нотатка',
@@ -9766,6 +9771,17 @@ export default {
       reload: 'Перечитати',
       reloadTitle: 'Перечитати варіанти?',
       reloadBody: 'Ваші незбережені зміни буде втрачено.',
+      // spec workshop-variant-order-and-order-external-id, правило 1: ручки ⠿ груп і опцій.
+      moveGroup: 'Пересунути групу «{{name}}»',
+      moveOption: 'Пересунути опцію «{{name}}»',
+      a11y: {
+        instructions:
+          'Щоб узяти рядок, натисніть пробіл або Enter. Стрілки вгору й униз пересувають його; пробіл або Enter — покласти, Escape — скасувати.',
+        picked: 'Узято «{{name}}», місце {{position}} з {{total}}.',
+        over: '«{{name}}» — на місці {{position}} з {{total}}.',
+        dropped: '«{{name}}» покладено на місце {{position}} з {{total}}.',
+        cancelled: 'Переміщення «{{name}}» скасовано.',
+      },
     },
     plates: {
       // WS-13 E1 CL2: бібліотека не дає цьому користувачу відкрити файл; його платформа лишається.

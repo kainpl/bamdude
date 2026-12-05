@@ -8,7 +8,7 @@ from backend.app.models.finished_stock import StockItemMovement
 from backend.app.models.part_stock import ProductPartStockMovement
 from backend.app.models.project import ProjectEvent
 from backend.app.models.stock_write_off import StockWriteOff, StockWriteOffLine
-from backend.app.services import order_fulfilment
+from backend.app.services import order_fulfilment, stock_write_offs
 from backend.app.services.entity_codes import code_for
 from backend.app.services.order_fulfilment import LineRequest
 from backend.app.services.stock_issues import Recipient
@@ -83,6 +83,32 @@ async def test_an_order_write_off_opens_one_act(db_session, shop):
     assert {(event["write_off_id"], event["write_off_code"]) for event in events} == {
         (act.id, code_for("write_off", act.id))
     }
+
+
+@pytest.mark.asyncio
+async def test_an_order_act_records_the_external_id(committing_client, db_session, shop):
+    """Spec workshop-variant-order-and-order-external-id, rule 10: the act keeps the order's
+    external ID as it was; a later change of it on the order leaves the act alone."""
+    shop["order"].external_id = "DA-7"
+    whole = await _line(db_session, shop, quantity=1)
+    await _print(db_session, shop, whole, flask=1, cap=1)
+    await _apply(db_session, shop, [LineRequest(whole.id, receive=1)])
+    act = (await _apply(db_session, shop, [LineRequest(whole.id, write_off=1)], write_off_note="cracked")).write_off
+    assert act.order_external_id == "DA-7"
+    await db_session.commit()
+    shop["order"].external_id = "DA-8"
+    await db_session.commit()
+    r = await committing_client.get(f"/api/v1/stock/write-offs/{act.id}")
+    assert r.status_code == 200, r.text
+    assert r.json()["order_external_id"] == "DA-7"
+    page = (await committing_client.get("/api/v1/stock/write-offs", params={"q": "DA-7"})).json()
+    assert [row["id"] for row in page["items"]] == [act.id]
+
+
+@pytest.mark.asyncio
+async def test_an_act_off_free_stock_has_no_external_id(db_session):
+    act = await stock_write_offs.create(db_session, note="lost", actor=None)
+    assert (act.order_code, act.order_external_id) == (None, None)
 
 
 @pytest.mark.asyncio

@@ -384,4 +384,83 @@ describe('ProductVariantsDialog', () => {
       expect(onClose).not.toHaveBeenCalled();
     });
   });
+
+  // Spec workshop-variant-order-and-order-external-id, rules 1–3.
+  describe('ordering', () => {
+    it('every group and every option has a move handle', () => {
+      render(<ProductVariantsDialog product={product} onClose={noop} />);
+      for (const name of ['Move group “Lid type”', 'Move group “Size”', 'Move option “Glass”', 'Move option “M”']) {
+        expect(screen.getByRole('button', { name })).toHaveAttribute('aria-roledescription', 'sortable');
+      }
+    });
+
+    it('moving an option with the keyboard saves the new order', async () => {
+      stubRowGeometry();
+      const apply = vi.spyOn(api, 'applyProductVariants').mockResolvedValue(product);
+      render(<ProductVariantsDialog product={product} onClose={noop} />);
+      await keyboardDrag(screen.getByRole('button', { name: 'Move option “Glass”' }), ['ArrowDown']);
+      expect(within(group('g1')).getAllByRole('textbox').map((input) => (input as HTMLInputElement).value)).toEqual([
+        'Lid type',
+        'Cork',
+        'Glass',
+        'Wood',
+      ]);
+      fireEvent.click(save());
+      await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+      expect(apply.mock.calls[0][1].groups[0].options.map((o) => o.id)).toEqual([11, 10, 12]);
+      // The standard is the same option wherever it stands.
+      expect(apply.mock.calls[0][1].groups[0].default).toBe(10);
+    });
+
+    it('moving a group with the keyboard saves the groups in the new order', async () => {
+      stubRowGeometry();
+      const apply = vi.spyOn(api, 'applyProductVariants').mockResolvedValue(product);
+      render(<ProductVariantsDialog product={product} onClose={noop} />);
+      await keyboardDrag(screen.getByRole('button', { name: 'Move group “Size”' }), ['ArrowUp']);
+      fireEvent.click(save());
+      await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+      expect(apply.mock.calls[0][1].groups.map((g) => g.id)).toEqual([2, 1, 3]);
+    });
+
+    it('an option in use can still be moved; only its delete is shut', () => {
+      render(<ProductVariantsDialog product={product} onClose={noop} />);
+      expect(screen.getByRole('button', { name: 'Move option “S”' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Delete option “S”' })).toBeDisabled();
+    });
+  });
 });
+
+/** jsdom lays nothing out: each group a tall box one under another, each option a row inside its group. */
+function stubRowGeometry() {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const groupNode = this.closest('[data-variant-group]');
+    const groups = Array.from(document.querySelectorAll('[data-variant-group]'));
+    const groupTop = groupNode ? groups.indexOf(groupNode) * 400 : 0;
+    const optionNode = this.closest('[data-variant-option]');
+    const options = optionNode ? Array.from(optionNode.parentElement?.children ?? []) : [];
+    const box =
+      optionNode != null
+        ? { left: 0, top: groupTop + 150 + options.indexOf(optionNode) * 50, width: 400, height: 40 }
+        : groupNode != null
+          ? { left: 0, top: groupTop, width: 500, height: 380 }
+          : { left: 0, top: 0, width: 0, height: 0 };
+    return { ...box, x: box.left, y: box.top, right: box.left + box.width, bottom: box.top + box.height, toJSON: () => box } as DOMRect;
+  });
+}
+
+/** Space picks up, each arrow moves, Space drops — the keyboard sensor listens on the document after a tick. */
+async function keyboardDrag(handle: HTMLElement, moves: string[]) {
+  const tick = () =>
+    act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+  handle.focus();
+  fireEvent.keyDown(handle, { code: 'Space', key: ' ' });
+  await tick();
+  for (const code of moves) {
+    fireEvent.keyDown(document, { code, key: code });
+    await tick();
+  }
+  fireEvent.keyDown(document, { code: 'Space', key: ' ' });
+  await tick();
+}

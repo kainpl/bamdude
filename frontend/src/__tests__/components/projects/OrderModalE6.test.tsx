@@ -82,6 +82,7 @@ describe('OrderModal · layout (C01–C02)', () => {
         'Tags',
         'Card colour',
         'Description',
+        'External ID', // beside the link (spec workshop-variant-order-and-order-external-id, rule 6)
         'Link',
         'Status',
       ]),

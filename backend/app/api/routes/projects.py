@@ -552,6 +552,7 @@ async def _response(db: AsyncSession, project_id: int) -> ProjectResponse:
         priority=project.priority,
         price=project.price,
         url=project.url,
+        external_id=project.external_id,
         cover_image_filename=project.cover_image_filename,
         created_at=project.created_at,
         updated_at=project.updated_at,
@@ -616,9 +617,15 @@ _ORDER_FORECAST = {
 
 
 def _order_search(query, q: str):
-    """``q`` on the order name, its customer's name, its tags or its code; the caller has joined Customer."""
+    """``q`` on the order name, its customer's name, its tags, its external ID or its code; the
+    caller has joined Customer."""
     needle = f"%{q.strip()}%"
-    conditions = [Project.name.ilike(needle), Customer.name.ilike(needle), Project.tags.ilike(needle)]
+    conditions = [
+        Project.name.ilike(needle),
+        Customer.name.ilike(needle),
+        Project.tags.ilike(needle),
+        Project.external_id.ilike(needle),
+    ]
     if (order_id := id_from_query("order", q)) is not None:
         conditions.append(Project.id == order_id)
     return query.where(or_(*conditions))
@@ -694,7 +701,9 @@ async def list_projects(
     responsible_id: int | None = None,
     stage: str | None = Query(None, description="prep | printing | qc (active orders) or done (completed)"),
     q: str | None = Query(
-        None, description="With page set: ilike on the order name, its customer's name or its tags, or an OR code"
+        None,
+        description="With page set: ilike on the order name, its customer's name, its tags or its external ID, "
+        "or an OR code",
     ),
     sort_by: str | None = Query(
         None, description="With page set: '<key>-<asc|desc>'; unknown → updated-desc; ready/hours run the forecast"
@@ -865,6 +874,7 @@ async def _list_rows(db: AsyncSession, projects: Sequence[Project]) -> list[Proj
             ProjectListResponse(
                 id=project.id,
                 code=code_for("order", project.id),
+                external_id=project.external_id,
                 name=project.name,
                 customer_id=project.customer_id,
                 customer_name=project.customer.name if project.customer else None,
@@ -1436,7 +1446,7 @@ async def get_project(
 _JOURNAL_FIELDS = {
     "name": "name", "customer_id": "customer", "contact_id": "contact", "description": "description",
     "color": "color", "notes": "notes", "tags": "tags", "due_date": "due_date", "priority": "priority",
-    "price": "price", "url": "url",
+    "price": "price", "url": "url", "external_id": "external_id",
 }  # fmt: skip
 
 
@@ -4065,7 +4075,8 @@ async def duplicate_project(
         due_date=source.due_date,
         priority=source.priority,
         price=source.price,
-        url=source.url,
+        # Neither the external ID nor the link (spec workshop-variant-order-and-order-external-id,
+        # rule 11): both name the source order in another system, and a reorder is another order there.
         # A reorder keeps who runs it; the stage starts over (column default).
         responsible_id=source.responsible_id,
     )

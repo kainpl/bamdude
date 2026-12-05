@@ -63,6 +63,11 @@ describe('OrdersTable (WS-13 E7 D)', () => {
     expect(cell(2, 0)).toHaveTextContent('No customer · 1 line');
   });
 
+  it('puts the external ID in brackets after the code', () => {
+    render(<OrdersTable orders={[row({ external_id: 'DA-7' })]} {...noSort} />);
+    expect(cell(1, 0).textContent).toMatch(/^OR-0001 \(DA-7\)A/);
+  });
+
   it('keeps the server order and asks the server to sort from the five mockup headers', async () => {
     const onSort = vi.fn();
     render(<OrdersTable orders={[row({ id: 1, name: 'A' }), row({ id: 2, name: 'B' })]} {...noSort} onSortChange={onSort} />);

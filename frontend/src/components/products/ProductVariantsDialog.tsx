@@ -1,7 +1,25 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Loader2, Plus, X } from 'lucide-react';
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type Announcements,
+  type DragEndEvent,
+  type UniqueIdentifier,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { GripVertical, Loader2, Plus, X } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import type { Product, VariantsApply } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
@@ -17,6 +35,8 @@ import {
   draftErrors,
   draftFromProduct,
   draftToApply,
+  moveGroup,
+  moveOption,
   restoreGroup,
   restoreOption,
   sameDraft,
@@ -36,6 +56,44 @@ type Refusal =
   | { kind: 'restore'; message: string; target: 'group' | 'option'; id: number; name: string }
   | { kind: 'changed'; message: string }
   | { kind: 'plain'; message: string };
+
+/** What a sortable row hands its markup: its node, its moving style and its handle's props. */
+interface SortableBits {
+  ref: (node: HTMLElement | null) => void;
+  style: CSSProperties;
+  dragging: boolean;
+  handle: Record<string, unknown> & { ref: (node: HTMLElement | null) => void };
+}
+
+/** One row of a sortable list; only its handle starts a drag (spec workshop-variant-order-and-order-external-id, rule 1). */
+function SortableRow({ id, disabled, children }: { id: string; disabled: boolean; children: (bits: SortableBits) => ReactNode }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+    id,
+    disabled,
+  });
+  return children({
+    ref: setNodeRef,
+    style: { transform: CSS.Translate.toString(transform), transition },
+    dragging: isDragging,
+    handle: { ref: setActivatorNodeRef, ...attributes, ...listeners },
+  });
+}
+
+function DragHandle({ bits, label, disabled, className = '' }: { bits: SortableBits; label: string; disabled: boolean; className?: string }) {
+  const { ref, ...props } = bits.handle;
+  return (
+    <button
+      type="button"
+      ref={ref}
+      {...props}
+      aria-label={label}
+      disabled={disabled}
+      className={`shrink-0 touch-none cursor-grab rounded-lg p-1.5 text-bambu-gray transition-colors hover:bg-bambu-dark hover:text-white active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-bambu-gray ${className}`}
+    >
+      <GripVertical className="h-4 w-4" />
+    </button>
+  );
+}
 
 /**
  * A product's variant groups as ONE draft, saved by one `PUT /products/{id}/variants`
@@ -79,6 +137,46 @@ export function ProductVariantsDialog({ product, onClose }: { product: Product; 
         g.key === group ? { ...g, options: g.options.map((o) => (o.key === option ? { ...o, name } : o)) } : g,
       ),
     }));
+
+  // The board's sensors (WS-13 E7): a pointer that travelled 6 px, or the keyboard.
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  /** A row's name and place in its own list — groups, or one group's options — for the screen reader. */
+  const place = (id: UniqueIdentifier) => {
+    const key = String(id);
+    const lists: { key: string; name: string }[][] = [draft.groups, ...draft.groups.map((g) => g.options)];
+    for (const list of lists) {
+      const index = list.findIndex((row) => row.key === key);
+      if (index >= 0) return { name: list[index].name, position: index + 1, total: list.length };
+    }
+    return { name: '', position: 0, total: 0 };
+  };
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => t('products.variantsDialog.a11y.picked', place(active.id)),
+    onDragOver: ({ active, over }) =>
+      over ? t('products.variantsDialog.a11y.over', { ...place(over.id), name: place(active.id).name }) : undefined,
+    onDragEnd: ({ active, over }) =>
+      over
+        ? t('products.variantsDialog.a11y.dropped', { ...place(over.id), name: place(active.id).name })
+        : t('products.variantsDialog.a11y.cancelled', place(active.id)),
+    onDragCancel: ({ active }) => t('products.variantsDialog.a11y.cancelled', place(active.id)),
+  };
+  const accessibility = {
+    announcements,
+    screenReaderInstructions: { draggable: t('products.variantsDialog.a11y.instructions') },
+  };
+  // A drop in place moves nothing and is no edit: the last refusal stays.
+  const dropGroup = ({ active, over }: DragEndEvent) => {
+    if (over && active.id !== over.id) update((d) => moveGroup(d, String(active.id), String(over.id)));
+  };
+  // Each group's options are a list of their own (rule 2): an option never reaches another group.
+  const dropOption =
+    (group: string) =>
+    ({ active, over }: DragEndEvent) => {
+      if (over && active.id !== over.id) update((d) => moveOption(d, group, String(active.id), String(over.id)));
+    };
 
   const storedGroup = (id?: number) => (id == null ? undefined : base.variant_groups?.find((g) => g.id === id));
   const storedOption = (id?: number) =>
@@ -261,188 +359,236 @@ export function ProductVariantsDialog({ product, onClose }: { product: Product; 
           {draft.groups.length === 0 && (
             <p className="text-sm text-bambu-gray">{t('products.variantsDialog.empty')}</p>
           )}
-          {draft.groups.map((group) => {
-            const groupErrors = errors.filter((e) => e.group === group.key && e.option === undefined);
-            const nameBad =
-              groupErrors.some((e) => e.code === 'groupNameEmpty' || e.code === 'groupNameTaken') ||
-              (refusal?.kind === 'field' && refusal.group === group.key && refusal.option === undefined);
-            const standardBad = groupErrors.some((e) => e.code === 'newGroupNoStandard' || e.code === 'standardMissing');
-            const blocked = groupRefusal(group);
-            const errorId = idOf(group.key, 'error');
-            return (
-              <div
-                key={group.key}
-                data-testid={`variant-group-${group.key}`}
-                className="space-y-2 rounded-xl border border-bambu-dark-tertiary p-3"
-              >
-                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-3 max-[761px]:grid-cols-1">
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <label htmlFor={idOf(group.key, 'name')} className="text-sm text-bambu-gray-light">
-                      {t('products.variantsDialog.group')}
-                    </label>
-                    <input
-                      id={idOf(group.key, 'name')}
-                      type="text"
-                      value={group.name}
-                      maxLength={NAME_MAX}
-                      onChange={(e) => setGroup(group.key, { name: e.target.value })}
-                      aria-invalid={nameBad || undefined}
-                      aria-describedby={groupErrors.length > 0 ? errorId : undefined}
-                      className={FIELD_CLASS}
-                      disabled={pending}
-                    />
-                  </div>
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <label htmlFor={idOf(group.key, 'standard')} className="text-sm text-bambu-gray-light">
-                      {t('products.variantsDialog.standard')}
-                    </label>
-                    <Select
-                      id={idOf(group.key, 'standard')}
-                      value={group.standard ?? ''}
-                      onChange={(e) => setGroup(group.key, { standard: e.target.value || null })}
-                      aria-invalid={standardBad || undefined}
-                      disabled={pending}
-                      className="w-full"
-                    >
-                      {/* Only where it was stored so (A06): a group with a standard, and a new
-                          one, never get «No standard». */}
-                      {group.stored && !group.stored.hadStandard && (
-                        <option value="">{t('products.variantsDialog.noStandard')}</option>
-                      )}
-                      {(!group.stored || group.stored.hadStandard) && group.standard == null && <option value="" />}
-                      {group.options.map((o) => (
-                        <option key={o.key} value={o.key}>
-                          {o.name}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => update((d) => ({ groups: d.groups.filter((g) => g.key !== group.key) }))}
-                    disabled={pending || blocked !== null}
-                    title={blocked ?? undefined}
-                    aria-label={t('products.variants.deleteGroup', { name: group.name })}
-                  >
-                    {t('products.variantsDialog.deleteGroupLabel')}
-                  </Button>
-                </div>
-                {blocked && <small className="block text-xs text-bambu-gray">{blocked}</small>}
-                {/* «Every value needs its own part» (spec product-part-variant-combinations п. 10):
-                    off by default — an optional add-on keeps its «no» orderable. */}
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <label
-                    htmlFor={idOf(group.key, 'requires')}
-                    className="inline-flex items-center gap-2 text-sm text-bambu-gray-light"
-                  >
-                    <input
-                      id={idOf(group.key, 'requires')}
-                      type="checkbox"
-                      checked={group.requiresPart}
-                      onChange={(e) => setGroup(group.key, { requiresPart: e.target.checked })}
-                      aria-describedby={idOf(group.key, 'requires-hint')}
-                      disabled={pending}
-                      className="accent-bambu-green"
-                    />
-                    {t('products.variantsDialog.requiresPart')}
-                  </label>
-                  <small id={idOf(group.key, 'requires-hint')} className="block text-xs text-bambu-gray">
-                    {t('products.variantsDialog.requiresPartHint')}
-                  </small>
-                </div>
-                {groupErrors.length > 0 && (
-                  <p id={errorId} className="text-xs text-red-600 dark:text-red-400">
-                    {groupErrors.map((e) => t(`products.variantsDialog.errors.${e.code}`)).join(' ')}
-                  </p>
-                )}
-
-                {group.options.length === 0 ? (
-                  <p className="text-sm text-bambu-gray">
-                    {t('products.variantsDialog.noOptions')}{' '}
-                    <small className="text-xs">{t('products.variantsDialog.noOptionsHint')}</small>
-                  </p>
-                ) : (
-                  <ul className="space-y-1.5">
-                    {group.options.map((option, index) => {
-                      const optionErrors = errors.filter((e) => e.group === group.key && e.option === option.key);
-                      const marked =
-                        optionErrors.length > 0 ||
-                        (refusal?.kind === 'field' && refusal.option === option.key);
-                      const reason = optionRefusal(group, option);
-                      // Why «×» is shut, on screen and naming the button — a title on a disabled
-                      // button reaches neither a keyboard nor a finger. The standard needs no
-                      // line: its select says which option it is.
-                      const usageReason = reason !== null && option.key !== group.standard ? reason : null;
-                      const optionErrorId = idOf(option.key, 'error');
-                      const reasonId = idOf(option.key, 'reason');
-                      return (
-                        <li key={option.key} className="space-y-1">
-                          <div className="flex items-center gap-2">
-                            <input
-                              id={idOf(option.key, 'name')}
-                              type="text"
-                              value={option.name}
-                              maxLength={NAME_MAX}
-                              onChange={(e) => setOptionName(group.key, option.key, e.target.value)}
-                              aria-label={t('products.variantsDialog.option', { index: index + 1, group: group.name })}
-                              aria-invalid={marked || undefined}
-                              aria-describedby={optionErrors.length > 0 ? optionErrorId : undefined}
-                              className={`${FIELD_CLASS} min-w-0 flex-1`}
-                              disabled={pending}
-                            />
-                            <button
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragEnd={dropGroup}
+            accessibility={accessibility}
+          >
+            <SortableContext items={draft.groups.map((g) => g.key)} strategy={verticalListSortingStrategy}>
+              {draft.groups.map((group) => {
+                const groupErrors = errors.filter((e) => e.group === group.key && e.option === undefined);
+                const nameBad =
+                  groupErrors.some((e) => e.code === 'groupNameEmpty' || e.code === 'groupNameTaken') ||
+                  (refusal?.kind === 'field' && refusal.group === group.key && refusal.option === undefined);
+                const standardBad = groupErrors.some((e) => e.code === 'newGroupNoStandard' || e.code === 'standardMissing');
+                const blocked = groupRefusal(group);
+                const errorId = idOf(group.key, 'error');
+                return (
+                  <SortableRow key={group.key} id={group.key} disabled={pending}>
+                    {(groupBits) => (
+                      <div
+                        ref={groupBits.ref}
+                        style={groupBits.style}
+                        data-testid={`variant-group-${group.key}`}
+                        data-variant-group={group.key}
+                        className={`flex items-start gap-2 rounded-xl border border-bambu-dark-tertiary bg-bambu-dark-secondary p-3 ${groupBits.dragging ? 'relative z-10 shadow-lg' : ''}`}
+                      >
+                        {/* Level with the name field: under its label on every width. */}
+                        <DragHandle
+                          bits={groupBits}
+                          label={t('products.variantsDialog.moveGroup', { name: group.name })}
+                          disabled={pending}
+                          className="mt-7"
+                        />
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-3 max-[761px]:grid-cols-1">
+                            <div className="flex min-w-0 flex-col gap-1">
+                              <label htmlFor={idOf(group.key, 'name')} className="text-sm text-bambu-gray-light">
+                                {t('products.variantsDialog.group')}
+                              </label>
+                              <input
+                                id={idOf(group.key, 'name')}
+                                type="text"
+                                value={group.name}
+                                maxLength={NAME_MAX}
+                                onChange={(e) => setGroup(group.key, { name: e.target.value })}
+                                aria-invalid={nameBad || undefined}
+                                aria-describedby={groupErrors.length > 0 ? errorId : undefined}
+                                className={FIELD_CLASS}
+                                disabled={pending}
+                              />
+                            </div>
+                            <div className="flex min-w-0 flex-col gap-1">
+                              <label htmlFor={idOf(group.key, 'standard')} className="text-sm text-bambu-gray-light">
+                                {t('products.variantsDialog.standard')}
+                              </label>
+                              <Select
+                                id={idOf(group.key, 'standard')}
+                                value={group.standard ?? ''}
+                                onChange={(e) => setGroup(group.key, { standard: e.target.value || null })}
+                                aria-invalid={standardBad || undefined}
+                                disabled={pending}
+                                className="w-full"
+                              >
+                                {/* Only where it was stored so (A06): a group with a standard, and a new
+                                    one, never get «No standard». */}
+                                {group.stored && !group.stored.hadStandard && (
+                                  <option value="">{t('products.variantsDialog.noStandard')}</option>
+                                )}
+                                {(!group.stored || group.stored.hadStandard) && group.standard == null && <option value="" />}
+                                {group.options.map((o) => (
+                                  <option key={o.key} value={o.key}>
+                                    {o.name}
+                                  </option>
+                                ))}
+                              </Select>
+                            </div>
+                            <Button
                               type="button"
-                              onClick={() =>
-                                update((d) => ({
-                                  groups: d.groups.map((g) =>
-                                    g.key === group.key ? { ...g, options: g.options.filter((o) => o.key !== option.key) } : g,
-                                  ),
-                                }))
-                              }
-                              disabled={pending || reason !== null}
-                              title={reason ?? undefined}
-                              aria-describedby={usageReason ? reasonId : undefined}
-                              aria-label={t('products.variants.deleteOption', { name: option.name })}
-                              className="shrink-0 rounded-lg p-1.5 text-bambu-gray transition-colors hover:bg-bambu-dark hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-bambu-gray"
+                              variant="ghost"
+                              onClick={() => update((d) => ({ groups: d.groups.filter((g) => g.key !== group.key) }))}
+                              disabled={pending || blocked !== null}
+                              title={blocked ?? undefined}
+                              aria-label={t('products.variants.deleteGroup', { name: group.name })}
                             >
-                              <X className="h-4 w-4" />
-                            </button>
+                              {t('products.variantsDialog.deleteGroupLabel')}
+                            </Button>
                           </div>
-                          {/* Under the row, as the group's reason is under its name: beside the
-                              field it squeezed the option's name on a phone. */}
-                          {usageReason && (
-                            <small id={reasonId} className="block text-xs text-bambu-gray">
-                              {usageReason}
+                          {blocked && <small className="block text-xs text-bambu-gray">{blocked}</small>}
+                          {/* «Every value needs its own part» (spec product-part-variant-combinations п. 10):
+                              off by default — an optional add-on keeps its «no» orderable. */}
+                          <div className="flex min-w-0 flex-col gap-0.5">
+                            <label
+                              htmlFor={idOf(group.key, 'requires')}
+                              className="inline-flex items-center gap-2 text-sm text-bambu-gray-light"
+                            >
+                              <input
+                                id={idOf(group.key, 'requires')}
+                                type="checkbox"
+                                checked={group.requiresPart}
+                                onChange={(e) => setGroup(group.key, { requiresPart: e.target.checked })}
+                                aria-describedby={idOf(group.key, 'requires-hint')}
+                                disabled={pending}
+                                className="accent-bambu-green"
+                              />
+                              {t('products.variantsDialog.requiresPart')}
+                            </label>
+                            <small id={idOf(group.key, 'requires-hint')} className="block text-xs text-bambu-gray">
+                              {t('products.variantsDialog.requiresPartHint')}
                             </small>
-                          )}
-                          {optionErrors.length > 0 && (
-                            <p id={optionErrorId} className="text-xs text-red-600 dark:text-red-400">
-                              {optionErrors.map((e) => t(`products.variantsDialog.errors.${e.code}`)).join(' ')}
+                          </div>
+                          {groupErrors.length > 0 && (
+                            <p id={errorId} className="text-xs text-red-600 dark:text-red-400">
+                              {groupErrors.map((e) => t(`products.variantsDialog.errors.${e.code}`)).join(' ')}
                             </p>
                           )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    update((d) =>
-                      addOption(d, group.key, t('products.variantsDialog.newOption', { index: group.options.length + 1 })),
-                    )
-                  }
-                  disabled={pending}
-                >
-                  <Plus className="h-4 w-4" />
-                  {t('products.variantsDialog.addOption')}
-                </Button>
-              </div>
-            );
-          })}
+
+                          {group.options.length === 0 ? (
+                            <p className="text-sm text-bambu-gray">
+                              {t('products.variantsDialog.noOptions')}{' '}
+                              <small className="text-xs">{t('products.variantsDialog.noOptionsHint')}</small>
+                            </p>
+                          ) : (
+                            <DndContext
+                              sensors={sensors}
+                              collisionDetection={closestCenter}
+                              onDragEnd={dropOption(group.key)}
+                              accessibility={accessibility}
+                            >
+                              <SortableContext items={group.options.map((o) => o.key)} strategy={verticalListSortingStrategy}>
+                                <ul className="space-y-1.5">
+                                  {group.options.map((option, index) => {
+                                    const optionErrors = errors.filter((e) => e.group === group.key && e.option === option.key);
+                                    const marked =
+                                      optionErrors.length > 0 ||
+                                      (refusal?.kind === 'field' && refusal.option === option.key);
+                                    const reason = optionRefusal(group, option);
+                                    // Why «×» is shut, on screen and naming the button — a title on a disabled
+                                    // button reaches neither a keyboard nor a finger. The standard needs no
+                                    // line: its select says which option it is.
+                                    const usageReason = reason !== null && option.key !== group.standard ? reason : null;
+                                    const optionErrorId = idOf(option.key, 'error');
+                                    const reasonId = idOf(option.key, 'reason');
+                                    return (
+                                      <SortableRow key={option.key} id={option.key} disabled={pending}>
+                                        {(optionBits) => (
+                                          <li
+                                            ref={optionBits.ref}
+                                            style={optionBits.style}
+                                            data-variant-option={option.key}
+                                            className={`space-y-1 ${optionBits.dragging ? 'relative z-10 rounded-lg bg-bambu-dark-secondary' : ''}`}
+                                          >
+                                            <div className="flex items-center gap-2">
+                                              {/* Moving is open to an option in use: only its delete is shut. */}
+                                              <DragHandle
+                                                bits={optionBits}
+                                                label={t('products.variantsDialog.moveOption', { name: option.name })}
+                                                disabled={pending}
+                                              />
+                                              <input
+                                                id={idOf(option.key, 'name')}
+                                                type="text"
+                                                value={option.name}
+                                                maxLength={NAME_MAX}
+                                                onChange={(e) => setOptionName(group.key, option.key, e.target.value)}
+                                                aria-label={t('products.variantsDialog.option', { index: index + 1, group: group.name })}
+                                                aria-invalid={marked || undefined}
+                                                aria-describedby={optionErrors.length > 0 ? optionErrorId : undefined}
+                                                className={`${FIELD_CLASS} min-w-0 flex-1`}
+                                                disabled={pending}
+                                              />
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  update((d) => ({
+                                                    groups: d.groups.map((g) =>
+                                                      g.key === group.key ? { ...g, options: g.options.filter((o) => o.key !== option.key) } : g,
+                                                    ),
+                                                  }))
+                                                }
+                                                disabled={pending || reason !== null}
+                                                title={reason ?? undefined}
+                                                aria-describedby={usageReason ? reasonId : undefined}
+                                                aria-label={t('products.variants.deleteOption', { name: option.name })}
+                                                className="shrink-0 rounded-lg p-1.5 text-bambu-gray transition-colors hover:bg-bambu-dark hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-bambu-gray"
+                                              >
+                                                <X className="h-4 w-4" />
+                                              </button>
+                                            </div>
+                                            {/* Under the row, as the group's reason is under its name: beside the
+                                                field it squeezed the option's name on a phone. */}
+                                            {usageReason && (
+                                              <small id={reasonId} className="block text-xs text-bambu-gray">
+                                                {usageReason}
+                                              </small>
+                                            )}
+                                            {optionErrors.length > 0 && (
+                                              <p id={optionErrorId} className="text-xs text-red-600 dark:text-red-400">
+                                                {optionErrors.map((e) => t(`products.variantsDialog.errors.${e.code}`)).join(' ')}
+                                              </p>
+                                            )}
+                                          </li>
+                                        )}
+                                      </SortableRow>
+                                    );
+                                  })}
+                                </ul>
+                              </SortableContext>
+                            </DndContext>
+                          )}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              update((d) =>
+                                addOption(d, group.key, t('products.variantsDialog.newOption', { index: group.options.length + 1 })),
+                              )
+                            }
+                            disabled={pending}
+                          >
+                            <Plus className="h-4 w-4" />
+                            {t('products.variantsDialog.addOption')}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </SortableRow>
+                );
+              })}
+            </SortableContext>
+          </DndContext>
           <Button
             id={`${formId}-add-group`}
             type="button"

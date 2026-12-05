@@ -5,6 +5,7 @@ import { GripVertical } from 'lucide-react';
 import type { OrderListItem, OrderStage } from '../../../api/client';
 import { PriorityBadge } from '../PriorityBadge';
 import { StageBadge } from '../StageBadge';
+import { orderCodeLabel } from '../orderCode';
 import { OrderActionMenu } from '../orderActions/OrderActionMenu';
 import { toOrderRef } from '../orderActions/orderRef';
 import type { OrderActions } from '../orderActions/useOrderActions';
@@ -71,8 +72,13 @@ export function BoardCard({ order, column, draggable, actions, pending, onStage 
             and the code is read whole (it is how the card is named in speech). */}
         <div data-part="top" className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <OrderThumbs order={order} />
-          <span data-code className="flex-shrink-0 whitespace-nowrap text-xs text-bambu-gray">
-            {order.code}
+          {/* As on the order card: a long external ID is cut at its end, whole in the title. */}
+          <span
+            data-code
+            className="min-w-0 max-w-full truncate text-xs text-bambu-gray"
+            title={order.external_id ? orderCodeLabel(t, order.code, order.external_id) : undefined}
+          >
+            {orderCodeLabel(t, order.code, order.external_id)}
           </span>
           <span className="ml-auto flex flex-shrink-0 items-center gap-1">
             {draggable ? (

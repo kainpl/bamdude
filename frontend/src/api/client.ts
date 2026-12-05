@@ -2903,6 +2903,8 @@ export interface Order {
   priority: ProjectPriority;
   price: number | null;
   url: string | null;
+  /** The order's number in another system (m285); always sent — optional only for older fixtures. */
+  external_id?: string | null;
   cover_image_filename: string | null;
   created_at: string;
   updated_at: string;
@@ -2917,6 +2919,8 @@ export interface Order {
 export interface OrderListItem {
   id: number;
   code: string;
+  /** Shown beside `code` through `orderCodeLabel`; always sent — optional only for older fixtures. */
+  external_id?: string | null;
   name: string;
   customer_id: number | null;
   customer_name: string | null;
@@ -2988,6 +2992,7 @@ export interface OrderCreate {
   priority?: ProjectPriority;
   price?: number | null;
   url?: string | null;
+  external_id?: string | null;
   /** Absent → the server makes the author responsible; null → nobody. */
   responsible_id?: number | null;
 }
@@ -3003,6 +3008,8 @@ export interface OrderUpdate {
   notes?: string | null;
   tags?: string | null;
   url?: string | null;
+  /** Null clears it, as for `url`. */
+  external_id?: string | null;
   customer_id?: number | null;
   contact_id?: number | null;
   due_date?: string | null;
@@ -4629,6 +4636,8 @@ export interface StockIssueRow {
   project_id: number | null;
   order_code: string | null;
   order_name: string | null;
+  /** The order's external ID as the note recorded it (m285); always sent — optional only for older fixtures. */
+  order_external_id?: string | null;
   customer_id: number | null;
   customer_name: string;
   units: number;
@@ -4779,6 +4788,8 @@ export interface WriteOffRow {
   project_id: number | null;
   order_code: string | null;
   order_name: string | null;
+  /** The order's external ID as the act recorded it (m285); always sent — optional only for older fixtures. */
+  order_external_id?: string | null;
 }
 
 export interface WriteOffPage {

@@ -7884,6 +7884,8 @@ export default {
       noRisksBody: 'Every active order makes its deadline.',
       loadFailed: 'Could not load the deadlines.',
     },
+    // spec workshop-variant-order-and-order-external-id, rule 7: the code with the external ID.
+    codeWithExternal: '{{code}} ({{external}})',
     list: {
       title: 'Orders',
       subtitle: 'What to make, for whom and by when — the figures come from the prints and the shelf',
@@ -7906,7 +7908,7 @@ export default {
       stageChip: 'Stage: {{stage}}',
       stageChipRemove: 'Remove the stage filter',
       groupByCustomer: 'Group by customer',
-      searchPlaceholder: 'Search: name, code, customer, tag…',
+      searchPlaceholder: 'Search: name, code, external ID, customer, tag…',
       items_one: 'order',
       items_other: 'orders',
       empty: {
@@ -7993,6 +7995,8 @@ export default {
       price: 'Price, {{currency}}',
       url: 'Link',
       urlPlaceholder: 'https://…',
+      externalId: 'External ID',
+      externalIdHint: 'The order’s number in another system — shown beside the code and on its dispatch notes.',
       status: 'Status',
       statusLocked: 'To complete or cancel it, reopen the order first.',
       statusTwoSteps: 'The fields are saved first; the status change is a step of its own, and cancelling it does not undo the saved fields.',
@@ -8544,6 +8548,7 @@ export default {
         priority: 'priority',
         price: 'price',
         url: 'link',
+        external_id: 'external ID',
         quantity: 'quantity',
         material: 'material',
         note: 'note',
@@ -9525,6 +9530,17 @@ export default {
       reload: 'Reload',
       reloadTitle: 'Reload the variants?',
       reloadBody: 'Your unsaved changes will be lost.',
+      // spec workshop-variant-order-and-order-external-id, rule 1: the ⠿ handles of groups and options.
+      moveGroup: 'Move group “{{name}}”',
+      moveOption: 'Move option “{{name}}”',
+      a11y: {
+        instructions:
+          'To pick up a row, press Space or Enter. The up and down arrows move it; Space or Enter drops it, Escape cancels.',
+        picked: 'Picked up “{{name}}”, place {{position}} of {{total}}.',
+        over: '“{{name}}” is at place {{position}} of {{total}}.',
+        dropped: '“{{name}}” dropped at place {{position}} of {{total}}.',
+        cancelled: 'Moving “{{name}}” cancelled.',
+      },
     },
     plates: {
       // WS-13 E1 CL2: the library does not let this user open the file; its plate stays.

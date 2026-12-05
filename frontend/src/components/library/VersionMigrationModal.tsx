@@ -8,6 +8,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { formatDuration } from '../../utils/date';
 import { Button } from '../Button';
 import { Modal } from '../Modal';
+import { Select } from '../Select';
 
 /** The refusals the wizard explains in its own words (never the server's prose, which is branched on by code only). */
 const REFUSALS = ['version_preview_changed', 'version_folder_linked', 'version_migration_too_large'] as const;
@@ -212,18 +213,18 @@ export function VersionMigrationModal({
                       <span className="block text-xs text-bambu-gray">{t(`versionMigration.reason.${job.reason ?? 'unknown'}`)}</span>
                       <JobChanges job={job} />
                     </span>
-                    <select
+                    <Select
+                      size="sm"
                       id={`decide-${jobKey(job)}`}
                       value={decisionOf(job)}
                       onChange={(e) => setDecide((prev) => ({ ...prev, [jobKey(job)]: e.target.value as MigrationDecision }))}
-                      className="bg-bambu-dark border border-bambu-dark-tertiary rounded px-2 py-1 text-white"
                     >
                       {job.options.map((option) => (
                         <option key={option} value={option}>
                           {t(`versionMigration.decision.${option}`)}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </li>
                 ))}
               </Section>

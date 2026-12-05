@@ -19,6 +19,7 @@ import { isThumbnailUploadName } from '../utils/meshPreviewTypes';
 import { countByReason, thumbnailReasonKey } from '../utils/stepThumbnailReasons';
 import { Button } from './Button';
 import { Modal } from './Modal';
+import { Select } from './Select';
 import { VersionPairingStep } from './library/VersionPairingStep';
 
 interface UploadFile {
@@ -96,21 +97,22 @@ function VersionQuestion({
       </p>
       <div className="flex items-center gap-2 flex-wrap">
         {matches.length > 1 && (
-          <select
+          <Select
+            size="xs"
+            tone="raised"
             aria-label={t('fileManager.version.pickTarget')}
             value={picked}
             onChange={(e) => {
               setPicked(Number(e.target.value));
               if (typeof answer === 'number') onAnswer(Number(e.target.value));
             }}
-            className="bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded px-2 py-0.5 text-xs text-white"
           >
             {matches.map((match) => (
               <option key={match.id} value={match.id}>
                 {match.filename} (#{match.id})
               </option>
             ))}
-          </select>
+          </Select>
         )}
         <button
           type="button"

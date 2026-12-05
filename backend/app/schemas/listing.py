@@ -253,6 +253,8 @@ class StockIssueRow(BaseModel):
     project_id: int | None = None
     order_code: str | None = None
     order_name: str | None = None
+    #: The order's external ID as the note recorded it (m285) — the basis «Order OR-… (ID)».
+    order_external_id: str | None = None
     customer_id: int | None = None
     customer_name: str = ""
     #: Units, and a parts line's parts, the issue handed over — the note's stored total.

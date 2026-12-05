@@ -13,6 +13,7 @@ import { WriteOffSheet } from '../../components/stock/WriteOffSheet';
 import { LoadFailedNote } from '../../components/workshop/LoadFailedNote';
 import { RefreshFailedNote } from '../../components/workshop/RefreshFailedNote';
 import { SectionLink } from '../../components/workshop/SectionLink';
+import { orderCodeLabel } from '../../components/projects/orderCode';
 import { WorkshopPanel, WorkshopTableScroll } from '../../components/workshop/WorkshopPanel';
 import { useUiPreferences } from '../../hooks/useUiPreferences';
 
@@ -101,10 +102,10 @@ export function WriteOffPage() {
     subtitle.push(
       act.project_id != null ? (
         <SectionLink key="order" to={`/projects/${act.project_id}`} className="text-bambu-green hover:underline">
-          {act.order_code}
+          {orderCodeLabel(t, act.order_code, act.order_external_id)}
         </SectionLink>
       ) : (
-        <span key="order">{act.order_code}</span>
+        <span key="order">{orderCodeLabel(t, act.order_code, act.order_external_id)}</span>
       ),
     );
   }

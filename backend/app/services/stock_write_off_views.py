@@ -60,6 +60,7 @@ async def act_rows(db: AsyncSession, acts: Sequence[StockWriteOff]) -> list[Writ
             project_id=act.project_id,
             order_code=act.order_code,
             order_name=act.order_name,
+            order_external_id=act.order_external_id,
         )
         for act in acts
     ]

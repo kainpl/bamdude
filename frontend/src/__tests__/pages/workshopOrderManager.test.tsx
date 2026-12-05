@@ -200,7 +200,11 @@ describe('an order manager — orders:*, products:read, customers:read + create,
   });
 
   it('edits a line without the shelf: no stock figures asked, no stock fields', async () => {
-    vi.spyOn(api, 'getProduct').mockResolvedValue({ id: 1, name: 'Flask', materials: [], colors: [] } as never);
+    // The wire shape: the server always sends `variant_groups` and `parts` (`[]` when none) —
+    // the line dialog's kit section reads them without a guard.
+    vi.spyOn(api, 'getProduct').mockResolvedValue(
+      { id: 1, name: 'Flask', materials: [], colors: [], variant_groups: [], parts: [] } as never,
+    );
     const stock = vi.spyOn(api, 'getProductStock');
     const suggest = vi.spyOn(api, 'suggestStock');
     const line = makeLine({ id: 10, product_id: 1, product_name: 'Flask', quantity: 2, from_stock_units: 0, from_finished: 0, from_kit_units: 0 });

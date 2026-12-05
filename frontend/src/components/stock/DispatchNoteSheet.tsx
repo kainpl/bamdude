@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import type { DispatchNote } from '../../api/client';
 import { DocumentHeader, DocumentLinesTable, DocumentSheet, DocumentSignatures } from './DocumentSheet';
 import { documentDate } from './documentText';
+import { orderCodeLabel } from '../projects/orderCode';
 
 /**
  * The dispatch note as paper (spec workshop-dispatch-notes, rule 19) — on the white sheet
@@ -51,7 +52,11 @@ export function DispatchNoteSheet({ note }: { note: DispatchNote }) {
           <div className="text-xs text-gray-600">{t('stock.dispatchNote.basis')}</div>
           <div className="font-semibold">
             {note.order_code
-              ? t('stock.dispatchNote.basisOrder', { code: note.order_code })
+              ? // «Order OR-0042 (12345)» — the bare code without an external ID (spec
+                // workshop-variant-order-and-order-external-id, rule 10).
+                t('stock.dispatchNote.basisOrder', {
+                  code: orderCodeLabel(t, note.order_code, note.order_external_id),
+                })
               : t('stock.dispatchNote.basisStock')}
           </div>
           {note.order_name && <div className="text-gray-600">{note.order_name}</div>}

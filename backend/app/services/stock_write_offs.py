@@ -55,12 +55,14 @@ def clean_note(note: str | None) -> str:
 async def create(
     db: AsyncSession, *, note: str | None, actor: User | None, project: Project | None = None
 ) -> StockWriteOff:
-    """A new act. Under an order (spec item 14) it keeps the order's code and name as they are now."""
+    """A new act. Under an order (spec item 14) it keeps the order's code, name and external ID
+    as they are now."""
     act = StockWriteOff(
         note=clean_note(note),
         project_id=project.id if project is not None else None,
         order_code=code_for("order", project.id) if project is not None else None,
         order_name=project.name if project is not None else None,
+        order_external_id=project.external_id if project is not None else None,
         created_by=actor.id if actor is not None else None,
     )
     db.add(act)

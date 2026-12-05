@@ -291,6 +291,74 @@ async def test_a_groups_blockers_are_counted_like_its_delete_guard(committing_cl
     assert refused.status_code == 409 and "1 order lines" in refused.json()["detail"]
 
 
+async def _with_green(client, lamp) -> dict:
+    """The lamp's Colour group with a third option, green, at its end."""
+    state = await _state(client, lamp)
+    draft = _draft(state)
+    draft[0]["options"].append({"temp_id": "green", "name": "green"})
+    r = await _put(client, lamp, state["variants_revision"], draft)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+@pytest.mark.asyncio
+async def test_a_draft_that_only_reorders_writes_the_order_and_keeps_every_key(committing_client, db_session, lamp):
+    """Spec workshop-variant-order-and-order-external-id, rule 3: the dialog's order is saved by
+    the same request; positions are fields, configuration keys are built from ids."""
+    state = await _with_green(committing_client, lamp)
+    before = await _keys(db_session, lamp)
+    draft = _draft(state)
+    draft[0]["options"].reverse()
+    r = await _put(committing_client, lamp, state["variants_revision"], draft)
+    assert r.status_code == 200, r.text
+    assert r.json()["variants_revision"] != state["variants_revision"]
+    options = (await _state(committing_client, lamp))["variant_groups"][0]["options"]
+    assert [(o["name"], o["position"]) for o in options] == [("green", 0), ("blue", 1), ("red", 2)]
+    assert await _keys(db_session, lamp) == before
+
+
+@pytest.mark.asyncio
+async def test_reordering_is_allowed_for_an_option_in_use(committing_client, lamp):
+    state = await _state(committing_client, lamp)
+    red = state["variant_groups"][0]["options"][0]
+    assert (red["name"], red["lines_count"], red["stock_count"]) == ("red", 1, 1)
+    draft = _draft(state)
+    draft[0]["options"].reverse()
+    r = await _put(committing_client, lamp, state["variants_revision"], draft)
+    assert r.status_code == 200, r.text
+    assert [(o["name"], o["position"]) for o in r.json()["variant_groups"][0]["options"]] == [
+        ("blue", 0),
+        ("red", 1),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_groups_are_reordered_by_the_same_draft(committing_client, lamp):
+    state = await _state(committing_client, lamp)
+    draft = _draft(state) + [
+        {"temp_id": "size", "name": "Size", "options": [{"temp_id": "s", "name": "S"}], "default": "s"}
+    ]
+    added = await _put(committing_client, lamp, state["variants_revision"], draft)
+    assert added.status_code == 200, added.text
+    swapped = list(reversed(_draft(added.json())))
+    r = await _put(committing_client, lamp, added.json()["variants_revision"], swapped)
+    assert r.status_code == 200, r.text
+    groups = (await _state(committing_client, lamp))["variant_groups"]
+    assert [(g["name"], g["position"]) for g in groups] == [("Size", 0), ("Colour", 1)]
+
+
+@pytest.mark.asyncio
+async def test_the_catalog_lists_options_in_their_order(committing_client, lamp):
+    state = await _with_green(committing_client, lamp)
+    draft = _draft(state)
+    draft[0]["options"].reverse()
+    assert (await _put(committing_client, lamp, state["variants_revision"], draft)).status_code == 200
+    r = await committing_client.get("/api/v1/products/")
+    assert r.status_code == 200, r.text
+    row = next(p for p in r.json() if p["id"] == lamp["product"])
+    assert [o["name"] for o in row["variant_groups"][0]["options"]] == ["green", "blue", "red"]
+
+
 def test_the_revision_ignores_the_order_the_rows_were_loaded_in():
     class Obj:
         def __init__(self, **kw):

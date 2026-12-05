@@ -52,6 +52,8 @@ class StockIssue(Base):
     #: The basis as the note says it — kept after the order is renamed or deleted.
     order_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     order_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: The order's external ID as it was (m285); NULL — none, or a note made before it existed.
+    order_external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     #: Σ quantity of the lines — stored so the list sorts and shows it without a join.
     units: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 

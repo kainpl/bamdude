@@ -185,6 +185,22 @@ async def test_the_document_is_the_snapshot(committing_client, db_session, shop)
 
 
 @pytest.mark.asyncio
+async def test_the_note_records_the_orders_external_id_as_it_was(committing_client, db_session, shop):
+    """Spec workshop-variant-order-and-order-external-id, rule 10."""
+    (o1, l1), (o2, l2) = shop["orders"]
+    r = await committing_client.patch(f"/api/v1/projects/{o1.id}", json={"external_id": "DA-7"})
+    assert r.status_code == 200, r.text
+    first = await _issue_order(committing_client, o1, l1, 2)
+    second = await _issue_order(committing_client, o2, l2, 1)
+    await committing_client.patch(f"/api/v1/projects/{o1.id}", json={"external_id": "DA-8"})
+    note = (await committing_client.get(f"/api/v1/stock-issues/{first}")).json()
+    assert (note["order_code"], note["order_external_id"]) == (f"OR-{o1.id:04d}", "DA-7")
+    assert (await committing_client.get(f"/api/v1/stock-issues/{second}")).json()["order_external_id"] is None
+    assert [row["id"] for row in (await _list(committing_client, q="DA-7", page=1))["items"]] == [first]
+    assert (await _list(committing_client, q="DA-8", page=1))["items"] == []
+
+
+@pytest.mark.asyncio
 async def test_editing_the_waybill_leaves_the_document_alone(committing_client, db_session, shop):
     (o1, l1), _ = shop["orders"]
     issue_id = await _issue_order(committing_client, o1, l1, 2)

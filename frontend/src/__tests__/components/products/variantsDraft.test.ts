@@ -14,6 +14,8 @@ import {
   draftErrors,
   draftFromProduct,
   draftToApply,
+  moveGroup,
+  moveOption,
   restoreGroup,
   restoreOption,
   sameDraft,
@@ -175,5 +177,46 @@ describe('skusLetGo', () => {
     expect(skusLetGo(withSkus, noA)).toEqual(['T-A']);
     const noBase = { groups: draft.groups.filter((g) => g.id !== 2) };
     expect(skusLetGo(withSkus, noBase)).toEqual(['T-B-X', 'X']);
+  });
+});
+
+// Spec workshop-variant-order-and-order-external-id, rules 1–3: the handles move groups,
+// and options within their own group; the order is part of the draft the save sends.
+describe('moving', () => {
+  it('moveGroup moves a group to the place of another', () => {
+    const draft = draftFromProduct(product);
+    const moved = moveGroup(draft, 'g3', 'g1');
+    expect(moved.groups.map((g) => g.key)).toEqual(['g3', 'g1', 'g2']);
+  });
+
+  it('moveOption moves within its group, new rows included', () => {
+    const draft = addOption(draftFromProduct(product), 'g1', 'C');
+    const added = draft.groups[0].options[2];
+    const moved = moveOption(draft, 'g1', added.key, 'o11');
+    expect(moved.groups[0].options.map((o) => o.name)).toEqual(['C', 'A', 'B']);
+    expect(draftToApply(moved, 'rev').groups[0].options[0]).toEqual({ temp_id: added.tempId, name: 'C' });
+  });
+
+  it('moveOption ignores a target in another group, a missing key and itself', () => {
+    const draft = draftFromProduct(product);
+    expect(moveOption(draft, 'g1', 'o11', 'o21')).toBe(draft);
+    expect(moveOption(draft, 'g1', 'o99', 'o11')).toBe(draft);
+    expect(moveOption(draft, 'g1', 'o11', 'o11')).toBe(draft);
+    expect(moveGroup(draft, 'g1', 'g9')).toBe(draft);
+    expect(moveGroup(draft, 'g1', 'g1')).toBe(draft);
+  });
+
+  it('moves keep the standard and every other group as it was', () => {
+    const draft = draftFromProduct(product);
+    const moved = moveOption(draft, 'g1', 'o12', 'o11');
+    expect(moved.groups[0].options.map((o) => o.key)).toEqual(['o12', 'o11']);
+    expect(moved.groups[0].standard).toBe('o12');
+    expect(moved.groups[1]).toBe(draft.groups[1]);
+  });
+
+  it('a reorder is a change', () => {
+    const draft = draftFromProduct(product);
+    expect(sameDraft(moveOption(draft, 'g1', 'o12', 'o11'), draft)).toBe(false);
+    expect(sameDraft(moveGroup(draft, 'g2', 'g1'), draft)).toBe(false);
   });
 });

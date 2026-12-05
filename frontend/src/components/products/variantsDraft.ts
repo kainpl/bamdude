@@ -1,3 +1,4 @@
+import { arrayMove } from '@dnd-kit/sortable';
 import type { Product, VariantGroup, VariantsApply } from '../../api/client';
 
 /**
@@ -141,6 +142,33 @@ export function addGroup(draft: VariantsDraft, group: { name: string; options: s
       { key: tempId, tempId, name: group.name, options, standard: options[0]?.key ?? null, requiresPart: false },
     ],
   };
+}
+
+/**
+ * A group dragged to the place of another (spec workshop-variant-order-and-order-external-id,
+ * rule 1). The same draft back when either key is unknown or they are one group — a drop
+ * that moves nothing is no edit.
+ */
+export function moveGroup(draft: VariantsDraft, activeKey: string, overKey: string): VariantsDraft {
+  const from = draft.groups.findIndex((g) => g.key === activeKey);
+  const to = draft.groups.findIndex((g) => g.key === overKey);
+  if (from < 0 || to < 0 || from === to) return draft;
+  return { groups: arrayMove(draft.groups, from, to) };
+}
+
+/**
+ * An option dragged to the place of another option OF ITS OWN GROUP (rule 2): the server
+ * refuses an option that changes group (`option_moved`) — configuration keys are built
+ * from it. The same draft back for anything else.
+ */
+export function moveOption(draft: VariantsDraft, groupKey: string, activeKey: string, overKey: string): VariantsDraft {
+  const group = draft.groups.find((g) => g.key === groupKey);
+  if (!group) return draft;
+  const from = group.options.findIndex((o) => o.key === activeKey);
+  const to = group.options.findIndex((o) => o.key === overKey);
+  if (from < 0 || to < 0 || from === to) return draft;
+  const options = arrayMove(group.options, from, to);
+  return { groups: draft.groups.map((g) => (g === group ? { ...g, options } : g)) };
 }
 
 /** An option the server would not let go, back in its group at the place it had. */

@@ -117,6 +117,13 @@ describe('DispatchNotesTable (J01)', () => {
     expect(within(screen.getByTestId('note-5')).getByText('without an order')).toBeInTheDocument();
   });
 
+  it('the order carries the external ID the note recorded, whole in the title', async () => {
+    table([row({ id: 3, order_external_id: 'DA-7' }), row({ id: 4, project_id: null, order_code: 'OR-0009', order_external_id: 'DA-9' })]);
+    const link = await within(screen.getByTestId('note-3')).findByRole('link', { name: 'OR-0005 (DA-7)' });
+    expect(link).toHaveAttribute('title', 'OR-0005 (DA-7)');
+    expect(within(screen.getByTestId('note-4')).getByText('OR-0009 (DA-9)')).toBeInTheDocument();
+  });
+
   it('what was issued: the configuration beside the name in its accent — the standard unwritten; a part for its product; «+N more» from the line count', () => {
     table([
       row({

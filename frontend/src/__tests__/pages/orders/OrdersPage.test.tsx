@@ -793,7 +793,7 @@ describe('OrdersPage', () => {
       // The filter names customers from their option list — an orders reader without the
       // customers' directory filters too (WS-13 E13 O19).
       expect(await within(filter).findByRole('option', { name: 'ACME' })).toBeInTheDocument();
-      expect(screen.getByRole('searchbox')).toHaveAttribute('placeholder', 'Search: name, code, customer, tag…');
+      expect(screen.getByRole('searchbox')).toHaveAttribute('placeholder', 'Search: name, code, external ID, customer, tag…');
       expect(screen.queryByTestId('orders-statusless-hint')).not.toBeInTheDocument();
       unmount();
       localStorage.setItem('projects.view', 'kanban');

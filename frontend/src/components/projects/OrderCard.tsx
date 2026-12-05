@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { OrderListItem } from '../../api/client';
 import { StageBadge } from './StageBadge';
 import { PriorityBadge } from './PriorityBadge';
+import { orderCodeLabel } from './orderCode';
 import { OrderActionMenu } from './orderActions/OrderActionMenu';
 import { toOrderRef } from './orderActions/orderRef';
 import type { OrderActions } from './orderActions/useOrderActions';
@@ -52,8 +53,14 @@ export function OrderCard({ order, actions, readiness }: OrderCardProps) {
       <div className="flex flex-1 flex-col p-4">
         <div data-part="top" className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1">
           <OrderThumbs order={order} />
-          <span data-code className="flex-shrink-0 whitespace-nowrap text-xs text-bambu-gray">
-            {order.code}
+          {/* A long external ID is cut at its end and read whole in the title; the code before it
+              stays whole — the span takes a line of its own before it shrinks. */}
+          <span
+            data-code
+            className="min-w-0 max-w-full truncate text-xs text-bambu-gray"
+            title={order.external_id ? orderCodeLabel(t, order.code, order.external_id) : undefined}
+          >
+            {orderCodeLabel(t, order.code, order.external_id)}
           </span>
           <span className="ml-auto flex-shrink-0">
             <StageBadge stage={order.stage} status={order.status} />
