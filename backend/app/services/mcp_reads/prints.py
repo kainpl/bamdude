@@ -33,13 +33,19 @@ from backend.app.services.statistics import aggregate
 Status = Annotated[str, Field(min_length=1, max_length=20)]
 
 
-class PrintFilters(common.RowsPage):
+class PrintSelection(common.ReportRange):
+    """Which prints: the range plus the request's own narrowing, shared by rows and groups."""
+
     printer_ids: list[PositiveId] | None = Field(default=None, max_length=100)
     status: list[Status] | None = Field(default=None, max_length=10)
     order_id: PositiveId | None = None
     product_id: PositiveId | None = None
     library_file_id: PositiveId | None = None
     material: str | None = Field(default=None, min_length=1, max_length=50)
+
+
+class PrintFilters(common.RowsPage, PrintSelection):
+    pass
 
 
 class PrintIdInput(EmptyInput):
@@ -141,7 +147,7 @@ def _rows(records, access) -> tuple[list[dict], set[str]]:
     return rows, withheld
 
 
-def request_filters(args: PrintFilters) -> list:
+def request_filters(args: PrintSelection) -> list:
     conditions = common.period(args)
     if args.printer_ids:
         conditions.append(PrintArchive.printer_id.in_(args.printer_ids))
@@ -158,7 +164,7 @@ def request_filters(args: PrintFilters) -> list:
     return conditions
 
 
-def cursor_filters(args: PrintFilters) -> dict:
+def cursor_filters(args: PrintSelection) -> dict:
     return {
         **common.range_filters(args),
         "printer_ids": sorted(args.printer_ids or []),

@@ -93,6 +93,7 @@ async def test_sdk_base_over_real_socket(async_client, runtime, mode):
                 "bamdude_get_order_work",
                 "bamdude_list_prints",
                 "bamdude_get_print",
+                "bamdude_aggregate_prints",
             }
             result = await client.call_tool("bamdude_get_capabilities", {})
             data = result.structured_content["data"]

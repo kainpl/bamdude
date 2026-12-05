@@ -117,6 +117,7 @@ def test_mcp_diagnostic_readers_on_postgres(tmp_path):
             "-m",
             "pytest",
             "backend/tests/integration/test_mcp_diagnostics_on_postgres.py",
+            "backend/tests/integration/test_mcp_reports_on_postgres.py",
             "-q",
             "--timeout=90",
             "--timeout-method=thread",
