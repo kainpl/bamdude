@@ -18433,9 +18433,65 @@ export interface MacroExecuteResponse {
 }
 
 // Bug Report API
+export type InstallMethod =
+  | 'compose'
+  | 'docker_run'
+  | 'panel'
+  | 'windows_installer'
+  | 'install_script'
+  | 'git_clone'
+  | 'other';
+export type HostKind = 'linux' | 'nas' | 'unraid' | 'proxmox' | 'arm_sbc' | 'windows' | 'macos' | 'other';
+export type FrontKind = 'none' | 'reverse_proxy' | 'tunnel' | 'vpn' | 'other';
+export type DatabaseLocation = 'same_host' | 'lan_server' | 'managed_cloud' | 'other';
+export type DatabaseMode = 'sqlite' | 'embedded_child' | 'embedded_service' | 'external_postgres';
+
+/** What the operator says about the install; saved with it and prefilled next time. Every answer is optional. */
+export interface EnvironmentSurvey {
+  install_method?: InstallMethod;
+  install_method_other?: string;
+  host?: HostKind;
+  host_other?: string;
+  front?: FrontKind;
+  front_other?: string;
+  database_location?: DatabaseLocation;
+  database_location_other?: string;
+  notes?: string;
+}
+
+/** What the install detects about itself, beside the survey answered last time. */
+export interface BugReportEnvironment {
+  database_mode: DatabaseMode;
+  container: { in_container: boolean; runtime: string | null };
+  os: { platform: string; release: string; architecture: string };
+  survey: EnvironmentSurvey | null;
+}
+
+export type ContactChannel = 'telegram' | 'whatsapp' | 'signal' | 'phone' | 'email' | 'other';
+
+/** A way to reach the reporter: sent to the relay's closed admin only, never into the public issue. */
+export interface Contact {
+  channel: ContactChannel;
+  value: string;
+}
+
+export type PackStatus = 'none' | 'pending' | 'uploading' | 'uploaded' | 'failed' | 'unsupported';
+export type PackError =
+  | 'too_large'
+  | 'token_expired'
+  | 'storage_full'
+  | 'rate_limited'
+  | 'not_a_zip'
+  | 'network'
+  | 'interrupted'
+  | 'build_failed';
+
 export interface BugReportRequest {
   description: string;
-  email?: string;
+  contacts?: Contact[];
+  environment_survey?: EnvironmentSurvey;
+  /** Upload the support pack to the relay after the report, privately. */
+  include_pack?: boolean;
   screenshot_base64?: string;
   include_support_info?: boolean;
   debug_logs?: string;
@@ -18446,6 +18502,8 @@ export interface BugReportResponse {
   message: string;
   issue_url?: string;
   issue_number?: number;
+  report_id?: number | null;
+  pack_status?: PackStatus;
 }
 
 export interface BugReportListItem {
@@ -18455,6 +18513,10 @@ export interface BugReportListItem {
   github_issue_number: number | null;
   github_issue_url: string | null;
   created_at: string;
+  pack_status: PackStatus;
+  pack_error: PackError | null;
+  pack_bytes: number | null;
+  pack_retry_available: boolean;
 }
 
 export interface BugReportListResponse {
@@ -18478,6 +18540,11 @@ export const bugReportApi = {
     }),
 
   listReports: () => request<BugReportListResponse>('/bug-report/reports'),
+  environment: () => request<BugReportEnvironment>('/bug-report/environment'),
+  retryPack: (reportId: number) =>
+    request<{ pack_status: PackStatus }>(`/bug-report/reports/${reportId}/pack/retry`, {
+      method: 'POST',
+    }),
 };
 
 export interface McpStatus {

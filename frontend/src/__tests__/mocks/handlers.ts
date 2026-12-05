@@ -106,6 +106,13 @@ export const handlers = [
   // still running; a test that does not care sees none.
   http.get('/api/v1/printers/:id/files/download-jobs', () => HttpResponse.json({ jobs: [] })),
   http.get('/api/v1/archives/:id/media-download-jobs', () => HttpResponse.json({ jobs: [] })),
+  // The bug-report form asks what the install detects about itself; a test that does not care sees SQLite, no survey.
+  http.get('/api/v1/bug-report/environment', () => HttpResponse.json({
+    database_mode: 'sqlite',
+    container: { in_container: false, runtime: null },
+    os: { platform: 'Linux', release: '6.1', architecture: 'x86_64' },
+    survey: null,
+  })),
   // Every printer card asks whether OctoEverywhere is the farm's detector; a test that does not care sees it off.
   http.get('/api/v1/octoeverywhere/printer-status', () => HttpResponse.json({
     enabled: false, monitored_printers: null, per_printer: {}, last_error: null, last_error_code: null,

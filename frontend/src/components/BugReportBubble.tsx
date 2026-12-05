@@ -1,11 +1,23 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Bug, X, Loader2, CheckCircle, AlertCircle, AlertTriangle, Trash2, Upload, Circle, CheckCircle2, Stethoscope } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
-import { api, bugReportApi, supportApi, type PrinterDiagnosticResult } from '../api/client';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  api,
+  bugReportApi,
+  supportApi,
+  type BugReportListItem,
+  type Contact,
+  type EnvironmentSurvey as Survey,
+  type PrinterDiagnosticResult,
+} from '../api/client';
 import { DiagnosticChecklist } from './ConnectionDiagnostic';
 import { SystemHealthPanel } from './SystemHealthPanel';
 import { Collapsible } from './Collapsible';
+import { EnvironmentSurvey } from './bug-report/EnvironmentSurvey';
+import { ContactRows } from './bug-report/ContactRows';
+import { MAX_CONTACTS, contactInvalid, contactsToSend, emptyContact, surveyToSend } from './bug-report/reportFields';
+import { formatFileSize } from '../utils/file';
 
 /** One scanned printer paired with its name — the diagnostic result alone
  *  carries no name, and the bug-report panel lists affected printers by name. */
@@ -47,7 +59,10 @@ const SESSION_KEY = 'bamdude-bug-report-session';
 
 interface LoggingSession {
   description: string;
-  email: string;
+  /** Kept only until the report is sent, like the rest of the draft; never stored anywhere else. */
+  contacts: Contact[];
+  survey: Survey | null;
+  includePack: boolean;
   /** Debug logging was already on before this run, so stopping must leave it on. */
   wasDebug: boolean;
   /** Wall clock. Elapsed is derived from it rather than counted in ticks, which
@@ -63,7 +78,9 @@ function readSession(): LoggingSession | null {
     if (typeof parsed?.startedAt !== 'number') return null;
     return {
       description: typeof parsed.description === 'string' ? parsed.description : '',
-      email: typeof parsed.email === 'string' ? parsed.email : '',
+      contacts: sessionContacts(parsed as unknown as Record<string, unknown>),
+      survey: parsed.survey && typeof parsed.survey === 'object' ? parsed.survey : null,
+      includePack: parsed.includePack !== false,
       wasDebug: parsed.wasDebug === true,
       startedAt: parsed.startedAt,
     };
@@ -72,6 +89,24 @@ function readSession(): LoggingSession | null {
     return null;
   }
 }
+
+/** A draft's contacts. A draft written before contacts held one `email`: it comes back as that contact. */
+function sessionContacts(parsed: Record<string, unknown>): Contact[] {
+  if (Array.isArray(parsed.contacts)) {
+    return parsed.contacts
+      .filter((c: unknown): c is Contact => {
+        const row = c as Partial<Contact> | null;
+        return !!row && typeof row.channel === 'string' && typeof row.value === 'string';
+      })
+      .slice(0, MAX_CONTACTS);
+  }
+  const email = typeof parsed.email === 'string' ? parsed.email.trim() : '';
+  if (!email) return [];
+  const contact: Contact = { channel: 'email', value: email };
+  return [contactInvalid(contact) ? { channel: 'other', value: email } : contact];
+}
+
+const PACK_IN_FLIGHT = new Set(['pending', 'uploading']);
 
 function writeSession(session: LoggingSession): void {
   try {
@@ -161,7 +196,12 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
   );
   const [viewState, setViewState] = useState<ViewState>('form');
   const [description, setDescription] = useState('');
-  const [email, setEmail] = useState('');
+  const [contacts, setContacts] = useState<Contact[]>(() => [emptyContact()]);
+  const [survey, setSurvey] = useState<Survey>({});
+  // The saved answers prefill the survey only until the reporter changes it (or a resumed draft does).
+  const surveyTouchedRef = useRef(false);
+  const [includePack, setIncludePack] = useState(true);
+  const [packStatus, setPackStatus] = useState<string | null>(null);
   const [screenshot, setScreenshot] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [issueUrl, setIssueUrl] = useState<string | null>(null);
@@ -178,12 +218,46 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
   const [reportsOpen, setReportsOpen] = useState(false);
   // Lazy: the list (and the relay status sync behind it) is fetched only
   // when the reporter actually expands "My reports".
+  const queryClient = useQueryClient();
   const { data: myReports, isLoading: reportsLoading } = useQuery({
     queryKey: ['bug-reports'],
     queryFn: bugReportApi.listReports,
     enabled: isOpen && viewState === 'form' && reportsOpen,
     staleTime: 60_000,
+    // A pack uploads in the background after its report: follow it while one is on its way.
+    refetchInterval: (query) =>
+      query.state.data?.reports.some((r) => PACK_IN_FLIGHT.has(r.pack_status)) ? 5_000 : false,
   });
+  const [retrying, setRetrying] = useState<number | null>(null);
+  const handleRetryPack = async (report: BugReportListItem) => {
+    setRetrying(report.id);
+    try {
+      await bugReportApi.retryPack(report.id);
+    } catch {
+      // The refreshed list says what the pack's state is now.
+    } finally {
+      setRetrying(null);
+      await queryClient.invalidateQueries({ queryKey: ['bug-reports'] });
+    }
+  };
+
+  // What the install detects about itself, and the survey its operator answered last time.
+  const { data: detectedEnvironment } = useQuery({
+    queryKey: ['bug-report-environment'],
+    queryFn: bugReportApi.environment,
+    // Not only on the form: a draft resumed after a reload is sent from the review step.
+    enabled: isOpen,
+    staleTime: 60_000,
+  });
+  useEffect(() => {
+    if (surveyTouchedRef.current || !detectedEnvironment?.survey) return;
+    setSurvey(detectedEnvironment.survey);
+  }, [detectedEnvironment]);
+  const handleSurveyChange = (next: Survey) => {
+    surveyTouchedRef.current = true;
+    setSurvey(next);
+  };
+  const contactsInvalid = contacts.some(contactInvalid);
 
   const modalRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -262,7 +336,11 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
     if (viewStateRef.current === 'error' && heldLogsRef.current !== null) return;
     setViewState('form');
     setDescription('');
-    setEmail('');
+    setContacts([emptyContact()]);
+    surveyTouchedRef.current = false;
+    setSurvey(queryClient.getQueryData<{ survey: Survey | null }>(['bug-report-environment'])?.survey ?? {});
+    setIncludePack(true);
+    setPackStatus(null);
     setScreenshot(null);
     setIssueUrl(null);
     setIssueNumber(null);
@@ -270,7 +348,7 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
     setElapsedSeconds(0);
     setStartedAt(null);
     setWasDebug(false);
-  }, [isOpen]);
+  }, [isOpen, queryClient]);
 
   // Pick a run back up after a reload — an ordinary step in reproducing a bug.
   // The panel's state is gone by then but the server still has the log level
@@ -311,7 +389,12 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
       }
 
       setDescription(session.description);
-      setEmail(session.email);
+      setContacts(session.contacts.length ? session.contacts : [emptyContact()]);
+      if (session.survey) {
+        surveyTouchedRef.current = true;
+        setSurvey(session.survey);
+      }
+      setIncludePack(session.includePack);
       setWasDebug(session.wasDebug);
       setStartedAt(session.startedAt);
       setElapsedSeconds(elapsed);
@@ -322,6 +405,21 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
       cancelled = true;
     };
   }, []);
+
+  const packLine = (report: BugReportListItem): string => {
+    switch (report.pack_status) {
+      case 'uploaded':
+        return t('bugReport.pack.state.uploaded', {
+          size: report.pack_bytes != null ? formatFileSize(report.pack_bytes) : '?',
+        });
+      case 'failed':
+        return t('bugReport.pack.state.failed', {
+          reason: t(`bugReport.pack.error.${report.pack_error ?? 'network'}`),
+        });
+      default:
+        return t(`bugReport.pack.state.${report.pack_status}`);
+    }
+  };
 
   const handleOpen = () => setIsOpen(true);
 
@@ -369,7 +467,7 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
   }, [handleFile]);
 
   const handleStartLogging = async () => {
-    if (!description.trim()) return;
+    if (!description.trim() || contactsInvalid) return;
     try {
       const result = await bugReportApi.startLogging();
       const runStartedAt = Date.now();
@@ -379,7 +477,9 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
       setViewState('logging');
       writeSession({
         description: description.trim(),
-        email: email.trim(),
+        contacts: contactsToSend(contacts),
+        survey: surveyTouchedRef.current ? survey : null,
+        includePack,
         wasDebug: result.was_debug,
         startedAt: runStartedAt,
       });
@@ -413,7 +513,8 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
   const handleDiscard = () => {
     setHeldLogs(null);
     setDescription('');
-    setEmail('');
+    setContacts([emptyContact()]);
+    setIncludePack(true);
     setScreenshot(null);
     setErrorMessage('');
     setViewState('form');
@@ -425,7 +526,9 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
     try {
       const result = await bugReportApi.submit({
         description: description.trim(),
-        email: email.trim() || undefined,
+        contacts: contactsToSend(contacts),
+        environment_survey: surveyToSend(survey, detectedEnvironment),
+        include_pack: includePack,
         screenshot_base64: screenshot || undefined,
         include_support_info: true,
         debug_logs: debugLogs || undefined,
@@ -434,7 +537,10 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
         setHeldLogs(null);
         setIssueUrl(result.issue_url || null);
         setIssueNumber(result.issue_number || null);
+        setPackStatus(result.pack_status ?? null);
         setViewState('success');
+        void queryClient.invalidateQueries({ queryKey: ['bug-reports'] });
+        void queryClient.invalidateQueries({ queryKey: ['bug-report-environment'] });
       } else {
         setErrorMessage(result.message);
         setViewState('error');
@@ -582,22 +688,11 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
                     />
                   </div>
 
-                  {/* Email (optional) */}
-                  <div>
-                    <label className="block text-sm text-bambu-gray mb-1">
-                      {t('bugReport.email')}
-                    </label>
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder={t('bugReport.emailPlaceholder')}
-                      className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white placeholder-bambu-gray-dark focus:border-bambu-green focus:outline-none"
-                    />
-                    <p className="mt-1 text-xs text-bambu-gray-dark">
-                      {t('bugReport.emailPrivacy')}
-                    </p>
-                  </div>
+                  {/* Contacts (optional): to the relay's closed admin only, never the public issue */}
+                  <ContactRows value={contacts} onChange={setContacts} />
+
+                  {/* What the install cannot see from inside */}
+                  <EnvironmentSurvey value={survey} onChange={handleSurveyChange} detected={detectedEnvironment} />
 
                   {/* Screenshot — upload, paste, or drag */}
                   <div>
@@ -649,6 +744,25 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
                     />
                   </div>
 
+                  {/* Support pack: uploaded privately after the report, independent of the public support info */}
+                  <div className="space-y-1">
+                    <label className="flex items-start gap-2 text-sm text-bambu-gray cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includePack}
+                        onChange={(e) => setIncludePack(e.target.checked)}
+                        className="mt-0.5 accent-bambu-green"
+                      />
+                      <span>{t('bugReport.pack.include')}</span>
+                    </label>
+                    <details className="text-xs pl-6">
+                      <summary className="cursor-pointer text-bambu-gray-dark hover:text-white">
+                        {t('bugReport.pack.whatsInside')}
+                      </summary>
+                      <p className="mt-1 text-bambu-gray-light">{t('bugReport.pack.contents')}</p>
+                    </details>
+                  </div>
+
                   {/* Data collection notice */}
                   <details className="text-xs bg-bambu-dark border border-bambu-dark-tertiary rounded-lg p-3">
                     <summary className="cursor-pointer font-medium text-status-warning hover:text-yellow-700 dark:hover:text-yellow-300">
@@ -679,7 +793,8 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
                         <p className="text-status-warning">{t('bugReport.staleStatuses')}</p>
                       )}
                       {myReports?.reports.map((r) => (
-                        <div key={r.id} className="flex items-center gap-2">
+                        <div key={r.id}>
+                        <div className="flex items-center gap-2">
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] leading-tight whitespace-nowrap ${REPORT_STATUS_STYLES[r.status] ?? REPORT_STATUS_STYLES.submitted}`}
                           >
@@ -704,6 +819,22 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
                             {new Date(r.created_at).toLocaleDateString()}
                           </span>
                         </div>
+                        {r.pack_status !== 'none' && (
+                          <div className="flex items-center gap-2 pl-1 text-bambu-gray-dark">
+                            <span>{packLine(r)}</span>
+                            {r.pack_retry_available && (
+                              <button
+                                type="button"
+                                onClick={() => handleRetryPack(r)}
+                                disabled={retrying === r.id}
+                                className="text-bambu-green hover:text-bambu-green-light hover:underline disabled:opacity-50"
+                              >
+                                {t('bugReport.pack.retry')}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        </div>
                       ))}
                     </div>
                   </details>
@@ -718,7 +849,7 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
                     </button>
                     <button
                       onClick={handleStartLogging}
-                      disabled={!description.trim()}
+                      disabled={!description.trim() || contactsInvalid}
                       className="px-4 py-2 text-sm font-medium text-white bg-red-500 hover:bg-red-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
                     >
                       {t('bugReport.startLogging')}
@@ -848,6 +979,12 @@ export function BugReportBubble({ showTrigger = true, open, onOpenChange, onLogg
                   <CheckCircle className="w-12 h-12 text-status-ok" />
                   <p className="text-lg font-semibold text-white">{t('bugReport.thankYou')}</p>
                   <p className="text-sm text-bambu-gray">{t('bugReport.submitted')}</p>
+                  {packStatus === 'pending' && (
+                    <p className="text-xs text-bambu-gray text-center">{t('bugReport.pack.afterReport')}</p>
+                  )}
+                  {packStatus === 'unsupported' && (
+                    <p className="text-xs text-bambu-gray text-center">{t('bugReport.pack.state.unsupported')}</p>
+                  )}
                   {issueUrl && (
                     <a
                       href={issueUrl}
