@@ -317,3 +317,208 @@ async def test_the_same_bytes_sent_again_as_a_new_operation_are_new_jobs(
     assert await db_session.scalar(select(func.count()).select_from(PrintQueueItem)) == 2
     same_bytes = select(func.count()).select_from(LibraryFile).where(LibraryFile.file_hash == uploaded["file_hash"])
     assert await db_session.scalar(same_bytes) == 1  # setup_source keeps a library file of its own beside it
+
+
+# -- the folder an upload names (OrcaBamDude: the library folder, 2026-12-05) -----------------------------------------
+
+
+async def _folder(db_session, name, *, parent=None, **fields):
+    from backend.app.models.library import LibraryFolder
+
+    folder = LibraryFolder(name=name, parent_id=parent.id if parent is not None else None, **fields)
+    db_session.add(folder)
+    await db_session.commit()
+    return folder
+
+
+async def _upload_into(client, raw, content, folder_id, name="part.gcode.3mf"):
+    return await client.post(
+        f"{BASE}/files",
+        params={"filename": name, "folder_id": folder_id},
+        content=content,
+        headers={"X-API-Key": raw, "Content-Type": "application/octet-stream"},
+    )
+
+
+async def test_an_upload_lands_in_the_folder_it_names(async_client, db_session, key, model):
+    parent = await _folder(db_session, "Clients")
+    folder = await _folder(db_session, "Acme", parent=parent, shared=True)
+
+    response = await _upload_into(async_client, key, model, folder.id)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["folder_id"], body["folder_path"], body["folder_fallback"]) == (folder.id, "Clients / Acme", None)
+    stored = await db_session.get(LibraryFile, body["id"])
+    assert stored.folder_id == folder.id
+    assert _staged() == []
+
+
+async def test_an_upload_without_a_folder_says_the_root(async_client, key, model):
+    body = (await _upload(async_client, key, model)).json()
+
+    assert (body["folder_id"], body["folder_path"], body["folder_fallback"]) == (None, None, None)
+
+
+async def test_a_folder_that_is_gone_puts_the_file_in_the_root_and_says_so(async_client, db_session, key, model):
+    response = await _upload_into(async_client, key, model, 987654)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["folder_id"], body["folder_fallback"]) == (None, "folder_unavailable")
+    assert (await db_session.get(LibraryFile, body["id"])).folder_id is None
+
+
+async def test_a_read_only_external_folder_puts_the_file_in_the_root(async_client, db_session, key, model, tmp_path):
+    share = tmp_path / "share"
+    share.mkdir()
+    folder = await _folder(
+        db_session, "NAS", is_external=True, external_readonly=True, external_path=str(share), shared=True
+    )
+
+    body = (await _upload_into(async_client, key, model, folder.id)).json()
+
+    assert (body["folder_id"], body["folder_fallback"]) == (None, "folder_unavailable")
+    assert list(share.iterdir()) == []
+
+
+async def test_an_external_folder_that_refuses_the_file_puts_it_in_the_root(
+    async_client, db_session, key, model, tmp_path
+):
+    folder = await _folder(db_session, "NAS", is_external=True, external_path=str(tmp_path / "unplugged"), shared=True)
+
+    response = await _upload_into(async_client, key, model, folder.id)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["folder_id"], body["folder_fallback"]) == (None, "folder_refused")
+    assert (await db_session.get(LibraryFile, body["id"])).folder_id is None
+    assert _staged() == []
+
+
+async def test_the_same_bytes_into_another_folder_stay_where_they_are(async_client, db_session, key, model):
+    first_folder = await _folder(db_session, "First", shared=True)
+    second_folder = await _folder(db_session, "Second", shared=True)
+    first = (await _upload_into(async_client, key, model, first_folder.id)).json()
+
+    again = (await _upload_into(async_client, key, model, second_folder.id, name="again.gcode.3mf")).json()
+
+    assert again["outcome"] == "deduped" and again["id"] == first["id"]
+    assert (again["folder_id"], again["folder_path"], again["folder_fallback"]) == (first_folder.id, "First", None)
+
+
+async def test_a_folder_the_key_owner_may_not_write_puts_the_file_in_the_root(
+    async_client, db_session, key, model, monkeypatch
+):
+    from backend.app.core import auth
+    from backend.app.models.user import User
+
+    stranger = User(username="connector-folder-stranger", password_hash="unused", role="user", is_active=True)
+    db_session.add(stranger)
+    await db_session.commit()
+    private = await _folder(db_session, "Private", created_by_id=stranger.id, shared=False)
+
+    async def own_only(request, db, user):
+        return "own"
+
+    monkeypatch.setattr(auth, "library_name_scope", own_only)
+    body = (await _upload_into(async_client, key, model, private.id)).json()
+
+    assert (body["folder_id"], body["folder_fallback"]) == (None, "folder_unavailable")
+    assert (await db_session.get(LibraryFile, body["id"])).folder_id is None
+
+
+# -- the folders a key may put a file in ------------------------------------------------------------------------------
+
+
+async def _folders(client, raw):
+    return await client.get(f"{BASE}/folders", headers={"X-API-Key": raw})
+
+
+async def test_the_folder_list_is_where_the_key_may_put_a_file(async_client, db_session, key, tmp_path):
+    from backend.app.models.user import User
+
+    stranger = User(username="connector-folders-stranger", password_hash="unused", role="user", is_active=True)
+    db_session.add(stranger)
+    await db_session.commit()
+    clients = await _folder(db_session, "clients", shared=True)
+    acme = await _folder(db_session, "Acme", parent=clients, shared=True)
+    theirs = await _folder(db_session, "Theirs", created_by_id=stranger.id, shared=False)
+    share = tmp_path / "nas"
+    share.mkdir()
+    await _folder(db_session, "NAS", is_external=True, external_readonly=True, external_path=str(share), shared=True)
+
+    response = await _folders(async_client, key)
+
+    assert response.status_code == 200, response.text
+    rows = response.json()["folders"]
+    # A key reads the whole library (library:read_all), so it may put a file in every folder but a read-only share.
+    assert [(r["id"], r["parent_id"], r["name"], r["path"]) for r in rows] == [
+        (clients.id, None, "clients", "clients"),
+        (acme.id, clients.id, "Acme", "clients / Acme"),
+        (theirs.id, None, "Theirs", "Theirs"),
+    ]
+
+
+async def test_the_folder_list_follows_the_owners_folder_rule(async_client, db_session, key, monkeypatch):
+    from backend.app.core import auth
+    from backend.app.models.user import User
+
+    stranger = User(username="connector-folders-other", password_hash="unused", role="user", is_active=True)
+    db_session.add(stranger)
+    await db_session.commit()
+    shared = await _folder(db_session, "Shared", shared=True)
+    await _folder(db_session, "Private", created_by_id=stranger.id, shared=False)
+
+    async def own_only(request, db, user):
+        return "own"
+
+    monkeypatch.setattr(auth, "library_name_scope", own_only)
+    rows = (await _folders(async_client, key)).json()["folders"]
+
+    assert [r["id"] for r in rows] == [shared.id]
+
+
+async def test_a_key_without_library_rights_lists_no_folders(async_client, db_session):
+    raw, key_hash, prefix = generate_api_key()
+    db_session.add(
+        await bind_test_key(
+            db_session, APIKey(name="ro", key_hash=key_hash, key_prefix=prefix, enabled=True, can_manage_library=False)
+        )
+    )
+    await db_session.commit()
+
+    assert (await _folders(async_client, raw)).status_code == 403
+
+
+async def test_the_folder_list_stops_with_the_kill_switch(async_client, db_session, key):
+    db_session.add(Settings(key="connector_enabled", value="false"))
+    await db_session.commit()
+
+    response = await _folders(async_client, key)
+
+    assert response.status_code == 503 and response.json()["detail"]["error"] == "connector_disabled"
+
+
+async def test_the_capabilities_say_the_server_files_into_folders(async_client, db_session, key):
+    raw, key_hash, prefix = generate_api_key()
+    db_session.add(
+        await bind_test_key(
+            db_session,
+            APIKey(
+                name="status",
+                key_hash=key_hash,
+                key_prefix=prefix,
+                enabled=True,
+                can_read_status=True,
+                can_manage_library=False,
+            ),
+        )
+    )
+    await db_session.commit()
+
+    able = (await async_client.get(f"{BASE}/capabilities", headers={"X-API-Key": key})).json()
+    unable = (await async_client.get(f"{BASE}/capabilities", headers={"X-API-Key": raw})).json()
+
+    assert able["features"]["library_folders"] is True
+    assert unable["features"]["library_folders"] is False

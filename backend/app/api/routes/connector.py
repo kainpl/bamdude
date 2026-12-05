@@ -62,6 +62,8 @@ NOT_A_3MF = "Only a sliced .3mf or .gcode.3mf file can be sent."
 NOT_VISIBLE = "The uploaded content is not accessible to this API key."
 STORAGE_FULL = "The server has no space left for this file."
 UPLOAD_FAILED = "The file could not be stored."
+FOLDER_UNAVAILABLE = "folder_unavailable"  # the root instead: the folder is gone, not writable or a read-only share
+FOLDER_REFUSED = "folder_refused"  # the root instead: the folder's share refused the file
 
 
 def _refused(refusal: ConnectorRefusal) -> HTTPException:
@@ -186,6 +188,7 @@ async def capabilities(
         "features": {
             "monitor": await _may(actor, (Permission.PRINTERS_READ.value,)),
             "library_upload": enabled and may_upload,
+            "library_folders": enabled and may_upload,  # an upload names its folder; GET /folders lists them
             "submissions": enabled and may_submit,
             "auto_target": enabled and may_submit and unrestricted,
             "camera_snapshot": may_watch,
@@ -370,7 +373,53 @@ async def _receive(request: Request, target: Path, cap: int) -> None:
         await asyncio.to_thread(handle.close)
 
 
-async def _ingest(request: Request, actor: ConnectorActor, filename: str, cap: int):
+async def _folder_actor(request: Request, db: AsyncSession):
+    """The key's owner as a folder actor, with the "sees all" every library name check uses -- never decided here."""
+    from backend.app.services.library_folder_access import request_actor
+
+    return await request_actor(request, db, None)
+
+
+async def _upload_folder(request: Request, db: AsyncSession, folder_id: int | None):
+    """Where the upload goes: ``(folder, None)``, or ``(None, reason)`` -- the root. A folder the key's owner may not
+    write, a read-only share or a folder deleted since the person chose it puts the file in the root and says so; it
+    is never a refusal (owner, 2026-12-05)."""
+    from sqlalchemy.orm import selectinload
+
+    from backend.app.models.library import LibraryFolder
+    from backend.app.services.library_folder_access import get_writable_folder
+
+    if folder_id is None:
+        return None, None
+    try:
+        await get_writable_folder(db, folder_id, await _folder_actor(request, db))
+    except HTTPException:
+        return None, FOLDER_UNAVAILABLE
+    # Products loaded with it, as the library's own upload does: the file inherits the folder's products.
+    query = select(LibraryFolder).where(LibraryFolder.id == folder_id).options(selectinload(LibraryFolder.products))
+    folder = (await db.execute(query)).scalar_one_or_none()
+    if folder is None or (folder.is_external and folder.external_readonly):
+        return None, FOLDER_UNAVAILABLE
+    return folder, None
+
+
+async def _folder_path(db: AsyncSession, folder_id: int | None) -> str | None:
+    """The folder's names from the top, joined with `` / ``; a ``parent_id`` loop cannot hang."""
+    from backend.app.models.library import LibraryFolder
+
+    names, seen = [], set()
+    while folder_id is not None and folder_id not in seen:
+        seen.add(folder_id)
+        query = select(LibraryFolder.name, LibraryFolder.parent_id).where(LibraryFolder.id == folder_id)
+        row = (await db.execute(query)).first()
+        if row is None:
+            break
+        names.append(row.name)
+        folder_id = row.parent_id
+    return " / ".join(reversed(names)) or None
+
+
+async def _ingest(request: Request, actor: ConnectorActor, filename: str, cap: int, folder_id: int | None = None):
     """The owned upload work: receive, then the library's own ingest, then visibility -- in a fresh session."""
     import asyncio
 
@@ -391,15 +440,28 @@ async def _ingest(request: Request, actor: ConnectorActor, filename: str, cap: i
         async with database.async_session() as db:
             try:
                 key = await submissions.fresh_key(db, actor, UPLOAD_PERMISSIONS)
-                result = await store_library_upload(
-                    db,
-                    filename=filename,
-                    # The received file itself: the ingest moves it into the library, never reads it whole.
-                    staged=staging,
-                    target_folder=None,
-                    created_by_id=key.user_id,
-                    authority=Authority.api_key(key.id, capture=actor.capture),
-                )
+                folder, fallback = await _upload_folder(request, db, folder_id)
+
+                async def store(target):
+                    return await store_library_upload(
+                        db,
+                        filename=filename,
+                        # The received file itself: the ingest moves it into the library, never reads it whole.
+                        staged=staging,
+                        target_folder=target,
+                        created_by_id=key.user_id,
+                        authority=Authority.api_key(key.id, capture=actor.capture),
+                    )
+
+                try:
+                    result = await store(folder)
+                except HTTPException as exc:
+                    # A share that refuses the file (unplugged, not writable, a name taken there) refuses before
+                    # anything is written: the same file goes to the root. A file the library refuses as a file is
+                    # refused again there, and answered as today.
+                    if folder is None or exc.status_code not in (400, 403, 409):
+                        raise
+                    result, fallback = await store(None), FOLDER_REFUSED
             except HTTPException as exc:
                 text = exc.detail if isinstance(exc.detail, str) else UPLOAD_FAILED
                 if exc.status_code in (400, 415, 422):
@@ -419,18 +481,28 @@ async def _ingest(request: Request, actor: ConnectorActor, filename: str, cap: i
             row = (await db.execute(LibraryFile.active().where(LibraryFile.id == file_id))).scalar_one_or_none()
             if row is None:
                 raise HTTPException(409, {"error": "exists_not_visible", "message": NOT_VISIBLE})
-            return FileUploadResponse(
-                id=row.id,
-                filename=row.filename,
-                file_type=row.file_type,
-                file_tags=row.file_tags or [],
-                file_size=row.file_size,
-                thumbnail_path=row.thumbnail_path,
-                duplicate_of=row.id if outcome != "created" else None,
-                outcome=outcome,
-                superseded_name=superseded,
-                metadata=row.file_metadata,
-            ).model_dump(mode="json") | {"file_hash": row.file_hash}
+            # Where the file IS: a deduplicated file stays where it was, whatever folder was asked for.
+            placed = {
+                "folder_id": row.folder_id,
+                "folder_path": await _folder_path(db, row.folder_id),
+                "folder_fallback": fallback,
+            }
+            return (
+                FileUploadResponse(
+                    id=row.id,
+                    filename=row.filename,
+                    file_type=row.file_type,
+                    file_tags=row.file_tags or [],
+                    file_size=row.file_size,
+                    thumbnail_path=row.thumbnail_path,
+                    duplicate_of=row.id if outcome != "created" else None,
+                    outcome=outcome,
+                    superseded_name=superseded,
+                    metadata=row.file_metadata,
+                ).model_dump(mode="json")
+                | {"file_hash": row.file_hash}
+                | placed
+            )
     finally:
         await asyncio.to_thread(staging.unlink, True)
 
@@ -439,11 +511,16 @@ async def _ingest(request: Request, actor: ConnectorActor, filename: str, cap: i
 async def upload_file(
     request: Request,
     filename: str,
+    folder_id: int | None = None,
     _: None = RequirePermission(Permission.LIBRARY_UPLOAD, Permission.LIBRARY_READ_ALL),
     actor: ConnectorActor = Depends(connector_actor),
     db: AsyncSession = Depends(get_db),
 ):
-    """A sliced 3MF into the library as raw bytes. The upload queues nothing; a refused print keeps the file."""
+    """A sliced 3MF into the library as raw bytes. The upload queues nothing; a refused print keeps the file.
+
+    ``folder_id`` names the library folder it goes into; one the key's owner cannot put it in is the root, and the
+    answer says where the file is (``folder_id``, ``folder_path``) and why it is not where asked (``folder_fallback``).
+    """
     from backend.app.utils.filename import InvalidFilenameError, validate_print_filename
 
     await _require_enabled(db)
@@ -459,6 +536,38 @@ async def upload_file(
         raise HTTPException(413, {"error": "upload_too_large", "message": UPLOAD_TOO_LARGE})
     await db.commit()  # nothing of this request's session is held across the transfer
     try:
-        return await connector_runtime.run_upload(lambda: _ingest(request, actor, filename, cap))
+        return await connector_runtime.run_upload(lambda: _ingest(request, actor, filename, cap, folder_id))
     except ConnectorRefusal as refusal:
         raise _refused(refusal) from refusal
+
+
+@router.get("/folders")
+async def list_folders(
+    request: Request,
+    _: None = RequirePermission(Permission.LIBRARY_UPLOAD, Permission.LIBRARY_READ_ALL),
+    actor: ConnectorActor = Depends(connector_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    """The library folders an upload of this key may go into, by the folder rule of its owner: every folder the
+    owner may put a file in, but a read-only share. Each carries its path from the top, sorted by it."""
+    from backend.app.services.library_folder_access import can_write_folder, load_folder_index
+
+    await _require_enabled(db)
+    folder_actor = await _folder_actor(request, db)
+    index = await load_folder_index(db, with_files=False)
+
+    def path(folder) -> str:
+        names, seen = [], set()
+        while folder is not None and folder.id not in seen:
+            seen.add(folder.id)
+            names.append(folder.name)
+            folder = index.folders.get(folder.parent_id) if folder.parent_id is not None else None
+        return " / ".join(reversed(names))
+
+    rows = [
+        {"id": folder.id, "parent_id": folder.parent_id, "name": folder.name, "path": path(folder)}
+        for folder in index.folders.values()
+        if can_write_folder(folder, folder_actor) and not (folder.is_external and folder.external_readonly)
+    ]
+    rows.sort(key=lambda row: (row["path"].casefold(), row["id"]))
+    return {"folders": rows}
