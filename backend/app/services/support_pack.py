@@ -223,14 +223,20 @@ async def build_support_pack(
     """Gather the support info (short DB phase, network probes), then write the ZIP on a worker thread."""
     # The support info and its sanitizing helpers live with the support routes.
     from backend.app.api.routes import support as routes  # noqa: PLC0415
+    from backend.app.services import bug_report  # noqa: PLC0415
     from backend.app.services.diagnostic_snapshot import _sanitize_recursive  # noqa: PLC0415
     from backend.app.services.mqtt_recorder import mqtt_recorder  # noqa: PLC0415
 
     async with routes.async_session() as db:
         sensitive_strings = dict(await routes.collect_diagnostic_sensitive_strings(db))
+        survey = await bug_report.load_survey(db)
 
     support_info, roster = await routes._build_support_info(
         print_state_scope=print_state_scope, include_print_state=print_state_allowed
+    )
+    # The operator's own answers beside what the install detected; sanitized with everything else below.
+    support_info.setdefault("environment", {})["reported_by_operator"] = (
+        survey.model_dump(exclude_none=True) if survey else None
     )
     sanitized_info = _sanitize_recursive(support_info, sensitive_strings)
     for section, fields in (("printers", ("model",)), ("virtual_printers", ("model", "model_name"))):

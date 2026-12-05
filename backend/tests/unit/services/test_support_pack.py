@@ -53,6 +53,7 @@ def farm(tmp_path, monkeypatch):
     monkeypatch.setattr(
         routes, "collect_diagnostic_sensitive_strings", AsyncMock(return_value={"Printer-X": "[PRINTER]"})
     )
+    monkeypatch.setattr("backend.app.services.bug_report.load_survey", AsyncMock(return_value=None))
     roster = routes._SupportRoster(
         printers=(SimpleNamespace(id=1, model="X1C"),),
         index_of=MappingProxyType({1: 1}),
@@ -206,3 +207,27 @@ async def test_bundle_route_streams_file_and_cleans_up(farm, monkeypatch):
     assert "bamdude.log" in names and "mqtt/printer-1/mqtt-1.log" in names
     assert response.headers["content-length"] == str(len(body))
     assert _packs_left() == []
+
+
+async def test_pack_carries_the_operators_survey_sanitized(farm, monkeypatch):
+    from backend.app.schemas.bug_report import EnvironmentSurvey
+
+    survey = EnvironmentSurvey(host="other", host_other="VM beside Printer-X", front="tunnel")
+    monkeypatch.setattr("backend.app.services.bug_report.load_survey", AsyncMock(return_value=survey))
+
+    pack = await _build()
+    try:
+        reported = json.loads(_zip(pack).read("support-info.json"))["environment"]["reported_by_operator"]
+        assert reported == {"host": "other", "host_other": "VM beside [PRINTER]", "front": "tunnel"}
+    finally:
+        discard(pack)
+
+
+async def test_pack_without_a_survey_says_so(farm, monkeypatch):
+    monkeypatch.setattr("backend.app.services.bug_report.load_survey", AsyncMock(return_value=None))
+
+    pack = await _build()
+    try:
+        assert json.loads(_zip(pack).read("support-info.json"))["environment"]["reported_by_operator"] is None
+    finally:
+        discard(pack)

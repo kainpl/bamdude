@@ -1,10 +1,9 @@
 """In-app bug report — collects debug logs + screenshot + support info, posts to relay."""
 
 import logging
-from datetime import datetime
+import platform
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,13 +13,26 @@ from backend.app.api.routes.support import (
     _get_debug_setting,
     _get_recent_sanitized_logs,
     _set_debug_setting,
+    database_mode,
 )
 from backend.app.core.auth import RequestCredentials, RequirePermission, request_credentials
 from backend.app.core.database import async_session, get_db
 from backend.app.core.permissions import Permission
 from backend.app.models.bug_report import BugReport
 from backend.app.models.user import User
-from backend.app.services.bug_report import submit_report, sync_report_statuses
+from backend.app.schemas.bug_report import (
+    BugReportEnvironment,
+    BugReportListItem,
+    BugReportListResponse,
+    BugReportRequest,
+    BugReportResponse,
+    ContainerFacts,
+    OsFacts,
+    StartLoggingResponse,
+    StopLoggingResponse,
+)
+from backend.app.services.bug_report import load_survey, submit_report, sync_report_statuses
+from backend.app.services.discovery import detect_container_runtime, is_running_in_docker
 from backend.app.services.printer_manager import printer_manager
 from backend.app.services.support_projection import project_for_issue
 
@@ -28,44 +40,22 @@ router = APIRouter(prefix="/bug-report", tags=["bug-report"])
 logger = logging.getLogger(__name__)
 
 
-class BugReportRequest(BaseModel):
-    description: str
-    email: str | None = None
-    screenshot_base64: str | None = None
-    include_support_info: bool = True
-    debug_logs: str | None = None
+@router.get("/environment", response_model=BugReportEnvironment)
+async def get_environment(
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.SETTINGS_READ),
+):
+    """What this install detects about itself, and the survey its operator answered last time.
 
-
-class BugReportResponse(BaseModel):
-    success: bool
-    message: str
-    issue_url: str | None = None
-    issue_number: int | None = None
-
-
-class BugReportListItem(BaseModel):
-    id: int
-    description: str
-    status: str
-    github_issue_number: int | None = None
-    github_issue_url: str | None = None
-    created_at: datetime
-
-
-class BugReportListResponse(BaseModel):
-    # False = the relay could not be consulted; the list is still current
-    # locally, only the GitHub-side statuses may be stale.
-    synced: bool
-    reports: list[BugReportListItem]
-
-
-class StartLoggingResponse(BaseModel):
-    started: bool
-    was_debug: bool
-
-
-class StopLoggingResponse(BaseModel):
-    logs: str
+    The report form shows the detected facts beside the questions they cannot answer.
+    """
+    runtime = detect_container_runtime()
+    return BugReportEnvironment(
+        database_mode=database_mode(),
+        container=ContainerFacts(in_container=is_running_in_docker() or bool(runtime), runtime=runtime),
+        os=OsFacts(platform=platform.system(), release=platform.release(), architecture=platform.machine()),
+        survey=await load_survey(db),
+    )
 
 
 @router.get("/reports", response_model=BugReportListResponse)

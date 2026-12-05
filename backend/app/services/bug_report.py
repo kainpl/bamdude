@@ -7,17 +7,46 @@ a PAT directly — that asymmetry is what keeps the feature safe to enable by
 default on every install.
 """
 
+import json
 import logging
 import time
 
 import httpx
+from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import BUG_REPORT_RELAY_URL
 from backend.app.core.database import async_session
 from backend.app.models.bug_report import BugReport
+from backend.app.schemas.bug_report import EnvironmentSurvey
 
 logger = logging.getLogger(__name__)
+
+#: The environment survey, kept with the install so the next report starts filled in.
+SURVEY_SETTING_KEY = "bug_report_environment"
+
+
+async def load_survey(db: AsyncSession) -> EnvironmentSurvey | None:
+    """The saved survey, or None — also for one saved under choices that no longer exist."""
+    from backend.app.api.routes.settings import get_setting
+
+    stored = await get_setting(db, SURVEY_SETTING_KEY)
+    if not stored:
+        return None
+    try:
+        return EnvironmentSurvey.model_validate_json(stored)
+    except ValidationError:
+        logger.info("Saved bug-report environment survey no longer parses; starting empty")
+        return None
+
+
+async def save_survey(db: AsyncSession, survey: EnvironmentSurvey) -> None:
+    """Write the survey in the caller's transaction."""
+    from backend.app.api.routes.settings import set_setting
+
+    await set_setting(db, SURVEY_SETTING_KEY, json.dumps(survey.model_dump(exclude_none=True)))
+
 
 # Process-local sliding window — survives until restart by design (max 5 reports/hour).
 _rate_limit_window = 3600
