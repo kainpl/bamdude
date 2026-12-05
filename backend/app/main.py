@@ -13193,6 +13193,15 @@ async def _application_lifespan(app: FastAPI):
     # Restore debug logging state from previous session
     await init_debug_logging()
 
+    # A build cut short by a crash leaves its marked support-pack directory behind.
+    try:
+        from backend.app.services.support_pack import sweep_stale
+
+        if removed := sweep_stale():
+            logging.info("Removed %d support pack(s) left by an interrupted build", removed)
+    except Exception as e:
+        logging.warning("Failed to sweep stale support packs: %s", e)
+
     # Set up printer manager callbacks
     loop = asyncio.get_event_loop()
     printer_manager.set_event_loop(loop)

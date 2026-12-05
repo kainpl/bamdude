@@ -3,7 +3,6 @@
 import asyncio
 import gc
 import importlib.metadata
-import io
 import ipaddress
 import json
 import logging
@@ -12,7 +11,7 @@ import platform
 import re
 import tempfile
 import time
-import zipfile
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1177,6 +1176,15 @@ _PRINTER_INDEX_MEANING = {
 }
 
 
+def database_mode() -> str:
+    """How this install keeps its database: what the report's environment questions cannot see from the outside."""
+    from backend.app.core.db_dialect import is_postgres
+
+    if settings.embedded_postgres:
+        return "embedded_service" if settings.embedded_pg_external_service else "embedded_child"
+    return "external_postgres" if is_postgres() else "sqlite"
+
+
 async def _collect_support_info(*, print_state_scope=None, include_print_state: bool = False) -> dict:
     """Collect all support information. The print-state section is included only for a caller with its read
     rights (``include_print_state``), narrowed to its printers (``print_state_scope``)."""
@@ -1225,6 +1233,7 @@ async def _build_support_info(*, print_state_scope=None, include_print_state: bo
             "data_dir": _sanitize_path(str(settings.base_dir)),
             "log_dir": _sanitize_path(str(settings.log_dir)),
             "timezone": os.environ.get("TZ", ""),
+            "database_mode": database_mode(),
         },
         "database": {},
         "printers": [],
@@ -1648,11 +1657,6 @@ def _sanitize_log_content(content: str, sensitive_strings: dict[str, str] | None
     return sanitize_log_content(content, sensitive_strings)
 
 
-def _get_log_content(max_bytes: int = 10 * 1024 * 1024, sensitive_strings: dict[str, str] | None = None) -> bytes:
-    """Bounded logical tail, sanitized entry by entry by the file owner."""
-    return read_sanitized_log_tail(settings.log_dir / "bamdude.log", sensitive_strings, max_bytes=max_bytes)
-
-
 async def _get_recent_sanitized_logs(max_lines: int = 200) -> str:
     """The newest N logical entries, without blocking the event loop."""
     values = MappingProxyType(dict(await _log_sensitive_strings()))
@@ -1726,6 +1730,18 @@ def _restore_bundle_model(source: dict, sanitized: dict, field: str, sensitive_s
         sanitized[field] = sanitize_log_content(model, other_values)
 
 
+async def _stream_pack(pack) -> AsyncIterator[bytes]:
+    """Stream the pack's file and remove its directory when the response ends — sent, failed or abandoned."""
+    from backend.app.services.support_pack import discard
+
+    try:
+        with pack.path.open("rb") as stream:
+            while chunk := await asyncio.to_thread(stream.read, 1024 * 1024):
+                yield chunk
+    finally:
+        discard(pack)
+
+
 @router.get("/bundle")
 async def generate_support_bundle(
     request: Request = None,
@@ -1735,114 +1751,56 @@ async def generate_support_bundle(
 ):
     """Generate a support bundle ZIP file for issue reporting.
 
-    ``mqtt_printer_ids`` is a comma-separated list of printers whose MQTT
-    recording should be attached. Empty by default and never implied: those
-    files are the only unsanitised thing this ZIP can contain (see below).
+    The same pack the bug report uploads (``services/support_pack.py``): sanitized
+    support info, push statuses and the last 24 hours of log. ``mqtt_printer_ids``
+    is a comma-separated list of printers whose MQTT recording should be attached.
+    Empty by default and never implied: those files are the only unsanitised thing
+    this ZIP can contain, and only this manual download may carry them.
     """
-    # Check if debug logging is enabled and collect sensitive values for redaction
+    from backend.app.services.support_pack import PackBusy, build_support_pack
+
     async with async_session() as db:
         enabled, _enabled_at = await _get_debug_setting(db)
 
-        if not enabled:
-            raise HTTPException(
-                status_code=400,
-                detail="Debug logging must be enabled before generating a support bundle. "
-                "Please enable debug logging, reproduce the issue, then generate the bundle.",
-            )
+    if not enabled:
+        raise HTTPException(
+            status_code=400,
+            detail="Debug logging must be enabled before generating a support bundle. "
+            "Please enable debug logging, reproduce the issue, then generate the bundle.",
+        )
 
-        sensitive_strings = await collect_diagnostic_sensitive_strings(db)
-
-    # Collect support info
     allowed, scope = await _print_state_access(request, creds)
-    support_info, roster = await _build_support_info(print_state_scope=scope, include_print_state=allowed)
 
-    # Create ZIP in memory
-    zip_buffer = io.BytesIO()
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-
-    # Parse before opening the ZIP so a malformed value costs nothing. Anything
-    # unparseable is ignored rather than a 400: a bad query parameter must not
-    # stand between somebody and their support bundle.
+    # Anything unparseable is ignored rather than a 400: a bad query parameter
+    # must not stand between somebody and their support bundle.
     requested_mqtt_ids: list[int] = []
     for token in mqtt_printer_ids.split(","):
         token = token.strip()
         if token.isdigit():
             requested_mqtt_ids.append(int(token))
 
-    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-        # Add support info JSON
-        from backend.app.services.diagnostic_snapshot import _sanitize_recursive
-
-        sanitized_info = _sanitize_recursive(support_info, sensitive_strings)
-        for section, fields in (("printers", ("model",)), ("virtual_printers", ("model", "model_name"))):
-            for source, sanitized in zip(support_info.get(section, []), sanitized_info.get(section, []), strict=True):
-                for field in fields:
-                    _restore_bundle_model(source, sanitized, field, sensitive_strings)
-        zf.writestr("support-info.json", json.dumps(sanitized_info, indent=2, default=str))
-
-        # MQTT recordings, only the ones explicitly asked for.
-        #
-        # ⚠️ These are RAW, and they change what this ZIP is. Everything else in
-        # here is sanitised — no names, serials, IPs — and both the UI and the
-        # text the relay posts to GitHub say so. A capture carries the serial in
-        # the topic itself and LAN addresses in ``net.info``, so it is opt-in per
-        # printer, never swept in, and the control that offers it names what it
-        # adds rather than saying "include MQTT logs".
-        from backend.app.services.mqtt_recorder import mqtt_recorder
-
-        for printer_id in requested_mqtt_ids:
-            recording = mqtt_recorder.file_for(printer_id)
-            if recording and recording.exists():
-                # Under the artifact's index when the printer is in its roster, so it sits beside that
-                # machine's other sections; its own raw name stays. One outside the roster keeps its plain
-                # place -- an explicit request is never lost, and never given an index it has not got.
-                index = roster.index_of.get(printer_id)
-                arcname = f"mqtt/printer-{index}/{recording.name}" if index else f"mqtt/{recording.name}"
-                zf.write(recording, arcname)
-
-        # Per-printer cached push_status dump. Bambu firmware ships per-model
-        # config in a different shape for every family, and the shape of
-        # vt_tray / mapping / vir_slot has bitten the VP bridge repeatedly.
-        # Including the redacted snapshot turns every support bundle into a
-        # ground-truth sample for that exact model+firmware. Index matches the
-        # 1-based ordering in support-info.json["printers"].
-        # The roster and the states captured with it -- never a new read: a printer deleted or re-added since
-        # would shift every later file, or lend its new telemetry to the old index (spec gh109-o2 r2 R4).
-        for printer in roster.printers:
-            index = roster.index_of[printer.id]
-            state = roster.states.get(printer.id)
-            if state is None or not getattr(state, "raw_data", None):
-                continue
-            snapshot = {
-                "index": index,
-                "model": printer.model or "Unknown",
-                "firmware_version": getattr(state, "firmware_version", None),
-                "captured_at": datetime.now(timezone.utc).isoformat(),
-                "raw_data": _redact_raw_push_status(state.raw_data),
-            }
-            # Belt-and-suspenders: pass the JSON text through the string-based
-            # sanitizer so any user-named string (printer name, serial baked into
-            # a tray uuid) the structural pass missed still gets caught.
-            sanitized_snapshot = _sanitize_recursive(snapshot, sensitive_strings)
-            _restore_bundle_model(snapshot, sanitized_snapshot, "model", sensitive_strings)
-            snapshot_json = json.dumps(sanitized_snapshot, indent=2, default=str)
-            zf.writestr(f"push-status/printer-{index}.json", snapshot_json)
-
-        # Add log file
-        log_content = await _run_log_file_work(
-            _get_log_content,
-            sensitive_strings=MappingProxyType(dict(sensitive_strings)),
-            timeout=_FULL_LOG_WORK_TIMEOUT,
+    try:
+        # No ZIP cap here: the relay's limit is the upload's, and the log window's raw cap still bounds this one.
+        pack = await build_support_pack(
+            purpose="download",
+            print_state_allowed=allowed,
+            print_state_scope=scope,
+            mqtt_printer_ids=requested_mqtt_ids,
+            max_zip_bytes=None,
         )
-        zf.writestr("bamdude.log", log_content)
+    except PackBusy:
+        raise HTTPException(
+            503, "Log reader is busy or temporarily unavailable", headers={"Retry-After": "5"}
+        ) from None
+    except LogReadDeadlineExceeded:
+        raise HTTPException(503, "Building the support bundle took too long. Try again later.") from None
 
-    zip_buffer.seek(0)
-
-    filename = f"bamdude-support-{timestamp}.zip"
+    filename = f"bamdude-support-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
     logger.info("Generated support bundle: %s", filename)
-
     return StreamingResponse(
-        zip_buffer, media_type="application/zip", headers={"Content-Disposition": build_content_disposition(filename)}
+        _stream_pack(pack),
+        media_type="application/zip",
+        headers={"Content-Disposition": build_content_disposition(filename), "Content-Length": str(pack.size)},
     )
 
 

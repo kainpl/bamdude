@@ -77,14 +77,14 @@ class _Client:
 
 
 @pytest.fixture
-def support_env(monkeypatch, test_engine):
+def support_env(monkeypatch, test_engine, tmp_path):
     from backend.app.api.routes import support
 
     factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
     monkeypatch.setattr(support, "async_session", factory)
     monkeypatch.setattr("backend.app.core.database.async_session", factory)
     monkeypatch.setattr(support, "_check_port", AsyncMock(return_value=False))
-    monkeypatch.setattr(support, "_get_log_content", lambda **_k: b"")
+    monkeypatch.setattr(support.settings, "log_dir", tmp_path / "no-logs")  # an empty log window
     # Roster coherence is independent of the host process census, which has
     # dedicated tests. Keep this consumer off pytest's growing heap.
     monkeypatch.setattr(support, "_collect_process_info", lambda: {})

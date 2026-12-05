@@ -5,6 +5,7 @@ import io
 import json
 import threading
 import zipfile
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import quote
@@ -16,10 +17,23 @@ from backend.app.api.routes import support
 from backend.app.models.settings import Settings
 from backend.app.models.virtual_printer import VirtualPrinter
 from backend.app.services import log_reader
+from backend.app.services.log_window import write_log_window
 
 
 def entry(text):
     return "2026-11-10 12:00:00,000 ERROR [test.component] " + text + "\n"
+
+
+def recent_entry(text):
+    """An entry inside the support pack's 24-hour window, which a fixed 2026-11-10 one is not."""
+    return f"{datetime.now():%Y-%m-%d %H:%M:%S},000 ERROR [test.component] " + text + "\n"
+
+
+def bundle_log(log_dir, sensitive=None, **kwargs) -> str:
+    """The support pack's log, as its builder writes it, with 2026-11-10 12:00 inside the window."""
+    out = io.BytesIO()
+    write_log_window(log_dir, out, sensitive or {}, now=datetime(2026, 11, 10, 13, 0), **kwargs)
+    return out.getvalue().decode()
 
 
 @pytest.mark.parametrize("door", ["logs", "logs/download", "log-archives/bamdude-2026-11-09.log/download"])
@@ -76,7 +90,7 @@ async def test_bundle_and_bug_report_log_helper_use_same_collector(
     monkeypatch.setattr(
         support, "async_session", async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
     )
-    (tmp_path / "bamdude.log").write_text(entry(secret), encoding="utf-8")
+    (tmp_path / "bamdude.log").write_text(recent_entry(secret), encoding="utf-8")
     monkeypatch.setattr(support, "_get_debug_setting", AsyncMock(return_value=(True, None)))
     monkeypatch.setattr(support, "_print_state_access", AsyncMock(return_value=(False, None)))
     roster = SimpleNamespace(printers=[], index_of={}, states={})
@@ -86,7 +100,8 @@ async def test_bundle_and_bug_report_log_helper_use_same_collector(
     response = await async_client.get("/api/v1/support/bundle")
     assert response.status_code == 200, response.text
     with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
-        assert secret not in bundle.read("bamdude.log").decode()
+        log = bundle.read("bamdude.log").decode()
+        assert secret not in log and "[test.component]" in log
         assert json.loads(bundle.read("support-info.json"))["diagnostic"] == "[REDACTED]"
 
 
@@ -95,11 +110,11 @@ async def test_tail_limits_never_drop_the_sql_redaction_opener(tmp_path, monkeyp
     monkeypatch.setattr(support.settings, "log_dir", tmp_path)
     monkeypatch.setattr(support, "_log_sensitive_strings", AsyncMock(return_value={}))
     (tmp_path / "bamdude.log").write_text(raw, encoding="utf-8")
-    assert "CANARY" not in support._get_log_content(max_bytes=len(raw.encode()) - 45).decode()
+    assert "CANARY" not in bundle_log(tmp_path, max_raw_bytes=len(raw.encode()) - 45)
     assert "CANARY" not in await support._get_recent_sanitized_logs(max_lines=3)
     # A complete later parent survives; only the cut logical record is omitted.
     (tmp_path / "bamdude.log").write_text(raw + entry("useful later record"), encoding="utf-8")
-    tail = support._get_log_content(max_bytes=len(raw.encode()) - 45).decode()
+    tail = bundle_log(tmp_path, max_raw_bytes=len(raw.encode()) - 45)
     assert "CANARY" not in tail and "useful later record" in tail
 
 
@@ -128,7 +143,7 @@ async def test_unterminated_value_preserves_newer_entries(async_client, tmp_path
     assert "NEWER useful first" in response.text and "NEWER useful last" in response.text
     monkeypatch.setattr(support, "_log_sensitive_strings", AsyncMock(return_value={}))
     assert "NEWER useful last" in await support._get_recent_sanitized_logs()
-    bundle_tail = support._get_log_content().decode()
+    bundle_tail = bundle_log(tmp_path)
     assert "CANARY" not in bundle_tail and "NEWER useful last" in bundle_tail
 
 
@@ -206,10 +221,10 @@ async def test_bundle_preserves_catalog_model_in_typed_fields(
         ]
     )
     await db_session.commit()
-    log = entry(f"connected to {printer.name} ({printer.serial_number}) using {printer.access_code}")
-    log += entry("Named workshop on 192.168.1.102; Custom identity")
+    log = recent_entry(f"connected to {printer.name} ({printer.serial_number}) using {printer.access_code}")
+    log += recent_entry("Named workshop on 192.168.1.102; Custom identity")
     if model == "A1":
-        log += entry("Compared BA1, A12, rack_A1 and [A1]")
+        log += recent_entry("Compared BA1, A12, rack_A1 and [A1]")
     (bundle_log_dir / "bamdude.log").write_text(log, encoding="utf-8")
     response = await async_client.get("/api/v1/support/bundle")
     assert response.status_code == 200, response.text
@@ -245,9 +260,9 @@ async def test_bundle_masks_configured_virtual_printer_names_and_serials(
     current = "26A19A801112345"
     previous = "22E00A801112345"
     control = "22E00A801112346"
-    log = entry(f"certificate for {current}; old certificate for {previous}; control {control}")
-    log += entry(f"[VP {name}] Received file: test.3mf from 192.0.2.11")
-    log += entry(f"[VP {access_code}] Received file: test.3mf from 192.0.2.11")
+    log = recent_entry(f"certificate for {current}; old certificate for {previous}; control {control}")
+    log += recent_entry(f"[VP {name}] Received file: test.3mf from 192.0.2.11")
+    log += recent_entry(f"[VP {access_code}] Received file: test.3mf from 192.0.2.11")
     (bundle_log_dir / "bamdude.log").write_text(log, encoding="utf-8")
     response = await async_client.get("/api/v1/support/bundle")
     assert response.status_code == 200, response.text

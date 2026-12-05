@@ -231,6 +231,7 @@
   "Bind IP {} is already in use": "IP для привʼязки {} уже використовується",
   "Bind IP {} is already in use by '{}'": "IP для привʼязки {} уже використовує «{}»",
   "Body must be JSON {filename} or a multipart file": "Тіло запиту має бути JSON {filename} або multipart-файлом",
+  "Building the support bundle took too long. Try again later.": "Збирання пакета підтримки тривало задовго. Спробуйте пізніше.",
   "Calibration builder not registered for '{}': {}": "Для режиму калібрування «{}» не зареєстровано побудову моделі: {}",
   "Calibration mode '{}' is not implemented in this build yet.": "Режим калібрування «{}» ще не реалізовано в цій збірці.",
   "Calibration not found": "Калібрування не знайдено",
