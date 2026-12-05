@@ -429,7 +429,7 @@ BamDude AI includes a setup panel, client packages and a shared diagnostic skill
 - **BamDude Cloud link (opt-in)** — pair the farm to the [cloud.bamdude.top](https://cloud.bamdude.top) portal and it reports outward: which of the printers you chose to publish are running, how far along, the events worth knowing, and a single camera frame on request. One-way by design — nothing prints from the portal, the request list is fixed in the version you installed, and the link can be cut from either side
 - **Server-side slicing** — OrcaSlicer + BambuStudio sidecar containers ship in the same Compose project (`--profile orca` / `--profile bambu` / `--profile all`); per-job slicer picker in the Slice modal with live reachability badges, bed-type override (Cool / Engineering / High-Temp / Textured PEI / SuperTack), inline multi-plate selection, owner-filter on preset dropdowns
 - Spoolman filament sync
-- **Model sources** — browse MakerWorld and a self-hosted [Manyfold](https://manyfold.app) library and import their files into the File Manager
+- **Model libraries** — browse MakerWorld and a self-hosted [Manyfold](https://manyfold.app) library and import their files into the File Manager
 - **AI failure detection** — self-hosted Obico or the OctoEverywhere cloud, one at a time; notify, pause, or pause and cut power
 - **WLED lights show each printer's status** — one WLED preset per state (printing, paused, finished, error, awaiting plate clear and more)
 - MQTT publishing for Home Assistant

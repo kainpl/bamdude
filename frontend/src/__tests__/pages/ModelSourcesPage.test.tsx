@@ -72,7 +72,7 @@ describe('ModelSourcesPage', () => {
 
     expect(await screen.findByRole('tab', { name: 'Manyfold' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'MakerWorld' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('heading', { level: 1, name: 'Model sources' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Model libraries' })).toBeInTheDocument();
     // The embedded MakerWorld tab brings no second page title.
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     expect(screen.getByText('Import from MakerWorld')).toBeInTheDocument();
@@ -93,7 +93,7 @@ describe('ModelSourcesPage', () => {
     const manyfoldTab = await screen.findByRole('tab', { name: 'Manyfold' });
     const makerworldTab = screen.getByRole('tab', { name: 'MakerWorld' });
 
-    expect(screen.getByRole('tablist', { name: 'Model sources' })).toBeInTheDocument();
+    expect(screen.getByRole('tablist', { name: 'Model libraries' })).toBeInTheDocument();
     const panel = screen.getByRole('tabpanel');
     expect(panel).toHaveAttribute('aria-labelledby', makerworldTab.id);
     expect(makerworldTab).toHaveAttribute('aria-controls', panel.id);
@@ -176,7 +176,7 @@ describe('ModelSourcesPage', () => {
     asUser(['printers:read']);
     render(<ModelSourcesPage />);
 
-    await screen.findByRole('heading', { level: 1, name: 'Model sources' });
+    await screen.findByRole('heading', { level: 1, name: 'Model libraries' });
     await waitFor(() => expect(screen.queryByText('Import from MakerWorld')).not.toBeInTheDocument());
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     expect(screen.queryByText('No models found.')).not.toBeInTheDocument();

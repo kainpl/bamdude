@@ -743,7 +743,7 @@ export default {
 },
   // Navigation
   nav: {
-    modelSources: 'Model sources',
+    modelSources: 'Libraries',
     printers: 'Printers',
     archives: 'Archives',
     queue: 'Queue',
@@ -6129,7 +6129,7 @@ export default {
   },
 
   modelSources: {
-    title: 'Model sources',
+    title: 'Model libraries',
     tabMakerworld: 'MakerWorld',
     tabManyfold: 'Manyfold',
   },
@@ -6210,7 +6210,7 @@ export default {
     toastReading: 'Manyfold import: reading models {{current}}/{{total}}',
     toastImporting: 'Manyfold import: {{current}}/{{total}}',
     toastWaiting: 'Manyfold import: {{current}}/{{total}} — waiting for a free import slot',
-    toastDone: 'Manyfold import finished: {{imported}} imported, {{existing}} already in library, {{failed}} failed. Details are on the Manyfold tab of Model sources.',
+    toastDone: 'Manyfold import finished: {{imported}} imported, {{existing}} already in library, {{failed}} failed. Details are on the Manyfold tab of Model libraries.',
     selectModel: 'Select {{name}}',
     selectPage: 'Select page',
     modelsSelected: 'Models selected: {{count}}',

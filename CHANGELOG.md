@@ -18,6 +18,7 @@
 
 ### Changed
 
+- **«Model sources» is now «Model libraries».** The sidebar item that opens the MakerWorld and Manyfold tabs is called **Libraries**, the page itself **Model libraries**; the page, its address and its tabs are unchanged.
 - **The filament catalog follows Bambu Studio 02.09.02.62.** BamDude's list of Bambu filaments and their presets gains the H3C and P3C presets (320 in all), Bambu PLA Palette, Bambu TPU 75A (2.85 mm) and Generic TPU (2.85 mm); the one preset Studio dropped (Bambu PLA Glow on the X2D's 0.2 mm nozzle) is gone.
 - The Docker image and native installs no longer carry the ruff linter, which BamDude never used at runtime.
 - The Filament Calibration wizard's sign-off downloads are gone — the `POST /printers/{id}/calibration/slice-only` and `/bake-only` endpoints and the "verification" mode state that offered a sliced 3MF to compare with the desktop slicer. Every calibration mode prints through the wizard.

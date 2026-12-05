@@ -755,7 +755,7 @@ export default {
 },
   // Navigation
   nav: {
-    modelSources: 'Джерела моделей',
+    modelSources: 'Бібліотеки',
     printers: 'Принтери',
     archives: 'Архів',
     queue: 'Черга',
@@ -6187,7 +6187,7 @@ export default {
   },
 
   modelSources: {
-    title: 'Джерела моделей',
+    title: 'Бібліотеки моделей',
     tabMakerworld: 'MakerWorld',
     tabManyfold: 'Manyfold',
   },
@@ -6268,7 +6268,7 @@ export default {
     toastReading: 'Імпорт з Manyfold: читання моделей {{current}}/{{total}}',
     toastImporting: 'Імпорт з Manyfold: {{current}}/{{total}}',
     toastWaiting: 'Імпорт з Manyfold: {{current}}/{{total}} — чекаємо на вільне місце для імпорту',
-    toastDone: 'Імпорт з Manyfold завершено: імпортовано {{imported}}, уже в бібліотеці {{existing}}, не вдалося {{failed}}. Подробиці — на вкладці Manyfold у «Джерелах моделей».',
+    toastDone: 'Імпорт з Manyfold завершено: імпортовано {{imported}}, уже в бібліотеці {{existing}}, не вдалося {{failed}}. Подробиці — на вкладці Manyfold у «Бібліотеках моделей».',
     selectModel: 'Вибрати {{name}}',
     selectPage: 'Вибрати всі на сторінці',
     modelsSelected: 'Вибрано моделей: {{count}}',
