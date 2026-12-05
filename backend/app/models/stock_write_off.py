@@ -32,6 +32,8 @@ class StockWriteOff(Base):
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
     order_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     order_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: The order's external ID as it was (m285), beside its code and name.
+    order_external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)

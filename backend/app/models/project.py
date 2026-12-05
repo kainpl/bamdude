@@ -43,6 +43,9 @@ class Project(Base):
     # What the customer pays; margin = price - cost of the order's archives.
     price: Mapped[float | None] = mapped_column(Float, nullable=True)
     url: Mapped[str | None] = mapped_column(String(2048), nullable=True)  # http(s) only (schema-validated)
+    # The order's number in another system (m285) — free text, not unique; dispatch notes
+    # and write-off acts keep it as it was when they were made.
+    external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     cover_image_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Set by hand only (spec workshop-order-stage, rule 4): prep | printing | qc.
     # «Done» is status=completed and is never stored here.
