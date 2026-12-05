@@ -282,6 +282,8 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 - **MCP current-job identity is not the monitor's display choice** — conflicts leave `current_job` unknown.
 - **MCP period totals apply printer scope before aggregation**; totals are never page sums, unknown is not zero.
 - **MCP diagnostic history correlates IDs, never filenames**; redaction precedes search.
+- **MCP reports reuse the screens' arithmetic.** `services/mcp_reads/` read and never write; they count through `services/statistics.aggregate`, `order_metrics`, `inventory_service`, `finished_stock_views` / `part_stock` and `product_listing`, never a formula of their own. The printer scope narrows before aggregation; unknown is not zero; totals are never page sums. A tool is visible only with its screen's rights (`tools/reports.REQUIREMENTS` / `ANY_OF`); orders and customers refuse a printer-scoped key. Guard: `test_mcp_reports_guards.py`. Vault: `inv-mcp-reports-reuse-screen-arithmetic`.
+- **Personal data in MCP needs the key's own opt-in, above the screen's right.** `can_read_mcp_personal` (m283) and the owner's right are asked only by `mcp_reads/common.personal`; a customer's name is personal unless the customer is a company (`common.is_company`); a recipient's fields need customers or stock-move rights as well. Guard: `test_mcp_reports_guards.py::test_personal_fields_go_through_common`. Vault: `inv-mcp-reports-reuse-screen-arithmetic`.
 - **MCP HTTP setup is an explicit transport-risk opt-in, not an authority change.**
 
 ### Frontend · [full text](docs/development/invariants/frontend.md)
