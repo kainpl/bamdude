@@ -25,7 +25,12 @@
 
 - **A maintenance reset can skip its dialog.** Maintenance → Settings has **Show the reset confirmation dialog**, on by default. Switched off, **Reset** resets the task at once and its history entry has no comment. The switch applies to the whole farm and needs the right to change settings.
 
+- **Put a product's variants in your order.** In a product's variants window, drag a group or an option by its handle (or move it with the keyboard: Space, the arrow keys, Space again) to set the order, then save. Everything that lists or offers the variants follows it — the product page, the order line's configuration, the SKUs card and the stock. An option already used by orders can be moved too; reordering changes no order's configuration.
+- **An order's external ID.** The order form has an **External ID** field beside **Link** — the order's number in another system, up to 128 characters. It shows beside the order's code in the order's header, the orders table, the cards and the board as «OR-0042 (12345)», and the orders search finds an order by it. A dispatch note or write-off act made for the order records the ID as it is then: its basis reads «Order OR-0042 (12345)», the lists of notes and acts show it beside the order's code, and their search finds them by it; a later change on the order leaves documents already made alone. A change of the ID shows in the order's activity.
+
 ### Changed
+
+- **Duplicating an order no longer copies its link or external ID.** Both name the source order in another system, and a repeat order is a different order there.
 
 - **«Model sources» is now «Model libraries».** The sidebar item that opens the MakerWorld and Manyfold tabs is called **Libraries**, the page itself **Model libraries**; the page, its address and its tabs are unchanged.
 - **The filament catalog follows Bambu Studio 02.09.02.62.** BamDude's list of Bambu filaments and their presets gains the H3C and P3C presets (320 in all), Bambu PLA Palette, Bambu TPU 75A (2.85 mm) and Generic TPU (2.85 mm); the one preset Studio dropped (Bambu PLA Glow on the X2D's 0.2 mm nozzle) is gone.
