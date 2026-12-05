@@ -53,6 +53,9 @@ class APIKey(Base):
     # acquire a new transport (or log access) during an upgrade.
     can_access_mcp: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     can_read_mcp_logs: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Personal data over MCP (customer contacts, private customers, recipients) is its own
+    # opt-in on top of the owner's screen right (m283, spec mcp-reports).
+    can_read_mcp_personal: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Narrowly-scoped opt-in for ``POST /settings/electricity-price`` so
     # Home-Assistant dynamic-tariff integrations can update
     # ``energy_cost_per_kwh`` via API key. Does NOT grant general

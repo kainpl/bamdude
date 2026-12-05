@@ -18,6 +18,8 @@ class DiagnosticAccess:
     epoch: int
     key_identity: str | None = None
     owner_identity: str | None = None
+    #: The key's personal-data opt-in (m283); the owner's screen right is still asked (spec mcp-reports).
+    personal_allowed: bool = False
 
     def permits(self, *permissions: str) -> bool:
         return self.is_admin or all(value in self.permissions for value in permissions)

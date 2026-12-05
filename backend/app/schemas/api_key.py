@@ -15,6 +15,7 @@ class APIKeyCreate(BaseModel):
     can_access_cloud: bool = False
     can_access_mcp: bool = False
     can_read_mcp_logs: bool = False
+    can_read_mcp_personal: bool = False
     can_update_energy_cost: bool = False
     can_send_notifications: bool = False  # external app messages; deliberate, like energy cost
     can_manage_library: bool = True
@@ -47,6 +48,7 @@ class APIKeyUpdate(IgnoresNullForRequiredColumns):
     can_access_cloud: bool | None = None
     can_access_mcp: bool | None = None
     can_read_mcp_logs: bool | None = None
+    can_read_mcp_personal: bool | None = None
     can_update_energy_cost: bool | None = None
     can_send_notifications: bool | None = None
     can_manage_library: bool | None = None
@@ -73,6 +75,7 @@ class APIKeyResponse(BaseModel):
     can_access_cloud: bool
     can_access_mcp: bool = False
     can_read_mcp_logs: bool = False
+    can_read_mcp_personal: bool = False
     can_update_energy_cost: bool = False
     can_send_notifications: bool = False
     can_manage_library: bool = True

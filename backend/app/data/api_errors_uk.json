@@ -678,6 +678,7 @@
   "Maximum 5 archives can be compared at once": "Одночасно можна порівняти щонайбільше 5 архівів",
   "MCP access requires an owning user": "Доступ до MCP потребує ключа з власником",
   "MCP log access requires MCP access": "Читання логів через MCP потребує доступу до MCP",
+  "MCP personal data access requires MCP access": "Доступ MCP до персональних даних потребує доступу до MCP",
   "MCP readers have not stopped; retry restore after they finish": "Читання MCP ще не завершилися; повторіть відновлення після їх завершення",
   "Mid-print replacement needs a print that is paused or has been paused": "Для заміни під час друку потрібен друк, який призупинено або який був призупинений",
   "Minimum must be 0 or more": "Мінімум має бути 0 або більше",

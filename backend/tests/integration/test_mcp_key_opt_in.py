@@ -80,3 +80,75 @@ async def test_migration_preserves_rest_scopes_and_never_grants_old_keys(tmp_pat
             assert row == (0, 0)
     finally:
         await engine.dispose()
+
+
+# --- the personal-data opt-in (spec mcp-reports) -------------------------------------------------
+
+
+async def test_new_key_personal_defaults_off(async_client):
+    created = await async_client.post("/api/v1/api-keys/", json={"name": "assistant", "can_access_mcp": True})
+    assert created.status_code == 200, created.text
+    assert created.json()["can_read_mcp_personal"] is False
+    authority = await auth.resolve_api_key_authority(None, created.json()["key"])
+    assert authority.mcp_personal_allowed is False
+
+
+async def test_personal_requires_mcp(async_client):
+    response = await async_client.post("/api/v1/api-keys/", json={"name": "invalid", "can_read_mcp_personal": True})
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "MCP personal data access requires MCP access"
+    created = await async_client.post("/api/v1/api-keys/", json={"name": "plain"})
+    response = await async_client.patch(
+        f"/api/v1/api-keys/{created.json()['id']}", json={"can_read_mcp_personal": True}
+    )
+    assert response.status_code == 400, response.text
+
+
+async def test_turning_mcp_off_turns_personal_off(async_client):
+    created = await async_client.post(
+        "/api/v1/api-keys/",
+        json={"name": "assistant", "can_access_mcp": True, "can_read_mcp_logs": True, "can_read_mcp_personal": True},
+    )
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["can_read_mcp_personal"] is True
+    before = await auth.resolve_api_key_authority(None, body["key"])
+    assert before.mcp_personal_allowed is True
+    changed = await async_client.patch(f"/api/v1/api-keys/{body['id']}", json={"can_access_mcp": False})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["can_read_mcp_personal"] is False
+    assert changed.json()["can_read_mcp_logs"] is False
+    after = await auth.resolve_api_key_authority(None, body["key"])
+    assert after.mcp_personal_allowed is False
+
+
+def test_cursor_not_shared_across_personal():
+    from dataclasses import replace
+
+    from backend.app.mcp_server.contracts import DiagnosticAccess
+    from backend.app.services.farm_diagnostics import paging
+    from backend.app.services.farm_diagnostics.access import DiagnosticError
+    from backend.app.services.queue_sources import current_epoch
+
+    plain = DiagnosticAccess(1, 1, frozenset({"printers:read"}), False, None, False, current_epoch())
+    assert plain.personal_allowed is False
+    personal = replace(plain, personal_allowed=True)
+    token = paging.encode(personal, "t", {}, last=1, upper=2)
+    assert paging.decode(token, personal, "t", {}) == (1, 2)
+    with pytest.raises(DiagnosticError, match="invalid_cursor"):
+        paging.decode(token, plain, "t", {})
+
+
+async def test_m283_adds_personal_column_default_false(tmp_path):
+    from backend.app.migrations import m283_mcp_personal_opt_in as migration
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'old.db'}")
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("CREATE TABLE api_keys (id INTEGER PRIMARY KEY, can_access_mcp BOOLEAN)"))
+            await conn.execute(text("INSERT INTO api_keys VALUES (1, 1)"))
+            await migration.upgrade(conn)
+            await migration.upgrade(conn)
+            assert (await conn.execute(text("SELECT can_read_mcp_personal FROM api_keys"))).scalar_one() == 0
+    finally:
+        await engine.dispose()

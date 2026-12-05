@@ -62,4 +62,5 @@ async def authenticate(scope) -> DiagnosticAccess:
         epoch=epoch,
         key_identity=key.connector_identity,
         owner_identity=owner.account_identity,
+        personal_allowed=authority.mcp_personal_allowed,
     )

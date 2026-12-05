@@ -23,11 +23,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])
 
 
-def _validate_mcp_scopes(access: bool, logs: bool, owner_user_id: int | None) -> None:
+def _validate_mcp_scopes(access: bool, logs: bool, owner_user_id: int | None, personal: bool = False) -> None:
     if access and owner_user_id is None:
         raise HTTPException(400, "MCP access requires an owning user")
     if logs and not access:
         raise HTTPException(400, "MCP log access requires MCP access")
+    if personal and not access:
+        raise HTTPException(400, "MCP personal data access requires MCP access")
 
 
 async def _lock_printer_scope(db: AsyncSession, printer_ids: list[int] | None) -> None:
@@ -86,7 +88,7 @@ async def create_api_key(
     captured = current_user._auth_capture
     owner_user_id = current_user.id
     _reject_cloud_without_owner(data.can_access_cloud, owner_user_id)
-    _validate_mcp_scopes(data.can_access_mcp, data.can_read_mcp_logs, owner_user_id)
+    _validate_mcp_scopes(data.can_access_mcp, data.can_read_mcp_logs, owner_user_id, data.can_read_mcp_personal)
 
     # Generate the key
     full_key = "bd_" + secrets.token_urlsafe(32)
@@ -111,6 +113,7 @@ async def create_api_key(
         can_access_cloud=data.can_access_cloud,
         can_access_mcp=data.can_access_mcp,
         can_read_mcp_logs=data.can_read_mcp_logs,
+        can_read_mcp_personal=data.can_read_mcp_personal,
         can_update_energy_cost=data.can_update_energy_cost,
         can_send_notifications=data.can_send_notifications,
         can_manage_library=data.can_manage_library,
@@ -147,6 +150,7 @@ async def create_api_key(
         can_access_cloud=api_key.can_access_cloud,
         can_access_mcp=api_key.can_access_mcp,
         can_read_mcp_logs=api_key.can_read_mcp_logs,
+        can_read_mcp_personal=api_key.can_read_mcp_personal,
         can_update_energy_cost=api_key.can_update_energy_cost,
         can_send_notifications=api_key.can_send_notifications,
         can_manage_library=api_key.can_manage_library,
@@ -224,11 +228,15 @@ async def update_api_key(
         await _lock_printer_scope(db, data.printer_ids)
     mcp_access = api_key.can_access_mcp if data.can_access_mcp is None else data.can_access_mcp
     mcp_logs = api_key.can_read_mcp_logs if data.can_read_mcp_logs is None else data.can_read_mcp_logs
+    mcp_personal = api_key.can_read_mcp_personal if data.can_read_mcp_personal is None else data.can_read_mcp_personal
     if data.can_access_mcp is False and data.can_read_mcp_logs is not True:
         mcp_logs = False
-    _validate_mcp_scopes(mcp_access, mcp_logs, api_key.user_id)
+    if data.can_access_mcp is False and data.can_read_mcp_personal is not True:
+        mcp_personal = False
+    _validate_mcp_scopes(mcp_access, mcp_logs, api_key.user_id, mcp_personal)
     api_key.can_access_mcp = mcp_access
     api_key.can_read_mcp_logs = mcp_logs
+    api_key.can_read_mcp_personal = mcp_personal
     if data.name is not None:
         api_key.name = data.name
     if data.can_queue is not None:

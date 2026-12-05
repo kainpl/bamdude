@@ -26,6 +26,7 @@ def _actor(access: DiagnosticAccess) -> str:
             access.is_admin,
             None if access.printer_ids is None else sorted(access.printer_ids),
             access.logs_allowed,
+            access.personal_allowed,
         ]
     )
 
