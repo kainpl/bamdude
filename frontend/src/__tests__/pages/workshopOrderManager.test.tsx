@@ -205,7 +205,7 @@ describe('an order manager — orders:*, products:read, customers:read + create,
     const suggest = vi.spyOn(api, 'suggestStock');
     const line = makeLine({ id: 10, product_id: 1, product_name: 'Flask', quantity: 2, from_stock_units: 0, from_finished: 0, from_kit_units: 0 });
     const order = makeOrder({ id: 1, status: 'active', lines: [line] });
-    render(<LineEditDialog order={order} line={line} onClose={() => {}} onConfigure={() => {}} />);
+    render(<LineEditDialog order={order} line={line} onClose={() => {}} />);
     await screen.findByRole('dialog', { name: 'Edit line' });
     await new Promise((r) => setTimeout(r, 30));
     expect(stock).not.toHaveBeenCalled();

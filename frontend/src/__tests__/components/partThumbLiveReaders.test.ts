@@ -37,8 +37,7 @@ const LIVE = [
   'components/projects/PartCounts.tsx',
   'components/projects/PlanUnsatisfiable.tsx',
   'components/projects/BankSurplusDialog.tsx',
-  'components/projects/LineEditDialog.tsx',
-  'components/projects/LineConfigDialog.tsx',
+  'components/projects/LineKitSection.tsx',
   'components/projects/add-to-order/PartsTab.tsx',
   'components/projects/fulfilment/FulfilmentDialog.tsx',
 ];

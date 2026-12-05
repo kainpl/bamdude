@@ -17,10 +17,11 @@ export function liveKits(line: ProjectLine): number {
 
 /**
  * Why a line's configuration cannot be changed now, or `null` when it can (WS-13 E4
- * B06 / D03, R01). ONE predicate for every door onto `LineConfigDialog` — the row's
- * menu item and the edit dialog's «Change part quantities…» — so the two cannot
- * disagree. A completed order's kits shipped and a moved line's stock is only added
- * to; the server refuses both (409), this says why before the dialog opens.
+ * B06 / D03, R01). ONE predicate for every door onto a line's configuration — the
+ * variants and kit inside «Edit line» (spec order-line-edit-one-dialog) and the row's
+ * «Add part to line…» — so they cannot disagree. A completed order's kits shipped and a
+ * moved line's stock is only added to; the server refuses both (409), this says why
+ * before anything is changed.
  */
 export function configBlockedReason(order: Pick<Order, 'status'>, line: ProjectLine, t: TFunction): string | null {
   if (order.status === 'completed') return t('orders.lineConfig.completed');

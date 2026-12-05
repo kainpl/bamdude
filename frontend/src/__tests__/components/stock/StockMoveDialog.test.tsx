@@ -66,7 +66,7 @@ describe('StockMoveDialog', () => {
     ])('%s: its own title and the primary named for the action', async (kind, title, primary) => {
       render(<StockMoveDialog kind={kind} item={pipeItem} onClose={() => {}} />);
       const dialog = await screen.findByRole('dialog', { name: title });
-      expect(dialog).toHaveAccessibleDescription('Pipe · SK-0005 · standard');
+      expect(dialog).toHaveAccessibleDescription('Pipe · SK-0005 · Tail: straight');
       expect(submit()).toHaveTextContent(primary);
       expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
     });

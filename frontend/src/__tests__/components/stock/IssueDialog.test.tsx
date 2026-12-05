@@ -66,13 +66,13 @@ describe('IssueDialog', () => {
 
   it('opened from a position, that position starts picked', async () => {
     render(<IssueDialog initialItem={pipeItem} onClose={() => {}} />);
-    expect(await screen.findByLabelText('Quantity: Pipe · SK-0005 · standard')).toHaveValue(null);
+    expect(await screen.findByLabelText('Quantity: Pipe · SK-0005 · Tail: straight')).toHaveValue(null);
     expect(screen.getByText('Picked: 1 row, 0 pcs')).toBeInTheDocument();
   });
 
   it('names its customer — without one the primary waits and says why', async () => {
     render(<IssueDialog initialItem={pipeItem} onClose={() => {}} />);
-    fireEvent.change(await screen.findByLabelText('Quantity: Pipe · SK-0005 · standard'), { target: { value: '1' } });
+    fireEvent.change(await screen.findByLabelText('Quantity: Pipe · SK-0005 · Tail: straight'), { target: { value: '1' } });
     expect(submit()).toBeDisabled();
     expect(submit()).toHaveAccessibleDescription('An issue names its customer.');
   });
@@ -82,7 +82,7 @@ describe('IssueDialog', () => {
     await pickCustomer();
     fireEvent.click(await screen.findByRole('checkbox', { name: /from the manual reservation/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'flask free 4' }));
-    fireEvent.change(screen.getByLabelText('Quantity: Pipe · SK-0005 · standard · from the manual reservation'), {
+    fireEvent.change(screen.getByLabelText('Quantity: Pipe · SK-0005 · Tail: straight · from the manual reservation'), {
       target: { value: '2' },
     });
     await waitFor(() => expect(submit()).toBeEnabled());
@@ -111,7 +111,7 @@ describe('IssueDialog', () => {
     await waitFor(() => expect(screen.getByLabelText('Recipient name')).toHaveValue('Ivan'));
     expect(screen.getByLabelText('Waybill no.')).toHaveAttribute('maxLength', '24');
     fireEvent.change(screen.getByLabelText('Waybill no.'), { target: { value: '2045' } });
-    fireEvent.change(screen.getByLabelText('Quantity: Pipe · SK-0005 · standard'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Quantity: Pipe · SK-0005 · Tail: straight'), { target: { value: '3' } });
     await waitFor(() => expect(submit()).toBeEnabled());
     fireEvent.click(submit());
     await waitFor(() =>
@@ -182,7 +182,7 @@ describe('IssueDialog', () => {
     const onClose = vi.fn();
     render(<IssueDialog initialItem={pipeItem} onClose={onClose} />);
     await pickCustomer();
-    fireEvent.change(await screen.findByLabelText('Quantity: Pipe · SK-0005 · standard'), { target: { value: '3' } });
+    fireEvent.change(await screen.findByLabelText('Quantity: Pipe · SK-0005 · Tail: straight'), { target: { value: '3' } });
     await waitFor(() => expect(submit()).toBeEnabled());
     fireEvent.click(submit());
     expect(await screen.findByRole('dialog', { name: 'Dispatch note issued' })).toHaveTextContent('DN-0007 · 3 pcs');

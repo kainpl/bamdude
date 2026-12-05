@@ -1,6 +1,6 @@
 /**
- * WS-13 E5 F — «Part configuration» as the mockup's `renderConfig` draws it: the
- * Workshop frame naming the order and the line, radio groups, the five-column table
+ * WS-13 E5 F — the line's configuration as the mockup's `renderConfig` draws it, inside
+ * «Edit line» since spec order-line-edit-one-dialog: radio groups, the five-column table
  * with sources, the standard and its full reset (R03), the product's own read states
  * and the rule for when a changed draft may be saved (R05), a group without a
  * standard option left unchosen (R11).
@@ -13,8 +13,29 @@ import type { QueryClient } from '@tanstack/react-query';
 import { render } from '../../utils';
 import { api, ApiError } from '../../../api/client';
 import type { Order, Product, ProjectLine } from '../../../api/client';
-import { LineConfigDialog } from '../../../components/projects/LineConfigDialog';
+import { LineEditDialog } from '../../../components/projects/LineEditDialog';
+import { makeLine, makeOrder } from '../../fixtures/orderDetail';
 import { saveAllowed } from '../../../components/projects/lineConfigSave';
+
+/**
+ * The line's configuration lives in «Edit line» (spec order-line-edit-one-dialog); these tests
+ * address it there, on the line as order OR-0009 holds it.
+ */
+function EditLine({ line, onClose }: { line: ProjectLine; onClose: () => void }) {
+  const full = makeLine(line);
+  return (
+    <LineEditDialog
+      order={makeOrder({ id: 9, code: 'OR-0009', status: 'active', lines: [full] })}
+      line={full}
+      onClose={onClose}
+    />
+  );
+}
+
+/** «Kit composition» is folded in «Edit line» until it is opened (spec order-line-edit-one-dialog). */
+async function openKit() {
+  fireEvent.click(await screen.findByRole('button', { name: /^Kit composition/ }));
+}
 
 const product = {
   id: 7,
@@ -72,7 +93,7 @@ const src = (plate_index: number, printer_model: string, y: number, recommended 
 
 const noImpact = { reserved_before: 0, reserved_after: 0, finished_before: 0, finished_after: 0, dropping: [] };
 
-describe('LineConfigDialog (WS-13 E5 F)', () => {
+describe('«Edit line» · the line’s configuration (WS-13 E5 F)', () => {
   let preview: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
@@ -88,13 +109,18 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
   });
 
   const open = (l: ProjectLine = line, onClose = () => {}) =>
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={l} onClose={onClose} />);
+    render(<EditLine line={l} onClose={onClose} />);
+  const openWithKit = async (l: ProjectLine = line) => {
+    const view = open(l);
+    await openKit();
+    return view;
+  };
 
-  it('is a Workshop lg dialog naming the order and the line', async () => {
+  it('is the Workshop lg dialog «Edit line», naming the line and its variants', async () => {
     open();
-    const dialog = await screen.findByRole('dialog', { name: 'Part configuration' });
+    const dialog = await screen.findByRole('dialog', { name: 'Edit line' });
     expect(dialog).toHaveStyle({ maxWidth: 'min(1000px, 94vw)' });
-    expect(dialog).toHaveAccessibleDescription('OR-0009 · Pipe × 4');
+    expect(dialog).toHaveAccessibleDescription('Pipe · Хвіст: прямий');
   });
 
   it('offers each group as radios, the standard option marked', async () => {
@@ -107,7 +133,7 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
   });
 
   it('heads its table and draws every counted part, other options’ parts too', async () => {
-    open();
+    await openWithKit();
     await screen.findByRole('group', { name: 'Хвіст' });
     const table = screen.getByRole('table');
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
@@ -138,7 +164,7 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
   });
 
   it('shows up to two sources, the recommended first, and says when there is none', async () => {
-    open();
+    await openWithKit();
     const flask = within(await screen.findByTestId('config-part-5'));
     expect(await flask.findByText('pl. 2 × 6')).toBeInTheDocument();
     expect(flask.getByText('pl. 1 × 4')).toBeInTheDocument();
@@ -153,7 +179,7 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
         { part_id: 5, sources: [src(2, 'X1C', 6, true), src(2, 'X1C', 6), src(1, 'P1S', 4)], has_sliced_source: true, yield_min: 4, yield_max: 6, hidden_sources: 0 },
       ],
     } as never);
-    open();
+    await openWithKit();
     const flask = within(await screen.findByTestId('config-part-5'));
     expect(await flask.findByText('pl. 1 × 4')).toBeInTheDocument();
     expect(flask.getAllByText('pl. 2 × 6')).toHaveLength(1);
@@ -168,7 +194,7 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
         { part_id: 6, sources: [unsliced(1, 'P1S', 4)], has_sliced_source: false, yield_min: null, yield_max: null, hidden_sources: 0 },
       ],
     } as never);
-    open();
+    await openWithKit();
     const flask = within(await screen.findByTestId('config-part-5'));
     expect(await flask.findByText('pl. 2 × 6')).toBeInTheDocument();
     expect(flask.getAllByText(/^pl\. /)).toHaveLength(1);
@@ -180,7 +206,7 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
   it('marks as changed only the counts that will be saved (review M2)', async () => {
     // Untick the straight tail (an override of 0), then choose the angled tail, which gives
     // it 0 anyway: nothing is overridden any more, and the dialog must not say otherwise.
-    open();
+    await openWithKit();
     const straight = within(await screen.findByTestId('config-part-6'));
     fireEvent.click(straight.getByLabelText('straight tail — in the kit'));
     expect(await straight.findByText('changed')).toBeInTheDocument();
@@ -205,12 +231,12 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
       .mockResolvedValue(noImpact);
     render(
       <>
-        <LineConfigDialog orderId={9} orderCode="OR-0009" line={line} onClose={() => {}} />
+        <EditLine line={line} onClose={() => {}} />
         <Grab />
       </>,
     );
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
-    const save = screen.getByRole('button', { name: 'Save configuration' });
+    const save = screen.getByRole('button', { name: 'Save' });
     await waitFor(() => expect(save).toBeEnabled());
     await act(async () => {
       await held.client!.refetchQueries({ queryKey: ['line-config-preview'] });
@@ -222,13 +248,13 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
 
   it('does not wait on the sources: a failed read leaves a dash', async () => {
     vi.spyOn(api, 'getProductSources').mockRejectedValue(new ApiError('boom', 500));
-    open();
+    await openWithKit();
     const flask = within(await screen.findByTestId('config-part-5'));
     expect(await flask.findByTitle('Could not read the sources')).toHaveTextContent('—');
   });
 
   it('marks a changed count and says what the draft is against the standard (R03)', async () => {
-    open();
+    await openWithKit();
     const group = await screen.findByRole('group', { name: 'Хвіст' });
     expect(
       screen.getByText('The product’s standard configuration. A tick adds or removes a part in this line only — the product itself does not change.'),
@@ -262,7 +288,7 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
     expect(screen.getByText('Counts changed against the chosen variants: 1.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reset to standard' }));
     await screen.findByText('The reserve will not change; there will be no extra surplus.');
-    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(9, 21, { choices: { 3: 11 }, part_counts: {} }));
   });
 
@@ -282,7 +308,7 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
   });
 
   it('a larger count that moves nothing says the reserve will not change (R10)', async () => {
-    open();
+    await openWithKit();
     fireEvent.change(await screen.findByLabelText('Колба — per unit'), { target: { value: '3' } });
     expect(await screen.findByText('The reserve will not change; there will be no extra surplus.')).toBeInTheDocument();
   });
@@ -292,10 +318,10 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
     open();
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
     expect(await screen.findByText('Could not check')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText('The reserve will not change; there will be no extra surplus.');
-    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 
   it('says a failed save inside the dialog and keeps the draft', async () => {
@@ -303,7 +329,7 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
     open();
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
     await screen.findByText('The reserve will not change; there will be no extra surplus.');
-    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('This line’s stock has moved');
     expect(within(screen.getByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' })).toBeChecked();
   });
@@ -314,11 +340,13 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
     open(line, onClose);
     expect(await screen.findByText('Could not read the product')).toBeInTheDocument();
     expect(screen.getByText('Product not found')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
+    // The configuration cannot be changed while unread, but the line's own fields still can
+    // (spec order-line-edit-one-dialog): an untouched draft's Save only closes.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     get.mockResolvedValue({ ...product, parts: [], variant_groups: [] } as unknown as Product);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('The product has no parts that can be configured.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -329,8 +357,8 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
       configuration: { choices: [], changed_parts: [{ part_id: 5, name: 'Колба', qty: 3, standard_qty: 0 }] },
     } as unknown as ProjectLine;
     open(parts);
-    const dialog = await screen.findByRole('dialog', { name: 'Part configuration' });
-    expect(dialog).toHaveAccessibleDescription('OR-0009 · Pipe · parts only');
+    const dialog = await screen.findByRole('dialog', { name: 'Edit line' });
+    expect(dialog).toHaveAccessibleDescription('Pipe · parts only');
     const table = await screen.findByRole('table');
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Part', 'Needed, pcs', 'Source']);
     expect(within(table).queryByRole('checkbox')).not.toBeInTheDocument();
@@ -339,7 +367,7 @@ describe('LineConfigDialog (WS-13 E5 F)', () => {
   });
 });
 
-describe('LineConfigDialog — a group without a standard option (WS-13 E5 R11)', () => {
+describe('«Edit line» — a group without a standard option (WS-13 E5 R11)', () => {
   const mounted = {
     id: 8,
     name: 'Case',
@@ -370,7 +398,7 @@ describe('LineConfigDialog — a group without a standard option (WS-13 E5 R11)'
 
   it('shows «No choice» chosen, asks with and without the option, and a reset invents none', async () => {
     const preview = vi.spyOn(api, 'previewLineConfiguration').mockResolvedValue(noImpact);
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={bare} onClose={() => {}} />);
+    render(<EditLine line={bare} onClose={() => {}} />);
     const group = await screen.findByRole('group', { name: 'Кріплення' });
     expect(within(group).getByRole('radio', { name: 'No choice' })).toBeChecked();
 

@@ -9,8 +9,24 @@ import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { render } from '../../utils';
 import { api } from '../../../api/client';
 import type { Order, Product, ProjectLine } from '../../../api/client';
-import { LineConfigDialog } from '../../../components/projects/LineConfigDialog';
+import { LineEditDialog } from '../../../components/projects/LineEditDialog';
+import { makeLine, makeOrder } from '../../fixtures/orderDetail';
 import { OrderLinesTable } from '../../../components/projects/OrderLinesTable';
+
+/**
+ * The line's configuration lives in «Edit line» (spec order-line-edit-one-dialog); these tests
+ * address it there, on the line as order OR-0009 holds it.
+ */
+function EditLine({ line, onClose }: { line: ProjectLine; onClose: () => void }) {
+  const full = makeLine(line);
+  return (
+    <LineEditDialog
+      order={makeOrder({ id: 9, code: 'OR-0009', status: 'active', lines: [full] })}
+      line={full}
+      onClose={onClose}
+    />
+  );
+}
 
 const product = {
   id: 7,
@@ -62,17 +78,20 @@ const line = {
 describe('a completed order', () => {
   beforeEach(() => vi.restoreAllMocks());
 
-  it('does not offer to reconfigure its lines, and says why', async () => {
+  it('shows its lines’ configuration read-only in «Edit line», and says why', async () => {
+    vi.spyOn(api, 'getProduct').mockResolvedValue(product);
     render(<OrderLinesTable order={{ id: 9, status: 'completed', lines: [line] } as unknown as Order} canEdit />);
-    // WS-13 E4 B06: the row's menu item, where the icon button was.
     fireEvent.click(screen.getByRole('button', { name: 'Line actions: Pipe' }));
-    const button = within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Part configuration…' });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAttribute('title', expect.stringMatching(/reopen/i));
+    const menu = within(await screen.findByRole('menu'));
+    // spec order-line-edit-one-dialog: no separate configuration door any more.
+    expect(menu.queryByRole('menuitem', { name: 'Part configuration…' })).toBeNull();
+    fireEvent.click(menu.getByRole('menuitem', { name: 'Edit line…' }));
+    expect(await screen.findByTestId('line-kit-locked')).toHaveTextContent(/reopen/i);
+    expect(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: /прямий/ })).toBeDisabled();
   });
 });
 
-describe('LineConfigDialog · save waits for the warning', () => {
+describe('«Edit line» · save waits for the warning', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(api, 'getProduct').mockResolvedValue(product);
@@ -85,12 +104,12 @@ describe('LineConfigDialog · save waits for the warning', () => {
         answer = resolve;
       }) as never,
     );
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={line} onClose={() => {}} />);
+    render(<EditLine line={line} onClose={() => {}} />);
     // WS-13 E5 F03: the group is radios now.
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: /прямий/ }));
-    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     answer({ reserved_before: 1, reserved_after: 1, dropping: [] });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   });
 });
 

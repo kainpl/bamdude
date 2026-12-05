@@ -407,7 +407,7 @@ describe('ProductPage', () => {
       vi.spyOn(api, 'getStockItems').mockResolvedValue(positions([position(1, 'Glass', 1), position(2, 'Cork', 1)]));
       mountAt();
       const breakdown = await screen.findByTestId('product-stock-breakdown');
-      await waitFor(() => expect(breakdown).toHaveTextContent('standard: 1 · Lid: Cork: 1'));
+      await waitFor(() => expect(breakdown).toHaveTextContent('Lid: Glass: 1 · Lid: Cork: 1'));
       expect(api.getStockItems).toHaveBeenCalledWith({ product_id: 1, mode: 'all', all: true });
     });
 

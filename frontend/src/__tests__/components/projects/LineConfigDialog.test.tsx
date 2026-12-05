@@ -8,12 +8,31 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useEffect } from 'react';
 import { act, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import i18n from '../../../i18n';
 import { render } from '../../utils';
 import { api, ApiError } from '../../../api/client';
 import type { CombinationReason, CombinationState, LineConfigurationBody, Order, Permission, Product, ProjectLine } from '../../../api/client';
-import { LineConfigDialog } from '../../../components/projects/LineConfigDialog';
-import { lineConfigLabel } from '../../../components/projects/lineConfigLabel';
+import { LineEditDialog } from '../../../components/projects/LineEditDialog';
+import { makeLine, makeOrder } from '../../fixtures/orderDetail';
+
+/**
+ * The line's configuration lives in «Edit line» (spec order-line-edit-one-dialog); these tests
+ * address it there, on the line as order OR-0009 holds it.
+ */
+function EditLine({ line, onClose }: { line: ProjectLine; onClose: () => void }) {
+  const full = makeLine(line);
+  return (
+    <LineEditDialog
+      order={makeOrder({ id: 9, code: 'OR-0009', status: 'active', lines: [full] })}
+      line={full}
+      onClose={onClose}
+    />
+  );
+}
+
+/** «Kit composition» is folded in «Edit line» until it is opened (spec order-line-edit-one-dialog). */
+async function openKit() {
+  fireEvent.click(await screen.findByRole('button', { name: /^Kit composition/ }));
+}
 
 // The signed-in user's rights pass through, minus what a test denies (`auth.denied`).
 const auth = vi.hoisted(() => ({ denied: new Set<string>() }));
@@ -27,8 +46,6 @@ vi.mock('../../../contexts/AuthContext', async (importOriginal) => {
     },
   };
 });
-
-const t = i18n.t.bind(i18n);
 
 const product = {
   id: 7,
@@ -77,47 +94,22 @@ const line = {
   parts: [],
 } as unknown as ProjectLine;
 
-describe('lineConfigLabel', () => {
-  it('names the options that differ from the standard and counts the changed parts', () => {
-    expect(
-      lineConfigLabel(
-        {
-          choices: [{ group_id: 3, group_name: 'Хвіст', option_id: 12, option_name: 'кутовий', is_default: false }],
-          changed_parts: [{ part_id: 5, name: 'Колба', qty: 2, standard_qty: 1 }],
-        },
-        'product',
-        t,
-      ),
-    ).toBe('Хвіст: кутовий · 1 part changed');
-  });
-
-  it('says standard when every choice is the standard and nothing changed', () => {
-    expect(lineConfigLabel(line.configuration, 'product', t)).toBe('standard');
-  });
-
-  it('says nothing for a product without variants', () => {
-    expect(lineConfigLabel({ choices: [], changed_parts: [] }, 'product', t)).toBe('');
-  });
-
-  it('says parts only for a parts line', () => {
-    expect(lineConfigLabel({ choices: [], changed_parts: [] }, 'parts', t)).toBe('parts only');
-  });
-});
-
-describe('LineConfigDialog', () => {
+describe('«Edit line» · the line’s configuration', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(api, 'getProduct').mockResolvedValue(product);
   });
 
   it('never offers a part marked not counted', async () => {
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={line} onClose={() => {}} />);
+    render(<EditLine line={line} onClose={() => {}} />);
+    await openKit();
     expect(await screen.findByText('Колба')).toBeInTheDocument();
     expect(screen.queryByText('test cube')).not.toBeInTheDocument();
   });
 
   it('shows a choice per group and each part with its per-unit count', async () => {
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={line} onClose={() => {}} />);
+    render(<EditLine line={line} onClose={() => {}} />);
+    await openKit();
     // WS-13 E5 F03: the group is radios, the standard one chosen.
     const group = await screen.findByRole('group', { name: 'Хвіст' });
     expect(within(group).getByRole('radio', { name: /прямий/ })).toBeChecked();
@@ -139,7 +131,7 @@ describe('LineConfigDialog', () => {
     });
     const save = vi.spyOn(api, 'setLineConfiguration').mockResolvedValue({ id: 9, lines: [] } as unknown as Order);
     const onClose = vi.fn();
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={line} onClose={onClose} />);
+    render(<EditLine line={line} onClose={onClose} />);
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
 
     await waitFor(() => expect(preview).toHaveBeenCalledWith(9, 21, { choices: { 3: 12 }, part_counts: {} }));
@@ -147,8 +139,8 @@ describe('LineConfigDialog', () => {
     expect(screen.getByText('Kit reserve: 4 → 2')).toBeInTheDocument();
 
     // A changed choice also waits for the server's word on the combination.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(9, 21, { choices: { 3: 12 }, part_counts: {} }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
@@ -170,11 +162,11 @@ describe('LineConfigDialog', () => {
     }
     render(<>
       <CaptureQueryClient onReady={onClient} />
-      <LineConfigDialog orderId={9} orderCode="OR-0009" line={snapshot} onClose={() => {}} />
+      <EditLine line={snapshot} onClose={() => {}} />
     </>);
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
     const confirm = await screen.findByRole('checkbox', { name: 'Apply the proposed parts for this variant' });
-    const saveButton = screen.getByRole('button', { name: 'Save configuration' });
+    const saveButton = screen.getByRole('button', { name: 'Save' });
     fireEvent.click(confirm);
     expect(saveButton).toBeEnabled();
 
@@ -207,7 +199,7 @@ describe('LineConfigDialog', () => {
       .mockRejectedValueOnce(new ApiError('Review again', 409, 'line_configuration_stale'))
       .mockResolvedValue({ id: 9, lines: [] } as unknown as Order);
     const snapshot = { ...line, configuration: { ...line.configuration!, revision: 1 } };
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={snapshot} onClose={() => {}} />);
+    render(<EditLine line={snapshot} onClose={() => {}} />);
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
     const confirmLabel = { name: 'Apply the proposed parts for this variant' };
     fireEvent.click(await screen.findByRole('checkbox', confirmLabel));
@@ -216,7 +208,7 @@ describe('LineConfigDialog', () => {
       ...first, review_version: 'new-kit',
       changes: [{ part_id: 31, name: 'Late gasket', per_before: 0, per_after: 1, printed: 0, queued: 0 }],
     });
-    const saveButton = screen.getByRole('button', { name: 'Save configuration' });
+    const saveButton = screen.getByRole('button', { name: 'Save' });
     fireEvent.click(saveButton);
     await screen.findByText(/Late gasket/);
     expect(api.getProduct).toHaveBeenCalledTimes(2);
@@ -240,8 +232,9 @@ describe('LineConfigDialog', () => {
       dropping: [], review_version: 'first',
     });
     const snapshot = { ...line, configuration: { ...line.configuration!, revision: 1 } };
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={snapshot} onClose={() => {}} />);
+    render(<EditLine line={snapshot} onClose={() => {}} />);
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
+    await openKit();
     const field = await screen.findByRole('spinbutton', { name: 'Ring — per unit' });
     await screen.findByRole('checkbox', { name: 'Apply the proposed parts for this variant' });
 
@@ -253,7 +246,7 @@ describe('LineConfigDialog', () => {
     }));
     await screen.findByText(/Order and catalog refreshed/);
     expect(screen.getByRole('spinbutton', { name: 'Ring — per unit' })).toHaveValue(1);
-    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     await waitFor(() => expect(preview).toHaveBeenCalledTimes(3));
     expect(preview).toHaveBeenLastCalledWith(9, 21, { choices: { 3: 12 }, part_counts: {}, expected_revision: 1 });
   });
@@ -273,7 +266,7 @@ describe('LineConfigDialog', () => {
       count_identities: { 31: 'seal' },
       saved_parts: [{ part_id: 31, identity: 'seal', name: 'Seal', kind: 'purchased' as const, qty: 2, in_catalog: true, manual: true }],
     } };
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={snapshot} onClose={() => {}} />);
+    render(<EditLine line={snapshot} onClose={() => {}} />);
     const original = await screen.findByRole('spinbutton', { name: 'Seal — per unit' });
     expect(original).toHaveValue(2);
     expect(within(original.closest('tr')!).getByText('standard 1')).toBeInTheDocument();
@@ -301,7 +294,7 @@ describe('LineConfigDialog', () => {
       count_identities: { 31: 'seal' },
       saved_parts: [],
     } };
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={snapshot} onClose={() => {}} />);
+    render(<EditLine line={snapshot} onClose={() => {}} />);
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
     expect(await screen.findByRole('spinbutton', { name: 'Switch — per unit' })).toHaveValue(3);
     await waitFor(() => expect(preview).toHaveBeenLastCalledWith(9, 21, { choices: { 3: 12 }, part_counts: {}, expected_revision: 2 }));
@@ -315,7 +308,7 @@ describe('LineConfigDialog', () => {
       finished_after: 0,
       dropping: [],
     });
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={line} onClose={() => {}} />);
+    render(<EditLine line={line} onClose={() => {}} />);
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
     expect(await screen.findByText('Kit reserve: 2 → 1')).toBeInTheDocument();
     expect(screen.getByText('Ready from stock: 2 → 0')).toBeInTheDocument();
@@ -331,22 +324,22 @@ describe('LineConfigDialog', () => {
         changed_parts: [{ part_id: 5, name: 'Колба', qty: 3, standard_qty: 1 }],
       },
     } as ProjectLine;
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={angled} onClose={() => {}} />);
+    render(<EditLine line={angled} onClose={() => {}} />);
     expect(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Reset to standard' }));
     // Save waits for the dry run's answer — and the combination's.
     await screen.findByText('The reserve will not change; there will be no extra surplus.');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(9, 21, { choices: { 3: 11 }, part_counts: {} }));
   });
 
   it('closes without a request when nothing changed', async () => {
     const save = vi.spyOn(api, 'setLineConfiguration');
     const onClose = vi.fn();
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={line} onClose={onClose} />);
+    render(<EditLine line={line} onClose={onClose} />);
     await screen.findByRole('group', { name: 'Хвіст' });
-    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(onClose).toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
   });
@@ -354,11 +347,12 @@ describe('LineConfigDialog', () => {
   it('keeps a changed count that differs from the configuration', async () => {
     vi.spyOn(api, 'previewLineConfiguration').mockResolvedValue({ reserved_before: 0, reserved_after: 0, finished_before: 0, finished_after: 0, dropping: [] });
     const save = vi.spyOn(api, 'setLineConfiguration').mockResolvedValue({ id: 9, lines: [] } as unknown as Order);
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={line} onClose={() => {}} />);
+    render(<EditLine line={line} onClose={() => {}} />);
+    await openKit();
     fireEvent.change(await screen.findByLabelText('Колба — per unit'), { target: { value: '2' } });
     fireEvent.click(screen.getByLabelText('straight tail — in the kit'));
     await screen.findByText('The reserve will not change; there will be no extra surplus.');
-    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(9, 21, { choices: { 3: 11 }, part_counts: { 5: 2, 6: 0 } }));
   });
 });
@@ -464,7 +458,7 @@ function refusalOf(reasons: CombinationReason[]): ApiError {
 /** Longer than the dialog's 300 ms debounce: a dry run it would ask has been asked by now. */
 const pastTheDebounce = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 450)));
 
-describe('LineConfigDialog — which combinations an order can take', () => {
+describe('«Edit line» — which combinations an order can take', () => {
   let describeCombination: ReturnType<typeof vi.spyOn>;
   let preview: ReturnType<typeof vi.spyOn>;
   // What the server would answer: the combinations an order may take, and the line's saved one.
@@ -475,7 +469,7 @@ describe('LineConfigDialog — which combinations an order can take', () => {
   };
   const renderLine = (tail: number, mount: number) => {
     saved = `${tail},${mount}`;
-    return render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={lampLine(tail, mount)} onClose={() => {}} />);
+    return render(<EditLine line={lampLine(tail, mount)} onClose={() => {}} />);
   };
 
   beforeEach(() => {
@@ -505,7 +499,7 @@ describe('LineConfigDialog — which combinations an order can take', () => {
     within(await screen.findByRole('group', { name: group })).getByRole('radio', {
       name: new RegExp(`^${name}( — (not with this choice|not available))?( \\(standard\\))?$`),
     });
-  const saveButton = () => screen.getByRole('button', { name: 'Save configuration' });
+  const saveButton = () => screen.getByRole('button', { name: 'Save' });
 
   it('marks a value that closes the combination and keeps it clickable', async () => {
     renderLine(11, 21);
@@ -630,6 +624,7 @@ describe('LineConfigDialog — which combinations an order can take', () => {
         'This combination can no longer be ordered (no part for «DIN» in «Mount»). The line keeps it; its counts can still be changed.',
       ),
     ).toBeInTheDocument();
+    await openKit();
     fireEvent.change(screen.getByLabelText('Shade — per unit'), { target: { value: '2' } });
     await screen.findByText('The reserve will not change; there will be no extra surplus.');
     await waitFor(() => expect(saveButton()).toBeEnabled());
@@ -655,6 +650,7 @@ describe('LineConfigDialog — which combinations an order can take', () => {
 
   it('computes the local kit with multi-group bindings', async () => {
     renderLine(11, 21);
+    await openKit();
     // straight + wall: the clip wants angled AND DIN — out; the plate is on either mount — in.
     expect(await screen.findByLabelText('straight tail — in the kit')).toBeChecked();
     expect(screen.getByLabelText('angled DIN clip — in the kit')).not.toBeChecked();
@@ -671,19 +667,21 @@ describe('LineConfigDialog — which combinations an order can take', () => {
 
   it('never counts a part bound to an option the product does not hold as always in the kit', async () => {
     renderLine(11, 21);
+    await openKit();
     expect(await screen.findByLabelText('ghost — in the kit')).not.toBeChecked();
     expect(screen.getByLabelText('ghost — per unit')).toHaveValue(0);
   });
 
   it('asks nothing for a parts line or a product without groups', async () => {
     const partsLine = { ...lampLine(11, 21), mode: 'parts', configuration: { choices: [], changed_parts: [] } } as ProjectLine;
-    const first = render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={partsLine} onClose={() => {}} />);
+    const first = render(<EditLine line={partsLine} onClose={() => {}} />);
     expect(await screen.findByLabelText('Shade — needed')).toBeInTheDocument();
     first.unmount();
     vi.spyOn(api, 'getProduct').mockResolvedValue({ ...lamp, variant_groups: [] } as unknown as Product);
     const plain = { ...lampLine(11, 21), configuration: { choices: [], changed_parts: [] } } as ProjectLine;
-    render(<LineConfigDialog orderId={9} orderCode="OR-0009" line={plain} onClose={() => {}} />);
-    expect(await screen.findByText('The product has no variants — only its parts can be changed.')).toBeInTheDocument();
+    render(<EditLine line={plain} onClose={() => {}} />);
+    await openKit();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Shade — per unit'), { target: { value: '2' } });
     await screen.findByText('The reserve will not change; there will be no extra surplus.');
     await waitFor(() => expect(saveButton()).toBeEnabled());

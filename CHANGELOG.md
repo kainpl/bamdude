@@ -27,6 +27,7 @@
 
 ### Changed
 
+- **One dialog for an order line, and its caption names every variant.** **Edit line…** now holds the line's variants and its kit composition beside quantity, stock, material, colour and note; the separate **Part configuration…** menu item is gone. The kit composition is folded until opened (a parts-only line shows its parts at once), and one **Save** stores the configuration first, then the rest of the line. While the variants or the kit are changed, the quantity and stock fields wait until they are saved, and the other way round; material, colour and note go with either. A line's caption — in the order, the plan, stock, issues and printed documents — now names every chosen variant, the standard ones too («Kind: classic · Type: with handle · Weight: 500»), not only those that differ.
 - **«Model sources» is now «Model libraries».** The sidebar item that opens the MakerWorld and Manyfold tabs is called **Libraries**, the page itself **Model libraries**; the page, its address and its tabs are unchanged.
 - **The filament catalog follows Bambu Studio 02.09.02.62.** BamDude's list of Bambu filaments and their presets gains the H3C and P3C presets (320 in all), Bambu PLA Palette, Bambu TPU 75A (2.85 mm) and Generic TPU (2.85 mm); the one preset Studio dropped (Bambu PLA Glow on the X2D's 0.2 mm nozzle) is gone.
 - The Docker image and native installs no longer carry the ruff linter, which BamDude never used at runtime.

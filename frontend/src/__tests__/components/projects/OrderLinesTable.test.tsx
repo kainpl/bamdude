@@ -268,7 +268,6 @@ describe('OrderLinesTable · the table (E4 B)', () => {
     const menu = await openMenu('Flask');
     const items = within(menu).getAllByRole('menuitem');
     expect(items.map((i) => i.textContent)).toEqual([
-      'Part configuration…',
       'Add part to line…',
       'Edit line…',
       'Move up',
@@ -284,26 +283,23 @@ describe('OrderLinesTable · the table (E4 B)', () => {
     expect(within(last).getByRole('menuitem', { name: 'Move down' })).toBeDisabled();
   });
 
-  it('offers the configuration for a parts line too', async () => {
-    render(<OrderLinesTable order={withLines(flask, makeLine({ ...lid, mode: 'parts' }))} canEdit />);
-    const menu = await openMenu('Lid');
-    expect(within(menu).getByRole('menuitem', { name: 'Part configuration…' })).toBeEnabled();
+  // spec order-line-edit-one-dialog: the configuration lives in «Edit line»; no separate door.
+  it('offers «Edit line…» and no «Part configuration…», for a parts line, a completed order and a moved line', async () => {
+    const cases = [
+      withLines(flask, makeLine({ ...lid, mode: 'parts' })),
+      { ...order, status: 'completed' as const },
+      withLines({ ...flask, issued: 1 }, makeLine({ ...lid, mode: 'parts' })),
+    ];
+    for (const current of cases) {
+      const { unmount } = render(<OrderLinesTable order={current} canEdit />);
+      const menu = within(await openMenu(current === cases[0] ? 'Lid' : 'Flask'));
+      expect(menu.queryByRole('menuitem', { name: 'Part configuration…' })).not.toBeInTheDocument();
+      expect(menu.getByRole('menuitem', { name: 'Edit line…' })).toBeEnabled();
+      unmount();
+    }
   });
 
-  it('closes the configuration of a completed order and of a line whose stock moved, and says why', async () => {
-    const { unmount } = render(<OrderLinesTable order={{ ...order, status: 'completed' }} canEdit />);
-    let item = within(await openMenu('Flask')).getByRole('menuitem', { name: 'Part configuration…' });
-    expect(item).toBeDisabled();
-    expect(item).toHaveAttribute('title', 'The order is completed — reopen it to change a line’s configuration');
-    unmount();
-
-    render(<OrderLinesTable order={withLines({ ...flask, issued: 1 }, lid)} canEdit />);
-    item = within(await openMenu('Flask')).getByRole('menuitem', { name: 'Part configuration…' });
-    expect(item).toBeDisabled();
-    expect(item).toHaveAttribute('title', "This line's stock has moved — take more from stock instead");
-  });
-
-  it('opens the configuration dialog and the edit dialog from the menu', async () => {
+  it('opens the edit dialog from the menu', async () => {
     vi.spyOn(api, 'getProduct').mockReturnValue(new Promise(() => {}));
     vi.spyOn(api, 'getProductStock').mockReturnValue(new Promise(() => {}));
     vi.spyOn(api, 'suggestStock').mockReturnValue(new Promise(() => {}));

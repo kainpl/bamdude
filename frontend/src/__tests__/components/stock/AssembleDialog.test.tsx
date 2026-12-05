@@ -62,7 +62,7 @@ describe('AssembleDialog', () => {
       render(<AssembleDialog item={pipeItem} onClose={() => {}} />);
       const product = await screen.findByTestId('assemble-product');
       expect(product).toHaveTextContent('Product');
-      expect(product).toHaveTextContent('Pipe · SK-0005 · standard');
+      expect(product).toHaveTextContent('Pipe · SK-0005 · Tail: straight');
     });
 
     // Final review I2: a focus the operator placed after the refusal stays theirs.
@@ -153,7 +153,7 @@ describe('AssembleDialog', () => {
 
     it('the kit against the shelf, what each part writes off, and the position it grows — from the current read', async () => {
       render(<AssembleDialog item={pipeItem} onClose={() => {}} />);
-      await waitFor(() => expect(screen.getByTestId('assemble-position')).toHaveTextContent('Stock position: SK-0005 · standard · now 5 pcs'));
+      await waitFor(() => expect(screen.getByTestId('assemble-position')).toHaveTextContent('Stock position: SK-0005 · Tail: straight · now 5 pcs'));
       expect(screen.queryByRole('combobox')).toBeNull();
       const table = screen.getByRole('table');
       expect(within(table).getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
@@ -216,7 +216,7 @@ describe('AssembleDialog', () => {
       expect(api.getStockCatalog).not.toHaveBeenCalled();
       expect(((await screen.findByLabelText('Tail')) as HTMLSelectElement).value).toBe('100');
       await waitFor(() => expect(lookup).toHaveBeenLastCalledWith(1, []));
-      await waitFor(() => expect(screen.getByTestId('assemble-position')).toHaveTextContent('Stock position: SK-0005 · standard · now 5 pcs'));
+      await waitFor(() => expect(screen.getByTestId('assemble-position')).toHaveTextContent('Stock position: SK-0005 · Tail: straight · now 5 pcs'));
     });
 
     it('a configuration that makes nothing waits with its reason; another one that makes three is open', async () => {

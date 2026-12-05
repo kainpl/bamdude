@@ -15,12 +15,14 @@ export function isNonStandardConfiguration(configuration: LineConfiguration | nu
 }
 
 /**
- * The caption under a line's product (spec workshop-product-variants, rule 26):
- * the options that differ from the standard and how many parts changed, from
- * the names the server sent — composed here, in the reader's language.
+ * The caption under a line's product (spec workshop-product-variants, rule 26, as
+ * changed by order-line-edit-one-dialog): EVERY chosen option, the standard ones too,
+ * and how many parts changed, from the names the server sent — composed here, in the
+ * reader's language. An operator who picked a kind, a type and a weight reads all three
+ * (owner 2026-12-05); whether the kit differs from the standard is the accent's to say
+ * (`isNonStandardConfiguration`), not left-out options.
  *
- * A product without variants and without changes says nothing; one whose
- * choices are all standard says so.
+ * A product without variants and without changes says nothing.
  */
 export function lineConfigLabel(
   configuration: LineConfiguration | undefined,
@@ -30,8 +32,7 @@ export function lineConfigLabel(
   if (mode === 'parts') return t('orders.lineConfig.partsOnly');
   const choices = configuration?.choices ?? [];
   const changed = configuration?.changed_parts ?? [];
-  const bits = choices.filter((c) => !c.is_default).map((c) => `${c.group_name}: ${c.option_name}`);
+  const bits = choices.map((c) => `${c.group_name}: ${c.option_name}`);
   if (changed.length) bits.push(t('orders.lineConfig.changedParts', { count: changed.length }));
-  if (bits.length) return bits.join(' · ');
-  return choices.length ? t('orders.lineConfig.standard') : '';
+  return bits.join(' · ');
 }
