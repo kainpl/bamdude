@@ -23,6 +23,9 @@ class Permission(StrEnum):
     PRINTERS_FILES = "printers:files"  # Send files to printer
     PRINTERS_AMS_RFID = "printers:ams_rfid"  # Re-read AMS RFID tags
     PRINTERS_CLEAR_PLATE = "printers:clear_plate"  # Confirm plate cleared for next print
+    # The printer's own options: print options, AI detection, camera recording, AMS settings. Apart from
+    # printers:update, which also edits the printer's record (address, access code), so a key may hold it.
+    PRINTERS_OPTIONS = "printers:options"
 
     # Archives
     # ARCHIVES_READ kept for back-compat with custom roles + as the frontend's
@@ -261,6 +264,7 @@ PERMISSION_CATEGORIES = {
         Permission.PRINTERS_FILES,
         Permission.PRINTERS_AMS_RFID,
         Permission.PRINTERS_CLEAR_PLATE,
+        Permission.PRINTERS_OPTIONS,
     ],
     "Archives": [
         Permission.ARCHIVES_READ,  # legacy — back-compat + frontend download/preview gate
@@ -475,6 +479,7 @@ DEFAULT_GROUPS = {
             Permission.PRINTERS_FILES.value,
             Permission.PRINTERS_AMS_RFID.value,
             Permission.PRINTERS_CLEAR_PLATE.value,
+            Permission.PRINTERS_OPTIONS.value,
             # Archives - read farm-wide (BamDude is a shared farm; operators
             # see every operator's prints), write/delete own only. Reprint any
             # archive (m249): queueing or re-slicing a colleague's print, or an

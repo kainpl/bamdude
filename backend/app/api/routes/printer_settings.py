@@ -13,6 +13,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.routes._printer_identity import printer_identity_matches
 from backend.app.core.auth import RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -42,7 +43,7 @@ from backend.app.services.printer_capabilities import compute_printer_supports
 from backend.app.services.printer_manager import is_printer_busy, printer_manager
 from backend.app.utils.printer_models import is_dual_nozzle_model
 
-router = APIRouter(prefix="/printers", tags=["printer-settings"])
+router = APIRouter(prefix="/printers", tags=["printer-settings"], dependencies=[Depends(printer_identity_matches)])
 
 # Map keys/modules → MQTT method on the client.
 _BOOL_KEY_METHODS = {
@@ -307,7 +308,7 @@ async def post_printer_settings(
     printer_id: int,
     body: PrinterSettingsPostBody = Body(...),
     db: AsyncSession = Depends(get_db),
-    user: User | None = RequirePermission(Permission.PRINTERS_UPDATE),
+    user: User | None = RequirePermission(Permission.PRINTERS_OPTIONS),
 ) -> PrinterSettingsPostResponse:
     printer = (await db.execute(select(Printer).where(Printer.id == printer_id))).scalar_one_or_none()
     if not printer:

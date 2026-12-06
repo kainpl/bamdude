@@ -4095,7 +4095,7 @@ const PrinterCard = memo(function PrinterCard({
                       {t('printers.calibration.menuItem')}
                     </CardActionMenuItem>
                     <CardActionMenuItem
-                      disabled={!hasPermission('printers:update')}
+                      disabled={!hasPermission('printers:options')}
                       onSelect={() => {
                         setPrinterSettingsOpen(true);
                         close();
@@ -5350,7 +5350,7 @@ const PrinterCard = memo(function PrinterCard({
                         </button>
                       );
                     })()}
-                    {hasPermission('printers:update') && (status?.connected ?? false) && amsData.length > 0 && (
+                    {hasPermission('printers:options') && (status?.connected ?? false) && amsData.length > 0 && (
                       <button
                         type="button"
                         onClick={() => setAmsSettingsOpen(true)}
@@ -7809,7 +7809,7 @@ const PrinterCard = memo(function PrinterCard({
         firmwareGroups={status?.ams_backup_groups}
         isDualNozzle={printer.nozzle_count === 2 || status?.temperatures?.nozzle_2 !== undefined}
         directRack={status?.direct_rack === true}
-        canToggle={hasPermission('printers:update')}
+        canToggle={hasPermission('printers:options')}
         pending={amsBackupToggleMutation.isPending}
         onToggle={(next) => amsBackupToggleMutation.mutate(next)}
         onClose={() => setAmsBackupModalOpen(false)}

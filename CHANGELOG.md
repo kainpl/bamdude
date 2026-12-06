@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Added
+
+- **A slicer can control the printer through BamDude.** An API key with **Control Printer** may now also change a printer's print options, AI detection, camera recording and AMS settings, and read, save, select and delete its K-profiles — what OrcaSlicer's Device tab does. Switching the AMS's firmware stays with the people who may edit printers; no key can. The connector tells the OrcaSlicer plugin what its key may do, so the plugin offers only that. A slot's filament and its K-profile can now be set one without the other (`POST /api/v1/printers/{id}/slots/{ams}/{tray}/filament` and `…/k-profile`), as the slicer sends them.
+- **A command never reaches the wrong printer.** A request that names its printer by `X-BamDude-Printer-Identity`, as the OrcaSlicer plugin does, is refused when the printer's number now belongs to another printer — for the printer's controls, settings, AMS and K-profiles, not only its camera.
+
+### Changed
+
+- **Printer options have their own right.** Print options, AI detection, camera recording and AMS settings now ask **Printer Options** (`printers:options`) instead of the right to edit printers, which also changes a printer's address and access code. Every group that could edit printers gets it on upgrade, so nobody loses a button; the default Operators group has it too.
+
 ## [0.7.5] - 2026-12-06
 
 Images: `ghcr.io/kainpl/bamdude:0.7.5` / `kainpl/bamdude:0.7.5` (`:latest` tracks this release).

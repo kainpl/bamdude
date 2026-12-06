@@ -15,6 +15,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from backend.app.api.routes._printer_identity import printer_identity_matches
 from backend.app.api.routes._workshop_rights import may_file_future
 from backend.app.core import database
 from backend.app.core.auth import (
@@ -164,7 +165,7 @@ from backend.app.utils.timelapse import capability_for as timelapse_capability_f
 from backend.app.utils.tray_ids import TrayLayout
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/printers", tags=["printers"])
+router = APIRouter(prefix="/printers", tags=["printers"], dependencies=[Depends(printer_identity_matches)])
 _may_change_stock_policy = require_permission(Permission.INVENTORY_UPDATE)
 
 
@@ -3521,62 +3522,22 @@ async def configure_ams_slot(
         f"[configure_ams_slot] setting_id={setting_id!r}, kprofile_filament_id={kprofile_filament_id!r}, kprofile_setting_id={kprofile_setting_id!r}"
     )
 
-    # re-Connect MQTT if stalled
-    if not await printer_manager.ensure_fresh_connection(printer_id):
-        raise HTTPException(status_code=500, detail="Can`t re-connect printer MQTT")
-
-    # Get MQTT client for this printer
-    client = printer_manager.get_client(printer_id)
-    if not client:
-        raise HTTPException(status_code=400, detail="Printer not connected")
-    # A rack AMS slot / a direct rack's input (H3C, P3C) takes its filament setting
-    # and its K-profile in Studio's form (N01 stages B and C; the client builds both).
-    _refuse_slot_outside_layout(printer_id, ams_id, tray_id)
-
-    # ONE identity path (spec A §5.2): the family catalog builds the payload.
-    # ``tray_info_idx`` (when given) is a family id straight from the picker;
-    # otherwise the material name routes to its generic family inside the
-    # builder. The old slot-reuse and generic-table heuristics are gone.
-    from backend.app.services.filament_identity import resolve_raw, resolve_tray
-    from backend.app.services.slot_assignment import build_slot_assignment
-
-    # ``tray_info_idx`` is a family id from our own dialog. An API client may
-    # send a Bambu SETTING id there instead (upstream d6de7aa69): it never
-    # reached the printer, but the slot went out as the material's Generic
-    # rather than the filament the client named. The one decoder of the old id
-    # forms answers; its guess from a bare material name is not an id and is not
-    # taken. The given value stays the preset when it is one and none was sent.
-    family_id = tray_info_idx or None
-    if family_id and not (await resolve_tray(db, family_id)).family:
-        decoded = await resolve_raw(db, family_id)
-        if decoded.family and decoded.origin != "legacy":
-            if not setting_id and decoded.setting_id:
-                setting_id = decoded.setting_id
-            family_id = decoded.family.filament_id
-
-    state = printer_manager.get_status(printer_id)
-    try:
-        plan = await build_slot_assignment(
-            db,
-            family_id=family_id,
-            preset_setting_id=setting_id or None,
-            # ⚠️ The model lives in the manager's model cache, NOT on
-            # PrinterInfo (name + serial only) — ``info.model`` 500'd every
-            # configure-slot call and no test caught it (untested endpoint,
-            # mocks auto-supply any attribute).
-            printer_model=printer_manager.get_model(printer_id),
-            nozzle_diameter=nozzle_diameter,
-            supports_user_preset=bool(getattr(state, "support_user_preset", False)),
-            material_override=tray_type,
-            color_rgba=tray_color,
-            temp_overrides=(nozzle_temp_min or None, nozzle_temp_max or None),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    for note in plan.warnings:
-        logger.info("[configure_ams_slot] %s", note)
-    effective_tray_info_idx = plan.tray_info_idx
-    effective_setting_id = plan.setting_id
+    client = await _slot_client(printer_id, ams_id, tray_id)
+    effective_tray_info_idx, warnings = await _write_slot_filament(
+        db,
+        printer_id,
+        client,
+        ams_id,
+        tray_id,
+        tray_info_idx=tray_info_idx,
+        tray_type=tray_type,
+        tray_sub_brands=tray_sub_brands,
+        tray_color=tray_color,
+        nozzle_temp_min=nozzle_temp_min,
+        nozzle_temp_max=nozzle_temp_max,
+        nozzle_diameter=nozzle_diameter,
+        setting_id=setting_id,
+    )
 
     # K-profile linkage keeps its own explicit id when the client sent one — as
     # a FILAMENT id: the printer's K table is keyed by it, and a Bambu setting
@@ -3585,41 +3546,11 @@ async def configure_ams_slot(
     # does not know as a setting id goes out as given.
     filament_id_for_kprofile = _kprofile_filament_id(kprofile_filament_id) or effective_tray_info_idx
 
-    # Always send ams_set_filament_setting - the user explicitly clicked
-    # "Configure Slot", so honor that.  Previous versions skipped this for
-    # RFID-tagged slots to preserve the slicer eye icon, but printers cache
-    # stale tag_uid/tray_uuid after a BL spool is removed, causing the check
-    # to false-positive on non-RFID slots and silently drop the command.
-    success = client.ams_set_filament_setting(
-        ams_id=ams_id,
-        tray_id=tray_id,
-        tray_info_idx=effective_tray_info_idx,
-        tray_type=plan.tray_type or tray_type,
-        tray_sub_brands=tray_sub_brands,
-        tray_color=tray_color,
-        nozzle_temp_min=plan.nozzle_temp_min,
-        nozzle_temp_max=plan.nozzle_temp_max,
-        setting_id=effective_setting_id,
-        cols=plan.cols,
-        ctype=plan.ctype,
-    )
-
-    if not success:
-        raise HTTPException(status_code=500, detail="Failed to send filament configuration command")
-
-    # What did NOT reach the printer, as codes the dialog words (upstream
-    # ab5ccc108): the results of the two K sends used to be dropped, so a K that
-    # never left was answered "Configured". And what went out as something else
-    # than was named (upstream 02e39b18b): a generic profile in place of the
-    # filament the operator picked.
-    warnings: list[str] = [plan.degraded] if plan.degraded else []
-
     # Method 1: Select existing calibration profile by cali_idx
-    # Do NOT include setting_id - BambuStudio never sends it in extrusion_cali_sel,
-    # and including it causes the firmware to mislink the profile on X1C/P1S.
-    if not client.extrusion_cali_sel(
-        ams_id=ams_id,
-        tray_id=tray_id,
+    if not _select_slot_k(
+        client,
+        ams_id,
+        tray_id,
         cali_idx=cali_idx,
         filament_id=filament_id_for_kprofile,
         nozzle_diameter=nozzle_diameter,
@@ -3683,6 +3614,214 @@ async def configure_ams_slot(
         "message": f"Configured AMS {ams_id} tray {tray_id} with {tray_sub_brands}",
         "warnings": warnings,
     }
+
+
+@router.post("/{printer_id}/slots/{ams_id}/{tray_id}/filament")
+async def set_ams_slot_filament(
+    printer_id: int,
+    ams_id: int,
+    tray_id: int,
+    tray_info_idx: str = Query(...),
+    tray_type: str = Query(...),
+    tray_color: str = Query(...),
+    nozzle_temp_min: int = Query(...),
+    nozzle_temp_max: int = Query(...),
+    tray_sub_brands: str = Query(""),
+    nozzle_diameter: str = Query("0.4"),
+    setting_id: str = Query(""),
+    _=RequirePermission(Permission.PRINTERS_CONTROL),
+    db: AsyncSession = Depends(get_db),
+):
+    """A slot's filament alone (``ams_filament_setting``); its K-profile stays as it is.
+
+    A slicer's Device tab sends the filament and the K-profile as two messages, as Bambu Studio's
+    ``AMSMaterialsSetting`` does; ``configure`` would select the default K along with the filament.
+    The same writer as ``configure``, so the slot shows what we wrote.
+    """
+    client = await _slot_client(printer_id, ams_id, tray_id)
+    effective_tray_info_idx, warnings = await _write_slot_filament(
+        db,
+        printer_id,
+        client,
+        ams_id,
+        tray_id,
+        tray_info_idx=tray_info_idx,
+        tray_type=tray_type,
+        tray_sub_brands=tray_sub_brands,
+        tray_color=tray_color,
+        nozzle_temp_min=nozzle_temp_min,
+        nozzle_temp_max=nozzle_temp_max,
+        nozzle_diameter=nozzle_diameter,
+        setting_id=setting_id,
+    )
+    # No K went out with it: the K door attaches its index to this verification when it follows.
+    client.register_assignment_verification(
+        ams_id=ams_id,
+        tray_id=tray_id,
+        tray_info_idx=effective_tray_info_idx,
+        tray_color=tray_color,
+        cali_idx=None,
+    )
+    client.request_status_update()
+    return {
+        "success": True,
+        "message": f"Set the filament of AMS {ams_id} tray {tray_id}",
+        "warnings": warnings,
+    }
+
+
+@router.post("/{printer_id}/slots/{ams_id}/{tray_id}/k-profile")
+async def select_ams_slot_k_profile(
+    printer_id: int,
+    ams_id: int,
+    tray_id: int,
+    cali_idx: int = Query(-1),
+    filament_id: str = Query(""),
+    nozzle_diameter: str = Query("0.4"),
+    _=RequirePermission(Permission.PRINTERS_CONTROL),
+):
+    """Select a K-profile on a slot (``extrusion_cali_sel``); its filament stays as it is.
+
+    ``cali_idx`` -1 is the printer's default K. ``filament_id`` is the filament the K is filed under, as
+    ``configure``'s ``kprofile_filament_id``: a setting id is read as its filament.
+    """
+    client = await _slot_client(printer_id, ams_id, tray_id)
+    if not _select_slot_k(
+        client,
+        ams_id,
+        tray_id,
+        cali_idx=cali_idx,
+        filament_id=_kprofile_filament_id(filament_id),
+        nozzle_diameter=nozzle_diameter,
+    ):
+        raise HTTPException(status_code=500, detail="Failed to send K-profile command")
+    # A filament written a moment ago is now checked for this K too.
+    client.note_assignment_cali_idx(ams_id, tray_id, cali_idx)
+    client.request_status_update()
+    return {"success": True, "message": f"Selected K-profile {cali_idx} on AMS {ams_id} tray {tray_id}"}
+
+
+async def _slot_client(printer_id: int, ams_id: int, tray_id: int):
+    """The printer's MQTT client for a slot door, or the door's refusal."""
+    # re-Connect MQTT if stalled
+    if not await printer_manager.ensure_fresh_connection(printer_id):
+        raise HTTPException(status_code=500, detail="Can`t re-connect printer MQTT")
+
+    # Get MQTT client for this printer
+    client = printer_manager.get_client(printer_id)
+    if not client:
+        raise HTTPException(status_code=400, detail="Printer not connected")
+    # A rack AMS slot / a direct rack's input (H3C, P3C) takes its filament setting
+    # and its K-profile in Studio's form (N01 stages B and C; the client builds both).
+    _refuse_slot_outside_layout(printer_id, ams_id, tray_id)
+    return client
+
+
+def _select_slot_k(client, ams_id: int, tray_id: int, *, cali_idx: int, filament_id: str, nozzle_diameter: str) -> bool:
+    """A slot's K-profile selection, for every slot door. False: it did not go out."""
+    # Do NOT include setting_id - BambuStudio never sends it in extrusion_cali_sel,
+    # and including it causes the firmware to mislink the profile on X1C/P1S.
+    return client.extrusion_cali_sel(
+        ams_id=ams_id,
+        tray_id=tray_id,
+        cali_idx=cali_idx,
+        filament_id=filament_id,
+        nozzle_diameter=nozzle_diameter,
+    )
+
+
+async def _write_slot_filament(
+    db: AsyncSession,
+    printer_id: int,
+    client,
+    ams_id: int,
+    tray_id: int,
+    *,
+    tray_info_idx: str,
+    tray_type: str,
+    tray_sub_brands: str,
+    tray_color: str,
+    nozzle_temp_min: int,
+    nozzle_temp_max: int,
+    nozzle_diameter: str,
+    setting_id: str,
+) -> tuple[str, list[str]]:
+    """A slot's filament setting, for every slot door: the filament id it went out as, and the warnings.
+
+    The warnings are codes the dialog words: what went out as something else than was named.
+    """
+    # ONE identity path (spec A §5.2): the family catalog builds the payload.
+    # ``tray_info_idx`` (when given) is a family id straight from the picker;
+    # otherwise the material name routes to its generic family inside the
+    # builder. The old slot-reuse and generic-table heuristics are gone.
+    from backend.app.services.filament_identity import resolve_raw, resolve_tray
+    from backend.app.services.slot_assignment import build_slot_assignment
+
+    # ``tray_info_idx`` is a family id from our own dialog. An API client may
+    # send a Bambu SETTING id there instead (upstream d6de7aa69): it never
+    # reached the printer, but the slot went out as the material's Generic
+    # rather than the filament the client named. The one decoder of the old id
+    # forms answers; its guess from a bare material name is not an id and is not
+    # taken. The given value stays the preset when it is one and none was sent.
+    family_id = tray_info_idx or None
+    if family_id and not (await resolve_tray(db, family_id)).family:
+        decoded = await resolve_raw(db, family_id)
+        if decoded.family and decoded.origin != "legacy":
+            if not setting_id and decoded.setting_id:
+                setting_id = decoded.setting_id
+            family_id = decoded.family.filament_id
+
+    state = printer_manager.get_status(printer_id)
+    try:
+        plan = await build_slot_assignment(
+            db,
+            family_id=family_id,
+            preset_setting_id=setting_id or None,
+            # ⚠️ The model lives in the manager's model cache, NOT on
+            # PrinterInfo (name + serial only) — ``info.model`` 500'd every
+            # configure-slot call and no test caught it (untested endpoint,
+            # mocks auto-supply any attribute).
+            printer_model=printer_manager.get_model(printer_id),
+            nozzle_diameter=nozzle_diameter,
+            supports_user_preset=bool(getattr(state, "support_user_preset", False)),
+            material_override=tray_type,
+            color_rgba=tray_color,
+            temp_overrides=(nozzle_temp_min or None, nozzle_temp_max or None),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    for note in plan.warnings:
+        logger.info("[slot filament] %s", note)
+    effective_tray_info_idx = plan.tray_info_idx
+    effective_setting_id = plan.setting_id
+
+    # Always send ams_set_filament_setting - the user explicitly clicked
+    # "Configure Slot", so honor that.  Previous versions skipped this for
+    # RFID-tagged slots to preserve the slicer eye icon, but printers cache
+    # stale tag_uid/tray_uuid after a BL spool is removed, causing the check
+    # to false-positive on non-RFID slots and silently drop the command.
+    success = client.ams_set_filament_setting(
+        ams_id=ams_id,
+        tray_id=tray_id,
+        tray_info_idx=effective_tray_info_idx,
+        tray_type=plan.tray_type or tray_type,
+        tray_sub_brands=tray_sub_brands,
+        tray_color=tray_color,
+        nozzle_temp_min=plan.nozzle_temp_min,
+        nozzle_temp_max=plan.nozzle_temp_max,
+        setting_id=effective_setting_id,
+        cols=plan.cols,
+        ctype=plan.ctype,
+    )
+
+    if not success:
+        raise HTTPException(status_code=500, detail="Failed to send filament configuration command")
+
+    # What went out as something else than was named (upstream 02e39b18b): a generic
+    # profile in place of the filament the operator picked. A door adds what of its K did
+    # not reach the printer (upstream ab5ccc108).
+    warnings: list[str] = [plan.degraded] if plan.degraded else []
+    return effective_tray_info_idx, warnings
 
 
 @router.post("/{printer_id}/ams-policies/backup-compatibility/apply")

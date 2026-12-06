@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.routes._printer_identity import check_loaded_printer
 from backend.app.core import database
 from backend.app.core.auth import (
     CameraAccess,
@@ -398,16 +399,11 @@ def try_get_active_buffered_frame(printer_id: int) -> bytes | None:
 
 # Independent of the shared current-access freshness proof; never renewed.
 API_KEY_STREAM_LEASE_SECONDS = 300
-PRINTER_IDENTITY_HEADER = "X-BamDude-Printer-Identity"
 
 
 def _check_printer_identity(request: Request, printer: Printer) -> None:
     """A client that names the printer by its immutable identity is never served a printer that took its id."""
-    from backend.app.services.connector_submissions import PRINTER_GONE
-
-    identity = request.headers.get(PRINTER_IDENTITY_HEADER)
-    if identity is not None and identity != printer.connector_identity:
-        raise HTTPException(status_code=404, detail={"error": "printer_not_found", "message": PRINTER_GONE})
+    check_loaded_printer(request, printer)
 
 
 async def get_printer_or_404(printer_id: int, db: AsyncSession) -> Printer:

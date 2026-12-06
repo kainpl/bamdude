@@ -14,6 +14,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.routes._printer_identity import printer_identity_matches
 from backend.app.core.auth import RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -44,7 +45,7 @@ from backend.app.utils.tray_ids import AmsType, ams_type_of, is_zmulti, unit_let
 # UPGRADE_SUCCESS, UPGRADE_FAIL, …) is not a flash in progress.
 _UPGRADING_STATUSES = frozenset({"DOWNLOADING", "FLASHING", "UPGRADE_REQUEST", "PRE_FLASH_START", "PRE_FLASH_SUCCESS"})
 
-router = APIRouter(prefix="/printers", tags=["ams-settings"])
+router = APIRouter(prefix="/printers", tags=["ams-settings"], dependencies=[Depends(printer_identity_matches)])
 
 
 @router.get("/{printer_id}/ams/settings/debug")
@@ -204,8 +205,14 @@ async def post_ams_settings(
     printer_id: int,
     body: AmsSettingsPostBody = Body(...),
     db: AsyncSession = Depends(get_db),
-    user: User | None = RequirePermission(Permission.PRINTERS_UPDATE),
+    user: User | None = RequirePermission(Permission.PRINTERS_OPTIONS),
 ) -> AmsSettingsPostResponse:
+    # Switching the AMS's firmware is firmware, not an option: it keeps the printer-administration right, which an
+    # API key never holds (user is None for a key).
+    if isinstance(body, AmsFirmwareSwitchAction) and (
+        user is None or not user.has_permission(Permission.PRINTERS_UPDATE.value)
+    ):
+        raise HTTPException(403, f"Missing required permissions: {Permission.PRINTERS_UPDATE.value}")
     printer = (await db.execute(select(Printer).where(Printer.id == printer_id))).scalar_one_or_none()
     if not printer:
         raise HTTPException(404, "Printer not found")

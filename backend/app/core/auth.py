@@ -1510,6 +1510,12 @@ _APIKEY_SCOPE_BY_PERMISSION: dict[Permission, str] = {
     Permission.PRINTERS_AMS_RFID: "can_control_printer",
     Permission.PRINTERS_CLEAR_PLATE: "can_control_printer",
     Permission.SMART_PLUGS_CONTROL: "can_control_printer",
+    # The printer's own options and its K table, so a slicer's printer agent (OrcaBamDude) can do what the
+    # slicer's Device tab does (owner, 2026-12-06). A K write goes through the printer, as it does for a person.
+    Permission.PRINTERS_OPTIONS: "can_control_printer",
+    Permission.KPROFILES_CREATE: "can_control_printer",
+    Permission.KPROFILES_UPDATE: "can_control_printer",
+    Permission.KPROFILES_DELETE: "can_control_printer",
     # can_manage_library — file-manager scope (upload/rename/delete library
     # entries + notes + MakerWorld import). OWN and ALL ownership variants map to
     # the same scope so the ``require_ownership_permission`` checker (which gates
@@ -1650,9 +1656,8 @@ _APIKEY_DENIED_PERMISSIONS: frozenset[Permission] = frozenset(
         # Slicer Pipelines writes/runs are admin-only for API keys (no scope column),
         # mirroring upstream's deny; PIPELINES_READ rides can_read_status above.
         Permission.PIPELINES_WRITE,
-        Permission.KPROFILES_CREATE,
-        Permission.KPROFILES_UPDATE,
-        Permission.KPROFILES_DELETE,
+        # KPROFILES_CREATE / _UPDATE / _DELETE moved to the allowlist under can_control_printer (2026-12-06):
+        # the slicer's Device tab saves, picks and deletes K on the printer, as a person does.
         Permission.NOTIFICATIONS_CREATE,
         Permission.NOTIFICATIONS_UPDATE,
         Permission.NOTIFICATIONS_DELETE,

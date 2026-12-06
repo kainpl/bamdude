@@ -128,6 +128,7 @@ const LABEL_OVERRIDES: Record<string, string> = {
   'Files Printers': 'printerFiles',
   'Ams Rfid Printers': 'amsRfid',
   'Clear Plate Printers': 'clearPlate',
+  'Options Printers': 'printerOptions',
   'Update Own Archives': 'updateOwnArchives',
   'Update All Archives': 'updateAllArchives',
   'Delete Own Archives': 'deleteOwnArchives',

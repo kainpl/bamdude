@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 
 import { useAmsSettings } from '../hooks/useAmsSettings';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import type { AmsSettingsPostBody, AmsSystemSettingState } from '../api/client';
 import { Button } from './Button';
@@ -20,6 +21,7 @@ type LocalState = AmsSystemSettingState;
 export function AMSSettingsModal({ isOpen, onClose, printerId }: Props) {
   const { t } = useTranslation();
   const { showToast } = useToast();
+  const { hasPermission } = useAuth();
   const { data, isLoading, mutate } = useAmsSettings(printerId, isOpen);
   const [localState, setLocalState] = useState<LocalState | null>(null);
   const [selectedAmsId, setSelectedAmsId] = useState<number | null>(null);
@@ -221,6 +223,8 @@ export function AMSSettingsModal({ isOpen, onClose, printerId }: Props) {
                     // defaulting to it would silently pre-select a
                     // personality the printer never said it was running.
                     value={s.firmware_idx_sel ?? ''}
+                    // Reflashing the AMS is printer administration (printers:update), not an option.
+                    disabled={!hasPermission('printers:update')}
                     onChange={(e) => setFwSwitchConfirm(Number(e.target.value))}
                   >
                     {s.firmware_idx_sel == null && (

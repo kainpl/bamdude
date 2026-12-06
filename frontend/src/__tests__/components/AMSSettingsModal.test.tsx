@@ -166,4 +166,32 @@ describe('AMSSettingsModal', () => {
       .closest('select') as HTMLSelectElement;
     expect(select.value).toBe('');
   });
+
+  // Reflashing the AMS is printer administration (printers:update); the AMS options are printers:options,
+  // which a person may hold without it.
+  it('offers the switch to a person who administers printers', async () => {
+    (api.getAmsSettings as ReturnType<typeof vi.fn>).mockResolvedValueOnce(fwResponse());
+    render(<AMSSettingsModal isOpen={true} onClose={() => {}} printerId={1} />);
+
+    const select = (await screen.findByRole('option', { name: /AMS Lite/ }))
+      .closest('select') as HTMLSelectElement;
+    await waitFor(() => expect(select.disabled).toBe(false));
+  });
+
+  it('does not offer the switch to a person who holds only the options', async () => {
+    (api.getCurrentUser as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      id: 2,
+      username: 'operator',
+      role: 'user',
+      permissions: ['printers:read', 'printers:options'],
+    });
+    (api.getAmsSettings as ReturnType<typeof vi.fn>).mockResolvedValueOnce(fwResponse());
+    render(<AMSSettingsModal isOpen={true} onClose={() => {}} printerId={1} />);
+
+    const select = (await screen.findByRole('option', { name: /AMS Lite/ }))
+      .closest('select') as HTMLSelectElement;
+    await waitFor(() => expect(api.getCurrentUser).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText('AMS Settings')).toBeTruthy());
+    expect(select.disabled).toBe(true);
+  });
 });

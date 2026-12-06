@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.routes._printer_identity import printer_identity_matches
 from backend.app.core.auth import RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -29,7 +30,9 @@ from backend.app.utils.printer_configs import supports_nozzle_flow_type
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/printers/{printer_id}/kprofiles", tags=["kprofiles"])
+router = APIRouter(
+    prefix="/printers/{printer_id}/kprofiles", tags=["kprofiles"], dependencies=[Depends(printer_identity_matches)]
+)
 
 
 async def _resolve_fc_id_for_audit(

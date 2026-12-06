@@ -175,6 +175,12 @@ async def capabilities(
     may_submit = await _may(actor, submissions.SUBMIT_PERMISSIONS)
     may_upload = await _may(actor, UPLOAD_PERMISSIONS)
     may_watch = enabled and await _may(actor, (Permission.CAMERA_VIEW.value,))
+    # What the slicer's Device tab may do through the plugin: each door's own right, as the door asks it.
+    may_control = enabled and await _may(actor, (Permission.PRINTERS_CONTROL.value,))
+    may_rfid = enabled and await _may(actor, (Permission.PRINTERS_AMS_RFID.value,))
+    may_options = enabled and await _may(actor, (Permission.PRINTERS_OPTIONS.value,))
+    may_read_k = enabled and await _may(actor, (Permission.KPROFILES_READ.value,))
+    may_write_k = enabled and await _may(actor, (Permission.KPROFILES_UPDATE.value, Permission.KPROFILES_DELETE.value))
     return {
         "protocol_version": protocol.PROTOCOL_VERSION,
         "product": "bamdude",
@@ -193,6 +199,11 @@ async def capabilities(
             "auto_target": enabled and may_submit and unrestricted,
             "camera_snapshot": may_watch,
             "camera_stream": may_watch,
+            "printer_control": may_control,
+            "ams_rfid": may_rfid,
+            "printer_options": may_options,
+            "kprofiles_read": may_read_k,
+            "kprofiles_write": may_write_k,
             "native_single_plate": True,
             "supported_options": ["bed_levelling", "flow_cali", "nozzle_offset_cali", "timelapse", "layer_inspect"],
             "supported_topologies": ["single_external", "ams"],
