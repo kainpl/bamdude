@@ -53,7 +53,7 @@ bash docker-publish.sh 0.X.Y --parallel          # EMERGENCY ONLY — a v* tag a
 
 - ⚠️ **Slicer sidecars:** `cd slicer-api && docker compose --profile all build && docker compose --profile all up -d` (health :3001 bambu, :3003 orca). The build context is the fork's GitHub URL, not the local checkout; the version lives in both `docker-compose.yml` and `.env`, and `.env` wins.
 - ⚠️ **Backend tests run from the repository root** (the camera supervisor spawns `python -m backend.app.worker_guardian`). `conftest` sets `BAMDUDE_IGNORE_DOTENV`; do not override `DATABASE_URL`; always pass `--timeout` so a hang is a named failure. Cameras are worker-only.
-- ⚠️ **`npx tsc --noEmit` checks nothing** — the root `tsconfig.json` is `"files": []` plus references. Always `npm run typecheck` (`tsc -b --noEmit`, which also checks `src/__tests__` through `tsconfig.test.json`). The pre-commit hook checks the app project only; run `npm run typecheck` before claiming green.
+- ⚠️ **`npx tsc --noEmit` checks nothing** — the root `tsconfig.json` is `"files": []` plus references. Always `npm run typecheck` (`tsc -b --noEmit`, which also checks `src/__tests__` through `tsconfig.test.json`). The pre-commit hook checks the app project only; run `npm run typecheck` before claiming green. `npm run build` does not type-check, on purpose: `install.sh`, `update.sh` and Install Update run it, and the full check needs more memory than a small server has (`test_update_builds_like_update_sh.py`).
 
 ## Architecture
 
