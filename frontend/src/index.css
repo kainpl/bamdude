@@ -63,6 +63,12 @@
     scroll-padding-top: var(--app-top, 0px);
   }
 
+  /* Settings search: the words searched for, marked on the page without touching its DOM
+     (CSS Custom Highlight API, `components/settings/tree/useSettingsSections.ts`). */
+  ::highlight(settings-search) {
+    background-color: rgb(250 204 21 / 0.35);
+  }
+
   button:not(:disabled),
   select:not(:disabled),
   summary,
@@ -232,6 +238,10 @@
 }
 
 @theme {
+  /* Wider than Full HD (1920px): a 2K or 4K monitor. Settings lets its column
+     of cards take the whole room there. */
+  --breakpoint-3xl: 120.0625rem;
+
   /* Accent colors - use CSS variables for theming */
   --color-bambu-green: var(--accent);
   --color-bambu-green-light: var(--accent-light);

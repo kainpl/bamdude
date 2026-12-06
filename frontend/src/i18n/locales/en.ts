@@ -3736,6 +3736,8 @@ export default {
       emailAuth: 'Email Authentication',
       ldap: 'LDAP',
       security: 'Security',
+      twoFa: 'Two-factor (2FA)',
+      oidc: 'SSO / OIDC',
       queueDispatch: 'Queue & Dispatch',
       cloudLink: 'Cloud Link'
     },
@@ -4514,6 +4516,21 @@ export default {
     search: {
       placeholder: 'Search settings…',
       noResults: 'No matches'
+    },
+    tree: {
+      label: 'Settings sections',
+      breadcrumb: 'Where you are in Settings',
+      expand: 'Expand',
+      collapse: 'Collapse',
+      clearSearch: 'Clear search',
+      moreMatches_one: '{{count}} more match',
+      moreMatches_other: '{{count}} more matches',
+      languageAndFormats: 'Language and formats',
+      slicerConfiguration: 'Slicer',
+      plugStallReminder: 'Stalled plug warning',
+      plugList: 'Plugs',
+      apiKeyList: 'Keys',
+      cameraSetup: 'Viewing and cameras'
     },
     systemDefault: 'System Default',
     archiveSettings: 'Archive Settings',

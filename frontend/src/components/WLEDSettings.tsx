@@ -8,14 +8,6 @@ import { Button } from './Button';
 import { Card, CardContent, CardHeader } from './Card';
 import { Select } from './Select';
 import { useToast } from '../contexts/ToastContext';
-import { registerSettingsSearch } from '../lib/settingsSearch';
-
-registerSettingsSearch({
-  labelKey: 'wled.title',
-  tab: 'wled',
-  keywords: 'wled led light preset printer status',
-  anchor: 'card-wled',
-});
 
 const emptyPresets: WLEDPresets = {
   idle: null,

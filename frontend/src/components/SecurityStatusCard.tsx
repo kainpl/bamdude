@@ -4,18 +4,6 @@ import { Shield, ShieldCheck, ShieldOff, AlertTriangle, XCircle, Loader2 } from 
 import { api } from '../api/client';
 import type { EncryptionStatus } from '../api/client';
 import { Card, CardContent, CardHeader } from './Card';
-import { registerSettingsSearch } from '../lib/settingsSearch';
-
-// Cross-tab search registration so this card surfaces in
-// Settings → Search results under the users → security sub-tab.
-registerSettingsSearch({
-  labelKey: 'settings.encryption.title',
-  labelFallback: 'MFA Encryption Status',
-  tab: 'users',
-  subTab: 'security',
-  keywords: 'mfa encryption status security backup totp oidc fernet',
-  anchor: 'card-mfa-encryption',
-});
 
 /**
  * Read-only status card showing the at-rest encryption state for

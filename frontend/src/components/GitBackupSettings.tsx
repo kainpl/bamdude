@@ -539,10 +539,10 @@ function GitBackupSettingsContent() {
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      {/* Left Column - Git Backup */}
+    <div className="space-y-4">
+      {/* Git Backup */}
       <div className="space-y-4">
-        <Card>
+        <Card id="card-git-backup">
           <CardHeader>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -972,7 +972,7 @@ function GitBackupSettingsContent() {
 
         {/* Backup History - only show if configured and has logs */}
         {logs && logs.length > 0 && (
-          <Card>
+          <Card id="card-backup-history">
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -1035,9 +1035,9 @@ function GitBackupSettingsContent() {
         )}
       </div>
 
-      {/* Right Column - Local Backup */}
+      {/* Local Backup */}
       <div className="space-y-4">
-        <Card>
+        <Card id="card-local-backup">
           <CardHeader>
             <div className="flex items-center gap-2">
               <Database className="w-5 h-5 text-gray-400" />
@@ -1166,7 +1166,7 @@ function GitBackupSettingsContent() {
         </Card>
 
         {/* Scheduled Local Backups (#884) */}
-        <Card>
+        <Card id="card-scheduled-backup">
           <CardHeader>
             <div className="flex items-center gap-2">
               <Clock className="w-5 h-5 text-bambu-green" />

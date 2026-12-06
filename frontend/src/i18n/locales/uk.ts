@@ -3772,6 +3772,8 @@ export default {
       emailAuth: 'Email автентифікація',
       ldap: 'LDAP',
       security: 'Безпека',
+      twoFa: 'Двофакторна (2FA)',
+      oidc: 'SSO / OIDC',
       queueDispatch: 'Черга та відправлення',
       cloudLink: 'Cloud Link'
     },
@@ -4564,6 +4566,23 @@ export default {
     search: {
       placeholder: 'Пошук у налаштуваннях…',
       noResults: 'Нічого не знайдено'
+    },
+    tree: {
+      label: 'Розділи налаштувань',
+      breadcrumb: 'Де ви в налаштуваннях',
+      expand: 'Розгорнути',
+      collapse: 'Згорнути',
+      clearSearch: 'Очистити пошук',
+      moreMatches_one: 'ще {{count}} збіг',
+      moreMatches_few: 'ще {{count}} збіги',
+      moreMatches_many: 'ще {{count}} збігів',
+      moreMatches_other: 'ще {{count}} збігу',
+      languageAndFormats: 'Мова та формати',
+      slicerConfiguration: 'Слайсер',
+      plugStallReminder: 'Попередження про завислу розетку',
+      plugList: 'Розетки',
+      apiKeyList: 'Ключі',
+      cameraSetup: 'Перегляд і камери'
     },
     systemDefault: 'Системне значення',
     archiveSettings: 'Налаштування архіву',

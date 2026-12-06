@@ -350,7 +350,7 @@ describe('SettingsPage', () => {
       render(<SettingsPage />);
 
       await waitFor(() => {
-        expect(screen.getByText('Updates')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Updates' })).toBeInTheDocument();
         expect(screen.getByText('Check for updates')).toBeInTheDocument();
         expect(screen.getByText('Check printer firmware')).toBeInTheDocument();
       });
@@ -441,10 +441,10 @@ describe('SettingsPage', () => {
       render(<SettingsPage />);
 
       await user.click(await screen.findByRole('button', { name: 'Slicing' }));
-      expect(await screen.findByText('Slice settings')).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: 'Slice settings' })).toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: 'Printing' }));
-      expect(screen.queryByText('Slice settings')).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Slice settings' })).not.toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: 'General' }));
       await screen.findByText('Date Format');
@@ -465,7 +465,7 @@ describe('SettingsPage', () => {
 
       await waitFor(() => {
         // Network tab contains MQTT Publishing section
-        expect(screen.getByText('MQTT Publishing')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'MQTT Publishing' })).toBeInTheDocument();
       });
     });
 
@@ -494,7 +494,7 @@ describe('SettingsPage', () => {
 
       // Click the tab button (not the mobile dropdown option)
       const notificationButtons = screen.getAllByText('Notifications');
-      const tabButton = notificationButtons.find(el => el.tagName === 'BUTTON') || notificationButtons[0];
+      const tabButton = notificationButtons.map(el => el.closest('button')).find(Boolean) || notificationButtons[0];
       await user.click(tabButton);
 
       await waitFor(() => {
@@ -513,7 +513,7 @@ describe('SettingsPage', () => {
       await user.click(screen.getAllByText('Filament')[0]);
 
       await waitFor(() => {
-        expect(screen.getByText('AMS Display Thresholds')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'AMS Display Thresholds' })).toBeInTheDocument();
       });
     });
   });
@@ -527,7 +527,7 @@ describe('SettingsPage', () => {
         return HttpResponse.json({ id: 51, ...submitted, key: 'bd_synthetic_test_key' });
       }));
       render(<SettingsPage />);
-      const tab = (await screen.findAllByText('API Keys')).find((element) => element.tagName === 'BUTTON');
+      const tab = (await screen.findAllByText('API Keys')).map((element) => element.closest('button')).find(Boolean);
       await user.click(tab!);
       await user.click(await screen.findByRole('button', { name: 'Create Key' }));
       await user.click(screen.getByRole('button', { name: 'MCP: diagnostics' }));
@@ -548,7 +548,7 @@ describe('SettingsPage', () => {
         return HttpResponse.json({ id: 52, ...submitted, key: 'bd_synthetic_test_key' });
       }));
       render(<SettingsPage />);
-      const tab = (await screen.findAllByText('API Keys')).find((element) => element.tagName === 'BUTTON');
+      const tab = (await screen.findAllByText('API Keys')).map((element) => element.closest('button')).find(Boolean);
       await user.click(tab!);
       await user.click(await screen.findByRole('button', { name: 'Create Key' }));
       const personal = screen.getByRole('checkbox', { name: /Allow personal data/ });
@@ -623,7 +623,7 @@ describe('SettingsPage', () => {
       await waitFor(() => {
         expect(screen.getAllByText('API Keys').length).toBeGreaterThan(0);
       });
-      const tabButton = screen.getAllByText('API Keys').find((el) => el.tagName === 'BUTTON');
+      const tabButton = screen.getAllByText('API Keys').map((el) => el.closest('button')).find(Boolean);
       expect(tabButton).toBeDefined();
       await user.click(tabButton!);
 
@@ -683,7 +683,7 @@ describe('SettingsPage', () => {
     const openTab = async (label: string) => {
       const user = userEvent.setup();
       const tab = await waitFor(() => {
-        const buttons = screen.getAllByText(label).filter((el) => el.tagName === 'BUTTON');
+        const buttons = screen.getAllByText(label).map((el) => el.closest('button')).filter((el): el is HTMLButtonElement => !!el);
         expect(buttons.length).toBeGreaterThan(0);
         return buttons[0];
       });
@@ -799,7 +799,7 @@ describe('SettingsPage', () => {
       const tabButton = await waitFor(() => {
         const buttons = screen
           .getAllByText('Camera')
-          .filter((el) => el.tagName === 'BUTTON');
+          .map((el) => el.closest('button')).filter((el): el is HTMLButtonElement => !!el);
         expect(buttons.length).toBeGreaterThan(0);
         return buttons[0];
       });
@@ -1214,7 +1214,7 @@ describe('SettingsPage', () => {
     const openFilamentTab = async (user: ReturnType<typeof userEvent.setup>) => {
       render(<SettingsPage />);
       const tab = await waitFor(() => {
-        const buttons = screen.getAllByText('Filament').filter((el) => el.tagName === 'BUTTON');
+        const buttons = screen.getAllByText('Filament').map((el) => el.closest('button')).filter((el): el is HTMLButtonElement => !!el);
         expect(buttons.length).toBeGreaterThan(0);
         return buttons[0];
       });
@@ -1262,7 +1262,7 @@ describe('SettingsPage', () => {
   describe('Camera tab', () => {
     const tabButton = async (label: string) =>
       waitFor(() => {
-        const buttons = screen.getAllByText(label).filter((el) => el.tagName === 'BUTTON');
+        const buttons = screen.getAllByText(label).map((el) => el.closest('button')).filter((el): el is HTMLButtonElement => !!el);
         expect(buttons.length).toBeGreaterThan(0);
         return buttons[0];
       });
@@ -1299,7 +1299,7 @@ describe('SettingsPage', () => {
     it('leaves no camera card on Printing', async () => {
       render(<SettingsPage />);
       await openTab('Printing');
-      await screen.findByText('Saved Print Profiles', {}, { timeout: 5000 });
+      await screen.findByRole('heading', { name: 'Saved Print Profiles' }, { timeout: 5000 });
       expect(screen.queryByText('Camera View Mode')).not.toBeInTheDocument();
       expect(screen.queryByText('Other cameras')).not.toBeInTheDocument();
     }, 15000);
@@ -1350,14 +1350,18 @@ describe('SettingsPage', () => {
       const user = userEvent.setup();
       render(<SettingsPage />);
       const search = await screen.findByPlaceholderText(/search/i);
+      const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+      /** The page a search hit is listed under: the row of the list item around its own. */
+      const pageOf = (hit: HTMLElement) => hit.closest('li')!.parentElement!.closest('li')!.querySelector(':scope > div > button:last-of-type')!;
       await user.type(search, 'overlay');
-      const hit = (await screen.findAllByText('Streaming Overlay')).map((el) => el.closest('button')).find(Boolean)!;
-      expect(within(hit).getByText('Camera')).toBeInTheDocument();
+      const hit = await within(nav).findByRole('button', { name: 'Streaming Overlay' });
+      expect(pageOf(hit)).toHaveTextContent('Camera');
       await user.click(hit);
       expect(await screen.findByRole('heading', { name: 'Streaming Overlay' })).toBeInTheDocument();
+      await user.clear(search);
       await user.type(search, 'token');
-      const tokens = (await screen.findAllByText('Camera and monitor tokens')).map((el) => el.closest('button')).find(Boolean)!;
-      expect(within(tokens).getByText('Camera')).toBeInTheDocument();
+      const tokens = await within(nav).findByRole('button', { name: 'Camera and monitor tokens' });
+      expect(pageOf(tokens)).toHaveTextContent('Camera');
     }, 15000);
 
     it('a settings reader with no camera right still sees the tab and its camera card, but no door to create a token', async () => {

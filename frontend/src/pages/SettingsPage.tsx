@@ -1,6 +1,6 @@
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import { NumberInput } from '../components/NumberInput';
-import { Loader2, Archive, MapPin, Plus, Plug, AlertTriangle, RotateCcw, Bell, Download, RefreshCw, ExternalLink, Globe, Droplets, Thermometer, FileText, Edit2, Send, CheckCircle, XCircle, History, Trash2, Zap, TrendingUp, Calendar, DollarSign, Power, PowerOff, Key, Copy, Database, X, Shield, Printer, Cylinder, Wifi, Home, Video, Users, Lock, ChevronDown, Save, Mail, Flame, Code, Pencil, ScanEye, Sparkles, MonitorPlay, Tag, Clock, ListOrdered, Lightbulb } from 'lucide-react';
+import { Loader2, Archive, MapPin, Plus, Plug, AlertTriangle, RotateCcw, Bell, Download, RefreshCw, ExternalLink, Globe, Droplets, Thermometer, FileText, Edit2, Send, CheckCircle, XCircle, History, Trash2, Zap, TrendingUp, Calendar, DollarSign, Power, PowerOff, Key, Copy, Database, X, Shield, Printer, Wifi, Home, Video, Users, Lock, ChevronDown, ChevronRight, Save, Mail, Flame, Code, Pencil, ScanEye, Sparkles, MonitorPlay, Tag, Clock, ListOrdered } from 'lucide-react';
 import { availableEngines, hasEngineChoice, resolveEngine, type SliceEngineId } from '../lib/sliceEngines';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -72,9 +72,10 @@ import { defaultNavItems, getDefaultView, setDefaultView } from '../components/L
 import { availableLanguages } from '../i18n';
 import { useToast } from '../contexts/ToastContext';
 import { useTheme, type ThemeStyle, type DarkBackground, type LightBackground, type ThemeAccent } from '../contexts/ThemeContext';
-import { useState, useEffect, useId, useRef, useCallback, useMemo } from 'react';
-import { Palette, Search, Settings } from 'lucide-react';
-import { registerSettingsSearch, getSettingsSearchEntries } from '../lib/settingsSearch';
+import { useState, useEffect, useId, useRef, useCallback, useMemo, type ReactNode } from 'react';
+import { Palette, Settings } from 'lucide-react';
+import { SettingsNav, type SettingsLocation, type SettingsTarget } from '../components/settings/tree/SettingsNav';
+import { DEFAULT_SUB_PAGE, isSettingsPage, isSubPageOf, nodeByAnchor, SETTINGS_TREE, type FilamentSubPage, type NotificationsSubPage, type SettingsAccess, type SettingsTreeNode, type UsersSubPage } from '../components/settings/tree/settingsTree';
 import { mcpKeyPreset } from '../lib/mcpKeyPreset';
 import { ADMIN_SETTING_FIELDS } from '../lib/adminSettings';
 import { SlicerHealthIndicator } from '../components/SlicerHealthIndicator';
@@ -94,54 +95,8 @@ import { adoptUntouchedServerChanges } from '../utils/settingsReconcile';
 import { invalidateOrderViews, invalidateQueueViews } from '../utils/queryInvalidation';
 import { summarizePlugEnergy } from '../utils/plugEnergySummary';
 
-const validTabs = ['general', 'slicing', 'printing', 'camera', 'filament', 'notifications', 'plugs', 'network', 'wled', 'virtual-printer', 'apikeys', 'failure-detection', 'users', 'backup'] as const;
-type TabType = typeof validTabs[number];
-type UsersSubTab = 'users' | 'email' | 'ldap' | 'twofa' | 'oidc' | 'security' | 'printer-access';
-/** ⚠️ Everything about labels lives under `marking` — the designs AND the
- *  printers that put them on stock. Splitting the two put half the answer
- *  under Printing, beside bed levelling, which is not the question anybody
- *  has when they are looking for it. */
-type FilamentSubTab = 'general' | 'marking';
-
 // The server's rule for a price sensor (schemas/settings.py ENERGY_PRICE_ENTITY_PATTERN, never empty here).
 const PRICE_ENTITY_PATTERN = /^(sensor|input_number|number)\.[a-z0-9_]+$/;
-
-/** The cards of the Camera tab that an address can name (`#card-…`). */
-const CAMERA_CARD_IDS = ['card-camera', 'card-camera-tokens', 'card-stream-overlay'];
-
-// Module-level search registry. Tab-level entries only — see lib/settingsSearch.ts
-// for the design note. Adding a narrower `anchor="card-xyz"` entry + id on the
-// target Card is the upgrade path when keyword searches miss something.
-registerSettingsSearch({ labelKey: 'settings.tabs.general', tab: 'general', keywords: 'general language date time format printer model cards appearance theme dark light archive auto save thumbnails currency cost kwh price file manager disk updates version firmware beta sidebar links navigation dispatch note supplier requisites iban documents', anchor: 'tab-general' });
-registerSettingsSearch({ labelKey: 'settings.tabs.slicing', tab: 'slicing', keywords: 'slicing slicer sidecar orcaslicer bambu studio url api preset profile slice engine open desktop stall timeout', anchor: 'tab-slicing' });
-registerSettingsSearch({ labelKey: 'settings.preferredSlicer', tab: 'slicing', keywords: 'preferred slicer orcaslicer bambu studio desktop open in slicer slice engine', anchor: 'card-slicer-configuration' });
-registerSettingsSearch({ labelKey: 'settings.useSlicerApi', tab: 'slicing', keywords: 'server side slicing sidecar api url health timeout orcaslicer bambu studio', anchor: 'card-slicer-configuration' });
-registerSettingsSearch({ labelKey: 'settings.pipelines.title', tab: 'slicing', keywords: 'saved slice settings pipeline preset printer process filament bed', anchor: 'card-slicer-pipelines' });
-registerSettingsSearch({ labelKey: 'settings.tabs.printing', tab: 'printing', keywords: 'printing bed leveling flow calibration vibration first layer timelapse staggered batch delay start group plate clear confirm auto queue printer order any model print hours idle priority gcode injection farmloop swapmod autoclear drying presets temperature humidity ams ftp retry upload eta forecast file transfer allowance', anchor: 'tab-printing' });
-registerSettingsSearch({ labelKey: 'printOptionsPrefs.cardTitle', labelFallback: 'Saved Print Profiles', tab: 'printing', keywords: 'print options profile preferences saved per user model toggles bed leveling flow timelapse mesh swap macros copy', anchor: 'card-print-options-prefs' });
-registerSettingsSearch({ labelKey: 'labelEditor.title', tab: 'filament', subTab: 'marking', keywords: 'label template design editor sticker niimbot barcode qr code placeholder print printer bridge cassette', anchor: 'card-label-designs' });
-registerSettingsSearch({ labelKey: 'labelSheets.title', tab: 'filament', subTab: 'marking', keywords: 'sheet sheets avery paper page grid columns rows margin gap label stickers a4 a5 letter', anchor: 'card-label-sheets' });
-registerSettingsSearch({ labelKey: 'settings.tabs.filament', tab: 'filament', keywords: 'filament checks warning runout remaining print modal custom mapping ams thresholds humidity temperature history retention spoolman tracking inventory sync remote integration spool catalog color catalog brand material import export', anchor: 'tab-filament' });
-registerSettingsSearch({ labelKey: 'settings.tabs.notifications', tab: 'notifications', keywords: 'notifications providers telegram discord email webhook ntfy pushover home assistant message templates notification text edit digest log viewer', anchor: 'tab-notifications' });
-registerSettingsSearch({ labelKey: 'settings.tabs.smartPlugs', tab: 'plugs', keywords: 'smart plugs sensors датчики Zigbee Home Assistant storage температура вологість energy power automation tapo kasa tplink shelly tasmota discovery kwh monitoring', anchor: 'tab-plugs' });
-registerSettingsSearch({ labelKey: 'settings.tabs.network', tab: 'network', keywords: 'network external url reverse proxy public notification link ftp retry upload retries backoff home assistant ha hass mqtt publishing broker topic integration prometheus metrics grafana monitoring bearer token', anchor: 'tab-network' });
-registerSettingsSearch({ labelKey: 'settings.tabs.cloudLink', tab: 'network', keywords: 'cloud link portal remote pairing publish', anchor: 'card-cloud-link' });
-registerSettingsSearch({ labelKey: 'settings.tabs.virtualPrinter', tab: 'virtual-printer', keywords: 'virtual printer proxy archive slicer bambustudio orcaslicer ip bind port', anchor: 'tab-virtual-printer' });
-registerSettingsSearch({ labelKey: 'settings.tabs.apiKeys', tab: 'apikeys', keywords: 'api keys create permission scope webhook endpoint post http browser documentation test token bearer', anchor: 'tab-apikeys' });
-registerSettingsSearch({ labelKey: 'settings.mcp.title', tab: 'apikeys', keywords: 'mcp ai assistant codex claude chatgpt skill plugin', anchor: 'card-mcp' });
-registerSettingsSearch({ labelKey: 'settings.tabs.camera', tab: 'camera', keywords: 'camera cameras view mode window overlay embedded chamber light external video stream rtsp mjpeg usb snapshot rotation other standalone room', anchor: 'card-camera' });
-registerSettingsSearch({ labelKey: 'cameraTokens.title', tab: 'camera', keywords: 'camera token long-lived home assistant frigate kiosk stream bblt cam wall status monitor tv', anchor: 'card-camera-tokens' });
-registerSettingsSearch({ labelKey: 'streamOverlay.builder.title', labelFallback: 'Streaming Overlay', tab: 'camera', keywords: 'streaming overlay obs browser source stream url token logo', anchor: 'card-stream-overlay' });
-registerSettingsSearch({ labelKey: 'settings.tabs.failureDetection', labelFallback: 'Failure Detection', tab: 'failure-detection', keywords: 'failure detection ai ml obico octoeverywhere spaghetti detect monitoring', anchor: 'card-fd-ml' });
-registerSettingsSearch({ labelKey: 'failureDetection.perPrinterTitle', labelFallback: 'Per-Printer Settings', tab: 'failure-detection', keywords: 'failure detection per printer enable per-printer sensitivity', anchor: 'card-fd-perprinter' });
-registerSettingsSearch({ labelKey: 'failureDetection.statusTitle', labelFallback: 'Detection Status', tab: 'failure-detection', keywords: 'failure detection status running connection', anchor: 'card-fd-status' });
-registerSettingsSearch({ labelKey: 'failureDetection.historyTitle', labelFallback: 'Detection History', tab: 'failure-detection', keywords: 'failure detection history log events', anchor: 'card-fd-history' });
-registerSettingsSearch({ labelKey: 'settings.tabs.users', tab: 'users', subTab: 'users', keywords: 'users accounts list groups roles permissions administrators operators viewers current user profile password change', anchor: 'tab-users-users' });
-registerSettingsSearch({ labelKey: 'settings.sessionPolicy.title', labelFallback: 'Session Policy', tab: 'users', subTab: 'users', keywords: 'session timeout expiry logout remember me jwt token lifetime', anchor: 'card-session-policy' });
-registerSettingsSearch({ labelKey: 'settings.email.smtpSettings', labelFallback: 'SMTP Configuration', tab: 'users', subTab: 'email', keywords: 'smtp email send server port password auth starttls ssl', anchor: 'tab-users-email' });
-registerSettingsSearch({ labelKey: 'settings.ldap.title', labelFallback: 'LDAP Authentication', tab: 'users', subTab: 'ldap', keywords: 'ldap active directory ad authentication bind dn search base group mapping', anchor: 'tab-users-ldap' });
-registerSettingsSearch({ labelKey: 'settings.printerAccess.title', labelFallback: 'Printer access', tab: 'users', subTab: 'printer-access', keywords: 'printer access limit group team printers locations who has access restrict', anchor: 'tab-users-printer-access' });
-registerSettingsSearch({ labelKey: 'settings.tabs.backup', tab: 'backup', keywords: 'backup github gitlab restore download cloud sync profiles archives schedule', anchor: 'tab-backup' });
 
 const STORAGE_CATEGORY_COLORS: Record<string, string> = {
   database: 'bg-blue-600',
@@ -178,123 +133,10 @@ const STORAGE_FALLBACK_COLORS = [
 const getStorageColor = (key: string, index: number) =>
   STORAGE_CATEGORY_COLORS[key] || STORAGE_FALLBACK_COLORS[index % STORAGE_FALLBACK_COLORS.length];
 
-// Maps internal tab id to the actual i18n key under `settings.tabs.*`.
-// BamDude uses camelCase keys in locales (smartPlugs / apiKeys / virtualPrinter)
-// while the internal tab ids use kebab / shortened forms.
-const TAB_I18N_KEY: Record<TabType, string> = {
-  general: 'general',
-  slicing: 'slicing',
-  printing: 'printing',
-  camera: 'camera',
-  filament: 'filament',
-  notifications: 'notifications',
-  plugs: 'smartPlugs',
-  network: 'network',
-  wled: 'wled',
-  'virtual-printer': 'virtualPrinter',
-  apikeys: 'apiKeys',
-  'failure-detection': 'failureDetection',
-  users: 'users',
-  backup: 'backup',
-};
-
-interface SettingsSearchBarProps {
-  onSelect: (entry: ReturnType<typeof getSettingsSearchEntries>[number]) => void;
-}
-
-function SettingsSearchBar({ onSelect }: SettingsSearchBarProps) {
-  const { t } = useTranslation();
-  const [query, setQuery] = useState('');
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  // WLED (N02) is a printers:update tab: it is not searchable without that right.
-  const { hasPermission, loading: authLoading } = useAuth();
-  const canManageWled = !authLoading && hasPermission('printers:update');
-  const allEntries = useMemo(
-    () => getSettingsSearchEntries().filter((entry) => entry.tab !== 'wled' || canManageWled),
-    [canManageWled],
-  );
-
-  const labelFor = useCallback(
-    (entry: ReturnType<typeof getSettingsSearchEntries>[number]) => {
-      const translated = t(entry.labelKey, { defaultValue: '' });
-      return translated || entry.labelFallback || entry.labelKey;
-    },
-    [t]
-  );
-
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    return allEntries
-      .filter((e) => {
-        const label = labelFor(e).toLowerCase();
-        return label.includes(q) || e.keywords.toLowerCase().includes(q);
-      })
-      .slice(0, 12);
-  }, [query, allEntries, labelFor]);
-
-  useEffect(() => {
-    const onClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onClickOutside);
-    return () => document.removeEventListener('mousedown', onClickOutside);
-  }, []);
-
-  return (
-    <div ref={containerRef} className="relative w-full sm:w-72">
-      <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-bambu-gray" />
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          placeholder={t('settings.search.placeholder')}
-          className="w-full bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg pl-9 pr-3 py-2 text-sm text-white placeholder-bambu-gray focus:outline-none focus:border-bambu-green"
-        />
-      </div>
-      {open && query.trim() && (
-        <div className="absolute right-0 mt-1 w-full sm:w-80 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg shadow-lg max-h-80 overflow-y-auto z-20">
-          {results.length === 0 ? (
-            <div className="px-3 py-2 text-sm text-bambu-gray">{t('settings.search.noResults')}</div>
-          ) : (
-            results.map((entry) => (
-              <button
-                key={entry.anchor}
-                type="button"
-                onClick={() => {
-                  onSelect(entry);
-                  setQuery('');
-                  setOpen(false);
-                }}
-                className="w-full text-left px-3 py-2 text-sm text-white hover:bg-bambu-dark-tertiary"
-              >
-                <div className="font-medium">{labelFor(entry)}</div>
-                <div className="text-xs text-bambu-gray truncate">
-                  {t(`settings.tabs.${TAB_I18N_KEY[entry.tab]}`, { defaultValue: entry.tab })}
-                  {entry.subTab ? ` › ${entry.subTab}` : ''}
-                </div>
-              </button>
-            ))
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function SettingsPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const { t, i18n } = useTranslation();
   const { showToast } = useToast();
   const { authEnabled, user, isAdmin, hasPermission, loading: authLoading } = useAuth();
@@ -334,59 +176,64 @@ export function SettingsPage() {
   const [editingProvider, setEditingProvider] = useState<NotificationProvider | null>(null);
   const [editingTemplate, setEditingTemplate] = useState<NotificationTemplate | null>(null);
   const [showLogViewer, setShowLogViewer] = useState(false);
-  const [notifSubTab, setNotifSubTab] = useState<'providers' | 'templates'>('providers');
   const [defaultView, setDefaultViewState] = useState<string>(getDefaultView());
 
-  // Initialize tab from URL params (handle legacy ?tab=email → users tab + email sub-tab)
+  // Where the reader is: a page of the tree (the old tab) and, on the pages
+  // that have them, a sub-page. The address holds it — `?tab=<page>&sub=<sub>`,
+  // and `#<section id>` for a section — so a link opens the same place.
+  // Legacy: `?tab=email` is the Email sub-page of Authentication; an address
+  // whose hash names a section opens that section's page, whatever tab it says
+  // (the camera cards used to live under Printing and API Keys).
   const tabParam = searchParams.get('tab');
-  const isLegacyEmailTab = tabParam === 'email';
-  // The camera cards used to sit under Printing and API Keys. An address that
-  // names one of them by its id opens the Camera tab, whatever tab it says.
-  const linksToCameraCard = CAMERA_CARD_IDS.includes(window.location.hash.slice(1));
-  const initialTab = isLegacyEmailTab ? 'users' : linksToCameraCard ? 'camera' : (tabParam && validTabs.includes(tabParam as TabType) ? tabParam as TabType : 'general');
-  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
+  const subParam = searchParams.get('sub');
+  const hashNode = nodeByAnchor(window.location.hash.slice(1));
+  const initialLocation: SettingsLocation = tabParam === 'email'
+    ? { page: 'users', sub: 'email' }
+    : hashNode
+      ? { page: hashNode.page, sub: hashNode.sub }
+      : isSettingsPage(tabParam)
+        ? { page: tabParam, sub: isSubPageOf(tabParam, subParam) ? subParam : undefined }
+        : { page: 'general' };
+  const [location, setLocation] = useState<SettingsLocation>(initialLocation);
+  const [target, setTarget] = useState<SettingsTarget | null>(
+    hashNode?.kind === 'section' ? { anchor: hashNode.anchor, nonce: 0 } : null,
+  );
+  const clearTarget = useCallback(() => setTarget(null), []);
+  const activeTab = location.page;
+  const usersSubTab: UsersSubPage = activeTab === 'users' && location.sub ? location.sub as UsersSubPage : 'users';
+  const filamentSubTab: FilamentSubPage = activeTab === 'filament' && location.sub ? location.sub as FilamentSubPage : 'general';
+  const notifSubTab: NotificationsSubPage = activeTab === 'notifications' && location.sub ? location.sub as NotificationsSubPage : 'providers';
   // N62: ``?tab=users&sub=printer-access&printer=<id>`` — a printer card's "Who has access" opens here.
   const accessPrinterParam = Number(searchParams.get('printer'));
-  const accessPrinterId = searchParams.get('sub') === 'printer-access' && accessPrinterParam > 0 ? accessPrinterParam : null;
-  const [usersSubTab, setUsersSubTab] = useState<UsersSubTab>(
-    isLegacyEmailTab ? 'email' : tabParam === 'users' && searchParams.get('sub') === 'printer-access' ? 'printer-access' : 'users',
-  );
-  const [filamentSubTab, setFilamentSubTab] = useState<FilamentSubTab>('general');
+  const accessPrinterId = subParam === 'printer-access' && accessPrinterParam > 0 ? accessPrinterParam : null;
 
-  // Update URL when tab changes
-  const handleTabChange = (tab: TabType) => {
-    setActiveTab(tab);
-    if (tab === 'users') {
-      setUsersSubTab('users');
-    }
-    if (tab === 'general') {
-      searchParams.delete('tab');
-    } else {
-      searchParams.set('tab', tab);
-    }
-    setSearchParams(searchParams, { replace: true });
+  /** Opens a place in the tree: its page, then its section or one of its texts. */
+  const openSettings = (next: SettingsLocation, anchor?: string, text?: string) => {
+    const sub = next.sub && next.sub !== DEFAULT_SUB_PAGE[next.page] ? next.sub : undefined;
+    setLocation({ page: next.page, sub });
+    setTarget((previous) => ({ anchor, text, nonce: (previous?.nonce ?? 0) + 1 }));
+    const params = new URLSearchParams(searchParams);
+    if (next.page === 'general') params.delete('tab');
+    else params.set('tab', next.page);
+    if (sub) params.set('sub', sub);
+    else params.delete('sub');
+    if (sub !== 'printer-access') params.delete('printer');
+    const search = params.toString();
+    navigate({ search: search ? `?${search}` : '', hash: anchor && anchor.startsWith('card-') ? anchor : '' }, { replace: true });
   };
+  const openNode = (node: SettingsTreeNode, text?: string) =>
+    openSettings({ page: node.page, sub: node.sub }, node.kind === 'section' ? node.anchor : undefined, text);
+  const handleTabChange = (page: SettingsLocation['page']) => openSettings({ page });
+  const openCameraCard = (cardId: string) => openSettings({ page: 'camera' }, cardId);
 
-  // A WLED tab the reader may not use (a deep link, or the right revoked meanwhile) goes back to General.
+  // A WLED page the reader may not use (a deep link, or the right revoked meanwhile) goes back to General.
   useEffect(() => {
     if (!authLoading && activeTab === 'wled' && !canManageWled) handleTabChange('general');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, activeTab, canManageWled]);
 
-  // The card an address or a pointer asked for, scrolled to once it is drawn
-  // (the tab renders only after the settings arrive).
-  const [pendingCard, setPendingCard] = useState<string | null>(linksToCameraCard ? window.location.hash.slice(1) : null);
-  const openCameraCard = (cardId: string) => {
-    handleTabChange('camera');
-    setPendingCard(cardId);
-  };
-  useEffect(() => {
-    if (!pendingCard || activeTab !== 'camera') return;
-    const card = document.getElementById(pendingCard);
-    if (!card) return; // not drawn yet: the settings are still loading
-    card.scrollIntoView?.({ block: 'start' });
-    setPendingCard(null);
-  }, [pendingCard, activeTab, localSettings]);
+  const settingsAccess = useMemo<SettingsAccess>(() => ({ isAdmin, hasPermission }), [isAdmin, hasPermission]);
+  const contentRef = useRef<HTMLDivElement>(null);
   const [showCreateAPIKey, setShowCreateAPIKey] = useState(false);
   const [newAPIKeyName, setNewAPIKeyName] = useState('');
   const [newAPIKeyPermissions, setNewAPIKeyPermissions] = useState({
@@ -1851,234 +1698,87 @@ export function SettingsPage() {
     updatePrinterMutation.mutate({ id: printerId, data });
   };
 
-  // ⚠️ Title, search and the tab bar are drawn before the settings arrive.
-  // The gate below used to replace the whole page with a spinner, so the tabs
-  // — which are local state and need nothing from the server — went with it,
-  // and a slow settings query looked like a page that had failed to open.
-  const pageChrome = (
-    <>
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold text-white flex items-center gap-3"><Settings className="w-6 h-6 text-bambu-green" />{t('settings.title')}</h1>
-            <p className="text-sm text-bambu-gray">{t('settings.configureBamdude')}</p>
-          </div>
-          <SettingsSearchBar
-            onSelect={(entry) => {
-              handleTabChange(entry.tab);
-              // ⚠️ Sub-tabs are not all on the same tab any more. Routing every
-              // one to the users setter left a search hit landing on the right
-              // tab and the wrong section of it.
-              if (entry.subTab === 'marking') setFilamentSubTab('marking');
-              else if (entry.subTab) setUsersSubTab(entry.subTab);
-            }}
-          />
-        </div>
+  const countBadge = (count: number | undefined) =>
+    count ? <span className="text-xs bg-bambu-dark-tertiary px-1.5 py-0.5 rounded-full">{count}</span> : null;
+  const statusDot = (on: boolean) => <span className={`w-2 h-2 rounded-full ${on ? 'bg-green-400' : 'bg-gray-500'}`} />;
+  const navBadges: Partial<Record<string, ReactNode>> = {
+    notifications: countBadge(notificationProviders?.length),
+    plugs: countBadge(smartPlugs?.length),
+    network: statusDot(!!mqttStatus?.enabled),
+    'virtual-printer': statusDot(!!virtualPrinterRunning),
+    apikeys: countBadge(apiKeys?.length),
+    'failure-detection': statusDot(!!obicoActive),
+    users: authEnabled ? statusDot(true) : null,
+    'users/email': advancedAuthStatus?.advanced_auth_enabled ? statusDot(true) : null,
+    'users/ldap': isAdmin && hasPermission('users:create') && ldapStatus?.ldap_enabled ? statusDot(true) : null,
+    backup: statusDot(!!(cloudAuthStatus?.is_authenticated && gitBackupStatus?.configured && gitBackupStatus?.enabled)),
+  };
 
-        {/* Tab Navigation */}
-        <div className="flex flex-wrap gap-1 mb-4 border-b border-bambu-dark-tertiary">
-          <button
-            onClick={() => handleTabChange('general')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
-              activeTab === 'general'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            {t('settings.tabs.general')}
-          </button>
-          <button
-            onClick={() => handleTabChange('slicing')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              activeTab === 'slicing'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <ScanEye className="w-4 h-4" />
-            {t('settings.tabs.slicing')}
-          </button>
-          <button
-            onClick={() => handleTabChange('printing')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              activeTab === 'printing'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <Printer className="w-4 h-4" />
-            {t('settings.tabs.printing')}
-          </button>
-          <button
-            onClick={() => handleTabChange('camera')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              activeTab === 'camera'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <Video className="w-4 h-4" />
-            {t('settings.tabs.camera')}
-          </button>
-          <button
-            onClick={() => handleTabChange('filament')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              activeTab === 'filament'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <Cylinder className="w-4 h-4" />
-            {t('settings.tabs.filament')}
-          </button>
-          <button
-            onClick={() => handleTabChange('notifications')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              activeTab === 'notifications'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <Bell className="w-4 h-4" />
-            {t('settings.tabs.notifications')}
-            {notificationProviders && notificationProviders.length > 0 && (
-              <span className="text-xs bg-bambu-dark-tertiary px-1.5 py-0.5 rounded-full">
-                {notificationProviders.length}
+  // The page, its sub-page — what the content below is.
+  const breadcrumb = (() => {
+    const page = SETTINGS_TREE.find((node) => node.page === location.page);
+    const sub = location.sub ? page?.children?.find((node) => node.kind === 'page' && node.sub === location.sub) : undefined;
+    return [page, sub].filter((node): node is SettingsTreeNode => !!node);
+  })();
+
+  // ⚠️ Title, the tree and its search are drawn before the settings arrive.
+  // The gate below used to replace the whole page with a spinner, so the
+  // navigation — local state that needs nothing from the server — went with
+  // it, and a slow settings query looked like a page that had failed to open.
+  const renderShell = (content: ReactNode) => (
+    <div className="p-4">
+      <div className="mb-4">
+        <h1 className="text-2xl font-bold text-white flex items-center gap-3"><Settings className="w-6 h-6 text-bambu-green" />{t('settings.title')}</h1>
+        <p className="text-sm text-bambu-gray">{t('settings.configureBamdude')}</p>
+      </div>
+      <div className="flex flex-col lg:flex-row lg:items-start gap-4 lg:gap-6">
+        {/* The tree keeps its width. Up to Full HD the cards stand in one column of
+            at most 64rem; on a wider monitor (2K, 4K) the column takes the rest of
+            the room rather than leaving it empty. */}
+        <aside className="lg:w-72 lg:shrink-0 lg:sticky lg:top-[calc(var(--app-top)+1rem)] lg:max-h-[calc(100dvh-var(--app-top)-2rem)] flex flex-col min-h-0">
+          <SettingsNav
+            access={settingsAccess}
+            location={location}
+            onNavigate={openNode}
+            contentRef={contentRef}
+            target={target}
+            onTargetReached={clearTarget}
+            badges={navBadges}
+          />
+        </aside>
+        <div ref={contentRef} className="min-w-0 flex-1 max-w-5xl 3xl:max-w-none space-y-4">
+          <nav aria-label={t('settings.tree.breadcrumb')} className="hidden lg:flex items-center gap-1.5 text-sm text-bambu-gray">
+            {breadcrumb.map((node, index) => (
+              <span key={node.key} className="flex items-center gap-1.5">
+                {index > 0 && <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />}
+                {index < breadcrumb.length - 1 ? (
+                  <button type="button" className="hover:text-white" onClick={() => openNode(node)}>
+                    {t(node.labelKey, { defaultValue: node.labelFallback ?? node.labelKey })}
+                  </button>
+                ) : (
+                  <span className="text-gray-900 dark:text-white font-medium">{t(node.labelKey, { defaultValue: node.labelFallback ?? node.labelKey })}</span>
+                )}
               </span>
-            )}
-          </button>
-          <button
-            onClick={() => handleTabChange('plugs')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              activeTab === 'plugs'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <Plug className="w-4 h-4" />
-            {t('settings.tabs.smartPlugs')}
-            {smartPlugs && smartPlugs.length > 0 && (
-              <span className="text-xs bg-bambu-dark-tertiary px-1.5 py-0.5 rounded-full">
-                {smartPlugs.length}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => handleTabChange('network')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              activeTab === 'network'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <Wifi className="w-4 h-4" />
-            {t('settings.tabs.network')}
-            <span className={`w-2 h-2 rounded-full ${mqttStatus?.enabled ? 'bg-green-400' : 'bg-gray-500'}`} />
-          </button>
-          {canManageWled && (
-            <button
-              onClick={() => handleTabChange('wled')}
-              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-                activeTab === 'wled'
-                  ? 'text-bambu-green border-bambu-green'
-                  : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-              }`}
-            >
-              <Lightbulb className="w-4 h-4" />
-              {t('settings.tabs.wled')}
-            </button>
-          )}
-          <button
-            onClick={() => handleTabChange('virtual-printer')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              activeTab === 'virtual-printer'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <Printer className="w-4 h-4" />
-            {t('settings.tabs.virtualPrinter')}
-            <span className={`w-2 h-2 rounded-full ${virtualPrinterRunning ? 'bg-green-400' : 'bg-gray-500'}`} />
-          </button>
-          <button
-            onClick={() => handleTabChange('apikeys')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              activeTab === 'apikeys'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <Key className="w-4 h-4" />
-            {t('settings.tabs.apiKeys')}
-            {apiKeys && apiKeys.length > 0 && (
-              <span className="text-xs bg-bambu-dark-tertiary px-1.5 py-0.5 rounded-full">
-                {apiKeys.length}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => handleTabChange('failure-detection')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              activeTab === 'failure-detection'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <ScanEye className="w-4 h-4" />
-            {t('settings.tabs.failureDetection')}
-            <span className={`w-2 h-2 rounded-full ${obicoActive ? 'bg-green-400' : 'bg-gray-500'}`} />
-          </button>
-          <button
-            onClick={() => handleTabChange('users')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              activeTab === 'users'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            {t('settings.tabs.users')}
-            {authEnabled && (
-              <span className="w-2 h-2 rounded-full bg-green-400" />
-            )}
-          </button>
-          {isAdmin && (
-          <button
-            onClick={() => handleTabChange('backup')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              activeTab === 'backup'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <Database className="w-4 h-4" />
-            {t('settings.tabs.backup')}
-            <span className={`w-2 h-2 rounded-full ${cloudAuthStatus?.is_authenticated && gitBackupStatus?.configured && gitBackupStatus?.enabled ? 'bg-green-400' : 'bg-gray-500'}`} />
-          </button>
-          )}
+            ))}
+          </nav>
+          {content}
         </div>
-    </>
+      </div>
+    </div>
   );
 
   if (isLoading || !localSettings) {
-    return (
-      <div className="p-4 space-y-4">
-        {pageChrome}
-        <LoadingBlock label={t('common.loading')} />
-      </div>
-    );
+    return renderShell(<LoadingBlock label={t('common.loading')} />);
   }
 
-  return (
-    <div className="p-4 space-y-4">
-      {pageChrome}
+  return renderShell(
+    <>
       {/* ══════ GENERAL TAB ══════ */}
       {activeTab === 'general' && (
-      <div className="flex flex-col lg:flex-row gap-4">
-        {/* ── Left Column ── */}
-        <div className="space-y-4 lg:w-1/2">
-          <Card>
+      <div id="page-general" className="space-y-4">
+        <Card id="card-general">
             <CardHeader>
-              <h2 className="text-lg font-semibold text-white">{t('settings.general')}</h2>
+              <h2 className="text-lg font-semibold text-white">{t('settings.tree.languageAndFormats')}</h2>
             </CardHeader>
             <CardContent className="space-y-4">
               <div>
@@ -2167,7 +1867,7 @@ export function SettingsPage() {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card id="card-appearance">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <Palette className="w-5 h-5" />
@@ -2337,10 +2037,10 @@ export function SettingsPage() {
           </Card>
 
           {/* Sidebar Links */}
-          <ExternalLinksSettings />
+          <div id="card-external-links"><ExternalLinksSettings /></div>
 
           {/* Sidebar Order */}
-          <Card>
+          <Card id="card-sidebar">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white">{t('settings.sidebar')}</h2>
             </CardHeader>
@@ -2377,15 +2077,9 @@ export function SettingsPage() {
             </CardContent>
           </Card>
 
-        </div>
-
-        {/* ── /Left Column ── */}
-
-        {/* ── Right Column ── */}
-        <div className="space-y-4 lg:w-1/2">
 
           {/* Archive Settings */}
-          <Card>
+          <Card id="card-archive">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white">{t('settings.archiveSettings')}</h2>
             </CardHeader>
@@ -2486,7 +2180,7 @@ export function SettingsPage() {
           </Card>
 
           {/* File Manager */}
-          <Card>
+          <Card id="card-file-manager">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <FileText className="w-5 h-5 text-bambu-green" />
@@ -2641,7 +2335,7 @@ export function SettingsPage() {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card id="card-updates">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white">{t('settings.updates')}</h2>
             </CardHeader>
@@ -2936,7 +2630,7 @@ export function SettingsPage() {
           </Card>
 
           {/* Data Management */}
-          <Card>
+          <Card id="card-data-management">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white">{t('settings.dataManagement')}</h2>
             </CardHeader>
@@ -3209,20 +2903,18 @@ export function SettingsPage() {
             }}
             onChange={(key, value) => updateSetting(key, value)}
           />
-        </div>
-        {/* ── /Right Column ── */}
       </div>
       )}
       {/* ══════ /GENERAL TAB ══════ */}
 
       {/* ══════ SLICING TAB ══════ */}
       {activeTab === 'slicing' && localSettings && (
-        <div id="tab-slicing" className="space-y-4">
+        <div id="page-slicing" className="space-y-4">
           <Card id="card-slicer-configuration">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <ScanEye className="w-5 h-5" />
-                {t('settings.tabs.slicing')}
+                {t('settings.tree.slicerConfiguration')}
               </h2>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -3422,10 +3114,8 @@ export function SettingsPage() {
 
       {/* ══════ PRINTING TAB ══════ */}
       {activeTab === 'printing' && localSettings && (
-      <div className="flex flex-col lg:flex-row gap-4">
-        {/* ── Left Column ── */}
-        <div className="space-y-4 lg:w-1/2">
-          {/* Saved Print Profiles — admin view of every per-(user, model)
+      <div id="page-printing" className="space-y-4">
+        {/* Saved Print Profiles — admin view of every per-(user, model)
               PrintModal toggle preference. Add/edit/delete and copy across
               users so onboarding a new operator can inherit the lead's
               calibrated defaults. */}
@@ -3496,7 +3186,7 @@ export function SettingsPage() {
           )}
 
           {/* Cost Tracking */}
-          <Card>
+          <Card id="card-cost-tracking">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white">{t('settings.costTracking')}</h2>
             </CardHeader>
@@ -3613,14 +3303,8 @@ export function SettingsPage() {
               </div>
             </CardContent>
           </Card>
-        </div>
-
-        {/* ── /Left Column ── */}
-
-        {/* ── Right Column ── */}
-        <div className="space-y-4 lg:w-1/2">
           {/* Macros */}
-          <Card>
+          <Card id="card-macros">
             <CardHeader>
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-semibold text-white flex items-center gap-2">
@@ -3699,7 +3383,7 @@ export function SettingsPage() {
               Directly under Macros on purpose: both are "gcode this install
               sends that the slicer did not", and they were a column apart with
               unrelated cards between them. */}
-          <Card>
+          <Card id="card-gcode-injection">
             <CardHeader>
               <h3 className="text-base font-semibold text-white flex items-center gap-2">
                 <Code className="w-4 h-4 text-bambu-green" />
@@ -3801,7 +3485,7 @@ export function SettingsPage() {
           </Card>
 
           {/* Queue & Scheduling */}
-          <Card>
+          <Card id="card-queue">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <Calendar className="w-5 h-5 text-bambu-green" />
@@ -4333,24 +4017,19 @@ export function SettingsPage() {
               </p>
             </CardContent>
           </Card>
-
-        </div>
-        {/* ── /Right Column ── */}
       </div>
       )}
       {/* ══════ /PRINTING TAB ══════ */}
 
       {/* ══════ NETWORK TAB ══════ */}
-      {activeTab === 'wled' && canManageWled && <WLEDSettings />}
+      {activeTab === 'wled' && canManageWled && <div id="page-wled" className="space-y-4"><WLEDSettings /></div>}
 
       {activeTab === 'network' && localSettings && (
-      <div className="flex flex-col lg:flex-row gap-4">
-        {/* Left Column - External URL & FTP Retry */}
-        <div className="flex-1 lg:max-w-xl space-y-4">
-          {/* The installation's Manyfold connection (a model source) */}
-          <ManyfoldConnectionCard />
+      <div id="page-network" className="space-y-4">
+        {/* The installation's Manyfold connection (a model source) */}
+          <div id="card-manyfold"><ManyfoldConnectionCard /></div>
           {/* External URL */}
-          <Card>
+          <Card id="card-external-url">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <Globe className="w-5 h-5 text-blue-600 dark:text-blue-400" />
@@ -4379,7 +4058,7 @@ export function SettingsPage() {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card id="card-ftp-retry">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <RefreshCw className="w-5 h-5 text-blue-600 dark:text-blue-400" />
@@ -4462,12 +4141,8 @@ export function SettingsPage() {
             </CardContent>
           </Card>
 
-        </div>
-
-        {/* Right Column - Home Assistant & MQTT Publishing */}
-        <div className="flex-1 lg:max-w-xl space-y-4">
           {/* Home Assistant Integration */}
-          <Card>
+          <Card id="card-home-assistant">
             <CardHeader>
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-semibold text-white flex items-center gap-2">
@@ -4621,7 +4296,7 @@ export function SettingsPage() {
           </Card>
 
           {/* MQTT Publishing */}
-          <Card>
+          <Card id="card-mqtt">
             <CardHeader>
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-semibold text-white flex items-center gap-2">
@@ -4793,11 +4468,7 @@ export function SettingsPage() {
               </Button>
             </CardContent>
           </Card>
-        </div>
-
-        {/* Third Column - Prometheus Metrics */}
-        <div className="flex-1 lg:max-w-md space-y-4">
-          <Card>
+          <Card id="card-prometheus">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <TrendingUp className="w-5 h-5 text-orange-600 dark:text-orange-400" />
@@ -4867,7 +4538,6 @@ export function SettingsPage() {
               its own status/audit queries and renders nothing without
               `cloud_link:manage`. */}
           <CloudLinkSettings />
-        </div>
       </div>
       )}
       {/* ══════ /NETWORK TAB ══════ */}
@@ -4912,8 +4582,8 @@ export function SettingsPage() {
 
       {/* ══════ SMART PLUGS TAB ══════ */}
       {activeTab === 'plugs' && (
-        <div>
-          <div className="flex items-start justify-between mb-4">
+        <div id="page-plugs" className="space-y-4">
+          <div className="flex items-start justify-between">
             <div>
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <Plug className="w-5 h-5 text-bambu-green" />
@@ -4970,14 +4640,13 @@ export function SettingsPage() {
               </Button>
             </div>
           </div>
-
           {/* The coordinator lives here rather than in its own tab: it exists to
-              serve plugs, so this is where an operator looks for it, and the tab
-              strip is already eleven entries long. */}
-          <ZigbeeCoordinatorCard onAdoptSensor={setAdoptSensorDevice} />
+          serve plugs, so this is where an operator looks for it, and the tab
+          strip is already eleven entries long. */}
+          <div id="card-zigbee-coordinator"><ZigbeeCoordinatorCard onAdoptSensor={setAdoptSensorDevice} /></div>
 
           {/* A stalled energy counter warns once per episode, then again this often while it stays stalled. */}
-          <Card className="mb-4">
+          <Card id="card-plug-stall">
             <CardContent>
               <div className="flex items-center justify-between gap-4">
                 <div>
@@ -5005,7 +4674,7 @@ export function SettingsPage() {
 
           {/* Energy Summary Card */}
           {smartPlugs && smartPlugs.length > 0 && (
-            <Card className="mb-4">
+            <Card id="card-energy-summary">
               <CardHeader>
                 <h3 className="text-base font-semibold text-white flex items-center gap-2">
                   <Zap className="w-4 h-4 text-yellow-600 dark:text-yellow-400" />
@@ -5090,75 +4759,58 @@ export function SettingsPage() {
               </CardContent>
             </Card>
           )}
-
-          {plugsLoading ? (
-            <LoadingBlock label={t('common.loading')} className="py-12 text-bambu-gray" />
-          ) : smartPlugs && smartPlugs.length > 0 ? (
-              <Card className="mb-4">
-                <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {smartPlugs.map((plug) => (
-                      <SmartPlugCard
-                        key={plug.id}
-                        plug={plug}
-                        onEdit={(p) => {
-                          setEditingPlug(p);
+          <div id="card-smart-plugs">
+              {plugsLoading ? (
+                <LoadingBlock label={t('common.loading')} className="py-12 text-bambu-gray" />
+              ) : smartPlugs && smartPlugs.length > 0 ? (
+                  <Card>
+                    <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {smartPlugs.map((plug) => (
+                          <SmartPlugCard
+                            key={plug.id}
+                            plug={plug}
+                            onEdit={(p) => {
+                              setEditingPlug(p);
+                              setShowPlugModal(true);
+                            }}
+                          />
+                        ))}
+                    </CardContent>
+                  </Card>
+              ) : (
+                <Card>
+                  <CardContent className="py-12">
+                    <div className="text-center text-bambu-gray">
+                      <Plug className="w-16 h-16 mx-auto mb-4 opacity-30" />
+                      <p className="text-lg font-medium text-white mb-2">{t('settings.noSmartPlugsTitle')}</p>
+                      <p className="text-sm mb-4">{t('settings.noSmartPlugsDescription')}</p>
+                      <Button
+                        onClick={() => {
+                          setEditingPlug(null);
                           setShowPlugModal(true);
                         }}
-                      />
-                    ))}
-                </CardContent>
-              </Card>
-          ) : (
-            <Card>
-              <CardContent className="py-12">
-                <div className="text-center text-bambu-gray">
-                  <Plug className="w-16 h-16 mx-auto mb-4 opacity-30" />
-                  <p className="text-lg font-medium text-white mb-2">{t('settings.noSmartPlugsTitle')}</p>
-                  <p className="text-sm mb-4">{t('settings.noSmartPlugsDescription')}</p>
-                  <Button
-                    onClick={() => {
-                      setEditingPlug(null);
-                      setShowPlugModal(true);
-                    }}
-                  >
-                    <Plus className="w-4 h-4" />
-                    {t('settings.addFirstSmartPlug')}
-                  </Button>
-                </div>
-              </CardContent>
+                      >
+                        <Plus className="w-4 h-4" />
+                        {t('settings.addFirstSmartPlug')}
+                      </Button>
+                    </div>
+                  </CardContent>
             </Card>
           )}
+          </div>
 
-          <SensorsSection adoptDevice={adoptSensorDevice} onAdoptHandled={() => setAdoptSensorDevice(null)} />
+          <div id="card-sensors"><SensorsSection adoptDevice={adoptSensorDevice} onAdoptHandled={() => setAdoptSensorDevice(null)} /></div>
         </div>
       )}
       {/* ══════ /SMART PLUGS TAB ══════ */}
 
       {/* ══════ NOTIFICATIONS TAB ══════ */}
       {activeTab === 'notifications' && (<>
-        {/* Sub-tabs */}
-        <div className="flex gap-1 mb-4 border-b border-bambu-dark-tertiary">
-          <button
-            onClick={() => setNotifSubTab('providers')}
-            className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${notifSubTab === 'providers' ? 'text-bambu-green border-bambu-green' : 'text-bambu-gray border-transparent hover:text-white'}`}
-          >
-            <Bell className="w-4 h-4 inline mr-1.5 -mt-0.5" />
-            {t('settings.providers')}
-          </button>
-          <button
-            onClick={() => setNotifSubTab('templates')}
-            className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${notifSubTab === 'templates' ? 'text-bambu-green border-bambu-green' : 'text-bambu-gray border-transparent hover:text-white'}`}
-          >
-            <FileText className="w-4 h-4 inline mr-1.5 -mt-0.5" />
-            {t('settings.messageTemplates')}
-          </button>
-        </div>
-
         {/* Providers Sub-tab */}
         {notifSubTab === 'providers' && (
-          <div>
+          <div id="page-notifications" className="space-y-4">
             {/* Settings + Actions bar */}
-            <div className="flex items-center justify-end mb-4">
+            <div className="flex items-center justify-end">
               <div className="flex items-center gap-2">
                 <Button size="sm" variant="secondary" onClick={() => setShowLogViewer(true)}>
                   <History className="w-4 h-4" />
@@ -5184,7 +4836,7 @@ export function SettingsPage() {
 
             {/* User Notifications Toggle */}
             {advancedAuthStatus?.advanced_auth_enabled && (
-              <Card className="mb-4">
+              <Card>
                 <CardContent className="py-3">
                   <div className="flex items-center justify-between">
                     <div>
@@ -5202,7 +4854,7 @@ export function SettingsPage() {
 
             {/* Test All Results */}
             {testAllResult && (
-              <Card className="mb-4">
+              <Card>
                 <CardContent className="py-3">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-sm font-medium text-white">{t('settings.testResults')}</span>
@@ -5236,6 +4888,7 @@ export function SettingsPage() {
             )}
 
             {/* Provider list - full width, vertical stack */}
+            <div id="card-notification-providers">
             {providersLoading ? (
               <LoadingBlock label={t('common.loading')} className="py-12 text-bambu-gray" />
             ) : notificationProviders && notificationProviders.length > 0 ? (
@@ -5263,12 +4916,13 @@ export function SettingsPage() {
                 </CardContent>
               </Card>
             )}
+            </div>
           </div>
         )}
 
         {/* Templates Sub-tab */}
         {notifSubTab === 'templates' && (
-          <div>
+          <div id="page-notifications-templates">
             <p className="text-sm text-bambu-gray mb-4">
               {t('settings.messageTemplatesDescription')}
             </p>
@@ -5445,14 +5099,13 @@ export function SettingsPage() {
           the cameras themselves, and the tokens and overlay addresses that let
           something outside the app watch one. */}
       {activeTab === 'camera' && localSettings && (
-      <div className="flex flex-col lg:flex-row gap-4">
-        <div className="space-y-4 lg:w-1/2">
-          {/* Camera Settings */}
+      <div id="page-camera" className="space-y-4">
+        {/* Camera Settings */}
           <Card id="card-camera">
             <CardHeader>
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <Video className="w-5 h-5 text-bambu-green" />
-                {t('settings.camera')}
+                {t('settings.tree.cameraSetup')}
               </h2>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -5703,14 +5356,11 @@ export function SettingsPage() {
               <StandaloneCamerasPanel />
             </CardContent>
           </Card>
-        </div>
-        <div className="space-y-4 lg:w-1/2">
           {/* Long-lived camera, Cam Wall, overlay and monitor tokens (#1108) */}
-          <Card>
+          <Card id="card-camera-tokens">
             <CardHeader>
               <h3
                 className="text-base font-semibold text-white flex items-center gap-2"
-                id="card-camera-tokens"
               >
                 <Video className="w-4 h-4 text-bambu-green" />
                 {t('cameraTokens.title')}
@@ -5724,9 +5374,9 @@ export function SettingsPage() {
           {/* Streaming-overlay URL builder. Sits under the camera tokens it
               usually needs — an overlay on a login-enabled deployment is a
               token plus a URL, and both are made here. */}
-          <Card>
+          <Card id="card-stream-overlay">
             <CardHeader>
-              <h3 className="text-base font-semibold text-white flex items-center gap-2" id="card-stream-overlay">
+              <h3 className="text-base font-semibold text-white flex items-center gap-2">
                 <MonitorPlay className="w-4 h-4 text-bambu-green" />
                 {t('streamOverlay.builder.title')}
               </h3>
@@ -5735,16 +5385,14 @@ export function SettingsPage() {
               <StreamOverlayBuilder onTokenCreated={() => setOverlayTokensCreated((count) => count + 1)} />
             </CardContent>
           </Card>
-        </div>
       </div>
       )}
       {/* ══════ /CAMERA TAB ══════ */}
 
       {/* ══════ API KEYS TAB ══════ */}
       {activeTab === 'apikeys' && (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          {/* Left Column - API Keys Management */}
-          <div>
+        <div id="page-apikeys" className="space-y-4">
+          <div id="card-api-keys">
             <CredentialRolloutNotice />
             <div className="flex items-start justify-between gap-4 mb-4">
               <div className="flex-1">
@@ -6137,9 +5785,10 @@ export function SettingsPage() {
                 </CardContent>
               </Card>
             )}
+          </div>
 
             {/* Webhook Documentation */}
-            <Card className="mt-4">
+            <Card id="card-webhooks">
               <CardHeader>
                 <h3 className="text-base font-semibold text-white">{t('settings.webhookEndpoints')}</h3>
               </CardHeader>
@@ -6178,9 +5827,9 @@ export function SettingsPage() {
             </Card>
 
             {/* The tokens moved to the Camera tab with the overlay builder that
-                uses them. A status-monitor token is made there too, so the
-                people who came here for one are pointed at it. */}
-            <Card className="mt-4" id="card-camera-tokens-pointer">
+            uses them. A status-monitor token is made there too, so the
+            people who came here for one are pointed at it. */}
+            <Card id="card-camera-tokens-pointer">
               <CardHeader>
                 <h3 className="text-base font-semibold text-white flex items-center gap-2">
                   <Video className="w-4 h-4 text-bambu-green" />
@@ -6195,10 +5844,7 @@ export function SettingsPage() {
               </CardContent>
             </Card>
             <McpSettingsCard />
-          </div>
-
-          {/* Right Column - API Browser */}
-          <div>
+          <div id="card-api-browser">
             <div className="mb-4">
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <Globe className="w-5 h-5 text-bambu-green" />
@@ -6234,42 +5880,15 @@ export function SettingsPage() {
 
       {/* ══════ VIRTUAL PRINTER TAB ══════ */}
       {activeTab === 'virtual-printer' && (
-        <VirtualPrinterList />
+        <div id="page-virtual-printer" className="space-y-4">
+          <VirtualPrinterList />
+        </div>
       )}
       {/* ══════ /VIRTUAL PRINTER TAB ══════ */}
 
       {/* ══════ FILAMENT TAB ══════ */}
-      {activeTab === 'filament' && localSettings && (
-        <>
-        <div className="flex gap-1 border-b border-bambu-dark-tertiary mb-4">
-          <button
-            onClick={() => setFilamentSubTab('general')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              filamentSubTab === 'general'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <Cylinder className="w-4 h-4" />
-            {t('settings.tabs.filamentGeneral')}
-          </button>
-          <button
-            onClick={() => setFilamentSubTab('marking')}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-              filamentSubTab === 'marking'
-                ? 'text-bambu-green border-bambu-green'
-                : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-            }`}
-          >
-            <Tag className="w-4 h-4" />
-            {t('settings.tabs.filamentMarking')}
-          </button>
-        </div>
-        </>
-      )}
-
       {activeTab === 'filament' && localSettings && filamentSubTab === 'marking' && (
-        <div className="space-y-4">
+        <div id="page-filament-marking" className="space-y-4">
           <Card id="card-label-designs">
             <CardContent>
               <LabelTemplateEditor />
@@ -6306,12 +5925,10 @@ export function SettingsPage() {
 
       {activeTab === 'filament' && localSettings && filamentSubTab === 'general' && (
         <>
-        <div className="flex flex-col lg:flex-row gap-4">
-          {/* Left Column (1/3) - Mode Selector + AMS Thresholds */}
-          <div className="lg:w-1/3 space-y-4">
-            <SpoolmanSettings />
+        <div id="page-filament" className="space-y-4">
+          <div id="card-spoolman"><SpoolmanSettings /></div>
 
-            <Card>
+            <Card id="card-filament-checks">
               <CardHeader>
                 <h2 className="text-lg font-semibold text-white">{t('settings.filamentChecks')}</h2>
               </CardHeader>
@@ -6353,7 +5970,7 @@ export function SettingsPage() {
               </CardContent>
             </Card>
 
-            <Card>
+            <Card id="card-usage-accuracy">
               <CardHeader>
                 <h2 className="text-lg font-semibold text-white">{t('settings.usageAccuracy.title')}</h2>
               </CardHeader>
@@ -6437,7 +6054,7 @@ export function SettingsPage() {
               </CardContent>
             </Card>
 
-            <Card>
+            <Card id="card-ams-thresholds">
               <CardHeader>
                 <h2 className="text-lg font-semibold text-white">{t('settings.amsDisplayThresholds')}</h2>
               </CardHeader>
@@ -6962,15 +6579,10 @@ export function SettingsPage() {
               </CardContent>
             </Card>
             {hasPermission('printers:read') && <DryingSchedulesCard />}
-          </div>
-
-          {/* Right Column (2/3) - Display Name + Spool Catalog + Color Catalog */}
-          <div className="lg:w-2/3 space-y-4">
-            <SpoolDisplayNameSettings />
-            <SpoolSortOrderSettings />
+            <div id="card-spool-display-name"><SpoolDisplayNameSettings /></div>
+            <div id="card-spool-sort-order"><SpoolSortOrderSettings /></div>
             <SpoolCatalogSettings />
-            <ColorCatalogSettings />
-          </div>
+            <div id="card-color-catalog"><ColorCatalogSettings /></div>
         </div>
         </>
       )}
@@ -7131,7 +6743,7 @@ export function SettingsPage() {
 
       {/* ══════ FAILURE DETECTION TAB (Obico AI, §19) ══════ */}
       {activeTab === 'failure-detection' && (
-        <div className="space-y-4">
+        <div id="page-failure-detection" className="space-y-4">
           <FailureDetectionSettings />
         </div>
       )}
@@ -7139,146 +6751,46 @@ export function SettingsPage() {
       {/* ══════ USERS TAB ══════ */}
       {activeTab === 'users' && (
         <div className="space-y-4">
-          {/* Sub-tab Navigation — wraps on a phone rather than widening the page (WS-13 E7). */}
-          <div className="flex flex-wrap gap-1 border-b border-bambu-dark-tertiary">
-            <button
-              onClick={() => setUsersSubTab('users')}
-              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-                usersSubTab === 'users'
-                  ? 'text-bambu-green border-bambu-green'
-                  : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-              }`}
-            >
-              <Users className="w-4 h-4" />
-              {t('settings.tabs.users')}
-            </button>
-            {isAdmin && hasPermission('settings:read') && (
-            <button
-              onClick={() => setUsersSubTab('email')}
-              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-                usersSubTab === 'email'
-                  ? 'text-bambu-green border-bambu-green'
-                  : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-              }`}
-            >
-              <Mail className="w-4 h-4" />
-              {t('settings.tabs.emailAuth') || 'Email Authentication'}
-              {advancedAuthStatus?.advanced_auth_enabled && (
-                <span className="w-2 h-2 rounded-full bg-green-400" />
-              )}
-            </button>
-            )}
-            {isAdmin && hasPermission('settings:read') && (
-            <button
-              onClick={() => setUsersSubTab('ldap')}
-              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-                usersSubTab === 'ldap'
-                  ? 'text-bambu-green border-bambu-green'
-                  : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-              }`}
-            >
-              <Shield className="w-4 h-4" />
-              {t('settings.tabs.ldap') || 'LDAP'}
-              {isAdmin && hasPermission('users:create') && ldapStatus?.ldap_enabled && (
-                <span className="w-2 h-2 rounded-full bg-green-400" />
-              )}
-            </button>
-            )}
-            <button
-              onClick={() => setUsersSubTab('twofa')}
-              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-                usersSubTab === 'twofa'
-                  ? 'text-bambu-green border-bambu-green'
-                  : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-              }`}
-            >
-              <Lock className="w-4 h-4" />
-              2FA
-            </button>
-            {isAdmin && (
-              <button
-                onClick={() => setUsersSubTab('oidc')}
-                className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-                  usersSubTab === 'oidc'
-                    ? 'text-bambu-green border-bambu-green'
-                    : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-                }`}
-              >
-                <Shield className="w-4 h-4" />
-                SSO / OIDC
-              </button>
-            )}
-            {isAdmin && (
-              <button
-                onClick={() => setUsersSubTab('printer-access')}
-                className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-                  usersSubTab === 'printer-access'
-                    ? 'text-bambu-green border-bambu-green'
-                    : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-                }`}
-              >
-                <Printer className="w-4 h-4" />
-                {t('settings.printerAccess.tab')}
-              </button>
-            )}
-            {isAdmin && (
-              <button
-                onClick={() => setUsersSubTab('security')}
-                className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px flex items-center gap-2 ${
-                  usersSubTab === 'security'
-                    ? 'text-bambu-green border-bambu-green'
-                    : 'text-bambu-gray hover:text-gray-900 dark:hover:text-white border-transparent'
-                }`}
-              >
-                <Shield className="w-4 h-4" />
-                {t('settings.tabs.security')}
-              </button>
-            )}
-          </div>
-
           {/* Users Sub-tab */}
           {usersSubTab === 'users' && (
-          <>
-          {/* Auth status header - auth is always on since the opt-in mode was removed. */}
-          <Card>
-            <CardContent className="py-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full flex items-center justify-center bg-green-100 dark:bg-green-500/20">
-                  <Lock className="w-5 h-5 text-green-600 dark:text-green-400" />
-                </div>
-                <div>
-                  <h3 className="text-white font-medium">{t('settings.authentication')}</h3>
-                  <p className="text-sm text-bambu-gray">
-                    {t('settings.authEnabledDescription')}
-                  </p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Advanced Authentication Notice Box */}
-          {advancedAuthStatus?.advanced_auth_enabled && (
-            <Card className="border-blue-500/30 bg-blue-500/5">
-              <CardContent className="py-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-full flex items-center justify-center bg-blue-100 dark:bg-blue-500/20 flex-shrink-0">
-                    <Mail className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+          <div id="page-users" className="space-y-4">
+            {/* Auth status header - auth is always on since the opt-in mode was removed. */}
+              <Card>
+                <CardContent className="py-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-full flex items-center justify-center bg-green-100 dark:bg-green-500/20">
+                      <Lock className="w-5 h-5 text-green-600 dark:text-green-400" />
+                    </div>
+                    <div>
+                      <h3 className="text-white font-medium">{t('settings.authentication')}</h3>
+                      <p className="text-sm text-bambu-gray">
+                        {t('settings.authEnabledDescription')}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="text-white font-medium">{t('settings.email.advancedAuthEnabled')}</h3>
-                    <p className="text-sm text-bambu-gray">
-                      {t('settings.email.advancedAuthEnabledDesc')}
-                    </p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          )}
+                </CardContent>
+              </Card>
 
-          {authEnabled && (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              {/* Left Column: Current User + User List */}
-              <div className="space-y-4">
+              {/* Advanced Authentication Notice Box */}
+              {advancedAuthStatus?.advanced_auth_enabled && (
+                <Card className="border-blue-500/30 bg-blue-500/5">
+                  <CardContent className="py-4">
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-full flex items-center justify-center bg-blue-100 dark:bg-blue-500/20 flex-shrink-0">
+                        <Mail className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                      </div>
+                      <div>
+                        <h3 className="text-white font-medium">{t('settings.email.advancedAuthEnabled')}</h3>
+                        <p className="text-sm text-bambu-gray">
+                          {t('settings.email.advancedAuthEnabledDesc')}
+                        </p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+            {authEnabled && (
+            <>
                 {/* Session Policy (#1706, adapted) — admin ceiling on the effective
                     session lifetime (our refresh-token TTL). Presets + custom hours,
                     hard-capped at 720h (30d). Read-only for non-settings:update users. */}
@@ -7357,7 +6869,7 @@ export function SettingsPage() {
 
                 {/* Current User Card */}
                 {user && (
-                  <Card>
+                  <Card id="card-current-user">
                     <CardHeader>
                       <div className="flex items-center justify-between">
                         <h3 className="text-lg font-semibold text-white flex items-center gap-2">
@@ -7406,7 +6918,7 @@ export function SettingsPage() {
                 )}
 
                 {/* User List */}
-                <Card>
+                <Card id="card-users">
                   <CardHeader>
                     <div className="flex items-center justify-between">
                       <h3 className="text-lg font-semibold text-white flex items-center gap-2">
@@ -7488,11 +7000,7 @@ export function SettingsPage() {
                     )}
                   </CardContent>
                 </Card>
-              </div>
-
-              {/* Right Column: Groups */}
-              <div>
-                <Card>
+                <Card id="card-groups">
                   <CardHeader>
                     <div className="flex items-center justify-between">
                       <h3 className="text-lg font-semibold text-white flex items-center gap-2">
@@ -7567,34 +7075,32 @@ export function SettingsPage() {
                     )}
                   </CardContent>
                 </Card>
-              </div>
-            </div>
+            </>
           )}
-
-          </>
+          </div>
           )}
 
           {/* Email Auth Sub-tab */}
           {usersSubTab === 'email' && isAdmin && hasPermission('settings:read') && (
-            <div className="max-w-2xl">
+            <div id="page-users-email" className="space-y-4">
               <EmailSettings />
             </div>
           )}
 
           {usersSubTab === 'ldap' && isAdmin && hasPermission('settings:read') && (
-            <div className="max-w-2xl">
+            <div id="page-users-ldap" className="space-y-4">
               <LDAPSettings />
             </div>
           )}
 
           {usersSubTab === 'twofa' && (
-            <div className="max-w-2xl">
+            <div id="page-users-twofa" className="space-y-4">
               <TwoFactorSettings />
             </div>
           )}
 
           {usersSubTab === 'oidc' && isAdmin && (
-            <div className="max-w-3xl space-y-4">
+            <div id="page-users-oidc" className="space-y-4">
               <Card>
                 <CardContent className="space-y-3 p-4">
                   <label className="flex items-start gap-3 cursor-pointer">
@@ -7615,10 +7121,10 @@ export function SettingsPage() {
             </div>
           )}
 
-          {usersSubTab === 'printer-access' && isAdmin && <PrinterAccessSettings initialPrinterId={accessPrinterId} />}
+          {usersSubTab === 'printer-access' && isAdmin && <div id="page-users-printer-access" className="space-y-4"><PrinterAccessSettings initialPrinterId={accessPrinterId} /></div>}
 
           {usersSubTab === 'security' && isAdmin && (
-            <div className="max-w-2xl">
+            <div id="page-users-security" className="space-y-4">
               <SecurityStatusCard />
             </div>
           )}
@@ -8088,7 +7594,7 @@ export function SettingsPage() {
 
       {/* ══════ BACKUP TAB ══════ */}
       {activeTab === 'backup' && isAdmin && (
-        <GitBackupSettings />
+        <div id="page-backup" className="space-y-4"><GitBackupSettings /></div>
       )}
       {/* ══════ /BACKUP TAB ══════ */}
 
@@ -8510,6 +8016,6 @@ export function SettingsPage() {
           </CardContent>
         </Modal>
       )}
-    </div>
+    </>,
   );
 }

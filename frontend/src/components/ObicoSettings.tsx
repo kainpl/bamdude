@@ -183,8 +183,7 @@ export function ObicoSettings() {
   };
 
   return (
-    <div className="flex flex-col lg:flex-row gap-4">
-      <div className="space-y-3 flex-1 lg:max-w-xl">
+    <div className="space-y-4">
         <Card id="card-fd-ml">
           <CardHeader>
             <div className="flex items-center justify-between">
@@ -363,9 +362,7 @@ export function ObicoSettings() {
             )}
           </CardContent>
         </Card>
-      </div>
 
-      <div className="space-y-3 flex-1 lg:max-w-xl">
         <Card id="card-fd-status">
           <CardHeader>
             <h2 className="text-lg font-semibold text-white">{t('failureDetection.statusTitle')}</h2>
@@ -447,7 +444,6 @@ export function ObicoSettings() {
         <ObicoHistoryPanel recent={status?.history ?? []} printers={printers ?? []}
           storage={status?.storage} saving={settings?.obico_save_detections}
           onRefresh={() => { void refetchStatus(); }} />
-      </div>
     </div>
   );
 }

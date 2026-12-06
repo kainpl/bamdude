@@ -38,7 +38,7 @@ async function openFilamentTabWith(overrides: Record<string, unknown>) {
   render(<SettingsPage />);
   await waitFor(() => expect(screen.getAllByText('Filament').length).toBeGreaterThan(0));
   await user.click(screen.getAllByText('Filament')[0]);
-  await waitFor(() => expect(screen.getByText('AMS Display Thresholds')).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'AMS Display Thresholds' })).toBeInTheDocument());
 }
 
 const alarmInput = () => within(screen.getByText('Alarm above').parentElement!).getByRole('spinbutton');
