@@ -34,7 +34,7 @@
     "@tiptap/react": "^3.11.1",
     "@tiptap/starter-kit": "^3.11.1",
     "@types/three": "^0.181.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "gcode-preview": "^2.18.0",
     "i18next": "26.3.4",
     "i18next-browser-languagedetector": "^8.2.0",
