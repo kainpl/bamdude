@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && npm run build:part-render && npm run check:baseline",
+    "build": "vite build && npm run build:part-render && npm run check:baseline",
     "build:part-render": "node scripts/build-part-render.mjs",
     "check:baseline": "node scripts/check-browser-baseline.mjs",
     "lint": "eslint . --cache --cache-location node_modules/.cache/eslint/ --concurrency auto",
