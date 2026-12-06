@@ -210,13 +210,15 @@ _DST_DAYS = {
     ),
     # Havana springs forward AT midnight: there is no 00:00, the day starts at 01:00 CDT.
     "havana-no-midnight": ("America/Havana", "2026-03-08T15:00:00", "2026-03-08T05:00:00", "2026-03-09T04:00:00", ()),
-    # Havana falls back from 01:00 to midnight: 00:30 happens twice (04:30 and 05:30 UTC).
+    # Havana falls back from 01:00 to midnight: 00:30 happens twice (04:30 and 05:30 UTC). In 2027, not 2026:
+    # tzdata 2026f keeps Cuba on summer time from March 2026 to November 2027, so 2026-11-01 is no longer a
+    # fall-back day there, while 2027-11-07 is one under both the older rules and the new ones.
     "havana-midnight-twice": (
         "America/Havana",
-        "2026-11-01T15:00:00",
-        "2026-11-01T04:00:00",
-        "2026-11-02T05:00:00",
-        ("2026-11-01T04:30:00", "2026-11-01T05:30:00"),
+        "2027-11-07T15:00:00",
+        "2027-11-07T04:00:00",
+        "2027-11-08T05:00:00",
+        ("2027-11-07T04:30:00", "2027-11-07T05:30:00"),
     ),
 }
 
@@ -244,8 +246,8 @@ async def test_a_dst_day_has_its_real_bounds(db_session, printer_factory, clock,
 
     assert payload["snapshot_date"] == now[:10]
     if payload["usage"] != _usage(int(counted)):
-        # A CI-only flake on PostgreSQL (release 0.7.4: ``havana-midnight-twice-end-1us`` counted nothing, once): say
-        # what the bounds and the stored rows were, so the next one explains itself.
+        # Say what the bounds and the stored rows were, so a failure explains itself (this is how the 2026
+        # Havana date was caught: a runner whose tzdata already had Cuba's new rules).
         from sqlalchemy import select
 
         bounds = timezones.day_bounds(date.fromisoformat(now[:10]), timezones.server_timezone())

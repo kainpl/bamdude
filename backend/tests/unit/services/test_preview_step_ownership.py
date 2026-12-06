@@ -423,14 +423,15 @@ async def test_four_step_timeouts_keep_the_service_and_an_stl_follows_at_once(ca
     Where that lies is measured on this machine (``_mesh_window``), but not fixed by it: on a GitHub Windows runner
     one attempt reached its mesh at ~2.5 s and the next had written no stage at all by 3.9 s. So the deadline starts
     halfway inside the measured window and moves after each attempt that missed it — later when it landed before
-    the mesh, earlier when the watchdog came first — and only a timeout AT the mesh counts. Every attempt, counted
+    the mesh, earlier when the watchdog came first, by a step halved at each turn — and only a timeout AT the mesh
+    counts. Every attempt, counted
     or not, publishes nothing, reports a stage never earlier than the last marker seen, and keeps the service."""
     from backend.app.services.preview_protocol import STAGES
 
     before = await _identity(cad_runtime)
     mesh_at, watchdog_at = await _mesh_window(cad_runtime, dense)
     offset, step = mesh_at + (watchdog_at - mesh_at) / 2, max(0.2, (watchdog_at - mesh_at) / 4)
-    landed = []
+    landed, last_move = [], 0
     while sum(1 for o, s in landed if o == "timeout" and s == "mesh") < 4:
         assert len(landed) < 12, landed  # bounded: a machine whose window cannot be hit says so
         seen = []
@@ -448,10 +449,15 @@ async def test_four_step_timeouts_keep_the_service_and_an_stl_follows_at_once(ca
         if seen:
             assert stage is not None and STAGES.index(stage) >= STAGES.index(seen[-1]), (stage, seen)
         landed.append((outcome, stage))
-        if outcome == "resource_limit":
-            offset -= step  # the watchdog came first
-        elif stage != "mesh":
-            offset += step  # it ended before the mesh began
+        # Earlier when the watchdog came first, later when it ended before the mesh began. A turn halves the step:
+        # a window narrower than the step is jumped over both ways otherwise (release 0.7.5, a GitHub Windows
+        # runner: three watchdogs, one transfer, then watchdogs again until the bound).
+        move = -1 if outcome == "resource_limit" else 1 if stage != "mesh" else 0
+        if move:
+            if last_move and move != last_move:
+                step = max(step / 2, 0.02)
+            offset += move * step
+            last_move = move
     assert await _identity(cad_runtime) == before
     started = time.monotonic()
     async with cad_runtime.attempt({"mesh": (_box(), "stl")}) as result:

@@ -32,6 +32,7 @@ from backend.app.migrations import (
     m198_auto_eject_camera_settings as m198,
     m199_order_print_options as m199,
     m209_order_printer_resources as m209,
+    m285_order_external_id as m285,
 )
 from backend.app.migrations.helpers import get_table_columns, table_exists
 from backend.app.models.archive import PrintArchive
@@ -208,13 +209,14 @@ async def _run_upgrade(engine):
         # columns later migrations add to the table m158 rebuilds must exist too:
         # ``contact_id`` (m190), ``stage`` and ``responsible_id`` (m191),
         # the opt-in auto-eject flag/policy (m197/m198), print options (m199),
-        # and order-local printer restrictions (m209).
+        # order-local printer restrictions (m209) and the external ID (m285).
         await m190.upgrade(conn)
         await m191.upgrade(conn)
         await m197.upgrade(conn)
         await m198.upgrade(conn)
         await m199.upgrade(conn)
         await m209.upgrade(conn)
+        await m285.upgrade(conn)
 
 
 @pytest.mark.asyncio
