@@ -1,5 +1,7 @@
 """GET /bug-report/reports — the read surface of the local bug_reports trail."""
 
+import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -54,7 +56,11 @@ async def test_a_long_description_is_trimmed_for_the_list(async_client: AsyncCli
 async def test_the_relay_is_asked_at_most_once_a_minute(async_client: AsyncClient, monkeypatch):
     """«My reports» polls every 5 s while a pack is in flight; each relay status call asks GitHub per issue."""
     clock = [1000.0]
-    monkeypatch.setattr(bug_report_routes.time, "monotonic", lambda: clock[0])
+    # The route's own clock only. ``bug_report_routes.time`` IS the time module: patching its ``monotonic``
+    # froze the event loop's clock too, through this test's teardown (monkeypatch is undone last), so a
+    # teardown wait never came due and pytest-timeout killed the xdist worker (0.7.5 CI, twice).
+    monkeypatch.setattr(bug_report_routes, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    assert time.monotonic() != clock[0]  # the loop's clock still runs
     with patch("backend.app.api.routes.bug_report.sync_report_statuses", new=AsyncMock(return_value=True)) as sync:
         first = await async_client.get("/api/v1/bug-report/reports")
         clock[0] += 5
