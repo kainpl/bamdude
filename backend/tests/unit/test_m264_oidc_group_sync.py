@@ -96,7 +96,7 @@ async def test_existing_rows_read_through_the_orm_after_the_migration(tmp_path):
         await engine.dispose()
 
 
-def test_the_fresh_schema_declares_the_same_not_null_and_defaults():
+async def test_the_fresh_schema_declares_the_same_not_null_and_defaults():
     import_all_models()
     columns = Base.metadata.tables["oidc_providers"].c
     assert not columns.group_claim.nullable and columns.group_claim.server_default.arg == "groups"
