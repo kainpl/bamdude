@@ -127,6 +127,7 @@ describe('slicing-setup ownership', () => {
     for (const file of [
       'pages/SystemInfoPage.tsx',
       'pages/SettingsPage.tsx',
+      'pages/settings/SlicingPage.tsx',
       'utils/bedType.ts',
       'components/SlicerPipelinesPanel.tsx',
       'components/LocalProfilesView.tsx',
