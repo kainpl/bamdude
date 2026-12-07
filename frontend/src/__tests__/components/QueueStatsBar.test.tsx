@@ -17,7 +17,7 @@ describe('QueueStatsBar forecast duration', () => {
     server.use(http.get('/api/v1/queue/forecast', () => HttpResponse.json({
       free_at: '2026-11-02T22:00:00Z', free_seconds: seconds, unknown_prints: 0,
     })));
-    render(<QueueStatsBar queues={[]} unassignedCount={0} />);
+    render(<QueueStatsBar queues={[]} unassignedCount={0} belowQueues={[]} autoFailedCount={0} />);
     expect(await screen.findByText(expected)).toBeInTheDocument();
   });
 });
@@ -29,7 +29,7 @@ describe('QueueStatsBar stopped queues and jobs waiting for a person', () => {
   const tile = (label: string) => screen.getByText(label).parentElement!;
 
   it('counts the queues an error or a pause holds, and splits them', async () => {
-    render(<QueueStatsBar unassignedCount={0} queues={[
+    render(<QueueStatsBar unassignedCount={0} belowQueues={[]} autoFailedCount={0} queues={[
       queue(1, { status: 'error' }),
       // An error and a pause at once: counted once, as an error — the card's own badge says so.
       queue(2, { status: 'error', is_paused: true }),
@@ -42,18 +42,31 @@ describe('QueueStatsBar stopped queues and jobs waiting for a person', () => {
     expect(stopped).toHaveTextContent('error 2 · paused 2');
   });
 
-  it('counts the jobs below the queues and the AutoQueue failures, by state', async () => {
-    render(<QueueStatsBar unassignedCount={0} autoFailedCount={1} queues={[
-      queue(1, { failed_count: 2, skipped_count: 1 }),
-      queue(2, { cancelled_count: 3 }),
+  it('counts the jobs standing below the queues and the AutoQueue failures, by state', async () => {
+    const rows = ['failed', 'failed', 'skipped', 'cancelled', 'cancelled', 'cancelled'].map((status) => ({ status }));
+    render(<QueueStatsBar unassignedCount={0} autoFailedCount={1} belowQueues={rows} queues={[
+      queue(1, { skipped_count: 1 }),
+      queue(2, {}),
     ]} />);
     const attention = tile('Need attention');
     expect(attention).toHaveTextContent('7');
     expect(attention).toHaveTextContent('failed 3 · cancelled 3 · skipped 1');
   });
 
+  it('never counts the queue’s print history: its failed and cancelled counters are archives, not rows', async () => {
+    render(<QueueStatsBar unassignedCount={0} autoFailedCount={0} belowQueues={[]} queues={[
+      queue(1, { failed_count: 49, cancelled_count: 33 }),
+    ]} />);
+    expect(tile('Need attention').textContent).toBe('Need attention0');
+  });
+
+  it('says nothing is known until the rows below the queues and the AutoQueue are read', async () => {
+    render(<QueueStatsBar unassignedCount={0} autoFailedCount={2} belowQueues={undefined} queues={[queue(1, {})]} />);
+    expect(tile('Need attention').textContent).toBe('Need attention—');
+  });
+
   it('says what each tile counts on hovering its icon', async () => {
-    render(<QueueStatsBar unassignedCount={0} queues={[]} />);
+    render(<QueueStatsBar unassignedCount={0} belowQueues={[]} autoFailedCount={0} queues={[]} />);
     for (const key of ['printing', 'pending', 'unassigned', 'remaining', 'stopped', 'attention']) {
       expect(screen.getByTestId(`stats-about-${key}`).getAttribute('title')).toBeTruthy();
     }
@@ -61,7 +74,7 @@ describe('QueueStatsBar stopped queues and jobs waiting for a person', () => {
   });
 
   it('reads zero with no split when nothing is stopped or waiting', async () => {
-    render(<QueueStatsBar unassignedCount={0} queues={[queue(1, {})]} />);
+    render(<QueueStatsBar unassignedCount={0} belowQueues={[]} autoFailedCount={0} queues={[queue(1, {})]} />);
     expect(tile('Stopped').textContent).toBe('Stopped0');
     expect(tile('Need attention').textContent).toBe('Need attention0');
   });

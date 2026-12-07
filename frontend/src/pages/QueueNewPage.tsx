@@ -705,7 +705,8 @@ export function QueueNewPage() {
             className={staggerShown ? 'mb-2' : ''}
             queues={queues}
             unassignedCount={(autoItems ?? []).filter((item) => item.status === 'pending').length}
-            autoFailedCount={(autoItems ?? []).filter((item) => item.status === 'failed').length}
+            belowQueues={failed}
+            autoFailedCount={autoItems?.filter((item) => item.status === 'failed').length}
           />
         )}
 

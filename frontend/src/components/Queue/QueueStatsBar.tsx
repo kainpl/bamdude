@@ -14,8 +14,14 @@ interface Props {
    * of a batch legitimately sits here — reporting "Pending 0" while eight jobs
    * waited is what made a working Auto-Queue look dead. */
   unassignedCount: number;
-  /** The AutoQueue's failed jobs: they wait for a person too. */
-  autoFailedCount?: number;
+  /**
+   * The jobs standing below the printers' queues now — failed, cancelled, skipped — as the page reads them;
+   * `undefined` while not read. Never the queue's own failed / cancelled counters: those count the queue's
+   * print history (its archives), not the rows still waiting for a person.
+   */
+  belowQueues: readonly { status: string }[] | undefined;
+  /** The AutoQueue's failed jobs: they wait for a person too. `undefined` while not read. */
+  autoFailedCount: number | undefined;
   className?: string;
 }
 
@@ -43,7 +49,7 @@ function formatDuration(totalSeconds: number): string {
   return `${minutes}m`;
 }
 
-export function QueueStatsBar({ queues, unassignedCount, autoFailedCount = 0, className = 'mb-4' }: Props) {
+export function QueueStatsBar({ queues, unassignedCount, belowQueues, autoFailedCount, className = 'mb-4' }: Props) {
   const { t } = useTranslation();
 
   // The queue page owns the 30 s refresh; this is only a second observer.
@@ -60,13 +66,15 @@ export function QueueStatsBar({ queues, unassignedCount, autoFailedCount = 0, cl
     // itself). The rule of the card's own badge (``effective_queue_state``): an error first, then any pause.
     const error = queues?.filter(q => q.status === 'error').length ?? 0;
     const paused = queues?.filter(q => q.status !== 'error' && (q.is_paused || q.status === 'paused')).length ?? 0;
-    // Waiting for a person: the jobs below the queues (the counters of their rows) and the AutoQueue's failed ones.
-    const sum = (pick: (q: PrinterQueue) => number) => queues?.reduce((total, q) => total + pick(q), 0) ?? 0;
-    const failed = sum(q => q.failed_count) + autoFailedCount;
-    const cancelled = sum(q => q.cancelled_count);
-    const skipped = sum(q => q.skipped_count);
-    return { printing, pending, error, paused, failed, cancelled, skipped };
-  }, [queues, autoFailedCount]);
+    // Waiting for a person: the jobs standing below the queues and the AutoQueue's failed ones — unknown until both
+    // are read, never a partial count.
+    const below = (status: string) => belowQueues?.filter(row => row.status === status).length ?? 0;
+    const known = belowQueues !== undefined && autoFailedCount !== undefined;
+    const failed = below('failed') + (autoFailedCount ?? 0);
+    const cancelled = below('cancelled');
+    const skipped = below('skipped');
+    return { printing, pending, error, paused, known, failed, cancelled, skipped };
+  }, [queues, belowQueues, autoFailedCount]);
   const split = (parts: [string, number][]) =>
     parts.filter(([, count]) => count > 0).map(([key, count]) => t(`queue.stats.split.${key}`, { count })).join(' · ') || undefined;
   const stopped = stats.error + stats.paused;
@@ -129,9 +137,9 @@ export function QueueStatsBar({ queues, unassignedCount, autoFailedCount = 0, cl
       key: 'attention',
       icon: AlertTriangle,
       label: t('queue.stats.attention'),
-      value: attention,
-      tone: stats.failed > 0 ? 'text-red-400' : attention > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-bambu-gray',
-      hint: split([['failed', stats.failed], ['cancelled', stats.cancelled], ['skipped', stats.skipped]]),
+      value: stats.known ? attention : '—',
+      tone: !stats.known ? 'text-bambu-gray' : stats.failed > 0 ? 'text-red-400' : attention > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-bambu-gray',
+      hint: stats.known ? split([['failed', stats.failed], ['cancelled', stats.cancelled], ['skipped', stats.skipped]]) : undefined,
       about: t('queue.stats.about.attention'),
     },
   ];
