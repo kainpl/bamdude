@@ -10,7 +10,7 @@ import { http, HttpResponse } from 'msw';
 import { render } from '../utils';
 import { server } from '../mocks/server';
 import { PrinterQueueWidget } from '../../components/PrinterQueueWidget';
-import { QueueCard } from '../../components/QueueCard';
+import { QueueNewPage } from '../../pages/QueueNewPage';
 import type { Permission, PrinterQueue } from '../../api/client';
 
 const auth = vi.hoisted(() => ({ granted: new Set<string>(), userId: 5 }));
@@ -29,6 +29,13 @@ vi.mock('../../contexts/AuthContext', async (importOriginal) => {
     }),
   };
 });
+
+/** The Queue page on the farm's rows (not its demo). */
+function renderQueuePage() {
+  localStorage.setItem('queueNewPrefs', JSON.stringify({ demo: false }));
+  window.history.replaceState(null, '', '/queue');
+  return render(<QueueNewPage />);
+}
 
 const pending = (over: Record<string, unknown> = {}) => ({
   id: 11,
@@ -189,11 +196,12 @@ describe('a plate answer is sent once', () => {
     expect(answers).toEqual(['repeat']);
   });
 
-  it('the queue page card: a double press repeats once', async () => {
+  it('the queue page: a double press repeats once', async () => {
     const queue = { id: 1, printer_id: 1, printer_name: 'A1-01', printer_model: 'A1', status: 'idle', is_paused: false,
       auto_distribute_eligible: true, last_activity_at: null, current_item_id: null, pending_count: 1, completed_count: 0,
       failed_count: 0, cancelled_count: 0, skipped_count: 0, total_count: 1, created_at: '', updated_at: '' } as PrinterQueue;
-    render(<QueueCard queue={queue} onEditItem={vi.fn()} />);
+    server.use(http.get('/api/v1/queues/', () => HttpResponse.json([queue])));
+    renderQueuePage();
     const { repeat } = await pair();
     fireEvent.click(repeat);
     fireEvent.click(repeat);
@@ -243,9 +251,10 @@ describe('«Clone» of a queue row under an order', () => {
   beforeEach(() => {
     cloned = null;
     server.use(
+      http.get('/api/v1/queues/', () => HttpResponse.json([queue])),
       http.get('/api/v1/queue/', ({ request }) => {
         const status = new URL(request.url).searchParams.get('status');
-        return HttpResponse.json(status === 'pending' || status === null ? [pending({ project_id: 4 })] : []);
+        return HttpResponse.json(status === null || status.split(',').includes('pending') ? [pending({ project_id: 4 })] : []);
       }),
       http.get('/api/v1/printers/1/status', () => HttpResponse.json({ state: 'IDLE' })),
       http.post('/api/v1/queue/:id/clone', ({ request }) => {
@@ -256,9 +265,8 @@ describe('«Clone» of a queue row under an order', () => {
   });
 
   async function clone(label: RegExp) {
-    render(<QueueCard queue={queue} onEditItem={vi.fn()} />);
-    fireEvent.click(await screen.findByTitle('More'));
-    fireEvent.click(await screen.findByRole('button', { name: label }));
+    renderQueuePage();
+    fireEvent.click(await screen.findByTitle(label));
     await waitFor(() => expect(cloned).not.toBeNull());
   }
 

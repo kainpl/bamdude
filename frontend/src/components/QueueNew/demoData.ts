@@ -9,12 +9,22 @@ import { api, type Archive, type AutoQueueItem, type PrinterQueue, type PrinterS
 export interface DemoState {
   pending: PrintQueueItem[];
   printing: PrintQueueItem[];
-  /** Printer jobs that failed and wait for a person. */
+  /** Printer jobs skipped, cancelled or failed: below their queue, waiting for a person. */
   failed: PrintQueueItem[];
   auto: AutoQueueItem[];
   /** Laid over the printers' real statuses: the made-up running prints, a printer shown offline. */
   statuses: Record<number, Partial<PrinterStatus>>;
+  /**
+   * Queues the farm would hold until Resume, by queue id: one halted by its failed print (``status='error'``),
+   * one an operator paused (``is_paused``). Laid over the real queues, as their running state is.
+   */
+  halts: Record<number, QueueHalt>;
   nextId: number;
+}
+
+export interface QueueHalt {
+  status?: 'error' | 'paused';
+  is_paused?: boolean;
 }
 
 /** Far above any real row, so a demo row can never be mistaken for one. */
@@ -283,6 +293,24 @@ export function buildDemo(queues: PrinterQueue[], archives: Archive[], now: numb
     const batchId = `demo-batch-${++batchNo}`;
     for (let i = 0; i < 3; i++) failure(ordered[2], source, i + 1, 'filamentRunout', 60 - i * 15, { batch_id: batchId });
   }
+  // Skipped and cancelled jobs: one skipped on the first printer, one cancelled on the second, a skipped and
+  // a cancelled batch of two on the fourth — below the queued work, above the failed jobs.
+  const parked = (queue: PrinterQueue, source: Source, position: number, status: 'skipped' | 'cancelled', extra: Partial<PrintQueueItem> = {}) =>
+    failed.push(job(queue, source, position, {
+      status,
+      completed_at: status === 'cancelled' ? new Date(now - 35 * 60_000).toISOString() : null,
+      ...extra,
+    }));
+  if (ordered[0]) parked(ordered[0], pick(), 20, 'skipped');
+  if (ordered[1]) parked(ordered[1], pick(), 20, 'cancelled');
+  if (ordered[3]) {
+    const skippedSource = pick();
+    const skippedBatch = `demo-batch-${++batchNo}`;
+    for (let i = 0; i < 2; i++) parked(ordered[3], skippedSource, 20 + i, 'skipped', { batch_id: skippedBatch });
+    const cancelledSource = pick();
+    const cancelledBatch = `demo-batch-${++batchNo}`;
+    for (let i = 0; i < 2; i++) parked(ordered[3], cancelledSource, 30 + i, 'cancelled', { batch_id: cancelledBatch });
+  }
 
   const models = [...new Set(ordered.map((queue) => queue.printer_model).filter((model): model is string => !!model))];
   const model = (n: number) => models.length ? models[n % models.length] : null;
@@ -346,7 +374,16 @@ export function buildDemo(queues: PrinterQueue[], archives: Archive[], now: numb
   autoBatch(pick(), 3, { target_model: model(2) });
   auto.push(autoJob(pick(), { status: 'failed', source_storage: 'broken', waiting_reason: reason('source') }));
 
-  return { pending, printing, failed, auto, statuses, nextId };
+  // Held until Resume: the printer whose last print failed is halted by it (the farm's rule: a failed print stops
+  // its queue), and an idle or offline printer is paused by its operator. Never a printer that runs a print.
+  const halts: Record<number, QueueHalt> = {};
+  const idleAt = (cases: number[]) => ordered.filter((_, index) => cases.includes(index % 7));
+  const faulted = idleAt([4])[0] ?? idleAt([2])[0];
+  if (faulted) halts[faulted.id] = { status: 'error' };
+  const paused = idleAt([6, 4]).find((queue) => queue !== faulted);
+  if (paused) halts[paused.id] = { is_paused: true };
+
+  return { pending, printing, failed, auto, statuses, halts, nextId };
 }
 
 /**

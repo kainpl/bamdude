@@ -8,7 +8,7 @@ with no estimate, no weight, no build plate and the name ``File #undefined``.
 Everything here goes through the **real API** rather than asserting on a service
 return value, because the claim is about what the already-merged card receives:
 ``print_time_seconds``, ``filament_used_grams``, ``bed_type`` and the name are
-the four fields ``QueueCard`` / ``copyQueue`` actually read. The original is both
+the four fields the Queue page's rows / ``copyQueue`` actually read. The original is both
 deleted *and* trapped, so a reader that still tried to open it would say so.
 """
 
@@ -176,8 +176,8 @@ async def test_the_card_times_names_and_plates_a_job_whose_library_row_is_gone(
     assert row["print_time_seconds"] == CAPTURED_SECONDS
     assert row["filament_used_grams"] == pytest.approx(CAPTURED_GRAMS)
     assert row["bed_type"] == BED
-    # ``QueueCard`` renders ``archive_name || library_file_name || 'File #' + id``
-    # — with neither id there is no third answer, so one of the two has to carry
+    # The Queue page names a row ``archive_name || library_file_name`` and falls back
+    # to a bare number — so one of the two has to carry
     # the human name the job was queued under (§4, A04: never the hash).
     assert row["library_file_name"] == "lamp.gcode.3mf"
     # The hash is in the routing intent, where it is the job's identity (v2) — and

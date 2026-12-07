@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { Pencil, Sparkles, XCircle } from 'lucide-react';
+import { Layers, Pencil, Sparkles, XCircle } from 'lucide-react';
 import { api } from '../../api/client';
 import type {
   AutoQueueItem,
@@ -50,6 +50,8 @@ interface Props {
   timeFormat: TimeFormat;
   onEditItem: (item: PrintQueueItem) => void;
   onCancelItem: (item: PrintQueueItem) => void;
+  /** Cancel a batch's copies in one printer's queue — a batch can sit on several printers, the lane names its own. */
+  onCancelBatch: (batchId: string, queueId: number) => void;
   /** The demo's state: the timeline is made up on the page instead of asked of the server. */
   demoState?: DemoState | null;
 }
@@ -68,6 +70,7 @@ export function QueueTimeline({
   timeFormat,
   onEditItem,
   onCancelItem,
+  onCancelBatch,
   demoState,
 }: Props) {
   const { t } = useTranslation();
@@ -148,7 +151,12 @@ export function QueueTimeline({
     return UNDRAWN_ORDER.filter((state) => groups.has(state)).map((state) => ({ state, names: groups.get(state)! }));
   }, [timeline, autoForecast, autoById, rowsById]);
 
+  // Each lane's copies of a batch: its «Cancel batch» speaks for that lane only.
+  const laneBatchCount = (item: PrintQueueItem) => (item.batch_id
+    ? items.filter((other) => other.batch_id === item.batch_id && other.queue_id === item.queue_id && other.status === 'pending').length
+    : 0);
   const [menu, setMenu] = useState<{ x: number; y: number; item: PrintQueueItem } | null>(null);
+  const menuBatch = menu ? laneBatchCount(menu.item) : 0;
   const menuItems: ContextMenuItem[] = menu
     ? [
         { label: t('queue.timeline.editItem'), icon: <Pencil className="h-4 w-4" />, onClick: () => onEditItem(menu.item) },
@@ -159,6 +167,17 @@ export function QueueTimeline({
           danger: true,
           disabled: menu.item.status !== 'pending',
         },
+        ...(menu.item.batch_id && menuBatch > 1
+          ? [
+            { divider: true, label: '', onClick: () => {} } as ContextMenuItem,
+            {
+              label: t('queue.timeline.cancelBatch', { count: menuBatch }),
+              icon: <Layers className="h-4 w-4" />,
+              onClick: () => onCancelBatch(menu.item.batch_id!, menu.item.queue_id),
+              danger: true,
+            } as ContextMenuItem,
+          ]
+          : []),
       ]
     : [];
 

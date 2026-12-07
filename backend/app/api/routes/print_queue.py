@@ -450,10 +450,9 @@ def _enrich_response(item: PrintQueueItem, fresh_shares: frozenset[int] = frozen
         if snapshot_bed:
             response.bed_type = snapshot_bed
         if not response.archive_name and not response.library_file_name:
-            # ``QueueCard`` renders ``archive_name || library_file_name ||
-            # 'File #' + (archive_id || library_file_id)`` — with both ids NULL the
-            # third answer is "File #undefined", so the job's own display name is
-            # the only thing that can name it. It goes in the field its provenance
+            # The Queue page names a row ``archive_name || library_file_name`` and
+            # falls back to a bare number — with both empty the job's own display
+            # name is lost, so it is the only thing that can name it. It goes in the field its provenance
             # would have filled, and never as the object's hash, which
             # ``source_display_filename`` refuses (§4, A04).
             with suppress(SourceUnavailable):

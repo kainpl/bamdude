@@ -127,7 +127,7 @@ beforeEach(() => {
   );
 });
 
-/** A copy run, mounted the way QueueCard mounts one: pinned to the target. */
+/** A copy run, mounted the way a printer's queue section mounts one: pinned to the target. */
 function CopyRun({ files, onDone }: { files: SequencedFile[]; onDone: (r: SequencedFile[]) => void }) {
   const [live, setLive] = useState(true);
   if (!live) return null;

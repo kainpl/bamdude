@@ -160,6 +160,37 @@ describe('new queue page model', () => {
     ]);
   });
 
+  it('puts the skipped jobs below the queue first, then the cancelled, then the failed — a batch folded within its state', () => {
+    const below = (id: number, position: number, status: PrintQueueItem['status'], batch: string | null = null) =>
+      item(id, 1, position, { status, batch_id: batch });
+    const model = build({
+      queues: [queue(1, 'A'), queue(2, 'B')],
+      pending: [item(10, 1, 1)],
+      failed: [
+        below(11, 2, 'failed'), below(12, 3, 'cancelled', 'b'), below(13, 4, 'skipped'),
+        below(14, 5, 'cancelled', 'b'), below(15, 6, 'failed', 'b'),
+        item(21, 2, 1, { status: 'failed' }), item(22, 2, 2, { status: 'skipped' }),
+      ],
+      statuses: new Map([[1, online()], [2, online()]]),
+    });
+    const shape = (lane: number) => model.sections.find((section) => section.lane === lane)!.failed
+      .map((entry) => entry.kind === 'failedGroup' ? entry.rows.map((row) => row.item.id) : entry.item.id);
+    // The cancelled copies of batch b fold; its failed copy is a state of its own.
+    expect(shape(1)).toEqual([13, [12, 14], 11, 15]);
+    expect(shape(2)).toEqual([22, 21]);
+    // The list: every printer's skipped, then cancelled, then failed.
+    expect(model.failed.map((entry) => entry.kind === 'failedGroup' ? entry.rows.map((row) => row.item.id) : entry.item.id))
+      .toEqual([13, 22, [12, 14], 11, 15, 21]);
+    // Without grouping, a copy counts its batch within its own state.
+    const flat = build({
+      queues: [queue(1, 'A')],
+      failed: [below(31, 1, 'cancelled', 'c'), below(32, 2, 'cancelled', 'c'), below(33, 3, 'failed', 'c')],
+      statuses: new Map([[1, online()]]),
+      groupBatches: false,
+    });
+    expect(flat.sections[0].failed.map((entry) => entry.kind === 'failed' && entry.copies)).toEqual([2, 2, undefined]);
+  });
+
   it('shows failed jobs in their printer section, a run of one batch folded, and gives the printer a section', () => {
     const failed = (id: number, queueId: number, position: number, batch: string | null = null) =>
       item(id, queueId, position, { status: 'failed', batch_id: batch, error_code: 'cloggedNozzle' });

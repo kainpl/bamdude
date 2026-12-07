@@ -18,8 +18,10 @@ export interface QueueActions {
   clone: Act<{ id: number; keepOrder: boolean }>;
   skip: Act<number>;
   toggleManualStart: Act<number>;
-  /** A failed job: back to the queue, or out of it. */
+  /** A failed or cancelled job: back to the queue, or out of it. */
   retry: Act<number>;
+  /** A skipped job: back to the queue. */
+  unskip: Act<number>;
   remove: Act<number>;
   cancelBatch: Act<{ batchId: string; queueId: number }>;
   cloneBatch: Act<{ batchId: string; queueId: number; keepOrder: boolean }>;
@@ -87,6 +89,7 @@ export function useQueueActions(): QueueActions {
     onError: fail,
   });
   const retry = useMutation({ mutationFn: (id: number) => api.retryQueueItem(id), onSuccess: done('queueCard.toast.retrying'), onError: fail });
+  const unskip = useMutation({ mutationFn: (id: number) => api.unskipQueueItem(id), onSuccess: done('queueCard.toast.unskipped'), onError: fail });
   const remove = useMutation({ mutationFn: (id: number) => api.removeFromQueue(id), onSuccess: done('queueCard.toast.removed'), onError: fail });
   // A batch action names the queue in front of the operator: one batch's copies can sit on several printers.
   const cancelBatch = useMutation({
@@ -196,11 +199,11 @@ export function useQueueActions(): QueueActions {
     onError: fail,
   });
 
-  const busy = [start, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, remove, cancelBatch, cloneBatch,
+  const busy = [start, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch,
     ungroup, group, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoAssign, autoRebalance, reorderAuto].some((m) => m.isPending);
 
   return {
-    start, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, remove, cancelBatch, cloneBatch, ungroup, group,
+    start, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch, ungroup, group,
     reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoAssign, autoRebalance, reorderAuto, busy,
   };
 }

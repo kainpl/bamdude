@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -14,7 +14,7 @@ import { useToast } from '../contexts/ToastContext';
 import { FarmQueueScope } from '../hooks/FarmQueueScope';
 import { useMountedPrinterPriority } from '../hooks/useMountedPrinterPriority';
 import { aBoolean, aStringList, oneOf, usePersistedPrefs, type PrefsSchema } from '../hooks/usePersistedPrefs';
-import { usePendingQueueItems, usePrintingQueueItems, useQueueSummary } from '../hooks/useQueueItems';
+import { useIssueQueueItems, usePendingQueueItems, usePrintingQueueItems } from '../hooks/useQueueItems';
 import type { TimeFormat } from '../utils/date';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { LoadingBlock } from '../components/LoadingBlock';
@@ -24,10 +24,14 @@ import { StaggerBanner } from '../components/Queue/StaggerBanner';
 import { ListViewToggle } from '../components/ListViewToggle';
 
 import { OpenMonitorButton } from '../features/monitor/OpenMonitorButton';
+import { useMonitorTarget } from '../features/monitor/useMonitorTarget';
+import { Button } from '../components/Button';
+import { WindowVirtualGrid } from '../components/WindowVirtualGrid';
 import { staggerBannerShown, useStaggerState } from '../components/Queue/staggerState';
 import { QueueStatsBar } from '../components/Queue/QueueStatsBar';
 import { ActivePrintRow } from '../components/QueueNew/ActivePrintRow';
 import { FailedEntries } from '../components/QueueNew/FailedQueueRow';
+import { QueueIssueActions } from '../components/QueueNew/QueueIssueActions';
 import { QueueGroupRow } from '../components/QueueNew/QueueGroupRow';
 import { AutoSection, PrinterSection } from '../components/QueueNew/QueueSections';
 import { QueueRow, type DragHandle } from '../components/QueueNew/QueueRow';
@@ -43,7 +47,7 @@ import { useQueueActions } from '../components/QueueNew/useQueueActions';
 import { useDemoQueue } from '../components/QueueNew/useDemoQueue';
 import { rowName } from '../components/QueueNew/format';
 import { demoStagger, demoTimeline } from '../components/QueueNew/demoData';
-import { DemoModeContext } from '../components/QueueNew/demoMode';
+import { DemoModeContext, DemoQueueControlContext } from '../components/QueueNew/demoMode';
 
 type View = 'list' | 'printer' | 'timeline';
 const VIEWS: { id: View; icon: typeof List; label: string }[] = [
@@ -52,6 +56,24 @@ const VIEWS: { id: View; icon: typeof List; label: string }[] = [
   { id: 'timeline', icon: Activity, label: 'queueNew.view.timeline' },
 ];
 const parseView = oneOf<View>(['list', 'printer', 'timeline']);
+
+/** A link into the AutoQueue: `#auto-queue` (the section) or `#auto-job-N` (a job, as a returned job names it). */
+const isAutoAnchor = (hash: string) => hash === '#auto-queue' || hash.startsWith('#auto-job-');
+const anchoredAutoJob = (hash: string) => {
+  const id = Number(hash.slice('#auto-job-'.length));
+  return hash.startsWith('#auto-job-') && Number.isSafeInteger(id) && id > 0 ? id : null;
+};
+
+/**
+ * One piece of a long page, drawn by the window-scrolled list: a row of «List», a printer's card or a heading
+ * of «By printer». A farm of a hundred printers keeps only what is on screen mounted.
+ */
+interface Block {
+  key: string;
+  /** The AutoQueue jobs this piece draws, for a link to one of them. */
+  autoJobs?: number[];
+  render: () => ReactNode;
+}
 
 /**
  * How this viewer last left the page, kept as one object: a new display option is one more field
@@ -102,6 +124,13 @@ const PREFS_SCHEMA: PrefsSchema<QueuePagePrefs> = {
   printerSortAsc: aBoolean,
 };
 
+/** Measured after mounting; the estimates only size what is not on screen yet. */
+const LIST_ROW_ESTIMATE = 64;
+const SECTION_ESTIMATE = 220;
+/** Below these a view is drawn whole: a small farm keeps plain document flow (and the browser's own find). */
+const LIST_VIRTUALIZE_AFTER = 80;
+const SECTIONS_VIRTUALIZE_AFTER = 18;
+
 /** A sortable shell: the entry's frame takes the node ref, its grip the listeners. */
 function Sortable({ id, disabled, children }: {
   id: string;
@@ -125,14 +154,18 @@ export function QueueNewPage() {
   const { hash } = useLocation();
   const navigate = useNavigate();
   const realActions = useQueueActions();
+  // The monitor's «Open queue» names one printer (`?monitorPrinter=`): only its queue is shown until cleared.
+  const [monitorTarget, clearMonitorTarget] = useMonitorTarget();
 
   const [prefs, updatePrefs] = usePersistedPrefs(QUEUE_PREFS_KEY, PREFS_DEFAULTS, PREFS_SCHEMA);
   // The demo: made-up jobs over the real printers, so the page can be judged with a full farm's load.
   const demo = prefs.demo;
   const toggleDemo = () => updatePrefs({ demo: !demo });
 
-  // A link may name the view (?view=); otherwise the one this viewer last chose.
-  const [view, setView] = useState<View>(() => parseView(searchParams.get('view')) ?? prefs.view);
+  // A link may name the view (?view=); otherwise the one this viewer last chose — but a link to an AutoQueue
+  // job (`#auto-job-N`, a returned job's «see it in the AutoQueue») never lands on the timeline, which has no rows.
+  const [view, setView] = useState<View>(() => parseView(searchParams.get('view'))
+    ?? (isAutoAnchor(hash) && prefs.view === 'timeline' ? 'printer' : prefs.view));
   useEffect(() => {
     if (searchParams.get('view') === view) return;
     const next = new URLSearchParams(searchParams);
@@ -161,8 +194,8 @@ export function QueueNewPage() {
   });
   const { data: realPending } = usePendingQueueItems(!demo);
   const { data: realPrinting } = usePrintingQueueItems(!demo);
-  const queueSummary = useQueueSummary(true, false);
-  const { data: realAutoItems } = useQuery({
+  const { data: realFailed } = useIssueQueueItems(!demo);
+  const { data: realAutoItems, isError: autoListFailed } = useQuery({
     ...farmQueryResumeOptions,
     enabled: !demo,
     queryKey: ['auto-queue', 'pending,failed'],
@@ -223,14 +256,27 @@ export function QueueNewPage() {
   const pending = demo ? demoState?.pending : realPending;
   const printing = demo ? demoState?.printing : realPrinting;
   const autoItems = demo ? demoState?.auto : realAutoItems;
+  // Not read yet, or not readable: never drawn as an empty AutoQueue.
+  const autoListState = demo || realAutoItems ? 'ready' : autoListFailed ? 'unavailable' : 'loading';
   const actions = demo ? demoQueue.actions : realActions;
   const demoRefused = () => showToast(t('queueNew.demo.blocked'), 'info');
 
-  // A queue's badge is the farm's own record of its printer; in the demo it follows the made-up print instead.
-  const shownQueues = useMemo(() => (!demo || !queues ? queues : queues.map((queue): PrinterQueue => {
-    const run = demoState?.printing.some((row) => row.printer_id === queue.printer_id);
-    const paused = demoState?.statuses[queue.printer_id]?.state === 'PAUSE';
-    return { ...queue, status: run ? (paused ? 'paused' : 'printing') : 'idle' };
+  // A queue's badge, its pause and its counters are the farm's own record; in the demo they follow the made-up
+  // state instead: a running print (a paused one too — the pause is the printer's, the queue still prints), a halt
+  // held until Resume, the jobs waiting and the ones below the queue.
+  const shownQueues = useMemo(() => (!demo || !queues || !demoState ? queues : queues.map((queue): PrinterQueue => {
+    const run = demoState.printing.some((row) => row.printer_id === queue.printer_id);
+    const halt = demoState.halts[queue.id] ?? {};
+    const below = (status: string) => demoState.failed.filter((item) => item.queue_id === queue.id && item.status === status).length;
+    return {
+      ...queue,
+      status: run ? 'printing' : halt.status ?? 'idle',
+      is_paused: halt.is_paused ?? false,
+      pending_count: demoState.pending.filter((item) => item.queue_id === queue.id).length,
+      failed_count: below('failed'),
+      cancelled_count: below('cancelled'),
+      skipped_count: below('skipped'),
+    };
   })), [demo, queues, demoState]);
 
   // The server's «free at», refreshed here; the stats bar observes the same query.
@@ -257,6 +303,7 @@ export function QueueNewPage() {
   const filtering = view !== 'timeline';
   const filteredQueues = useMemo(() => {
     const all = shownQueues ?? [];
+    if (monitorTarget) return all.filter((queue) => queue.printer_id === monitorTarget);
     if (!filtering) return all;
     const term = prefs.searchMode === 'printers' ? prefs.search.trim().toLowerCase() : '';
     // Until the locations are read, a chosen one cannot be resolved: nothing is hidden for it.
@@ -269,9 +316,9 @@ export function QueueNewPage() {
       if (prefs.hideOffline && !statuses.get(queue.printer_id)?.connected) return false;
       return true;
     });
-  }, [shownQueues, filtering, prefs.search, prefs.searchMode, prefs.statusFilter, prefs.locationFilter, prefs.hideOffline, locationRows, locationIndex, statuses]);
-  const filtersActive = filtering && (prefs.search.trim() !== '' || prefs.statusFilter !== 'all'
-    || prefs.locationFilter !== 'all' || prefs.hideOffline);
+  }, [shownQueues, monitorTarget, filtering, prefs.search, prefs.searchMode, prefs.statusFilter, prefs.locationFilter, prefs.hideOffline, locationRows, locationIndex, statuses]);
+  const filtersActive = monitorTarget !== null || (filtering && (prefs.search.trim() !== '' || prefs.statusFilter !== 'all'
+    || prefs.locationFilter !== 'all' || prefs.hideOffline));
   const sortKey: ListSort = view === 'list' ? prefs.listSort : prefs.printerSort;
   const sortAsc = view === 'list' ? prefs.listSortAsc : prefs.printerSortAsc;
   // «Expected start» is the list's own order; every other is an order of the printers.
@@ -292,15 +339,14 @@ export function QueueNewPage() {
     queues: orderedQueues,
     pending: pending ?? [],
     printing: printing ?? [],
-    // A real farm's failed jobs stay in each printer's «Problems» block; the demo shows its own inline.
-    failed: demo ? demoState?.failed ?? [] : [],
+    failed: demo ? demoState?.failed ?? [] : realFailed ?? [],
     autoItems: autoItems ?? [],
     statuses,
     shortestFirst,
     groupBatches,
     ordered: printerSort !== null,
     now,
-  }), [orderedQueues, pending, printing, demo, demoState?.failed, autoItems, statuses, shortestFirst, groupBatches, printerSort, now]);
+  }), [orderedQueues, pending, printing, demo, demoState?.failed, realFailed, autoItems, statuses, shortestFirst, groupBatches, printerSort, now]);
 
   // ---- the job search: the rows whose job is named so, the AutoQueue's too ----
   const jobTerm = filtering && prefs.searchMode === 'jobs' ? prefs.search.trim().toLowerCase() : '';
@@ -546,6 +592,7 @@ export function QueueNewPage() {
         <SortableContext items={section.entries.map((entry) => entry.key)} strategy={verticalListSortingStrategy}>
           {section.entries.map((entry) => renderEntry(entry, false))}
         </SortableContext>
+        {section.queue && <QueueIssueActions queue={section.queue} entries={section.failed} actions={actions} />}
         <FailedEntries entries={section.failed} actions={actions} timeFormat={timeFormat} showLane={false} />
       </>
     );
@@ -556,12 +603,82 @@ export function QueueNewPage() {
         {body}
       </PrinterSection>
     ) : (
-      <AutoSection key="auto" section={section} now={now} shortestFirst={shortestFirst} {...fold}>{body}</AutoSection>
+      <AutoSection key="auto" section={section} now={now} shortestFirst={shortestFirst} listState={autoListState} {...fold}>{body}</AutoSection>
     );
   };
 
-  const sortedQueues = useMemo(() => [...(queues ?? [])].sort((a, b) =>
-    (a.printer_name ?? '').localeCompare(b.printer_name ?? '', undefined, { numeric: true })), [queues]);
+  // ---- the two long views, as blocks of the virtual list ----
+  const listBlocks: Block[] = view !== 'list' ? [] : [
+    ...listFinished.map((row): Block => ({ key: row.key, render: () => <FinishedPrintRow row={row} showLane /> })),
+    ...listActive.map((row): Block => ({
+      key: row.key, render: () => <ActivePrintRow row={row} actions={actions} timeFormat={timeFormat} showLane />,
+    })),
+    ...listPrinterEntries.map((entry): Block => ({ key: entry.key, render: () => renderEntry(entry, true) })),
+    ...failedShown.map((entry): Block => ({
+      key: entry.key, render: () => <FailedEntries entries={[entry]} actions={actions} timeFormat={timeFormat} showLane />,
+    })),
+    ...autoListShown.map((entry): Block => ({
+      key: entry.key, autoJobs: entryRows(entry).map((row) => row.item.id), render: () => renderEntry(entry, true),
+    })),
+  ];
+  const sectionBlock = (section: Section): Block => ({
+    key: `section:${section.lane}`,
+    autoJobs: section.queue ? undefined : section.entries.flatMap((entry) => entryRows(entry).map((row) => row.item.id)),
+    render: () => renderSection(section),
+  });
+  const printerBlocks: Block[] = view !== 'printer' ? [] : sectionGroups
+    ? [
+      ...sectionGroups.flatMap((group): Block[] => [
+        {
+          key: `group:${group.key}`,
+          render: () => (
+            <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold text-white" data-testid={`queue-group-${group.key}`}
+              title={printerSort === 'tag' ? t('printers.tagGroupHint') : undefined}>
+              <span className="h-2 w-2 rounded-full bg-bambu-green" style={group.color ? { backgroundColor: group.color } : undefined} />
+              {group.label}
+              <span className="text-sm font-normal text-bambu-gray">({group.sections.length})</span>
+            </h2>
+          ),
+        },
+        ...group.sections.map(sectionBlock),
+      ]),
+      ...shownSections.filter((section) => !section.queue).map(sectionBlock),
+    ]
+    : shownSections.map(sectionBlock);
+
+  // ---- a link into the AutoQueue (`#auto-job-N`): once its rows are read, unfold it and bring the job into view ----
+  const followedAnchor = useRef<string | null>(null);
+  const [anchorTarget, setAnchorTarget] = useState<{ hash: string; block: string | null } | null>(null);
+  useEffect(() => {
+    if (!isAutoAnchor(hash)) {
+      followedAnchor.current = null;
+      return;
+    }
+    if (followedAnchor.current === hash || !autoItems || view === 'timeline') return;
+    followedAnchor.current = hash;
+    if (view === 'printer' && isCollapsed('auto')) toggleCollapsed('auto');
+    const job = anchoredAutoJob(hash);
+    const blocks = view === 'list' ? listBlocks : printerBlocks;
+    const block = blocks.find((candidate) => (job != null && candidate.autoJobs?.includes(job)))
+      ?? blocks.find((candidate) => candidate.autoJobs !== undefined);
+    setAnchorTarget({ hash, block: block?.key ?? null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per link, when the AutoQueue's rows are there
+  }, [hash, autoItems, view]);
+  useEffect(() => {
+    if (!anchorTarget) return;
+    // After the virtual list has mounted the block: the job's own row, its batch, else the AutoQueue itself.
+    const frame = window.requestAnimationFrame(() => {
+      const job = anchoredAutoJob(anchorTarget.hash);
+      const target = (job != null && (document.getElementById(`auto-job-${job}`)
+        ?? document.querySelector(`[data-auto-jobs~="${job}"]`))) || document.getElementById('auto-queue');
+      target?.scrollIntoView?.({ block: 'center' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [anchorTarget]);
+
+  const sortedQueues = useMemo(() => (queues ?? [])
+    .filter((queue) => !monitorTarget || queue.printer_id === monitorTarget)
+    .sort((a, b) => (a.printer_name ?? '').localeCompare(b.printer_name ?? '', undefined, { numeric: true })), [queues, monitorTarget]);
   // The demo's «time left»: when its made-up timeline's last print ends.
   const demoForecast = useMemo(() => {
     if (!demo || !demoState) return null;
@@ -581,13 +698,17 @@ export function QueueNewPage() {
 
   return (
     <DemoModeContext.Provider value={demo}>
-    <FarmQueueScope rows={{ pending, printing, summary: queueSummary.data, summaryError: queueSummary.isError, summaryPending: queueSummary.isPending }}>
+    <DemoQueueControlContext.Provider value={demo ? demoQueue.toggleQueue : null}>
+    <FarmQueueScope rows={{ pending, printing }}>
       <div className="space-y-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="flex items-center gap-3 text-2xl font-bold text-white">
             <Calendar className="h-6 w-6 text-bambu-green" />
             {t('queueNew.title')}
           </h1>
+          {monitorTarget && (
+            <Button size="sm" variant="outline" onClick={clearMonitorTarget}>{t('monitor.clearTarget', { id: monitorTarget })}</Button>
+          )}
           <div className="ml-auto flex items-center gap-2">
           <button type="button" onClick={toggleDemo} aria-pressed={demo} title={t('queueNew.demo.toggleHint')}
             className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-medium ${demo
@@ -610,7 +731,7 @@ export function QueueNewPage() {
           {/* The app's one view switch, as on the Printers page. */}
           <ListViewToggle value={view} onChange={changeView}
             options={VIEWS.map(({ id, icon, label }) => ({ value: id, icon, label: t(label) }))} />
-          <OpenMonitorButton view="queues" />
+          <OpenMonitorButton view="queues" sort={view === 'printer' ? prefs.printerSort : undefined} />
           </div>
         </div>
 
@@ -661,12 +782,14 @@ export function QueueNewPage() {
           </div>
         )}
 
-        {/* The farm at a glance, as on the old page: printing, waiting, awaiting routing, time left, errors. */}
+        {/* The farm at a glance: printing, waiting, awaiting routing, time left, the queues stopped and the jobs
+            waiting for a person. */}
         {!isLoading && shownQueues && shownQueues.length > 0 && !(demo && !demoState) && (
           <QueueStatsBar
             className={staggerShown ? 'mb-2' : ''}
             queues={shownQueues}
             unassignedCount={(autoItems ?? []).filter((item) => item.status === 'pending').length}
+            autoFailedCount={(autoItems ?? []).filter((item) => item.status === 'failed').length}
             pendingCount={demo ? pending?.length ?? 0 : undefined}
             forecast={demo ? demoForecast : undefined}
           />
@@ -689,6 +812,7 @@ export function QueueNewPage() {
                 timeFormat={timeFormat}
                 onEditItem={demo ? demoRefused : setEditing}
                 onCancelItem={(item) => actions.cancel.mutate(item.id)}
+                onCancelBatch={(batchId, queueId) => actions.cancelBatch.mutate({ batchId, queueId })}
                 demoState={demo ? demoState : null}
               />
             )
@@ -725,34 +849,37 @@ export function QueueNewPage() {
             ) : (
               <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
                 {view === 'list' ? (
-                  <div className="space-y-2">
-                    {renderFinished(listFinished, true)}
-                    {renderActive(listActive, true)}
-                    <SortableContext items={[...listPrinterEntries, ...autoListShown].map((entry) => entry.key)} strategy={verticalListSortingStrategy}>
-                      {listPrinterEntries.map((entry) => renderEntry(entry, true))}
-                      <FailedEntries entries={failedShown} actions={actions} timeFormat={timeFormat} showLane />
-                      {autoListShown.map((entry) => renderEntry(entry, true))}
-                    </SortableContext>
-                  </div>
+                  <SortableContext items={[...listPrinterEntries, ...autoListShown].map((entry) => entry.key)} strategy={verticalListSortingStrategy}>
+                    <WindowVirtualGrid
+                      items={listBlocks}
+                      columns={1}
+                      estimateRowHeight={LIST_ROW_ESTIMATE}
+                      rowGap={8}
+                      virtualizeAfter={LIST_VIRTUALIZE_AFTER}
+                      className="space-y-2"
+                      rowClassName=""
+                      getItemKey={(block) => block.key}
+                      renderItem={(block) => <Fragment key={block.key}>{block.render()}</Fragment>}
+                      scrollToKey={anchorTarget?.block}
+                      testId="queue-list"
+                      debugId="queue-list"
+                    />
+                  </SortableContext>
                 ) : (
-                  <div className="space-y-4">
-                    {sectionGroups ? (
-                      <>
-                        {sectionGroups.map((group) => (
-                          <div key={group.key} className="space-y-4" data-testid={`queue-group-${group.key}`}>
-                            <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold text-white"
-                              title={printerSort === 'tag' ? t('printers.tagGroupHint') : undefined}>
-                              <span className="h-2 w-2 rounded-full bg-bambu-green" style={group.color ? { backgroundColor: group.color } : undefined} />
-                              {group.label}
-                              <span className="text-sm font-normal text-bambu-gray">({group.sections.length})</span>
-                            </h2>
-                            {group.sections.map(renderSection)}
-                          </div>
-                        ))}
-                        {shownSections.filter((section) => !section.queue).map(renderSection)}
-                      </>
-                    ) : shownSections.map(renderSection)}
-                  </div>
+                  <WindowVirtualGrid
+                    items={printerBlocks}
+                    columns={1}
+                    estimateRowHeight={SECTION_ESTIMATE}
+                    rowGap={16}
+                    virtualizeAfter={SECTIONS_VIRTUALIZE_AFTER}
+                    className="space-y-4"
+                    rowClassName=""
+                    getItemKey={(block) => block.key}
+                    renderItem={(block) => <Fragment key={block.key}>{block.render()}</Fragment>}
+                    scrollToKey={anchorTarget?.block}
+                    testId="queue-sections"
+                    debugId="queue-sections"
+                  />
                 )}
               </DndContext>
             )}
@@ -797,6 +924,7 @@ export function QueueNewPage() {
         )}
       </div>
     </FarmQueueScope>
+    </DemoQueueControlContext.Provider>
     </DemoModeContext.Provider>
   );
 }

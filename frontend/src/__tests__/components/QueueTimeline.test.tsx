@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { render, screen, within } from '../utils';
+import { fireEvent, render, screen, within } from '../utils';
 import { server } from '../mocks/server';
 import { QueueTimeline } from '../../components/QueueNew/QueueTimeline';
 import type { AutoQueueItem, PrinterQueue, PrintQueueItem, QueueTimeline as TimelineData } from '../../api/client';
@@ -30,7 +30,7 @@ const served: TimelineData = {
 function Harness({ autoForecast = true, onToggle = () => {} }: { autoForecast?: boolean; onToggle?: () => void }) {
   return (
     <QueueTimeline queues={[queue]} items={[row]} autoItems={[job]} autoForecast={autoForecast}
-      onToggleAutoForecast={onToggle} timeFormat="24h" onEditItem={() => {}} onCancelItem={() => {}} />
+      onToggleAutoForecast={onToggle} timeFormat="24h" onEditItem={() => {}} onCancelItem={() => {}} onCancelBatch={() => {}} />
   );
 }
 
@@ -75,5 +75,26 @@ describe('the queue timeline draws the server forecast', () => {
     await user.click(screen.getByRole('button', { name: '3d' }));
     await screen.findByTestId('timeline-row-11');
     expect(asked).toContain('?hours=72');
+  });
+});
+
+describe('the timeline menu of a batch copy', () => {
+  it('cancels the lane’s copies of a batch, naming that lane’s queue and counting only its copies', async () => {
+    // One AutoQueue batch spread over two printers: two copies on this lane, one on another.
+    const copy = (id: number, queueId: number) =>
+      ({ id, queue_id: queueId, printer_id: queueId, status: 'pending', archive_name: 'Bracket.3mf', batch_id: 'shared' }) as PrintQueueItem;
+    server.use(http.get('/api/v1/queue/timeline', () => HttpResponse.json({
+      ...served,
+      bars: [{ printer_id: 3, start: at(0), print_start: at(0), finish: at(60), queue_item_id: 11, auto_item_id: null, running: false, exact: true }],
+      undrawn: [],
+    })));
+    const cancelBatch = vi.fn();
+    render(
+      <QueueTimeline queues={[queue]} items={[copy(11, 3), copy(12, 3), copy(13, 4)]} autoItems={[]} autoForecast={false}
+        onToggleAutoForecast={() => {}} timeFormat="24h" onEditItem={() => {}} onCancelItem={() => {}} onCancelBatch={cancelBatch} />,
+    );
+    fireEvent.contextMenu(await screen.findByTestId('timeline-row-11'));
+    fireEvent.click(await screen.findByText('Cancel batch (2)'));
+    expect(cancelBatch).toHaveBeenCalledWith('shared', 3);
   });
 });

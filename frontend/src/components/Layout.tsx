@@ -2,7 +2,7 @@ import { useQueueStatus, useMaintenanceAttention } from '../hooks/useQueueStatus
 import { FarmStartupBanner } from './FarmStartupBanner';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, Fragment } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router';
-import { Globe, Printer, Archive, Calendar, BarChart3, Cloud, Settings, Sun, Moon, Monitor, ChevronLeft, ChevronRight, Keyboard, GripVertical, ArrowUpCircle, Wrench, FolderKanban, FolderOpen, X, Menu, Info, Plug, Bug, LogOut, Key, Loader2, Disc3, ShieldAlert, Bell, BookOpen, Cpu, Thermometer, History, type LucideIcon } from 'lucide-react';
+import { Globe, Printer, Archive, Calendar, BarChart3, Cloud, Settings, Sun, Moon, Monitor, ChevronLeft, ChevronRight, Keyboard, GripVertical, ArrowUpCircle, Wrench, FolderKanban, FolderOpen, X, Menu, Info, Plug, Bug, LogOut, Key, Loader2, Disc3, ShieldAlert, Bell, BookOpen, Cpu, Thermometer, type LucideIcon } from 'lucide-react';
 import { GitHubIcon, TelegramIcon } from './BrandIcons';
 import { useTranslation } from 'react-i18next';
 import { useHoverIntent } from '../hooks/useHoverIntent';
@@ -68,7 +68,6 @@ export const defaultNavItems: NavItem[] = [
   // Operations — live status + history of the farm
   { id: 'printers', to: '/', icon: Printer, labelKey: 'nav.printers', group: 'operations' },
   { id: 'queue', to: '/queue', icon: Calendar, labelKey: 'nav.queue', group: 'operations' },
-  { id: 'queueOld', to: '/queue-old', icon: History, labelKey: 'nav.queueOld', group: 'operations' },
   { id: 'archives', to: '/archives', icon: Archive, labelKey: 'nav.archives', group: 'operations' },
   { id: 'stats', to: '/stats', icon: BarChart3, labelKey: 'nav.stats', group: 'operations' },
   // Workshop — what to print
@@ -437,7 +436,6 @@ export function Layout() {
     const navPermissions: Record<string, Permission | Permission[]> = {
       archives: ['archives:read', 'archives:read_own', 'archives:read_all'],
       queue: ['queue:read', 'queue:read_own', 'queue:read_all'],
-      queueOld: ['queue:read', 'queue:read_own', 'queue:read_all'],
       stats: 'stats:read',
       profiles: 'kprofiles:read',
       maintenance: 'maintenance:read',

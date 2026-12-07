@@ -5,6 +5,7 @@ import { api } from '../../api/client';
 import type { AutoQueueItem, PrinterQueue, PrintQueueItem } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
 import { buildDemo, type DemoState } from './demoData';
+import type { QueueToggle } from './demoMode';
 import type { QueueActions } from './useQueueActions';
 
 type Order = { id: number; position: number }[];
@@ -51,6 +52,14 @@ export function useDemoQueue(enabled: boolean, queues: PrinterQueue[] | undefine
     const pendingOp = (fn: (rows: PrintQueueItem[], draft: DemoState) => PrintQueueItem[], key: string) =>
       update((draft) => ({ ...draft, pending: fn(draft.pending, draft) }), key);
     const queueOf = (rows: PrintQueueItem[], id: number) => rows.find((row) => row.id === id)?.queue_id;
+    // A skipped or cancelled job leaves the queue but stays below it, as the farm keeps it.
+    const park = (picked: (row: PrintQueueItem) => boolean, status: 'skipped' | 'cancelled', key: string) => update((draft) => ({
+      ...draft,
+      pending: draft.pending.filter((row) => !picked(row)),
+      failed: [...draft.failed, ...draft.pending.filter(picked).map((row) => ({
+        ...row, status, completed_at: status === 'cancelled' ? new Date().toISOString() : null,
+      } as PrintQueueItem))],
+    }), key);
     const act = <V,>(run: (variables: V) => void) => ({ mutate: run });
     const autoOp = (fn: (rows: AutoQueueItem[]) => AutoQueueItem[], key?: string) =>
       update((draft) => ({ ...draft, auto: fn(draft.auto) }), key);
@@ -62,8 +71,8 @@ export function useDemoQueue(enabled: boolean, queues: PrinterQueue[] | undefine
     return {
       busy: false,
       start: act((id: number) => pendingOp((rows) => rows.map((row) => row.id === id ? { ...row, manual_start: false } : row), 'queueCard.toast.itemStarted')),
-      cancel: act((id: number) => pendingOp((rows) => rows.filter((row) => row.id !== id), 'queue.toast.cancelled')),
-      skip: act((id: number) => pendingOp((rows) => rows.filter((row) => row.id !== id), 'queueCard.toast.skipped')),
+      cancel: act((id: number) => park((row) => row.id === id, 'cancelled', 'queue.toast.cancelled')),
+      skip: act((id: number) => park((row) => row.id === id, 'skipped', 'queueCard.toast.skipped')),
       toggleManualStart: act((id: number) => pendingOp((rows) => rows.map((row) => row.id === id ? { ...row, manual_start: !row.manual_start } : row), 'queueCard.toast.manualStartToggled')),
       move: act(({ id, direction }: { id: number; direction: 'up' | 'down' }) => pendingOp((rows) => {
         const queueId = queueOf(rows, id);
@@ -90,9 +99,16 @@ export function useDemoQueue(enabled: boolean, queues: PrinterQueue[] | undefine
         const again = { ...row, status: 'pending', error_code: null, error_message: null, completed_at: null, position: end + 1 } as PrintQueueItem;
         return { ...draft, failed: draft.failed.filter((item) => item.id !== id), pending: [...draft.pending, again] };
       }, 'queueCard.toast.retrying')),
+      unskip: act((id: number) => update((draft) => {
+        const row = draft.failed.find((item) => item.id === id);
+        if (!row) return draft;
+        const end = Math.max(0, ...draft.pending.filter((item) => item.queue_id === row.queue_id).map((item) => item.position));
+        const again = { ...row, status: 'pending', position: end + 1 } as PrintQueueItem;
+        return { ...draft, failed: draft.failed.filter((item) => item.id !== id), pending: [...draft.pending, again] };
+      }, 'queueCard.toast.unskipped')),
       remove: act((id: number) => update((draft) => ({ ...draft, failed: draft.failed.filter((item) => item.id !== id) }), 'queueCard.toast.removed')),
       cancelBatch: act(({ batchId, queueId }: { batchId: string; queueId: number }) =>
-        pendingOp((rows) => rows.filter((row) => !(row.batch_id === batchId && row.queue_id === queueId)), 'queueCard.toast.batchCancelled')),
+        park((row) => row.batch_id === batchId && row.queue_id === queueId, 'cancelled', 'queueCard.toast.batchCancelled')),
       cloneBatch: act(({ batchId, queueId }: { batchId: string; queueId: number; keepOrder: boolean }) => update((draft) => {
         const copies = draft.pending.filter((row) => row.batch_id === batchId && row.queue_id === queueId);
         const end = Math.max(0, ...draft.pending.filter((row) => row.queue_id === queueId).map((row) => row.position));
@@ -191,5 +207,18 @@ export function useDemoQueue(enabled: boolean, queues: PrinterQueue[] | undefine
     };
   }, [queues, showToast, t]);
 
-  return { state, actions, regenerate };
+  // The header's pause and resume, on the demo's copy: Resume releases a halt of either kind, as the farm's does.
+  const toggleQueue = useCallback((queueId: number, data: QueueToggle) => {
+    setState((prev) => {
+      if (!prev) return prev;
+      const halt = { ...prev.halts[queueId] };
+      if (data.status === 'idle') delete halt.status;
+      if (data.status === 'paused') halt.status = 'paused';
+      if (data.is_paused !== undefined) halt.is_paused = data.is_paused;
+      return { ...prev, halts: { ...prev.halts, [queueId]: halt } };
+    });
+    showToast(t('queueCard.toast.statusUpdated'), 'success');
+  }, [showToast, t]);
+
+  return { state, actions, regenerate, toggleQueue };
 }

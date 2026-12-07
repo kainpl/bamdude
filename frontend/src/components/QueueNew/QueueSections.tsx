@@ -8,7 +8,6 @@ import type { PrinterQueue, PrinterStatus, PrintQueueItem } from '../../api/clie
 import { farmPollInterval, farmQueryResumeOptions, farmRead, farmReadRetry, farmReadRetryDelay } from '../../api/farmReadBudget';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { useQueueSummarySnapshot } from '../../hooks/FarmQueueScope';
 import { copyableItems, withCurrentPrint } from '../../lib/copyQueue';
 import { formatDuration } from '../../utils/date';
 import { modelCompatibility } from '../../utils/modelCompatibility';
@@ -18,10 +17,16 @@ import { queueResumePayload } from '../../utils/queueStatus';
 import { CopyQueueModal } from '../CopyQueueModal';
 import { LibraryPickerModal } from '../LibraryPickerModal';
 import { PreviousFailureHold } from '../PreviousFailureHold';
-import { IssuesSection, StatusBadge } from '../QueueCard';
 import { QueueSequencer, type SequencedFile } from '../QueueSequencer';
-import { freeInSeconds, totalGrams, type Section } from './model';
-import { useDemoMode } from './demoMode';
+import { entryStatus, freeInSeconds, ISSUE_STATUSES, totalGrams, type IssueStatus, type Section } from './model';
+
+const ISSUE_COUNT_TONE: Record<IssueStatus, string> = {
+  skipped: 'text-yellow-700 dark:text-yellow-400',
+  cancelled: 'text-bambu-gray',
+  failed: 'text-red-700 dark:text-red-400',
+};
+import { useDemoMode, useDemoQueueControl } from './demoMode';
+import { StatusBadge } from './StatusBadge';
 import { useFileDrop } from './useFileDrop';
 
 /** In the demo a farm command is answered, not sent: the printers and queues are real. */
@@ -82,8 +87,13 @@ function SectionFigures({ section, now }: { section: Section; now: number }) {
   const count = section.active.length + section.rows.length;
   const seconds = freeInSeconds(section, now);
   const grams = totalGrams(section.rows);
-  const failed = section.failed.reduce((sum, entry) => sum + (entry.kind === 'failedGroup' ? entry.rows.length : 1), 0);
-  const failedPill = failed > 0 && <span className="text-red-700 dark:text-red-400">{t('queueNew.failed.count', { count: failed })}</span>;
+  // The jobs below the queue, each state counted in its own colour.
+  const below = (status: IssueStatus) => section.failed.filter((entry) => entryStatus(entry) === status)
+    .reduce((sum, entry) => sum + (entry.kind === 'failedGroup' ? entry.rows.length : 1), 0);
+  const failedPill = ISSUE_STATUSES.map((status) => {
+    const n = below(status);
+    return n > 0 && <span key={status} className={ISSUE_COUNT_TONE[status]}>{t(`queueNew.failed.count.${status}`, { count: n })}</span>;
+  });
   if (count === 0) return <><span className="text-bambu-gray">{t('queueNew.emptyQueue')}</span>{failedPill}</>;
   return (
     <>
@@ -119,7 +129,7 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
   children: ReactNode;
 }) {
   const { t } = useTranslation();
-  const { hasPermission, canModify } = useAuth();
+  const { hasPermission } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
   const canUpdate = hasPermission('queue:update_all');
@@ -131,6 +141,7 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
   const printerModel = status?.effective_model || queue.printer_model;
   const demo = useDemoMode();
   const farm = useFarmCommand();
+  const demoQueue = useDemoQueueControl();
 
   const { data: modelMatrix } = useQuery({
     queryKey: ['modelCompatibility'], queryFn: api.getModelCompatibility, staleTime: 60 * 60 * 1000,
@@ -160,13 +171,10 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
     [section.active, pending, status],
   );
 
-  const { data: summary } = useQueueSummarySnapshot();
-  const issues = summary?.groups.find((group) => group.queue_id === queue.id);
-  const issueCount = (issues?.failed_count ?? 0) + (issues?.skipped_count ?? 0) + (issues?.cancelled_count ?? 0);
   const empty = section.finished.length + section.active.length + section.failed.length + section.rows.length === 0;
-  // The demo's jobs are made up, so the farm's own problems and holds stay out of it.
+  // The demo's jobs are made up, so the farm's own previous-failure hold stays out of it.
   const showFarmState = !demo;
-  const hasBody = !collapsed && (!empty || (showFarmState && (!!queue.previous_print_failed || issueCount > 0)) || queue.completed_count > 0);
+  const hasBody = !collapsed && (!empty || (showFarmState && !!queue.previous_print_failed) || queue.completed_count > 0);
 
   return (
     <section className={FRAME} data-live-status-printer-id={queue.printer_id} {...drop.handlers}>
@@ -179,7 +187,7 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
         </Link>
         <SectionFigures section={section} now={now} />
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <StatusBadge status={queue.status} t={t} />
+          <StatusBadge status={queue.status} />
           {queue.is_paused && (
             <span className="flex items-center gap-1 rounded bg-yellow-400/20 px-1.5 py-0.5 text-[10px] leading-tight text-yellow-700 dark:text-yellow-400">
               <Pause className="h-2.5 w-2.5" />
@@ -207,7 +215,12 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
           <HeaderButton
             title={halted ? t('queueCard.resumeQueue') : t('queueCard.pauseQueue')}
             disabled={toggleQueue.isPending || !canUpdate}
-            onClick={farm(() => toggleQueue.mutate(halted ? queueResumePayload(queue.status) : { is_paused: true }))}>
+            onClick={() => {
+              const data = halted ? queueResumePayload(queue.status) : { is_paused: true };
+              // The demo pauses and resumes its own copy of the queue.
+              if (demoQueue) demoQueue(queue.id, data);
+              else toggleQueue.mutate(data);
+            }}>
             {toggleQueue.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : halted ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
           </HeaderButton>
         </div>
@@ -215,19 +228,6 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
       {hasBody && <div className="space-y-2 p-2">
         {showFarmState && <PreviousFailureHold queue={queue} />}
         {children}
-        {showFarmState && issueCount > 0 && (
-          <IssuesSection
-            queueId={queue.id}
-            issueCount={issueCount}
-            failedCount={issues?.failed_count ?? 0}
-            cancelledCount={issues?.cancelled_count ?? 0}
-            queueKey={['queue', queue.printer_id]}
-            printerName={queue.printer_name ?? String(queue.printer_id)}
-            hasPermission={hasPermission}
-            canModify={canModify}
-            t={t}
-          />
-        )}
         {!empty || queue.completed_count > 0 ? (
           <Link to={`/archives?printer=${queue.printer_id}`} title={t('queueCard.footer.viewArchivesTitle')}
             className="block pt-1 text-xs text-bambu-gray transition-colors hover:text-white">
@@ -281,8 +281,10 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
 }
 
 /** The AutoQueue's section: add from the library, drop files, the shortest-first note and the archive totals. */
-export function AutoSection({ section, now, shortestFirst, collapsed, onToggleCollapsed, children }: {
+export function AutoSection({ section, now, shortestFirst, collapsed, onToggleCollapsed, listState = 'ready', children }: {
   section: Section;
+  /** Whether the AutoQueue's list has arrived: a list the page does not have is not an empty queue. */
+  listState?: 'loading' | 'unavailable' | 'ready';
   now: number;
   shortestFirst: boolean;
   collapsed: boolean;
@@ -324,7 +326,12 @@ export function AutoSection({ section, now, shortestFirst, collapsed, onToggleCo
         </div>
       </div>
       {!collapsed && <div className="space-y-2 p-2">
-        {section.rows.length === 0 && <p className="text-xs italic text-bambu-gray">{t('autoQueue.emptyHint')}</p>}
+        {listState !== 'ready' ? (
+          <p role={listState === 'unavailable' ? 'alert' : 'status'}
+            className={`text-xs ${listState === 'unavailable' ? 'text-amber-700 dark:text-amber-400' : 'italic text-bambu-gray'}`}>
+            {t(listState === 'unavailable' ? 'autoQueue.listUnavailable' : 'autoQueue.listLoading')}
+          </p>
+        ) : section.rows.length === 0 && <p className="text-xs italic text-bambu-gray">{t('autoQueue.emptyHint')}</p>}
         {shortestFirst && section.rows.length > 0 && <p className="text-[11px] italic text-bambu-gray">{t('autoQueue.sjfOrderHint')}</p>}
         {children}
         {!demo && stats && stats.total_count > 0 && (

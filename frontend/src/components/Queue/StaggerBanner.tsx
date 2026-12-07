@@ -12,7 +12,7 @@ function formatDuration(seconds: number): string {
 }
 
 /**
- * Electrical-load diagnostic strip shown at the top of QueuePage.
+ * Electrical-load diagnostic strip shown at the top of the Queue page.
  *
  * Hidden when stagger is disabled.  Refreshes every 10 s so countdown
  * numbers stay fresh without requiring user interaction.

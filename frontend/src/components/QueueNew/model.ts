@@ -61,18 +61,21 @@ export interface FinishedRow {
   failed: boolean;
 }
 
-/** A printer's job that failed: it waits for a person to retry or remove it, below the queue. */
+/**
+ * A printer's job that did not print — skipped, cancelled or failed: it waits below the queue for a person to
+ * take it back or remove it. Its ``item.status`` says which.
+ */
 export interface FailedRow {
   kind: 'failed';
   key: string;
   lane: number;
   item: PrintQueueItem;
   queue: PrinterQueue;
-  /** The failed copies of its batch on its printer, when batches are not grouped. */
+  /** The copies of its batch on its printer in the same state, when batches are not grouped. */
   copies?: number;
 }
 
-/** Consecutive failed copies of one batch, folded like a batch of waiting ones. */
+/** Consecutive copies of one batch in one state, folded like a batch of waiting ones. */
 export interface FailedGroup {
   kind: 'failedGroup';
   key: string;
@@ -101,7 +104,7 @@ export interface Section {
   finished: FinishedRow[];
   /** The printer's running print(s), above its queue. */
   active: ActiveRow[];
-  /** Its failed jobs, below its queue. */
+  /** Its skipped, cancelled and failed jobs, below its queue, in that order. */
   failed: FailedEntry[];
   entries: Entry[];
   rows: Row[];
@@ -111,6 +114,16 @@ export interface Section {
 const BATCH_COLORS = ['#60a5fa', '#c084fc', '#fbbf24', '#2dd4bf', '#f472b6', '#22d3ee'];
 export const AUTO_ACCENT = '#00ae42';
 export const FAILED_ACCENT = '#ef4444';
+
+/**
+ * The states a job below its queue is in, top to bottom: under the queued work the ones a person most likely
+ * takes back (skipped, then cancelled), the failed ones last.
+ */
+export const ISSUE_STATUSES = ['skipped', 'cancelled', 'failed'] as const;
+export type IssueStatus = (typeof ISSUE_STATUSES)[number];
+const issueRank = (status: string) => ISSUE_STATUSES.indexOf(status as IssueStatus);
+export const entryStatus = (entry: FailedEntry): IssueStatus =>
+  (entry.kind === 'failedGroup' ? entry.rows[0].item.status : entry.item.status) as IssueStatus;
 
 export function batchAccent(batchId: string): string {
   let h = 5381;
@@ -241,7 +254,7 @@ export interface QueueModel {
   finished: FinishedRow[];
   /** Every running print, the one finishing first on top. */
   active: ActiveRow[];
-  /** Every printer's failed jobs, by printer. */
+  /** Every printer's skipped, cancelled and failed jobs: by state in that order, then by printer. */
   failed: FailedEntry[];
   /** The printers' queued work by expected start (held or blocked after it), then the AutoQueue. */
   list: Entry[];
@@ -271,7 +284,7 @@ export function buildQueueModel({
   queues: PrinterQueue[];
   pending: PrintQueueItem[];
   printing: PrintQueueItem[];
-  /** Failed printer jobs to show in the queue (the demo's; the real page lists them in «Problems»). */
+  /** The printers' skipped, cancelled and failed jobs (the farm's, or the demo's), shown below each queue. */
   failed?: PrintQueueItem[];
   autoItems: AutoQueueItem[];
   statuses: Map<number, PrinterStatus>;
@@ -313,19 +326,21 @@ export function buildQueueModel({
   const failedByQueue = new Map<number, FailedEntry[]>();
   for (const queue of queues) {
     const rows: FailedRow[] = failed
-      .filter((item) => item.queue_id === queue.id && item.status === 'failed')
-      .sort((a, b) => a.position - b.position || a.id - b.id)
+      .filter((item) => item.queue_id === queue.id && issueRank(item.status) >= 0)
+      .sort((a, b) => issueRank(a.status) - issueRank(b.status) || a.position - b.position || a.id - b.id)
       .map((item) => ({ kind: 'failed' as const, key: `f${item.id}`, lane: queue.id, item, queue }));
     if (rows.length === 0) continue;
     if (!groupBatches) {
-      failedByQueue.set(queue.id, ungrouped(rows));
+      // A batch's copies are counted within their own state.
+      for (const status of ISSUE_STATUSES) ungrouped(rows.filter((row) => row.item.status === status));
+      failedByQueue.set(queue.id, rows);
       continue;
     }
     const entries: FailedEntry[] = [];
     for (const row of rows) {
       const last = entries[entries.length - 1];
       const lastBatch = last ? (last.kind === 'failedGroup' ? last.batchId : last.item.batch_id) : null;
-      if (last && row.item.batch_id && lastBatch === row.item.batch_id) {
+      if (last && row.item.batch_id && lastBatch === row.item.batch_id && entryStatus(last) === row.item.status) {
         if (last.kind === 'failedGroup') last.rows.push(row);
         else entries[entries.length - 1] = { kind: 'failedGroup', key: `fg:${queue.id}:${last.item.id}`, lane: queue.id, batchId: row.item.batch_id, rows: [last, row] };
       } else {
@@ -392,7 +407,9 @@ export function buildQueueModel({
   const rowByKey = new Map<string, Row>();
   for (const rows of laneOrder.values()) for (const row of rows) rowByKey.set(row.key, row);
 
-  const failedEntries = sections.flatMap((section) => section.failed);
+  // The list: every printer's skipped first, then cancelled, then failed; by printer within each.
+  const failedEntries = sections.flatMap((section) => section.failed)
+    .sort((a, b) => issueRank(entryStatus(a)) - issueRank(entryStatus(b)));
   const finished = sections.flatMap((section) => section.finished);
   return {
     sections, finished, active, failed: failedEntries, list: [...printerEntries, ...autoEntries],

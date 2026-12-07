@@ -47,6 +47,45 @@ describe('QueueNewPage', () => {
     expect(screen.getByText('clip.3mf')).toBeInTheDocument();
   });
 
+  describe('a printer’s failed jobs, read from the farm', () => {
+    const failedJob = (extra: Record<string, unknown> = {}) => ({
+      ...job(500, 2, 3, 'clamp.3mf'), status: 'failed', error_code: null, error_message: 'Nozzle clogged',
+      completed_at: '2026-12-07T08:00:00Z', created_by_id: null, ...extra,
+    });
+    const serve = (failed: object[], asked: (string | null)[] = []) => server.use(
+      http.get('/api/v1/queue/', ({ request }) => {
+        const status = new URL(request.url).searchParams.get('status');
+        asked.push(status);
+        // The page reads what stands below the queues in one request: failed, skipped and cancelled.
+        return HttpResponse.json(status?.split(',').includes('failed') ? failed : [job(200, 2, 1, 'hook.3mf')]);
+      }),
+    );
+
+    it('stand below the queue with their reason, and Retry sends the retry', async () => {
+      const user = userEvent.setup();
+      const asked: (string | null)[] = [];
+      let retried = 0;
+      serve([failedJob()], asked);
+      server.use(http.post('/api/v1/queue/500/retry', () => {
+        retried += 1;
+        return HttpResponse.json({});
+      }));
+      render(<QueueNewPage />);
+      expect(await screen.findByText('clamp.3mf')).toBeInTheDocument();
+      expect(screen.getByText('Nozzle clogged')).toBeInTheDocument();
+      expect(asked).toContain('failed,skipped,cancelled');
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      await vi.waitFor(() => expect(retried).toBe(1));
+    });
+
+    it('offer no Retry while the plate waits for its answer, as the old card did', async () => {
+      serve([failedJob({ plate_answer_required: true })]);
+      render(<QueueNewPage />);
+      await screen.findByText('clamp.3mf');
+      expect(screen.getByTitle(/waiting for a plate answer/i)).toBeDisabled();
+    });
+  });
+
   it('links a list row to its printer on the Printers page, as a printer card does', async () => {
     render(<QueueNewPage />);
     await screen.findByText('hook.3mf');
@@ -379,7 +418,37 @@ describe('QueueNewPage', () => {
     expect(sent).toEqual([]);
   });
 
-  it('demo: failed jobs show their reason, and retry and remove stay on the page', async () => {
+  it('demo: a printer halted by its failed print and one paused by its operator, counted above and resumed on the page', async () => {
+    localStorage.setItem('queueNewPrefs', JSON.stringify({ demo: true, view: 'printer' }));
+    const sent: string[] = [];
+    server.use(
+      http.get('/api/v1/queues/', () => HttpResponse.json(['A', 'B', 'C', 'D', 'E', 'F', 'G'].map((name, index) => queue(index + 1, name)))),
+      http.get('/api/v1/archives/', () => HttpResponse.json({ data: [], meta: { page: 1, per_page: 80, total: 0, pages: 1 } })),
+      http.patch('/api/v1/queues/:id', ({ params }) => {
+        sent.push(`queue ${params.id}`);
+        return HttpResponse.json({});
+      }),
+    );
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    const tile = (label: string) => screen.getByText(label).parentElement!;
+    // The fifth printer (its last print failed) is halted by the error; the seventh (offline) paused by its operator.
+    await vi.waitFor(() => expect(tile('Stopped')).toHaveTextContent('error 1 · paused 1'));
+    expect(tile('Stopped')).toHaveTextContent('2');
+    // Below the queues: six failures on three printers plus the AutoQueue's failed job; a skipped job and a batch of
+    // two, a cancelled job and a batch of two.
+    expect(tile('Need attention')).toHaveTextContent('13');
+    expect(tile('Need attention')).toHaveTextContent('failed 7 · cancelled 3 · skipped 3');
+    const resumes = screen.getAllByTitle('Resume queue');
+    expect(resumes).toHaveLength(2);
+    await user.click(resumes[0]);
+    await vi.waitFor(() => expect(tile('Stopped')).toHaveTextContent('paused 1'));
+    expect(tile('Stopped')).not.toHaveTextContent('error');
+    expect(screen.getAllByTitle('Resume queue')).toHaveLength(1);
+    expect(sent).toEqual([]);
+  });
+
+  it('demo: skipped, cancelled and failed jobs stand below the queue in that order, and their commands stay on the page', async () => {
     localStorage.setItem('queueNewPrefs', JSON.stringify({ demo: true }));
     const sent: string[] = [];
     server.use(
@@ -392,6 +461,10 @@ describe('QueueNewPage', () => {
         sent.push(`delete ${params.id}`);
         return HttpResponse.json({});
       }),
+      http.post('/api/v1/queue/:id/unskip', ({ params }) => {
+        sent.push(`unskip ${params.id}`);
+        return HttpResponse.json({});
+      }),
     );
     const user = userEvent.setup();
     render(<QueueNewPage />);
@@ -399,18 +472,24 @@ describe('QueueNewPage', () => {
     expect(await screen.findByText(/^Adhesion failure: /)).toBeInTheDocument();
     expect(screen.getByText(/^Clogged nozzle: /)).toBeInTheDocument();
     expect(screen.getByText(/^Dispatch: upload failed: /)).toBeInTheDocument();
-    // «Remove from queue» belongs to a failed printer job only (the AutoQueue's failed job has its own retry).
-    expect(screen.getAllByTitle('Remove from queue')).toHaveLength(3);
-    // In the list they sit below every printer's queued work and above the AutoQueue.
+    // «Remove from queue» belongs to a printer job below its queue only (the AutoQueue's failed job has its own retry):
+    // the first printer's skipped job, the second's cancelled one, and the three failures.
+    const removes = () => screen.getAllByTitle('Remove from queue');
+    expect(removes()).toHaveLength(5);
+    // In the list they sit below every printer's queued work and above the AutoQueue: skipped, cancelled, failed.
     const follows = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const firstFailed = screen.getAllByTitle('Remove from queue')[0];
-    const lastFailed = screen.getAllByTitle('Remove from queue').at(-1)!;
-    expect(follows(screen.getAllByTitle('Cancel item').at(-1)!, firstFailed)).toBe(true);
-    expect(follows(lastFailed, screen.getAllByTitle('Assign now')[0])).toBe(true);
-    await user.click(screen.getAllByTitle('Remove from queue')[0]);
-    const failedRow = screen.getAllByTitle('Remove from queue')[0].parentElement!;
-    await user.click(within(failedRow).getByTitle('Retry'));
-    expect(screen.getAllByTitle('Remove from queue')).toHaveLength(1);
+    expect(follows(screen.getAllByTitle('Cancel item').at(-1)!, removes()[0])).toBe(true);
+    expect(follows(removes().at(-1)!, screen.getAllByTitle('Assign now')[0])).toBe(true);
+    const rowOf = (button: Element) => button.parentElement!.parentElement!;
+    expect(removes().map((button) => within(rowOf(button)).getByText(/^(Skipped|Cancelled|Failed)$/).textContent))
+      .toEqual(['Skipped', 'Cancelled', 'Failed', 'Failed', 'Failed']);
+    // A skipped job goes back to its queue; a cancelled one runs again; a failed one is removed.
+    await user.click(within(rowOf(removes()[0])).getByTitle('Return to queue'));
+    expect(removes()).toHaveLength(4);
+    await user.click(within(rowOf(removes()[0])).getByTitle('Retry'));
+    expect(removes()).toHaveLength(3);
+    await user.click(removes()[0]);
+    expect(removes()).toHaveLength(2);
     expect(sent).toEqual([]);
   });
 });

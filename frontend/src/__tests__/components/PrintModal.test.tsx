@@ -595,7 +595,7 @@ describe('PrintModal', () => {
     });
 
     it('starts in auto mode when initialDispatchMode="auto" + lockDispatchMode', async () => {
-      // Drop-on-AutoQueuePanel flow uses both props together: forces auto +
+      // A drop on the Queue page's AutoQueue section uses both props together: forces auto +
       // hides the toggle so the operator can't switch back to specific.
       // In auto mode the AutoModeOptions panel renders (target model / location
       // / force-color), so we look for one of its labels.

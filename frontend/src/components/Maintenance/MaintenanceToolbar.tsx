@@ -83,7 +83,7 @@ function OverflowMenu({
 }
 
 /**
- * In-header toolbar for MaintenancePage — matches the QueuePage / PrintersPage
+ * In-header toolbar for MaintenancePage — matches the Queue page / PrintersPage
  * shape. Hosts search + status/location filters + hide-offline + sort + a tab
  * segmented control (Status / History / Settings).
  *

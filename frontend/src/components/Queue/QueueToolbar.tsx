@@ -93,7 +93,7 @@ function OverflowMenu({
 }
 
 /**
- * In-header toolbar for QueuePage — same single-row inline pattern PrintersPage
+ * In-header toolbar for the Queue page — same single-row inline pattern PrintersPage
  * uses (search input takes remaining space, control groups separated by thin
  * vertical dividers on the right). On narrow viewports, the inline ribbon
  * collapses to two overflow icon menus (Filters / View) decided by a

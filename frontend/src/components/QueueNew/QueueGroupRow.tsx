@@ -70,6 +70,8 @@ export function QueueGroupRow({
 
   return (
     <div ref={frameRef} style={{ ...style, borderLeft: `3px solid ${group.accent}` }}
+      // A folded AutoQueue batch answers for each of its jobs: a link to one of them lands on the batch.
+      data-auto-jobs={auto ? group.rows.map((row) => row.item.id).join(' ') : undefined}
       className="rounded-lg border border-bambu-dark-tertiary bg-bambu-dark-secondary">
       <div className="flex items-center gap-2 px-2 py-1.5">
         {onToggleSelect && (

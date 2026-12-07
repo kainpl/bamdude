@@ -74,7 +74,7 @@ beforeEach(() => {
 
 /** Callers drop the sequencer when the run ends; so does this.
  *
- *  `auto` reproduces AutoQueuePanel's own mount — there is no printer to pick,
+ *  `auto` reproduces the AutoQueue section's own mount — there is no printer to pick,
  *  every item is routed by its own model — because that tier reaches a
  *  different submit branch than the specific-printer one. */
 function Run({
@@ -204,7 +204,7 @@ describe('QueueSequencer anti-stall', () => {
   });
 
   it('⚠️ the auto-queue tier announces once for the group as well', async () => {
-    // The same gate on the other submit branch. AutoQueuePanel mounts the
+    // The same gate on the other submit branch. The AutoQueue section mounts the
     // sequencer with `initialDispatchMode="auto"` over plain {id, name} files,
     // which are groupable — and that branch has no printer, so it never
     // consults filaments and every member after the first submits itself.

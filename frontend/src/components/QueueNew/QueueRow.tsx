@@ -26,7 +26,7 @@ import { useQueueRowPicture } from '../../hooks/useQueueRowPicture';
 import { useAnchoredPosition } from '../../hooks/useAnchoredPosition';
 import { getBedTypeInfo } from '../../utils/bedType';
 import { displayHex } from '../../utils/displayHex';
-import { formatDuration, type TimeFormat } from '../../utils/date';
+import { formatDateTime, formatDuration, type TimeFormat } from '../../utils/date';
 import { batchName, clockTime, rowName } from './format';
 import { keepsOrderOnCopy } from '../../utils/workshopRights';
 import { AutoEjectBadge } from '../AutoEjectBadge';
@@ -145,15 +145,18 @@ interface RowFrameProps {
   frameRef?: (node: HTMLElement | null) => void;
   style?: CSSProperties;
   tone?: 'failed';
+  /** The row's own address — an AutoQueue job's ``auto-job-N``, what a «returned to the AutoQueue» link points at. */
+  anchor?: string;
   children: ReactNode;
 }
 
-function RowFrame({ accent, nested, selected, onToggleSelect, drag, frameRef, style, tone, children }: RowFrameProps) {
+function RowFrame({ accent, nested, selected, onToggleSelect, drag, frameRef, style, tone, anchor, children }: RowFrameProps) {
   const { t } = useTranslation();
   const bg = tone === 'failed' ? 'bg-red-500/5 border-red-500/40' : nested ? 'bg-bambu-dark border-bambu-dark-tertiary' : 'bg-bambu-dark-secondary border-bambu-dark-tertiary';
   return (
     <div
       ref={frameRef}
+      id={anchor}
       style={{ ...style, ...(accent ? { borderLeft: `3px solid ${accent}` } : {}) }}
       className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${bg} ${selected ? 'ring-1 ring-bambu-green/60' : ''}`}
     >
@@ -380,7 +383,7 @@ function AutoQueueRow({ row, actions, nested = false, accent, batchTag: groupTag
 
   return (
     <RowFrame accent={accent ?? rowAccent(row)} nested={nested} selected={selected} onToggleSelect={onToggleSelect} drag={drag}
-      frameRef={frameRef} style={style} tone={failed ? 'failed' : undefined}>
+      frameRef={frameRef} style={style} tone={failed ? 'failed' : undefined} anchor={`auto-job-${item.id}`}>
       <Thumb src={originalPicture(item)} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
@@ -394,7 +397,12 @@ function AutoQueueRow({ row, actions, nested = false, accent, batchTag: groupTag
             {t('queueNew.autoTarget', { model: target })}
             {item.target_location?.name ? ` · ${item.target_location.name}` : ''}
           </Meta>
-          {item.rebalanced_from_model && <Meta className="text-bambu-green/80">← {item.rebalanced_from_model}</Meta>}
+          {item.rebalanced_from_model && (
+            <Meta className="text-bambu-green/80"
+              title={t('autoQueue.rebalance.movedFrom', { model: item.rebalanced_from_model, when: formatDateTime(item.rebalanced_at) })}>
+              ← {item.rebalanced_from_model}
+            </Meta>
+          )}
           {(item.print_time_seconds ?? 0) > 0 && (
             <Meta icon={<Timer className="h-3 w-3" />} title={t('queueOperator.slicerTime')}>{formatDuration(item.print_time_seconds, t)}</Meta>
           )}

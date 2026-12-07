@@ -76,6 +76,25 @@ function useActiveQueueItems(enabled: boolean, select: (rows: PrintQueueItem[]) 
 const pendingRows = (rows: PrintQueueItem[]) => rows.filter(row => row.status === 'pending');
 const printingRows = (rows: PrintQueueItem[]) => rows.filter(row => row.status === 'printing');
 
+/**
+ * Every printer job that did not print — skipped, cancelled or failed — farm-wide: it waits below its queue
+ * for a person to take it back or remove it. Its own request: the active rows' key stays the one other
+ * screens share. Under the ``['queue']`` prefix, so a queue mutation moves it with the rest. Not bounded:
+ * a row stays shown until a person retries, returns or removes it.
+ */
+export function useIssueQueueItems(enabled = true) {
+  return useQuery<PrintQueueItem[]>({
+    ...farmQueryResumeOptions,
+    queryKey: ['queue', 'all', 'issues'],
+    queryFn: ({ signal }) => farmRead('queue-all-issues', signal,
+      owned => api.getQueue(undefined, 'failed,skipped,cancelled', { signal: owned })),
+    enabled,
+    refetchInterval: query => farmPollInterval(30_000, query),
+    retry: farmReadRetry,
+    retryDelay: farmReadRetryDelay,
+  });
+}
+
 /** Everything waiting, farm-wide. */
 export function usePendingQueueItems(enabled = true) {
   return useActiveQueueItems(enabled, pendingRows);
