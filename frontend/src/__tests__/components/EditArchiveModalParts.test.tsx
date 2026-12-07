@@ -113,6 +113,11 @@ describe('per-part defective entry', () => {
     expect(screen.queryByTestId('defective-count-input')).toBeNull();
   });
 
+  it('shows the whole name of a part on hover, since a long one is cut', () => {
+    render(<EditArchiveModal archive={baseArchive} onClose={mockOnClose} />);
+    expect(screen.getByText('base.stl')).toHaveAttribute('title', 'base.stl');
+  });
+
   it('caps each stepper at that part quantity and derives the sum', () => {
     render(<EditArchiveModal archive={baseArchive} onClose={mockOnClose} />);
 

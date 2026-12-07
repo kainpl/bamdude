@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Activity, Calendar, Clock, FlaskConical, Group as GroupIcon, List, Printer, RefreshCw, X } from 'lucide-react';
+import { Activity, Calendar, FileText, FlaskConical, Group as GroupIcon, List, Printer, RefreshCw, Snail, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { AutoQueueItem, PrinterQueue, PrinterStatus, PrintQueueItem } from '../api/client';
 import { farmPollInterval, farmQueryResumeOptions, farmRead, farmReadRetry, farmReadRetryDelay, farmStatusPollInterval } from '../api/farmReadBudget';
@@ -19,17 +19,30 @@ import type { TimeFormat } from '../utils/date';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { PrintModal } from '../components/PrintModal';
-import { SelectionBox } from '../components/SelectionBox';
-import { QueueTimelineView } from '../components/Queue/QueueTimelineView';
+import { QueueTimeline } from '../components/QueueNew/QueueTimeline';
+import { StaggerBanner } from '../components/Queue/StaggerBanner';
+import { ListViewToggle } from '../components/ListViewToggle';
+
+import { OpenMonitorButton } from '../features/monitor/OpenMonitorButton';
+import { staggerBannerShown, useStaggerState } from '../components/Queue/staggerState';
+import { QueueStatsBar } from '../components/Queue/QueueStatsBar';
 import { ActivePrintRow } from '../components/QueueNew/ActivePrintRow';
 import { FailedEntries } from '../components/QueueNew/FailedQueueRow';
 import { QueueGroupRow } from '../components/QueueNew/QueueGroupRow';
 import { AutoSection, PrinterSection } from '../components/QueueNew/QueueSections';
 import { QueueRow, type DragHandle } from '../components/QueueNew/QueueRow';
-import { buildQueueModel, entryRows, reorderLane, type ActiveRow, type Entry, type FinishedRow, type Lane, type Row } from '../components/QueueNew/model';
+import { buildQueueModel, entryRows, reorderLane, type ActiveRow, type Entry, type FailedEntry, type FinishedRow, type Lane, type Row, type Section } from '../components/QueueNew/model';
+import { QueueToolbar } from '../components/Queue/QueueToolbar';
+import { QUEUE_SORT_OPTIONS, sortQueues, type QueueSortOption } from '../utils/queueOrder';
+import { forecastById } from '../utils/etaSort';
+import { buildLocationIndex } from '../utils/locationTree';
+import { compareLocationNames } from '../utils/locationOrder';
+import { groupByLocation } from '../utils/locationGroups';
 import { FinishedPrintRow } from '../components/QueueNew/FinishedPrintRow';
 import { useQueueActions } from '../components/QueueNew/useQueueActions';
 import { useDemoQueue } from '../components/QueueNew/useDemoQueue';
+import { rowName } from '../components/QueueNew/format';
+import { demoStagger, demoTimeline } from '../components/QueueNew/demoData';
 import { DemoModeContext } from '../components/QueueNew/demoMode';
 
 type View = 'list' | 'printer' | 'timeline';
@@ -50,10 +63,44 @@ interface QueuePagePrefs extends Record<string, unknown> {
   demo: boolean;
   /** The sections «By printer» shows folded to their header: a printer queue's id, or `auto`. */
   collapsed: string[];
+  /** The timeline draws the AutoQueue's forecast bars. */
+  timelineAuto: boolean;
+  /** The toolbar's filters, as the old page had them: they pick the printers «List» and «By printer» show. */
+  search: string;
+  /** What the search text looks through: the printers (name, model, location) or the jobs (by name). */
+  searchMode: SearchMode;
+  statusFilter: StatusFilter;
+  /** A location's id (with everything beneath it), or `all`. */
+  locationFilter: string;
+  hideOffline: boolean;
+  /** Each view keeps its own order: the list starts by expected start, the cards by printer name. */
+  listSort: ListSort;
+  listSortAsc: boolean;
+  printerSort: QueueSortOption;
+  printerSortAsc: boolean;
 }
+type StatusFilter = 'all' | 'printing' | 'paused' | 'idle' | 'error';
+type SearchMode = 'printers' | 'jobs';
+/** The list's own order — by expected start — or one of the printers' orders. */
+type ListSort = 'start' | QueueSortOption;
 const QUEUE_PREFS_KEY = 'queueNewPrefs';
-const PREFS_DEFAULTS: QueuePagePrefs = { view: 'list', demo: true, collapsed: [] };
-const PREFS_SCHEMA: PrefsSchema<QueuePagePrefs> = { view: parseView, demo: aBoolean, collapsed: aStringList };
+const PREFS_DEFAULTS: QueuePagePrefs = {
+  view: 'list', demo: true, collapsed: [], timelineAuto: true,
+  search: '', searchMode: 'printers', statusFilter: 'all', locationFilter: 'all', hideOffline: false,
+  listSort: 'start', listSortAsc: true, printerSort: 'name', printerSortAsc: true,
+};
+const PREFS_SCHEMA: PrefsSchema<QueuePagePrefs> = {
+  view: parseView, demo: aBoolean, collapsed: aStringList, timelineAuto: aBoolean,
+  search: (raw) => (typeof raw === 'string' ? raw : undefined),
+  searchMode: oneOf<SearchMode>(['printers', 'jobs']),
+  statusFilter: oneOf<StatusFilter>(['all', 'printing', 'paused', 'idle', 'error']),
+  locationFilter: (raw) => (typeof raw === 'string' && (raw === 'all' || Number.isFinite(Number(raw))) ? raw : undefined),
+  hideOffline: aBoolean,
+  listSort: oneOf<ListSort>(['start', ...QUEUE_SORT_OPTIONS]),
+  listSortAsc: aBoolean,
+  printerSort: oneOf<QueueSortOption>(QUEUE_SORT_OPTIONS),
+  printerSortAsc: aBoolean,
+};
 
 /** A sortable shell: the entry's frame takes the node ref, its grip the listeners. */
 function Sortable({ id, disabled, children }: {
@@ -126,7 +173,26 @@ export function QueueNewPage() {
     retryDelay: farmReadRetryDelay,
   });
   const { data: settings } = useQuery({ queryKey: ['ui-preferences'], queryFn: api.getUiPreferences, staleTime: 60_000 });
-  const shortestFirst = settings?.queue_shortest_first === true;
+  // Shortest job first is a farm setting; the demo flips its own copy and writes nothing.
+  const [demoShortestFirst, setDemoShortestFirst] = useState<boolean | null>(null);
+  const farmShortestFirst = settings?.queue_shortest_first === true;
+  const shortestFirst = demo && demoShortestFirst !== null ? demoShortestFirst : farmShortestFirst;
+  const queryClient = useQueryClient();
+  const shortestFirstMutation = useMutation({
+    mutationFn: (enabled: boolean) => api.updateSettings({ queue_shortest_first: enabled }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['ui-preferences'] });
+      queryClient.invalidateQueries({ queryKey: ['settings'] });
+      queryClient.invalidateQueries({ queryKey: ['queue-timeline'] });
+      queryClient.invalidateQueries({ queryKey: ['queue-forecast'] });
+    },
+    onError: (error: Error) => showToast(error.message, 'error'),
+  });
+  const canChangeShortestFirst = demo || hasPermission('settings:update');
+  const toggleShortestFirst = () => {
+    if (demo) setDemoShortestFirst(!shortestFirst);
+    else shortestFirstMutation.mutate(!shortestFirst);
+  };
   // The farm's «Group batches» (on unless switched off): off, every copy is its own row and moves alone.
   const groupBatches = settings?.queue_group_batches !== false;
   const timeFormat = (settings?.time_format ?? 'system') as TimeFormat;
@@ -167,8 +233,63 @@ export function QueueNewPage() {
     return { ...queue, status: run ? (paused ? 'paused' : 'printing') : 'idle' };
   })), [demo, queues, demoState]);
 
+  // The server's «free at», refreshed here; the stats bar observes the same query.
+  const { data: farmForecast } = useQuery({
+    ...farmQueryResumeOptions,
+    enabled: !demo,
+    queryKey: ['queue-forecast'],
+    queryFn: ({ signal }) => farmRead('queue-forecast', signal, owned => api.getQueueForecast(owned)),
+    refetchInterval: query => farmPollInterval(30_000, query),
+    retry: farmReadRetry,
+    retryDelay: farmReadRetryDelay,
+  });
+
+  // ---- the toolbar: which printers «List» and «By printer» show, and in what order ----
+  // The filters pick printers, as on the old page; the AutoQueue is nobody's printer and stays, last.
+  const { data: locationRows } = useQuery({ queryKey: ['printer-locations'], queryFn: api.getPrinterLocations });
+  const locationIndex = useMemo(() => buildLocationIndex(locationRows?.locations ?? []), [locationRows]);
+  const availableLocations = useMemo(
+    () => [...(locationRows?.locations ?? [])]
+      .sort((a, b) => compareLocationNames(a.path, b.path))
+      .map((row) => ({ id: row.id, label: row.name, depth: row.depth, path: row.path })),
+    [locationRows],
+  );
+  const filtering = view !== 'timeline';
+  const filteredQueues = useMemo(() => {
+    const all = shownQueues ?? [];
+    if (!filtering) return all;
+    const term = prefs.searchMode === 'printers' ? prefs.search.trim().toLowerCase() : '';
+    // Until the locations are read, a chosen one cannot be resolved: nothing is hidden for it.
+    const wanted = prefs.locationFilter !== 'all' && locationRows ? locationIndex.descendantsOf(Number(prefs.locationFilter)) : null;
+    return all.filter((queue) => {
+      if (prefs.statusFilter !== 'all' && queue.status !== prefs.statusFilter) return false;
+      if (wanted && (!queue.printer_location || !wanted.has(queue.printer_location.id))) return false;
+      if (term && ![queue.printer_name, queue.printer_model, queue.printer_location?.name]
+        .some((text) => (text ?? '').toLowerCase().includes(term))) return false;
+      if (prefs.hideOffline && !statuses.get(queue.printer_id)?.connected) return false;
+      return true;
+    });
+  }, [shownQueues, filtering, prefs.search, prefs.searchMode, prefs.statusFilter, prefs.locationFilter, prefs.hideOffline, locationRows, locationIndex, statuses]);
+  const filtersActive = filtering && (prefs.search.trim() !== '' || prefs.statusFilter !== 'all'
+    || prefs.locationFilter !== 'all' || prefs.hideOffline);
+  const sortKey: ListSort = view === 'list' ? prefs.listSort : prefs.printerSort;
+  const sortAsc = view === 'list' ? prefs.listSortAsc : prefs.printerSortAsc;
+  // «Expected start» is the list's own order; every other is an order of the printers.
+  const printerSort = view === 'timeline' || sortKey === 'start' ? null : sortKey;
+  const forecastRows = useMemo(() => forecastById(demo ? undefined : farmForecast), [demo, farmForecast]);
+  const orderedQueues = useMemo(() => (printerSort
+    ? sortQueues(filteredQueues, printerSort, sortAsc, {
+      statusOf: (printerId) => statuses.get(printerId),
+      forecastOf: (printerId) => forecastRows.get(printerId),
+    })
+    : filteredQueues), [filteredQueues, printerSort, sortAsc, statuses, forecastRows]);
+  const changeSort = (next: ListSort) => updatePrefs(view === 'list'
+    ? { listSort: next }
+    : { printerSort: next === 'start' ? 'name' : next });
+  const toggleSortDirection = () => updatePrefs(view === 'list' ? { listSortAsc: !sortAsc } : { printerSortAsc: !sortAsc });
+
   const model = useMemo(() => buildQueueModel({
-    queues: shownQueues ?? [],
+    queues: orderedQueues,
     pending: pending ?? [],
     printing: printing ?? [],
     // A real farm's failed jobs stay in each printer's «Problems» block; the demo shows its own inline.
@@ -177,15 +298,102 @@ export function QueueNewPage() {
     statuses,
     shortestFirst,
     groupBatches,
+    ordered: printerSort !== null,
     now,
-  }), [shownQueues, pending, printing, demo, demoState?.failed, autoItems, statuses, shortestFirst, groupBatches, now]);
+  }), [orderedQueues, pending, printing, demo, demoState?.failed, autoItems, statuses, shortestFirst, groupBatches, printerSort, now]);
+
+  // ---- the job search: the rows whose job is named so, the AutoQueue's too ----
+  const jobTerm = filtering && prefs.searchMode === 'jobs' ? prefs.search.trim().toLowerCase() : '';
+  const jobMatch = useMemo(() => {
+    if (!jobTerm) return null;
+    const named = (...names: (string | null | undefined)[]) => names.some((name) => (name ?? '').toLowerCase().includes(jobTerm));
+    return {
+      // A batch is found whole when any of its copies is.
+      entry: (entry: Entry) => entryRows(entry).some((row) => named(rowName(row.item))),
+      active: (row: ActiveRow) => named(row.status?.subtask_name, row.status?.current_print, rowName(row.item)),
+      finished: (row: FinishedRow) => named(row.status.subtask_name, row.status.current_print),
+      failed: (entry: FailedEntry) => (entry.kind === 'failedGroup' ? entry.rows : [entry]).some((row) => named(rowName(row.item))),
+    };
+  }, [jobTerm]);
+  const autoListShown = useMemo(() => (jobMatch ? model.autoList.filter(jobMatch.entry) : model.autoList), [model.autoList, jobMatch]);
+  const failedShown = useMemo(() => (jobMatch ? model.failed.filter(jobMatch.failed) : model.failed), [model.failed, jobMatch]);
+  // «By printer» under a job search: each card keeps only what matches; a card with nothing is left out.
+  // The AutoQueue's card stays, last, as always.
+  const shownSections = useMemo(() => {
+    if (!jobMatch) return model.sections;
+    return model.sections.flatMap((section): Section[] => {
+      const shown = {
+        ...section,
+        finished: section.finished.filter(jobMatch.finished),
+        active: section.active.filter(jobMatch.active),
+        failed: section.failed.filter(jobMatch.failed),
+        entries: section.entries.filter(jobMatch.entry),
+      };
+      const empty = shown.finished.length + shown.active.length + shown.failed.length + shown.entries.length === 0;
+      return section.queue && empty ? [] : [shown];
+    });
+  }, [model.sections, jobMatch]);
+
+  // The list: by expected start (its own order, either way), or printer by printer in the chosen
+  // order — each printer's rows still in the order its queue keeps them.
+  const listReversed = view === 'list' && sortKey === 'start' && !sortAsc;
+  const byPrinterRank = useMemo(() => {
+    const rank = new Map(orderedQueues.map((queue, index) => [queue.id, index]));
+    const of = (lane: Lane) => (typeof lane === 'number' ? rank.get(lane) ?? Number.POSITIVE_INFINITY : Number.POSITIVE_INFINITY);
+    return <T,>(items: T[], laneOf: (item: T) => Lane) => [...items].sort((a, b) => of(laneOf(a)) - of(laneOf(b)));
+  }, [orderedQueues]);
+  const listPrinterEntries = useMemo(() => {
+    const entries = jobMatch ? model.printerList.filter(jobMatch.entry) : model.printerList;
+    if (printerSort) return byPrinterRank(entries, (entry) => entryRows(entry)[0].lane);
+    return listReversed ? [...entries].reverse() : entries;
+  }, [model.printerList, jobMatch, printerSort, listReversed, byPrinterRank]);
+  const listActive = useMemo(() => {
+    const rows = jobMatch ? model.active.filter(jobMatch.active) : model.active;
+    return printerSort ? byPrinterRank(rows, (row) => row.lane) : rows;
+  }, [model.active, jobMatch, printerSort, byPrinterRank]);
+  const listFinished = useMemo(() => {
+    const rows = jobMatch ? model.finished.filter(jobMatch.finished) : model.finished;
+    return printerSort ? byPrinterRank(rows, (row) => row.lane) : rows;
+  }, [model.finished, jobMatch, printerSort, byPrinterRank]);
+  const nothingFound = jobMatch !== null && listPrinterEntries.length + listActive.length + listFinished.length
+    + failedShown.length + autoListShown.length === 0;
+
+  // «By printer», sorted by location or tag: a heading per place or tag, as on the old page. A printer
+  // with several tags stands under its first one — a section is drawn once.
+  const sectionGroups = useMemo(() => {
+    if (view !== 'printer' || (printerSort !== 'location' && printerSort !== 'tag')) return null;
+    const printerSections = shownSections.filter((section) => section.queue);
+    const firstTag = (queue: PrinterQueue) => [...(queue.printer_tags ?? [])].sort((a, b) => a.name.localeCompare(b.name))[0];
+    const groups: { key: string; label: string; color: string | null; queueIds: Set<number> }[] = printerSort === 'location'
+      ? groupByLocation(orderedQueues, (queue) => queue.printer_location, t('queueCard.ungrouped')).map((group) => ({
+        key: `location:${group.locationId ?? 'none'}`, label: group.label, color: null, queueIds: new Set(group.items.map((queue) => queue.id)),
+      }))
+      : [];
+    if (printerSort === 'tag') {
+      for (const queue of orderedQueues) {
+        const tag = firstTag(queue);
+        const key = `tag:${tag?.id ?? 'none'}`;
+        let group = groups.find((other) => other.key === key);
+        if (!group) {
+          group = { key, label: tag?.name ?? t('printers.noTag'), color: tag?.color ?? null, queueIds: new Set() };
+          groups.push(group);
+        }
+        group.queueIds.add(queue.id);
+      }
+    }
+    return groups.map((group) => ({
+      ...group,
+      sections: printerSections.filter((section) => group.queueIds.has(section.lane as number)),
+    })).filter((group) => group.sections.length > 0);
+  }, [view, printerSort, shownSections, orderedQueues, t]);
 
   const totalRows = model.rowByKey.size;
   const activeCount = model.active.length;
   const canUpdate = hasPermission('queue:update_all');
   const canDelete = hasPermission('queue:delete_all');
   const canSelect = canUpdate || canDelete;
-  const canDrag = (lane: Lane) => lane === 'auto' ? hasPermission('queue:reorder') && !shortestFirst : canUpdate;
+  // A drop lands by the queue's own order: not while the list reads backwards or the job search hides rows.
+  const canDrag = (lane: Lane) => !jobTerm && (lane === 'auto' ? hasPermission('queue:reorder') && !shortestFirst : canUpdate && !listReversed);
 
   // ---- selection ----
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -206,7 +414,6 @@ export function QueueNewPage() {
     }
     return next;
   });
-  const allSelected = totalRows > 0 && selected.size === totalRows;
   const selectedRows = [...selected].map((key) => model.rowByKey.get(key)).filter((row): row is Row => !!row);
   const selectedLanes = new Set(selectedRows.map((row) => row.lane));
   const groupable = selectedRows.length >= 2 && selectedLanes.size === 1 && selectedRows[0].kind === 'printer';
@@ -330,8 +537,46 @@ export function QueueNewPage() {
     <ActivePrintRow key={row.key} row={row} actions={actions} timeFormat={timeFormat} showLane={showLane} />
   ));
 
+  // One printer's card, or the AutoQueue's — always the last.
+  const renderSection = (section: Section) => {
+    const body = (
+      <>
+        {renderFinished(section.finished, false)}
+        {renderActive(section.active, false)}
+        <SortableContext items={section.entries.map((entry) => entry.key)} strategy={verticalListSortingStrategy}>
+          {section.entries.map((entry) => renderEntry(entry, false))}
+        </SortableContext>
+        <FailedEntries entries={section.failed} actions={actions} timeFormat={timeFormat} showLane={false} />
+      </>
+    );
+    const fold = { collapsed: isCollapsed(section.lane), onToggleCollapsed: () => toggleCollapsed(section.lane) };
+    return section.queue ? (
+      <PrinterSection key={section.lane} section={section} queue={section.queue}
+        status={statuses.get(section.queue.printer_id)} now={now} {...fold}>
+        {body}
+      </PrinterSection>
+    ) : (
+      <AutoSection key="auto" section={section} now={now} shortestFirst={shortestFirst} {...fold}>{body}</AutoSection>
+    );
+  };
+
   const sortedQueues = useMemo(() => [...(queues ?? [])].sort((a, b) =>
     (a.printer_name ?? '').localeCompare(b.printer_name ?? '', undefined, { numeric: true })), [queues]);
+  // The demo's «time left»: when its made-up timeline's last print ends.
+  const demoForecast = useMemo(() => {
+    if (!demo || !demoState) return null;
+    const timeline = demoTimeline(sortedQueues, demoState, now, 72);
+    const end = Math.max(now, ...timeline.bars.map((bar) => (bar.finish ? Date.parse(bar.finish) : now)));
+    const freeSeconds = Math.round((end - now) / 1000);
+    return { free_at: new Date(end).toISOString(), free_seconds: freeSeconds, unknown_prints: 0, printers: [] };
+  }, [demo, demoState, sortedQueues, now]);
+  // The demo shows the strip with made-up phases, so it can be judged without switching the stagger on.
+  const demoStaggerState = useMemo(
+    () => (demo && demoState ? demoStagger(sortedQueues, demoState, (n) => t('queueNew.demo.phase', { n })) : null),
+    [demo, demoState, sortedQueues, t],
+  );
+  // The stats tiles sit closer to the stagger strip when it is drawn below them.
+  const staggerShown = staggerBannerShown(useStaggerState(demo ? demoStaggerState : undefined));
   const timelineItems = useMemo(() => [...(printing ?? []), ...(pending ?? [])], [printing, pending]);
 
   return (
@@ -339,8 +584,8 @@ export function QueueNewPage() {
     <FarmQueueScope rows={{ pending, printing, summary: queueSummary.data, summaryError: queueSummary.isError, summaryPending: queueSummary.isPending }}>
       <div className="space-y-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="flex items-center gap-2 text-xl font-semibold text-white">
-            <Calendar className="h-5 w-5 text-bambu-green" />
+          <h1 className="flex items-center gap-3 text-2xl font-bold text-white">
+            <Calendar className="h-6 w-6 text-bambu-green" />
             {t('queueNew.title')}
           </h1>
           <div className="ml-auto flex items-center gap-2">
@@ -351,17 +596,58 @@ export function QueueNewPage() {
             <FlaskConical className="h-3.5 w-3.5" />
             {t('queueNew.demo.toggle')}
           </button>
-          <div className="inline-flex items-center gap-0.5 rounded-lg border border-bambu-dark-tertiary bg-bambu-dark-secondary p-0.5" role="tablist">
-            {VIEWS.map(({ id, icon: Icon, label }) => (
-              <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => changeView(id)}
-                className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium ${view === id ? 'bg-bambu-dark-tertiary text-white' : 'text-bambu-gray hover:text-white'}`}>
-                <Icon className="h-3.5 w-3.5" />
-                {t(label)}
-              </button>
-            ))}
-          </div>
+          {/* Shortest job first, as upstream's queue page had it: a snail, the term, and the full name on hover. */}
+          <button type="button" onClick={toggleShortestFirst} aria-pressed={shortestFirst}
+            disabled={!canChangeShortestFirst || shortestFirstMutation.isPending}
+            title={t('queueNew.sjf.tooltip')} aria-label={t('queueNew.sjf.tooltip')} data-testid="queue-sjf"
+            className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${shortestFirst
+              ? 'border-bambu-green bg-bambu-green/20 text-bambu-green'
+              : 'border-bambu-dark-tertiary bg-bambu-dark-secondary text-bambu-gray hover:border-bambu-gray hover:text-white'}`}>
+            <Snail className="h-4 w-4" />
+            <span className="hidden sm:inline">{t('queueNew.sjf.label')}</span>
+            <span className={`h-1.5 w-1.5 rounded-full ${shortestFirst ? 'bg-bambu-green' : 'bg-bambu-gray'}`} />
+          </button>
+          {/* The app's one view switch, as on the Printers page. */}
+          <ListViewToggle value={view} onChange={changeView}
+            options={VIEWS.map(({ id, icon, label }) => ({ value: id, icon, label: t(label) }))} />
+          <OpenMonitorButton view="queues" />
           </div>
         </div>
+
+        {view !== 'timeline' && shownQueues && shownQueues.length > 0 && (
+          <QueueToolbar<ListSort>
+            search={prefs.search}
+            onSearchChange={(search) => updatePrefs({ search })}
+            searchPlaceholder={prefs.searchMode === 'jobs' ? t('queueNew.search.jobs') : undefined}
+            searchMode={(
+              <div role="group" aria-label={t('queueNew.search.mode')} className="flex items-center gap-0.5 rounded-md bg-bambu-dark-secondary p-0.5 text-xs">
+                {([['printers', Printer, 'queueNew.search.printers'], ['jobs', FileText, 'queueNew.search.jobsMode']] as const).map(([mode, Icon, label]) => (
+                  <button key={mode} type="button" aria-pressed={prefs.searchMode === mode} title={t(label)} aria-label={t(label)}
+                    onClick={() => updatePrefs({ searchMode: mode })} data-testid={`queue-search-mode-${mode}`}
+                    className={`flex h-6 items-center gap-1 rounded px-1.5 font-medium transition-colors ${prefs.searchMode === mode ? 'bg-bambu-dark-tertiary text-white' : 'text-bambu-gray hover:text-white'}`}>
+                    <Icon className="h-3.5 w-3.5" />
+                    <span className="max-[761px]:hidden">{t(label)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            statusFilter={prefs.statusFilter}
+            onStatusFilterChange={(value) => updatePrefs({ statusFilter: value as StatusFilter })}
+            locationFilter={prefs.locationFilter}
+            onLocationFilterChange={(locationFilter) => updatePrefs({ locationFilter })}
+            availableLocations={availableLocations}
+            sortBy={sortKey}
+            onSortByChange={changeSort}
+            sortOptions={[
+              ...(view === 'list' ? [{ value: 'start' as const, label: t('queueNew.sort.start') }] : []),
+              ...QUEUE_SORT_OPTIONS.map((value) => ({ value, label: t(`printers.sort.${value}`) })),
+            ]}
+            sortAsc={sortAsc}
+            onSortDirectionToggle={toggleSortDirection}
+            hideOffline={prefs.hideOffline}
+            onHideOfflineToggle={() => updatePrefs({ hideOffline: !prefs.hideOffline })}
+          />
+        )}
 
         {demo && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-purple-400/40 bg-purple-400/10 px-3 py-2 text-xs text-purple-700 dark:text-purple-300">
@@ -375,17 +661,35 @@ export function QueueNewPage() {
           </div>
         )}
 
+        {/* The farm at a glance, as on the old page: printing, waiting, awaiting routing, time left, errors. */}
+        {!isLoading && shownQueues && shownQueues.length > 0 && !(demo && !demoState) && (
+          <QueueStatsBar
+            className={staggerShown ? 'mb-2' : ''}
+            queues={shownQueues}
+            unassignedCount={(autoItems ?? []).filter((item) => item.status === 'pending').length}
+            pendingCount={demo ? pending?.length ?? 0 : undefined}
+            forecast={demo ? demoForecast : undefined}
+          />
+        )}
+
+        {/* The staggered start's slots — per phase or room when the farm is split; hidden while it is off. */}
+        <StaggerBanner className="" demoState={demo ? demoStaggerState : undefined} />
+
         {(isLoading || (demo && !demoState)) && <LoadingBlock label={t('common.loading')} />}
 
         {!isLoading && !(demo && !demoState) && view === 'timeline' && (
           sortedQueues.length > 0
             ? (
-              <QueueTimelineView
+              <QueueTimeline
                 queues={sortedQueues}
                 items={timelineItems}
+                autoItems={autoItems ?? []}
+                autoForecast={prefs.timelineAuto}
+                onToggleAutoForecast={() => updatePrefs({ timelineAuto: !prefs.timelineAuto })}
+                timeFormat={timeFormat}
                 onEditItem={demo ? demoRefused : setEditing}
-                onCancelItem={demo ? (item) => actions.cancel.mutate(item.id) : undefined}
-                onCancelBatch={demo ? (batchId, queueId) => actions.cancelBatch.mutate({ batchId, queueId }) : undefined}
+                onCancelItem={(item) => actions.cancel.mutate(item.id)}
+                demoState={demo ? demoState : null}
               />
             )
             : <p className="py-12 text-center text-bambu-gray">{t('queueNew.empty')}</p>
@@ -393,23 +697,6 @@ export function QueueNewPage() {
 
         {!isLoading && !(demo && !demoState) && view !== 'timeline' && (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm">
-                <Clock className="h-4 w-4 text-bambu-gray" />
-                <span className="font-medium text-white">{t('queueNew.printingCount', { count: activeCount })}</span>
-                <span className="text-bambu-gray">·</span>
-                <span className="font-medium text-white">{t('queueNew.inQueue')}</span>
-                <span className="text-bambu-gray">({t('queueNew.items', { count: totalRows })})</span>
-                <span className="hidden text-xs text-bambu-gray md:inline">· {t('queueNew.dragHint')}</span>
-              </div>
-              {canSelect && totalRows > 0 && (
-                <button type="button" onClick={() => setSelected(allSelected ? new Set() : new Set(model.rowByKey.keys()))}
-                  className="flex items-center gap-2 text-xs text-bambu-gray hover:text-white">
-                  <SelectionBox checked={allSelected} className="h-4 w-4" />
-                  {t('queueNew.selectAll')}
-                </button>
-              )}
-            </div>
 
             {selected.size > 0 && (
               <SelectionBar
@@ -426,43 +713,45 @@ export function QueueNewPage() {
               />
             )}
 
+            {filtersActive && filteredQueues.length === 0 && (
+              <p className="py-4 text-center text-sm text-bambu-gray" data-testid="queue-no-printers-match">{t('printers.noSearchResults')}</p>
+            )}
+            {nothingFound && filteredQueues.length > 0 && (
+              <p className="py-4 text-center text-sm text-bambu-gray" data-testid="queue-no-jobs-match">{t('queueNew.search.noJobs')}</p>
+            )}
+
             {view === 'list' && totalRows === 0 && activeCount === 0 && model.failed.length === 0 && model.finished.length === 0 ? (
-              <p className="py-12 text-center text-bambu-gray">{t('queueNew.empty')}</p>
+              !filtersActive && <p className="py-12 text-center text-bambu-gray">{t('queueNew.empty')}</p>
             ) : (
               <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
                 {view === 'list' ? (
                   <div className="space-y-2">
-                    {renderFinished(model.finished, true)}
-                    {renderActive(model.active, true)}
-                    <SortableContext items={model.list.map((entry) => entry.key)} strategy={verticalListSortingStrategy}>
-                      {model.printerList.map((entry) => renderEntry(entry, true))}
-                      <FailedEntries entries={model.failed} actions={actions} timeFormat={timeFormat} showLane />
-                      {model.autoList.map((entry) => renderEntry(entry, true))}
+                    {renderFinished(listFinished, true)}
+                    {renderActive(listActive, true)}
+                    <SortableContext items={[...listPrinterEntries, ...autoListShown].map((entry) => entry.key)} strategy={verticalListSortingStrategy}>
+                      {listPrinterEntries.map((entry) => renderEntry(entry, true))}
+                      <FailedEntries entries={failedShown} actions={actions} timeFormat={timeFormat} showLane />
+                      {autoListShown.map((entry) => renderEntry(entry, true))}
                     </SortableContext>
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    {model.sections.map((section) => {
-                      const body = (
-                        <>
-                          {renderFinished(section.finished, false)}
-                          {renderActive(section.active, false)}
-                          <SortableContext items={section.entries.map((entry) => entry.key)} strategy={verticalListSortingStrategy}>
-                            {section.entries.map((entry) => renderEntry(entry, false))}
-                          </SortableContext>
-                          <FailedEntries entries={section.failed} actions={actions} timeFormat={timeFormat} showLane={false} />
-                        </>
-                      );
-                      const fold = { collapsed: isCollapsed(section.lane), onToggleCollapsed: () => toggleCollapsed(section.lane) };
-                      return section.queue ? (
-                        <PrinterSection key={section.lane} section={section} queue={section.queue}
-                          status={statuses.get(section.queue.printer_id)} now={now} {...fold}>
-                          {body}
-                        </PrinterSection>
-                      ) : (
-                        <AutoSection key="auto" section={section} now={now} shortestFirst={shortestFirst} {...fold}>{body}</AutoSection>
-                      );
-                    })}
+                    {sectionGroups ? (
+                      <>
+                        {sectionGroups.map((group) => (
+                          <div key={group.key} className="space-y-4" data-testid={`queue-group-${group.key}`}>
+                            <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold text-white"
+                              title={printerSort === 'tag' ? t('printers.tagGroupHint') : undefined}>
+                              <span className="h-2 w-2 rounded-full bg-bambu-green" style={group.color ? { backgroundColor: group.color } : undefined} />
+                              {group.label}
+                              <span className="text-sm font-normal text-bambu-gray">({group.sections.length})</span>
+                            </h2>
+                            {group.sections.map(renderSection)}
+                          </div>
+                        ))}
+                        {shownSections.filter((section) => !section.queue).map(renderSection)}
+                      </>
+                    ) : shownSections.map(renderSection)}
                   </div>
                 )}
               </DndContext>

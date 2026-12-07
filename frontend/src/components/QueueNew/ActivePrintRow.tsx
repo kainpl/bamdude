@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Layers, Pause, Play, Printer, Square, Timer } from 'lucide-react';
+import { Layers, Pause, Play, Square, Timer } from 'lucide-react';
 import { api, withMediaToken } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { formatDuration, type TimeFormat } from '../../utils/date';
@@ -14,6 +14,7 @@ import { useDemoMode } from './demoMode';
 import { clockTime, rowName } from './format';
 import type { ActiveRow } from './model';
 import type { QueueActions } from './useQueueActions';
+import { PrinterLaneLink } from './PrinterLaneLink';
 
 const PRINTING_ACCENT = '#00ae42';
 const PAUSED_ACCENT = '#f59e0b';
@@ -84,12 +85,7 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane }: {
           <span className="shrink-0 text-xs font-medium tabular-nums text-white">{progress}%</span>
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-bambu-gray">
-          {showLane && (
-            <span className="inline-flex items-center gap-1 text-bambu-gray-light">
-              <Printer className="h-3 w-3" />
-              {queue.printer_name}
-            </span>
-          )}
+          {showLane && <PrinterLaneLink printerId={queue.printer_id} name={queue.printer_name ?? `#${queue.printer_id}`} />}
           {remaining != null && (
             <span className="inline-flex items-center gap-1" title={t('queueNew.remaining')}>
               <Timer className="h-3 w-3" />

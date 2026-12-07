@@ -33,7 +33,7 @@ from backend.app.models.printer_queue import PrinterQueue
 from backend.app.models.queue_source import FORMAT_GCODE, STATE_READY, QueueSource
 from backend.app.models.user import User
 from backend.app.schemas.calibration_mode import derive_mode, normalize_mode
-from backend.app.schemas.farm_forecast import FarmForecastOut
+from backend.app.schemas.farm_forecast import FarmForecastOut, QueueTimelineOut
 from backend.app.schemas.print_queue import (
     PrintQueueBatchCreate,
     PrintQueueBulkDelete,
@@ -509,6 +509,24 @@ async def get_queue_forecast(
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     farm = farm_forecast.simulate_farm(await farm_forecast.load_snapshot(db, now))
     return FarmForecastOut.of(now, farm, printer_scope=request_printer_scope(request))
+
+
+@router.get("/timeline", response_model=QueueTimelineOut)
+async def get_queue_timeline(
+    request: Request,
+    hours: int = Query(24, ge=1, le=72),
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.QUEUE_READ),
+):
+    """The queue timeline: what starts where and when over the next ``hours`` if the farm never
+    waits (``services/queue_timeline``), the auto-queue dealt out as the router deals it. The farm
+    is replayed whole and read for the printers the caller reaches (N62). Reads only."""
+    from backend.app.services import queue_timeline
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    horizon = hours * 3600
+    timeline = await queue_timeline.forecast(db, now, horizon_seconds=horizon)
+    return QueueTimelineOut.of(now, horizon, timeline, printer_scope=request_printer_scope(request))
 
 
 @router.get("/summary", response_model=QueueSummaryResponse)

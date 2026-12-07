@@ -9,7 +9,7 @@ import { DefectsFields } from './DefectsFields';
  * state lives in `hooks/usePlateDefects`, so the pair's mutations can carry
  * the numbers the row collected.
  */
-export function PlateDefectsRow({ defects, className = '' }: { defects: PlateDefects; className?: string }) {
+export function PlateDefectsRow({ defects, className = '', compact = false }: { defects: PlateDefects; className?: string; compact?: boolean }) {
   const { t } = useTranslation();
   const { waiting } = defects;
   if (!waiting || !defects.gradable) return null;
@@ -58,6 +58,7 @@ export function PlateDefectsRow({ defects, className = '' }: { defects: PlateDef
             quantity={waiting.quantity}
             flat={defects.flat}
             onFlatChange={defects.setFlat}
+            compact={compact}
           />
         </div>
       )}

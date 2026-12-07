@@ -12,7 +12,6 @@ import {
   Package,
   Pencil,
   Play,
-  Printer,
   Shuffle,
   Sparkles,
   Timer,
@@ -43,6 +42,7 @@ import { OnPreviousVersionMark } from '../library/VersionLagBadge';
 import { AUTO_ACCENT, FAILED_ACCENT, batchAccent, type AutoRow, type PrinterRow, type Row } from './model';
 import { useDemoMode } from './demoMode';
 import type { QueueActions } from './useQueueActions';
+import { PrinterLaneLink } from './PrinterLaneLink';
 
 export interface DragHandle {
   attributes: HTMLAttributes<HTMLElement>;
@@ -273,9 +273,8 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-bambu-gray">
           {showLane && (
-            <Meta icon={<Printer className="h-3 w-3" />} className="text-bambu-gray-light">
-              {queue?.printer_name ?? item.printer_name ?? `#${item.queue_id}`}
-            </Meta>
+            <PrinterLaneLink printerId={queue?.printer_id ?? item.printer_id}
+              name={queue?.printer_name ?? item.printer_name ?? `#${item.queue_id}`} />
           )}
           {(item.print_time_seconds ?? 0) > 0 && (
             <Meta icon={<Timer className="h-3 w-3" />} title={t('queueOperator.slicerTime')}>{formatDuration(item.print_time_seconds, t)}</Meta>

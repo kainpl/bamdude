@@ -42,7 +42,7 @@ from backend.app.services.order_filing import priority_rank
 from backend.app.services.order_queue import awaiting_auto_row_conditions
 from backend.app.services.plan_engine import FleetCapacity, FleetMachine, OrderPlan, plan_for_orders
 from backend.app.services.printer_manager import printer_manager
-from backend.app.services.printer_occupancy import row_holds_printer
+from backend.app.services.printer_occupancy import row_holds_printer, scheduled_for_later
 from backend.app.services.queue_times import print_time_for_row
 from backend.app.services.stagger_groups import StaggerGroupResolver
 from backend.app.utils.model_compatibility import model_compatibility
@@ -79,6 +79,9 @@ class QueuedRow:
     #: An archive entry (``archive_listing``): a calibration print's run is the machine's work but
     #: never the printer order's "last real finish" (vault calibration-print-not-an-archive-entry-spec).
     listed: bool = True
+    #: The pending queue row this is (``PrintQueueItem.id``); None for the running head. Only the
+    #: queue timeline reads it, to name its bars.
+    item_id: int | None = None
 
 
 @dataclass
@@ -950,8 +953,15 @@ async def load_snapshot(
     *,
     exclude_auto_ids: tuple[int, ...] = (),
     exclude_printer_ids: tuple[int, ...] = (),
+    nonstop: bool = False,
 ) -> FarmSnapshot:
     """What the farm already owes, from its database rows.
+
+    ``nonstop`` is the queue timeline's optimistic farm (owner, 2026-12-07): nobody makes a
+    printer wait — a plate is cleared the moment its print ends (no plate allowance, none
+    awaited now), the operator's hours move nothing, and a row waiting for a manual start
+    starts as if somebody pressed it. Drying, preparation and the stagger stay: they are the
+    farm's rules, not idle time. A forecast of ETAs never asks for it.
 
     A held completion uses the existing automatic-predecessor proof only to
     estimate whether manual work remains, independently of operator hours.
@@ -980,7 +990,7 @@ async def load_snapshot(
     gates = await _load_gates(db)
     from backend.app.services.order_auto_eject import automatic_predecessor
 
-    operator_hours = await _load_operator_hours(db, now)
+    operator_hours = None if nonstop else await _load_operator_hours(db, now)
     stagger = await _load_stagger(db)
     compatible_setting = await db.scalar(select(Settings.value).where(Settings.key == "auto_queue_compatible_models"))
     allow_compatible = isinstance(compatible_setting, str) and compatible_setting.lower() == "true"
@@ -1028,8 +1038,8 @@ async def load_snapshot(
         held_archive_id,
     ) in printers:
         # Swap mode clears the plate by macro; the gate is never armed for it (spec §5.3).
-        gap = gates.plate_clear if (require_plate_clear and not swap_mode_enabled) else 0
-        awaiting_operator = bool(awaiting_plate_clear and require_plate_clear and not swap_mode_enabled)
+        gap = gates.plate_clear if (require_plate_clear and not swap_mode_enabled and not nonstop) else 0
+        awaiting_operator = bool(awaiting_plate_clear and require_plate_clear and not swap_mode_enabled) and not nonstop
         manual_wait = gap if awaiting_plate_clear else 0
         if awaiting_operator and held_archive_id in held_by_id:
             # The dispatch owner's fresh proof removes only THIS manual wait.
@@ -1144,15 +1154,18 @@ async def load_snapshot(
             plate_id=item.plate_id,
             descriptor=loaded_descriptor(item),
         )
-        holds = row_holds_printer(item, now)
         scheduled = item.scheduled_time
+        # Non-stop: a manual start is pressed at once; a time it is scheduled for still holds it.
+        manual = bool(item.manual_start) and not nonstop
+        holds = row_holds_printer(item, now) if not nonstop else not scheduled_for_later(scheduled, now)
         machine.queued.append(
             QueuedRow(
                 order_id=item.project_id,
+                item_id=item.id,
                 holds=holds,
                 not_before=(
                     (scheduled.replace(tzinfo=None) - now.replace(tzinfo=None)).total_seconds()
-                    if not holds and not item.manual_start and scheduled is not None
+                    if not holds and not manual and scheduled is not None
                     else None
                 ),
                 seconds=seconds,

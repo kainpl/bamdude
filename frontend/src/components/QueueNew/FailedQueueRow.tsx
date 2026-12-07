@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, ChevronDown, ChevronRight, Package, Printer, RotateCcw, Trash2 } from 'lucide-react';
+import { AlertCircle, ChevronDown, ChevronRight, Package, RotateCcw, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { failureText } from '../../utils/failureText';
@@ -11,6 +11,7 @@ import { BatchTag } from './QueueRow';
 import { batchName, clockTime, rowName } from './format';
 import { FAILED_ACCENT, type FailedEntry, type FailedGroup, type FailedRow } from './model';
 import type { QueueActions } from './useQueueActions';
+import { PrinterLaneLink } from './PrinterLaneLink';
 
 function Thumb({ row }: { row: FailedRow }) {
   const [broken, setBroken] = useState(false);
@@ -89,12 +90,7 @@ export function FailedQueueRow({ row, actions, timeFormat, showLane, nested = fa
           {shownTag && <BatchTag label={shownTag} color={FAILED_ACCENT} />}
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-bambu-gray">
-          {showLane && (
-            <span className="inline-flex items-center gap-1 text-bambu-gray-light">
-              <Printer className="h-3 w-3" />
-              {queue.printer_name}
-            </span>
-          )}
+          {showLane && <PrinterLaneLink printerId={queue.printer_id} name={queue.printer_name ?? `#${queue.printer_id}`} />}
           {Number.isFinite(failedAt) && <span>{t('queueNew.failed.at', { time: clockTime(failedAt, timeFormat) })}</span>}
           {(item.print_time_seconds ?? 0) > 0 && <span>{formatDuration(item.print_time_seconds, t)}</span>}
           {item.plate_id != null && <span>{t('printModal.plateNumber', { number: item.plate_id })}</span>}
@@ -135,12 +131,7 @@ function FailedGroupRow({ group, actions, timeFormat, showLane }: { group: Faile
             <BatchTag label={t('queueNew.failed.count', { count })} color={FAILED_ACCENT} />
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-bambu-gray">
-            {showLane && (
-              <span className="inline-flex items-center gap-1 text-bambu-gray-light">
-                <Printer className="h-3 w-3" />
-                {head.queue.printer_name}
-              </span>
-            )}
+            {showLane && <PrinterLaneLink printerId={head.queue.printer_id} name={head.queue.printer_name ?? `#${head.queue.printer_id}`} />}
             {reasons.length === 1 && (
               <span className="inline-flex items-center gap-1 text-red-700 dark:text-red-400">
                 <AlertCircle className="h-3 w-3" />

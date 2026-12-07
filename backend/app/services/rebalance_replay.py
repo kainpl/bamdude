@@ -70,6 +70,8 @@ class Held:
     #: An archive entry (``archive_listing``): a calibration print advances the printer order's
     #: hours (the machine ran) but never its last real finish.
     listed: bool = True
+    #: The queue row it is (``PrintQueueItem.id``), carried only into a recorded :class:`Span`.
+    ref: int | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +136,28 @@ class ReplayBudget(Exception):
     """The replay ran out of its work budget before the farm was dealt out."""
 
 
+@dataclass(frozen=True, slots=True)
+class Span:
+    """One print as the replay starts it, recorded with ``record=True`` (the queue timeline).
+
+    ``start`` is when it leaves the queue — its preparation, then ``print_start`` — and ``finish``
+    when it ends; None when it has no estimate, so the lane's future from ``start`` is unknown.
+    ``exact`` is False when the replay cannot vouch for the moment (a tainted lane, a stagger group
+    that shares its doubt): the bar is the replay's guess, and the job's own outcome is unknown.
+    """
+
+    printer_id: int
+    start: float
+    print_start: float
+    finish: float | None
+    #: The auto-queue job it is, or the queue row a lane already held (``Held.ref``); both None
+    #: for the running head and for a held row nobody named.
+    job: int | None = None
+    ref: int | None = None
+    started: bool = False
+    exact: bool = True
+
+
 @dataclass
 class Replay:
     finish: dict[int, float] = field(default_factory=dict)  # job → when its print ends
@@ -142,9 +166,11 @@ class Replay:
     routed_at: dict[int, float] = field(default_factory=dict)
     ready_when_routed: dict[int, bool] = field(default_factory=dict)
     work: int = 0
-    #: Stopped before the farm was dealt out (``watch`` / ``until``): a watched job that is
-    #: still ``"none"`` starts after ``until`` — never earlier.
+    #: Stopped before the farm was dealt out (``watch`` / ``until`` / ``horizon``): a watched job
+    #: that is still ``"none"`` starts after ``until`` — never earlier.
     cut: bool = False
+    #: Every print started, in start order — only with ``record=True``.
+    spans: list[Span] = field(default_factory=list)
 
     def outcome(self, job_id: int) -> tuple[str, float | None]:
         """``("known", t)``, ``("unknown", None)``, or ``("none", None)`` — it never prints in the
@@ -195,6 +221,7 @@ class _Run:
     not_before: float = 0.0
     print_seconds: float | None = None
     listed: bool = True
+    ref: int | None = None
 
 
 def replay(
@@ -209,6 +236,8 @@ def replay(
     until: float | None = None,
     null_group_first: bool = True,
     order: str = DEFAULT_ORDER,
+    record: bool = False,
+    horizon: float | None = None,
 ) -> Replay:
     """Deal ``jobs`` out over ``lanes`` from now on, as the router would; see the module docstring.
 
@@ -216,6 +245,9 @@ def replay(
     is fixed when it starts — or, with ``until`` too, once the clock passes it: a watched job not
     started by then ends later. A trial needs no more than that (spec T20–T21); each answer it
     gives is the whole replay's.
+
+    ``record`` keeps every start as a :class:`Span` (the queue timeline); ``horizon`` stops the
+    replay once its clock passes it, whatever is watched — what starts later is not drawn.
     """
     out = Replay()
     lanes = sorted(lanes, key=lambda lane: lane.printer_id)
@@ -363,6 +395,7 @@ def replay(
                     not_before=h.not_before,
                     print_seconds=h.print_seconds,
                     listed=h.listed,
+                    ref=h.ref,
                 )
             )
         if lane.has_staged_rows:
@@ -509,11 +542,16 @@ def replay(
         if doubtful and not run.started:
             taint_groups(pid, t)
         if run.seconds is None:
+            if record:
+                out.spans.append(Span(pid, t, t + run.prep, None, run.job, run.ref, run.started, not doubtful))
             if run.job is not None:
                 out.unknown.add(run.job)
             freeze(pid, t)
             return
         finish = t + run.prep + run.seconds
+        if record:
+            exact = not doubtful and (run.job is None or run.job not in out.unknown)
+            out.spans.append(Span(pid, t, t + run.prep, finish, run.job, run.ref, run.started, exact))
         printing = run.seconds if run.print_seconds is None else run.print_seconds
         picks[pid] = advanced(picks.get(pid), seconds=printing, finished_at=finish, listed=run.listed)
         if run.job is not None:
@@ -539,6 +577,9 @@ def replay(
     watching = None if watch is None else frozenset(watch)
     while heap:
         t = heap[0][0]
+        if horizon is not None and t > horizon:
+            out.cut = True
+            break
         if watching is not None and (
             (until is not None and t > until) or all(j in out.finish or j in out.unknown for j in watching)
         ):

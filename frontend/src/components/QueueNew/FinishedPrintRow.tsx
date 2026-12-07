@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { CircleCheck, Clock, Loader2, Package, Printer, RotateCcw } from 'lucide-react';
+import { CircleCheck, Clock, Loader2, Package, RotateCcw } from 'lucide-react';
 import { api, lacksMediaToken, withMediaToken } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -17,6 +17,7 @@ import { ThumbnailHoverPreview } from '../ThumbnailHoverPreview';
 import { demoWaitingPrint, withDemoArchiveMarks } from './demoData';
 import { useDemoMode } from './demoMode';
 import { FAILED_ACCENT, type FinishedRow } from './model';
+import { PrinterLaneLink } from './PrinterLaneLink';
 
 const WAITING_ACCENT = '#f59e0b';
 
@@ -126,12 +127,7 @@ export function FinishedPrintRow({ row, showLane }: { row: FinishedRow; showLane
           </div>
           {archive && <ArchiveFactsLine archive={archive} currency={currency} />}
           <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-bambu-gray">
-            {showLane && (
-              <span className="inline-flex items-center gap-1 text-bambu-gray-light">
-                <Printer className="h-3 w-3" />
-                {queue.printer_name}
-              </span>
-            )}
+            {showLane && <PrinterLaneLink printerId={queue.printer_id} name={queue.printer_name ?? `#${queue.printer_id}`} />}
             {!cleared && (
               <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
                 <Clock className="h-3 w-3" />
@@ -147,7 +143,7 @@ export function FinishedPrintRow({ row, showLane }: { row: FinishedRow; showLane
         </span>
         <div className="col-span-full border-t border-bambu-dark-tertiary px-2 py-1.5 @4xl:col-span-1 @4xl:col-start-3 @4xl:row-start-1 @4xl:self-stretch @4xl:flex @4xl:flex-col @4xl:justify-center @4xl:border-t-0 @4xl:border-x"
           data-testid="finished-answer">
-          {!cleared && <PlateDefectsRow defects={defects} className="mb-1.5" />}
+          {!cleared && <PlateDefectsRow defects={defects} className="mb-1.5" compact />}
           {cleared ? (
             <div className="flex w-full items-center justify-center gap-2 rounded-lg border border-bambu-green/20 bg-bambu-green/10 px-3 py-1.5 text-sm text-bambu-green">
               <CircleCheck className="h-4 w-4" />

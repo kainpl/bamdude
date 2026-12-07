@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
@@ -45,8 +45,14 @@ describe('QueueNewPage', () => {
     expect(await screen.findByText('hook.3mf')).toBeInTheDocument();
     expect(screen.getByText('bracket — copies: 2')).toBeInTheDocument();
     expect(screen.getByText('clip.3mf')).toBeInTheDocument();
-    expect(screen.getByText('Items: 4', { exact: false })).toBeInTheDocument();
-    expect(screen.getByText('Printing: 1')).toBeInTheDocument();
+  });
+
+  it('links a list row to its printer on the Printers page, as a printer card does', async () => {
+    render(<QueueNewPage />);
+    await screen.findByText('hook.3mf');
+    const links = screen.getAllByTestId('queue-row-printer-link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(expect.arrayContaining(['/#printer-1', '/#printer-2']));
+    expect(links.find((link) => link.textContent === 'Beta')).toHaveAttribute('title', 'Open printer page');
   });
 
   it('puts running prints first, then the printer queues, then the AutoQueue', async () => {
@@ -62,7 +68,7 @@ describe('QueueNewPage', () => {
     const user = userEvent.setup();
     render(<QueueNewPage />);
     await screen.findByText('hook.3mf');
-    await user.click(screen.getByRole('tab', { name: /by printer/i }));
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
     expect(screen.getByText('Alpha')).toBeInTheDocument();
     expect(screen.getByText('Beta')).toBeInTheDocument();
     // The old cards' commands on every printer section, and the AutoQueue's own.
@@ -72,24 +78,220 @@ describe('QueueNewPage', () => {
     expect(sections.at(-1)?.id).toBe('auto-queue');
   });
 
+  it('shows the slots of the staggered start, per group, while the stagger is on', async () => {
+    server.use(http.get('/api/v1/queue/stagger-state', () => HttpResponse.json({
+      enabled: true,
+      groups: [
+        { label: 'Phase A', tag_id: 1, location_id: null, color: '#ff0000', occupied: 1, cap: 2, next_free_in_seconds: 90, slots: [] },
+        { label: 'Phase B', tag_id: 2, location_id: null, color: null, occupied: 0, cap: 2, next_free_in_seconds: null, slots: [] },
+      ],
+    })));
+    render(<QueueNewPage />);
+    expect(await screen.findByText(/Phase A: 1\/2 · Phase B: 0\/2/)).toBeInTheDocument();
+    expect(screen.getByText(/next free in 1m 30s/)).toBeInTheDocument();
+    // The stats tiles sit closer to the strip below them.
+    expect(screen.getByText('Awaiting routing').closest('.grid')).toHaveClass('mb-2');
+  });
+
+  it('opens the status monitor on its queue view, as the old page did', async () => {
+    const user = userEvent.setup();
+    const opened: string[] = [];
+    const open = vi.spyOn(window, 'open').mockImplementation((url) => {
+      opened.push(String(url));
+      return null;
+    });
+    render(<QueueNewPage />);
+    await user.click(await screen.findByRole('button', { name: 'Open monitor' }));
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toContain('queues');
+    open.mockRestore();
+  });
+
+  it('switches shortest job first on the farm, the full name on hover', async () => {
+    const user = userEvent.setup();
+    const sent: unknown[] = [];
+    server.use(http.put('/api/v1/settings/', async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json({});
+    }));
+    render(<QueueNewPage />);
+    const sjf = await screen.findByTestId('queue-sjf');
+    expect(sjf).toHaveTextContent('SJF');
+    expect(sjf).toHaveAttribute('title', expect.stringContaining('Shortest job first'));
+    expect(sjf).toHaveAttribute('aria-pressed', 'false');
+    await user.click(sjf);
+    await vi.waitFor(() => expect(sent).toEqual([{ queue_shortest_first: true }]));
+  });
+
+  it('in the demo, flips shortest job first without writing to the farm', async () => {
+    const user = userEvent.setup();
+    let written = 0;
+    server.use(http.put('/api/v1/settings/', () => {
+      written += 1;
+      return HttpResponse.json({});
+    }));
+    localStorage.setItem('queueNewPrefs', JSON.stringify({ demo: true }));
+    render(<QueueNewPage />);
+    const sjf = await screen.findByTestId('queue-sjf');
+    await user.click(sjf);
+    expect(sjf).toHaveAttribute('aria-pressed', 'true');
+    expect(written).toBe(0);
+  });
+
+  it('searches the printers in the list and by printer, the AutoQueue always kept', async () => {
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    await screen.findByText('hook.3mf');
+    await user.type(screen.getByRole('textbox', { name: 'Search queues…' }), 'beta');
+    await vi.waitFor(() => expect(screen.queryByText('bracket — copies: 2')).not.toBeInTheDocument());
+    expect(screen.getByText('hook.3mf')).toBeInTheDocument();
+    expect(screen.getByText('clip.3mf')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
+    expect(screen.queryByText('Alpha')).not.toBeInTheDocument();
+    expect(screen.getByText('Beta')).toBeInTheDocument();
+    expect([...document.querySelectorAll('section')].at(-1)?.id).toBe('auto-queue');
+  });
+
+  it('searches the jobs by name when switched to them, the AutoQueue among them, and moves nothing meanwhile', async () => {
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    await screen.findByText('hook.3mf');
+    expect(screen.queryAllByTitle('Drag to reorder').length).toBeGreaterThan(0);
+    await user.click(screen.getByTestId('queue-search-mode-jobs'));
+    await user.type(screen.getByRole('textbox', { name: 'Search jobs…' }), 'brack');
+    await vi.waitFor(() => expect(screen.queryByText('hook.3mf')).not.toBeInTheDocument());
+    expect(screen.getByText('bracket — copies: 2')).toBeInTheDocument();
+    expect(screen.queryByText('clip.3mf')).not.toBeInTheDocument();
+    // While rows are hidden a drop could land anywhere: nothing is dragged.
+    expect(screen.queryAllByTitle('Drag to reorder')).toHaveLength(0);
+    // By printer: only the card with a match, and the AutoQueue's, last.
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
+    expect(screen.getByText('Alpha')).toBeInTheDocument();
+    expect(screen.queryByText('Beta')).not.toBeInTheDocument();
+    expect([...document.querySelectorAll('section')].at(-1)?.id).toBe('auto-queue');
+    expect(JSON.parse(localStorage.getItem('queueNewPrefs')!)).toMatchObject({ searchMode: 'jobs', search: 'brack' });
+  });
+
+  it('says so when no job matches', async () => {
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    await screen.findByText('hook.3mf');
+    await user.click(screen.getByTestId('queue-search-mode-jobs'));
+    await user.type(screen.getByRole('textbox', { name: 'Search jobs…' }), 'nothing like it');
+    expect(await screen.findByTestId('queue-no-jobs-match')).toBeInTheDocument();
+  });
+
+  it('says so when no printer matches, and still shows the AutoQueue', async () => {
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    await screen.findByText('hook.3mf');
+    await user.type(screen.getByRole('textbox', { name: 'Search queues…' }), 'nothing like it');
+    expect(await screen.findByTestId('queue-no-printers-match')).toBeInTheDocument();
+    expect(screen.getByText('clip.3mf')).toBeInTheDocument();
+  });
+
+  it('orders the printers by the chosen sort, the AutoQueue still last', async () => {
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    await screen.findByText('hook.3mf');
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
+    const names = () => [...document.querySelectorAll('section')].map((section) => section.id || section.textContent?.match(/Alpha|Beta/)?.[0]);
+    expect(names()).toEqual(['Alpha', 'Beta', 'auto-queue']);
+    await user.click(screen.getByTitle('Sort descending'));
+    expect(names()).toEqual(['Beta', 'Alpha', 'auto-queue']);
+    expect(JSON.parse(localStorage.getItem('queueNewPrefs')!).printerSortAsc).toBe(false);
+  });
+
+  it('offers the list its own order, by expected start, and every printer order', async () => {
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    await screen.findByText('hook.3mf');
+    expect(screen.getByRole('option', { name: 'Expected start', hidden: true })).toBeInTheDocument();
+    // Printer by printer, by name from Z: Beta's job before Alpha's batch, though the batch starts first.
+    await user.selectOptions(screen.getByDisplayValue('Expected start'), 'name');
+    await user.click(screen.getByTitle('Sort descending'));
+    const [hook, batch, clip] = ['hook.3mf', 'bracket — copies: 2', 'clip.3mf'].map((name) => screen.getByText(name));
+    expect(hook.compareDocumentPosition(batch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(batch.compareDocumentPosition(clip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
+    expect(screen.queryByRole('option', { name: 'Expected start', hidden: true })).not.toBeInTheDocument();
+  });
+
+  it('comes back with the search, the filters and the order of each view as this viewer left them', async () => {
+    const user = userEvent.setup();
+    const first = render(<QueueNewPage />);
+    await screen.findByText('hook.3mf');
+    await user.type(screen.getByRole('textbox', { name: 'Search queues…' }), 'beta');
+    await user.selectOptions(screen.getByDisplayValue('Expected start'), 'model');
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
+    await user.click(screen.getByTitle('Sort descending'));
+    first.unmount();
+    window.history.replaceState(null, '', '/?view=list');
+    render(<QueueNewPage />);
+    expect(await screen.findByRole('textbox', { name: 'Search queues…' })).toHaveValue('beta');
+    expect(screen.getByDisplayValue('Model')).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('queueNewPrefs')!)).toMatchObject({
+      search: 'beta', listSort: 'model', listSortAsc: true, printerSort: 'name', printerSortAsc: false,
+    });
+  });
+
+  it('shows the farm at a glance above the queue, its time left from the server', async () => {
+    server.use(http.get('/api/v1/queue/forecast', () => HttpResponse.json({
+      free_at: null, free_seconds: 5400, unknown_prints: 0, printers: [],
+    })));
+    render(<QueueNewPage />);
+    expect(await screen.findByText('Awaiting routing')).toBeInTheDocument();
+    expect(await screen.findByText('1h 30m')).toBeInTheDocument();
+    // No stagger strip: the page's own spacing.
+    expect(screen.getByText('Awaiting routing').closest('.grid')).not.toHaveClass('mb-2');
+  });
+
+  it('in the demo, works out the time left itself', async () => {
+    let asked = 0;
+    server.use(http.get('/api/v1/queue/forecast', () => {
+      asked += 1;
+      return HttpResponse.json({ free_at: null, free_seconds: 0, unknown_prints: 0, printers: [] });
+    }));
+    localStorage.setItem('queueNewPrefs', JSON.stringify({ demo: true }));
+    render(<QueueNewPage />);
+    expect(await screen.findByText('Awaiting routing')).toBeInTheDocument();
+    expect(asked).toBe(0);
+  });
+
+  it('draws a made-up stagger strip in the demo, without asking the farm', async () => {
+    let asked = 0;
+    server.use(http.get('/api/v1/queue/stagger-state', () => {
+      asked += 1;
+      return HttpResponse.json({ enabled: false, groups: [] });
+    }));
+    localStorage.setItem('queueNewPrefs', JSON.stringify({ demo: true }));
+    render(<QueueNewPage />);
+    expect(await screen.findByText(/Phase 1: \d\/2 · Phase 2: \d\/2 · Phase 3: \d\/2/)).toBeInTheDocument();
+    expect(asked).toBe(0);
+  });
+
   it('opens in the view this viewer last chose, keeping the other preferences', async () => {
     const user = userEvent.setup();
     const first = render(<QueueNewPage />);
     await screen.findByText('hook.3mf');
-    await user.click(screen.getByRole('tab', { name: /by printer/i }));
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
     first.unmount();
     // Back to the page without ?view= (the sidebar's link).
     window.history.replaceState(null, '', '/');
     render(<QueueNewPage />);
-    expect(await screen.findByRole('tab', { name: /by printer/i })).toHaveAttribute('aria-selected', 'true');
-    expect(JSON.parse(localStorage.getItem('queueNewPrefs')!)).toEqual({ demo: false, view: 'printer', collapsed: [] });
+    expect(await screen.findByRole('button', { name: /by printer/i })).toHaveAttribute('aria-pressed', 'true');
+    expect(JSON.parse(localStorage.getItem('queueNewPrefs')!)).toEqual({
+      demo: false, view: 'printer', collapsed: [], timelineAuto: true,
+      search: '', searchMode: 'printers', statusFilter: 'all', locationFilter: 'all', hideOffline: false,
+      listSort: 'start', listSortAsc: true, printerSort: 'name', printerSortAsc: true,
+    });
   });
 
   it('folds a section to its header and keeps it folded on the next visit', async () => {
     const user = userEvent.setup();
     const first = render(<QueueNewPage />);
     await screen.findByText('hook.3mf');
-    await user.click(screen.getByRole('tab', { name: /by printer/i }));
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
     const beta = screen.getByText('Beta').closest('section')!;
     await user.click(within(beta).getByRole('button', { name: 'Collapse' }));
     expect(screen.queryByText('hook.3mf')).not.toBeInTheDocument();

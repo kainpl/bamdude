@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Printer as PrinterIcon, ListTodo, AlertTriangle, Timer, Shuffle } from 'lucide-react';
-import { api, type PrinterQueue } from '../../api/client';
+import { api, type FarmForecast, type PrinterQueue } from '../../api/client';
 import { farmQueryResumeOptions } from '../../api/farmReadBudget';
 
 interface Props {
@@ -14,6 +14,11 @@ interface Props {
    * of a batch legitimately sits here — reporting "Pending 0" while eight jobs
    * waited is what made a working Auto-Queue look dead. */
   unassignedCount: number;
+  /** Jobs waiting in the printers' queues; absent = the queues' own counts. */
+  pendingCount?: number;
+  /** A forecast given by the page (the new queue page's demo): the farm is not asked. */
+  forecast?: FarmForecast | null;
+  className?: string;
 }
 
 /** One reading of the bar. `hint` is a small second line under the value —
@@ -38,18 +43,24 @@ function formatDuration(totalSeconds: number): string {
   return `${minutes}m`;
 }
 
-export function QueueStatsBar({ queues, unassignedCount }: Props) {
+export function QueueStatsBar({ queues, unassignedCount, pendingCount, forecast: given, className = 'mb-4' }: Props) {
   const { t } = useTranslation();
 
-  // QueuePage owns the 30 s refresh; this is only a second observer.
-  const { data: forecast } = useQuery({ ...farmQueryResumeOptions, queryKey: ['queue-forecast'], queryFn: ({ signal }) => api.getQueueForecast(signal) });
+  // The queue page owns the 30 s refresh; this is only a second observer.
+  const { data: served } = useQuery({
+    ...farmQueryResumeOptions,
+    queryKey: ['queue-forecast'],
+    queryFn: ({ signal }) => api.getQueueForecast(signal),
+    enabled: given === undefined,
+  });
+  const forecast = given === undefined ? served : given;
 
   const stats = useMemo(() => {
     const printing = queues?.filter(q => q.status === 'printing').length ?? 0;
     const error = queues?.filter(q => q.status === 'error').length ?? 0;
-    const pending = queues?.reduce((sum, q) => sum + q.pending_count, 0) ?? 0;
+    const pending = pendingCount ?? queues?.reduce((sum, q) => sum + q.pending_count, 0) ?? 0;
     return { printing, pending, error };
-  }, [queues]);
+  }, [queues, pendingCount]);
 
   const tiles: Tile[] = [
     {
@@ -101,7 +112,7 @@ export function QueueStatsBar({ queues, unassignedCount }: Props) {
   ];
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mb-4">
+    <div className={`grid grid-cols-2 md:grid-cols-5 gap-2 ${className}`}>
       {tiles.map(({ key, icon: Icon, label, value, tone, hint }) => (
         <div
           key={key}

@@ -6,14 +6,18 @@ import {
   Search, X, ArrowUpNarrowWide, ArrowDownWideNarrow,
   LayoutGrid, List, Activity, Filter, SlidersHorizontal,
 } from 'lucide-react';
-import type { QueueSortOption as SortOption } from '../../utils/queueOrder';
+import { QUEUE_SORT_OPTIONS, type QueueSortOption as SortOption } from '../../utils/queueOrder';
 import { Select } from '../Select';
 
 type ViewMode = 'expanded' | 'all' | 'timeline';
 
-interface QueueToolbarProps {
+interface QueueToolbarProps<S extends string = SortOption> {
   search: string;
   onSearchChange: (value: string) => void;
+  /** What the search looks through, when the page offers a choice; drawn before the field. */
+  searchMode?: React.ReactNode;
+  /** The field's hint; the queues' when not given. */
+  searchPlaceholder?: string;
 
   statusFilter: string;
   onStatusFilterChange: (value: string) => void;
@@ -25,17 +29,20 @@ interface QueueToolbarProps {
    *  became possible under two workshops. */
   availableLocations: { id: number; label: string; depth: number; path: string }[];
 
-  sortBy: SortOption;
-  onSortByChange: (value: SortOption) => void;
+  sortBy: S;
+  onSortByChange: (value: S) => void;
+  /** The sort's choices; the printers' orders (name, status, model, …) when not given. */
+  sortOptions?: readonly { value: S; label: string }[];
   sortAsc: boolean;
   onSortDirectionToggle: () => void;
 
-  viewMode: ViewMode;
-  onViewModeChange: (value: ViewMode) => void;
+  /** The view switch and the card size: a page that switches its views elsewhere leaves them out. */
+  viewMode?: ViewMode;
+  onViewModeChange?: (value: ViewMode) => void;
 
   /** S · M · L · XL — how many cards share a row in the cards view. */
-  cardSize: number;
-  onCardSizeChange: (size: number) => void;
+  cardSize?: number;
+  onCardSizeChange?: (size: number) => void;
 
   hideOffline: boolean;
   onHideOfflineToggle: () => void;
@@ -96,9 +103,11 @@ function OverflowMenu({
  * dropdown + direction, view modes (Cards / List / Timeline). Location filter
  * auto-collapses when no queue has a location set.
  */
-export function QueueToolbar({
+export function QueueToolbar<S extends string = SortOption>({
   search,
   onSearchChange,
+  searchMode,
+  searchPlaceholder,
   statusFilter,
   onStatusFilterChange,
   locationFilter,
@@ -106,6 +115,7 @@ export function QueueToolbar({
   availableLocations,
   sortBy,
   onSortByChange,
+  sortOptions,
   sortAsc,
   onSortDirectionToggle,
   viewMode,
@@ -114,8 +124,10 @@ export function QueueToolbar({
   onCardSizeChange,
   hideOffline,
   onHideOfflineToggle,
-}: QueueToolbarProps) {
+}: QueueToolbarProps<S>) {
   const { t } = useTranslation();
+  const sortChoices = sortOptions
+    ?? QUEUE_SORT_OPTIONS.map((value) => ({ value: value as string as S, label: t(`printers.sort.${value}`) }));
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const expandedRef = useRef<HTMLDivElement | null>(null);
@@ -207,15 +219,9 @@ export function QueueToolbar({
             size="sm"
             className={inMenu ? 'flex-1' : ''}
             value={sortBy}
-            onChange={(e) => onSortByChange(e.target.value as SortOption)}
+            onChange={(e) => onSortByChange(e.target.value as S)}
           >
-            <option value="name">{t('printers.sort.name')}</option>
-            <option value="status">{t('printers.sort.status')}</option>
-            <option value="model">{t('printers.sort.model')}</option>
-            <option value="location">{t('printers.sort.location')}</option>
-            <option value="tag">{t('printers.sort.tag')}</option>
-            <option value="eta">{t('printers.sort.eta')}</option>
-            <option value="freeAt">{t('printers.sort.freeAt')}</option>
+            {sortChoices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
           </Select>
           <button
             type="button"
@@ -229,16 +235,18 @@ export function QueueToolbar({
           </button>
         </div>
 
-        <ListViewToggle
-          value={viewMode}
-          onChange={onViewModeChange}
-          inMenu={inMenu}
-          options={VIEW_BUTTONS.map(({ mode, labelKey, icon }) => ({ value: mode, icon, label: t(labelKey) }))}
-        />
+        {viewMode !== undefined && onViewModeChange && (
+          <ListViewToggle
+            value={viewMode}
+            onChange={onViewModeChange}
+            inMenu={inMenu}
+            options={VIEW_BUTTONS.map(({ mode, labelKey, icon }) => ({ value: mode, icon, label: t(labelKey) }))}
+          />
+        )}
 
         {/* Card size — only the cards view has a grid to size, so the list
             and timeline views do not show the control at all. */}
-        {viewMode === 'expanded' && (
+        {viewMode === 'expanded' && cardSize !== undefined && onCardSizeChange && (
           <CardSizeSwitch value={cardSize} onChange={onCardSizeChange} fullWidth={inMenu} />
         )}
       </>
@@ -247,7 +255,33 @@ export function QueueToolbar({
 
   return (
     <div ref={wrapperRef} className="relative flex items-center gap-2">
-      {/* Search — always inline, takes remaining width */}
+      {/* Search — always inline, takes remaining width. With a choice of what it looks through, the
+          field is a frame holding the input, its clear button and that choice at its right end. */}
+      {searchMode ? (
+        <div className="flex h-8 min-w-0 flex-1 items-center rounded-lg border border-bambu-dark-tertiary bg-bambu-dark focus-within:border-bambu-green">
+          <Search className="ml-3 h-4 w-4 shrink-0 text-bambu-gray/50" />
+          <input
+            type="text"
+            autoComplete="off"
+            value={search}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder={searchPlaceholder ?? t('queue.search.placeholder')}
+            aria-label={searchPlaceholder ?? t('queue.search.placeholder')}
+            className="h-full min-w-0 flex-1 border-0 bg-transparent px-2 text-sm text-white placeholder:text-bambu-gray/50 focus:outline-none"
+          />
+          {search && (
+            <button
+              type="button"
+              aria-label={t('common.clear')}
+              onClick={() => onSearchChange('')}
+              className="mr-1 shrink-0 text-bambu-gray hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+          <div className="mr-0.5 shrink-0">{searchMode}</div>
+        </div>
+      ) : (
       <div className="relative min-w-0 flex-1">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-bambu-gray/50" />
         <input
@@ -255,8 +289,8 @@ export function QueueToolbar({
           autoComplete="off"
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
-          placeholder={t('queue.search.placeholder')}
-          aria-label={t('queue.search.placeholder')}
+          placeholder={searchPlaceholder ?? t('queue.search.placeholder')}
+          aria-label={searchPlaceholder ?? t('queue.search.placeholder')}
           className="w-full h-8 pl-9 pr-8 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm placeholder:text-bambu-gray/50 focus:outline-none focus:border-bambu-green"
         />
         {search && (
@@ -270,6 +304,7 @@ export function QueueToolbar({
           </button>
         )}
       </div>
+      )}
 
       {/* Expanded inline controls — visible when wide enough; otherwise kept
           mounted off-screen so its scrollWidth stays measurable. ``inert``

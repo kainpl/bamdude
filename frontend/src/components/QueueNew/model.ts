@@ -264,8 +264,10 @@ export function buildQueueModel({
   statuses,
   shortestFirst,
   groupBatches = true,
+  ordered = false,
   now,
 }: {
+  /** By printer name, unless ``ordered``: then the sections keep this order (the page's chosen sort). */
   queues: PrinterQueue[];
   pending: PrintQueueItem[];
   printing: PrintQueueItem[];
@@ -276,6 +278,7 @@ export function buildQueueModel({
   shortestFirst: boolean;
   /** The farm's «Group batches»: off, a batch's copies are rows of their own (and move alone). */
   groupBatches?: boolean;
+  ordered?: boolean;
   now: number;
 }): QueueModel {
   const byQueue = new Map<number, PrintQueueItem[]>();
@@ -344,7 +347,7 @@ export function buildQueueModel({
 
   const printerEntries: Entry[] = [];
   const emptySections: Section[] = [];
-  const sortedQueues = [...queues].sort((a, b) =>
+  const sortedQueues = ordered ? queues : [...queues].sort((a, b) =>
     (a.printer_name ?? '').localeCompare(b.printer_name ?? '', undefined, { numeric: true }) || a.id - b.id);
   for (const queue of sortedQueues) {
     const items = byQueue.get(queue.id) ?? [];

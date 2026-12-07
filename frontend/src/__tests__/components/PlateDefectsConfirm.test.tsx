@@ -6,9 +6,9 @@ import { server } from '../mocks/server';
 import { PlateDefectsRow } from '../../components/PlateDefectsRow';
 import { usePlateDefects } from '../../hooks/usePlateDefects';
 
-function Harness() {
+function Harness({ compact = false }: { compact?: boolean }) {
   const defects = usePlateDefects(5, true);
-  return <PlateDefectsRow defects={defects} />;
+  return <PlateDefectsRow defects={defects} compact={compact} />;
 }
 
 const waiting = {
@@ -67,5 +67,15 @@ describe('the plate defects row records the result on its own', () => {
     expect(sent).toEqual([
       { what: 'defects', body: { parts_defective: [{ id: 1, defective: 1 }, { id: 2, defective: 0 }], defective_count: 1 } },
     ]);
+  });
+
+  it('drawn compact in a list row, takes smaller type and fields — and the full name still on hover', async () => {
+    const user = userEvent.setup();
+    render(<Harness compact />);
+    await user.click(await screen.findByTestId('plate-defects-toggle'));
+    const fields = screen.getByTestId('plate-defects-fields');
+    expect(within(fields).getByText('Arm')).toHaveClass('text-xs');
+    expect(within(fields).getByText('Arm')).toHaveAttribute('title', 'Arm');
+    expect(within(fields).getAllByRole('spinbutton')[0]).toHaveClass('w-14', 'py-1');
   });
 });

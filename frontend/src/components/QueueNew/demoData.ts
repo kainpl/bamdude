@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { api, type Archive, type AutoQueueItem, type PrinterQueue, type PrinterStatus, type PrintQueueItem, type UsageProjection, type WaitingPrint } from '../../api/client';
+import { api, type Archive, type AutoQueueItem, type PrinterQueue, type PrinterStatus, type PrintQueueItem, type QueueTimeline, type StaggerState, type QueueTimelineBar, type UsageProjection, type WaitingPrint } from '../../api/client';
 
 /**
  * A made-up farm load for trying the new queue page: real printers and settings, invented jobs.
@@ -371,5 +371,113 @@ export function demoUsageProjection(item: PrintQueueItem, progress: number): Usa
       estimate_g: grams * part,
       consumed_g: grams * part * share,
     })),
+  };
+}
+
+/**
+ * The demo's timeline, made up on the page: the server's forecast knows nothing of made-up jobs. Each
+ * printer prints its own rows back to back from now, and the pending AutoQueue jobs go, in their order,
+ * to the soonest-free printer of their model — a picture of the non-stop forecast, not its rules.
+ */
+export function demoTimeline(
+  queues: PrinterQueue[],
+  state: DemoState,
+  nowMs: number,
+  hours: number,
+): QueueTimeline {
+  const horizon = nowMs + hours * 3600_000;
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const bars: QueueTimelineBar[] = [];
+  const undrawn: QueueTimeline['undrawn'] = [];
+  const free = new Map<number, number>();
+  const offline = (printerId: number) => state.statuses[printerId]?.connected === false;
+  const bar = (printerId: number, start: number, seconds: number, ids: Partial<QueueTimelineBar>) => {
+    const finish = start + seconds * 1000;
+    if (start <= horizon) {
+      bars.push({
+        printer_id: printerId, start: iso(start), print_start: iso(start), finish: iso(finish),
+        queue_item_id: null, auto_item_id: null, running: false, exact: true, ...ids,
+      });
+    }
+    return finish;
+  };
+  for (const queue of queues) {
+    let cursor = nowMs;
+    const running = state.printing.find((row) => row.printer_id === queue.printer_id);
+    if (running) {
+      const started = running.started_at ? Date.parse(running.started_at) : nowMs;
+      const finish = bar(queue.printer_id, started, running.print_time_seconds ?? 3600, { queue_item_id: running.id, running: true });
+      cursor = Math.max(nowMs, finish);
+    }
+    const rows = state.pending
+      .filter((row) => row.queue_id === queue.id)
+      .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    for (const row of rows) {
+      if (cursor > horizon) {
+        undrawn.push({ state: 'later', printer_id: queue.printer_id, queue_item_id: row.id, auto_item_id: null });
+        continue;
+      }
+      cursor = bar(queue.printer_id, cursor, row.print_time_seconds ?? 3600, { queue_item_id: row.id });
+    }
+    free.set(queue.printer_id, cursor);
+  }
+  const model = (value: string | null | undefined) => (value ?? '').toLowerCase().replace(/\s+/g, '');
+  const jobs = state.auto.filter((job) => job.status === 'pending').sort((a, b) => a.position - b.position);
+  for (const job of jobs) {
+    const fits = queues.filter((queue) => !offline(queue.printer_id) && model(queue.printer_model) === model(job.target_model));
+    if (fits.length === 0) {
+      undrawn.push({ state: 'unplaced', printer_id: null, queue_item_id: null, auto_item_id: job.id });
+      continue;
+    }
+    const target = fits.reduce((best, queue) => ((free.get(queue.printer_id) ?? nowMs) < (free.get(best.printer_id) ?? nowMs) ? queue : best));
+    const start = free.get(target.printer_id) ?? nowMs;
+    if (start > horizon) {
+      undrawn.push({ state: 'later', printer_id: target.printer_id, queue_item_id: null, auto_item_id: job.id });
+      continue;
+    }
+    free.set(target.printer_id, bar(target.printer_id, start, job.print_time_seconds ?? 3600, { auto_item_id: job.id }));
+  }
+  return {
+    now: iso(nowMs), horizon_seconds: hours * 3600, bars, undrawn, too_large: false,
+    assumptions: ['plate_cleared_at_once', 'no_operator_hours', 'manual_start_pressed'],
+  };
+}
+
+/**
+ * The demo's staggered start: the printers dealt into three made-up phases of two slots each, the
+ * demo's running prints holding the slots — so the strip can be seen without switching the stagger on.
+ */
+export function demoStagger(queues: PrinterQueue[], state: DemoState, phase: (n: number) => string): StaggerState {
+  const colors = ['#f59e0b', '#3b82f6', '#a855f7'];
+  const groups = colors.map((color, index) => {
+    const members = queues.filter((_, at) => at % colors.length === index);
+    const slots = members
+      .filter((queue) => state.printing.some((row) => row.printer_id === queue.printer_id))
+      .slice(0, 2)
+      .map((queue, at) => ({
+        printer_id: queue.printer_id,
+        printer_name: queue.printer_name ?? `#${queue.printer_id}`,
+        started_at: 0,
+        temp_reached_at: at === 0 ? 1 : null,
+        state: at === 0 ? ('interval_wait' as const) : ('heating' as const),
+        seconds_to_free: 90 + 75 * (index + at),
+        interval_seconds: 300,
+        wildcard: false,
+      }));
+    return {
+      tag_id: index + 1,
+      location_id: null,
+      label: phase(index + 1),
+      color,
+      cap: 2,
+      occupied: slots.length,
+      free_slots: 2 - slots.length,
+      next_free_in_seconds: slots.length ? Math.min(...slots.map((slot) => slot.seconds_to_free)) : null,
+      slots,
+    };
+  });
+  return {
+    enabled: true, concurrent: 2, interval_minutes: 5, wait_for_bed: true,
+    split: { by_tags: true, by_location: false }, groups,
   };
 }

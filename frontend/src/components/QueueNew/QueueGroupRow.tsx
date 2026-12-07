@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronRight, Copy, GripVertical, Pencil, Printer, Shuffle, Sparkles, Timer, Ungroup, Weight, X, Zap } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, GripVertical, Pencil, Shuffle, Sparkles, Timer, Ungroup, Weight, X, Zap } from 'lucide-react';
 import type { AutoQueueItem } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { formatDuration, type TimeFormat } from '../../utils/date';
@@ -11,6 +11,7 @@ import { totalGrams, totalSeconds, type Group, type PrinterRow, type Row } from 
 import { batchName, rowName } from './format';
 import { BatchTag, QueueRow, RowThumb, type DragHandle } from './QueueRow';
 import type { QueueActions } from './useQueueActions';
+import { PrinterLaneLink } from './PrinterLaneLink';
 
 function rowWaits(row: Row): boolean {
   return row.kind === 'printer' ? row.held || row.blocked != null : !!row.item.waiting_reason;
@@ -103,10 +104,8 @@ export function QueueGroupRow({
                 {t('queueNew.autoTarget', { model: (head.item as AutoQueueItem).target_model || t('autoQueue.anyModel') })}
               </span>
             ) : showLane && printerHead && (
-              <span className="inline-flex items-center gap-1 text-bambu-gray-light">
-                <Printer className="h-3 w-3" />
-                {printerHead.queue?.printer_name ?? printerHead.item.printer_name}
-              </span>
+              <PrinterLaneLink printerId={printerHead.queue?.printer_id ?? printerHead.item.printer_id}
+                name={printerHead.queue?.printer_name ?? printerHead.item.printer_name ?? `#${printerHead.item.queue_id}`} />
             )}
             <span className="inline-flex items-center gap-1" title={t(seconds != null ? 'queueNew.sumHint' : 'queueNew.sumUnknown')}>
               <Timer className="h-3 w-3" />
