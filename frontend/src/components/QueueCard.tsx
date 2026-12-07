@@ -125,7 +125,7 @@ const STATUS_BADGE: Record<string, { bg: string; text: string }> = {
   error: { bg: 'bg-red-400/20', text: 'text-red-700 dark:text-red-400' },
 };
 
-function StatusBadge({ status, t }: { status: string; t: (key: string) => string }) {
+export function StatusBadge({ status, t }: { status: string; t: (key: string) => string }) {
   const style = STATUS_BADGE[status] ?? STATUS_BADGE.idle;
   return (
     <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${style.bg} ${style.text}`}>
@@ -773,7 +773,7 @@ export function QueueCard({ queue, onEditItem, virtualized = false }: QueueCardP
         {/* Current print section */}
         {queue.status === 'printing' && currentPrintName && status && (
           <div className="p-3 rounded-lg bg-bambu-dark">
-            <div className="flex items-start gap-3">
+            <div className="flex items-start gap-2">
               <div className="relative w-20 h-20 flex-shrink-0">
                 {currentThumbnail ? (
                   <QueuedImg
@@ -821,7 +821,7 @@ export function QueueCard({ queue, onEditItem, virtualized = false }: QueueCardP
                         {Math.round(status.progress ?? 0)}%
                       </span>
                     </div>
-                    <div className="flex items-center gap-3 mt-2 text-xs text-bambu-gray">
+                    <div className="flex items-center gap-2 mt-2 text-xs text-bambu-gray">
                       {status.remaining_time != null && status.remaining_time > 0 && (
                         <>
                           <span className="flex items-center gap-1">
@@ -1565,7 +1565,7 @@ interface IssuesSectionProps {
  * bulk retry covers failed only and uses the ordinary per-item Retry.
  * Both load every page before freezing the IDs for confirmation.
  */
-function IssuesSection({
+export function IssuesSection({
   queueId,
   issueCount,
   failedCount,

@@ -28,9 +28,12 @@ interface Props {
   queues: PrinterQueue[] | undefined;
   items: PrintQueueItem[] | undefined;
   onEditItem: (item: PrintQueueItem) => void;
+  /** Replace the menu's own cancel calls — the new queue page's demo answers them itself. */
+  onCancelItem?: (item: PrintQueueItem) => void;
+  onCancelBatch?: (batchId: string, queueId: number) => void;
 }
 
-export function QueueTimelineView({ queues, items, onEditItem }: Props) {
+export function QueueTimelineView({ queues, items, onEditItem, onCancelItem, onCancelBatch }: Props) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
@@ -140,7 +143,7 @@ export function QueueTimelineView({ queues, items, onEditItem }: Props) {
         {
           label: t('queue.timeline.cancelItem'),
           icon: <XCircle className="w-4 h-4" />,
-          onClick: () => cancelItem.mutate(menu.item.id),
+          onClick: () => (onCancelItem ? onCancelItem(menu.item) : cancelItem.mutate(menu.item.id)),
           danger: true,
           disabled: menu.item.status !== 'pending',
         },
@@ -152,7 +155,9 @@ export function QueueTimelineView({ queues, items, onEditItem }: Props) {
                   count: batchStats.get(batchKey(menu.item.queue_id, menu.item.batch_id)) ?? 0,
                 }),
                 icon: <Layers className="w-4 h-4" />,
-                onClick: () => cancelBatch.mutate({ batchId: menu.item.batch_id!, queueId: menu.item.queue_id }),
+                onClick: () => (onCancelBatch
+                  ? onCancelBatch(menu.item.batch_id!, menu.item.queue_id)
+                  : cancelBatch.mutate({ batchId: menu.item.batch_id!, queueId: menu.item.queue_id })),
                 danger: true,
               } as ContextMenuItem,
             ]

@@ -1,0 +1,71 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { render, screen, within } from '../utils';
+import { server } from '../mocks/server';
+import { PlateDefectsRow } from '../../components/PlateDefectsRow';
+import { usePlateDefects } from '../../hooks/usePlateDefects';
+
+function Harness() {
+  const defects = usePlateDefects(5, true);
+  return <PlateDefectsRow defects={defects} />;
+}
+
+const waiting = {
+  archive_id: 77,
+  print_name: 'Bracket',
+  status: 'completed',
+  quantity: 3,
+  defective_count: 0,
+  gate_token: 'g1',
+  parts: [
+    { id: 1, name: 'Arm', name_key: 'arm', quantity: 2, defective: 0 },
+    { id: 2, name: 'Base', name_key: 'base', quantity: 1, defective: 0 },
+  ],
+};
+
+describe('the plate defects row records the result on its own', () => {
+  let sent: { what: string; body?: unknown }[];
+
+  beforeEach(() => {
+    sent = [];
+    server.use(
+      http.get('/api/v1/printers/5/waiting-print', () => HttpResponse.json(waiting)),
+      http.post('/api/v1/archives/77/outcome-checked', () => {
+        sent.push({ what: 'checked' });
+        return HttpResponse.json({ id: 77 });
+      }),
+      http.patch('/api/v1/archives/77', async ({ request }) => {
+        sent.push({ what: 'defects', body: await request.json() });
+        return HttpResponse.json({ id: 77 });
+      }),
+      http.post('/api/v1/printers/5/clear-plate', () => {
+        sent.push({ what: 'clear-plate' });
+        return HttpResponse.json({});
+      }),
+    );
+  });
+
+  it('with nothing typed, confirms «no defects» — the mark only, the plate untouched', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByRole('button', { name: 'No defects' }));
+    expect(await screen.findByTestId('plate-defects-confirmed')).toHaveTextContent('Result recorded');
+    expect(sent).toEqual([{ what: 'checked' }]);
+  });
+
+  it('with counts typed, writes them per part with their sum', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByTestId('plate-defects-toggle'));
+    const fields = screen.getByTestId('plate-defects-fields');
+    const [arm] = within(fields).getAllByRole('spinbutton');
+    await user.clear(arm);
+    await user.type(arm, '1');
+    await user.click(screen.getByTestId('plate-defects-confirm'));
+    expect(await screen.findByTestId('plate-defects-confirmed')).toBeInTheDocument();
+    expect(sent).toEqual([
+      { what: 'defects', body: { parts_defective: [{ id: 1, defective: 1 }, { id: 2, defective: 0 }], defective_count: 1 } },
+    ]);
+  });
+});

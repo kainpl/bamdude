@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Droplets, Split } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { api } from '../api/client';
+import { api, type UsageProjection as UsageProjectionData } from '../api/client';
 import { farmPollInterval, farmQueryResumeOptions, farmRead, farmReadRetry, farmReadRetryDelay } from '../api/farmReadBudget';
 
 interface Props {
@@ -18,7 +18,6 @@ interface Props {
  * nothing — the books are written once, at completion.
  */
 export function UsageProjection({ printerId, printing, archiveId }: Props) {
-  const { t } = useTranslation();
   const { data } = useQuery({
     ...farmQueryResumeOptions,
     queryKey: ['usage-projection', printerId, archiveId ?? 'unbound'],
@@ -33,6 +32,14 @@ export function UsageProjection({ printerId, printing, archiveId }: Props) {
 
   if (!printing || !data?.active || !data.slots?.length
     || (archiveId !== undefined && (archiveId === null || data.archive_id !== archiveId))) return null;
+
+  return <UsageProjectionLine data={data} />;
+}
+
+/** The line itself, for a projection already at hand (the queue page's demo makes its own). */
+export function UsageProjectionLine({ data }: { data: UsageProjectionData }) {
+  const { t } = useTranslation();
+  if (!data.active || !data.slots?.length) return null;
 
   const total = data.slots.reduce((sum, s) => sum + s.consumed_g, 0);
   const estimate = data.slots.reduce((sum, s) => sum + s.estimate_g, 0);

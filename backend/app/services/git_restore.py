@@ -415,6 +415,7 @@ _RESTORABLE_SETTING_KEYS = frozenset(
         "printer_sensor_history_retention_days",
         "prefer_lowest_filament",
         "queue_shortest_first",
+        "queue_group_batches",
         "auto_queue_rebalance_models",
         "auto_queue_compatible_models",
         "model_dispatch_order",

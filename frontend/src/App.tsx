@@ -9,6 +9,7 @@ import { Layout } from './components/Layout';
 import { PrintersPage } from './pages/PrintersPage';
 import { ArchivesPage } from './pages/ArchivesPage';
 import { QueuePage } from './pages/QueuePage';
+import { QueueNewPage } from './pages/QueueNewPage';
 import { FirmwareUpdatePage } from './pages/FirmwareUpdatePage';
 import { StatsPage } from './pages/StatsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -258,7 +259,8 @@ export function AppRoutes() {
           <Route index element={<PrintersPage />} />
           <Route path="archives" element={<ArchivesPage />} />
           <Route path="archives/trash" element={<ArchiveTrashPage />} />
-          <Route path="queue" element={<QueuePage />} />
+          <Route path="queue" element={<QueueNewPage />} />
+          <Route path="queue-old" element={<QueuePage />} />
           <Route path="firmware" element={<FirmwareUpdatePage />} />
           <Route path="stats" element={<StatsPage />} />
           <Route path="profiles" element={<ProfilesPage />} />

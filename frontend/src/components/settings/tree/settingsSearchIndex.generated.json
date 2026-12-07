@@ -1335,6 +1335,8 @@
     "settings.pauseWarningMinutesUnit",
     "settings.printModal",
     "settings.queueAndScheduling",
+    "settings.queueGroupBatches",
+    "settings.queueGroupBatchesDescription",
     "settings.queueShortestFirst",
     "settings.queueShortestFirstDescription",
     "settings.staggerConcurrent",
