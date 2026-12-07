@@ -127,6 +127,7 @@ async def test_capabilities_name_the_key_by_its_identity_and_say_what_it_may_do(
     assert caps["protocol_version"] == 1 and caps["product"] == "bamdude"
     assert caps["actor_id"] == farm["key"].connector_identity
     assert caps["features"]["submissions"] and caps["features"]["auto_target"]
+    assert caps["features"]["auto_model_from_file"] is True  # an AutoQueue target may leave its model to the file
     assert caps["limits"]["max_entries"] == 64 and caps["limits"]["max_concurrent_uploads"] == 2
     assert farm["raw"] not in json.dumps(caps)
 

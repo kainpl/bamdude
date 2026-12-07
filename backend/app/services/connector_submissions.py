@@ -598,8 +598,9 @@ def _queue_request(manifest: dict, entry: dict):
         "auto_eject_enabled": False,
     }
     if target["kind"] == "auto":
+        # No model named: the AutoQueue's writer takes the one the captured file was sliced for, the person's rule.
         return AutoQueueItemCreate(
-            target_model=target["target_model"], target_location_id=target.get("target_location_id"), **common
+            target_model=target.get("target_model"), target_location_id=target.get("target_location_id"), **common
         )
     return PrintQueueItemCreate(
         queue_id=target["printer_id"],

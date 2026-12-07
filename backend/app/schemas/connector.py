@@ -2,7 +2,9 @@
 
 Strict on purpose. Every model forbids unknown fields, so a newer client field is a refusal, never silently dropped.
 A target is either one named printer -- its numeric id together with its immutable connector identity -- or the
-farm's AutoQueue by model. The bodies carry no order, line, raw path, archive override or command field.
+farm's AutoQueue, for the model the entry names or, when it names none, the model the file was sliced for (read from
+the file by the AutoQueue's own writer, as for a person's AutoQueue add). The bodies carry no order, line, raw path,
+archive override or command field.
 """
 
 from __future__ import annotations
@@ -46,7 +48,8 @@ class PrinterTarget(_Strict):
 
 class AutoTarget(_Strict):
     kind: Literal["auto"]
-    target_model: str = Field(min_length=1, max_length=50)
+    # None: the model the file was sliced for (``auto_queue_add`` reads it from the captured 3MF).
+    target_model: str | None = Field(default=None, min_length=1, max_length=50)
     target_location_id: int | None = Field(default=None, gt=0)
 
 

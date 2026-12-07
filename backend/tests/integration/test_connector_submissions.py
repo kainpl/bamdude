@@ -263,6 +263,48 @@ async def test_an_auto_entry_publishes_into_the_auto_queue(farm, sessions):
     assert len({job["identity"] for job in receipt["jobs"]}) == 3
 
 
+async def test_an_auto_entry_without_a_model_takes_the_one_the_file_was_sliced_for(farm, sessions):
+    """The plugin's export-folder send names no model: the AutoQueue's writer reads it from the captured file, as it
+    does for a person's AutoQueue add. The fixture's 3MF is sliced for C11, a P1P."""
+    entry = {
+        "entry_id": str(uuid.uuid4()),
+        "plate_id": 15,
+        "quantity": 1,
+        "target": {"kind": "auto"},
+        "action": "queue_asap",
+    }
+
+    result = await _submit(farm, _body(farm, entry))
+
+    assert result.state == "complete" and len(result.entries[0].auto_item_ids) == 1
+    async with sessions() as db:
+        row = (await db.execute(select(AutoQueueItem))).scalar_one()
+    assert row.target_model == "P1P"
+
+
+async def test_an_auto_target_that_names_a_model_names_a_real_one():
+    """Leaving the model out is allowed; an empty one is still a refusal, never "any model"."""
+    with pytest.raises(ValueError):
+        SubmissionCreate.model_validate(
+            {
+                "protocol_version": 1,
+                "operation_id": str(uuid.uuid4()),
+                "server_id": "s",
+                "storage_epoch": "e",
+                "library_file_id": 1,
+                "source_sha256": "0" * 64,
+                "entries": [
+                    {
+                        "entry_id": str(uuid.uuid4()),
+                        "plate_id": 1,
+                        "target": {"kind": "auto", "target_model": ""},
+                        "action": "queue_asap",
+                    }
+                ],
+            }
+        )
+
+
 async def test_the_plugins_options_reach_an_auto_queue_job_as_its_slicer_choices(farm, sessions):
     """G03 D2: a router row's option columns are inert -- promotion writes the key owner's saved profile --
     so the options ticked in the plugin were dropped for an AutoQueue target. They travel as the row's

@@ -4,6 +4,7 @@
 
 - **A slicer can control the printer through BamDude.** An API key with **Control Printer** may now also change a printer's print options, AI detection, camera recording and AMS settings, and read, save, select and delete its K-profiles — what OrcaSlicer's Device tab does. Switching the AMS's firmware stays with the people who may edit printers; no key can. The connector tells the OrcaSlicer plugin what its key may do, so the plugin offers only that. A slot's filament and its K-profile can now be set one without the other (`POST /api/v1/printers/{id}/slots/{ams}/{tray}/filament` and `…/k-profile`), as the slicer sends them.
 - **A command never reaches the wrong printer.** A request that names its printer by `X-BamDude-Printer-Identity`, as the OrcaSlicer plugin does, is refused when the printer's number now belongs to another printer — for the printer's controls, settings, AMS and K-profiles, not only its camera.
+- **A slicer can send a file to the AutoQueue without naming the printer model.** BamDude takes the model the file was sliced for, as when you add a file to the AutoQueue yourself; the OrcaSlicer plugin's export folder sends this way, so nobody types a model. The connector says it can (`auto_model_from_file`).
 
 ### Changed
 

@@ -197,6 +197,8 @@ async def capabilities(
             "library_folders": enabled and may_upload,  # an upload names its folder; GET /folders lists them
             "submissions": enabled and may_submit,
             "auto_target": enabled and may_submit and unrestricted,
+            # An AutoQueue target may leave out its model: the server takes the one the file was sliced for.
+            "auto_model_from_file": True,
             "camera_snapshot": may_watch,
             "camera_stream": may_watch,
             "printer_control": may_control,
