@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw';
 import { render } from '../utils';
 import { server } from '../mocks/server';
 import { QueueStatsBar } from '../../components/Queue/QueueStatsBar';
+import type { PrinterQueue } from '../../api/client';
 
 describe('QueueStatsBar forecast duration', () => {
   it.each([
@@ -18,5 +19,50 @@ describe('QueueStatsBar forecast duration', () => {
     })));
     render(<QueueStatsBar queues={[]} unassignedCount={0} />);
     expect(await screen.findByText(expected)).toBeInTheDocument();
+  });
+});
+
+describe('QueueStatsBar stopped queues and jobs waiting for a person', () => {
+  const queue = (id: number, extra: Partial<PrinterQueue>) => ({
+    id, printer_id: id, status: 'idle', is_paused: false, pending_count: 0, failed_count: 0, cancelled_count: 0, skipped_count: 0, ...extra,
+  }) as PrinterQueue;
+  const tile = (label: string) => screen.getByText(label).parentElement!;
+
+  it('counts the queues an error or a pause holds, and splits them', async () => {
+    render(<QueueStatsBar unassignedCount={0} queues={[
+      queue(1, { status: 'error' }),
+      // An error and a pause at once: counted once, as an error — the card's own badge says so.
+      queue(2, { status: 'error', is_paused: true }),
+      queue(3, { status: 'printing', is_paused: true }),
+      queue(4, { status: 'paused' }),
+      queue(5, { status: 'printing' }),
+    ]} />);
+    const stopped = tile('Stopped');
+    expect(stopped).toHaveTextContent('4');
+    expect(stopped).toHaveTextContent('error 2 · paused 2');
+  });
+
+  it('counts the jobs below the queues and the AutoQueue failures, by state', async () => {
+    render(<QueueStatsBar unassignedCount={0} autoFailedCount={1} queues={[
+      queue(1, { failed_count: 2, skipped_count: 1 }),
+      queue(2, { cancelled_count: 3 }),
+    ]} />);
+    const attention = tile('Need attention');
+    expect(attention).toHaveTextContent('7');
+    expect(attention).toHaveTextContent('failed 3 · cancelled 3 · skipped 1');
+  });
+
+  it('says what each tile counts on hovering its icon', async () => {
+    render(<QueueStatsBar unassignedCount={0} queues={[]} />);
+    for (const key of ['printing', 'pending', 'unassigned', 'remaining', 'stopped', 'attention']) {
+      expect(screen.getByTestId(`stats-about-${key}`).getAttribute('title')).toBeTruthy();
+    }
+    expect(screen.getByTestId('stats-about-stopped')).toHaveAttribute('title', expect.stringContaining('until someone presses Resume'));
+  });
+
+  it('reads zero with no split when nothing is stopped or waiting', async () => {
+    render(<QueueStatsBar unassignedCount={0} queues={[queue(1, {})]} />);
+    expect(tile('Stopped').textContent).toBe('Stopped0');
+    expect(tile('Need attention').textContent).toBe('Need attention0');
   });
 });

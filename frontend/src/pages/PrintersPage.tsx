@@ -2672,7 +2672,7 @@ const PrinterCard = memo(function PrinterCard({
   const queueCount = queueItems?.length ?? 0;
 
   // Pull this printer's summary counters off the global queues list. Shared
-  // react-query key with QueuePage means no extra network on visits that
+  // react-query key with the Queue page means no extra network on visits that
   // already hydrated the cache.
   const { data: printerQueues } = useQuery({
     ...farmQueryResumeOptions,

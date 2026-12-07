@@ -821,6 +821,21 @@ export function PrintingPage() {
                 </div>
                 <div className="flex items-center justify-between">
                   <div>
+                    <label className="block text-sm text-white">{t('settings.queueGroupBatches')}</label>
+                    <p className="text-xs text-bambu-gray mt-0.5">{t('settings.queueGroupBatchesDescription')}</p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={localSettings.queue_group_batches ?? true}
+                      onChange={(e) => updateSetting('queue_group_batches', e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green"></div>
+                  </label>
+                </div>
+                <div className="flex items-center justify-between">
+                  <div>
                     <label className="block text-sm text-white">{t('settings.autoQueueRebalance')}</label>
                     <p className="text-xs text-bambu-gray mt-0.5">{t('settings.autoQueueRebalanceDescription')}</p>
                   </div>

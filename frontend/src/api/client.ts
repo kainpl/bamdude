@@ -5579,6 +5579,7 @@ export interface AppSettings {
   ams_humidity_thresholds: string;  // JSON blob of per-filament humidity thresholds (#1605)
   // Auto-queue routing
   queue_shortest_first: boolean;  // SJF + been_jumped guard for the auto-queue scheduler
+  queue_group_batches: boolean;  // Queues: a batch's copies standing together are one group that moves whole (default on)
   auto_queue_rebalance_models: boolean;  // Move an order line's pending prints to idle printers of another model when that finishes sooner (spec 2026-09-10)
   auto_queue_compatible_models: boolean;
   auto_queue_return_failed: boolean;
@@ -7930,6 +7931,34 @@ export interface FarmForecast {
   unknown_prints: number;
   /** Every non-archived printer — what the «free at» sorts of the printers and queue pages order by. */
   printers: PrinterForecast[];
+}
+/** One print on a printer's lane of the queue timeline — the router replayed on a farm that never waits. */
+export interface QueueTimelineBar {
+  printer_id: number;
+  start: string;
+  print_start: string;
+  /** null: no estimate — the lane's future is unknown from `start`. */
+  finish: string | null;
+  queue_item_id: number | null;
+  auto_item_id: number | null;
+  running: boolean;
+  /** false: the forecast cannot vouch for the moment — drawn as its guess. */
+  exact: boolean;
+}
+export type QueueTimelineUndrawnState = 'later' | 'unknown' | 'unplaced' | 'halted' | 'elsewhere';
+export interface QueueTimelineUndrawn {
+  state: QueueTimelineUndrawnState;
+  printer_id: number | null;
+  queue_item_id: number | null;
+  auto_item_id: number | null;
+}
+export interface QueueTimeline {
+  now: string;
+  horizon_seconds: number;
+  assumptions: string[];
+  bars: QueueTimelineBar[];
+  undrawn: QueueTimelineUndrawn[];
+  too_large: boolean;
 }
 export interface RowForecast { plate_id: number; proposed_split: Record<number, number> | null }
 export interface LineForecast {
@@ -13635,6 +13664,8 @@ export const api = {
     request<{ message: string }>(`/queue/${id}`, { method: 'DELETE' }),
   getStaggerState: () => request<StaggerState>('/queue/stagger-state'),
   getQueueForecast: (signal?: AbortSignal) => request<FarmForecast>('/queue/forecast', { signal }),
+  getQueueTimeline: (hours: number, signal?: AbortSignal) =>
+    request<QueueTimeline>(`/queue/timeline?hours=${hours}`, { signal }),
   // Queue item commands
   reorderQueueItem: (id: number, direction: 'up' | 'down') =>
     request<{ moved: number; direction: string; block_size: number }>(

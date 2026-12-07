@@ -470,13 +470,15 @@ export function Layout() {
     }
 
     // Add any new internal nav items not in stored order
-    for (const item of defaultNavItems) {
-      if (isHidden(item.id)) continue;
-      if (!seen.has(item.id)) {
-        result.push(item.id);
-        seen.add(item.id);
-      }
-    }
+    // A new item lands right after its default predecessor when that one is
+    // shown, so it joins its own group instead of trailing the last one.
+    defaultNavItems.forEach((item, index) => {
+      if (isHidden(item.id) || seen.has(item.id)) return;
+      const before = index > 0 ? result.indexOf(defaultNavItems[index - 1].id) : -1;
+      if (before === -1) result.push(item.id);
+      else result.splice(before + 1, 0, item.id);
+      seen.add(item.id);
+    });
 
     // Add any new external links not in stored order. Default insertion
     // point puts the legacy ``external`` bucket immediately BEFORE the

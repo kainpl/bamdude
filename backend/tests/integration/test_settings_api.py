@@ -807,6 +807,16 @@ class TestSettingsAPI:
         assert r.status_code == 200, r.text
         assert (await async_client.get("/api/v1/settings/")).json()["auto_order_for_batches"] is False
 
+    @pytest.mark.integration
+    @pytest.mark.asyncio
+    async def test_queue_group_batches_defaults_on_and_reaches_the_queue_page(self, async_client: AsyncClient):
+        assert (await async_client.get("/api/v1/settings/")).json()["queue_group_batches"] is True
+        r = await async_client.put("/api/v1/settings/", json={"queue_group_batches": False})
+        assert r.status_code == 200, r.text
+        assert (await async_client.get("/api/v1/settings/")).json()["queue_group_batches"] is False
+        # The queue page reads it from the preferences every viewer may read.
+        assert (await async_client.get("/api/v1/settings/ui-preferences")).json()["queue_group_batches"] is False
+
 
 class TestSimplifiedBackupRestore:
     """Integration tests for the simplified backup/restore endpoints (ZIP-based).

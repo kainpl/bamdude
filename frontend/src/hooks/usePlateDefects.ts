@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api/client';
 import type { PlateAnswerBody, WaitingPrint } from '../api/client';
@@ -50,6 +50,17 @@ export interface PlateDefects {
   afterAnswer: (ledgerRefused?: number) => void;
   /** After a refused answer: the server rolled the defects back, so stop showing what was typed. */
   afterFailedAnswer: () => void;
+  /** The viewer may record this print's result (the archive's update right, own or all). */
+  canConfirm: boolean;
+  /**
+   * Records the result now, without answering the plate — what the bot's «No defects» / «Defects…» do:
+   * the counters when touched (every defects write marks the print checked, a zero too), else only the
+   * «checked, no defects» mark. The plate keeps waiting for Clear / Repeat.
+   */
+  confirm: () => void;
+  confirming: boolean;
+  /** The result was recorded here; the row says so instead of asking. */
+  confirmed: boolean;
 }
 
 export function usePlateDefects(printerId: number, enabled: boolean): PlateDefects {
@@ -58,6 +69,7 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
   const { showToast } = useToast();
   const { hasPermission } = useAuth();
   const [open, setOpen] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const [values, setValues] = useState<Record<number, number>>({});
   const [flat, setFlatState] = useState(0);
   const [touched, setTouched] = useState(false);
@@ -147,6 +159,42 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
     queryClient.invalidateQueries({ queryKey: ['waiting-print', printerId] });
   };
 
+  const record = useMutation({
+    mutationFn: async () => {
+      if (!waiting) return;
+      const id = waiting.archive_id;
+      if (!touched) {
+        await api.markArchiveOutcomeChecked(id);
+        return;
+      }
+      // The archive editor's write: per part with their sum, else the one count.
+      if (waiting.parts.length > 0) {
+        const parts = waiting.parts.map((p) => ({ id: p.id, defective: values[p.id] ?? 0 }));
+        await api.updateArchive(id, {
+          parts_defective: parts,
+          defective_count: parts.reduce((sum, p) => sum + p.defective, 0),
+        });
+      } else {
+        await api.updateArchive(id, { defective_count: flat });
+      }
+    },
+    onSuccess: () => {
+      setConfirmed(true);
+      setTouched(false);
+      setOpen(false);
+      queryClient.invalidateQueries({ queryKey: ['waiting-print', printerId] });
+      if (waiting) queryClient.invalidateQueries({ queryKey: ['archive', waiting.archive_id] });
+      queryClient.invalidateQueries({ queryKey: ['archives'] });
+      queryClient.invalidateQueries({ queryKey: ['archiveStats'] });
+      queryClient.invalidateQueries({ queryKey: ['archiveAggregate'] });
+      invalidateOrderViews(queryClient);
+    },
+    onError: (err: Error) => showToast(err.message, 'error'),
+  });
+  const confirm = () => {
+    if (!record.isPending) record.mutate();
+  };
+
   return {
     waiting,
     repeatReady: !enabled || waitingRead,
@@ -171,5 +219,9 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
     answer,
     afterAnswer,
     afterFailedAnswer,
+    canConfirm: hasPermission('archives:update_all') || hasPermission('archives:update_own'),
+    confirm,
+    confirming: record.isPending,
+    confirmed,
   };
 }

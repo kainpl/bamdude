@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { Printer as PrinterIcon, ListTodo, AlertTriangle, Timer, Shuffle } from 'lucide-react';
+import { Printer as PrinterIcon, ListTodo, AlertTriangle, OctagonPause, Timer, Shuffle } from 'lucide-react';
 import { api, type PrinterQueue } from '../../api/client';
 import { farmQueryResumeOptions } from '../../api/farmReadBudget';
 
@@ -14,6 +14,9 @@ interface Props {
    * of a batch legitimately sits here — reporting "Pending 0" while eight jobs
    * waited is what made a working Auto-Queue look dead. */
   unassignedCount: number;
+  /** The AutoQueue's failed jobs: they wait for a person too. */
+  autoFailedCount?: number;
+  className?: string;
 }
 
 /** One reading of the bar. `hint` is a small second line under the value —
@@ -26,6 +29,8 @@ interface Tile {
   value: string | number;
   tone: string;
   hint?: string;
+  /** What the number counts, on hovering the tile's icon. */
+  about: string;
 }
 
 function formatDuration(totalSeconds: number): string {
@@ -38,18 +43,34 @@ function formatDuration(totalSeconds: number): string {
   return `${minutes}m`;
 }
 
-export function QueueStatsBar({ queues, unassignedCount }: Props) {
+export function QueueStatsBar({ queues, unassignedCount, autoFailedCount = 0, className = 'mb-4' }: Props) {
   const { t } = useTranslation();
 
-  // QueuePage owns the 30 s refresh; this is only a second observer.
-  const { data: forecast } = useQuery({ ...farmQueryResumeOptions, queryKey: ['queue-forecast'], queryFn: ({ signal }) => api.getQueueForecast(signal) });
+  // The queue page owns the 30 s refresh; this is only a second observer.
+  const { data: forecast } = useQuery({
+    ...farmQueryResumeOptions,
+    queryKey: ['queue-forecast'],
+    queryFn: ({ signal }) => api.getQueueForecast(signal),
+  });
 
   const stats = useMemo(() => {
     const printing = queues?.filter(q => q.status === 'printing').length ?? 0;
-    const error = queues?.filter(q => q.status === 'error').length ?? 0;
     const pending = queues?.reduce((sum, q) => sum + q.pending_count, 0) ?? 0;
-    return { printing, pending, error };
-  }, [queues]);
+    // Stopped: the queues that take no next job until Resume — halted by an error, or paused (by its operator or by
+    // itself). The rule of the card's own badge (``effective_queue_state``): an error first, then any pause.
+    const error = queues?.filter(q => q.status === 'error').length ?? 0;
+    const paused = queues?.filter(q => q.status !== 'error' && (q.is_paused || q.status === 'paused')).length ?? 0;
+    // Waiting for a person: the jobs below the queues (the counters of their rows) and the AutoQueue's failed ones.
+    const sum = (pick: (q: PrinterQueue) => number) => queues?.reduce((total, q) => total + pick(q), 0) ?? 0;
+    const failed = sum(q => q.failed_count) + autoFailedCount;
+    const cancelled = sum(q => q.cancelled_count);
+    const skipped = sum(q => q.skipped_count);
+    return { printing, pending, error, paused, failed, cancelled, skipped };
+  }, [queues, autoFailedCount]);
+  const split = (parts: [string, number][]) =>
+    parts.filter(([, count]) => count > 0).map(([key, count]) => t(`queue.stats.split.${key}`, { count })).join(' · ') || undefined;
+  const stopped = stats.error + stats.paused;
+  const attention = stats.failed + stats.cancelled + stats.skipped;
 
   const tiles: Tile[] = [
     {
@@ -58,6 +79,7 @@ export function QueueStatsBar({ queues, unassignedCount }: Props) {
       label: t('queue.stats.printing'),
       value: stats.printing,
       tone: 'text-blue-700 dark:text-blue-400',
+      about: t('queue.stats.about.printing'),
     },
     {
       key: 'pending',
@@ -65,6 +87,7 @@ export function QueueStatsBar({ queues, unassignedCount }: Props) {
       label: t('queue.stats.pending'),
       value: stats.pending,
       tone: 'text-white',
+      about: t('queue.stats.about.pending'),
     },
     // Always shown, zero included. Auto-Queue is a permanent fixture of this
     // page, so its backlog should be a permanent reading too — a tile that
@@ -77,6 +100,7 @@ export function QueueStatsBar({ queues, unassignedCount }: Props) {
       label: t('queue.stats.awaitingRouting'),
       value: unassignedCount,
       tone: unassignedCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-bambu-gray',
+      about: t('queue.stats.about.awaitingRouting'),
     },
     {
       key: 'remaining',
@@ -84,6 +108,7 @@ export function QueueStatsBar({ queues, unassignedCount }: Props) {
       label: t('queue.stats.estimatedRemaining'),
       value: formatDuration(forecast?.free_seconds ?? 0),
       tone: 'text-bambu-green',
+      about: t('queue.stats.about.estimatedRemaining'),
       // Why the number can read «0m» with printers running: a queued row or a
       // print whose 3MF has not been attached carries no estimate, and the
       // simulation counts those rather than defaulting them to two hours.
@@ -92,22 +117,35 @@ export function QueueStatsBar({ queues, unassignedCount }: Props) {
         : undefined,
     },
     {
-      key: 'errors',
+      key: 'stopped',
+      icon: OctagonPause,
+      label: t('queue.stats.stopped'),
+      value: stopped,
+      tone: stats.error > 0 ? 'text-red-400' : stats.paused > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-bambu-gray',
+      hint: split([['error', stats.error], ['paused', stats.paused]]),
+      about: t('queue.stats.about.stopped'),
+    },
+    {
+      key: 'attention',
       icon: AlertTriangle,
-      label: t('queue.stats.errors'),
-      value: stats.error,
-      tone: stats.error > 0 ? 'text-red-400' : 'text-bambu-gray',
+      label: t('queue.stats.attention'),
+      value: attention,
+      tone: stats.failed > 0 ? 'text-red-400' : attention > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-bambu-gray',
+      hint: split([['failed', stats.failed], ['cancelled', stats.cancelled], ['skipped', stats.skipped]]),
+      about: t('queue.stats.about.attention'),
     },
   ];
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mb-4">
-      {tiles.map(({ key, icon: Icon, label, value, tone, hint }) => (
+    <div className={`grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 ${className}`}>
+      {tiles.map(({ key, icon: Icon, label, value, tone, hint, about }) => (
         <div
           key={key}
           className="flex items-center gap-3 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg px-3 py-2"
         >
-          <Icon className={`w-5 h-5 ${tone}`} />
+          <span className="shrink-0 cursor-help" title={about} aria-label={about} role="img" data-testid={`stats-about-${key}`}>
+            <Icon className={`w-5 h-5 ${tone}`} aria-hidden />
+          </span>
           <div className="min-w-0">
             <div className="text-[10px] uppercase tracking-wide text-bambu-gray truncate">{label}</div>
             <div className={`text-lg font-semibold ${tone} leading-tight`}>{value}</div>

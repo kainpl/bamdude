@@ -1597,7 +1597,7 @@ export function MaintenancePage() {
 
   // Bump statusCacheVersion when printerStatus cache updates so the offline
   // filter recomputes when WebSocket / poll data lands. Same pattern as
-  // PrintersPage + QueuePage.
+  // PrintersPage + the Queue page.
   useEffect(() => {
     const cache = queryClient.getQueryCache();
     return cache.subscribe((event) => {

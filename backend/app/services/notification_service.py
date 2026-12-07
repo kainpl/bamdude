@@ -1839,7 +1839,18 @@ class NotificationService:
                         # a failed print: there is nothing good on the plate to grade.
                         graded_archive_id = (extra_data or {}).get("archive_id")
                         if event_type == "print_complete" and graded_archive_id:
-                            buttons.append(self._outcome_buttons(lang, extra_data))
+                            # A swap printer changes its own plate: its print stands as «no defects» until
+                            # somebody records some (owner, 2026-12-07), so «No defects» would only repeat
+                            # the default. «Defects…» stays. The reminder keeps both: a print it names is
+                            # one nobody has looked at.
+                            swap_printer = await db.get(Printer, printer_id) if printer_id else None
+                            buttons.append(
+                                self._outcome_buttons(
+                                    lang,
+                                    extra_data,
+                                    no_defects=not (swap_printer is not None and swap_printer.swap_mode_enabled),
+                                )
+                            )
 
                 # «Result not checked» reminder → the same pair, for the print it names.
                 # Asked of the chat exactly as the completion message's pair is.
@@ -1889,8 +1900,8 @@ class NotificationService:
         return InlineKeyboardMarkup(inline_keyboard=buttons) if buttons else None
 
     @staticmethod
-    def _outcome_buttons(lang: str, extra_data: dict | None) -> list:
-        """«Брак…» and «Без браку» for the one print a message is about.
+    def _outcome_buttons(lang: str, extra_data: dict | None, *, no_defects: bool = True) -> list:
+        """«Брак…» and «Без браку» for the one print a message is about (``no_defects=False``: «Брак…» alone).
 
         «Брак…» opens the defects prompt; «Без браку» only marks the result as
         checked (``telegram_handlers/defects``) — neither is a verdict of its own.
@@ -1903,16 +1914,20 @@ class NotificationService:
 
         archive_id = int((extra_data or {})["archive_id"])
         identity = str((extra_data or {}).get("archive_identity") or "")[:8]
-        return [
+        buttons = [
             InlineKeyboardButton(
                 text=f"\U0001f9ee {t(lang, 'telegram_ui', 'defects.btn_defects')}",
                 callback_data=f"action:defects:{archive_id}",
             ),
-            InlineKeyboardButton(
-                text=f"\u2705 {t(lang, 'telegram_ui', 'defects.btn_no_defects')}",
-                callback_data=f"defok:{archive_id}:{identity}",
-            ),
         ]
+        if no_defects:
+            buttons.append(
+                InlineKeyboardButton(
+                    text=f"\u2705 {t(lang, 'telegram_ui', 'defects.btn_no_defects')}",
+                    callback_data=f"defok:{archive_id}:{identity}",
+                )
+            )
+        return buttons
 
     @staticmethod
     async def _with_archive_identity(event_type: str, extra_data: dict | None) -> dict | None:

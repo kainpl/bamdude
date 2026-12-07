@@ -1449,7 +1449,7 @@ def _machines(
             not_before = row.not_before or 0.0
             if not (row.started or permits(snapshot.order_resources.get(row.order_id), pid, state.model)):
                 if not row.holds:
-                    held.append(Held(None, blocked=True, not_before=not_before))
+                    held.append(Held(None, blocked=True, not_before=not_before, ref=row.item_id))
                     continue
                 # A row of an order that may not use this printer is never dispatched here.
                 blocked = True
@@ -1468,6 +1468,7 @@ def _machines(
                     auto_eject=row.auto_eject,
                     not_before=not_before,
                     listed=row.listed,
+                    ref=row.item_id,
                 )
             )
         if claimed and pid in dispatching and not any(h.started for h in held):
@@ -1799,14 +1800,21 @@ async def _dispatching(db: AsyncSession, snapshot: FarmSnapshot, ctx: _PassConte
 
 
 async def _load_forecast(
-    db: AsyncSession, ctx: _PassContext, candidates: list[tuple[AutoQueueItem, str]], now: datetime
+    db: AsyncSession,
+    ctx: _PassContext,
+    candidates: list[tuple[AutoQueueItem, str]],
+    now: datetime,
+    *,
+    nonstop: bool = False,
 ) -> _Forecast:
     """The forecast's world (spec rebalance-tail-time r2): what every printer already holds, and
     every job the router can see — the candidates among them, and all the others, each with the
-    printers it may be routed to. Reads the database and the sources; returns plain data."""
+    printers it may be routed to. Reads the database and the sources; returns plain data.
+    ``nonstop`` reads the queue timeline's optimistic farm (``farm_forecast.load_snapshot``); a
+    rebalancing pass never asks for it."""
     from backend.app.services.order_resources import constrained, permits
 
-    snapshot = await load_snapshot(db, now)
+    snapshot = await load_snapshot(db, now, nonstop=nonstop)
     dispatching = await _dispatching(db, snapshot, ctx)
     router_rows = list(
         (

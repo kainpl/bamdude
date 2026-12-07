@@ -1,8 +1,7 @@
 import { Fragment } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Zap, Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { api } from '../../api/client';
+import { staggerBannerShown, useStaggerState } from './staggerState';
 
 function formatDuration(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
@@ -12,7 +11,7 @@ function formatDuration(seconds: number): string {
 }
 
 /**
- * Electrical-load diagnostic strip shown at the top of QueuePage.
+ * Electrical-load diagnostic strip shown at the top of the Queue page.
  *
  * Hidden when stagger is disabled.  Refreshes every 10 s so countdown
  * numbers stay fresh without requiring user interaction.
@@ -27,16 +26,11 @@ function formatDuration(seconds: number): string {
  * a wildcard printer — one with no chosen tag or location, which therefore
  * counts in every group.
  */
-export function StaggerBanner() {
+export function StaggerBanner({ className = 'mb-3' }: { className?: string }) {
   const { t } = useTranslation();
-  const { data } = useQuery({
-    queryKey: ['stagger-state'],
-    queryFn: () => api.getStaggerState(),
-    refetchInterval: 10_000,
-    refetchOnWindowFocus: false,
-  });
+  const data = useStaggerState();
 
-  if (!data || !data.enabled) return null;
+  if (!data || !staggerBannerShown(data)) return null;
 
   const farmWide = data.groups.length === 1 && data.groups[0].label === null;
 
@@ -61,7 +55,7 @@ export function StaggerBanner() {
 
   return (
     <div
-      className="mb-3 flex items-center gap-3 rounded-lg bg-bambu-dark-secondary border border-bambu-dark-tertiary px-3 py-2 text-sm"
+      className={`${className} flex items-center gap-3 rounded-lg bg-bambu-dark-secondary border border-bambu-dark-tertiary px-3 py-2 text-sm`}
       title={tooltip}
     >
       <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />

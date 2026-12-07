@@ -25,6 +25,7 @@ from sqlalchemy import func, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.print_queue import PrintQueueItem
+from backend.app.models.settings import Settings
 from backend.app.services.filament_intake import snapshot_for_copy
 from backend.app.services.queue_source_capture import reusing_sources
 
@@ -227,6 +228,17 @@ class CloneScope:
     batch = "batch"
 
 
+#: The farm setting «Group batches»: on (the default), a batch's copies standing together in a queue move as one
+#: block; off, every copy is its own row and moves alone. The queue's order is the dispatch order either way.
+GROUP_BATCHES_SETTING_KEY = "queue_group_batches"
+
+
+async def batches_move_together(db: AsyncSession) -> bool:
+    """Whether a move of a batched row takes its batch's run with it (``queue_group_batches``, default on)."""
+    value = await db.scalar(select(Settings.value).where(Settings.key == GROUP_BATCHES_SETTING_KEY))
+    return value is None or value.lower() == "true"
+
+
 #: The rows of a batch that are still in a printer queue (ungroup reaches both).
 ACTIVE_BATCH_STATUSES = ("pending", "printing")
 
@@ -293,19 +305,29 @@ async def get_batch_pending_items(
 async def resolve_block_ids(db: AsyncSession, item_id: int) -> tuple[int, list[int]]:
     """Return ``(queue_id, ids)`` — all items that move together as a unit.
 
-    * Solo item (``batch_id`` is NULL) → ``[item_id]``
-    * Batched item → its pending siblings' ids in ITS queue (including *item_id*):
-      the copies AutoQueue gave other printers are their queues' work (G03 D1).
+    * Solo item (``batch_id`` is NULL), or any item while «Group batches» is off → ``[item_id]``
+    * Batched pending item → the run of its batch's copies standing next to it in ITS queue's pending order
+      (including *item_id*): the copies AutoQueue gave other printers are their queues' work (G03 D1), and
+      a copy a person moved away from its batch while grouping was off is a run of its own — the one the
+      queue page shows as a group.
     """
     item = (await db.execute(select(PrintQueueItem).where(PrintQueueItem.id == item_id))).scalar_one_or_none()
     if item is None:
         return 0, []
 
-    if not item.batch_id:
+    if not item.batch_id or not await batches_move_together(db):
         return item.queue_id, [item.id]
 
-    siblings = await get_batch_pending_items(db, item.batch_id, queue_id=item.queue_id)
-    return item.queue_id, [s.id for s in siblings]
+    pending = await _pending_items_in_queue(db, item.queue_id)
+    at = next((i for i, row in enumerate(pending) if row.id == item.id), None)
+    if at is None:
+        return item.queue_id, [item.id]
+    first = last = at
+    while first > 0 and pending[first - 1].batch_id == item.batch_id:
+        first -= 1
+    while last + 1 < len(pending) and pending[last + 1].batch_id == item.batch_id:
+        last += 1
+    return item.queue_id, [row.id for row in pending[first : last + 1]]
 
 
 async def _pending_items_in_queue(db: AsyncSession, queue_id: int) -> list[PrintQueueItem]:

@@ -70,6 +70,7 @@ NOT_A_PRINTER = {
     "queue_drying_block": "an installation setting",
     "queue_drying_enabled": "an installation setting",
     "queue_shortest_first": "an installation setting",
+    "queue_group_batches": "an installation setting",
     "virtual_printer_access_code": "an installation setting",
     "virtual_printer_archive_name_source": "an installation setting",
     "virtual_printer_enabled": "an installation setting",

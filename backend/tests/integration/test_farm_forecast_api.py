@@ -607,3 +607,60 @@ async def test_a_plate_for_a_model_the_farm_lacks_is_unroutable(db_session, farm
     _farm, out = await farm_forecast.forecast_projects(db_session, [mine], NOW)
     assert out[mine].incomplete_reasons == [("unroutable", 2)]
     assert out[mine].by_model == [{"model": "H2D", "prints": 2, "seconds": 4 * H, "accepting_printers": 0}]
+
+
+@pytest.mark.asyncio
+async def test_the_nonstop_snapshot_waits_for_nobody(db_session, farm):
+    """The queue timeline's farm (owner, 2026-12-07): no plate allowance, none awaited now, no
+    operator hours, and a manual start pressed at once. The ETA snapshot keeps all of them."""
+    p1, p2, _x1 = farm["printers"]
+    hook_p1s, _ = farm["files"]
+    await set_setting(db_session, "forecast_plate_clear_minutes", "10")
+    await set_setting(db_session, "forecast_operator_absence_enabled", "true")
+    await set_setting(db_session, "forecast_operator_absence_start", "23:00")
+    await set_setting(db_session, "forecast_operator_absence_end", "08:00")
+    p1.awaiting_plate_clear = True
+    row = PrintQueueItem(queue_id=p2.id, library_file_id=hook_p1s.id, status="pending", manual_start=True)
+    db_session.add(row)
+    await db_session.commit()
+
+    usual = await farm_forecast.load_snapshot(db_session, NOW)
+    machines = {m.printer_id: m for m in usual.printers}
+    assert machines[p1.id].plate_clear_seconds == 600 and machines[p1.id].waiting_seconds == 600
+    assert usual.operator_hours is not None
+    assert [(r.holds, r.item_id) for r in machines[p2.id].queued] == [(False, row.id)]
+
+    nonstop = await farm_forecast.load_snapshot(db_session, NOW, nonstop=True)
+    machines = {m.printer_id: m for m in nonstop.printers}
+    assert machines[p1.id].plate_clear_seconds == 0 and machines[p1.id].waiting_seconds == 0
+    assert not machines[p1.id].awaiting_operator
+    assert nonstop.operator_hours is None
+    assert [(r.holds, r.not_before, r.item_id) for r in machines[p2.id].queued] == [(True, None, row.id)]
+
+
+@pytest.mark.asyncio
+async def test_the_queue_timeline_route_draws_the_rows_and_says_what_it_cannot(committing_client, db_session, farm):
+    """Rows on a queue are drawn one after another, a manual start included; an auto-queue job no
+    online printer can take (none is connected here) is listed as unplaced."""
+    p1, _p2, _x1 = farm["printers"]
+    hook_p1s, _ = farm["files"]
+    first = PrintQueueItem(queue_id=p1.id, library_file_id=hook_p1s.id, status="pending", position=1)
+    second = PrintQueueItem(
+        queue_id=p1.id, library_file_id=hook_p1s.id, status="pending", position=2, manual_start=True
+    )
+    job = AutoQueueItem(library_file_id=hook_p1s.id, status="pending", target_model="P1S", print_time_seconds=H)
+    db_session.add_all([first, second, job])
+    await db_session.commit()
+
+    response = await committing_client.get("/api/v1/queue/timeline", params={"hours": 12})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["horizon_seconds"] == 12 * H and not body["too_large"]
+    bars = {bar["queue_item_id"]: bar for bar in body["bars"] if bar["printer_id"] == p1.id}
+    assert set(bars) == {first.id, second.id}
+    starts = {key: datetime.fromisoformat(bar["start"].rstrip("Z")) for key, bar in bars.items()}
+    finishes = {key: datetime.fromisoformat(bar["finish"].rstrip("Z")) for key, bar in bars.items()}
+    assert finishes[first.id] - starts[first.id] == timedelta(hours=1)
+    assert starts[second.id] == finishes[first.id]  # no plate break, the manual start pressed at once
+    assert {"state": "unplaced", "printer_id": None, "queue_item_id": None, "auto_item_id": job.id} in body["undrawn"]
+    assert (await committing_client.get("/api/v1/queue/timeline", params={"hours": 100})).status_code == 422

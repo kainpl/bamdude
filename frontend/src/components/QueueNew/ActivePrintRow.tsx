@@ -1,0 +1,146 @@
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Layers, Pause, Play, Square, Timer } from 'lucide-react';
+import { api, withMediaToken } from '../../api/client';
+import { useAuth } from '../../contexts/AuthContext';
+import { formatDuration, type TimeFormat } from '../../utils/date';
+import { ConfirmModal } from '../ConfirmModal';
+import { QueuedImg } from '../QueuedImg';
+import { ThumbnailHoverPreview } from '../ThumbnailHoverPreview';
+import { UsageProjection } from '../UsageProjection';
+import { useQueueRowPicture } from '../../hooks/useQueueRowPicture';
+import { clockTime, rowName } from './format';
+import type { ActiveRow } from './model';
+import type { QueueActions } from './useQueueActions';
+import { PrinterLaneLink } from './PrinterLaneLink';
+
+const PRINTING_ACCENT = '#00ae42';
+const PAUSED_ACCENT = '#f59e0b';
+
+function itemPicture(row: ActiveRow): string | null {
+  const { item } = row;
+  return item.archive_id != null && item.archive_thumbnail
+    ? api.getArchiveThumbnail(item.archive_id)
+    : item.library_file_id != null && item.library_file_thumbnail
+      ? api.getLibraryFileThumbnailUrl(item.library_file_id)
+      : null;
+}
+
+/** A print running now: what it is, how far it got, when it ends, and the printer's pause / resume / stop. */
+export function ActivePrintRow({ row, actions, timeFormat, showLane }: {
+  row: ActiveRow;
+  actions: QueueActions;
+  timeFormat: TimeFormat;
+  showLane: boolean;
+}) {
+  const { t } = useTranslation();
+  const { hasPermission } = useAuth();
+  const [confirmStop, setConfirmStop] = useState(false);
+  const [pictureFailed, setPictureFailed] = useState(false);
+  const { item, queue, status } = row;
+  const cover = status?.cover_url ? withMediaToken(status.cover_url) : null;
+  const ownPicture = useQueueRowPicture(item.source_thumbnail && item.id > 0 ? item.id : null, itemPicture(row));
+  const picture = cover ?? ownPicture;
+  const paused = status?.state === 'PAUSE' || status?.state === 'PAUSED';
+  // Progress, time and layers are live only while RUNNING or PAUSE: before the first tick the
+  // previous job's numbers would flash.
+  const live = status?.state === 'RUNNING' || paused;
+  const progress = live ? Math.round(status?.progress ?? 0) : 0;
+  const remaining = live && status?.remaining_time != null && status.remaining_time > 0 ? status.remaining_time * 60 : null;
+  const name = status?.subtask_name || status?.current_print || rowName(item);
+  const canControl = hasPermission('printers:control');
+  const printerId = queue.printer_id;
+
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-bambu-dark-tertiary bg-bambu-dark-secondary px-2 py-1.5"
+      style={{ borderLeft: `3px solid ${paused ? PAUSED_ACCENT : PRINTING_ACCENT}` }}>
+      <ThumbnailHoverPreview src={picture && !pictureFailed ? picture : null}
+        className="relative h-11 w-11 shrink-0 overflow-hidden rounded-md border border-bambu-dark-tertiary bg-bambu-dark">
+        {picture && !pictureFailed && (
+          <QueuedImg src={picture} alt="" className="h-full w-full object-contain" onError={() => setPictureFailed(true)} />
+        )}
+        {paused && (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+            <Pause className="h-5 w-5 text-amber-400" fill="currentColor" />
+          </div>
+        )}
+      </ThumbnailHoverPreview>
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-semibold text-white" title={name}>{name}</span>
+          {item.source && item.source !== 'bamdude_queue' && (
+            <span className="shrink-0 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/20 dark:text-amber-400">
+              {t(`queue.source.${item.source}`)}
+            </span>
+          )}
+        </div>
+        <div className="mt-1 flex items-center gap-2">
+          <div className="h-1.5 max-w-xs flex-1 rounded-full bg-bambu-dark-tertiary">
+            <div className={`h-1.5 rounded-full ${paused ? 'bg-amber-400' : 'bg-bambu-green'}`} style={{ width: `${progress}%` }} />
+          </div>
+          <span className="shrink-0 text-xs font-medium tabular-nums text-white">{progress}%</span>
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-bambu-gray">
+          {showLane && <PrinterLaneLink printerId={queue.printer_id} name={queue.printer_name ?? `#${queue.printer_id}`} />}
+          {remaining != null && (
+            <span className="inline-flex items-center gap-1" title={t('queueNew.remaining')}>
+              <Timer className="h-3 w-3" />
+              {formatDuration(remaining, t)}
+            </span>
+          )}
+          {row.endMs != null && live && (
+            <span className="font-medium text-bambu-green">{t('queueNew.eta', { time: clockTime(row.endMs, timeFormat) })}</span>
+          )}
+          {live && status?.layer_num != null && status.total_layers != null && status.total_layers > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <Layers className="h-3 w-3" />
+              {status.layer_num}/{status.total_layers}
+            </span>
+          )}
+        </div>
+        {/* The printer card's live filament line. */}
+        <UsageProjection printerId={printerId} printing={live} archiveId={status?.current_archive_id} />
+      </div>
+      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${paused
+        ? 'bg-amber-400/15 text-amber-700 dark:text-amber-300'
+        : 'bg-bambu-green/15 text-bambu-green'}`}>
+        {t(paused ? 'queueNew.status.paused' : 'queueNew.status.printing')}
+      </span>
+      {canControl && (
+        <div className="flex shrink-0 items-center gap-0.5">
+          {paused ? (
+            <button type="button" disabled={actions.busy} onClick={() => actions.resumePrint.mutate(printerId)}
+              className="rounded p-1.5 text-bambu-green hover:bg-bambu-green/10 disabled:opacity-40"
+              title={t('queueCard.resumePrint')} aria-label={t('queueCard.resumePrint')}>
+              <Play className="h-4 w-4" />
+            </button>
+          ) : (
+            <button type="button" disabled={actions.busy} onClick={() => actions.pausePrint.mutate(printerId)}
+              className="rounded p-1.5 text-yellow-700 hover:bg-yellow-500/10 disabled:opacity-40 dark:text-yellow-400"
+              title={t('queueCard.pausePrint')} aria-label={t('queueCard.pausePrint')}>
+              <Pause className="h-4 w-4" />
+            </button>
+          )}
+          <button type="button" disabled={actions.busy} onClick={() => setConfirmStop(true)}
+            className="rounded p-1.5 text-red-700 hover:bg-red-500/10 disabled:opacity-40 dark:text-red-400"
+            title={t('queueCard.stopPrint')} aria-label={t('queueCard.stopPrint')}>
+            <Square className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+      {confirmStop && (
+        <ConfirmModal
+          title={t('queueCard.stopPrint')}
+          message={t('queueCard.confirmStopPrint')}
+          confirmText={t('queueCard.stopPrint')}
+          variant="danger"
+          onConfirm={() => {
+            setConfirmStop(false);
+            actions.stopPrint.mutate(printerId);
+          }}
+          onCancel={() => setConfirmStop(false)}
+        />
+      )}
+    </div>
+  );
+}

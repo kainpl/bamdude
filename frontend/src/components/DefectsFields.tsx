@@ -15,6 +15,8 @@ interface DefectsFieldsProps {
   quantity: number;
   flat: number;
   onFlatChange: (next: number) => void;
+  /** Smaller type and fields, for a form drawn inline in a list row (the queue's finished print). */
+  compact?: boolean;
 }
 
 /**
@@ -23,21 +25,27 @@ interface DefectsFieldsProps {
  * the same way everywhere. Per part when the print has rows (each clamped to
  * that part's own quantity), else one flat total clamped to the print's.
  */
-export function DefectsFields({ parts, values, onChange, quantity, flat, onFlatChange }: DefectsFieldsProps) {
+export function DefectsFields({ parts, values, onChange, quantity, flat, onFlatChange, compact = false }: DefectsFieldsProps) {
   const { t } = useTranslation();
+  const field = compact
+    ? 'px-2 py-1 text-sm bg-bambu-dark border border-bambu-dark-tertiary rounded-md text-white focus:border-bambu-green focus:outline-none'
+    : FIELD;
+  const caption = compact ? 'block text-xs text-bambu-gray mb-1' : 'block text-sm text-bambu-gray mb-1';
+  const icon = compact ? 'w-3.5 h-3.5 inline mr-1' : 'w-4 h-4 inline mr-1';
+  const help = compact ? 'text-[11px] text-bambu-gray mt-0.5' : 'text-xs text-bambu-gray mt-1';
   const sum = Object.values(values).reduce((acc, n) => acc + n, 0);
 
   if (parts.length > 0) {
     return (
       <div>
-        <label className="block text-sm text-bambu-gray mb-1">
-          <PackageX className="w-4 h-4 inline mr-1" />
+        <label className={caption}>
+          <PackageX className={icon} />
           {t('editArchive.partsDefectiveTitle')}
         </label>
-        <div className="space-y-2">
+        <div className={compact ? 'space-y-1' : 'space-y-2'}>
           {parts.map((part) => (
-            <div key={part.id} className="flex items-center justify-between gap-3">
-              <span className="text-sm text-white truncate flex-1">{part.name}</span>
+            <div key={part.id} className={`flex items-center justify-between ${compact ? 'gap-2' : 'gap-3'}`}>
+              <span className={`${compact ? 'text-xs' : 'text-sm'} text-white truncate flex-1`} title={part.name}>{part.name}</span>
               <span className="text-xs text-bambu-gray whitespace-nowrap">&times; {part.quantity}</span>
               <NumberInput
                 min={0}
@@ -47,23 +55,23 @@ export function DefectsFields({ parts, values, onChange, quantity, flat, onFlatC
                 integer
                 fallback={0}
                 data-testid={`part-defective-${part.id}`}
-                className={`w-20 ${FIELD}`}
+                className={`${compact ? 'w-14' : 'w-20'} ${field}`}
               />
             </div>
           ))}
         </div>
-        <p className="text-sm text-white mt-2" data-testid="parts-defective-total">
+        <p className={compact ? 'text-xs text-white mt-1.5' : 'text-sm text-white mt-2'} data-testid="parts-defective-total">
           {t('editArchive.partsDefectiveTotal')}: {sum}
         </p>
-        <p className="text-xs text-bambu-gray mt-1">{t('editArchive.partsDefectiveHelp')}</p>
+        <p className={help}>{t('editArchive.partsDefectiveHelp')}</p>
       </div>
     );
   }
 
   return (
     <div>
-      <label className="block text-sm text-bambu-gray mb-1">
-        <PackageX className="w-4 h-4 inline mr-1" />
+      <label className={caption}>
+        <PackageX className={icon} />
         {t('editArchive.defectiveParts')}
       </label>
       <NumberInput
@@ -74,10 +82,10 @@ export function DefectsFields({ parts, values, onChange, quantity, flat, onFlatC
         integer
         fallback={0}
         data-testid="defective-count-input"
-        className={`w-full ${FIELD}`}
+        className={`${compact ? 'w-20' : 'w-full'} ${field}`}
         placeholder="0"
       />
-      <p className="text-xs text-bambu-gray mt-1">{t('editArchive.defectivePartsHelp')}</p>
+      <p className={help}>{t('editArchive.defectivePartsHelp')}</p>
     </div>
   );
 }

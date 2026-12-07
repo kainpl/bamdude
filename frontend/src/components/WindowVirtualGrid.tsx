@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { useAdaptiveVirtualGridOverscan, useDevVirtualGridMetrics } from '../hooks/useAdaptiveVirtualGrid';
 
@@ -17,6 +17,8 @@ interface WindowVirtualGridProps<T> {
   baseOverscan?: number;
   testId?: string;
   debugId: string;
+  /** Bring this item's row into view (a link to something on the page): mounted, so it can be found and scrolled to. */
+  scrollToKey?: string | number | null;
 }
 
 /**
@@ -38,6 +40,7 @@ export function WindowVirtualGrid<T>({
   baseOverscan = 2,
   testId,
   debugId,
+  scrollToKey,
 }: WindowVirtualGridProps<T>) {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -69,6 +72,13 @@ export function WindowVirtualGrid<T>({
       window.removeEventListener('resize', measureScrollMargin);
     };
   }, [element]);
+
+  useEffect(() => {
+    if (scrollToKey == null || !virtualized) return;
+    const index = items.findIndex(item => getItemKey(item) === scrollToKey);
+    if (index >= 0) virtualizer.scrollToIndex(Math.floor(index / columns), { align: 'start' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per target; the list moving under it does not re-scroll
+  }, [scrollToKey, virtualized]);
 
   const virtualRows = virtualizer.getVirtualItems();
   const mountedItemCount = useMemo(

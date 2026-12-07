@@ -369,6 +369,11 @@ class AppSettings(BaseModel):
         default=False,
         description="Auto-queue: prefer shorter print jobs first (with been_jumped starvation guard)",
     )
+    queue_group_batches: bool = Field(
+        default=True,
+        description="Queues: show a batch's copies standing together as one group that moves whole; "
+        "off, every copy is its own row and moves alone",
+    )
     auto_queue_rebalance_models: bool = Field(
         default=False,
         description="Auto-queue: move an order line's pending prints to idle printers of another model when that finishes sooner",
@@ -1046,6 +1051,7 @@ class AppSettingsUpdate(BaseModel):
     printer_sensor_history_retention_days: int | None = Field(default=None, ge=1)
     prefer_lowest_filament: bool | None = None
     queue_shortest_first: bool | None = None
+    queue_group_batches: bool | None = None
     auto_queue_rebalance_models: bool | None = None
     auto_queue_return_failed: StrictBool | None = None
     auto_queue_compatible_models: bool | None = None

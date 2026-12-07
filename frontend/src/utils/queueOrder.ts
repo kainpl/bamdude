@@ -4,7 +4,7 @@ import { compareCurrentJobEta, compareFreeAt, type EtaStatus, type FreeAtRow } f
 
 export type QueueSortOption = 'name' | 'status' | 'model' | 'location' | 'tag' | 'eta' | 'freeAt';
 
-const SORT_OPTIONS: readonly QueueSortOption[] = ['name', 'status', 'model', 'location', 'tag', 'eta', 'freeAt'];
+export const QUEUE_SORT_OPTIONS: readonly QueueSortOption[] = ['name', 'status', 'model', 'location', 'tag', 'eta', 'freeAt'];
 
 /**
  * What the two ETA orders read beyond the queue row itself. Both lookups are
@@ -36,7 +36,7 @@ const STATUS_ORDER: Record<string, number> = { printing: 0, error: 1, paused: 2,
 export function readStoredQueueSort(): { sortBy: QueueSortOption; sortAsc: boolean } {
   const stored = localStorage.getItem('queueSortBy') as QueueSortOption | null;
   return {
-    sortBy: stored && SORT_OPTIONS.includes(stored) ? stored : 'name',
+    sortBy: stored && QUEUE_SORT_OPTIONS.includes(stored) ? stored : 'name',
     sortAsc: localStorage.getItem('queueSortAsc') !== 'false',
   };
 }

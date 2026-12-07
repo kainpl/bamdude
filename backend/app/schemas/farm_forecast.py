@@ -11,6 +11,7 @@ from backend.app.schemas.print_queue import UTCDatetime
 
 if TYPE_CHECKING:
     from backend.app.services.farm_forecast import FarmForecast
+    from backend.app.services.queue_timeline import QueueTimeline
 
 
 class PrinterForecastOut(BaseModel):
@@ -122,3 +123,81 @@ class OrderForecastDetailOut(OrderForecastOut):
 class ForecastBatchOut(BaseModel):
     farm: FarmForecastOut
     orders: list[OrderForecastOut]
+
+
+class TimelineBarOut(BaseModel):
+    """One print on a printer's lane of the queue timeline (``services/queue_timeline``)."""
+
+    printer_id: int
+    start: UTCDatetime
+    print_start: UTCDatetime
+    #: None: no estimate — the lane's future is unknown from ``start``.
+    finish: UTCDatetime | None
+    queue_item_id: int | None = None
+    auto_item_id: int | None = None
+    running: bool = False
+    #: False: the replay cannot vouch for this moment — drawn as its guess.
+    exact: bool = True
+
+
+class TimelineUndrawnOut(BaseModel):
+    """Work the timeline does not draw, and why: ``later`` (after the horizon), ``unknown`` (its
+    start cannot be known), ``unplaced`` (no printer can print it now), ``halted`` (its queue starts
+    nothing), ``elsewhere`` (drawn on a printer the caller does not reach)."""
+
+    state: str
+    printer_id: int | None = None
+    queue_item_id: int | None = None
+    auto_item_id: int | None = None
+
+
+class QueueTimelineOut(BaseModel):
+    now: UTCDatetime
+    horizon_seconds: int
+    #: What the forecast takes for granted (owner, 2026-12-07).
+    assumptions: list[str] = ["plate_cleared_at_once", "no_operator_hours", "manual_start_pressed"]
+    bars: list[TimelineBarOut] = []
+    undrawn: list[TimelineUndrawnOut] = []
+    #: The farm was too large to replay: nothing is drawn.
+    too_large: bool = False
+
+    @classmethod
+    def of(
+        cls, now: datetime, horizon: int, timeline: QueueTimeline, printer_scope: frozenset[int] | None = None
+    ) -> QueueTimelineOut:
+        """Seconds become dates; the farm was replayed whole and is read for the caller's printers
+        (N62): another printer's bars stay out, and a job dealt to one is ``elsewhere``."""
+
+        def seen(printer_id: int | None) -> bool:
+            return printer_scope is None or (printer_id is not None and printer_id in printer_scope)
+
+        def at(seconds: float) -> datetime:
+            return now + timedelta(seconds=seconds)
+
+        bars, undrawn = [], []
+        for bar in timeline.bars:
+            if seen(bar.printer_id):
+                bars.append(
+                    TimelineBarOut(
+                        printer_id=bar.printer_id,
+                        start=at(bar.start),
+                        print_start=at(bar.print_start),
+                        finish=None if bar.finish is None else at(bar.finish),
+                        queue_item_id=bar.queue_item_id,
+                        auto_item_id=bar.auto_item_id,
+                        running=bar.running,
+                        exact=bar.exact,
+                    )
+                )
+            elif bar.auto_item_id is not None:
+                undrawn.append(TimelineUndrawnOut(state="elsewhere", auto_item_id=bar.auto_item_id))
+        for auto_id, (state, printer_id) in timeline.auto_undrawn.items():
+            undrawn.append(
+                TimelineUndrawnOut(
+                    state=state, auto_item_id=auto_id, printer_id=printer_id if seen(printer_id) else None
+                )
+            )
+        for row_id, (state, printer_id) in timeline.rows_undrawn.items():
+            if seen(printer_id):
+                undrawn.append(TimelineUndrawnOut(state=state, queue_item_id=row_id, printer_id=printer_id))
+        return cls(now=now, horizon_seconds=horizon, bars=bars, undrawn=undrawn, too_large=timeline.too_large)

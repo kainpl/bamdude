@@ -18,6 +18,7 @@ import backend.app.models.printer_location  # noqa: F401
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
 from backend.app.models.printer_queue import PrinterQueue
+from backend.app.models.settings import Settings
 from backend.app.services import queue_ops
 
 
@@ -226,6 +227,30 @@ class TestResolveBlockIds:
         assert ids == [b.id]
         assert a.id not in ids
         assert c.id not in ids
+
+    async def test_a_split_batch_moves_only_the_run_beside_the_row(self, db_session, queue):
+        """A copy moved away from its batch (grouping was off) is a run of its own, as the page shows it."""
+        batch = str(uuid.uuid4())
+        a = await _add_item(db_session, queue.id, position=1, batch_id=batch)
+        b = await _add_item(db_session, queue.id, position=2, batch_id=batch)
+        await _add_item(db_session, queue.id, position=3)
+        c = await _add_item(db_session, queue.id, position=4, batch_id=batch)
+
+        assert (await queue_ops.resolve_block_ids(db_session, a.id))[1] == [a.id, b.id]
+        assert (await queue_ops.resolve_block_ids(db_session, c.id))[1] == [c.id]
+
+    async def test_with_grouping_off_a_batched_row_moves_alone(self, db_session, queue):
+        batch = str(uuid.uuid4())
+        a = await _add_item(db_session, queue.id, position=1, batch_id=batch)
+        b = await _add_item(db_session, queue.id, position=2, batch_id=batch)
+        c = await _add_item(db_session, queue.id, position=3)
+        db_session.add(Settings(key=queue_ops.GROUP_BATCHES_SETTING_KEY, value="false"))
+        await db_session.commit()
+
+        assert await queue_ops.resolve_block_ids(db_session, a.id) == (queue.id, [a.id])
+        # One step down: past its own batch's copy, which no longer moves with it.
+        await queue_ops.reorder_block(db_session, queue.id, [a.id], "down")
+        assert [item_id for item_id, _ in await _positions(db_session, queue.id)] == [b.id, a.id, c.id]
 
     async def test_missing_id_returns_empty(self, db_session):
         qid, ids = await queue_ops.resolve_block_ids(db_session, 999_999)
