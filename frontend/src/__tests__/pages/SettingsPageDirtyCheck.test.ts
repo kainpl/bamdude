@@ -2,7 +2,8 @@
 /**
  * Every setting the page SENDS must also be one the page can NOTICE changing.
  *
- * SettingsPage decides whether to save by comparing baseline against local
+ * The Settings draft (pages/settings/useSettingsDraftController.ts) decides
+ * whether to save by comparing baseline against local
  * field by field, in a hand-written list. The save payload below it is a
  * second hand-written list. Nothing connects the two, so a setting added to
  * one and not the other is accepted by the UI, moves on screen, and is never
@@ -25,7 +26,9 @@ import { dirname, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const source = readFileSync(resolve(here, '../../pages/SettingsPage.tsx'), 'utf8');
+const source = readFileSync(resolve(here, '../../pages/settings/useSettingsDraftController.ts'), 'utf8');
+// The Home Assistant connection is saved by its own button on the Network page.
+const networkSource = readFileSync(resolve(here, '../../pages/settings/NetworkPage.tsx'), 'utf8');
 const manualConnectionFields = ['ha_url', 'ha_token'];
 
 /** Keys of the object literal handed to the settings mutation. */
@@ -85,16 +88,16 @@ describe('SettingsPage save/dirty-check drift', () => {
     const payloadStart = source.indexOf('const settingsToSave: AppSettingsUpdate = {');
     const payloadEnd = source.indexOf('updateMutation.mutate(settingsToSave)', payloadStart);
     const autosave = source.slice(payloadStart, payloadEnd);
-    const manualStart = source.indexOf('const haConnectionChanged =');
-    const manualEnd = source.indexOf('const saveHAConnection =', manualStart);
+    const manualStart = networkSource.indexOf('const haConnectionChanged =');
+    const manualEnd = networkSource.indexOf('const saveHAConnection =', manualStart);
     expect(manualStart).toBeGreaterThan(-1);
     expect(manualEnd).toBeGreaterThan(manualStart);
     for (const field of manualConnectionFields) {
       expect(savedKeys()).toContain(field);
       expect(autosave).toContain(`delete settingsToSave.${field};`);
-      expect(source.slice(manualStart, manualEnd)).toContain(field);
+      expect(networkSource.slice(manualStart, manualEnd)).toContain(field);
     }
-    expect(source).toContain('saveHAConnection.mutate(haConnectionDraft())');
-    expect(source).toContain('mutationFn: (draft: AppSettingsUpdate) => api.updateSettings(draft)');
+    expect(networkSource).toContain('saveHAConnection.mutate(haConnectionDraft())');
+    expect(networkSource).toContain('mutationFn: (draft: AppSettingsUpdate) => api.updateSettings(draft)');
   });
 });
