@@ -313,6 +313,24 @@ describe('QueueNewPage', () => {
     expect(screen.getAllByText('bracket — copies: 2')).toHaveLength(3);
   });
 
+  it('counts the jobs standing below the queues as needing attention, never the queue’s print history', async () => {
+    server.use(
+      // The queue's failed and cancelled counters are its archives: 49 failed prints in its history.
+      http.get('/api/v1/queues/', () => HttpResponse.json([{ ...queue(1, 'Alpha'), failed_count: 49, cancelled_count: 33 }])),
+      http.get('/api/v1/queue/', ({ request }) => {
+        const status = new URL(request.url).searchParams.get('status');
+        return HttpResponse.json(status?.split(',').includes('failed')
+          ? [{ ...job(500, 1, 3, 'clamp.3mf'), status: 'failed', error_message: 'Nozzle clogged' }]
+          : []);
+      }),
+      http.get('/api/v1/auto-queue/', () => HttpResponse.json([])),
+    );
+    render(<QueueNewPage />);
+    const tile = () => screen.getByText('Need attention').parentElement!;
+    await vi.waitFor(() => expect(tile()).toHaveTextContent('failed 1'));
+    expect(tile().textContent).toBe('Need attention1failed 1');
+  });
+
   it('counts a halted queue and a paused one above, and Resume releases the halted one on the farm', async () => {
     localStorage.setItem('queueNewPrefs', JSON.stringify({ view: 'printer' }));
     const sent: unknown[] = [];
