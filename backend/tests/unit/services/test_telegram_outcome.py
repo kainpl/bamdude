@@ -217,6 +217,32 @@ async def test_the_completion_message_offers_both_answers(patched_session, db_se
     assert _buttons(markup) == [f"action:defects:{archive.id}", f"defok:{archive.id}:{archive.recovery_identity[:8]}"]
 
 
+async def test_a_swap_printers_completion_offers_only_defects(patched_session, db_session):
+    """A swap printer changes its own plate: its print stands as «no defects», so «No defects» is not offered."""
+    from backend.app.models.printer import Printer
+    from backend.app.services.notification_service import notification_service
+
+    printer = Printer(
+        name="Swapper",
+        serial_number="SWAP00000001",
+        ip_address="192.168.42.9",
+        access_code="12345678",
+        model="A1 Mini",
+        swap_mode_enabled=True,
+    )
+    db_session.add(printer)
+    await db_session.commit()
+    archive = await _print(db_session, printer_id=printer.id)
+    await _chat(db_session)
+    with patch(
+        "backend.app.services.printer_manager.printer_manager.is_awaiting_plate_clear", MagicMock(return_value=False)
+    ):
+        extra = await notification_service._with_archive_identity("print_complete", {"archive_id": archive.id})
+        markup = await notification_service._build_telegram_actions("print_complete", printer.id, CHAT_ID, extra)
+
+    assert _buttons(markup) == [f"action:defects:{archive.id}"]
+
+
 async def test_the_reminder_offers_both_answers_and_only_to_a_chat_that_may_answer(patched_session, db_session):
     from backend.app.services.notification_service import notification_service
 
