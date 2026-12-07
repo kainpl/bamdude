@@ -284,7 +284,7 @@ export function buildQueueModel({
   queues: PrinterQueue[];
   pending: PrintQueueItem[];
   printing: PrintQueueItem[];
-  /** The printers' skipped, cancelled and failed jobs (the farm's, or the demo's), shown below each queue. */
+  /** The printers' skipped, cancelled and failed jobs shown below each queue. */
   failed?: PrintQueueItem[];
   autoItems: AutoQueueItem[];
   statuses: Map<number, PrinterStatus>;

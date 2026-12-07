@@ -5,7 +5,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Activity, Calendar, FileText, FlaskConical, Group as GroupIcon, List, Printer, RefreshCw, Snail, X } from 'lucide-react';
+import { Activity, Calendar, FileText, Group as GroupIcon, List, Printer, Snail, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { AutoQueueItem, PrinterQueue, PrinterStatus, PrintQueueItem } from '../api/client';
 import { farmPollInterval, farmQueryResumeOptions, farmRead, farmReadRetry, farmReadRetryDelay, farmStatusPollInterval } from '../api/farmReadBudget';
@@ -44,10 +44,7 @@ import { compareLocationNames } from '../utils/locationOrder';
 import { groupByLocation } from '../utils/locationGroups';
 import { FinishedPrintRow } from '../components/QueueNew/FinishedPrintRow';
 import { useQueueActions } from '../components/QueueNew/useQueueActions';
-import { useDemoQueue } from '../components/QueueNew/useDemoQueue';
 import { rowName } from '../components/QueueNew/format';
-import { demoStagger, demoTimeline } from '../components/QueueNew/demoData';
-import { DemoModeContext, DemoQueueControlContext } from '../components/QueueNew/demoMode';
 
 type View = 'list' | 'printer' | 'timeline';
 const VIEWS: { id: View; icon: typeof List; label: string }[] = [
@@ -81,8 +78,6 @@ interface Block {
  */
 interface QueuePagePrefs extends Record<string, unknown> {
   view: View;
-  /** The made-up jobs over the real printers. */
-  demo: boolean;
   /** The sections «By printer» shows folded to their header: a printer queue's id, or `auto`. */
   collapsed: string[];
   /** The timeline draws the AutoQueue's forecast bars. */
@@ -107,12 +102,12 @@ type SearchMode = 'printers' | 'jobs';
 type ListSort = 'start' | QueueSortOption;
 const QUEUE_PREFS_KEY = 'queueNewPrefs';
 const PREFS_DEFAULTS: QueuePagePrefs = {
-  view: 'list', demo: true, collapsed: [], timelineAuto: true,
+  view: 'list', collapsed: [], timelineAuto: true,
   search: '', searchMode: 'printers', statusFilter: 'all', locationFilter: 'all', hideOffline: false,
   listSort: 'start', listSortAsc: true, printerSort: 'name', printerSortAsc: true,
 };
 const PREFS_SCHEMA: PrefsSchema<QueuePagePrefs> = {
-  view: parseView, demo: aBoolean, collapsed: aStringList, timelineAuto: aBoolean,
+  view: parseView, collapsed: aStringList, timelineAuto: aBoolean,
   search: (raw) => (typeof raw === 'string' ? raw : undefined),
   searchMode: oneOf<SearchMode>(['printers', 'jobs']),
   statusFilter: oneOf<StatusFilter>(['all', 'printing', 'paused', 'idle', 'error']),
@@ -153,14 +148,11 @@ export function QueueNewPage() {
   const [searchParams] = useSearchParams();
   const { hash } = useLocation();
   const navigate = useNavigate();
-  const realActions = useQueueActions();
+  const actions = useQueueActions();
   // The monitor's «Open queue» names one printer (`?monitorPrinter=`): only its queue is shown until cleared.
   const [monitorTarget, clearMonitorTarget] = useMonitorTarget();
 
   const [prefs, updatePrefs] = usePersistedPrefs(QUEUE_PREFS_KEY, PREFS_DEFAULTS, PREFS_SCHEMA);
-  // The demo: made-up jobs over the real printers, so the page can be judged with a full farm's load.
-  const demo = prefs.demo;
-  const toggleDemo = () => updatePrefs({ demo: !demo });
 
   // A link may name the view (?view=); otherwise the one this viewer last chose — but a link to an AutoQueue
   // job (`#auto-job-N`, a returned job's «see it in the AutoQueue») never lands on the timeline, which has no rows.
@@ -192,12 +184,11 @@ export function QueueNewPage() {
     retry: farmReadRetry,
     retryDelay: farmReadRetryDelay,
   });
-  const { data: realPending } = usePendingQueueItems(!demo);
-  const { data: realPrinting } = usePrintingQueueItems(!demo);
-  const { data: realFailed } = useIssueQueueItems(!demo);
-  const { data: realAutoItems, isError: autoListFailed } = useQuery({
+  const { data: pending } = usePendingQueueItems();
+  const { data: printing } = usePrintingQueueItems();
+  const { data: failed } = useIssueQueueItems();
+  const { data: autoItems, isError: autoListFailed } = useQuery({
     ...farmQueryResumeOptions,
-    enabled: !demo,
     queryKey: ['auto-queue', 'pending,failed'],
     queryFn: ({ signal }) => farmRead('auto-queue-pending-failed', signal,
       owned => api.getAutoQueue('pending,failed', undefined, { signal: owned })),
@@ -206,10 +197,8 @@ export function QueueNewPage() {
     retryDelay: farmReadRetryDelay,
   });
   const { data: settings } = useQuery({ queryKey: ['ui-preferences'], queryFn: api.getUiPreferences, staleTime: 60_000 });
-  // Shortest job first is a farm setting; the demo flips its own copy and writes nothing.
-  const [demoShortestFirst, setDemoShortestFirst] = useState<boolean | null>(null);
-  const farmShortestFirst = settings?.queue_shortest_first === true;
-  const shortestFirst = demo && demoShortestFirst !== null ? demoShortestFirst : farmShortestFirst;
+  // Shortest job first is a farm setting.
+  const shortestFirst = settings?.queue_shortest_first === true;
   const queryClient = useQueryClient();
   const shortestFirstMutation = useMutation({
     mutationFn: (enabled: boolean) => api.updateSettings({ queue_shortest_first: enabled }),
@@ -221,11 +210,8 @@ export function QueueNewPage() {
     },
     onError: (error: Error) => showToast(error.message, 'error'),
   });
-  const canChangeShortestFirst = demo || hasPermission('settings:update');
-  const toggleShortestFirst = () => {
-    if (demo) setDemoShortestFirst(!shortestFirst);
-    else shortestFirstMutation.mutate(!shortestFirst);
-  };
+  const canChangeShortestFirst = hasPermission('settings:update');
+  const toggleShortestFirst = () => shortestFirstMutation.mutate(!shortestFirst);
   // The farm's «Group batches» (on unless switched off): off, every copy is its own row and moves alone.
   const groupBatches = settings?.queue_group_batches !== false;
   const timeFormat = (settings?.time_format ?? 'system') as TimeFormat;
@@ -239,50 +225,22 @@ export function QueueNewPage() {
     })),
   });
   const statusStamp = statusResults.map((result) => result.dataUpdatedAt).join(',');
-  const demoQueue = useDemoQueue(demo, queues);
-  const demoState = demo ? demoQueue.state : null;
   const statuses = useMemo(() => {
     const map = new Map<number, PrinterStatus>();
     (queues ?? []).forEach((queue, index) => {
       const data = statusResults[index]?.data;
-      // The demo's running prints and offline printer lie over the real status.
-      const overlay = demoState?.statuses[queue.printer_id];
-      if (data || overlay) map.set(queue.printer_id, { ...data, ...overlay } as PrinterStatus);
+      if (data) map.set(queue.printer_id, data);
     });
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queues, statusStamp, demoState]);
+  }, [queues, statusStamp]);
 
-  const pending = demo ? demoState?.pending : realPending;
-  const printing = demo ? demoState?.printing : realPrinting;
-  const autoItems = demo ? demoState?.auto : realAutoItems;
   // Not read yet, or not readable: never drawn as an empty AutoQueue.
-  const autoListState = demo || realAutoItems ? 'ready' : autoListFailed ? 'unavailable' : 'loading';
-  const actions = demo ? demoQueue.actions : realActions;
-  const demoRefused = () => showToast(t('queueNew.demo.blocked'), 'info');
-
-  // A queue's badge, its pause and its counters are the farm's own record; in the demo they follow the made-up
-  // state instead: a running print (a paused one too — the pause is the printer's, the queue still prints), a halt
-  // held until Resume, the jobs waiting and the ones below the queue.
-  const shownQueues = useMemo(() => (!demo || !queues || !demoState ? queues : queues.map((queue): PrinterQueue => {
-    const run = demoState.printing.some((row) => row.printer_id === queue.printer_id);
-    const halt = demoState.halts[queue.id] ?? {};
-    const below = (status: string) => demoState.failed.filter((item) => item.queue_id === queue.id && item.status === status).length;
-    return {
-      ...queue,
-      status: run ? 'printing' : halt.status ?? 'idle',
-      is_paused: halt.is_paused ?? false,
-      pending_count: demoState.pending.filter((item) => item.queue_id === queue.id).length,
-      failed_count: below('failed'),
-      cancelled_count: below('cancelled'),
-      skipped_count: below('skipped'),
-    };
-  })), [demo, queues, demoState]);
+  const autoListState = autoItems ? 'ready' : autoListFailed ? 'unavailable' : 'loading';
 
   // The server's «free at», refreshed here; the stats bar observes the same query.
   const { data: farmForecast } = useQuery({
     ...farmQueryResumeOptions,
-    enabled: !demo,
     queryKey: ['queue-forecast'],
     queryFn: ({ signal }) => farmRead('queue-forecast', signal, owned => api.getQueueForecast(owned)),
     refetchInterval: query => farmPollInterval(30_000, query),
@@ -302,7 +260,7 @@ export function QueueNewPage() {
   );
   const filtering = view !== 'timeline';
   const filteredQueues = useMemo(() => {
-    const all = shownQueues ?? [];
+    const all = queues ?? [];
     if (monitorTarget) return all.filter((queue) => queue.printer_id === monitorTarget);
     if (!filtering) return all;
     const term = prefs.searchMode === 'printers' ? prefs.search.trim().toLowerCase() : '';
@@ -316,14 +274,14 @@ export function QueueNewPage() {
       if (prefs.hideOffline && !statuses.get(queue.printer_id)?.connected) return false;
       return true;
     });
-  }, [shownQueues, monitorTarget, filtering, prefs.search, prefs.searchMode, prefs.statusFilter, prefs.locationFilter, prefs.hideOffline, locationRows, locationIndex, statuses]);
+  }, [queues, monitorTarget, filtering, prefs.search, prefs.searchMode, prefs.statusFilter, prefs.locationFilter, prefs.hideOffline, locationRows, locationIndex, statuses]);
   const filtersActive = monitorTarget !== null || (filtering && (prefs.search.trim() !== '' || prefs.statusFilter !== 'all'
     || prefs.locationFilter !== 'all' || prefs.hideOffline));
   const sortKey: ListSort = view === 'list' ? prefs.listSort : prefs.printerSort;
   const sortAsc = view === 'list' ? prefs.listSortAsc : prefs.printerSortAsc;
   // «Expected start» is the list's own order; every other is an order of the printers.
   const printerSort = view === 'timeline' || sortKey === 'start' ? null : sortKey;
-  const forecastRows = useMemo(() => forecastById(demo ? undefined : farmForecast), [demo, farmForecast]);
+  const forecastRows = useMemo(() => forecastById(farmForecast), [farmForecast]);
   const orderedQueues = useMemo(() => (printerSort
     ? sortQueues(filteredQueues, printerSort, sortAsc, {
       statusOf: (printerId) => statuses.get(printerId),
@@ -339,14 +297,14 @@ export function QueueNewPage() {
     queues: orderedQueues,
     pending: pending ?? [],
     printing: printing ?? [],
-    failed: demo ? demoState?.failed ?? [] : realFailed ?? [],
+    failed: failed ?? [],
     autoItems: autoItems ?? [],
     statuses,
     shortestFirst,
     groupBatches,
     ordered: printerSort !== null,
     now,
-  }), [orderedQueues, pending, printing, demo, demoState?.failed, realFailed, autoItems, statuses, shortestFirst, groupBatches, printerSort, now]);
+  }), [orderedQueues, pending, printing, failed, autoItems, statuses, shortestFirst, groupBatches, printerSort, now]);
 
   // ---- the job search: the rows whose job is named so, the AutoQueue's too ----
   const jobTerm = filtering && prefs.searchMode === 'jobs' ? prefs.search.trim().toLowerCase() : '';
@@ -492,18 +450,10 @@ export function QueueNewPage() {
   const [editing, setEditing] = useState<PrintQueueItem | null>(null);
   const [editingAuto, setEditingAuto] = useState<{ item: AutoQueueItem; batchCount: number } | null>(null);
   const onEdit = (row: Row) => {
-    if (demo) {
-      demoRefused();
-      return;
-    }
     if (row.kind === 'printer') setEditing(row.item);
     else setEditingAuto({ item: row.item, batchCount: 1 });
   };
   const onEditAutoGroup = (head: AutoQueueItem) => {
-    if (demo) {
-      demoRefused();
-      return;
-    }
     const batchCount = head.batch_id
       ? (autoItems ?? []).filter((item) => item.batch_id === head.batch_id && item.status === 'pending').length
       : 1;
@@ -592,7 +542,7 @@ export function QueueNewPage() {
         <SortableContext items={section.entries.map((entry) => entry.key)} strategy={verticalListSortingStrategy}>
           {section.entries.map((entry) => renderEntry(entry, false))}
         </SortableContext>
-        {section.queue && <QueueIssueActions queue={section.queue} entries={section.failed} actions={actions} />}
+        {section.queue && <QueueIssueActions queue={section.queue} entries={section.failed} />}
         <FailedEntries entries={section.failed} actions={actions} timeFormat={timeFormat} showLane={false} />
       </>
     );
@@ -679,26 +629,11 @@ export function QueueNewPage() {
   const sortedQueues = useMemo(() => (queues ?? [])
     .filter((queue) => !monitorTarget || queue.printer_id === monitorTarget)
     .sort((a, b) => (a.printer_name ?? '').localeCompare(b.printer_name ?? '', undefined, { numeric: true })), [queues, monitorTarget]);
-  // The demo's «time left»: when its made-up timeline's last print ends.
-  const demoForecast = useMemo(() => {
-    if (!demo || !demoState) return null;
-    const timeline = demoTimeline(sortedQueues, demoState, now, 72);
-    const end = Math.max(now, ...timeline.bars.map((bar) => (bar.finish ? Date.parse(bar.finish) : now)));
-    const freeSeconds = Math.round((end - now) / 1000);
-    return { free_at: new Date(end).toISOString(), free_seconds: freeSeconds, unknown_prints: 0, printers: [] };
-  }, [demo, demoState, sortedQueues, now]);
-  // The demo shows the strip with made-up phases, so it can be judged without switching the stagger on.
-  const demoStaggerState = useMemo(
-    () => (demo && demoState ? demoStagger(sortedQueues, demoState, (n) => t('queueNew.demo.phase', { n })) : null),
-    [demo, demoState, sortedQueues, t],
-  );
   // The stats tiles sit closer to the stagger strip when it is drawn below them.
-  const staggerShown = staggerBannerShown(useStaggerState(demo ? demoStaggerState : undefined));
+  const staggerShown = staggerBannerShown(useStaggerState());
   const timelineItems = useMemo(() => [...(printing ?? []), ...(pending ?? [])], [printing, pending]);
 
   return (
-    <DemoModeContext.Provider value={demo}>
-    <DemoQueueControlContext.Provider value={demo ? demoQueue.toggleQueue : null}>
     <FarmQueueScope rows={{ pending, printing }}>
       <div className="space-y-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -710,13 +645,6 @@ export function QueueNewPage() {
             <Button size="sm" variant="outline" onClick={clearMonitorTarget}>{t('monitor.clearTarget', { id: monitorTarget })}</Button>
           )}
           <div className="ml-auto flex items-center gap-2">
-          <button type="button" onClick={toggleDemo} aria-pressed={demo} title={t('queueNew.demo.toggleHint')}
-            className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-medium ${demo
-              ? 'border-purple-400/50 bg-purple-400/15 text-purple-700 dark:text-purple-300'
-              : 'border-bambu-dark-tertiary bg-bambu-dark-secondary text-bambu-gray hover:text-white'}`}>
-            <FlaskConical className="h-3.5 w-3.5" />
-            {t('queueNew.demo.toggle')}
-          </button>
           {/* Shortest job first, as upstream's queue page had it: a snail, the term, and the full name on hover. */}
           <button type="button" onClick={toggleShortestFirst} aria-pressed={shortestFirst}
             disabled={!canChangeShortestFirst || shortestFirstMutation.isPending}
@@ -735,7 +663,7 @@ export function QueueNewPage() {
           </div>
         </div>
 
-        {view !== 'timeline' && shownQueues && shownQueues.length > 0 && (
+        {view !== 'timeline' && queues && queues.length > 0 && (
           <QueueToolbar<ListSort>
             search={prefs.search}
             onSearchChange={(search) => updatePrefs({ search })}
@@ -770,37 +698,23 @@ export function QueueNewPage() {
           />
         )}
 
-        {demo && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-purple-400/40 bg-purple-400/10 px-3 py-2 text-xs text-purple-700 dark:text-purple-300">
-            <FlaskConical className="h-4 w-4 shrink-0" />
-            <span className="min-w-0 flex-1">{t('queueNew.demo.banner')}</span>
-            <button type="button" onClick={demoQueue.regenerate}
-              className="flex items-center gap-1 rounded px-2 py-1 font-medium hover:bg-purple-400/15">
-              <RefreshCw className="h-3.5 w-3.5" />
-              {t('queueNew.demo.regenerate')}
-            </button>
-          </div>
-        )}
-
         {/* The farm at a glance: printing, waiting, awaiting routing, time left, the queues stopped and the jobs
             waiting for a person. */}
-        {!isLoading && shownQueues && shownQueues.length > 0 && !(demo && !demoState) && (
+        {!isLoading && queues && queues.length > 0 && (
           <QueueStatsBar
             className={staggerShown ? 'mb-2' : ''}
-            queues={shownQueues}
+            queues={queues}
             unassignedCount={(autoItems ?? []).filter((item) => item.status === 'pending').length}
             autoFailedCount={(autoItems ?? []).filter((item) => item.status === 'failed').length}
-            pendingCount={demo ? pending?.length ?? 0 : undefined}
-            forecast={demo ? demoForecast : undefined}
           />
         )}
 
         {/* The staggered start's slots — per phase or room when the farm is split; hidden while it is off. */}
-        <StaggerBanner className="" demoState={demo ? demoStaggerState : undefined} />
+        <StaggerBanner className="" />
 
-        {(isLoading || (demo && !demoState)) && <LoadingBlock label={t('common.loading')} />}
+        {isLoading && <LoadingBlock label={t('common.loading')} />}
 
-        {!isLoading && !(demo && !demoState) && view === 'timeline' && (
+        {!isLoading && view === 'timeline' && (
           sortedQueues.length > 0
             ? (
               <QueueTimeline
@@ -810,16 +724,15 @@ export function QueueNewPage() {
                 autoForecast={prefs.timelineAuto}
                 onToggleAutoForecast={() => updatePrefs({ timelineAuto: !prefs.timelineAuto })}
                 timeFormat={timeFormat}
-                onEditItem={demo ? demoRefused : setEditing}
+                onEditItem={setEditing}
                 onCancelItem={(item) => actions.cancel.mutate(item.id)}
                 onCancelBatch={(batchId, queueId) => actions.cancelBatch.mutate({ batchId, queueId })}
-                demoState={demo ? demoState : null}
               />
             )
             : <p className="py-12 text-center text-bambu-gray">{t('queueNew.empty')}</p>
         )}
 
-        {!isLoading && !(demo && !demoState) && view !== 'timeline' && (
+        {!isLoading && view !== 'timeline' && (
           <>
 
             {selected.size > 0 && (
@@ -924,8 +837,6 @@ export function QueueNewPage() {
         )}
       </div>
     </FarmQueueScope>
-    </DemoQueueControlContext.Provider>
-    </DemoModeContext.Provider>
   );
 }
 

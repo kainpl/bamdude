@@ -36,8 +36,8 @@ export function UsageProjection({ printerId, printing, archiveId }: Props) {
   return <UsageProjectionLine data={data} />;
 }
 
-/** The line itself, for a projection already at hand (the queue page's demo makes its own). */
-export function UsageProjectionLine({ data }: { data: UsageProjectionData }) {
+/** The line itself, for a projection already read. */
+function UsageProjectionLine({ data }: { data: UsageProjectionData }) {
   const { t } = useTranslation();
   if (!data.active || !data.slots?.length) return null;
 

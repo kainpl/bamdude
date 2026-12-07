@@ -7,7 +7,6 @@ import type {
   AutoQueueItem,
   PrinterQueue,
   PrintQueueItem,
-  QueueTimeline as QueueTimelineData,
   QueueTimelineBar,
   QueueTimelineUndrawnState,
 } from '../../api/client';
@@ -16,7 +15,6 @@ import { ContextMenu, type ContextMenuItem } from '../ContextMenu';
 import { TimelineAxis } from '../Queue/TimelineAxis';
 import { AUTO_ACCENT } from './model';
 import { clockTime, rowName } from './format';
-import { demoTimeline, type DemoState } from './demoData';
 
 const LANE_LABEL_WIDTH = 180;
 const LANE_HEIGHT = 48;
@@ -52,8 +50,6 @@ interface Props {
   onCancelItem: (item: PrintQueueItem) => void;
   /** Cancel a batch's copies in one printer's queue — a batch can sit on several printers, the lane names its own. */
   onCancelBatch: (batchId: string, queueId: number) => void;
-  /** The demo's state: the timeline is made up on the page instead of asked of the server. */
-  demoState?: DemoState | null;
 }
 
 /**
@@ -71,7 +67,6 @@ export function QueueTimeline({
   onEditItem,
   onCancelItem,
   onCancelBatch,
-  demoState,
 }: Props) {
   const { t } = useTranslation();
   const [hours, setHours] = useState<number>(() => {
@@ -84,17 +79,11 @@ export function QueueTimeline({
     return () => window.clearInterval(id);
   }, []);
 
-  const demo = demoState != null;
-  const { data: served, isError } = useQuery({
+  const { data: timeline, isError } = useQuery({
     queryKey: ['queue-timeline', hours],
     queryFn: ({ signal }) => api.getQueueTimeline(hours, signal),
-    enabled: !demo,
     refetchInterval: 60_000,
   });
-  const timeline: QueueTimelineData | undefined = useMemo(
-    () => (demoState ? demoTimeline(queues, demoState, now, hours) : served),
-    [demoState, queues, now, hours, served],
-  );
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const [trackWidth, setTrackWidth] = useState(MIN_TRACK_WIDTH);
@@ -215,7 +204,7 @@ export function QueueTimeline({
         {t('queueNew.timeline.nonstopNote')}
       </p>
 
-      {isError && !demo && (
+      {isError && (
         <p className="px-3 py-4 text-sm text-red-700 dark:text-red-400">{t('queueNew.timeline.failed')}</p>
       )}
       {timeline?.too_large && (

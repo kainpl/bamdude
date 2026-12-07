@@ -7,10 +7,8 @@ import { formatDuration, type TimeFormat } from '../../utils/date';
 import { ConfirmModal } from '../ConfirmModal';
 import { QueuedImg } from '../QueuedImg';
 import { ThumbnailHoverPreview } from '../ThumbnailHoverPreview';
-import { UsageProjection, UsageProjectionLine } from '../UsageProjection';
+import { UsageProjection } from '../UsageProjection';
 import { useQueueRowPicture } from '../../hooks/useQueueRowPicture';
-import { demoUsageProjection } from './demoData';
-import { useDemoMode } from './demoMode';
 import { clockTime, rowName } from './format';
 import type { ActiveRow } from './model';
 import type { QueueActions } from './useQueueActions';
@@ -52,8 +50,6 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane }: {
   const name = status?.subtask_name || status?.current_print || rowName(item);
   const canControl = hasPermission('printers:control');
   const printerId = queue.printer_id;
-  const demo = useDemoMode();
-  const demoUsage = demo && live ? demoUsageProjection(item, progress) : null;
 
   return (
     <div className="flex items-center gap-2 rounded-lg border border-bambu-dark-tertiary bg-bambu-dark-secondary px-2 py-1.5"
@@ -102,10 +98,8 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane }: {
             </span>
           )}
         </div>
-        {/* The printer card's live filament line; the demo's print is made up, so is its line. */}
-        {demo
-          ? demoUsage && <UsageProjectionLine data={demoUsage} />
-          : <UsageProjection printerId={printerId} printing={live} archiveId={status?.current_archive_id} />}
+        {/* The printer card's live filament line. */}
+        <UsageProjection printerId={printerId} printing={live} archiveId={status?.current_archive_id} />
       </div>
       <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${paused
         ? 'bg-amber-400/15 text-amber-700 dark:text-amber-300'

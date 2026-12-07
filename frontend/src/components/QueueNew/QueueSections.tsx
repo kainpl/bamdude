@@ -25,17 +25,8 @@ const ISSUE_COUNT_TONE: Record<IssueStatus, string> = {
   cancelled: 'text-bambu-gray',
   failed: 'text-red-700 dark:text-red-400',
 };
-import { useDemoMode, useDemoQueueControl } from './demoMode';
 import { StatusBadge } from './StatusBadge';
 import { useFileDrop } from './useFileDrop';
-
-/** In the demo a farm command is answered, not sent: the printers and queues are real. */
-function useFarmCommand() {
-  const demo = useDemoMode();
-  const { t } = useTranslation();
-  const { showToast } = useToast();
-  return (run: () => void) => () => (demo ? showToast(t('queueNew.demo.blocked'), 'info') : run());
-}
 
 function HeaderButton({ title, onClick, disabled, children }: { title: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
   return (
@@ -139,15 +130,12 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
   const [copyTargets, setCopyTargets] = useState<number[] | null>(null);
   const [sequenced, setSequenced] = useState<SequencedFile[] | null>(null);
   const printerModel = status?.effective_model || queue.printer_model;
-  const demo = useDemoMode();
-  const farm = useFarmCommand();
-  const demoQueue = useDemoQueueControl();
 
   const { data: modelMatrix } = useQuery({
     queryKey: ['modelCompatibility'], queryFn: api.getModelCompatibility, staleTime: 60 * 60 * 1000,
   });
   const drop = useFileDrop({
-    enabled: canAdd && !demo,
+    enabled: canAdd,
     refuse: (slicedFor) => modelCompatibility(slicedFor, printerModel, modelMatrix?.models) === 'incompatible'
       ? t('printers.incompatibleFile', { slicedFor, printerModel: mapModelCode(queue.printer_model) })
       : null,
@@ -172,9 +160,7 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
   );
 
   const empty = section.finished.length + section.active.length + section.failed.length + section.rows.length === 0;
-  // The demo's jobs are made up, so the farm's own previous-failure hold stays out of it.
-  const showFarmState = !demo;
-  const hasBody = !collapsed && (!empty || (showFarmState && !!queue.previous_print_failed) || queue.completed_count > 0);
+  const hasBody = !collapsed && (!empty || !!queue.previous_print_failed || queue.completed_count > 0);
 
   return (
     <section className={FRAME} data-live-status-printer-id={queue.printer_id} {...drop.handlers}>
@@ -201,32 +187,27 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
             </span>
           )}
           {canAdd && copySource.length > 0 && (
-            <HeaderButton title={t('copyQueue.open')} onClick={farm(() => setCopyOpen(true))}><Copy className="h-4 w-4" /></HeaderButton>
+            <HeaderButton title={t('copyQueue.open')} onClick={() => setCopyOpen(true)}><Copy className="h-4 w-4" /></HeaderButton>
           )}
           {canAdd && (
-            <HeaderButton title={t('libraryPicker.open')} onClick={farm(() => setPickerOpen(true))}><ListPlus className="h-4 w-4" /></HeaderButton>
+            <HeaderButton title={t('libraryPicker.open')} onClick={() => setPickerOpen(true)}><ListPlus className="h-4 w-4" /></HeaderButton>
           )}
           <HeaderButton
             title={queue.auto_distribute_eligible ? t('queueCard.autoDistributeOn') : t('queueCard.autoDistributeOff')}
             disabled={toggleQueue.isPending || !canUpdate}
-            onClick={farm(() => toggleQueue.mutate({ auto_distribute_eligible: !queue.auto_distribute_eligible }))}>
+            onClick={() => toggleQueue.mutate({ auto_distribute_eligible: !queue.auto_distribute_eligible })}>
             <Route className={`h-4 w-4 ${queue.auto_distribute_eligible ? '' : 'text-orange-400'}`} />
           </HeaderButton>
           <HeaderButton
             title={halted ? t('queueCard.resumeQueue') : t('queueCard.pauseQueue')}
             disabled={toggleQueue.isPending || !canUpdate}
-            onClick={() => {
-              const data = halted ? queueResumePayload(queue.status) : { is_paused: true };
-              // The demo pauses and resumes its own copy of the queue.
-              if (demoQueue) demoQueue(queue.id, data);
-              else toggleQueue.mutate(data);
-            }}>
+            onClick={() => toggleQueue.mutate(halted ? queueResumePayload(queue.status) : { is_paused: true })}>
             {toggleQueue.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : halted ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
           </HeaderButton>
         </div>
       </div>
       {hasBody && <div className="space-y-2 p-2">
-        {showFarmState && <PreviousFailureHold queue={queue} />}
+        <PreviousFailureHold queue={queue} />
         {children}
         {!empty || queue.completed_count > 0 ? (
           <Link to={`/archives?printer=${queue.printer_id}`} title={t('queueCard.footer.viewArchivesTitle')}
@@ -295,12 +276,10 @@ export function AutoSection({ section, now, shortestFirst, collapsed, onToggleCo
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
   const canAdd = hasPermission('queue:create');
-  const demo = useDemoMode();
-  const farm = useFarmCommand();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [sequenced, setSequenced] = useState<SequencedFile[] | null>(null);
   // The AutoQueue has no machine to compare against: each item's target is its own file's model.
-  const drop = useFileDrop({ enabled: canAdd && !demo, onQueued: setSequenced });
+  const drop = useFileDrop({ enabled: canAdd, onQueued: setSequenced });
   const { data: stats } = useQuery({
     ...farmQueryResumeOptions,
     queryKey: ['auto-queue', 'stats'],
@@ -321,7 +300,7 @@ export function AutoSection({ section, now, shortestFirst, collapsed, onToggleCo
         <SectionFigures section={section} now={now} />
         <div className="ml-auto flex items-center gap-1.5">
           {canAdd && (
-            <HeaderButton title={t('libraryPicker.open')} onClick={farm(() => setPickerOpen(true))}><ListPlus className="h-4 w-4" /></HeaderButton>
+            <HeaderButton title={t('libraryPicker.open')} onClick={() => setPickerOpen(true)}><ListPlus className="h-4 w-4" /></HeaderButton>
           )}
         </div>
       </div>
@@ -334,7 +313,7 @@ export function AutoSection({ section, now, shortestFirst, collapsed, onToggleCo
         ) : section.rows.length === 0 && <p className="text-xs italic text-bambu-gray">{t('autoQueue.emptyHint')}</p>}
         {shortestFirst && section.rows.length > 0 && <p className="text-[11px] italic text-bambu-gray">{t('autoQueue.sjfOrderHint')}</p>}
         {children}
-        {!demo && stats && stats.total_count > 0 && (
+        {stats && stats.total_count > 0 && (
           <p className="pt-1 text-xs text-bambu-gray">
             {t('autoQueue.stats.done', { count: stats.completed_count })}
             {stats.failed_count > 0 && <>{' · '}{t('autoQueue.stats.failed', { count: stats.failed_count })}</>}

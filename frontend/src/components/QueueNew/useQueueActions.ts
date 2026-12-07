@@ -1,14 +1,14 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from '../../api/client';
-import type { AutoQueueItem, PrintQueueItem } from '../../api/client';
+import type { AutoQueueItem } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
 import { invalidateOrderViews, invalidateQueueViews } from '../../utils/queryInvalidation';
 
 type Act<V> = { mutate: (variables: V) => void };
 type Order = { id: number; position: number }[];
 
-/** The page's commands, one shape for the real farm and for the demo. */
+/** The page's commands. */
 export interface QueueActions {
   start: Act<number>;
   cancel: Act<number>;
@@ -35,8 +35,6 @@ export interface QueueActions {
   autoAssign: Act<AutoQueueItem>;
   autoRebalance: Act<number[]>;
   reorderAuto: Act<Order>;
-  /** The demo's own «to AutoQueue»; the real page uses `MoveToAutoButton`. */
-  moveToAuto?: Act<PrintQueueItem>;
   busy: boolean;
 }
 

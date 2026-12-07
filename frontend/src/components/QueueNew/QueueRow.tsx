@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import {
-  ArrowRightLeft,
   Clock,
   Copy,
   ExternalLink,
@@ -40,7 +39,6 @@ import { QueueWaitReason } from '../QueueWaitReason';
 import { SelectionBox } from '../SelectionBox';
 import { OnPreviousVersionMark } from '../library/VersionLagBadge';
 import { AUTO_ACCENT, FAILED_ACCENT, batchAccent, type AutoRow, type PrinterRow, type Row } from './model';
-import { useDemoMode } from './demoMode';
 import type { QueueActions } from './useQueueActions';
 import { PrinterLaneLink } from './PrinterLaneLink';
 
@@ -236,7 +234,6 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
   const { item, queue, status } = row;
   const canUpdate = hasPermission('queue:update_all');
   const canCreate = hasPermission('queue:create');
-  const demo = useDemoMode();
   const orderOpen = (item.project_status ?? 'active') === 'active';
   const keepOrder = keepsOrderOnCopy(item.project_id, hasPermission, orderOpen);
   const bed = getBedTypeInfo(item.bed_type);
@@ -337,13 +334,7 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
             <Play className="h-4 w-4" />
           </IconButton>
         )}
-        {demo && actions.moveToAuto ? (
-          canUpdate && (
-            <IconButton title={t('queueNew.demo.moveToAuto')} onClick={() => actions.moveToAuto!.mutate(item)}>
-              <ArrowRightLeft className="h-4 w-4" />
-            </IconButton>
-          )
-        ) : <MoveToAutoButton item={item} />}
+        <MoveToAutoButton item={item} />
         {canUpdate && (
           <IconButton title={t('queueCard.editItem')} onClick={() => onEdit(row)}>
             <Pencil className="h-4 w-4" />

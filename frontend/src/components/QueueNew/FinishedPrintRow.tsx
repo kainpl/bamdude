@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { CircleCheck, Clock, Loader2, Package, RotateCcw } from 'lucide-react';
@@ -14,8 +14,6 @@ import { PlateDefectsRow } from '../PlateDefectsRow';
 import { SwapHoldBadge } from '../SwapHoldBadge';
 import { QueuedImg } from '../QueuedImg';
 import { ThumbnailHoverPreview } from '../ThumbnailHoverPreview';
-import { demoWaitingPrint, withDemoArchiveMarks } from './demoData';
-import { useDemoMode } from './demoMode';
 import { FAILED_ACCENT, type FinishedRow } from './model';
 import { PrinterLaneLink } from './PrinterLaneLink';
 
@@ -31,32 +29,20 @@ export function FinishedPrintRow({ row, showLane }: { row: FinishedRow; showLane
   const { hasPermission } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
-  const demo = useDemoMode();
   const { queue, status } = row;
   const printerId = queue.printer_id;
-  // The demo's finished print is made up: its plate holds made-up parts, nothing is read, and the answer
-  // stays on the page.
-  const madeUp = useMemo(
-    () => demo
-      ? demoWaitingPrint(status.current_archive_id ?? null, status.subtask_name || t('queueNew.finished.unnamed'), row.failed)
-      : undefined,
-    [demo, status.current_archive_id, status.subtask_name, row.failed, t],
-  );
-  const defects = usePlateDefects(printerId, !demo, madeUp);
-  const [demoCleared, setDemoCleared] = useState(false);
+  const defects = usePlateDefects(printerId, true);
   const [pictureFailed, setPictureFailed] = useState(false);
 
   const waiting = defects.waiting;
-  // The print's archive: the held run's (the demo's made-up one names a real archive on its status).
-  const archiveId = demo ? status.current_archive_id ?? null : waiting?.archive_id ?? null;
-  const { data: readArchive } = useQuery({
+  // The print's archive: the held run's.
+  const archiveId = waiting?.archive_id ?? null;
+  const { data: archive } = useQuery({
     queryKey: ['archive', archiveId],
     queryFn: () => api.getArchive(archiveId!),
     enabled: archiveId != null,
     staleTime: 30_000,
   });
-  // The demo shows every mark a finished row can carry, whatever the borrowed archive has.
-  const archive = readArchive && demo ? withDemoArchiveMarks(readArchive) : readArchive;
   const { data: settings } = useQuery({ queryKey: ['ui-preferences'], queryFn: api.getUiPreferences, staleTime: 60_000 });
   const currency = getCurrencySymbol(settings?.currency || 'USD');
   const name = archive?.print_name || waiting?.print_name || status.subtask_name || status.current_print || t('queueNew.finished.unnamed');
@@ -91,11 +77,9 @@ export function FinishedPrintRow({ row, showLane }: { row: FinishedRow; showLane
       defects.afterFailedAnswer();
     },
   });
-  const onRepeat = demo
-    ? () => showToast(t('queueNew.demo.blocked'), 'info')
-    : () => defects.answer(() => repeatPrint.mutate());
-  const onClear = demo ? () => setDemoCleared(true) : () => defects.answer(() => clearPlate.mutate());
-  const cleared = clearPlate.isSuccess || demoCleared;
+  const onRepeat = () => defects.answer(() => repeatPrint.mutate());
+  const onClear = () => defects.answer(() => clearPlate.mutate());
+  const cleared = clearPlate.isSuccess;
   // A calibration run is answered «plate clear» only; Repeat needs a finished queue row to re-arm.
   const repeatable = status.repeat_available !== false && !waiting?.calibration;
 
@@ -153,7 +137,7 @@ export function FinishedPrintRow({ row, showLane }: { row: FinishedRow; showLane
             <div className="flex gap-2">
               {repeatable && (
                 <button type="button" onClick={onRepeat} className={button}
-                  disabled={repeatPrint.isPending || !canAnswer || (!demo && !defects.repeatReady)}>
+                  disabled={repeatPrint.isPending || !canAnswer || !defects.repeatReady}>
                   {repeatPrint.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
                   {defects.repeatWithoutOrder ? t('orderFiling.repeatWithoutOrder') : t('queue.repeatPrint')}
                 </button>

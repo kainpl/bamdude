@@ -1,5 +1,5 @@
 /**
- * The Queue page against the farm (the demo off): the rules the old page, its cards and its AutoQueue panel
+ * The Queue page against the farm: the rules the old page, its cards and its AutoQueue panel
  * kept, asked of the page that replaced them.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -55,14 +55,14 @@ function serve({ queues = [queue(1, 'Alpha')], rows = {}, auto = [] }: {
   );
 }
 
-/** The page as a viewer left it: the farm, not the demo, in the given view. */
+/** The page as a viewer left it: in the given view. */
 function openAt(url: string) {
   window.history.replaceState(null, '', url);
 }
 
 beforeEach(() => {
   vi.restoreAllMocks();
-  localStorage.setItem('queueNewPrefs', JSON.stringify({ demo: false }));
+  localStorage.setItem('queueNewPrefs', JSON.stringify({}));
   openAt('/queue');
 });
 
@@ -71,7 +71,7 @@ describe('a link into the AutoQueue (a returned job’s «see it in the AutoQueu
   // which has no rows to land on and gives way to «By printer».
   it.each([['/queue#auto-job-27', 'list'], ['/queue?view=printer#auto-job-27', 'list'], ['/queue#auto-job-27', 'timeline']])(
     'is followed once the AutoQueue’s rows arrive, at %s (left in %s)', async (url, left) => {
-      localStorage.setItem('queueNewPrefs', JSON.stringify({ demo: false, view: left }));
+      localStorage.setItem('queueNewPrefs', JSON.stringify({ view: left }));
       serve();
       openAt(url);
       const scrolledTo: string[] = [];
@@ -99,7 +99,7 @@ describe('a link into the AutoQueue (a returned job’s «see it in the AutoQueu
   );
 
   it('unfolds a folded AutoQueue to show the job', async () => {
-    localStorage.setItem('queueNewPrefs', JSON.stringify({ demo: false, collapsed: ['auto'] }));
+    localStorage.setItem('queueNewPrefs', JSON.stringify({ collapsed: ['auto'] }));
     serve({ auto: [routerRow({ id: 27, library_file_name: 'part.3mf' })] });
     openAt('/queue?view=printer#auto-job-27');
     render(<QueueNewPage />);
@@ -492,7 +492,7 @@ describe('the printers the page shows, and how', () => {
   });
 
   it('groups the sections under their tags, «No tag» last, with the tag colour on the dot', async () => {
-    localStorage.setItem('queueNewPrefs', JSON.stringify({ demo: false, printerSort: 'tag' }));
+    localStorage.setItem('queueNewPrefs', JSON.stringify({ printerSort: 'tag' }));
     serve({ queues: [lab, office] as never });
     openAt('/queue?view=printer');
     const { container } = render(<QueueNewPage />);

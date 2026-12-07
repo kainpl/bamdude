@@ -11,7 +11,6 @@ import { delay, http, HttpResponse } from 'msw';
 import { render } from '../utils';
 import { server } from '../mocks/server';
 import { QueueIssueActions } from '../../components/QueueNew/QueueIssueActions';
-import { useQueueActions } from '../../components/QueueNew/useQueueActions';
 import type { FailedEntry } from '../../components/QueueNew/model';
 import { useAuth } from '../../contexts/AuthContext';
 import { api, type PrinterQueue, type PrintQueueItem } from '../../api/client';
@@ -55,11 +54,10 @@ const GATE = 'Jobs set to wait for a successful previous print will no longer be
 let shown: ReturnType<typeof row>[];
 
 function Actions() {
-  const actions = useQueueActions();
   const entries: FailedEntry[] = shown.map((item) => ({
     kind: 'failed', key: `f${item.id}`, lane: 7, item: item as unknown as PrintQueueItem, queue,
   }));
-  return <QueueIssueActions queue={queue} entries={entries} actions={actions} />;
+  return <QueueIssueActions queue={queue} entries={entries} />;
 }
 
 /** Renders the signed-in username, so a test can wait until the permissions it asserts on are loaded. */

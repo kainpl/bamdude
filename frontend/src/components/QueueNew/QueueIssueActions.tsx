@@ -8,9 +8,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { invalidateQueueViews } from '../../utils/queryInvalidation';
 import { isStaleClaim } from '../../utils/failureText';
 import { ConfirmModal } from '../ConfirmModal';
-import { useDemoMode } from './demoMode';
 import { entryStatus, type FailedEntry } from './model';
-import type { QueueActions } from './useQueueActions';
 
 type RetrySelection = {
   ids: number[];
@@ -21,8 +19,6 @@ type RetrySelection = {
 };
 type DeleteSelection = { ids: number[]; failed: number; cancelled: number };
 
-const rowsOf = (entries: FailedEntry[]) => entries.flatMap((entry) => entry.kind === 'failedGroup' ? entry.rows : [entry]);
-
 /**
  * A printer's «Retry all» and «Remove all» for the jobs below its queue — the old card's Problems block, kept as
  * a pair of commands above those rows. Each reads the queue's rows afresh at the click, every page of them, and
@@ -31,12 +27,11 @@ const rowsOf = (entries: FailedEntry[]) => entries.flatMap((entry) => entry.kind
  * one whose execution claim went stale or one returned to the AutoQueue; Remove takes failed and cancelled rows
  * the viewer may delete — never a skipped one, which goes back to the queue rather than out of it.
  */
-export function QueueIssueActions({ queue, entries, actions }: { queue: PrinterQueue; entries: FailedEntry[]; actions: QueueActions }) {
+export function QueueIssueActions({ queue, entries }: { queue: PrinterQueue; entries: FailedEntry[] }) {
   const { t } = useTranslation();
   const { hasPermission, canModify } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
-  const demo = useDemoMode();
   const queueId = queue.id;
   const printerName = queue.printer_name ?? String(queue.printer_id);
   const [loading, setLoading] = useState<'delete' | 'retry' | null>(null);
@@ -102,9 +97,8 @@ export function QueueIssueActions({ queue, entries, actions }: { queue: PrinterQ
   });
   const retryBusy = retryRequests > 0 || retryAll.isPending || confirmRetry !== null;
 
-  // The rows as the farm has them now, every page of them (the demo: as the page has them).
+  // The rows as the farm has them now, every page of them.
   const freshRows = async (signal: AbortSignal): Promise<PrintQueueItem[]> => {
-    if (demo) return rowsOf(entries).map((row) => row.item);
     const rows: PrintQueueItem[] = [];
     let cursor: number | undefined;
     do {
@@ -184,11 +178,6 @@ export function QueueIssueActions({ queue, entries, actions }: { queue: PrinterQ
           isLoading={retryAll.isPending}
           loadingText={t('queueCard.issues.retryAllSending')}
           onConfirm={() => {
-            if (demo) {
-              confirmRetry.ids.forEach((id) => actions.retry.mutate(id));
-              setConfirmRetry(null);
-              return;
-            }
             if (retryInFlight.current) return;
             retryInFlight.current = true;
             retryAll.mutate(confirmRetry);
@@ -204,11 +193,6 @@ export function QueueIssueActions({ queue, entries, actions }: { queue: PrinterQ
           variant="danger"
           isLoading={deleteAll.isPending}
           onConfirm={() => {
-            if (demo) {
-              confirmDelete.ids.forEach((id) => actions.remove.mutate(id));
-              setConfirmDelete(null);
-              return;
-            }
             deleteAll.mutate(confirmDelete.ids);
           }}
           onCancel={() => setConfirmDelete(null)}

@@ -63,11 +63,7 @@ export interface PlateDefects {
   confirmed: boolean;
 }
 
-/**
- * `madeUp` is a print on the plate that is not the server's (the Queue page's demo): it stands in for the
- * read, which is then not made — the counters work on it, and nothing names a real run.
- */
-export function usePlateDefects(printerId: number, enabled: boolean, madeUp?: WaitingPrint): PlateDefects {
+export function usePlateDefects(printerId: number, enabled: boolean): PlateDefects {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
@@ -78,13 +74,12 @@ export function usePlateDefects(printerId: number, enabled: boolean, madeUp?: Wa
   const [flat, setFlatState] = useState(0);
   const [touched, setTouched] = useState(false);
 
-  const { data: read, isFetched: waitingRead } = useQuery({
+  const { data: waiting, isFetched: waitingRead } = useQuery({
     queryKey: ['waiting-print', printerId],
     queryFn: () => api.getWaitingPrint(printerId),
-    enabled: enabled && !madeUp,
+    enabled,
     retry: false,
   });
-  const waiting = madeUp ?? read;
   useEffect(() => {
     if (waiting && !touched) {
       setValues(Object.fromEntries(waiting.parts.map((p) => [p.id, p.defective])));
@@ -196,14 +191,7 @@ export function usePlateDefects(printerId: number, enabled: boolean, madeUp?: Wa
     },
     onError: (err: Error) => showToast(err.message, 'error'),
   });
-  // The made-up print (the demo) is recorded on the page only.
   const confirm = () => {
-    if (madeUp) {
-      setConfirmed(true);
-      setTouched(false);
-      setOpen(false);
-      return;
-    }
     if (!record.isPending) record.mutate();
   };
 

@@ -59,7 +59,7 @@ describe('farm queue read ownership', () => {
     }
   });
 
-  /** The Queue page over `count` printers, the farm's rows (not the demo). */
+  /** The Queue page over `count` printers, the farm's rows. */
   function serveFarm(count: number) {
     const reads: Array<{ queueId: string | null; status: string | null }> = [];
     let issueReads = 0;
@@ -74,7 +74,7 @@ describe('farm queue read ownership', () => {
       http.get('/api/v1/queue/issues', () => { issueReads += 1; return HttpResponse.json({ items: [], next_cursor: null }); }),
       http.get('/api/v1/auto-queue/', () => HttpResponse.json([])),
     );
-    localStorage.setItem('queueNewPrefs', JSON.stringify({ demo: false }));
+    localStorage.setItem('queueNewPrefs', JSON.stringify({}));
     window.history.replaceState(null, '', '/queue');
     return { reads, issueReads: () => issueReads };
   }

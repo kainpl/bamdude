@@ -30,9 +30,9 @@ vi.mock('../../contexts/AuthContext', async (importOriginal) => {
   };
 });
 
-/** The Queue page on the farm's rows (not its demo). */
+/** The Queue page on the farm's rows. */
 function renderQueuePage() {
-  localStorage.setItem('queueNewPrefs', JSON.stringify({ demo: false }));
+  localStorage.setItem('queueNewPrefs', JSON.stringify({}));
   window.history.replaceState(null, '', '/queue');
   return render(<QueueNewPage />);
 }

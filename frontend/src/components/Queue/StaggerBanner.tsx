@@ -1,7 +1,6 @@
 import { Fragment } from 'react';
 import { Zap, Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { StaggerState } from '../../api/client';
 import { staggerBannerShown, useStaggerState } from './staggerState';
 
 function formatDuration(seconds: number): string {
@@ -27,9 +26,9 @@ function formatDuration(seconds: number): string {
  * a wildcard printer — one with no chosen tag or location, which therefore
  * counts in every group.
  */
-export function StaggerBanner({ className = 'mb-3', demoState }: { className?: string; demoState?: StaggerState | null }) {
+export function StaggerBanner({ className = 'mb-3' }: { className?: string }) {
   const { t } = useTranslation();
-  const data = useStaggerState(demoState);
+  const data = useStaggerState();
 
   if (!data || !staggerBannerShown(data)) return null;
 

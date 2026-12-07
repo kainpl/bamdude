@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Printer as PrinterIcon, ListTodo, AlertTriangle, OctagonPause, Timer, Shuffle } from 'lucide-react';
-import { api, type FarmForecast, type PrinterQueue } from '../../api/client';
+import { api, type PrinterQueue } from '../../api/client';
 import { farmQueryResumeOptions } from '../../api/farmReadBudget';
 
 interface Props {
@@ -16,10 +16,6 @@ interface Props {
   unassignedCount: number;
   /** The AutoQueue's failed jobs: they wait for a person too. */
   autoFailedCount?: number;
-  /** Jobs waiting in the printers' queues; absent = the queues' own counts. */
-  pendingCount?: number;
-  /** A forecast given by the page (the new queue page's demo): the farm is not asked. */
-  forecast?: FarmForecast | null;
   className?: string;
 }
 
@@ -47,21 +43,19 @@ function formatDuration(totalSeconds: number): string {
   return `${minutes}m`;
 }
 
-export function QueueStatsBar({ queues, unassignedCount, autoFailedCount = 0, pendingCount, forecast: given, className = 'mb-4' }: Props) {
+export function QueueStatsBar({ queues, unassignedCount, autoFailedCount = 0, className = 'mb-4' }: Props) {
   const { t } = useTranslation();
 
   // The queue page owns the 30 s refresh; this is only a second observer.
-  const { data: served } = useQuery({
+  const { data: forecast } = useQuery({
     ...farmQueryResumeOptions,
     queryKey: ['queue-forecast'],
     queryFn: ({ signal }) => api.getQueueForecast(signal),
-    enabled: given === undefined,
   });
-  const forecast = given === undefined ? served : given;
 
   const stats = useMemo(() => {
     const printing = queues?.filter(q => q.status === 'printing').length ?? 0;
-    const pending = pendingCount ?? queues?.reduce((sum, q) => sum + q.pending_count, 0) ?? 0;
+    const pending = queues?.reduce((sum, q) => sum + q.pending_count, 0) ?? 0;
     // Stopped: the queues that take no next job until Resume — halted by an error, or paused (by its operator or by
     // itself). The rule of the card's own badge (``effective_queue_state``): an error first, then any pause.
     const error = queues?.filter(q => q.status === 'error').length ?? 0;
@@ -72,7 +66,7 @@ export function QueueStatsBar({ queues, unassignedCount, autoFailedCount = 0, pe
     const cancelled = sum(q => q.cancelled_count);
     const skipped = sum(q => q.skipped_count);
     return { printing, pending, error, paused, failed, cancelled, skipped };
-  }, [queues, pendingCount, autoFailedCount]);
+  }, [queues, autoFailedCount]);
   const split = (parts: [string, number][]) =>
     parts.filter(([, count]) => count > 0).map(([key, count]) => t(`queue.stats.split.${key}`, { count })).join(' · ') || undefined;
   const stopped = stats.error + stats.paused;

@@ -2644,28 +2644,6 @@ export default {
     cancelSeriesTitle: 'Cancel the series?',
     cancelGroupMessage: 'All copies of «{{name}}» in this group will be cancelled: {{count}}.',
     dragOtherLane: 'A job moves only within its own queue',
-    demo: {
-      toggle: 'Demo data',
-      toggleHint: 'Show made-up jobs on your real printers, to judge the page with a full farm',
-      banner: 'Demo: the jobs are made up from your archive; their commands change only this page. Printers, their states and settings are real; farm commands (pause a queue, add from the library, copy, edit) are not sent.',
-      regenerate: 'Regenerate',
-      phase: 'Phase {{n}}',
-      blocked: 'Demo: this command is not sent to the farm',
-      moveToAuto: 'Move to AutoQueue',
-      movedToAuto: 'Moved to AutoQueue',
-      reason: {
-        color: 'The required colour is not loaded.',
-        busy: 'Every printer of this model is busy.',
-        waking: 'The printer is waking up; waiting for a fresh connection.',
-        source: 'The source file is missing or unreadable. Restore access to the file and retry the job.',
-      },
-      failure: {
-        adhesionFailure: 'The model came off the plate on layer 12; the print was stopped.',
-        cloggedNozzle: 'The extruder stopped feeding: the nozzle is clogged.',
-        dispatchUploadFailed: 'The printer did not accept the file: its storage is full.',
-        filamentRunout: 'The spool ran out and no matching spool was loaded.',
-      },
-    },
     failed: {
       retry: 'Retry',
       retryAll: 'Retry all',
