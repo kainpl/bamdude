@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- **A print fails when the printer refuses to heat its chamber.** With PLA, PETG or TPU loaded anywhere on the printer (an unused AMS slot or the external spool counts), the printer refuses the chamber setpoint and never heats. Preheat used to wait out its full timeout and the soak, then start the print into a cold chamber. The dispatch now fails at once with the reason («refused to heat the chamber … low-temperature filament (PLA/PETG/TPU) is loaded»), and the heaters it switched on are switched off.
+
 ## [0.7.5] - 2026-12-06
 
 Images: `ghcr.io/kainpl/bamdude:0.7.5` / `kainpl/bamdude:0.7.5` (`:latest` tracks this release).
