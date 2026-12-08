@@ -2,7 +2,7 @@
  * Tests for the PrinterQueueWidget clear plate behavior.
  *
  * When the printer is in FINISH or FAILED state and has pending queue items,
- * the widget shows a "Clear Plate & Start Next" button instead of the
+ * the widget shows a "Clear plate" button instead of the
  * passive queue link. After clicking, it shows a confirmation state.
  */
 

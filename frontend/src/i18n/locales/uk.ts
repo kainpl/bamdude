@@ -2511,8 +2511,6 @@ export default {
     groupedQueuedWithAsks_other: 'Додано {{queued}} у {{count}} груп · запитань: {{asked}}',
     sending: 'Відправлення...',
     sendingProgress: 'Відправлення {{current}}/{{total}}...',
-    adding: 'Додавання...',
-    addingProgress: 'Додавання {{current}}/{{total}}...',
     savingProgress: 'Збереження {{current}}/{{total}}...',
     nextInQueue: 'Наступний у черзі',
     // Коли в черзі зараз ніщо не може стартувати саме: завдання, заплановане першим, або лише ручні.
@@ -2527,7 +2525,6 @@ export default {
       acknowledged: 'Збій підтверджено',
       nothingToAcknowledge: 'Жоден збій не затримував завдань на цьому принтері',
     },
-    clearPlate: 'Очистити стіл і почати наступний',
     repeatPrint: 'Повторити друк',
     clearPlateShort: 'Очистити стіл',
     repeatPrintSuccess: 'Друкуємо ще раз',
@@ -2579,7 +2576,6 @@ export default {
     },
     // Timeline view
     timeline: {
-      viewTimeline: 'Таймлайн',
       rangeLabel: 'Діапазон',
       range12h: '12г',
       range24h: '24г',
@@ -2729,13 +2725,11 @@ export default {
       drag: 'Перетягніть для зміни порядку',
     },
     issues: {
-      deleteAll: 'Видалити все ({{count}})',
       deleteAllStart: 'Видалити все…',
       retryAllStart: 'Повторити всі…',
       retryAllTitle: 'Повторити збійні та скасовані завдання',
       retryAllMessage: 'Повернути в кінець черги принтера {{printer}} завдання ({{count}}) — збійні: {{failed}}, скасовані: {{cancelled}}? Пропущені лишаться без змін. Наявні паузи й перевірки друку діють далі.',
       retryAllConfirm: 'Повторити',
-      retryAllProgress: 'Оброблено {{done}} / {{total}}',
       retryAllSending: 'Повертаємо завдання в чергу…',
       retryAllUnknown: 'Результат повтору не підтверджено. Оновіть чергу перед новою спробою.',
       retryNotAttempted: 'Не оброблено: {{count}}.',
@@ -2800,9 +2794,6 @@ export default {
       issuesLeft: 'Не прибрано: {{count}} (змінились або зникли тим часом)',
       issuesNoneRemoved: 'Нічого не прибрано — завдання змінились або зникли тим часом'
     },
-    viewCompact: 'Компактний вигляд',
-    viewExpanded: 'Розгорнутий вигляд',
-    viewAll: 'Всі елементи',
     manualStart: 'Вручну',
   },
 
@@ -2913,7 +2904,6 @@ export default {
     },
     cancelled: 'Елемент авто-черги скасовано',
     assigned: 'Елемент авто-черги призначено',
-    batchCancelled: 'Скасовано {{count}} елементів партії',
     emptyHint: 'Перетягніть нарізаний файл сюди, щоб надіслати через авто-чергу.',
     listLoading: 'Завантаження авто-черги…',
     listUnavailable: 'Не вдалося отримати список авто-черги; спроба повториться сама. Це не порожня черга.',

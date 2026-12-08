@@ -2492,8 +2492,6 @@ export default {
     groupedQueuedWithAsks_other: 'Queued {{queued}} in {{count}} groups · {{asked}} needed answering',
     sending: 'Sending...',
     sendingProgress: 'Sending {{current}}/{{total}}...',
-    adding: 'Adding...',
-    addingProgress: 'Adding {{current}}/{{total}}...',
     savingProgress: 'Saving {{current}}/{{total}}...',
     nextInQueue: 'Next in queue',
     // When nothing in the queue can start by itself now: the job due first, or only staged ones.
@@ -2508,7 +2506,6 @@ export default {
       acknowledged: 'Failure acknowledged',
       nothingToAcknowledge: 'No failure was holding jobs on this printer',
     },
-    clearPlate: 'Clear Plate & Start Next',
     repeatPrint: 'Repeat print',
     clearPlateShort: 'Clear plate',
     repeatPrintSuccess: 'Printing it again',
@@ -2556,7 +2553,6 @@ export default {
     },
     // Timeline view
     timeline: {
-      viewTimeline: 'Timeline view',
       rangeLabel: 'Range',
       range12h: '12h',
       range24h: '24h',
@@ -2704,13 +2700,11 @@ export default {
       drag: 'Drag to reorder',
     },
     issues: {
-      deleteAll: 'Delete all ({{count}})',
       deleteAllStart: 'Delete all…',
       retryAllStart: 'Retry all…',
       retryAllTitle: 'Retry failed and cancelled jobs',
       retryAllMessage: 'Return {{count}} jobs to the end of the queue for {{printer}} — failed: {{failed}}, cancelled: {{cancelled}}? Skipped jobs stay unchanged. Existing pauses and print checks still apply.',
       retryAllConfirm: 'Retry',
-      retryAllProgress: 'Processed {{done}} / {{total}}',
       retryAllSending: 'Returning jobs to the queue…',
       retryAllUnknown: 'Retry result could not be confirmed. Refresh the queue before trying again.',
       retryNotAttempted: 'Not attempted: {{count}}.',
@@ -2775,9 +2769,6 @@ export default {
       issuesLeft: '{{count}} left in place (changed or removed meanwhile)',
       issuesNoneRemoved: 'Nothing removed — the jobs changed or were removed meanwhile'
     },
-    viewCompact: 'Compact view',
-    viewExpanded: 'Expanded view',
-    viewAll: 'All items view',
     manualStart: 'Manual',
   },
 
@@ -2888,7 +2879,6 @@ export default {
     },
     cancelled: 'Auto-queue item cancelled',
     assigned: 'Auto-queue item assigned',
-    batchCancelled: '{{count}} batch items cancelled',
     emptyHint: 'Drop a sliced file here to route it via auto-queue.',
     listLoading: 'Loading the auto-queue…',
     listUnavailable: 'The auto-queue list could not be loaded; it is retried automatically. This is not an empty queue.',
