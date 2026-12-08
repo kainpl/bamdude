@@ -4695,12 +4695,15 @@ const PrinterCard = memo(function PrinterCard({
                     );
                   })()}
                   <div className="flex gap-3">
-                    {/* Cover Image */}
-                    <CoverImage
-                      url={(status.state === 'RUNNING' || status.state === 'PAUSE') ? status.cover_url : null}
-                      printName={(status.state === 'RUNNING' || status.state === 'PAUSE') ? (formatPrintName(status.subtask_name || status.current_print, status.gcode_file, t, activePlateLabel) || undefined) : undefined}
-                      paused={status.state === 'PAUSE'}
-                    />
+                    {/* Cover Image, with the printer's queue state under it */}
+                    <div className="flex w-20 flex-shrink-0 flex-col items-center gap-1.5">
+                      <CoverImage
+                        url={(status.state === 'RUNNING' || status.state === 'PAUSE') ? status.cover_url : null}
+                        printName={(status.state === 'RUNNING' || status.state === 'PAUSE') ? (formatPrintName(status.subtask_name || status.current_print, status.gcode_file, t, activePlateLabel) || undefined) : undefined}
+                        paused={status.state === 'PAUSE'}
+                      />
+                      <QueueStateBadge printerId={printer.id} />
+                    </div>
                     {/* Print Info */}
                     <div className="flex-1 min-w-0">
                       {status.current_print && (status.state === 'RUNNING' || status.state === 'PAUSE') ? (
@@ -6999,9 +7002,14 @@ const PrinterCard = memo(function PrinterCard({
         {viewMode === 'expanded' && <PrinterHASensorRow printerId={printer.id} />}
 
         {/* On S cards the queue state and archive counters share one footer.
-            The two destinations remain sibling links, never nested links. */}
+            The two destinations remain sibling links, never nested links.
+            M and L cards show the queue state under the print's cover; it
+            comes down here only when that block is not drawn (offline or
+            in maintenance). */}
         <div className={compact && (printerQueue || hasPermission('queue:read')) ? 'flex items-center gap-2 pt-2 mt-2 border-t border-bambu-dark-tertiary' : undefined}>
-          <QueueStateBadge printerId={printer.id} compact={compact} bordered={!compact} />
+          {(compact || printer.is_active === false || !status?.connected) && (
+            <QueueStateBadge printerId={printer.id} compact={compact} bordered={!compact} />
+          )}
           {printerQueue && (
             <RouterLink
               to={`/archives?printer=${printer.id}`}

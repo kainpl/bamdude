@@ -159,6 +159,27 @@ describe('PrintersPage', () => {
     }
   });
 
+  it('shows the queue state under the print cover on M cards, not in the footer', async () => {
+    server.use(
+      http.get('/api/v1/queues/', () => HttpResponse.json([{ id: 21, printer_id: 1, pending_count: 2, completed_count: 9, failed_count: 0, cancelled_count: 0 }])),
+      http.get('/api/v1/queues/status-summary', () => HttpResponse.json({ attention: 'paused', queues: [{ queue_id: 21, printer_id: 1, effective_state: 'paused' }] })),
+    );
+    const view = render(<PrintersPage />);
+    try {
+      const counter = await screen.findByRole('link', { name: /2 pending.*9 done/ });
+      const card = document.getElementById('printer-1')!;
+      await within(card).findByRole('link', { name: 'Queue: Paused' });
+      const states = within(card).getAllByRole('link', { name: 'Queue: Paused' });
+      expect(states).toHaveLength(1);
+      const column = states[0].parentElement!.parentElement!;
+      expect(column).toHaveClass('flex-col', 'w-20');
+      expect(column.firstElementChild).not.toBe(states[0].parentElement);
+      expect(counter.parentElement?.contains(states[0])).toBe(false);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('keeps a saved camera wall preference without showing it to a reader without camera rights', async () => {
     localStorage.setItem('printerPageView', 'camwall');
     server.use(http.get('/api/v1/auth/me', () => HttpResponse.json({
