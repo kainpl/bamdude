@@ -16,6 +16,6 @@ export function monitorPrinter(overrides: Partial<MonitorPrinter> = {}): Monitor
 }
 
 export function monitorSnapshot(printers = [monitorPrinter()]): MonitorSnapshot {
-  return { generated_at: '2026-09-10T14:00:00Z', view: 'printers', printers,
+  return { generated_at: '2026-09-10T14:00:00Z', view: 'printers', language: 'en', printers,
     capabilities: { queues: true, forecast: true, job_details: true, open_printer: true, open_queue: true } };
 }

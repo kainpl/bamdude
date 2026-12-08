@@ -1,4 +1,4 @@
-import type { MonitorConfig, MonitorSort, MonitorView } from './types';
+import type { MonitorConfig, MonitorLanguage, MonitorSort, MonitorView } from './types';
 
 export function isMonitorKioskLocation(): boolean {
   return typeof window !== 'undefined' && window.location.pathname === '/monitor' &&
@@ -13,6 +13,11 @@ function choice<T extends string>(value: string | undefined | null, choices: rea
   return choices.includes(value as T) ? value as T : fallback;
 }
 
+/** One of the monitor's languages, or undefined — for a window's choice and for the farm's alike. */
+export function monitorLanguage(value: string | undefined | null): MonitorLanguage | undefined {
+  return value === 'uk' || value === 'en' ? value : undefined;
+}
+
 export function readMonitorConfig(url: URL, saved: Partial<MonitorConfig> = {}): MonitorConfig {
   const p = url.searchParams;
   const get = (key: keyof MonitorConfig) => p.has(key) ? p.get(key) : String(saved[key] ?? '');
@@ -22,7 +27,7 @@ export function readMonitorConfig(url: URL, saved: Partial<MonitorConfig> = {}):
     group: choice(get('group'), ['none', 'location', 'tag'], 'none'),
     size: choice(get('size'), ['auto', '1', '2', '3', '4'], 'auto'),
     color: choice(get('color'), ['strong', 'soft'], 'strong'),
-    lang: choice(get('lang'), ['uk', 'en'], 'uk'),
+    lang: monitorLanguage(get('lang')),
     search: get('search') || '', attention: get('attention') === 'true',
   };
 }

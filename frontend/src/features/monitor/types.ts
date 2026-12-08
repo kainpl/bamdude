@@ -42,10 +42,15 @@ export interface MonitorPrinter {
 export interface MonitorSnapshot {
   generated_at: string;
   view: MonitorView;
+  /** The farm's language (settings.language). */
+  language: string;
   printers: MonitorPrinter[];
   capabilities: { queues: boolean; forecast: boolean; job_details: boolean; open_printer: boolean; open_queue: boolean };
 }
 export interface MonitorConfig {
   view: MonitorView; sort: MonitorSort; group: MonitorGroup; size: MonitorSize;
-  color: 'strong' | 'soft'; lang: 'uk' | 'en'; search: string; attention: boolean;
+  color: 'strong' | 'soft'; search: string; attention: boolean;
+  /** This window's own language choice; absent, the monitor follows the farm's. */
+  lang?: MonitorLanguage;
 }
+export type MonitorLanguage = 'uk' | 'en';

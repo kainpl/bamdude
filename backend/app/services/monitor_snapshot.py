@@ -9,11 +9,13 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, selectinload
 
+from backend.app.i18n import FALLBACK_LANG
 from backend.app.models.archive import PrintArchive
 from backend.app.models.library import LibraryFile
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
 from backend.app.models.printer_queue import PrinterQueue
+from backend.app.models.settings import Settings
 from backend.app.schemas.monitor import (
     DispatchPhase,
     MonitorCapabilities,
@@ -268,9 +270,11 @@ async def build_snapshot(
                 waiting=_waiting(head, tile, access, now) if view == "queues" else None,
             )
         out.append(tile)
+    language = await db.scalar(select(Settings.value).where(Settings.key == "language"))
     return MonitorSnapshot(
         generated_at=now,
         view=view,
+        language=language or FALLBACK_LANG,
         printers=out,
         capabilities=MonitorCapabilities(
             queues=access.queue_read,

@@ -15,6 +15,10 @@
 - **Settings is a tree beside the cards.** The tabs are gone: on the left is a tree of Settings' pages, and under each page the cards it holds (Authentication, Filament and Notifications list their former sub-tabs as pages of their own). A page opens on its own; a card scrolls the page to it, and the tree marks the card you are reading as you scroll. The cards stand in one column; on a monitor wider than Full HD (2K, 4K) the column takes the whole room beside the tree instead of leaving it empty. The search above the tree finds a setting by its name or its description, in the language you use, and lists each match under its card — choosing one opens the page, scrolls to the setting and flashes it; the words are marked on the open page too, and Enter opens the first match. An address can name a card (`/settings?tab=printing#card-queue`). On a phone the tree folds into a button that shows where you are.
 - **Printer options have their own right.** Print options, AI detection, camera recording and AMS settings now ask **Printer Options** (`printers:options`) instead of the right to edit printers, which also changes a printer's address and access code. Every group that could edit printers gets it on upgrade, so nobody loses a button; the default Operators group has it too.
 
+### Fixed
+
+- **The status monitor follows the farm's language.** It opened in Ukrainian whatever the farm's language, and once opened it kept Ukrainian for good. It now shows the language set in **Settings → General → Language and formats**, the TV included; the **UK / EN** button picks the other language for that window or TV only, and picking the farm's language again returns it to following the farm. A choice saved by an earlier version is not kept (the earlier version saved Ukrainian for everyone).
+
 ## [0.7.5] - 2026-12-06
 
 Images: `ghcr.io/kainpl/bamdude:0.7.5` / `kainpl/bamdude:0.7.5` (`:latest` tracks this release).

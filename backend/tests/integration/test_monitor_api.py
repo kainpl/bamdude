@@ -12,6 +12,7 @@ from backend.app.models.library import LibraryFile
 from backend.app.models.long_lived_token import LongLivedToken
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer_queue import PrinterQueue
+from backend.app.models.settings import Settings
 from backend.app.models.user import User
 from backend.app.services.bambu_mqtt import HMSError, PrinterState
 from backend.app.services.monitor_snapshot import MonitorAccess, build_snapshot
@@ -193,6 +194,22 @@ async def test_projection_never_substitutes_an_owned_row_for_hidden_head(db_sess
     assert result.printers[0].queue.next_job.model_dump() == {"visibility": "restricted"}
     assert result.printers[0].queue.pending_count == 2
     assert result.printers[0].queue.waiting is None
+
+
+async def test_snapshot_names_the_farm_language_for_the_tv_too(async_client, printer_factory, db_session, telemetry):
+    """A monitor without its own language choice follows the farm's — the TV has no session to read
+    settings with, so the snapshot names it; a farm that never chose reads the fallback."""
+    await printer_factory()
+    token = await _token(async_client)
+    headers = {"Authorization": f"Bearer {token['token']}"}
+    fallback = await async_client.get("/api/v1/monitor/kiosk/snapshot?view=printers", headers=headers)
+    assert fallback.json()["language"] == "en"
+    db_session.add(Settings(key="language", value="uk"))
+    await db_session.commit()
+    for path, auth in (("/api/v1/monitor/snapshot", {}), ("/api/v1/monitor/kiosk/snapshot", headers)):
+        response = await async_client.get(f"{path}?view=printers", headers=auth)
+        assert response.status_code == 200, response.text
+        assert response.json()["language"] == "uk"
 
 
 async def test_fleet_query_count_is_bounded_and_archived_is_distinct_from_maintenance(

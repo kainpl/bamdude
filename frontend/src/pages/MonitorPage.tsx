@@ -7,7 +7,7 @@ import { FilterDropdown } from '../components/FilterDropdown';
 import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
 import { ApiError } from '../api/client';
-import { readMonitorConfig, readMonitorToken } from '../features/monitor/location';
+import { monitorLanguage, readMonitorConfig, readMonitorToken } from '../features/monitor/location';
 import { useMonitorForecast, useMonitorSnapshot } from '../features/monitor/useMonitorSnapshot';
 import { MonitorTile } from '../features/monitor/MonitorTile';
 import { MonitorDetails } from '../features/monitor/MonitorDetails';
@@ -15,13 +15,23 @@ import { ElementVirtualGrid } from '../components/ElementVirtualGrid';
 import { useMountedPrinterPriority } from '../hooks/useMountedPrinterPriority';
 import { groupMonitor, sortMonitor } from '../features/monitor/sort';
 import { tileState } from '../features/monitor/state';
-import type { MonitorConfig, MonitorPrinter } from '../features/monitor/types';
+import type { MonitorConfig, MonitorLanguage, MonitorPrinter } from '../features/monitor/types';
 import '../features/monitor/monitor.css';
 
-const SETTINGS = 'bamdude-monitor-v1';
+const SETTINGS = 'bamdude-monitor-v2';
+// v1 saved its default language ('uk') with every save, so the `lang` it holds is
+// nobody's choice: the rest is carried over, the language follows the farm.
+const SETTINGS_V1 = 'bamdude-monitor-v1';
+function savedConfig(): Partial<MonitorConfig> {
+  const current = localStorage.getItem(SETTINGS);
+  if (current !== null) return JSON.parse(current);
+  const old = JSON.parse(localStorage.getItem(SETTINGS_V1) || '{}');
+  delete old.lang;
+  return old;
+}
 function initialConfig(): MonitorConfig {
   let saved = {};
-  try { if (readMonitorToken() === null) saved = JSON.parse(localStorage.getItem(SETTINGS) || '{}'); } catch { /* defaults */ }
+  try { if (readMonitorToken() === null) saved = savedConfig(); } catch { /* defaults */ }
   return readMonitorConfig(new URL(window.location.href), saved);
 }
 
@@ -56,6 +66,15 @@ export default function MonitorPage() {
   const offlineCount = printers.filter(p => !p.connected).length;
   const printingCount = printers.filter(p => p.state === 'RUNNING' && p.connected).length;
   const patch = (value: Partial<MonitorConfig>) => setConfig(old => ({ ...old, ...value }));
+  // The window's own choice, else the farm's language (settings.language) the snapshot names;
+  // until the first snapshot, the language the app was last shown in.
+  const farmLanguage = monitorLanguage(data.data?.language);
+  const language: MonitorLanguage = config.lang ?? farmLanguage ?? (i18n.language?.startsWith('uk') ? 'uk' : 'en');
+  // Picking the farm's language is no choice of the window's: it goes back to following the farm.
+  const switchLanguage = () => {
+    const next: MonitorLanguage = language === 'uk' ? 'en' : 'uk';
+    patch({ lang: next === farmLanguage ? undefined : next });
+  };
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -70,12 +89,19 @@ export default function MonitorPage() {
 
   useEffect(() => {
     const url = new URL(window.location.href);
-    for (const [key, value] of Object.entries(config)) url.searchParams.set(key, String(value));
+    for (const [key, value] of Object.entries(config)) {
+      if (value === undefined) url.searchParams.delete(key);
+      else url.searchParams.set(key, String(value));
+    }
     window.history.replaceState(null, '', url);
-    if (token === null) localStorage.setItem(SETTINGS, JSON.stringify(config));
-    void i18n.changeLanguage(config.lang);
-    document.title = `BamDude · ${i18n.t('monitor.title')} · ${i18n.t(`monitor.${config.view === 'queues' ? 'queue' : 'printers'}`)}`;
-  }, [config, token, i18n]);
+    if (token === null) { localStorage.setItem(SETTINGS, JSON.stringify(config)); localStorage.removeItem(SETTINGS_V1); }
+  }, [config, token]);
+
+  useEffect(() => {
+    const title = () => { document.title = `BamDude · ${i18n.t('monitor.title')} · ${i18n.t(`monitor.${config.view === 'queues' ? 'queue' : 'printers'}`)}`; };
+    if (i18n.language === language) title();
+    else void i18n.changeLanguage(language).then(title);
+  }, [config.view, language, i18n]);
 
   useEffect(() => {
     const node = content.current;
@@ -88,7 +114,7 @@ export default function MonitorPage() {
   }, [data.loading, data.terminal]);
 
   const filtered = useMemo(() => printers.filter(p => config.attention ? tileState(p, config.view).attention :
-    [p.name, p.model, p.location, ...p.tags].filter(Boolean).join(' ').toLocaleLowerCase(config.lang).includes(config.search.toLocaleLowerCase(config.lang))), [printers, config]);
+    [p.name, p.model, p.location, ...p.tags].filter(Boolean).join(' ').toLocaleLowerCase(language).includes(config.search.toLocaleLowerCase(language))), [printers, config, language]);
   useEffect(() => {
     if (frozen) return;
     const key = JSON.stringify(config);
@@ -153,7 +179,7 @@ export default function MonitorPage() {
         <Button size="sm" variant={config.view === 'queues' ? 'primary' : 'ghost'} aria-pressed={config.view === 'queues'} disabled={data.data?.capabilities.queues === false} onClick={() => patch({ view: 'queues' })}><ListOrdered size={16} />{t('monitor.queue')}</Button>
       </nav>
       <div className="sm-header-actions">
-        <Button size="sm" variant="ghost" onClick={() => patch({ lang: config.lang === 'uk' ? 'en' : 'uk' })} aria-label={t('monitor.language')}>{config.lang.toUpperCase()}</Button>
+        <Button size="sm" variant="ghost" onClick={switchLanguage} aria-label={t('monitor.language')}>{language.toUpperCase()}</Button>
         <Button size="sm" variant="ghost" onClick={() => setMode(resolvedMode === 'dark' ? 'light' : 'dark')} aria-label={t('monitor.theme')}><Sun size={17} /></Button>
         <Button size="sm" variant="outline" onClick={fullscreen}><Expand size={16} /><span>{t('monitor.fullscreen')}</span></Button>
       </div>
@@ -174,7 +200,7 @@ export default function MonitorPage() {
     <div className={`sm-freshness ${stale || data.error ? 'text-status-warning' : 'text-bambu-gray'}`} role="status">
       {stale || data.error ? <WifiOff size={13} /> : <Wifi size={13} />}
       <span>{terminal ? t(token !== null ? 'monitor.tokenInvalid' : data.error instanceof ApiError && data.error.status === 403 ? 'monitor.accessDenied' : 'monitor.signInRequired') :
-        stale ? t('monitor.stale') : data.error ? t('monitor.reconnecting') : data.loading ? t('monitor.loading') : t('monitor.serverUpdated', { time: new Date(data.updatedAt).toLocaleTimeString(config.lang) })}</span>
+        stale ? t('monitor.stale') : data.error ? t('monitor.reconnecting') : data.loading ? t('monitor.loading') : t('monitor.serverUpdated', { time: new Date(data.updatedAt).toLocaleTimeString(language) })}</span>
       {!terminal && <Button size="sm" variant="ghost" onClick={() => { data.retry(); if (!forecast.terminal) forecast.retry(); }} aria-label={t('monitor.retry')}><RefreshCw size={13} /></Button>}
       {frozen && <span>{t('monitor.orderHeld')}</span>}
       {(config.view === 'queues' || config.sort === 'freeAt') && forecastStale && !terminal && <span>{t('monitor.forecastUnavailable')}</span>}

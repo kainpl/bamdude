@@ -87,5 +87,7 @@ class MonitorCapabilities(BaseModel):
 class MonitorSnapshot(BaseModel):
     generated_at: MonitorTime
     view: MonitorView
+    # The farm's language (settings.language): a monitor without its own choice shows it.
+    language: str
     capabilities: MonitorCapabilities
     printers: list[MonitorPrinter]
