@@ -117,7 +117,7 @@ jobs:
         with:
           ref: ${{ env.BASE }}
       - if: needs.repin.outputs.exists == 'false'
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: node-pin-files
           path: backend/app/data
