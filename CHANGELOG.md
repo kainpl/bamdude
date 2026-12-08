@@ -22,6 +22,7 @@
 - **The status monitor follows the farm's language.** It opened in Ukrainian whatever the farm's language, and once opened it kept Ukrainian for good. It now shows the language set in **Settings → General → Language and formats**, the TV included; the **UK / EN** button picks the other language for that window or TV only, and picking the farm's language again returns it to following the farm. A choice saved by an earlier version is not kept (the earlier version saved Ukrainian for everyone).
 - **The archive's tag manager speaks Ukrainian.** The «Manage Tags» dialog of the Archives page was English only; its texts, counts and messages now follow the farm's language, and its icon buttons are named.
 - **A colour swatch shows one hint.** In the spool form, hovering a colour swatch showed the browser's hint over the themed one, and the themed one was cut off at the form's edge. Now only the themed hint shows, and it stays on screen whole.
+- **A print fails when the printer refuses to heat its chamber.** With PLA, PETG or TPU loaded anywhere on the printer (an unused AMS slot or the external spool counts), the printer refuses the chamber setpoint and never heats. Preheat used to wait out its full timeout and the soak, then start the print into a cold chamber. The dispatch now fails at once with the reason («refused to heat the chamber … low-temperature filament (PLA/PETG/TPU) is loaded»), and the heaters it switched on are switched off. Thanks to @mikeburbey for [PR #143](https://github.com/kainpl/bamdude/pull/143).
 
 ## [0.7.5] - 2026-12-06
 

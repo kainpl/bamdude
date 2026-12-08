@@ -102,6 +102,29 @@ _POLL_INTERVAL = 3.0  # seconds — frequent enough for responsive logging + can
 # 300 s, so refresh every minute, alternating the setpoint by 1 °C.
 _REFRESH_INTERVAL = 60.0  # seconds — well inside the 300 s expiry
 
+# The printer's answer to ``set_ctt`` (``bambu_mqtt._handle_set_ctt_reply``): -2 means
+# it refused because low-temperature filament (PLA/PETG/TPU) is loaded anywhere on it.
+_CHAMBER_REFUSED_ERRNO = -2
+
+
+class ChamberHeatRefused(Exception):
+    """The printer refused to heat the chamber for this print.
+
+    Raised, not logged: before this, the stage waited out ``max_wait`` on a chamber
+    that would never heat, then started the print cold, and the print's own M191
+    was refused the same way (X2D, 2026-12-07, PETG left in an AMS slot)."""
+
+
+def _raise_if_chamber_refused(printer: Printer, chamber_target: int) -> None:
+    state = printer_manager.get_status(printer.id)
+    temps = (state.temperatures or {}) if state is not None else {}
+    if temps.get("_chamber_set_errno") == _CHAMBER_REFUSED_ERRNO:
+        name = getattr(printer, "name", None) or f"printer {printer.id}"
+        raise ChamberHeatRefused(
+            f"{name} refused to heat the chamber to {chamber_target}°C: low-temperature filament "
+            "(PLA/PETG/TPU) is loaded. Unload it or mark the slot empty, then resend."
+        )
+
 
 def _refresh_targets(printer_id: int, bed_target: int, chamber_target: int, count: int) -> None:
     """Re-publish the setpoints. Odd ``count`` sends 1 °C below target, even sends the target.
@@ -366,7 +389,8 @@ async def preheat_and_soak(
     ``preheat_chamber_target_override`` (populated by ``print_scheduler._start_print``).
     ``cancel_check`` — if given — is called each poll iteration and raises to abort a
     long wait/soak when the dispatch is cancelled; that exception is allowed to
-    propagate (everything else is swallowed)."""
+    propagate, as is ``ChamberHeatRefused`` when the printer refuses the chamber
+    setpoint (everything else is swallowed)."""
     from backend.app.services.farm_startup_guard import farm_startup_guard
 
     farm_startup_guard.require()
@@ -502,6 +526,11 @@ async def preheat_and_soak(
                 logger.warning("Preheat airduct %s mode failed on printer %s: %s", desired_airduct, printer.id, exc)
 
     if do_chamber and has_heater:
+        # A refusal recorded for an earlier setpoint must not fail this one; the
+        # reply to the command below records it afresh.
+        state = printer_manager.get_status(printer.id)
+        if state is not None and state.temperatures:
+            state.temperatures.pop("_chamber_set_errno", None)
         try:
             client.set_chamber_temperature(chamber_target)
             _pinned.setdefault(printer.id, set()).add("chamber")
@@ -529,6 +558,8 @@ async def preheat_and_soak(
     while True:
         if cancel_check is not None:
             cancel_check()
+        if refresh_chamber:
+            _raise_if_chamber_refused(printer, chamber_target)
         state = printer_manager.get_status(printer.id)
         if state is None:
             logger.warning("Preheat lost state during wait on printer %s", printer.id)
@@ -600,6 +631,8 @@ async def preheat_and_soak(
         while remaining > 0:
             if cancel_check is not None:
                 cancel_check()
+            if refresh_chamber:
+                _raise_if_chamber_refused(printer, chamber_target)
             chunk = min(_POLL_INTERVAL, remaining)
             await asyncio.sleep(chunk)
             remaining -= chunk

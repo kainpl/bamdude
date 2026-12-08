@@ -516,3 +516,67 @@ async def test_cancel_check_propagates():
             options={"preheat_override": "on", "preheat_chamber_target_override": 50},
             cancel_check=_cancel,
         )
+
+
+# --- The printer refuses the chamber (errno -2) -----------------------------
+# X2D, 2026-12-07: PETG left in an AMS slot. The printer answered set_ctt with
+# errno -2 and never heated; the stage waited out max_wait and started the ABS
+# print into a cold chamber. A refusal must fail the dispatch, loudly.
+
+
+async def _run_refusal(*, stale=False, refuse_on_call=1):
+    """Run an ASA print whose chamber never reaches target. The ``refuse_on_call``-th
+    set_ctt reply records errno -2, the way ``_handle_set_ctt_reply`` does."""
+    state = _make_state(bed=60, chamber=20)
+    if stale:
+        state.temperatures["_chamber_set_errno"] = -2
+    client = _make_client()
+    calls = []
+
+    def _set_ctt(target):
+        calls.append(target)
+        if len(calls) == refuse_on_call:
+            state.temperatures["_chamber_set_errno"] = -2
+        return True
+
+    client.set_chamber_temperature = MagicMock(side_effect=_set_ctt)
+    clock = iter(range(0, 100000, 3))  # wait loop sees time advance 3 s per poll
+    loop = MagicMock()
+    loop.time = lambda: next(clock)
+    with (
+        patch.object(preheat, "_get_bool_setting", AsyncMock(return_value=True)),
+        patch.object(preheat, "_get_int_setting", AsyncMock(side_effect=lambda _d, _k, default: default)),
+        patch.object(preheat, "_get_preheat_filament_targets", AsyncMock(return_value=_TARGETS)),
+        patch.object(preheat.printer_manager, "get_client", return_value=client),
+        patch.object(preheat.printer_manager, "get_status", return_value=state),
+        patch.object(preheat.printer_manager, "get_feed_snapshot", return_value=_feed("PLA", "ASA")),
+        patch.object(preheat.asyncio, "sleep", AsyncMock()),
+        patch.object(preheat.asyncio, "get_event_loop", return_value=loop),
+    ):
+        await preheat_and_soak(
+            _make_db(), _make_printer("X2D"), _make_archive(bed_temperature=60), options={"ams_mapping": [1]}
+        )
+    return client
+
+
+@pytest.mark.asyncio
+async def test_a_refused_chamber_setpoint_fails_the_preheat():
+    with pytest.raises(preheat.ChamberHeatRefused, match=r"45°C.*PLA/PETG/TPU"):
+        await _run_refusal()
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_left_from_an_earlier_setpoint_does_not_fail_this_one():
+    """The stale -2 is cleared before the send; this setpoint is never refused, so the
+    stage runs its full wait and soak (chamber stays cold) and returns."""
+    client = await _run_refusal(stale=True, refuse_on_call=0)
+
+    assert client.set_chamber_temperature.call_args_list[0].args == (45,)
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_on_a_refresh_during_the_soak_still_fails():
+    """The 60 s refresh re-sends set_ctt; a refusal there (filament loaded mid-soak)
+    is the same refusal."""
+    with pytest.raises(preheat.ChamberHeatRefused):
+        await _run_refusal(refuse_on_call=20)
