@@ -96,7 +96,7 @@ export function CatalogFilters({
         <option value="none">{t('products.catalog.unsliced')}</option>,
       )}
       <Select
-        aria-label={t('products.catalog.readiness')}
+        aria-label={t('products.catalog.readiness')} data-hint={t('products.catalog.readiness')}
         value={values.status}
         onChange={(e) => onChange('status', catalogStatus(e.target.value))}
         className="min-w-0"

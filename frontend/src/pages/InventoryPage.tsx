@@ -2822,7 +2822,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
         <div className="w-px h-5 bg-bambu-dark-tertiary" />
 
         {/* Material dropdown chip */}
-        <Select
+        <Select aria-label={t('common.filterHint.material')} data-hint={t('common.filterHint.material')}
           value={materialFilter}
           onChange={(e) => { setMaterialFilter(e.target.value); resetPage(); }}
           tone="filter"
@@ -2835,7 +2835,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
         </Select>
 
         {/* Brand dropdown chip */}
-        <Select
+        <Select aria-label={t('common.filterHint.brand')} data-hint={t('common.filterHint.brand')}
           value={brandFilter}
           onChange={(e) => { setBrandFilter(e.target.value); resetPage(); }}
           tone="filter"
@@ -2851,7 +2851,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
             by resolved colour name. Only render once at least one active spool
             has a resolvable colour (or a colour is already selected). */}
         {(uniqueColors.length > 0 || colorFilter) && (
-          <Select
+          <Select aria-label={t('common.filterHint.colour')} data-hint={t('common.filterHint.colour')}
             value={colorFilter}
             onChange={(e) => { setColorFilter(e.target.value); resetPage(); }}
             tone="filter"
@@ -2867,7 +2867,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
         {/* Category dropdown chip (#729) — only render once at least one
             spool carries a category, otherwise it's noise. */}
         {(uniqueCategories.length > 0 || categoryFilter) && (
-          <Select
+          <Select aria-label={t('common.filterHint.category')} data-hint={t('common.filterHint.category')}
             value={categoryFilter}
             onChange={(e) => { setCategoryFilter(e.target.value); resetPage(); }}
             tone="filter"
@@ -2892,7 +2892,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
             onChange={(e) => { setMaterialNumberFilter(e.target.value); resetPage(); }}
             tone="filter"
             active={!!materialNumberFilter}
-            aria-label={t('inventory.materialNumber')}
+            aria-label={t('inventory.materialNumber')} data-hint={t('inventory.materialNumber')}
           >
             <option value="">{t('inventory.materialNumber')}</option>
             {withCurrentValue(uniqueMaterialNumbers, materialNumberFilter === '__none__' ? '' : materialNumberFilter).map((n) => (
@@ -2906,7 +2906,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
             least one spool carries a storage location, otherwise it's
             noise (matches the category chip pattern). */}
         {(storageLocations.length > 0 || storageLocationFilter) && (
-          <Select
+          <Select aria-label={t('common.filterHint.storage')} data-hint={t('common.filterHint.storage')}
             value={storageLocationFilter}
             onChange={(e) => { setStorageLocationFilter(e.target.value); }}
             tone="filter"
@@ -2933,7 +2933,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
         {/* `|| spoolFilter` — a restored filter whose catalog entry is gone
             must still have a chip to clear it from. */}
         {(uniqueSpoolCatalogIds.length > 0 || spoolFilter) && (
-          <Select
+          <Select aria-label={t('common.filterHint.spool')} data-hint={t('common.filterHint.spool')}
             value={spoolFilter}
             onChange={(e) => { setSpoolFilter(e.target.value); resetPage(); }}
             tone="filter"

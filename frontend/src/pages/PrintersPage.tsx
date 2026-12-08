@@ -1412,12 +1412,15 @@ function ToolbarDropdown<T extends string>({
   onChange,
   fullWidth = false,
   inactive = false,
+  hint,
 }: {
   value: T;
   options: ToolbarDropdownOption<T>[];
   onChange: (value: T) => void;
   fullWidth?: boolean;
   inactive?: boolean;
+  /** What the control filters or sorts by, shown on hover — the button shows only the choice. */
+  hint?: string;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -1468,6 +1471,7 @@ function ToolbarDropdown<T extends string>({
         onClick={() => setIsOpen((open) => !open)}
         aria-expanded={isOpen && !inactive}
         aria-controls={isOpen && !inactive ? listId : undefined}
+        data-hint={hint}
         className={`h-8 px-2 rounded-lg border bg-bambu-dark border-bambu-dark-tertiary text-white text-sm font-medium transition-colors hover:bg-bambu-dark-tertiary focus:outline-none focus:border-bambu-green flex items-center justify-between gap-2 ${fullWidth ? 'w-full' : 'min-w-28'}`}
       >
         <span className="truncate">{selectedOption?.label}</span>
@@ -10843,6 +10847,7 @@ export function PrintersPage() {
         <ToolbarDropdown
           value={statusFilter}
           onChange={handleStatusFilterChange}
+          hint={t('common.filterHint.status')}
           fullWidth={inMenu}
           inactive={!inMenu && compactToolbar}
           options={STATUS_FILTER_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}
@@ -10854,6 +10859,7 @@ export function PrintersPage() {
         <ToolbarDropdown
           value={locationFilter}
           onChange={handleLocationFilterChange}
+          hint={t('common.filterHint.location')}
           fullWidth={inMenu}
           inactive={!inMenu && compactToolbar}
           options={[
@@ -10878,6 +10884,7 @@ export function PrintersPage() {
         type="button"
         onClick={toggleHideDisconnected}
         aria-pressed={hideDisconnected}
+        data-hint={t('common.filterHint.hideOffline')}
         className={`h-8 px-2 rounded-lg border text-sm font-medium transition-colors ${inMenu ? 'w-full' : ''} ${
           hideDisconnected
             ? 'bg-bambu-green border-bambu-green text-white'
@@ -10896,6 +10903,7 @@ export function PrintersPage() {
         <ToolbarDropdown<SortOption>
           value={sortBy}
           onChange={handleSortChange}
+          hint={t('common.filterHint.sortBy')}
           fullWidth={inMenu}
           inactive={!inMenu && compactToolbar}
           options={SORT_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}

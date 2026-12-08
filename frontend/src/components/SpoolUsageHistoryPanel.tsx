@@ -480,7 +480,7 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
 
         <div className="w-px h-5 bg-bambu-dark-tertiary" />
 
-        <Select
+        <Select aria-label={t('common.filterHint.printer')} data-hint={t('common.filterHint.printer')}
           tone="filter"
           active={printerId !== ''}
           value={printerId}
@@ -495,7 +495,7 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
           ))}
         </Select>
 
-        <Select
+        <Select aria-label={t('common.filterHint.material')} data-hint={t('common.filterHint.material')}
           tone="filter"
           active={material !== ''}
           value={material}
@@ -507,7 +507,7 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
           ))}
         </Select>
 
-        <Select
+        <Select aria-label={t('common.filterHint.brand')} data-hint={t('common.filterHint.brand')}
           tone="filter"
           active={brand !== ''}
           value={brand}

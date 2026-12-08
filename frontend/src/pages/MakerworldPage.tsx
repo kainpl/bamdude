@@ -1028,7 +1028,7 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
                 className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:border-bambu-green focus:outline-none"
               />
             </div>
-            <Select
+            <Select aria-label={t('common.filterHint.sortBy')} data-hint={t('common.filterHint.sortBy')}
               className="min-w-[10rem]"
               value={historySortBy}
               onChange={(e) => setHistorySortBy(e.target.value as typeof historySortBy)}

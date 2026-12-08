@@ -3853,7 +3853,7 @@ export function FileManagerPage() {
               {/* Type filter */}
               <Select
                 value={filterType}
-                aria-label={t('common.type')}
+                aria-label={t('common.type')} data-hint={t('common.type')}
                 onChange={(e) => setFilterType(e.target.value)}
                 className="min-w-[9rem]"
               >
@@ -3870,7 +3870,7 @@ export function FileManagerPage() {
               <button
                 type="button"
                 onClick={() => setUnprintedOnly((on) => !on)}
-                aria-pressed={unprintedOnly}
+                aria-pressed={unprintedOnly} data-hint={t('common.filterHint.unprinted')}
                 className={`h-9 px-3 text-sm rounded-lg border transition-colors ${
                   unprintedOnly
                     ? 'bg-bambu-green/20 border-bambu-green text-bambu-green'
@@ -3890,7 +3890,7 @@ export function FileManagerPage() {
                   className="w-40"
                   value={filterUsername}
                   onChange={(e) => setFilterUsername(e.target.value)}
-                  aria-label={t('fileManager.filterByUser')}
+                  aria-label={t('fileManager.filterByUser')} data-hint={t('fileManager.filterByUser')}
                 >
                   <option value="">{t('fileManager.allUsers')}</option>
                   {users?.map((user) => (
@@ -3910,7 +3910,7 @@ export function FileManagerPage() {
 
               {/* Sort - pushed to far right via ml-auto */}
               <div className="flex items-center gap-1 ml-auto">
-                <Select
+                <Select aria-label={t('common.filterHint.sortBy')} data-hint={t('common.filterHint.sortBy')}
                   value={sortField}
                   onChange={(e) => {
                     const newField = e.target.value as SortField;

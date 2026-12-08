@@ -73,7 +73,7 @@ export function TagFilterMenu({ tags, selected, onChange, fullWidth, inactive = 
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open && !inactive}
         aria-controls={open && !inactive ? listId : undefined}
-        aria-haspopup="true"
+        aria-haspopup="true" data-hint={t('common.filterHint.tags')}
         className={`h-8 px-2 rounded-lg border text-sm font-medium transition-colors inline-flex items-center gap-1.5 ${fullWidth ? 'w-full' : ''} ${
           selected.length > 0
             ? 'bg-bambu-green border-bambu-green text-white'

@@ -147,7 +147,7 @@ export function MaintenanceToolbar({
     const fullWidth = inMenu ? 'w-full' : '';
     return (
       <>
-        <Select
+        <Select aria-label={t('common.filterHint.status')} data-hint={t('common.filterHint.status')}
           size="sm"
           className={fullWidth}
           value={statusFilter}
@@ -160,7 +160,7 @@ export function MaintenanceToolbar({
         </Select>
 
         {availableLocations.length > 0 && (
-          <Select
+          <Select aria-label={t('common.filterHint.location')} data-hint={t('common.filterHint.location')}
             size="sm"
             className={fullWidth}
             value={locationFilter}
@@ -179,7 +179,7 @@ export function MaintenanceToolbar({
         <button
           type="button"
           onClick={onHideOfflineToggle}
-          aria-pressed={hideOffline}
+          aria-pressed={hideOffline} data-hint={t('common.filterHint.hideOffline')}
           className={`h-8 px-2 rounded-lg border text-sm font-medium transition-colors ${fullWidth} ${
             hideOffline
               ? 'bg-bambu-green border-bambu-green text-white'
@@ -196,7 +196,7 @@ export function MaintenanceToolbar({
     const fullWidth = inMenu ? 'w-full' : '';
     return (
       <div className={`flex items-center gap-1 ${fullWidth}`}>
-        <Select
+        <Select aria-label={t('common.filterHint.sortBy')} data-hint={t('common.filterHint.sortBy')}
           size="sm"
           className={inMenu ? 'flex-1' : ''}
           value={sortBy}

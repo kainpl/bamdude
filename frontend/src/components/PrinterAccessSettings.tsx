@@ -153,7 +153,7 @@ export function PrinterAccessSettings({ initialPrinterId = null }: { initialPrin
         size="sm"
         value={locationFilter}
         onChange={(e) => setLocationFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-        aria-label={t('settings.printerAccess.filterLocation')}
+        aria-label={t('settings.printerAccess.filterLocation')} data-hint={t('settings.printerAccess.filterLocation')}
       >
         <option value="all">{t('settings.printerAccess.allLocations')}</option>
         {locations.map((loc) => (
@@ -166,7 +166,7 @@ export function PrinterAccessSettings({ initialPrinterId = null }: { initialPrin
         size="sm"
         value={modelFilter}
         onChange={(e) => setModelFilter(e.target.value)}
-        aria-label={t('settings.printerAccess.filterModel')}
+        aria-label={t('settings.printerAccess.filterModel')} data-hint={t('settings.printerAccess.filterModel')}
       >
         <option value="all">{t('settings.printerAccess.allModels')}</option>
         {models.map((m) => (

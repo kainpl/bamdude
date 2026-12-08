@@ -127,7 +127,7 @@ describe('TagManagementModal', () => {
         expect(screen.getByText('functional')).toBeInTheDocument();
       });
 
-      const sortSelect = screen.getByDisplayValue('Sort by Count');
+      const sortSelect = screen.getByRole('combobox', { name: 'Sort by' });
       await user.selectOptions(sortSelect, 'name');
 
       await waitFor(() => {

@@ -170,14 +170,14 @@ export function SensorsSection({ adoptDevice, onAdoptHandled }: Props) {
         <p className="text-sm text-bambu-gray">{t('sensorSettings.empty')}</p>}
       {(sensors.length > 0 || groups.length > 0) &&
         <div className="mb-3 flex flex-wrap gap-2">
-          <Select aria-label={t('sensorSettings.sourceFilter')} value={sourceFilter}
+          <Select aria-label={t('sensorSettings.sourceFilter')} data-hint={t('sensorSettings.sourceFilter')} value={sourceFilter}
             onChange={event => setSourceFilter(event.target.value as typeof sourceFilter)}
             size="sm" tone="raised">
             <option value="all">{t('sensorSettings.allSources')}</option>
             <option value="zigbee">Zigbee</option>
             <option value="ha">Home Assistant</option>
           </Select>
-          <Select aria-label={t('sensorSettings.targetFilter')} value={targetFilter}
+          <Select aria-label={t('sensorSettings.targetFilter')} data-hint={t('sensorSettings.targetFilter')} value={targetFilter}
             onChange={event => setTargetFilter(event.target.value as typeof targetFilter)}
             size="sm" tone="raised">
             <option value="all">{t('sensorSettings.allTargets')}</option>

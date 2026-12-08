@@ -3654,7 +3654,7 @@ export function ArchivesPage() {
             </div>
             <div className="flex items-center gap-2 flex-shrink-0 md:flex-shrink md:flex-1 md:min-w-0">
               <Filter className="w-4 h-4 text-bambu-gray hidden md:block flex-shrink-0" />
-              <Select
+              <Select aria-label={t('common.filterHint.printer')} data-hint={t('common.filterHint.printer')}
                 className="w-full"
                 value={filterPrinter || ''}
                 onChange={(e) => {
@@ -3674,7 +3674,7 @@ export function ArchivesPage() {
             </div>
             <div className="flex items-center gap-2 flex-shrink-0 md:flex-shrink md:flex-1 md:min-w-0">
               <Package className="w-4 h-4 text-bambu-gray hidden md:block flex-shrink-0" />
-              <Select
+              <Select aria-label={t('common.filterHint.material')} data-hint={t('common.filterHint.material')}
                 className="w-full"
                 value={filterMaterial || ''}
                 onChange={(e) => {
@@ -3748,7 +3748,7 @@ export function ArchivesPage() {
             {uniqueTags.length > 0 && (
               <div className="flex items-center gap-2 flex-shrink-0">
                 <Tag className="w-4 h-4 text-bambu-gray hidden md:block" />
-                <Select
+                <Select aria-label={t('common.filterHint.tag')} data-hint={t('common.filterHint.tag')}
                   value={filterTag || ''}
                   onChange={(e) => { setFilterTag(e.target.value || null); setPage(1); }}
                 >
@@ -3847,7 +3847,7 @@ export function ArchivesPage() {
                   <Select
                     className="min-w-[7rem]"
                     value={sortField}
-                    aria-label={t('archives.list.sortBy')}
+                    aria-label={t('archives.list.sortBy')} data-hint={t('archives.list.sortBy')}
                     onChange={(e) => setSortField(e.target.value as SortField)}
                   >
                     <option value="date">{t('common.date')}</option>

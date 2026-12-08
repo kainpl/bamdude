@@ -130,7 +130,7 @@ function TabJournal() {
   const productFilter = (
     <div className="flex items-center gap-2">
       <Select
-        aria-label={t('stock.page.filterProduct')}
+        aria-label={t('stock.page.filterProduct')} data-hint={t('stock.page.filterProduct')}
         value={productId ?? ''}
         onChange={(e) => setExtra('product', e.target.value)}
       >

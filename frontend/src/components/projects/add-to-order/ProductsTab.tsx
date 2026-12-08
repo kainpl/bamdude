@@ -132,7 +132,7 @@ export function ProductsTab({
         <Select
           tone="filter"
           active={category !== ''}
-          aria-label={t('products.catalog.categories')}
+          aria-label={t('products.catalog.categories')} data-hint={t('products.catalog.categories')}
           value={category}
           onChange={(e) => {
             setCategory(e.target.value);
@@ -150,7 +150,7 @@ export function ProductsTab({
         <Select
           tone="filter"
           active={model !== ''}
-          aria-label={t('products.catalog.model')}
+          aria-label={t('products.catalog.model')} data-hint={t('products.catalog.model')}
           value={model}
           onChange={(e) => {
             setModel(e.target.value);

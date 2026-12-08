@@ -418,7 +418,7 @@ export function ColorCatalogSettings() {
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <Select
+          <Select aria-label={t('common.filterHint.manufacturer')} data-hint={t('common.filterHint.manufacturer')}
             value={filterManufacturer}
             onChange={(e) => setFilterManufacturer(e.target.value)}
           >

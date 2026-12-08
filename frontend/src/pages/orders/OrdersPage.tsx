@@ -207,7 +207,7 @@ export function OrdersPage() {
         <ListSearchBox value={typed} onChange={setTyped} placeholder={t('orders.list.searchPlaceholder')} inputRef={searchRef} />
 
         <Select
-          aria-label={t('orders.list.customerFilter')}
+          aria-label={t('orders.list.customerFilter')} data-hint={t('orders.list.customerFilter')}
           value={customerId ?? ''}
           onChange={(e) => setExtra('customer', e.target.value)}
         >

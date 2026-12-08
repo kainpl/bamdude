@@ -387,7 +387,7 @@ export function ForecastPanel({ spoolmanMode = false }: { spoolmanMode?: boolean
         )}
 
         {/* Material filter */}
-        <Select
+        <Select aria-label={t('common.filterHint.material')} data-hint={t('common.filterHint.material')}
           tone="filter"
           active={!!materialFilter}
           value={materialFilter}
@@ -398,7 +398,7 @@ export function ForecastPanel({ spoolmanMode = false }: { spoolmanMode?: boolean
         </Select>
 
         {/* Brand filter */}
-        <Select
+        <Select aria-label={t('common.filterHint.brand')} data-hint={t('common.filterHint.brand')}
           tone="filter"
           active={!!brandFilter}
           value={brandFilter}

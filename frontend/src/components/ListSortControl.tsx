@@ -35,7 +35,7 @@ export function ListSortControl({
       <Select
         className="min-w-[7rem]"
         value={key}
-        aria-label={t('list.sort.label')}
+        aria-label={t('list.sort.label')} data-hint={t('list.sort.label')}
         onChange={(e) => {
           const picked = options.find((o) => o.key === e.target.value);
           onChange(`${e.target.value}-${picked?.descFirst ? 'desc' : 'asc'}`);

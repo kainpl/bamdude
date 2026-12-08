@@ -1426,7 +1426,7 @@ function HistorySection({ t, printerId }: { t: (key: string, opts?: Record<strin
             ))}
           </Select>
           <span className="hidden sm:inline">{t('common.show')}:</span>
-          <Select
+          <Select aria-label={t('common.filterHint.perPage')} data-hint={t('common.filterHint.perPage')}
             size="sm"
             className="w-16 text-center"
             value={perPage}

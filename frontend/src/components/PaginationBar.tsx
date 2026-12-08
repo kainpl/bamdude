@@ -101,7 +101,7 @@ export function PaginationBar({
           tone="raised"
           value={perPage}
           onChange={(e) => onPerPageChange(Number(e.target.value))}
-          aria-label={t('common.show')}
+          aria-label={t('common.show')} data-hint={t('common.filterHint.perPage')}
         >
           {perPageOptions.map((n) => (
             <option key={n} value={n}>

@@ -1367,7 +1367,7 @@ export function KProfilesView() {
         </div>
         {isDualNozzle && (
           <div className="w-36">
-            <Select
+            <Select aria-label={t('common.filterHint.extruder')} data-hint={t('common.filterHint.extruder')}
               className="w-full"
               value={extruderFilter}
               onChange={(e) => setExtruderFilter(e.target.value as ExtruderFilter)}
@@ -1400,7 +1400,7 @@ export function KProfilesView() {
             so the control has nothing to offer. */}
         {supportsFlowType && (
           <div className="w-32">
-            <Select
+            <Select aria-label={t('common.filterHint.flow')} data-hint={t('common.filterHint.flow')}
               className="w-full"
               value={flowTypeFilter}
               onChange={(e) => setFlowTypeFilter(e.target.value as FlowTypeFilter)}
@@ -1412,7 +1412,7 @@ export function KProfilesView() {
           </div>
         )}
         <div className="w-32">
-          <Select
+          <Select aria-label={t('common.filterHint.sortBy')} data-hint={t('common.filterHint.sortBy')}
             className="w-full"
             value={sortOption}
             onChange={(e) => setSortOption(e.target.value as SortOption)}
