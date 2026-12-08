@@ -18,6 +18,7 @@
 ### Fixed
 
 - **The status monitor follows the farm's language.** It opened in Ukrainian whatever the farm's language, and once opened it kept Ukrainian for good. It now shows the language set in **Settings → General → Language and formats**, the TV included; the **UK / EN** button picks the other language for that window or TV only, and picking the farm's language again returns it to following the farm. A choice saved by an earlier version is not kept (the earlier version saved Ukrainian for everyone).
+- **A colour swatch shows one hint.** In the spool form, hovering a colour swatch showed the browser's hint over the themed one, and the themed one was cut off at the form's edge. Now only the themed hint shows, and it stays on screen whole.
 
 ## [0.7.5] - 2026-12-06
 

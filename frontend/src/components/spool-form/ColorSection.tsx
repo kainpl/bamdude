@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, type CSSProperties } from 'react';
 import { Search, Clock, ChevronDown, ChevronUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ColorSectionProps, CatalogDisplayColor } from './types';
 import { QUICK_COLORS, ALL_COLORS } from './constants';
 import { getSwatchStyle } from '../../utils/colors';
+import { AnchoredHint } from '../AnchoredHint';
 
 export function ColorSection({
   formData,
@@ -218,17 +219,12 @@ export function ColorSection({
           </div>
           <div className="flex flex-wrap gap-1.5">
             {recentColors.map(color => (
-              <button
+              <ColorSwatch
                 key={color.hex}
-                type="button"
-                onClick={() => selectColor(color.hex, color.name)}
-                className={`w-6 h-6 rounded border-2 transition-all hover:scale-110 ${
-                  isSelected(color.hex)
-                    ? 'border-bambu-green ring-1 ring-bambu-green/30 scale-110'
-                    : 'border-bambu-dark-tertiary'
-                }`}
+                label={color.name}
+                selected={isSelected(color.hex)}
                 style={swatchStyle(color.hex)}
-                title={color.name}
+                onClick={() => selectColor(color.hex, color.name)}
               />
             ))}
           </div>
@@ -256,35 +252,22 @@ export function ColorSection({
           </span>
           <div className="flex flex-wrap gap-1.5">
             {catalogSearchResults.map(color => (
-              <button
+              <ColorSwatch
                 key={`${color.hex}-${color.name}-${color.manufacturer ?? ''}`}
-                type="button"
-                onClick={() => selectColor(color.hex, color.name, {
-                  extraColors: color.extra_colors ?? null,
-                  effectType: color.effect_type ?? null,
-                })}
-                className={`w-6 h-6 rounded border-2 transition-all hover:scale-110 hover:z-20 relative group ${
-                  isSelected(color.hex)
-                    ? 'border-bambu-green ring-1 ring-bambu-green/30 scale-110'
-                    : 'border-bambu-dark-tertiary'
-                }`}
-                style={swatchStyle(color.hex)}
-                title={
+                label={
                   color.manufacturer && color.material
                     ? `${color.name} (${color.manufacturer} - ${color.material})`
                     : color.manufacturer
                     ? `${color.name} (${color.manufacturer})`
                     : color.name
                 }
-              >
-                <span className="absolute -bottom-7 left-1/2 -translate-x-1/2 px-2 py-0.5 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded text-xs whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-20 shadow-lg text-white">
-                  {color.manufacturer && color.material
-                    ? `${color.name} (${color.manufacturer} - ${color.material})`
-                    : color.manufacturer
-                    ? `${color.name} (${color.manufacturer})`
-                    : color.name}
-                </span>
-              </button>
+                selected={isSelected(color.hex)}
+                style={swatchStyle(color.hex)}
+                onClick={() => selectColor(color.hex, color.name, {
+                  extraColors: color.extra_colors ?? null,
+                  effectType: color.effect_type ?? null,
+                })}
+              />
             ))}
             {catalogSearchResults.length === 0 && (
               <p className="text-sm text-bambu-gray py-1">{t('inventory.noColorsFound')}</p>
@@ -312,22 +295,13 @@ export function ColorSection({
           </div>
           <div className="flex flex-wrap gap-1.5">
             {filteredFallbackColors.map(color => (
-              <button
+              <ColorSwatch
                 key={color.hex}
-                type="button"
-                onClick={() => selectColor(color.hex, color.name)}
-                className={`w-6 h-6 rounded border-2 transition-all hover:scale-110 hover:z-20 relative group ${
-                  isSelected(color.hex)
-                    ? 'border-bambu-green ring-1 ring-bambu-green/30 scale-110'
-                    : 'border-bambu-dark-tertiary'
-                }`}
+                label={color.name}
+                selected={isSelected(color.hex)}
                 style={swatchStyle(color.hex)}
-                title={color.name}
-              >
-                <span className="absolute -bottom-7 left-1/2 -translate-x-1/2 px-2 py-0.5 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded text-xs whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-20 shadow-lg text-white">
-                  {color.name}
-                </span>
-              </button>
+                onClick={() => selectColor(color.hex, color.name)}
+              />
             ))}
             {filteredFallbackColors.length === 0 && (
               <p className="text-sm text-bambu-gray py-1">{t('inventory.noColorsFound')}</p>
@@ -411,5 +385,32 @@ export function ColorSection({
         </div>
       </div>
     </div>
+  );
+}
+
+/** One colour swatch: its name is the themed hint (never also the browser's `title`)
+ *  and the button's accessible name. */
+function ColorSwatch({ label, selected, style, onClick }: {
+  label: string; selected: boolean; style: CSSProperties; onClick: () => void;
+}) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [hinted, setHinted] = useState(false);
+  return (
+    <button
+      ref={setAnchor}
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      onMouseEnter={() => setHinted(true)}
+      onMouseLeave={() => setHinted(false)}
+      onFocus={() => setHinted(true)}
+      onBlur={() => setHinted(false)}
+      className={`w-6 h-6 rounded border-2 transition-all hover:scale-110 ${
+        selected ? 'border-bambu-green ring-1 ring-bambu-green/30 scale-110' : 'border-bambu-dark-tertiary'
+      }`}
+      style={style}
+    >
+      {hinted && <AnchoredHint anchor={anchor} text={label} />}
+    </button>
   );
 }
