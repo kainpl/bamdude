@@ -38,7 +38,7 @@ describe('ListViewToggle', () => {
     expect(screen.getByRole('group', { name: 'Display' })).toBeInTheDocument();
     const unavailable = screen.getByRole('button', { name: 'Table' });
     expect(unavailable).toBeDisabled();
-    expect(unavailable).toHaveAttribute('title', 'No access');
+    expect(unavailable).toHaveAttribute('data-hint', 'No access');
     await user.click(unavailable);
     unavailable.focus();
     await user.keyboard('{Enter} ');

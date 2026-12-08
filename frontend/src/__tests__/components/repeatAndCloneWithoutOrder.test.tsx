@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, findByHint } from '../utils';
 import { server } from '../mocks/server';
 import { PrinterQueueWidget } from '../../components/PrinterQueueWidget';
 import { QueueNewPage } from '../../pages/QueueNewPage';
@@ -266,7 +266,7 @@ describe('«Clone» of a queue row under an order', () => {
 
   async function clone(label: RegExp) {
     renderQueuePage();
-    fireEvent.click(await screen.findByTitle(label));
+    fireEvent.click(await findByHint(label));
     await waitFor(() => expect(cloned).not.toBeNull());
   }
 

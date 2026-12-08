@@ -47,7 +47,7 @@ export function ListViewToggle<V extends string>({
           aria-disabled={disabled || undefined}
           aria-pressed={value === mode}
           aria-label={optionLabel}
-          title={disabled ? (hint ?? optionLabel) : optionLabel}
+          data-hint={disabled ? (hint ?? optionLabel) : optionLabel}
           onClick={() => onChange(mode)}
           className={`flex items-center gap-1.5 px-3 font-medium transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white disabled:opacity-40 disabled:cursor-not-allowed ${inMenu ? 'min-h-8 w-full text-left' : 'h-full'} ${value === mode ? 'bg-bambu-green text-white' : 'text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary'}`}
         >

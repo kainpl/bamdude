@@ -176,7 +176,7 @@ export function QueueTimeline({
     <div className="rounded-lg border border-bambu-dark-tertiary bg-bambu-dark-secondary" data-testid="queue-timeline">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-bambu-dark-tertiary p-2">
         <label className="flex cursor-pointer items-center gap-2 text-xs text-bambu-gray-light"
-          title={t('queueNew.timeline.autoForecastHint')}>
+          data-hint={t('queueNew.timeline.autoForecastHint')}>
           <input type="checkbox" checked={autoForecast} onChange={onToggleAutoForecast}
             className="accent-bambu-green" data-testid="timeline-auto-forecast" />
           <Sparkles className="h-3.5 w-3.5 text-bambu-green" />
@@ -323,7 +323,7 @@ function Bar({ bar, start, finish, windowStart, windowEnd, pxPerMs, trackWidth, 
   if (finish == null) style.maskImage = 'linear-gradient(to right, black 60%, transparent)';
   return (
     <div role={onClick ? 'button' : undefined} onClick={onClick} onContextMenu={onContextMenu}
-      title={lines.join('\n')}
+      data-hint={lines.join('\n')}
       data-testid={forecast ? `timeline-auto-${bar.auto_item_id}` : `timeline-row-${bar.queue_item_id ?? 'running'}`}
       className={`absolute top-1.5 bottom-1.5 flex items-center overflow-hidden rounded border px-1.5 text-[11px] text-white ${tone} ${bar.exact ? '' : 'opacity-60'} ${onClick ? 'cursor-pointer' : ''}`}
       style={style}>

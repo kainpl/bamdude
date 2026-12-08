@@ -17,7 +17,7 @@ export function PrinterLaneLink({ printerId, name }: { printerId: number | null 
   );
   if (printerId == null) return <span className="inline-flex items-center gap-1 text-bambu-gray-light">{label}</span>;
   return (
-    <Link to={`/#printer-${printerId}`} title={t('queueCard.goToPrinter')} data-testid="queue-row-printer-link"
+    <Link to={`/#printer-${printerId}`} data-hint={t('queueCard.goToPrinter')} data-testid="queue-row-printer-link"
       // The row around it selects and drags; following the link does neither.
       onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}
       className="inline-flex items-center gap-1 text-bambu-gray-light hover:text-bambu-green hover:underline">

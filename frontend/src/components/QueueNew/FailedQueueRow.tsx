@@ -78,7 +78,7 @@ function Actions({ items, actions, all = false }: { items: PrintQueueItem[]; act
       {canUpdate && offered.length > 0 && (
         <button type="button" disabled={actions.busy || ids.length === 0} onClick={() => ids.forEach(send)}
           className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-bambu-green hover:bg-bambu-green/10 disabled:opacity-40"
-          title={plateFirst ? t('queueCard.actions.answerPlateFirst') : label}>
+          data-hint={plateFirst ? t('queueCard.actions.answerPlateFirst') : label}>
           {skipped ? <Undo2 className="h-3.5 w-3.5" /> : <RotateCcw className="h-3.5 w-3.5" />}
           {label}
         </button>
@@ -86,7 +86,7 @@ function Actions({ items, actions, all = false }: { items: PrintQueueItem[]; act
       {canRemove && (
         <button type="button" disabled={actions.busy} onClick={() => items.forEach((item) => actions.remove.mutate(item.id))}
           className="rounded p-1.5 text-bambu-gray hover:bg-red-500/10 hover:text-red-500 disabled:opacity-40"
-          title={t(all ? 'queueNew.failed.removeAll' : 'queueNew.failed.remove')} aria-label={t(all ? 'queueNew.failed.removeAll' : 'queueNew.failed.remove')}>
+          data-hint={t(all ? 'queueNew.failed.removeAll' : 'queueNew.failed.remove')} aria-label={t(all ? 'queueNew.failed.removeAll' : 'queueNew.failed.remove')}>
           <Trash2 className="h-4 w-4" />
         </button>
       )}
@@ -131,7 +131,7 @@ export function FailedQueueRow({ row, actions, timeFormat, showLane, nested = fa
       <Thumb row={row} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-semibold text-white" title={rowName(item)}>{rowName(item)}</span>
+          <span className="truncate text-sm font-semibold text-white" data-hint={rowName(item)}>{rowName(item)}</span>
           {shownTag && <BatchTag label={shownTag} color={tone.accent} />}
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-bambu-gray">
@@ -170,7 +170,7 @@ function FailedGroupRow({ group, actions, timeFormat, showLane }: { group: Faile
     <div className={`rounded-lg border ${tone.border} ${tone.fill}`} style={{ borderLeft: `3px solid ${tone.accent}` }}>
       <div className="flex items-center gap-2 px-2 py-1.5">
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex shrink-0 items-center text-bambu-gray hover:text-white"
-          title={open ? t('queueCard.batch.collapse') : t('queueCard.batch.expand')}>
+          data-hint={open ? t('queueCard.batch.collapse') : t('queueCard.batch.expand')} aria-label={open ? t('queueCard.batch.collapse') : t('queueCard.batch.expand')}>
           {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         </button>
         <Thumb row={head} />

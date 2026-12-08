@@ -7,12 +7,11 @@ const VIEWPORT_MARGIN = 8;
 const ANCHOR_GAP = 6;
 
 /**
- * A themed hover hint for a small control — the one hint it shows, in place of
- * the browser's `title`. It is rendered into `document.body`, so a modal's edge
- * or a scroll box's `overflow` never cuts it: centred under its anchor, above it
- * when there is no room below, and pulled back inside the viewport sideways.
- * The caller mounts it while the anchor is hovered or focused and gives the
- * anchor the same text as its `aria-label`.
+ * The themed hint {@link HintLayer} shows for an element's `data-hint`, in place
+ * of the browser's `title`. It is rendered into `document.body`, so a modal's
+ * edge or a scroll box's `overflow` never cuts it: centred under its anchor,
+ * above it when there is no room below, and pulled back inside the viewport
+ * sideways. Long text wraps; a line break in the text is kept.
  */
 export function AnchoredHint({ anchor, text }: { anchor: HTMLElement | null; text: string }) {
   const hint = useRef<HTMLDivElement>(null);
@@ -43,7 +42,7 @@ export function AnchoredHint({ anchor, text }: { anchor: HTMLElement | null; tex
       ref={hint}
       role="tooltip"
       style={{ position: 'fixed', left: position?.left ?? 0, top: position?.top ?? 0, visibility: position ? 'visible' : 'hidden' }}
-      className="pointer-events-none z-[1000] px-2 py-0.5 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded text-xs whitespace-nowrap shadow-lg text-white"
+      className="pointer-events-none z-[1000] max-w-[min(20rem,calc(100vw-16px))] whitespace-pre-line break-words px-2 py-0.5 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded text-xs shadow-lg text-white"
     >
       {text}
     </div>,

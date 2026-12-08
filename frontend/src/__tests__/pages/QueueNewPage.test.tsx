@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getAllByHint, getByHint, queryAllByHint } from '../utils';
 import { server } from '../mocks/server';
 import { QueueNewPage } from '../../pages/QueueNewPage';
 
@@ -81,7 +81,7 @@ describe('QueueNewPage', () => {
       serve([failedJob({ plate_answer_required: true })]);
       render(<QueueNewPage />);
       await screen.findByText('clamp.3mf');
-      expect(screen.getByTitle(/waiting for a plate answer/i)).toBeDisabled();
+      expect(getByHint(/waiting for a plate answer/i)).toBeDisabled();
     });
   });
 
@@ -90,7 +90,7 @@ describe('QueueNewPage', () => {
     await screen.findByText('hook.3mf');
     const links = screen.getAllByTestId('queue-row-printer-link');
     expect(links.map((link) => link.getAttribute('href'))).toEqual(expect.arrayContaining(['/#printer-1', '/#printer-2']));
-    expect(links.find((link) => link.textContent === 'Beta')).toHaveAttribute('title', 'Open printer page');
+    expect(links.find((link) => link.textContent === 'Beta')).toHaveAttribute('data-hint', 'Open printer page');
   });
 
   it('puts running prints first, then the printer queues, then the AutoQueue', async () => {
@@ -110,8 +110,8 @@ describe('QueueNewPage', () => {
     expect(screen.getByText('Alpha')).toBeInTheDocument();
     expect(screen.getByText('Beta')).toBeInTheDocument();
     // The old cards' commands on every printer section, and the AutoQueue's own.
-    expect(screen.getAllByTitle('Load from library').length).toBeGreaterThanOrEqual(3);
-    expect(screen.getAllByTitle('Pause queue')).toHaveLength(2);
+    expect(getAllByHint('Load from library').length).toBeGreaterThanOrEqual(3);
+    expect(getAllByHint('Pause queue')).toHaveLength(2);
     const sections = [...document.querySelectorAll('section')];
     expect(sections.at(-1)?.id).toBe('auto-queue');
   });
@@ -155,7 +155,7 @@ describe('QueueNewPage', () => {
     render(<QueueNewPage />);
     const sjf = await screen.findByTestId('queue-sjf');
     expect(sjf).toHaveTextContent('SJF');
-    expect(sjf).toHaveAttribute('title', expect.stringContaining('Shortest job first'));
+    expect(sjf).toHaveAttribute('data-hint', expect.stringContaining('Shortest job first'));
     expect(sjf).toHaveAttribute('aria-pressed', 'false');
     await user.click(sjf);
     await vi.waitFor(() => expect(sent).toEqual([{ queue_shortest_first: true }]));
@@ -179,14 +179,14 @@ describe('QueueNewPage', () => {
     const user = userEvent.setup();
     render(<QueueNewPage />);
     await screen.findByText('hook.3mf');
-    expect(screen.queryAllByTitle('Drag to reorder').length).toBeGreaterThan(0);
+    expect(queryAllByHint('Drag to reorder').length).toBeGreaterThan(0);
     await user.click(screen.getByTestId('queue-search-mode-jobs'));
     await user.type(screen.getByRole('textbox', { name: 'Search jobs…' }), 'brack');
     await vi.waitFor(() => expect(screen.queryByText('hook.3mf')).not.toBeInTheDocument());
     expect(screen.getByText('bracket — copies: 2')).toBeInTheDocument();
     expect(screen.queryByText('clip.3mf')).not.toBeInTheDocument();
     // While rows are hidden a drop could land anywhere: nothing is dragged.
-    expect(screen.queryAllByTitle('Drag to reorder')).toHaveLength(0);
+    expect(queryAllByHint('Drag to reorder')).toHaveLength(0);
     // By printer: only the card with a match, and the AutoQueue's, last.
     await user.click(screen.getByRole('button', { name: /by printer/i }));
     expect(screen.getByText('Alpha')).toBeInTheDocument();
@@ -220,7 +220,7 @@ describe('QueueNewPage', () => {
     await user.click(screen.getByRole('button', { name: /by printer/i }));
     const names = () => [...document.querySelectorAll('section')].map((section) => section.id || section.textContent?.match(/Alpha|Beta/)?.[0]);
     expect(names()).toEqual(['Alpha', 'Beta', 'auto-queue']);
-    await user.click(screen.getByTitle('Sort descending'));
+    await user.click(getByHint('Sort descending'));
     expect(names()).toEqual(['Beta', 'Alpha', 'auto-queue']);
     expect(JSON.parse(localStorage.getItem('queueNewPrefs')!).printerSortAsc).toBe(false);
   });
@@ -232,7 +232,7 @@ describe('QueueNewPage', () => {
     expect(screen.getByRole('option', { name: 'Expected start', hidden: true })).toBeInTheDocument();
     // Printer by printer, by name from Z: Beta's job before Alpha's batch, though the batch starts first.
     await user.selectOptions(screen.getByDisplayValue('Expected start'), 'name');
-    await user.click(screen.getByTitle('Sort descending'));
+    await user.click(getByHint('Sort descending'));
     const [hook, batch, clip] = ['hook.3mf', 'bracket — copies: 2', 'clip.3mf'].map((name) => screen.getByText(name));
     expect(hook.compareDocumentPosition(batch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(batch.compareDocumentPosition(clip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -247,7 +247,7 @@ describe('QueueNewPage', () => {
     await user.type(screen.getByRole('textbox', { name: 'Search queues…' }), 'beta');
     await user.selectOptions(screen.getByDisplayValue('Expected start'), 'model');
     await user.click(screen.getByRole('button', { name: /by printer/i }));
-    await user.click(screen.getByTitle('Sort descending'));
+    await user.click(getByHint('Sort descending'));
     first.unmount();
     window.history.replaceState(null, '', '/?view=list');
     render(<QueueNewPage />);
@@ -349,7 +349,7 @@ describe('QueueNewPage', () => {
     const tile = (label: string) => screen.getByText(label).parentElement!;
     await vi.waitFor(() => expect(tile('Stopped')).toHaveTextContent('error 1 · paused 1'));
     expect(tile('Stopped')).toHaveTextContent('2');
-    const resumes = screen.getAllByTitle('Resume queue');
+    const resumes = getAllByHint('Resume queue');
     expect(resumes).toHaveLength(2);
     await user.click(resumes[0]);
     // A queue halted by an error is released to idle, not only unpaused.

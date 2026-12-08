@@ -76,25 +76,25 @@ export function QueueGroupRow({
       <div className="flex items-center gap-2 px-2 py-1.5">
         {onToggleSelect && (
           <button type="button" onClick={() => onToggleSelect(group.rows)} aria-pressed={allSelected}
-            title={t('queueCard.batch.select')} className="flex shrink-0 items-center text-bambu-gray hover:text-white">
+            data-hint={t('queueCard.batch.select')} aria-label={t('queueCard.batch.select')} className="flex shrink-0 items-center text-bambu-gray hover:text-white">
             <SelectionBox checked={allSelected} className={`h-4 w-4 ${someSelected ? 'border-bambu-green' : ''}`} />
           </button>
         )}
         {drag && (
           <button type="button" {...drag.attributes} {...drag.listeners}
             className="flex shrink-0 cursor-grab touch-none items-center text-bambu-gray/60 hover:text-white active:cursor-grabbing"
-            title={t('queueCard.actions.drag')} aria-label={t('queueCard.actions.drag')}>
+            data-hint={t('queueCard.actions.drag')} aria-label={t('queueCard.actions.drag')}>
             <GripVertical className="h-4 w-4" />
           </button>
         )}
         <button type="button" onClick={onToggleExpanded} className="flex shrink-0 items-center text-bambu-gray hover:text-white"
-          title={expanded ? t('queueCard.batch.collapse') : t('queueCard.batch.expand')} aria-expanded={expanded}>
+          data-hint={expanded ? t('queueCard.batch.collapse') : t('queueCard.batch.expand')} aria-label={expanded ? t('queueCard.batch.collapse') : t('queueCard.batch.expand')} aria-expanded={expanded}>
           {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         </button>
         <RowThumb row={head} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
-            <button type="button" onClick={onToggleExpanded} className="truncate text-left text-sm font-semibold text-white hover:underline" title={rowName(head.item)}>
+            <button type="button" onClick={onToggleExpanded} className="truncate text-left text-sm font-semibold text-white hover:underline" data-hint={rowName(head.item)}>
               {t('queueNew.copies', { name, count })}
             </button>
             <BatchTag label={t('queueNew.items', { count })} color={group.accent} />
@@ -109,7 +109,7 @@ export function QueueGroupRow({
               <PrinterLaneLink printerId={printerHead.queue?.printer_id ?? printerHead.item.printer_id}
                 name={printerHead.queue?.printer_name ?? printerHead.item.printer_name ?? `#${printerHead.item.queue_id}`} />
             )}
-            <span className="inline-flex items-center gap-1" title={t(seconds != null ? 'queueNew.sumHint' : 'queueNew.sumUnknown')}>
+            <span className="inline-flex items-center gap-1" data-hint={t(seconds != null ? 'queueNew.sumHint' : 'queueNew.sumUnknown')}>
               <Timer className="h-3 w-3" />
               {seconds != null ? formatDuration(seconds, t) : '—'}
             </span>
@@ -128,20 +128,20 @@ export function QueueGroupRow({
               {canAssign && (
                 <button type="button" disabled={actions.busy} onClick={() => actions.autoAssign.mutate(head.item as AutoQueueItem)}
                   className="rounded p-1.5 text-bambu-green hover:bg-bambu-green/10 disabled:opacity-40"
-                  title={t((head.item as AutoQueueItem).status === 'failed' ? 'autoQueue.retry' : 'autoQueue.assignNow')}>
+                  data-hint={t((head.item as AutoQueueItem).status === 'failed' ? 'autoQueue.retry' : 'autoQueue.assignNow')} aria-label={t((head.item as AutoQueueItem).status === 'failed' ? 'autoQueue.retry' : 'autoQueue.assignNow')}>
                   <Zap className="h-4 w-4" />
                 </button>
               )}
               {canUpdate && head.item.project_line_id != null && (
                 <button type="button" disabled={actions.busy} onClick={() => actions.autoRebalance.mutate(group.rows.map((row) => row.item.id))}
                   className="rounded p-1.5 text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white disabled:opacity-40"
-                  title={t('autoQueue.rebalance.action')}>
+                  data-hint={t('autoQueue.rebalance.action')} aria-label={t('autoQueue.rebalance.action')}>
                   <Shuffle className="h-4 w-4" />
                 </button>
               )}
               {canUpdate && (head.item as AutoQueueItem).status !== 'failed' && (
                 <button type="button" onClick={() => onEditAutoGroup(head.item as AutoQueueItem)}
-                  className="rounded p-1.5 text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white" title={t('common.edit')}>
+                  className="rounded p-1.5 text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white" data-hint={t('common.edit')} aria-label={t('common.edit')}>
                   <Pencil className="h-4 w-4" />
                 </button>
               )}
@@ -158,21 +158,21 @@ export function QueueGroupRow({
                 <button type="button" disabled={actions.busy}
                   onClick={() => actions.cloneBatch.mutate({ batchId: group.batchId, queueId, keepOrder })}
                   className="rounded p-1.5 text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white disabled:opacity-40"
-                  title={`${t('queueCard.batch.cloneBatch')}${keepOrder ? '' : t('orderFiling.copySuffix')}`}>
+                  data-hint={`${t('queueCard.batch.cloneBatch')}${keepOrder ? '' : t('orderFiling.copySuffix')}`} aria-label={`${t('queueCard.batch.cloneBatch')}${keepOrder ? '' : t('orderFiling.copySuffix')}`}>
                   <Copy className="h-4 w-4" />
                 </button>
               )}
               {canUpdate && queueId != null && (
                 <button type="button" disabled={actions.busy} onClick={() => actions.ungroup.mutate({ batchId: group.batchId, queueId })}
                   className="rounded p-1.5 text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white disabled:opacity-40"
-                  title={t('queueCard.batch.ungroup')}>
+                  data-hint={t('queueCard.batch.ungroup')} aria-label={t('queueCard.batch.ungroup')}>
                   <Ungroup className="h-4 w-4" />
                 </button>
               )}
               {canUpdate && (
                 <button type="button" disabled={actions.busy} onClick={() => setConfirmCancel(true)}
                   className="rounded p-1.5 text-bambu-gray hover:bg-red-500/10 hover:text-red-500 disabled:opacity-40"
-                  title={t('queueCard.batch.cancelBatch')}>
+                  data-hint={t('queueCard.batch.cancelBatch')} aria-label={t('queueCard.batch.cancelBatch')}>
                   <X className="h-4 w-4" />
                 </button>
               )}

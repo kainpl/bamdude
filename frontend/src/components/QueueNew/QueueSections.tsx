@@ -30,7 +30,7 @@ import { useFileDrop } from './useFileDrop';
 
 function HeaderButton({ title, onClick, disabled, children }: { title: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
   return (
-    <button type="button" onClick={onClick} disabled={disabled} title={title} aria-label={title}
+    <button type="button" onClick={onClick} disabled={disabled} data-hint={title} aria-label={title}
       className="rounded p-1.5 text-bambu-gray transition-colors hover:bg-bambu-dark-tertiary hover:text-white disabled:opacity-40">
       {children}
     </button>
@@ -42,7 +42,7 @@ function CollapseButton({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   const { t } = useTranslation();
   const title = collapsed ? t('common.expand') : t('common.collapse');
   return (
-    <button type="button" onClick={onToggle} title={title} aria-label={title} aria-expanded={!collapsed}
+    <button type="button" onClick={onToggle} data-hint={title} aria-label={title} aria-expanded={!collapsed}
       className="-ml-1 flex shrink-0 items-center rounded p-0.5 text-bambu-gray transition-colors hover:bg-bambu-dark-tertiary hover:text-white">
       {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
     </button>
@@ -90,7 +90,7 @@ function SectionFigures({ section, now }: { section: Section; now: number }) {
     <>
       <span className="text-bambu-gray">{t('queueNew.items', { count })}</span>
       <span className="text-bambu-gray"
-        title={t(seconds == null ? 'queueNew.sumUnknown' : section.active.length ? 'queueNew.freeInHint' : 'queueNew.sumHint')}>
+        data-hint={t(seconds == null ? 'queueNew.sumUnknown' : section.active.length ? 'queueNew.freeInHint' : 'queueNew.sumHint')}>
         {seconds != null ? formatDuration(seconds, t) : '—'}
       </span>
       {grams != null && <span className="text-bambu-gray">{t('queueNew.grams', { grams: Math.round(grams) })}</span>}
@@ -166,7 +166,7 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
     <section className={FRAME} data-live-status-printer-id={queue.printer_id} {...drop.handlers}>
       <div className={`${HEADER} ${hasBody ? HEADER_OVER_BODY : ''}`}>
         <CollapseButton collapsed={collapsed} onToggle={onToggleCollapsed} />
-        <Link to={`/#printer-${queue.printer_id}`} title={t('queueCard.goToPrinter')}
+        <Link to={`/#printer-${queue.printer_id}`} data-hint={t('queueCard.goToPrinter')}
           className="flex items-center gap-2 text-sm font-semibold text-white hover:text-bambu-green">
           <Printer className="h-4 w-4 text-bambu-green" />
           {queue.printer_name ?? `#${queue.printer_id}`}
@@ -210,7 +210,7 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
         <PreviousFailureHold queue={queue} />
         {children}
         {!empty || queue.completed_count > 0 ? (
-          <Link to={`/archives?printer=${queue.printer_id}`} title={t('queueCard.footer.viewArchivesTitle')}
+          <Link to={`/archives?printer=${queue.printer_id}`} data-hint={t('queueCard.footer.viewArchivesTitle')}
             className="block pt-1 text-xs text-bambu-gray transition-colors hover:text-white">
             {t('queueCard.footer.pending', { count: queue.pending_count })}
             {' · '}

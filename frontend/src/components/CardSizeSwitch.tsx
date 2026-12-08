@@ -65,7 +65,7 @@ export function CardSizeSwitch({ value, onChange, disabled = false, fullWidth = 
                 ? 'bg-bambu-green text-white'
                 : 'text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary'
             }`}
-            title={t(TITLE_KEYS[kind][index])}
+            data-hint={t(TITLE_KEYS[kind][index])} aria-label={t(TITLE_KEYS[kind][index])}
           >
             {label}
           </button>

@@ -348,7 +348,7 @@ function SearchableSelect({
           aria-label={search.label}
           aria-expanded={open}
           aria-controls={open ? boxId : undefined}
-          title={search.label}
+          data-hint={search.label}
           className={`shrink-0 inline-flex items-center justify-center border border-bambu-dark-tertiary bg-bambu-dark transition-colors hover:text-white focus:outline-none focus:border-bambu-green disabled:opacity-50 disabled:cursor-not-allowed ${
             open ? 'text-bambu-green' : 'text-bambu-gray'
           } ${buttonClassName}`}

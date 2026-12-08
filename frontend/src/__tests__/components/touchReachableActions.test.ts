@@ -36,7 +36,6 @@ const HOVER_REVEAL = /group-hover(\/[\w-]+)?:opacity-100/;
 
 /** [file suffix, a snippet of the line, why hover-only is fine there]. */
 const DECORATIVE: ReadonlyArray<[string, string, string]> = [
-  ['components/spool-form/ColorSection.tsx', 'whitespace-nowrap', 'swatch name tooltip'],
   ['pages/ArchivesPage.tsx', 'font-mono', 'content-hash badge'],
   ['components/PlateObjectsPreviewModal.tsx', 'bg-black/60 rounded', 'enlarge hint; the image itself opens it'],
   ['components/SkipObjectsModal.tsx', 'bg-black/60 rounded', 'enlarge hint; the image itself opens it'],

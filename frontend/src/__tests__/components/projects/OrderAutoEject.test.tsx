@@ -234,7 +234,7 @@ describe('Order auto-eject MVP', () => {
 
   it('marks an unchecked queue job separately from checked auto-eject', () => {
     render(<AutoEjectBadge mode settings={{ difference_threshold: 1, skip_check: true }} />);
-    expect(screen.getByText('Auto-eject · no plate check')).toHaveAttribute('title',
+    expect(screen.getByText('Auto-eject · no plate check')).toHaveAttribute('data-hint',
       'AT YOUR OWN RISK — THE PLATE WILL NOT BE CHECKED');
   });
 });

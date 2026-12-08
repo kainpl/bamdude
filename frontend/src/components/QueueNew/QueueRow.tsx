@@ -83,7 +83,7 @@ export function RowThumb({ row }: { row: Row }) {
 
 function Meta({ icon, children, className = '', title }: { icon?: ReactNode; children: ReactNode; className?: string; title?: string }) {
   return (
-    <span className={`inline-flex items-center gap-1 whitespace-nowrap ${className}`} title={title}>
+    <span className={`inline-flex items-center gap-1 whitespace-nowrap ${className}`} data-hint={title}>
       {icon}
       {children}
     </span>
@@ -113,7 +113,7 @@ function IconButton({ title, onClick, disabled, children, tone = 'default' }: {
       ? 'text-bambu-gray hover:text-red-500 hover:bg-red-500/10'
       : 'text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary';
   return (
-    <button type="button" onClick={onClick} disabled={disabled} title={title} aria-label={title}
+    <button type="button" onClick={onClick} disabled={disabled} data-hint={title} aria-label={title}
       className={`rounded p-1.5 disabled:opacity-40 ${color}`}>
       {children}
     </button>
@@ -127,7 +127,7 @@ export function FileLink({ item }: { item: PrintQueueItem | AutoQueueItem }) {
     : item.archive_id != null ? `/archives?highlight=${item.archive_id}` : null;
   if (!to) return null;
   return (
-    <Link to={to} title={t('queueNew.openFile')} aria-label={t('queueNew.openFile')}
+    <Link to={to} data-hint={t('queueNew.openFile')} aria-label={t('queueNew.openFile')}
       className="shrink-0 text-bambu-gray hover:text-white">
       <ExternalLink className="h-3.5 w-3.5" />
     </Link>
@@ -159,7 +159,7 @@ function RowFrame({ accent, nested, selected, onToggleSelect, drag, frameRef, st
       className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${bg} ${selected ? 'ring-1 ring-bambu-green/60' : ''}`}
     >
       {onToggleSelect && (
-        <button type="button" onClick={onToggleSelect} aria-pressed={selected} title={t('queueCard.batch.select')}
+        <button type="button" onClick={onToggleSelect} aria-pressed={selected} data-hint={t('queueCard.batch.select')} aria-label={t('queueCard.batch.select')}
           className="flex shrink-0 items-center text-bambu-gray hover:text-white">
           <SelectionBox checked={selected} className="h-4 w-4" />
         </button>
@@ -167,7 +167,7 @@ function RowFrame({ accent, nested, selected, onToggleSelect, drag, frameRef, st
       {drag && (
         <button type="button" {...drag.attributes} {...drag.listeners}
           className="flex shrink-0 cursor-grab touch-none items-center text-bambu-gray/60 hover:text-white active:cursor-grabbing"
-          title={t('queueCard.actions.drag')} aria-label={t('queueCard.actions.drag')}>
+          data-hint={t('queueCard.actions.drag')} aria-label={t('queueCard.actions.drag')}>
           <GripVertical className="h-4 w-4" />
         </button>
       )}
@@ -265,7 +265,7 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
       <PrinterThumb item={item} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-semibold text-white" title={rowName(item)}>{rowName(item)}</span>
+          <span className="truncate text-sm font-semibold text-white" data-hint={rowName(item)}>{rowName(item)}</span>
           <FileLink item={item} />
           {batchTag && <BatchTag {...batchTag} />}
           <ModelCompatChip fileModel={item.sliced_for_model} targetModel={status?.effective_model || queue?.printer_model} />
@@ -378,7 +378,7 @@ function AutoQueueRow({ row, actions, nested = false, accent, batchTag: groupTag
       <Thumb src={originalPicture(item)} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-semibold text-white" title={rowName(item)}>{rowName(item)}</span>
+          <span className="truncate text-sm font-semibold text-white" data-hint={rowName(item)}>{rowName(item)}</span>
           <FileLink item={item} />
           {batchTag && <BatchTag {...batchTag} />}
           <OnPreviousVersionMark item={item} />
@@ -475,7 +475,7 @@ export function RowMenu({ items, disabled }: { items: MenuEntry[]; disabled?: bo
     <>
       <button ref={anchorRef} type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} disabled={disabled}
         className="rounded p-1.5 text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white disabled:opacity-40"
-        title={t('queueCard.actions.more')} aria-label={t('queueCard.actions.more')}>
+        data-hint={t('queueCard.actions.more')} aria-label={t('queueCard.actions.more')}>
         <MoreVertical className="h-4 w-4" />
       </button>
       {open && createPortal(

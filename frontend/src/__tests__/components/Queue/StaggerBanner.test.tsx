@@ -38,7 +38,7 @@ describe('StaggerBanner', () => {
     expect(await screen.findByText('Фаза 1: 1/1 · Фаза 2: 1/1 · Фаза 3: 0/1')).toBeInTheDocument();
     expect(screen.getByText('· next free in 40s')).toBeInTheDocument();
     const banner = screen.getByText(/Фаза 1: 1\/1/).closest('div')!;
-    expect(banner.getAttribute('title')).toContain('P9 (no group, counts everywhere)');
+    expect(banner.getAttribute('data-hint')).toContain('P9 (no group, counts everywhere)');
   });
 
   it('reads each group’s own cap, not the farm-wide number', async () => {
@@ -54,7 +54,7 @@ describe('StaggerBanner', () => {
     render(<StaggerBanner />);
     expect(await screen.findByText('Phase 1: 1/1 · Phase 2: 0/2')).toBeInTheDocument();
     const banner = screen.getByText(/Phase 1: 1\/1/).closest('div')!;
-    expect(banner.getAttribute('title')).toContain('Phase 1 — 1/1');
+    expect(banner.getAttribute('data-hint')).toContain('Phase 1 — 1/1');
   });
 
   /**

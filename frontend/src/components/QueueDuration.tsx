@@ -13,5 +13,5 @@ export function QueueDuration({ seconds, group = false }: { seconds?: number | n
   }
   const title = t(valid ? group ? 'queueOperator.slicerPerPrint' : 'queueOperator.slicerTime'
     : group ? 'queueOperator.mixedTime' : 'queueOperator.unknownTime');
-  return <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-bambu-gray" title={title} aria-label={`${title}: ${text}`}>{text}</span>;
+  return <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-bambu-gray" data-hint={title} aria-label={`${title}: ${text}`}>{text}</span>;
 }

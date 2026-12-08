@@ -26,7 +26,7 @@ export function ArchiveOutcomeBadge({
     <span
       data-testid="archive-outcome-unchecked"
       className={`${shape} flex items-center gap-1 border border-amber-400/60 text-amber-300`}
-      title={t('archives.outcome.uncheckedTitle')}
+      data-hint={t('archives.outcome.uncheckedTitle')}
     >
       <Eye className={variant === 'card' ? 'w-3 h-3' : 'w-2.5 h-2.5'} />
       {t('archives.outcome.unchecked')}

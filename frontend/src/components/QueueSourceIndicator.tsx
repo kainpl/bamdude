@@ -73,7 +73,7 @@ export function QueueSourceIndicator({
     <span
       role="img"
       aria-label={label}
-      title={holdsAFile ? `${tip} ${t('queueSpool.heldTip')}` : tip}
+      data-hint={holdsAFile ? `${tip} ${t('queueSpool.heldTip')}` : tip}
       className="inline-flex items-center flex-shrink-0"
       data-testid={testId}
     >

@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { render } from '@testing-library/react';
+import { render, waitFor } from '@testing-library/react';
 import type { RenderOptions } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router';
@@ -11,6 +11,7 @@ import { ThemeProvider } from '../contexts/ThemeContext';
 import { ToastProvider } from '../contexts/ToastContext';
 import { AuthProvider } from '../contexts/AuthContext';
 import { EmbeddedCameraProvider } from '../contexts/EmbeddedCameraContext';
+import { HintLayer } from '../components/HintLayer';
 import { setAuthToken } from '../api/client';
 
 // BamDude has always-on auth (see CLAUDE.md). AuthContext will not load a user
@@ -59,6 +60,7 @@ function AllProviders({ children }: AllProvidersProps) {
                 A page rendered on its own gets the same owner here, so its
                 camera buttons open the window they open in the app. */}
             <ToastProvider><EmbeddedCameraProvider>{children}</EmbeddedCameraProvider></ToastProvider>
+            <HintLayer />
           </AuthProvider>
         </ThemeProvider>
       </BrowserRouter>
@@ -81,3 +83,41 @@ export * from '@testing-library/react';
 
 // Override render with our custom render
 export { customRender as render };
+
+/**
+ * Elements by their hover hint (`data-hint`, the app's themed `title`): the
+ * stand-in for `*ByTitle` queries. A string matches the whole hint, a RegExp
+ * any part of it; `within` narrows to a container.
+ */
+export function queryAllByHint(match: string | RegExp, within: ParentNode = document.body): HTMLElement[] {
+  return Array.from(within.querySelectorAll<HTMLElement>('[data-hint]')).filter((element) => {
+    const hint = element.dataset.hint ?? '';
+    return typeof match === 'string' ? hint === match : match.test(hint);
+  });
+}
+
+export function queryByHint(match: string | RegExp, within?: ParentNode): HTMLElement | null {
+  const found = queryAllByHint(match, within);
+  if (found.length > 1) throw new Error(`Found ${found.length} elements with the hint ${String(match)}`);
+  return found[0] ?? null;
+}
+
+export function getAllByHint(match: string | RegExp, within?: ParentNode): HTMLElement[] {
+  const found = queryAllByHint(match, within);
+  if (!found.length) throw new Error(`No element with the hint ${String(match)}`);
+  return found;
+}
+
+export function getByHint(match: string | RegExp, within?: ParentNode): HTMLElement {
+  const found = getAllByHint(match, within);
+  if (found.length > 1) throw new Error(`Found ${found.length} elements with the hint ${String(match)}`);
+  return found[0];
+}
+
+export function findByHint(match: string | RegExp, within?: ParentNode): Promise<HTMLElement> {
+  return waitFor(() => getByHint(match, within));
+}
+
+export function findAllByHint(match: string | RegExp, within?: ParentNode): Promise<HTMLElement[]> {
+  return waitFor(() => getAllByHint(match, within));
+}

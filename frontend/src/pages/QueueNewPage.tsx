@@ -583,7 +583,7 @@ export function QueueNewPage() {
           key: `group:${group.key}`,
           render: () => (
             <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold text-white" data-testid={`queue-group-${group.key}`}
-              title={printerSort === 'tag' ? t('printers.tagGroupHint') : undefined}>
+              data-hint={printerSort === 'tag' ? t('printers.tagGroupHint') : undefined}>
               <span className="h-2 w-2 rounded-full bg-bambu-green" style={group.color ? { backgroundColor: group.color } : undefined} />
               {group.label}
               <span className="text-sm font-normal text-bambu-gray">({group.sections.length})</span>
@@ -648,7 +648,7 @@ export function QueueNewPage() {
           {/* Shortest job first, as upstream's queue page had it: a snail, the term, and the full name on hover. */}
           <button type="button" onClick={toggleShortestFirst} aria-pressed={shortestFirst}
             disabled={!canChangeShortestFirst || shortestFirstMutation.isPending}
-            title={t('queueNew.sjf.tooltip')} aria-label={t('queueNew.sjf.tooltip')} data-testid="queue-sjf"
+            data-hint={t('queueNew.sjf.tooltip')} aria-label={t('queueNew.sjf.tooltip')} data-testid="queue-sjf"
             className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${shortestFirst
               ? 'border-bambu-green bg-bambu-green/20 text-bambu-green'
               : 'border-bambu-dark-tertiary bg-bambu-dark-secondary text-bambu-gray hover:border-bambu-gray hover:text-white'}`}>
@@ -671,7 +671,7 @@ export function QueueNewPage() {
             searchMode={(
               <div role="group" aria-label={t('queueNew.search.mode')} className="flex items-center gap-0.5 rounded-md bg-bambu-dark-secondary p-0.5 text-xs">
                 {([['printers', Printer, 'queueNew.search.printers'], ['jobs', FileText, 'queueNew.search.jobsMode']] as const).map(([mode, Icon, label]) => (
-                  <button key={mode} type="button" aria-pressed={prefs.searchMode === mode} title={t(label)} aria-label={t(label)}
+                  <button key={mode} type="button" aria-pressed={prefs.searchMode === mode} data-hint={t(label)} aria-label={t(label)}
                     onClick={() => updatePrefs({ searchMode: mode })} data-testid={`queue-search-mode-${mode}`}
                     className={`flex h-6 items-center gap-1 rounded px-1.5 font-medium transition-colors ${prefs.searchMode === mode ? 'bg-bambu-dark-tertiary text-white' : 'text-bambu-gray hover:text-white'}`}>
                     <Icon className="h-3.5 w-3.5" />
@@ -855,7 +855,7 @@ function SelectionBar({ count, groupable, canCancel, busy, onGroup, onCancel, on
     <div className="sticky top-[var(--app-top,0px)] z-20 flex flex-wrap items-center gap-2 rounded-lg border border-bambu-green/40 bg-bambu-dark-secondary px-3 py-2 text-xs shadow-lg">
       <span className="font-medium text-white">{t('queueNew.selection.count', { count })}</span>
       <button type="button" disabled={!groupable || busy} onClick={onGroup}
-        title={groupable ? undefined : t('queueNew.selection.groupOneQueue')}
+        data-hint={groupable ? undefined : t('queueNew.selection.groupOneQueue')}
         className="inline-flex items-center gap-1 rounded px-2 py-1 text-white hover:bg-bambu-dark-tertiary disabled:opacity-40">
         <GroupIcon className="h-3.5 w-3.5" />
         {t('queueNew.selection.group')}

@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 import type { ColorSectionProps, CatalogDisplayColor } from './types';
 import { QUICK_COLORS, ALL_COLORS } from './constants';
 import { getSwatchStyle } from '../../utils/colors';
-import { AnchoredHint } from '../AnchoredHint';
 
 export function ColorSection({
   formData,
@@ -388,29 +387,21 @@ export function ColorSection({
   );
 }
 
-/** One colour swatch: its name is the themed hint (never also the browser's `title`)
- *  and the button's accessible name. */
+/** One colour swatch: its name is the themed hint (`data-hint`, never also the
+ *  browser's `title`) and the button's accessible name. */
 function ColorSwatch({ label, selected, style, onClick }: {
   label: string; selected: boolean; style: CSSProperties; onClick: () => void;
 }) {
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  const [hinted, setHinted] = useState(false);
   return (
     <button
-      ref={setAnchor}
       type="button"
       aria-label={label}
+      data-hint={label}
       onClick={onClick}
-      onMouseEnter={() => setHinted(true)}
-      onMouseLeave={() => setHinted(false)}
-      onFocus={() => setHinted(true)}
-      onBlur={() => setHinted(false)}
       className={`w-6 h-6 rounded border-2 transition-all hover:scale-110 ${
         selected ? 'border-bambu-green ring-1 ring-bambu-green/30 scale-110' : 'border-bambu-dark-tertiary'
       }`}
       style={style}
-    >
-      {hinted && <AnchoredHint anchor={anchor} text={label} />}
-    </button>
+    />
   );
 }

@@ -68,9 +68,9 @@ describe('QueueStatsBar stopped queues and jobs waiting for a person', () => {
   it('says what each tile counts on hovering its icon', async () => {
     render(<QueueStatsBar unassignedCount={0} belowQueues={[]} autoFailedCount={0} queues={[]} />);
     for (const key of ['printing', 'pending', 'unassigned', 'remaining', 'stopped', 'attention']) {
-      expect(screen.getByTestId(`stats-about-${key}`).getAttribute('title')).toBeTruthy();
+      expect(screen.getByTestId(`stats-about-${key}`).getAttribute('data-hint')).toBeTruthy();
     }
-    expect(screen.getByTestId('stats-about-stopped')).toHaveAttribute('title', expect.stringContaining('until someone presses Resume'));
+    expect(screen.getByTestId('stats-about-stopped')).toHaveAttribute('data-hint', expect.stringContaining('until someone presses Resume'));
   });
 
   it('reads zero with no split when nothing is stopped or waiting', async () => {

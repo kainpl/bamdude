@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { render } from '../../utils';
 import { ColorSection } from '../../../components/spool-form/ColorSection';
 import type { SpoolFormData } from '../../../components/spool-form/types';
@@ -28,12 +28,12 @@ describe('colour swatch hint', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
 
     await user.hover(swatch);
-    const hint = screen.getByRole('tooltip');
+    const hint = await screen.findByRole('tooltip');
     expect(hint).toHaveTextContent('Anthracite Grey (333 - PETG)');
     expect(container).not.toContainElement(hint);
     expect(screen.getAllByRole('tooltip')).toHaveLength(1);
 
     await user.unhover(swatch);
-    expect(screen.queryByRole('tooltip')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
   });
 });

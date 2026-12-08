@@ -151,13 +151,13 @@ export function QueueStatsBar({ queues, unassignedCount, belowQueues, autoFailed
           key={key}
           className="flex items-center gap-3 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg px-3 py-2"
         >
-          <span className="shrink-0 cursor-help" title={about} aria-label={about} role="img" data-testid={`stats-about-${key}`}>
+          <span className="shrink-0 cursor-help" data-hint={about} aria-label={about} role="img" data-testid={`stats-about-${key}`}>
             <Icon className={`w-5 h-5 ${tone}`} aria-hidden />
           </span>
           <div className="min-w-0">
             <div className="text-[10px] uppercase tracking-wide text-bambu-gray truncate">{label}</div>
             <div className={`text-lg font-semibold ${tone} leading-tight`}>{value}</div>
-            {hint && <div className="text-[10px] text-bambu-gray truncate" title={hint}>{hint}</div>}
+            {hint && <div className="text-[10px] text-bambu-gray truncate" data-hint={hint}>{hint}</div>}
           </div>
         </div>
       ))}

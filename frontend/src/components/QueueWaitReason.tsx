@@ -7,11 +7,11 @@ export function QueueRuntimeLink({ printerId, className, compact = false }: { pr
   const { t } = useTranslation();
   const { hasAllPermissions } = useAuth();
   if (!hasAllPermissions('system:read', 'printers:read', 'queue:read_all', 'archives:read_all')) {
-    return <span className={className} title={t('queueCard.runtimeOperator')}>{compact ? '!' : t('queueCard.runtimeOperator')}</span>;
+    return <span className={className} data-hint={t('queueCard.runtimeOperator')}>{compact ? '!' : t('queueCard.runtimeOperator')}</span>;
   }
   return <a className={`text-bambu-green hover:underline ${className ?? ''}`}
     href={`/system${printerId != null ? `?printer_id=${printerId}` : ''}#print-state`}
-    title={t('queueCard.runtimeCheck')} aria-label={t('queueCard.runtimeCheck')}
+    data-hint={t('queueCard.runtimeCheck')} aria-label={t('queueCard.runtimeCheck')}
     onClick={event => event.stopPropagation()}>{compact ? '↗' : t('queueCard.runtimeCheck')}</a>;
 }
 

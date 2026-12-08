@@ -8,7 +8,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
-import { render } from '../utils';
+import { render, queryByHint } from '../utils';
 import { PrintersPage } from '../../pages/PrintersPage';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -152,6 +152,6 @@ describe('the plate prompt carries no queue-source mark', () => {
     for (const label of ['File saved', 'Saving the file', 'Uses the original', 'Saved copy lost']) {
       expect(screen.queryByLabelText(label)).toBeNull();
     }
-    expect(screen.queryByTitle(/stored copy|stored file|File saved for the queue/)).toBeNull();
+    expect(queryByHint(/stored copy|stored file|File saved for the queue/)).toBeNull();
   });
 });

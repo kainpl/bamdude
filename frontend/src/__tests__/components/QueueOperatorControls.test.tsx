@@ -38,7 +38,7 @@ describe('queue operator controls', () => {
 
   it.each([null, undefined, 0, -1, NaN, Infinity])('does not invent duration for %s', value => {
     render(<QueueDuration seconds={value} />);
-    expect(screen.getByText('—')).toHaveAttribute('title', 'Slicer estimate unavailable');
+    expect(screen.getByText('—')).toHaveAttribute('data-hint', 'Slicer estimate unavailable');
   });
 
   it('formats positive subminute and hour estimates without a countdown', () => {

@@ -139,12 +139,12 @@ describe('ArchivesPage', () => {
 
       const estimate = await screen.findByText(/~.*12\.50/);
       expect(estimate).toHaveAttribute(
-        'title',
+        'data-hint',
         'Estimate at the default filament price. The cost is taken from the spools when the print ends.',
       );
       const final = screen.getByText(/20\.00/);
       expect(final.textContent).not.toContain('~');
-      expect(final).not.toHaveAttribute('title');
+      expect(final).not.toHaveAttribute('data-hint');
     });
 
     it('shows print time', async () => {

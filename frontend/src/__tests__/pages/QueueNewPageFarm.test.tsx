@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, findAllByHint, findByHint, getByHint, queryByHint } from '../utils';
 import { server } from '../mocks/server';
 import { QueueNewPage } from '../../pages/QueueNewPage';
 import { ApiError, api } from '../../api/client';
@@ -170,7 +170,7 @@ describe('the AutoQueue’s rows', () => {
       .mockResolvedValue({ converted: 2, created: 4, cancelled: 0, moved_parts: 12, skipped: [] });
     const user = userEvent.setup();
     render(<QueueNewPage />);
-    const buttons = await screen.findAllByTitle('Rebalance');
+    const buttons = await findAllByHint('Rebalance');
     expect(buttons).toHaveLength(1);
     await user.click(buttons[0]);
     await waitFor(() => expect(rebalance).toHaveBeenCalledWith([1, 2]));
@@ -185,7 +185,7 @@ describe('the AutoQueue’s rows', () => {
     const user = userEvent.setup();
     render(<QueueNewPage />);
     expect(await screen.findByText('← P1S')).toBeInTheDocument();
-    await user.click(screen.getByTitle('Rebalance'));
+    await user.click(getByHint('Rebalance'));
     expect(await screen.findByText('No other model would finish it sooner')).toBeInTheDocument();
   });
 
@@ -218,7 +218,7 @@ describe('the AutoQueue’s rows', () => {
     const user = userEvent.setup();
     render(<QueueNewPage />);
     expect(await screen.findByText(/Restore access to the file/)).toBeInTheDocument();
-    await user.click(screen.getByTitle('Retry'));
+    await user.click(getByHint('Retry'));
     await waitFor(() => expect(retry).toHaveBeenCalledWith(71));
     expect(assign).not.toHaveBeenCalled();
   });
@@ -230,8 +230,8 @@ describe('the AutoQueue’s rows', () => {
     ] });
     render(<QueueNewPage />);
     expect(await screen.findByText(/File unavailable/)).toBeInTheDocument();
-    expect(screen.getByTitle('Retry')).toBeInTheDocument();
-    expect(screen.getByTitle('Assign now')).toBeInTheDocument();
+    expect(getByHint('Retry')).toBeInTheDocument();
+    expect(getByHint('Assign now')).toBeInTheDocument();
   });
 
   it('mark a job that keeps its own copy, and one whose copy is still being saved', async () => {
@@ -240,9 +240,9 @@ describe('the AutoQueue’s rows', () => {
       routerRow({ id: 12, source_storage: 'preparing', library_file_name: 'other.3mf' }),
     ] });
     render(<QueueNewPage />);
-    expect(await screen.findByTitle('File saved for the queue — this job prints its own copy and no longer needs the original.'))
+    expect(await findByHint('File saved for the queue — this job prints its own copy and no longer needs the original.'))
       .toBeInTheDocument();
-    expect(screen.getByTitle('Saving a copy of the file for the queue. The job waits here until the copy is finished.'))
+    expect(getByHint('Saving a copy of the file for the queue. The job waits here until the copy is finished.'))
       .toBeInTheDocument();
   });
 });
@@ -281,7 +281,7 @@ describe('adding to the AutoQueue from the library: the order a routed print is 
   async function openTheDialog(user: ReturnType<typeof userEvent.setup>) {
     render(<QueueNewPage />);
     await waitFor(() => expect(document.getElementById('auto-queue')).not.toBeNull());
-    await user.click(within(document.getElementById('auto-queue')!).getByTitle('Load from library'));
+    await user.click(getByHint('Load from library', document.getElementById('auto-queue')!));
     await user.click(await screen.findByText('lamp.gcode.3mf'));
     await user.click(screen.getByRole('button', { name: 'Add to queue' }));
   }
@@ -322,7 +322,7 @@ describe('a job below the queue keeps its stored file', () => {
   it('says a failed row holds its file on purpose until it is removed', async () => {
     serve({ rows: { failed: [job(301, 1, 'failed-one.3mf', { status: 'failed', error_message: 'Printer offline', source_storage: 'ready' })] } });
     render(<QueueNewPage />);
-    expect(await screen.findByTitle(/The stored file stays with this job until you remove it from the queue\./)).toBeInTheDocument();
+    expect(await findByHint(/The stored file stays with this job until you remove it from the queue\./)).toBeInTheDocument();
   });
 
   it('does not claim a stored file on a failed row that has none', async () => {
@@ -333,7 +333,7 @@ describe('a job below the queue keeps its stored file', () => {
     render(<QueueNewPage />);
     expect(await screen.findByLabelText('Uses the original')).toBeInTheDocument();
     expect(screen.getByLabelText('Saved copy lost')).toBeInTheDocument();
-    expect(screen.queryByTitle(/The stored file stays with this job/)).toBeNull();
+    expect(queryByHint(/The stored file stays with this job/)).toBeNull();
   });
 });
 
@@ -430,7 +430,7 @@ describe('a batch action names the printer queue it is started from', () => {
     ['Clone entire batch', '/api/v1/queue/batch/shared-batch/clone'],
   ])('«%s» acts on the section’s own queue', async (label, path) => {
     render(<QueueNewPage />);
-    fireEvent.click(await screen.findByTitle(label));
+    fireEvent.click(await findByHint(label));
     await waitFor(() => expect(batchCalls).toHaveLength(1));
     expect(batchCalls[0].pathname).toBe(path);
     expect(batchCalls[0].searchParams.get('queue_id')).toBe('7');
@@ -438,7 +438,7 @@ describe('a batch action names the printer queue it is started from', () => {
 
   it('«Cancel entire batch» asks, then acts on the section’s own queue', async () => {
     render(<QueueNewPage />);
-    fireEvent.click(await screen.findByTitle('Cancel entire batch'));
+    fireEvent.click(await findByHint('Cancel entire batch'));
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel all 2 copies' }));
     await waitFor(() => expect(batchCalls).toHaveLength(1));
     expect(batchCalls[0].pathname).toBe('/api/v1/queue/batch/shared-batch/cancel');
@@ -451,7 +451,7 @@ describe('a batch action names the printer queue it is started from', () => {
       { status: 409 },
     )));
     render(<QueueNewPage />);
-    fireEvent.click(await screen.findByTitle('Ungroup batch'));
+    fireEvent.click(await findByHint('Ungroup batch'));
     expect(await screen.findByText('This batch has jobs in several printer queues. Choose the printer queue to act on.')).toBeInTheDocument();
   });
 });
@@ -460,7 +460,7 @@ it('tells a skip the scheduler overtook in words, not as its code', async () => 
   serve({ rows: { pending: [job(5, 1, 'solo.3mf')] } });
   server.use(http.post('/api/v1/queue/:id/skip', () => HttpResponse.json({ detail: 'recovery_changed' }, { status: 409 })));
   render(<QueueNewPage />);
-  fireEvent.click(await screen.findByTitle('More'));
+  fireEvent.click(await findByHint('More'));
   fireEvent.click(await screen.findByText('Skip'));
   expect(await screen.findByText(/changed before it could be skipped/)).toBeInTheDocument();
   expect(screen.queryByText('recovery_changed')).not.toBeInTheDocument();

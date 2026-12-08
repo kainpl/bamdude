@@ -12,7 +12,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getByHint, queryByHint } from '../utils';
 import { server } from '../mocks/server';
 import { ArchivesPage } from '../../pages/ArchivesPage';
 import type { Permission } from '../../api/client';
@@ -120,7 +120,7 @@ describe('ArchivesPage — print work from an archive', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     const theirs = await menuItem(2, 'Schedule');
     expect(theirs).toBeDisabled();
-    expect(theirs).toHaveAttribute('title', 'You do not have permission to reprint this archive');
+    expect(theirs).toHaveAttribute('data-hint', 'You do not have permission to reprint this archive');
   });
 
   it('scheduling needs the reprint right at all, beside the queue right', async () => {
@@ -129,7 +129,7 @@ describe('ArchivesPage — print work from an archive', () => {
 
     const item = await menuItem(1, 'Schedule');
     expect(item).toBeDisabled();
-    expect(item).toHaveAttribute('title', 'You do not have permission to reprint this archive');
+    expect(item).toHaveAttribute('data-hint', 'You do not have permission to reprint this archive');
   });
 
   it('an unmeasured failed print says its cost is one full print’s', async () => {
@@ -137,8 +137,8 @@ describe('ArchivesPage — print work from an archive', () => {
     await waitFor(() => expect(cardOf(4)).not.toBeNull());
 
     const hint = /cost of one full print/i;
-    expect(within(cardOf(3)).getByTitle(hint)).toHaveTextContent('4.50');
-    expect(within(cardOf(4)).queryByTitle(hint)).toBeNull();
+    expect(getByHint(hint, cardOf(3))).toHaveTextContent('4.50');
+    expect(queryByHint(hint, cardOf(4))).toBeNull();
     expect(within(cardOf(4)).getByText(/1\.25/)).toBeInTheDocument();
   });
 });

@@ -71,6 +71,6 @@ describe('the swap hold of a print', () => {
   it('renders a badge whose title is the sentence', () => {
     render(<SwapHoldBadge extraData={{ swap_hold: { reason: 'swap_hold_run_unproven', cycle: 'not_started' } }} />);
     const badge = screen.getByText('Swap held');
-    expect(badge.closest('span')?.getAttribute('title')).toMatch(/could not be tied to the print BamDude started/);
+    expect(badge.closest('span')?.getAttribute('data-hint')).toMatch(/could not be tied to the print BamDude started/);
   });
 });

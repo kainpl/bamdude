@@ -15,7 +15,7 @@ export function MoveToAutoButton({ item }: { item: PrintQueueItem }) {
   const mayRemove = hasPermission('queue:delete_all') || (item.created_by_id != null && item.created_by_id === user?.id && hasPermission('queue:delete_own'));
   if (item.status !== 'pending' || !hasPermission('queue:create') || !hasPermission('queue:read') || !mayRemove) return null;
   return <>
-    <button type="button" onClick={() => setOpen(true)} title={t('queueTransfer.title')} aria-label={t('queueTransfer.title')}
+    <button type="button" onClick={() => setOpen(true)} data-hint={t('queueTransfer.title')} aria-label={t('queueTransfer.title')}
       className="shrink-0 rounded p-1.5 text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white">
       <ArrowRightLeft className="h-3.5 w-3.5" />
     </button>

@@ -16,7 +16,7 @@ export function ModelCompatChip({ fileModel, targetModel }: {
   const label = verdict === 'compatible' ? '≈' : verdict === 'incompatible' ? '!' : '?';
   const title = t(`modelCompatibility.${verdict}`, { fileModel, targetModel });
   return <span
-    title={title}
+    data-hint={title}
     aria-label={title}
     className={`text-[10px] px-1 rounded border ${verdict === 'compatible'
       ? 'text-amber-300 border-amber-400/40'

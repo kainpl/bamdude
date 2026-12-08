@@ -86,7 +86,7 @@ describe('ArchivesPage — who may file a print under an order (E13 B06)', () =>
     fireEvent.keyDown(document, { key: 'Escape' });
     const theirs = await addToOrderItem(2);
     expect(theirs).toBeDisabled();
-    expect(theirs).toHaveAttribute('title', 'You do not have permission to update archives');
+    expect(theirs).toHaveAttribute('data-hint', 'You do not have permission to update archives');
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(await addToOrderItem(3)).toBeDisabled();
   });
@@ -97,7 +97,7 @@ describe('ArchivesPage — who may file a print under an order (E13 B06)', () =>
     await waitFor(() => expect(cardOf(1)).not.toBeNull());
     const item = await addToOrderItem(1);
     expect(item).toBeDisabled();
-    expect(item).toHaveAttribute('title', 'Filing a print under an order needs the right to change orders or to file prints');
+    expect(item).toHaveAttribute('data-hint', 'Filing a print under an order needs the right to change orders or to file prints');
   });
 
   it('files any print with «update all» and the right to change orders', async () => {
@@ -135,7 +135,7 @@ describe('ArchivesPage — who may file a print under an order (E13 B06)', () =>
       else fireEvent.contextMenu(cardOf(id));
       const item = await screen.findByRole('button', { name: 'Add to order' });
       expect(item).not.toBeDisabled();
-      expect(item).toHaveAttribute('title', 'Add to order'); // the label, not a reason
+      expect(item).toHaveAttribute('data-hint', 'Add to order'); // the label, not a reason
       fireEvent.keyDown(document, { key: 'Escape' });
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Add to order' })).toBeNull());
     }
@@ -243,7 +243,7 @@ describe('a filed print leaves or comes back only with the filing right', () => 
     await waitFor(() => expect(cardOf(9)).not.toBeNull());
     const item = within(await menuOf(9)).getByRole('button', { name: 'Delete' });
     expect(item).toBeDisabled();
-    expect(item).toHaveAttribute('title', 'This print is filed under an order — deleting it needs the right to change orders or to file prints');
+    expect(item).toHaveAttribute('data-hint', 'This print is filed under an order — deleting it needs the right to change orders or to file prints');
   });
 
   it('the archive menu offers it with the filing right', async () => {

@@ -56,7 +56,7 @@ export function StaggerBanner({ className = 'mb-3' }: { className?: string }) {
   return (
     <div
       className={`${className} flex items-center gap-3 rounded-lg bg-bambu-dark-secondary border border-bambu-dark-tertiary px-3 py-2 text-sm`}
-      title={tooltip}
+      data-hint={tooltip}
     >
       <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
       {/* ⚠️ The separators and the segment texts stay DIRECT text children of

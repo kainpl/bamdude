@@ -67,7 +67,7 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane }: {
       </ThumbnailHoverPreview>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-semibold text-white" title={name}>{name}</span>
+          <span className="truncate text-sm font-semibold text-white" data-hint={name}>{name}</span>
           {item.source && item.source !== 'bamdude_queue' && (
             <span className="shrink-0 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/20 dark:text-amber-400">
               {t(`queue.source.${item.source}`)}
@@ -83,7 +83,7 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane }: {
         <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-bambu-gray">
           {showLane && <PrinterLaneLink printerId={queue.printer_id} name={queue.printer_name ?? `#${queue.printer_id}`} />}
           {remaining != null && (
-            <span className="inline-flex items-center gap-1" title={t('queueNew.remaining')}>
+            <span className="inline-flex items-center gap-1" data-hint={t('queueNew.remaining')}>
               <Timer className="h-3 w-3" />
               {formatDuration(remaining, t)}
             </span>
@@ -111,19 +111,19 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane }: {
           {paused ? (
             <button type="button" disabled={actions.busy} onClick={() => actions.resumePrint.mutate(printerId)}
               className="rounded p-1.5 text-bambu-green hover:bg-bambu-green/10 disabled:opacity-40"
-              title={t('queueCard.resumePrint')} aria-label={t('queueCard.resumePrint')}>
+              data-hint={t('queueCard.resumePrint')} aria-label={t('queueCard.resumePrint')}>
               <Play className="h-4 w-4" />
             </button>
           ) : (
             <button type="button" disabled={actions.busy} onClick={() => actions.pausePrint.mutate(printerId)}
               className="rounded p-1.5 text-yellow-700 hover:bg-yellow-500/10 disabled:opacity-40 dark:text-yellow-400"
-              title={t('queueCard.pausePrint')} aria-label={t('queueCard.pausePrint')}>
+              data-hint={t('queueCard.pausePrint')} aria-label={t('queueCard.pausePrint')}>
               <Pause className="h-4 w-4" />
             </button>
           )}
           <button type="button" disabled={actions.busy} onClick={() => setConfirmStop(true)}
             className="rounded p-1.5 text-red-700 hover:bg-red-500/10 disabled:opacity-40 dark:text-red-400"
-            title={t('queueCard.stopPrint')} aria-label={t('queueCard.stopPrint')}>
+            data-hint={t('queueCard.stopPrint')} aria-label={t('queueCard.stopPrint')}>
             <Square className="h-4 w-4" />
           </button>
         </div>

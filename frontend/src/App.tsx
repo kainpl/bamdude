@@ -43,6 +43,7 @@ import { usePrintProgressTitle } from './hooks/usePrintProgressTitle';
 import { useStreamTokenSync } from './hooks/useCameraStreamToken';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './contexts/ToastContext';
+import { HintLayer } from './components/HintLayer';
 import { SliceJobTrackerProvider } from './contexts/SliceJobTrackerContext';
 import { ManyfoldImportProvider } from './contexts/ManyfoldImportContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
@@ -316,6 +317,7 @@ function App() {
             <SliceJobTrackerProvider>
             <ManyfoldImportProvider>
             <StreamTokenSync />
+            <HintLayer />
             <RouterProvider router={router} />
             </ManyfoldImportProvider>
             </SliceJobTrackerProvider>

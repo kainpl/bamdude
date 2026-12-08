@@ -101,7 +101,7 @@ export function FinishedPrintRow({ row, showLane }: { row: FinishedRow; showLane
         </ThumbnailHoverPreview>
         <div className="min-w-0 py-1.5">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-semibold text-white" title={name}>{name}</span>
+            <span className="truncate text-sm font-semibold text-white" data-hint={name}>{name}</span>
             {/* The archive's own marks: a swap file, a swap hold on its run, a result nobody checked yet. */}
             {archive?.swap_compatible && (
               <span className="shrink-0 rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-700 dark:bg-amber-500/20 dark:text-amber-400">SWAP</span>

@@ -16,9 +16,9 @@ export function ArchiveCostFigure({ archive, currency }: { archive: Archive; cur
   if (archive.cost == null) return null;
   const amount = `${currency}${archive.cost.toFixed(2)}`;
   // A print that did not finish and was never measured keeps one full print's figure.
-  if (archive.cost_is_full_print) return <span title={t('archives.costFullPrint')}>{amount}</span>;
+  if (archive.cost_is_full_print) return <span data-hint={t('archives.costFullPrint')}>{amount}</span>;
   if (!archive.cost_is_estimate) return <span>{amount}</span>;
-  return <span title={t('archives.costEstimate')}>~{amount}</span>;
+  return <span data-hint={t('archives.costEstimate')}>~{amount}</span>;
 }
 
 /**
@@ -47,7 +47,7 @@ export function ArchiveFactsLine({ archive, currency, onOpenObjects }: {
   const facts: ReactNode[] = [];
   if (archive.sliced_for_model) {
     facts.push(
-      <span key="model" className="flex items-center gap-1" title={t('archives.card.slicedFor', { model: archive.sliced_for_model })}>
+      <span key="model" className="flex items-center gap-1" data-hint={t('archives.card.slicedFor', { model: archive.sliced_for_model })}>
         <Printer className="w-2.5 h-2.5" />
         {archive.sliced_for_model}
       </span>,
@@ -64,7 +64,7 @@ export function ArchiveFactsLine({ archive, currency, onOpenObjects }: {
                 key={i}
                 className="w-2.5 h-2.5 rounded-full border border-black/20"
                 style={{ backgroundColor: color }}
-                title={color}
+                data-hint={color}
               />
             ))}
           </span>
@@ -109,7 +109,7 @@ export function ArchiveFactsLine({ archive, currency, onOpenObjects }: {
       ? t('archives.card.layer', { count: archive.total_layers })
       : t('archives.card.layers', { count: archive.total_layers });
     facts.push(
-      <span key="layers" className="flex items-center gap-1" title={label}>
+      <span key="layers" className="flex items-center gap-1" data-hint={label}>
         <Layers className="w-2.5 h-2.5" />
         {archive.total_layers}
       </span>,
@@ -127,13 +127,13 @@ export function ArchiveFactsLine({ archive, currency, onOpenObjects }: {
                 type="button"
                 onClick={(e) => { e.stopPropagation(); onOpenObjects(); }}
                 className="flex items-center gap-1 hover:text-bambu-green transition-colors"
-                title={t('library.plateObjects.open')}
+                data-hint={t('library.plateObjects.open')}
               >
                 <Box className="w-2.5 h-2.5" />
                 {archive.object_count}
               </button>
             ) : (
-              <span className="flex items-center gap-1" title={t('archives.card.objects', { count: archive.object_count })}>
+              <span className="flex items-center gap-1" data-hint={t('archives.card.objects', { count: archive.object_count })}>
                 <Box className="w-2.5 h-2.5" />
                 {archive.object_count}
               </span>
@@ -147,7 +147,7 @@ export function ArchiveFactsLine({ archive, currency, onOpenObjects }: {
         {archive.defective_count > 0 && (
           <span
             className="flex items-center gap-1 text-amber-400"
-            title={t('archives.card.defectiveTitle', { count: archive.defective_count })}
+            data-hint={t('archives.card.defectiveTitle', { count: archive.defective_count })}
           >
             <PackageX className="w-2.5 h-2.5" />
             {archive.defective_count}

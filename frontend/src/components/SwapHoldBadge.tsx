@@ -10,7 +10,7 @@ export function SwapHoldBadge({ extraData, className = '' }: { extraData: unknow
   return (
     <span
       className={`inline-flex items-center gap-0.5 text-[10px] px-1 py-0.5 bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400 rounded ${className}`}
-      title={text}
+      data-hint={text}
       aria-label={text}
     >
       <PauseCircle className="w-3 h-3" />

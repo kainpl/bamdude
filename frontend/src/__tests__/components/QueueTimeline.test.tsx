@@ -50,8 +50,8 @@ describe('the queue timeline draws the server forecast', () => {
   it('draws the queue row and the AutoQueue forecast on the printer lane, and lists what it cannot draw', async () => {
     render(<Harness />);
     const lane = await screen.findByTestId('timeline-lane-3');
-    expect(await within(lane).findByTestId('timeline-row-11')).toHaveAttribute('title', expect.stringContaining('Bracket.3mf'));
-    expect(within(lane).getByTestId('timeline-auto-21')).toHaveAttribute('title', expect.stringContaining('Hook.3mf'));
+    expect(await within(lane).findByTestId('timeline-row-11')).toHaveAttribute('data-hint', expect.stringContaining('Bracket.3mf'));
+    expect(within(lane).getByTestId('timeline-auto-21')).toHaveAttribute('data-hint', expect.stringContaining('Hook.3mf'));
     expect(screen.getByTestId('timeline-undrawn-unplaced')).toHaveTextContent('#22');
     expect(screen.getByTestId('timeline-undrawn-later')).toHaveTextContent('#12');
     expect(asked).toEqual(['?hours=24']);

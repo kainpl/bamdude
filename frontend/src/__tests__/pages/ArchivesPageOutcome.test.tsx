@@ -162,7 +162,7 @@ describe('ArchivesPage — result not checked', () => {
     await openMenu(4);
     const theirs = menuButton('No defects');
     expect(theirs).toBeDisabled();
-    expect(theirs).toHaveAttribute('title', 'You do not have permission to update archives');
+    expect(theirs).toHaveAttribute('data-hint', 'You do not have permission to update archives');
     expect(marked).toEqual([]);
   });
 });
