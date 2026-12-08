@@ -7008,12 +7008,12 @@ const PrinterCard = memo(function PrinterCard({
             in maintenance). */}
         <div className={compact && (printerQueue || hasPermission('queue:read')) ? 'flex items-center gap-2 pt-2 mt-2 border-t border-bambu-dark-tertiary' : undefined}>
           {(compact || printer.is_active === false || !status?.connected) && (
-            <QueueStateBadge printerId={printer.id} compact={compact} bordered={!compact} />
+            <QueueStateBadge printerId={printer.id} bordered={!compact} />
           )}
           {printerQueue && (
             <RouterLink
               to={`/archives?printer=${printer.id}`}
-              className={`${compact ? 'min-w-0 flex-1' : 'block pt-2 mt-2 border-t border-bambu-dark-tertiary'} text-xs text-bambu-gray hover:text-white transition-colors ${compactDim}`}
+              className={`${compact ? 'min-w-0 flex-1 truncate' : 'block pt-2 mt-2 border-t border-bambu-dark-tertiary'} text-xs text-bambu-gray hover:text-white transition-colors ${compactDim}`}
               data-hint={t('queueCard.footer.viewArchivesTitle')}
             >
               {t('queueCard.footer.pending', { count: printerQueue.pending_count })}

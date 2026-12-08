@@ -149,7 +149,10 @@ describe('PrintersPage', () => {
       const card = document.getElementById('printer-1')!;
       const state = await within(card).findByRole('link', { name: 'Queue: Paused' });
       expect(state.closest('a')).toBe(state);
-      expect(counter.parentElement).toHaveClass('flex', 'border-t');
+      expect(counter.parentElement).toHaveClass('flex', 'items-center', 'border-t');
+      expect(state).toHaveTextContent('Paused');
+      expect(state.parentElement).toHaveClass('flex');
+      expect(counter).toHaveClass('truncate');
       expect(state.parentElement?.parentElement).toBe(counter.parentElement);
       expect(state.parentElement).not.toHaveClass('border-t');
       expect(counter).not.toHaveClass('border-t');
@@ -171,6 +174,7 @@ describe('PrintersPage', () => {
       await within(card).findByRole('link', { name: 'Queue: Paused' });
       const states = within(card).getAllByRole('link', { name: 'Queue: Paused' });
       expect(states).toHaveLength(1);
+      expect(states[0]).toHaveClass('rounded-full', 'bg-yellow-100');
       const column = states[0].parentElement!.parentElement!;
       expect(column).toHaveClass('flex-col', 'w-20');
       expect(column.firstElementChild).not.toBe(states[0].parentElement);
