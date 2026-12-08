@@ -367,7 +367,7 @@ export function HMSErrorModal({ printerName, errors, onClose, printerId, serialN
                             type="button"
                             onClick={() => muteMutation.mutate(error.full_code!)}
                             disabled={muteMutation.isPending}
-                            title={t('hmsErrors.hideHint')}
+                            data-hint={t('hmsErrors.hideHint')}
                             className="inline-flex items-center gap-1 text-xs text-bambu-gray hover:text-white disabled:opacity-50"
                           >
                             <EyeOff className="w-3 h-3" />

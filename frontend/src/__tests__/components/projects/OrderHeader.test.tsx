@@ -150,7 +150,7 @@ describe('OrderHeader · facts', () => {
     );
     const margin = screen.getByTestId('order-margin');
     expect(margin).toHaveTextContent('—');
-    expect(margin).toHaveAttribute('title', expect.stringMatching(/purchased parts/i));
+    expect(margin).toHaveAttribute('data-hint', expect.stringMatching(/purchased parts/i));
   });
 
   it('says nothing about price or margin for an order without a price', () => {

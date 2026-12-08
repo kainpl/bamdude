@@ -167,7 +167,7 @@ describe('FileManagerPage - External Folders', () => {
 
       await waitFor(() => {
         // NAS Prints is readonly, should have a lock icon title
-        const lockIcons = document.querySelectorAll('[title="Read Only"]');
+        const lockIcons = document.querySelectorAll('[data-hint="Read Only"]');
         expect(lockIcons.length).toBeGreaterThan(0);
       });
     });

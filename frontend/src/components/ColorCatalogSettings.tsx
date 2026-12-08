@@ -354,7 +354,7 @@ export function ColorCatalogSettings() {
             onClick={handleSync}
             disabled={syncing}
             className="px-3 py-1.5 text-sm bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-bambu-gray hover:text-white transition-colors flex items-center gap-1.5"
-            title={t('settings.colorCatalog.syncTooltip')}
+            data-hint={t('settings.colorCatalog.syncTooltip')}
           >
             {syncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Cloud className="w-4 h-4" />}
             <span className="hidden sm:inline">
@@ -660,7 +660,7 @@ export function ColorCatalogSettings() {
                             <div
                               className="w-8 h-8 rounded border border-bambu-dark-tertiary"
                               style={{ backgroundColor: entry.hex_color }}
-                              title={entry.hex_color}
+                              data-hint={entry.hex_color}
                             />
                           </td>
                           <td className="px-3 py-2 text-white">{entry.manufacturer}</td>

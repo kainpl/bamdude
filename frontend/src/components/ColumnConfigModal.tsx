@@ -141,7 +141,7 @@ export function ColumnConfigModal({ isOpen, onClose, columns, defaultColumns, on
                   onClick={() => moveColumn(index, index - 1)}
                   disabled={index === 0}
                   className="p-1 rounded text-bambu-gray hover:bg-bambu-dark-secondary disabled:opacity-30 disabled:cursor-not-allowed"
-                  title={t('inventory.moveUp')}
+                  aria-label={t('inventory.moveUp')} data-hint={t('inventory.moveUp')}
                 >
                   <ChevronUp className="w-4 h-4" />
                 </button>
@@ -149,7 +149,7 @@ export function ColumnConfigModal({ isOpen, onClose, columns, defaultColumns, on
                   onClick={() => moveColumn(index, index + 1)}
                   disabled={index === localColumns.length - 1}
                   className="p-1 rounded text-bambu-gray hover:bg-bambu-dark-secondary disabled:opacity-30 disabled:cursor-not-allowed"
-                  title={t('inventory.moveDown')}
+                  aria-label={t('inventory.moveDown')} data-hint={t('inventory.moveDown')}
                 >
                   <ChevronDown className="w-4 h-4" />
                 </button>
@@ -163,7 +163,7 @@ export function ColumnConfigModal({ isOpen, onClose, columns, defaultColumns, on
                     ? 'text-bambu-green hover:bg-bambu-green/10'
                     : 'text-bambu-gray/50 hover:bg-bambu-dark-secondary'
                 }`}
-                title={column.visible ? t('inventory.hideColumn') : t('inventory.showColumn')}
+                aria-label={column.visible ? t('inventory.hideColumn') : t('inventory.showColumn')} data-hint={column.visible ? t('inventory.hideColumn') : t('inventory.showColumn')}
               >
                 {column.visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
               </button>

@@ -13,7 +13,7 @@ function ProductMark({ folder }: { folder: LibraryFolderTree }) {
   return (
     <span
       className="shrink-0 flex items-center gap-1 text-xs px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400"
-      title={folder.products.map((p) => p.name).join(', ')}
+      data-hint={folder.products.map((p) => p.name).join(', ')}
     >
       <Link2 className="w-3 h-3" />
       <Briefcase className="w-3 h-3" />

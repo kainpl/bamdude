@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { LibraryFileDetailsModal } from '../../components/LibraryFileDetailsModal';
 import { api, type LibraryFileListItem } from '../../api/client';
@@ -114,7 +114,7 @@ describe('LibraryFileDetailsModal', () => {
     const hash = await fact('Hash');
     await waitFor(() => expect(hash).toHaveTextContent('a3f5c9d2e1b4'));
     expect(hash).not.toHaveTextContent(HASH);
-    expect(within(hash).getByTitle(HASH)).toBeInTheDocument();
+    expect(getByHint(HASH, hash)).toBeInTheDocument();
   });
 
   it('says when the current version arrived, beside when the file was added', async () => {

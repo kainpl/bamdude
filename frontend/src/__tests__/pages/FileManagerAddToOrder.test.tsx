@@ -11,7 +11,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { FileManagerPage } from '../../pages/FileManagerPage';
 import type { Permission } from '../../api/client';
@@ -154,7 +154,7 @@ describe('FileManagerPage — «Add to order…» (E13 C)', () => {
   it('opens on the plate the gallery shows', async () => {
     render(<FileManagerPage />);
     await screen.findByText('clip.gcode.3mf');
-    fireEvent.click(within(cardOf('clip.gcode.3mf')).getByTitle('Plate gallery'));
+    fireEvent.click(getByHint('Plate gallery', cardOf('clip.gcode.3mf')));
     const gallery = await screen.findByRole('dialog', { name: /Plate gallery/ });
     fireEvent.click(await within(gallery).findByRole('button', { name: '2' }));
     fireEvent.click(within(gallery).getByRole('button', { name: 'Add to order…' }));

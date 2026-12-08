@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { FileManagerPage } from '../../pages/FileManagerPage';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -372,7 +372,7 @@ describe('FileManagerPage', () => {
       render(<FileManagerPage />);
 
       const row = (await screen.findByText('Art Projects')).closest('div') as HTMLElement;
-      const chip = within(row).getByTitle('My Art Product, Retired Sculpture');
+      const chip = getByHint('My Art Product, Retired Sculpture', row);
       expect(chip).toBeInTheDocument();
       // ...and the count beside it, because two names do not fit the row.
       expect(within(chip).getByText('×2')).toBeInTheDocument();
@@ -490,8 +490,8 @@ describe('FileManagerPage', () => {
       await waitFor(() => expect(desktopFolder).toBeDisabled());
       await user.click(screen.getByRole('button', { name: 'More library actions' }));
       const menu = screen.getByRole('menu');
-      expect(within(menu).getByRole('menuitem', { name: 'New Folder' })).toHaveAttribute('title', desktopFolder.title);
-      expect(within(menu).getByRole('menuitem', { name: 'Generate Thumbnails' })).toHaveAttribute('title', 'You do not have permission to generate thumbnails');
+      expect(within(menu).getByRole('menuitem', { name: 'New Folder' })).toHaveAttribute('data-hint', desktopFolder.dataset.hint);
+      expect(within(menu).getByRole('menuitem', { name: 'Generate Thumbnails' })).toHaveAttribute('data-hint', 'You do not have permission to generate thumbnails');
     });
 
     it('explains the external-root restriction in the mobile menu', async () => {
@@ -499,9 +499,9 @@ describe('FileManagerPage', () => {
       const user = userEvent.setup(); render(<FileManagerPage />); await screen.findByText('Benchy');
       await user.click(screen.getByText('External'));
       const desktop = screen.getByRole('button', { name: 'New Folder' }); expect(desktop).toBeDisabled();
-      expect(desktop.title).not.toBe('');
+      expect(desktop.dataset.hint).not.toBe('');
       await user.click(screen.getByRole('button', { name: 'More library actions' }));
-      expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'New Folder' })).toHaveAttribute('title', desktop.title);
+      expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'New Folder' })).toHaveAttribute('data-hint', desktop.dataset.hint);
     });
 
     it('shows the same trash count in the mobile menu', async () => {
@@ -800,7 +800,7 @@ describe('FileManagerPage', () => {
       render(<FileManagerPage />);
 
       await waitFor(() => {
-        const button = screen.getByTitle('Generate thumbnails for STL, OBJ and STEP files missing them');
+        const button = getByHint('Generate thumbnails for STL, OBJ and STEP files missing them');
         expect(button).toBeInTheDocument();
       });
     });

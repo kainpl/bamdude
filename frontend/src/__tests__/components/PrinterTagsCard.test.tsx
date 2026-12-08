@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useQuery } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { PrinterTagsCard } from '../../components/settings/PrinterTagsCard';
 
@@ -15,7 +15,7 @@ const TAGS = [
 /**
  * The row a tag owns.
  *
- * ⚠️ Never `getAllByTitle('Delete')[0]` — the card sorts by name the way a
+ * ⚠️ Never `getAllByHint('Delete')[0]` — the card sorts by name the way a
  * Ukrainian reader does, so З comes before Ф and the first row on screen is
  * NOT the first entry in the fixture. Reaching for a row by index is how a
  * test quietly asserts about a different tag than the one it names.
@@ -137,7 +137,7 @@ describe('PrinterTagsCard', () => {
     );
     render(<PrinterTagsCard />);
     await screen.findByText('Фаза 1');
-    await userEvent.click(within(rowOf('Фаза 1')).getByTitle('Edit'));
+    await userEvent.click(getByHint('Edit', rowOf('Фаза 1')));
     const field = await screen.findByLabelText('Edit Фаза 1');
     await userEvent.clear(field);
     await userEvent.type(field, 'Фаза A{Enter}');
@@ -156,7 +156,7 @@ describe('PrinterTagsCard', () => {
     );
     render(<PrinterTagsCard />);
     await screen.findByText('Фаза 1');
-    await userEvent.click(within(rowOf('Фаза 1')).getByTitle('Edit'));
+    await userEvent.click(getByHint('Edit', rowOf('Фаза 1')));
     await screen.findByLabelText('Edit Фаза 1');
     // Blur without touching anything — this is how you leave a row you opened
     // by mistake, and it must not become a PATCH nobody asked for.
@@ -254,7 +254,7 @@ describe('PrinterTagsCard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Colour of Фаза 1' }));
     await screen.findByRole('group', { name: 'Tag colour' });
 
-    within(rowOf('Фаза 1')).getByTitle('Edit').focus();
+    getByHint('Edit', rowOf('Фаза 1')).focus();
     await userEvent.keyboard('{Enter}');
     await screen.findByLabelText('Edit Фаза 1');
     // Enter on the name the row already has: commits nothing, sends no PATCH,
@@ -300,7 +300,7 @@ describe('PrinterTagsCard', () => {
     );
     render(<PrinterTagsCard />);
     await screen.findByText('Фаза 1');
-    await userEvent.click(within(rowOf('Фаза 1')).getByTitle('Delete'));
+    await userEvent.click(getByHint('Delete', rowOf('Фаза 1')));
     await waitFor(() => expect(screen.getByText(/staggered-start group/)).toBeInTheDocument());
   });
 
@@ -319,7 +319,7 @@ describe('PrinterTagsCard', () => {
     await screen.findByText('Фаза 1');
     await waitFor(() => expect(onFetch).toHaveBeenCalledTimes(1));
 
-    await userEvent.click(within(rowOf('Фаза 1')).getByTitle('Edit'));
+    await userEvent.click(getByHint('Edit', rowOf('Фаза 1')));
     const field = await screen.findByLabelText('Edit Фаза 1');
     await userEvent.clear(field);
     await userEvent.type(field, 'Фаза A{Enter}');
@@ -340,7 +340,7 @@ describe('PrinterTagsCard', () => {
     );
     render(<PrinterTagsCard />);
     await screen.findByText('Замовник X');
-    await userEvent.click(within(rowOf('Замовник X')).getByTitle('Delete'));
+    await userEvent.click(getByHint('Delete', rowOf('Замовник X')));
 
     await waitFor(() => expect(screen.queryByText('Замовник X')).not.toBeInTheDocument());
     // The refusal line belongs to a refusal — a success must not print one.
@@ -360,7 +360,7 @@ describe('PrinterTagsCard', () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<PrinterTagsCard />);
     await screen.findByText('Фаза 1');
-    await userEvent.click(within(rowOf('Фаза 1')).getByTitle('Delete'));
+    await userEvent.click(getByHint('Delete', rowOf('Фаза 1')));
 
     expect(confirmSpy).toHaveBeenCalledWith('Remove the tag "Фаза 1" from 2 printers?');
     // Not merely "no row disappeared" — the request must never have been sent.
@@ -382,7 +382,7 @@ describe('PrinterTagsCard', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<PrinterTagsCard />);
     await screen.findByText('Фаза 1');
-    await userEvent.click(within(rowOf('Фаза 1')).getByTitle('Delete'));
+    await userEvent.click(getByHint('Delete', rowOf('Фаза 1')));
 
     await waitFor(() => expect(screen.queryByText('Фаза 1')).not.toBeInTheDocument());
   });
@@ -402,7 +402,7 @@ describe('PrinterTagsCard', () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<PrinterTagsCard />);
     await screen.findByText('Замовник X');
-    await userEvent.click(within(rowOf('Замовник X')).getByTitle('Delete'));
+    await userEvent.click(getByHint('Delete', rowOf('Замовник X')));
 
     await waitFor(() => expect(screen.queryByText('Замовник X')).not.toBeInTheDocument());
     expect(confirmSpy).not.toHaveBeenCalled();

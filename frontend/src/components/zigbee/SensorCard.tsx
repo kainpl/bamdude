@@ -78,7 +78,7 @@ export function SensorCard({
             {sensor.power === 'mains' ? (
               <span
                 className="text-xs text-bambu-gray flex items-center gap-1"
-                title={t('settings.zigbee.sensors.mainsPowered')}
+                data-hint={t('settings.zigbee.sensors.mainsPowered')}
               >
                 <Plug className="w-3.5 h-3.5" />
                 {t('settings.zigbee.sensors.mainsPowered')}
@@ -89,7 +89,7 @@ export function SensorCard({
                 // Voltage only in the tooltip: it is interesting once you already
                 // suspect the cell. A stale battery is muted with no "N ago" --
                 // at a three-hour interval "2 hours ago" is normal, not a signal.
-                title={
+                data-hint={
                   voltage?.value != null
                     ? t('settings.zigbee.sensors.batteryVoltage', { volts: formatReading(voltage.value) })
                     : undefined

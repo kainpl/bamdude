@@ -120,7 +120,7 @@ describe('DispatchNotesTable (J01)', () => {
   it('the order carries the external ID the note recorded, whole in the title', async () => {
     table([row({ id: 3, order_external_id: 'DA-7' }), row({ id: 4, project_id: null, order_code: 'OR-0009', order_external_id: 'DA-9' })]);
     const link = await within(screen.getByTestId('note-3')).findByRole('link', { name: 'OR-0005 (DA-7)' });
-    expect(link).toHaveAttribute('title', 'OR-0005 (DA-7)');
+    expect(link).toHaveAttribute('data-hint', 'OR-0005 (DA-7)');
     expect(within(screen.getByTestId('note-4')).getByText('OR-0009 (DA-9)')).toBeInTheDocument();
   });
 
@@ -187,7 +187,7 @@ describe('a restricted note (WS-13 E13 O25)', () => {
     );
     const line = screen.getByTestId('note-4');
     expect(within(line).queryByRole('link', { name: /DN-0004/ })).not.toBeInTheDocument();
-    expect(within(line).getByText('DN-0004')).toHaveAttribute('title', expect.stringMatching(/read customers or to move stock/));
+    expect(within(line).getByText('DN-0004')).toHaveAttribute('data-hint', expect.stringMatching(/read customers or to move stock/));
     expect(within(line).getByText('ACME')).toBeInTheDocument();
   });
 });

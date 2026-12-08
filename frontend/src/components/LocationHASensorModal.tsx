@@ -409,7 +409,7 @@ export function LocationHASensorModal({ sensor, locations, onClose, initialEntit
                   type="button"
                   onClick={() => setShowAddLocationModal(true)}
                   className="p-2 rounded-lg bg-bambu-dark-tertiary hover:bg-bambu-gray-dark text-white transition-colors shrink-0"
-                  title={t('locations.add')}
+                  data-hint={t('locations.add')}
                   aria-label={t('locations.add')}
                 >
                   <Plus className="w-4 h-4" />

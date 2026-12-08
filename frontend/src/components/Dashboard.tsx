@@ -105,7 +105,7 @@ function SortableWidget({
             {...attributes}
             {...listeners}
             className="cursor-grab active:cursor-grabbing p-1 hover:bg-bambu-dark-tertiary rounded transition-colors"
-            title={t('stats.widget.dragToReorder')}
+            aria-label={t('stats.widget.dragToReorder')} data-hint={t('stats.widget.dragToReorder')}
           >
             <GripVertical className="w-6 h-6 md:w-4 md:h-4 text-bambu-gray" />
           </button>
@@ -115,7 +115,9 @@ function SortableWidget({
           <button
             onClick={onToggleSize}
             className="p-1 hover:bg-bambu-dark-tertiary rounded transition-colors"
-            title={t('stats.widget.size', {
+            aria-label={t('stats.widget.size', {
+              size: t(size === 1 ? 'stats.widget.sizeQuarter' : size === 2 ? 'stats.widget.sizeHalf' : 'stats.widget.sizeFull'),
+            })} data-hint={t('stats.widget.size', {
               size: t(size === 1 ? 'stats.widget.sizeQuarter' : size === 2 ? 'stats.widget.sizeHalf' : 'stats.widget.sizeFull'),
             })}
           >
@@ -128,7 +130,7 @@ function SortableWidget({
           <button
             onClick={onToggleVisibility}
             className="p-1 hover:bg-bambu-dark-tertiary rounded transition-colors"
-            title={t('stats.widget.hide')}
+            aria-label={t('stats.widget.hide')} data-hint={t('stats.widget.hide')}
           >
             <EyeOff className="w-4 h-4 text-bambu-gray hover:text-white" />
           </button>

@@ -27,7 +27,7 @@ export function ArchiveWearFact({
       ? t('archives.wear.titleWithRate', { rate: formatMoney(archive.wear_rate, currency) })
       : t('archives.wear.title');
   return (
-    <span className={className} title={title}>
+    <span className={className} data-hint={title}>
       <Wrench className={iconClassName} />
       {formatMoney(archive.wear_cost, currency)}
     </span>

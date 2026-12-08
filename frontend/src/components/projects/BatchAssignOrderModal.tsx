@@ -178,7 +178,7 @@ export function BatchAssignOrderModal({ archiveIds, bound, onClose, onDone }: Ba
               assign.mutate(orderId);
             }}
             disabled={orderId == null || pending || closed || unknown}
-            title={closed ? t('archives.bulk.assignOrder.closed') : undefined}
+            data-hint={closed ? t('archives.bulk.assignOrder.closed') : undefined}
           >
             {assign.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
             {t('archives.bulk.assignOrder.assign')}

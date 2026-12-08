@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { PrintModal } from '../../components/PrintModal';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -1175,7 +1175,7 @@ describe('PrintModal', () => {
       // button, identified via its hover-title fallback) and then click the
       // active-plate card to toggle plate 3 into the selection — the
       // PlateSelector deliberately decouples navigation from selection.
-      await user.click(screen.getByTitle('Plate 3'));
+      await user.click(getByHint('Plate 3'));
       const plate3Card = screen.getByText('Plate 3').closest('button')!;
       await user.click(plate3Card);
 

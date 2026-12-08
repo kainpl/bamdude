@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { FileManagerPage } from '../../pages/FileManagerPage';
 
@@ -181,7 +181,7 @@ describe('the list view', () => {
 
     const title = await screen.findByText('Part.STP');
     const row = title.closest('[data-file-row]') as HTMLElement;
-    await userEvent.click(within(row).getByTitle('3D View'));
+    await userEvent.click(getByHint('3D View', row));
     expect(await screen.findByTestId('model-viewer-modal')).toHaveTextContent('Part.STP');
   });
 });

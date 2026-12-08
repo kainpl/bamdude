@@ -102,7 +102,7 @@ export function CameraTileControls({
               className={BUTTON}
               disabled={busy}
               onClick={() => setConfirm(isPaused ? 'resume' : 'pause')}
-              title={isPaused ? t('printers.resume') : t('printers.pause')}
+              data-hint={isPaused ? t('printers.resume') : t('printers.pause')}
               aria-label={isPaused ? t('printers.resume') : t('printers.pause')}
             >
               {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
@@ -112,7 +112,7 @@ export function CameraTileControls({
               className={`${BUTTON} hover:text-red-400`}
               disabled={busy}
               onClick={() => setConfirm('stop')}
-              title={t('printers.stop')}
+              data-hint={t('printers.stop')}
               aria-label={t('printers.stop')}
             >
               <Square className="h-3.5 w-3.5" />
@@ -125,7 +125,7 @@ export function CameraTileControls({
           disabled={light.isPending}
           aria-pressed={lightOn}
           onClick={() => light.mutate(!lightOn)}
-          title={lightOn ? t('printers.chamberLightOff') : t('printers.chamberLightOn')}
+          data-hint={lightOn ? t('printers.chamberLightOff') : t('printers.chamberLightOn')}
           aria-label={lightOn ? t('printers.chamberLightOff') : t('printers.chamberLightOn')}
         >
           <ChamberLight on={lightOn} className={`h-4 w-4${lightOn ? ' text-yellow-400' : ''}`} />

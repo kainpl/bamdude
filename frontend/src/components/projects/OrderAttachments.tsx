@@ -192,7 +192,7 @@ export function OrderAttachments({ order, canEdit }: OrderAttachmentsProps) {
                       onClick={() => setConfirming(attachment)}
                       disabled={deletingName === attachment.filename}
                       aria-label={t('orders.attachments.deleteNamed', { name })}
-                      title={t('orders.attachments.deleteNamed', { name })}
+                      data-hint={t('orders.attachments.deleteNamed', { name })}
                       className="p-1.5 rounded text-status-error hover:bg-bambu-dark-tertiary transition-colors disabled:opacity-50"
                     >
                       <Trash2 className="w-4 h-4" />

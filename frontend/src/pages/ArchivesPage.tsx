@@ -808,7 +808,7 @@ function ArchiveCard({
                   return current > 0 ? current - 1 : plates.length - 1;
                 });
               }}
-              title={t('archives.card.previousPlate')}
+              aria-label={t('archives.card.previousPlate')} data-hint={t('archives.card.previousPlate')}
             >
               <ChevronLeft className="w-4 h-4 text-white" />
             </button>
@@ -822,7 +822,7 @@ function ArchiveCard({
                   return current < plates.length - 1 ? current + 1 : 0;
                 });
               }}
-              title={t('archives.card.nextPlate')}
+              aria-label={t('archives.card.nextPlate')} data-hint={t('archives.card.nextPlate')}
             >
               <ChevronRight className="w-4 h-4 text-white" />
             </button>
@@ -840,7 +840,7 @@ function ArchiveCard({
                     e.stopPropagation();
                     setCurrentPlateIndex(idx);
                   }}
-                  title={plate.name || t('archives.card.plateNumber', { index: plate.index })}
+                  aria-label={plate.name || t('archives.card.plateNumber', { index: plate.index })} data-hint={plate.name || t('archives.card.plateNumber', { index: plate.index })}
                 />
               ))}
             </div>
@@ -854,7 +854,7 @@ function ArchiveCard({
             const rect = e.currentTarget.getBoundingClientRect();
             setContextMenu({ x: rect.left, y: rect.bottom + 4 });
           }}
-          title={t('archives.card.moreOptions')}
+          aria-label={t('archives.card.moreOptions')} data-hint={t('archives.card.moreOptions')}
         >
           <MoreVertical className="w-5 h-5 text-white" />
         </button>
@@ -872,7 +872,7 @@ function ArchiveCard({
             }
           }}
           disabled={!canModify('archives', 'update', archive.created_by_id)}
-          title={!canModify('archives', 'update', archive.created_by_id) ? t('archives.permission.noUpdateArchives') : (archive.is_favorite ? t('archives.card.removeFromFavorites') : t('archives.card.addToFavorites'))}
+          aria-label={!canModify('archives', 'update', archive.created_by_id) ? t('archives.permission.noUpdateArchives') : (archive.is_favorite ? t('archives.card.removeFromFavorites') : t('archives.card.addToFavorites'))} data-hint={!canModify('archives', 'update', archive.created_by_id) ? t('archives.permission.noUpdateArchives') : (archive.is_favorite ? t('archives.card.removeFromFavorites') : t('archives.card.addToFavorites'))}
         >
           <Star
             className={`w-5 h-5 ${archive.is_favorite ? 'text-yellow-600 dark:text-yellow-400 fill-yellow-400' : 'text-white'} ${!canModify('archives', 'update', archive.created_by_id) ? 'opacity-50' : ''}`}
@@ -890,7 +890,7 @@ function ArchiveCard({
                 to={`/#printer-${archive.printer_id}`}
                 onClick={(e) => e.stopPropagation()}
                 className={`${base} ${pulseCls} hover:brightness-125 transition`}
-                title={t('archives.card.printingClickHint')}
+                data-hint={t('archives.card.printingClickHint')}
               >
                 <Loader2 className="w-3 h-3 animate-spin" />
                 {t(badge.labelKey)}
@@ -900,7 +900,7 @@ function ArchiveCard({
           // Verbose diagnostic on hover for failed/cancelled archives (m019).
           const errorTooltip = failureText(t, archive.failure_reason, archive.error_message) || undefined;
           return (
-            <div className={`${base} ${pulseCls}`} title={errorTooltip}>
+            <div className={`${base} ${pulseCls}`} data-hint={errorTooltip}>
               {isPrinting && <Loader2 className="w-3 h-3 animate-spin" />}
               {t(badge.labelKey)}
             </div>
@@ -915,7 +915,7 @@ function ArchiveCard({
               onNavigateToArchive?.(originalArchiveId);
             }}
             className="absolute top-2 right-12 px-2 py-1 rounded text-xs bg-purple-500/80 hover:bg-purple-600/90 text-white flex items-center gap-1 transition-colors cursor-pointer"
-            title={t('archives.viewOriginalPrint', { id: originalArchiveId })}
+            data-hint={t('archives.viewOriginalPrint', { id: originalArchiveId })}
           >
             <Copy className="w-3 h-3" />
             #{duplicateSequence}
@@ -924,7 +924,7 @@ function ArchiveCard({
         {archive.duplicate_count > 0 && duplicateSequence === 0 && (
           <span
             className="absolute top-2 right-12 px-2 py-1 rounded text-xs bg-purple-500/80 text-white flex items-center gap-1"
-            title={`${archive.duplicate_count} reprint${archive.duplicate_count === 1 ? '' : 's'}`}
+            data-hint={`${archive.duplicate_count} reprint${archive.duplicate_count === 1 ? '' : 's'}`}
           >
             <GitBranch className="w-3 h-3" />
             +{archive.duplicate_count}
@@ -940,7 +940,7 @@ function ArchiveCard({
               const sourceName = (archive.print_name || archive.filename || 'source').replace(/\.gcode\.3mf$/i, '') + '_source';
               openInSlicerWithToken(archive.id, sourceName, 'source', preferredSlicer);
             }}
-            title={t('archives.card.openSource3mf')}
+            aria-label={t('archives.card.openSource3mf')} data-hint={t('archives.card.openSource3mf')}
           >
             <FileCode className="w-4 h-4 text-orange-600 dark:text-orange-400" />
           </button>
@@ -956,7 +956,7 @@ function ArchiveCard({
                 console.error('F3D download failed:', err);
               });
             }}
-            title={t('archives.card.downloadF3d')}
+            aria-label={t('archives.card.downloadF3d')} data-hint={t('archives.card.downloadF3d')}
           >
             <Box className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
           </button>
@@ -968,7 +968,7 @@ function ArchiveCard({
             e.stopPropagation();
             setShowViewer(true);
           }}
-          title={t('archives.card.preview3d')}
+          aria-label={t('archives.card.preview3d')} data-hint={t('archives.card.preview3d')}
         >
           <Box className="w-4 h-4 text-white" />
         </button>
@@ -980,7 +980,7 @@ function ArchiveCard({
               e.stopPropagation();
               setShowTimelapse(true);
             }}
-            title={t('archives.card.viewTimelapse')}
+            aria-label={t('archives.card.viewTimelapse')} data-hint={t('archives.card.viewTimelapse')}
           >
             <Film className="w-4 h-4 text-bambu-green" />
           </button>
@@ -993,7 +993,8 @@ function ArchiveCard({
               e.stopPropagation();
               setShowPhotos(true);
             }}
-            title={archive.photos.length === 1 ? t('archives.card.viewPhoto') : t('archives.card.viewPhotos', { count: archive.photos.length })}
+            aria-label={archive.photos.length === 1 ? t('archives.card.viewPhoto') : t('archives.card.viewPhotos', { count: archive.photos.length })}
+            data-hint={archive.photos.length === 1 ? t('archives.card.viewPhoto') : t('archives.card.viewPhotos', { count: archive.photos.length })}
           >
             <Camera className="w-4 h-4 text-blue-600 dark:text-blue-400" />
             {archive.photos.length > 1 && (
@@ -1013,7 +1014,7 @@ function ArchiveCard({
 
         {/* Title */}
         <div className="flex items-center justify-between gap-2 mb-1">
-          <h3 className="min-w-0 font-medium text-white truncate" title={archive.print_name || archive.filename}>
+          <h3 className="min-w-0 font-medium text-white truncate" data-hint={archive.print_name || archive.filename}>
             {archive.print_name || archive.filename}
           </h3>
           <Button
@@ -1022,7 +1023,7 @@ function ArchiveCard({
             className="p-1 sm:p-1.5 shrink-0"
             onClick={() => setShowEdit(true)}
             disabled={!canModify('archives', 'update', archive.created_by_id)}
-            title={!canModify('archives', 'update', archive.created_by_id) ? t('archives.card.noPermissionEdit') : t('archives.card.edit')}
+            aria-label={!canModify('archives', 'update', archive.created_by_id) ? t('archives.card.noPermissionEdit') : t('archives.card.edit')} data-hint={!canModify('archives', 'update', archive.created_by_id) ? t('archives.card.noPermissionEdit') : t('archives.card.edit')}
           >
             <Pencil className="w-3 h-3 sm:w-4 sm:h-4" />
           </Button>
@@ -1032,7 +1033,7 @@ function ArchiveCard({
           {(() => {
             const bed = getBedTypeInfo(archive.bed_type);
             return bed ? (
-              <img src={bed.icon} alt={bed.label} title={bed.label} className="w-4 h-4 flex-shrink-0" />
+              <img src={bed.icon} alt={bed.label} data-hint={bed.label} className="w-4 h-4 flex-shrink-0" />
             ) : null;
           })()}
           {/* File type badge */}
@@ -1042,7 +1043,7 @@ function ArchiveCard({
                 ? 'bg-bambu-green/20 text-bambu-green'
                 : 'bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-400'
             }`}
-            title={
+            data-hint={
               isPrintableArchive(archive)
                 ? t('archives.card.slicedFile')
                 : t('archives.card.sourceFile')
@@ -1058,7 +1059,7 @@ function ArchiveCard({
           {archive.content_hash && (
             <span
               className="text-[10px] px-1.5 py-0.5 rounded font-mono bg-bambu-dark-tertiary/50 text-bambu-gray-light opacity-0 transition-opacity duration-150 group-hover:opacity-100"
-              title={`SHA256: ${archive.content_hash}`}
+              data-hint={`SHA256: ${archive.content_hash}`}
             >
               {archive.content_hash.slice(0, 8).toUpperCase()}
             </span>
@@ -1074,7 +1075,7 @@ function ArchiveCard({
                 backgroundColor: `${archive.project_color || '#6b7280'}20`,
                 color: archive.project_color || '#6b7280'
               }}
-              title={t('archives.card.order', { name: archive.project_name })}
+              data-hint={t('archives.card.order', { name: archive.project_name })}
             >
               {archive.project_name}
             </Link>
@@ -1082,7 +1083,7 @@ function ArchiveCard({
             <span
               className="text-xs px-1.5 py-0.5 rounded-full truncate max-w-[120px]"
               style={{ backgroundColor: `${archive.project_color || '#6b7280'}20`, color: archive.project_color || '#6b7280' }}
-              title={t('archives.card.order', { name: archive.project_name })}
+              data-hint={t('archives.card.order', { name: archive.project_name })}
             >
               {archive.project_name}
             </span>
@@ -1099,7 +1100,7 @@ function ArchiveCard({
                unsliced file has no estimate, a running or failed print has no
                actual — so the separator only appears when both do, never as an
                orphan slash. The tooltip spells both out by name. */
-            <div className="flex items-center gap-1.5 text-bambu-gray" title={printTimeTooltip(archive, t)}>
+            <div className="flex items-center gap-1.5 text-bambu-gray" data-hint={printTimeTooltip(archive, t)}>
               <Clock className="w-3 h-3 flex-shrink-0" />
               <span className="truncate">
                 {archive.print_time_seconds && archive.actual_time_seconds ? (
@@ -1157,7 +1158,7 @@ function ArchiveCard({
                     type="button"
                     onClick={(e) => { e.stopPropagation(); setShowPlateObjects(true); }}
                     className="flex items-center gap-1.5 text-bambu-gray hover:text-bambu-green transition-colors"
-                    title={t('library.plateObjects.open')}
+                    data-hint={t('library.plateObjects.open')}
                   >
                     <Box className="w-3 h-3" />
                     {archive.object_count === 1 ? t('archives.card.object', { count: archive.object_count }) : t('archives.card.objects', { count: archive.object_count })}
@@ -1175,7 +1176,7 @@ function ArchiveCard({
               {archive.defective_count > 0 && (
                 <span
                   className="flex items-center gap-1 text-amber-400"
-                  title={t('archives.card.defectiveTitle', { count: archive.defective_count })}
+                  data-hint={t('archives.card.defectiveTitle', { count: archive.defective_count })}
                 >
                   <PackageX className="w-3 h-3" />
                   {archive.defective_count}
@@ -1184,7 +1185,7 @@ function ArchiveCard({
             </div>
           )}
           {archive.sliced_for_model && (
-            <div className="flex items-center gap-1.5 text-bambu-gray" title={t('archives.card.slicedFor', { model: archive.sliced_for_model })}>
+            <div className="flex items-center gap-1.5 text-bambu-gray" data-hint={t('archives.card.slicedFor', { model: archive.sliced_for_model })}>
               <Printer className="w-3 h-3" />
               {archive.sliced_for_model}
             </div>
@@ -1199,7 +1200,7 @@ function ArchiveCard({
                       key={i}
                       className="w-3 h-3 rounded-full border border-black/20"
                       style={{ backgroundColor: color }}
-                      title={color}
+                      data-hint={color}
                     />
                   ))}
                 </div>
@@ -1214,7 +1215,7 @@ function ArchiveCard({
             {archive.notes && (
               <div
                 className="flex items-center gap-1 px-1.5 py-0.5 bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400 rounded text-xs"
-                title={archive.notes}
+                data-hint={archive.notes}
               >
                 <StickyNote className="w-3 h-3" />
               </div>
@@ -1238,7 +1239,7 @@ function ArchiveCard({
           <div><span>{formatDateTime(archive.created_at, timeFormat, dateFormat)}</span><RecoveryEndTime archive={archive} /></div>
           <div className="flex items-center gap-2">
             {archive.created_by_username && (
-              <span className="flex items-center gap-1" title={t('archives.card.uploadedBy', { name: archive.created_by_username })}>
+              <span className="flex items-center gap-1" data-hint={t('archives.card.uploadedBy', { name: archive.created_by_username })}>
                 <User className="w-3 h-3" />
                 {archive.created_by_username}
               </span>
@@ -1258,7 +1259,7 @@ function ArchiveCard({
                 className="flex-1 min-w-0 overflow-hidden"
                 onClick={() => setShowReprint(true)}
                 disabled={!archive.file_path || !canModify('archives', 'reprint', archive.created_by_id)}
-                title={!archive.file_path ? t('archives.card.noFileForReprint') : !canModify('archives', 'reprint', archive.created_by_id) ? t('archives.card.noPermissionReprint') : undefined}
+                data-hint={!archive.file_path ? t('archives.card.noFileForReprint') : !canModify('archives', 'reprint', archive.created_by_id) ? t('archives.card.noPermissionReprint') : undefined}
               >
                 <Printer className="w-3 h-3 flex-shrink-0" />
                 <span className="hidden xl:inline truncate">{t('archives.card.reprint')}</span>
@@ -1269,7 +1270,7 @@ function ArchiveCard({
                 className="flex-1 min-w-0 overflow-hidden"
                 onClick={() => setShowSchedule(true)}
                 disabled={!archive.file_path || !hasPermission('queue:create') || !canModify('archives', 'reprint', archive.created_by_id)}
-                title={!archive.file_path ? t('archives.card.noFileForReprint') : !hasPermission('queue:create') ? t('archives.permission.noAddToQueue') : !canModify('archives', 'reprint', archive.created_by_id) ? t('archives.permission.noReprint') : t('archives.card.schedulePrint')}
+                data-hint={!archive.file_path ? t('archives.card.noFileForReprint') : !hasPermission('queue:create') ? t('archives.permission.noAddToQueue') : !canModify('archives', 'reprint', archive.created_by_id) ? t('archives.permission.noReprint') : t('archives.card.schedulePrint')}
               >
                 <Calendar className="w-3 h-3 flex-shrink-0" />
                 <span className="hidden xl:inline truncate">{t('archives.card.schedule')}</span>
@@ -1282,7 +1283,7 @@ function ArchiveCard({
                   const filename = archive.print_name || archive.filename || 'model';
                   openInSlicerWithToken(archive.id, filename, 'file', preferredSlicer);
                 }}
-                title={t('archives.card.openInBambuStudio')}
+                aria-label={t('archives.card.openInBambuStudio')} data-hint={t('archives.card.openInBambuStudio')}
               >
                 <ExternalLink className="w-3 h-3 sm:w-4 sm:h-4" />
               </Button>
@@ -1297,7 +1298,7 @@ function ArchiveCard({
                 const filename = archive.print_name || archive.filename || 'model';
                 openInSlicerWithToken(archive.id, filename, 'file', preferredSlicer);
               }}
-              title={t('archives.card.openInBambuStudioToSlice')}
+              data-hint={t('archives.card.openInBambuStudioToSlice')}
             >
               <ExternalLink className="w-3 h-3 flex-shrink-0" />
               <span className="hidden xl:inline truncate">{t('archives.card.slice')}</span>
@@ -1312,7 +1313,13 @@ function ArchiveCard({
               if (url) window.open(url, '_blank');
             }}
             disabled={!archive.external_url && !archive.makerworld_url}
-            title={
+            aria-label={
+              archive.external_url
+                ? t('archives.card.externalLink')
+                : archive.makerworld_url
+                  ? t('archives.card.makerWorld', { designer: archive.designer || t('archives.card.viewProject') })
+                  : t('archives.card.noExternalLink')
+            } data-hint={
               archive.external_url
                 ? t('archives.card.externalLink')
                 : archive.makerworld_url
@@ -1335,7 +1342,7 @@ function ArchiveCard({
                 console.error('Archive download failed:', err);
               });
             }}
-            title={t('archives.card.download')}
+            aria-label={t('archives.card.download')} data-hint={t('archives.card.download')}
           >
             <Download className="w-3 h-3 sm:w-4 sm:h-4" />
           </Button>
@@ -1345,7 +1352,7 @@ function ArchiveCard({
             className="min-w-0 p-1 sm:p-1.5"
             onClick={() => setShowDeleteConfirm(true)}
             disabled={!canModify('archives', 'delete', archive.created_by_id)}
-            title={!canModify('archives', 'delete', archive.created_by_id) ? t('archives.card.noPermissionDelete') : t('archives.card.delete')}
+            aria-label={!canModify('archives', 'delete', archive.created_by_id) ? t('archives.card.noPermissionDelete') : t('archives.card.delete')} data-hint={!canModify('archives', 'delete', archive.created_by_id) ? t('archives.card.noPermissionDelete') : t('archives.card.delete')}
           >
             <Trash2 className="w-3 h-3 sm:w-4 sm:h-4 text-red-600 dark:text-red-400" />
           </Button>
@@ -2273,7 +2280,7 @@ function ArchiveListRow({
                     to={`/#printer-${archive.printer_id}`}
                     onClick={(e) => e.stopPropagation()}
                     className={`${base} ${pulseCls} hover:brightness-125 transition`}
-                    title={t('archives.card.printingClickHint')}
+                    data-hint={t('archives.card.printingClickHint')}
                   >
                     <Loader2 className="w-2.5 h-2.5 animate-spin" />
                     {t(badge.labelKey)}
@@ -2282,7 +2289,7 @@ function ArchiveListRow({
               }
               const errorTooltip = failureText(t, archive.failure_reason, archive.error_message) || undefined;
               return (
-                <span className={`${base} ${pulseCls}`} title={errorTooltip}>
+                <span className={`${base} ${pulseCls}`} data-hint={errorTooltip}>
                   {isPrinting && <Loader2 className="w-2.5 h-2.5 animate-spin" />}
                   {t(badge.labelKey)}
                 </span>
@@ -2296,7 +2303,7 @@ function ArchiveListRow({
                   onNavigateToArchive?.(originalArchiveId);
                 }}
                 className="px-1.5 py-0.5 rounded text-[10px] leading-tight bg-purple-500/80 hover:bg-purple-600/90 text-white flex-shrink-0 transition-colors flex items-center gap-1"
-                title={t('archives.viewOriginalPrint', { id: originalArchiveId })}
+                data-hint={t('archives.viewOriginalPrint', { id: originalArchiveId })}
               >
                 <Copy className="w-3 h-3" />
                 #{duplicateSequence}
@@ -2305,7 +2312,7 @@ function ArchiveListRow({
             {archive.duplicate_count > 0 && duplicateSequence === 0 && (
               <span
                 className="px-1.5 py-0.5 rounded text-[10px] leading-tight bg-purple-500/80 text-white flex-shrink-0 flex items-center gap-1"
-                title={`${archive.duplicate_count} reprint${archive.duplicate_count === 1 ? '' : 's'}`}
+                data-hint={`${archive.duplicate_count} reprint${archive.duplicate_count === 1 ? '' : 's'}`}
               >
                 <GitBranch className="w-3 h-3" />
                 +{archive.duplicate_count}
@@ -2316,7 +2323,7 @@ function ArchiveListRow({
             )}
             <SwapHoldBadge extraData={archive.extra_data} className="flex-shrink-0" />
             {archive.timelapse_path && (
-              <span title={t('archives.list.hasTimelapse')}>
+              <span data-hint={t('archives.list.hasTimelapse')}>
                 <Film className="w-3.5 h-3.5 text-bambu-green flex-shrink-0" />
               </span>
             )}
@@ -2328,7 +2335,7 @@ function ArchiveListRow({
           {(() => {
             const bed = getBedTypeInfo(archive.bed_type);
             return bed ? (
-              <img src={bed.icon} alt={bed.label} title={bed.label} className="w-3.5 h-3.5 flex-shrink-0" />
+              <img src={bed.icon} alt={bed.label} data-hint={bed.label} className="w-3.5 h-3.5 flex-shrink-0" />
             ) : null;
           })()}
         </div>
@@ -2338,7 +2345,7 @@ function ArchiveListRow({
             top row is always the slicer's estimate, bottom row what it really
             took. Each falls back to an em dash on its own, since an unsliced
             file has no estimate and a running or failed print has no actual. */}
-        <div className="text-sm text-bambu-gray whitespace-nowrap" title={printTimeTooltip(archive, t)}>
+        <div className="text-sm text-bambu-gray whitespace-nowrap" data-hint={printTimeTooltip(archive, t)}>
           <div className={archive.print_time_seconds ? 'opacity-70' : 'opacity-40'}>
             {archive.print_time_seconds ? formatDuration(archive.print_time_seconds) : '—'}
           </div>
@@ -2355,7 +2362,7 @@ function ArchiveListRow({
           <div>{formatDateTime(archive.created_at, timeFormat, dateFormat)}</div>
           <RecoveryEndTime archive={archive} />
           {archive.created_by_username && (
-            <div className="flex items-center gap-1 text-xs opacity-75" title={t('archives.card.uploadedBy', { name: archive.created_by_username })}>
+            <div className="flex items-center gap-1 text-xs opacity-75" data-hint={t('archives.card.uploadedBy', { name: archive.created_by_username })}>
               <User className="w-3 h-3" />
               {archive.created_by_username}
             </div>
@@ -2371,7 +2378,7 @@ function ArchiveListRow({
               size="sm"
               onClick={() => setShowReprint(true)}
               disabled={!canModify('archives', 'reprint', archive.created_by_id)}
-              title={!canModify('archives', 'reprint', archive.created_by_id) ? t('archives.card.noPermissionReprint') : t('archives.card.reprint')}
+              aria-label={!canModify('archives', 'reprint', archive.created_by_id) ? t('archives.card.noPermissionReprint') : t('archives.card.reprint')} data-hint={!canModify('archives', 'reprint', archive.created_by_id) ? t('archives.card.noPermissionReprint') : t('archives.card.reprint')}
               className="text-bambu-green hover:text-bambu-green-light hover:bg-bambu-green/10"
             >
               <Play className="w-4 h-4" />
@@ -2384,7 +2391,7 @@ function ArchiveListRow({
               const filename = archive.print_name || archive.filename || 'model';
               openInSlicerWithToken(archive.id, filename, 'file', preferredSlicer);
             }}
-            title={t('archives.card.openInBambuStudio')}
+            aria-label={t('archives.card.openInBambuStudio')} data-hint={t('archives.card.openInBambuStudio')}
           >
             <ExternalLink className="w-4 h-4" />
           </Button>
@@ -2393,7 +2400,7 @@ function ArchiveListRow({
               variant="ghost"
               size="sm"
               onClick={() => window.open((archive.external_url || archive.makerworld_url)!, '_blank')}
-              title={archive.external_url ? t('archives.card.externalLink') : t('archives.menu.viewOnMakerWorld')}
+              aria-label={archive.external_url ? t('archives.card.externalLink') : t('archives.menu.viewOnMakerWorld')} data-hint={archive.external_url ? t('archives.card.externalLink') : t('archives.menu.viewOnMakerWorld')}
             >
               {archive.external_url ? (
                 <Globe className="w-4 h-4" />
@@ -2410,7 +2417,7 @@ function ArchiveListRow({
                 console.error('Archive download failed:', err);
               });
             }}
-            title={t('archives.card.download')}
+            aria-label={t('archives.card.download')} data-hint={t('archives.card.download')}
           >
             <Download className="w-4 h-4" />
           </Button>
@@ -2419,7 +2426,7 @@ function ArchiveListRow({
             size="sm"
             onClick={() => setShowEdit(true)}
             disabled={!canModify('archives', 'update', archive.created_by_id)}
-            title={!canModify('archives', 'update', archive.created_by_id) ? t('archives.card.noPermissionEdit') : t('archives.card.edit')}
+            aria-label={!canModify('archives', 'update', archive.created_by_id) ? t('archives.card.noPermissionEdit') : t('archives.card.edit')} data-hint={!canModify('archives', 'update', archive.created_by_id) ? t('archives.card.noPermissionEdit') : t('archives.card.edit')}
           >
             <Pencil className="w-4 h-4" />
           </Button>
@@ -2428,7 +2435,7 @@ function ArchiveListRow({
             size="sm"
             onClick={() => setShowDeleteConfirm(true)}
             disabled={!canModify('archives', 'delete', archive.created_by_id)}
-            title={!canModify('archives', 'delete', archive.created_by_id) ? t('archives.card.noPermissionDelete') : t('archives.card.delete')}
+            aria-label={!canModify('archives', 'delete', archive.created_by_id) ? t('archives.card.noPermissionDelete') : t('archives.card.delete')} data-hint={!canModify('archives', 'delete', archive.created_by_id) ? t('archives.card.noPermissionDelete') : t('archives.card.delete')}
           >
             <Trash2 className="w-4 h-4 text-red-600 dark:text-red-400" />
           </Button>
@@ -2439,7 +2446,7 @@ function ArchiveListRow({
               const rect = e.currentTarget.getBoundingClientRect();
               setContextMenu({ x: rect.left, y: rect.bottom + 4 });
             }}
-            title={t('archives.card.moreOptions')}
+            aria-label={t('archives.card.moreOptions')} data-hint={t('archives.card.moreOptions')}
           >
             <MoreVertical className="w-4 h-4" />
           </Button>
@@ -3414,7 +3421,7 @@ export function ArchivesPage() {
             size="sm"
             onClick={() => setShowBatchTag(true)}
             disabled={!hasAnyPermission('archives:update_own', 'archives:update_all')}
-            title={!hasAnyPermission('archives:update_own', 'archives:update_all') ? t('archives.permission.noUpdateArchives') : undefined}
+            data-hint={!hasAnyPermission('archives:update_own', 'archives:update_all') ? t('archives.permission.noUpdateArchives') : undefined}
           >
             <Tag className="w-4 h-4" />
             {t('archives.page.tags')}
@@ -3424,7 +3431,7 @@ export function ArchivesPage() {
             size="sm"
             onClick={() => setShowBatchProject(true)}
             disabled={!canFileSelection}
-            title={fileSelectionTitle}
+            data-hint={fileSelectionTitle}
           >
             <FolderKanban className="w-4 h-4" />
             {t('archives.page.order')}
@@ -3433,7 +3440,7 @@ export function ArchivesPage() {
             variant="secondary"
             size="sm"
             disabled={!hasAnyPermission('archives:update_own', 'archives:update_all')}
-            title={!hasAnyPermission('archives:update_own', 'archives:update_all') ? t('archives.permission.noUpdateArchives') : undefined}
+            data-hint={!hasAnyPermission('archives:update_own', 'archives:update_all') ? t('archives.permission.noUpdateArchives') : undefined}
             onClick={() => {
               const ids = Array.from(selectedIds);
               Promise.all(ids.map(id => api.toggleFavorite(id)))
@@ -3453,7 +3460,7 @@ export function ArchivesPage() {
             variant="secondary"
             size="sm"
             disabled={uncheckedSelection.length === 0 || !hasAnyPermission('archives:update_own', 'archives:update_all')}
-            title={
+            data-hint={
               !hasAnyPermission('archives:update_own', 'archives:update_all')
                 ? t('archives.permission.noUpdateArchives')
                 : uncheckedSelection.length === 0
@@ -3478,7 +3485,7 @@ export function ArchivesPage() {
             className="bg-red-500 hover:bg-red-600"
             onClick={() => setShowBulkDeleteConfirm(true)}
             disabled={!hasAnyPermission('archives:delete_own', 'archives:delete_all')}
-            title={!hasAnyPermission('archives:delete_own', 'archives:delete_all') ? t('archives.permission.noDelete') : undefined}
+            data-hint={!hasAnyPermission('archives:delete_own', 'archives:delete_all') ? t('archives.permission.noDelete') : undefined}
           >
             <Trash2 className="w-4 h-4" />
             {t('common.delete')}
@@ -3691,7 +3698,7 @@ export function ArchivesPage() {
                     ? 'bg-yellow-100 dark:bg-yellow-500/20 border-yellow-500 text-yellow-700 dark:text-yellow-400'
                     : 'bg-bambu-dark border-bambu-dark-tertiary text-bambu-gray hover:text-white'
                 }`}
-                title={filterFavorites ? t('archives.showAll') : t('archives.showFavoritesOnly')}
+                data-hint={filterFavorites ? t('archives.showAll') : t('archives.showFavoritesOnly')}
               >
                 <Star className={`w-4 h-4 ${filterFavorites ? 'fill-yellow-400' : ''}`} />
                 <span className="text-sm hidden md:inline">{t('archives.page.favorites')}</span>
@@ -3705,7 +3712,7 @@ export function ArchivesPage() {
                     ? 'bg-red-100 dark:bg-red-500/20 border-red-500 text-red-700 dark:text-red-400'
                     : 'bg-bambu-dark border-bambu-dark-tertiary text-bambu-gray hover:text-white'
                 }`}
-                title={hideFailed ? t('archives.showFailedPrints') : t('archives.hideFailedPrints')}
+                data-hint={hideFailed ? t('archives.showFailedPrints') : t('archives.hideFailedPrints')}
               >
                 <AlertCircle className="w-4 h-4" />
                 <span className="text-sm hidden md:inline">{t('archives.page.hideFailed')}</span>
@@ -3719,7 +3726,7 @@ export function ArchivesPage() {
                   ? 'bg-amber-100 dark:bg-amber-500/20 border-amber-500 text-amber-700 dark:text-amber-400'
                   : 'bg-bambu-dark border-bambu-dark-tertiary text-bambu-gray hover:text-white'
               }`}
-              title={filterUnchecked ? t('archives.outcome.filterShowAll') : t('archives.outcome.filterShow')}
+              data-hint={filterUnchecked ? t('archives.outcome.filterShowAll') : t('archives.outcome.filterShow')}
             >
               <Eye className="w-4 h-4" />
               <span className="text-sm hidden md:inline">{t('archives.outcome.filter')}</span>
@@ -3732,7 +3739,7 @@ export function ArchivesPage() {
                     ? 'bg-purple-100 dark:bg-purple-500/20 border-purple-500 text-purple-700 dark:text-purple-400'
                     : 'bg-bambu-dark border-bambu-dark-tertiary text-bambu-gray hover:text-white'
                 }`}
-                title={t('archives.hideDuplicates')}
+                data-hint={t('archives.hideDuplicates')}
               >
                 <Copy className="w-4 h-4" />
                 <span className="text-sm hidden md:inline">{t('archives.hideDuplicates')}</span>
@@ -3755,7 +3762,7 @@ export function ArchivesPage() {
                 <button
                   onClick={() => setShowTagManagement(true)}
                   className="p-2 rounded-lg bg-bambu-dark border border-bambu-dark-tertiary text-bambu-gray hover:text-white hover:border-bambu-green transition-colors"
-                  title={t('archives.manageTags')}
+                  aria-label={t('archives.manageTags')} data-hint={t('archives.manageTags')}
                 >
                   <Settings className="w-4 h-4" />
                 </button>
@@ -3764,7 +3771,7 @@ export function ArchivesPage() {
             {filterLibraryFile && (
               <button
                 onClick={clearLibraryFileFilter}
-                title={t('archives.page.clearFileFilter')}
+                data-hint={t('archives.page.clearFileFilter')}
                 className="inline-flex items-center gap-1.5 max-w-[16rem] px-2.5 py-1.5 rounded-lg bg-bambu-green/15 border border-bambu-green/40 text-bambu-green text-sm hover:bg-bambu-green/25 transition-colors"
               >
                 <FileText className="w-4 h-4 flex-shrink-0" />
@@ -3804,7 +3811,7 @@ export function ArchivesPage() {
                           ? 'bg-bambu-green text-white'
                           : 'bg-bambu-dark-tertiary text-bambu-gray hover:text-white'
                       }`}
-                      title={colorFilterMode === 'or' ? t('archives.page.matchAnyColor') : t('archives.page.matchAllColors')}
+                      data-hint={colorFilterMode === 'or' ? t('archives.page.matchAnyColor') : t('archives.page.matchAllColors')}
                     >
                       {colorFilterMode.toUpperCase()}
                     </button>
@@ -3820,7 +3827,7 @@ export function ArchivesPage() {
                             : 'border-white/20 hover:border-white/40'
                         }`}
                         style={{ backgroundColor: color }}
-                        title={color}
+                        aria-label={color} data-hint={color}
                       />
                     ))}
                   </div>
@@ -3855,7 +3862,7 @@ export function ArchivesPage() {
                   <button
                     onClick={toggleSortDir}
                     className="h-9 w-9 flex items-center justify-center bg-bambu-dark border border-bambu-dark-tertiary rounded-lg hover:border-bambu-green transition-colors"
-                    title={sortDir === 'asc' ? t('fileManager.ascending') : t('fileManager.descending')}
+                    aria-label={sortDir === 'asc' ? t('fileManager.ascending') : t('fileManager.descending')} data-hint={sortDir === 'asc' ? t('fileManager.ascending') : t('fileManager.descending')}
                   >
                     {sortDir === 'asc' ? (
                       <ArrowUpNarrowWide className="w-4 h-4 text-bambu-gray" />

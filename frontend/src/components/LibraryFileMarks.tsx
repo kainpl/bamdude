@@ -47,7 +47,7 @@ export function LibraryFileMarks({ file, variant, onPhotos, onVersionLag }: Prop
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
           aria-label={t('fileDetails.openLink')}
-          title={link}
+          data-hint={link}
           className={markClass}
         >
           <Globe className={iconClass} />
@@ -62,14 +62,14 @@ export function LibraryFileMarks({ file, variant, onPhotos, onVersionLag }: Prop
               onPhotos();
             }}
             aria-label={photosLabel}
-            title={photosLabel}
+            data-hint={photosLabel}
             className={markClass}
           >
             <Camera className={iconClass} />
             <span className="ml-1 text-xs font-medium tabular-nums">{photos}</span>
           </button>
         ) : (
-          <span aria-label={photosLabel} title={photosLabel} className={markClass}>
+          <span aria-label={photosLabel} data-hint={photosLabel} className={markClass}>
             <Camera className={iconClass} />
             <span className="ml-1 text-xs font-medium tabular-nums">{photos}</span>
           </span>
@@ -83,14 +83,14 @@ export function LibraryFileMarks({ file, variant, onPhotos, onVersionLag }: Prop
               onVersionLag();
             }}
             aria-label={lagLabel}
-            title={lagLabel}
+            data-hint={lagLabel}
             className={lagClass}
           >
             <History className={iconClass} />
             <span className="ml-1 text-xs font-medium tabular-nums">{lagging}</span>
           </button>
         ) : (
-          <span aria-label={lagLabel} title={lagLabel} className={lagClass}>
+          <span aria-label={lagLabel} data-hint={lagLabel} className={lagClass}>
             <History className={iconClass} />
             <span className="ml-1 text-xs font-medium tabular-nums">{lagging}</span>
           </span>

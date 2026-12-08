@@ -41,7 +41,7 @@ describe('PrintersPage — AI detection badge', () => {
   it('says "not checking", with the reason, when the last poll produced no verdict', async () => {
     renderWith({ class: 'error', frame_count: 0, score: 0, error: 'Obico ML API rejected the token.' });
     const badge = await screen.findByText('AI not checking');
-    expect(badge.closest('button')).toHaveAttribute('title', expect.stringContaining('rejected the token'));
+    expect(badge.closest('button')).toHaveAttribute('data-hint', expect.stringContaining('rejected the token'));
     expect(screen.queryByText('AI Safe')).toBeNull();
   });
 
@@ -65,7 +65,7 @@ describe('PrintersPage — AI detection badge', () => {
     );
     renderWith({ class: 'safe', frame_count: 5, score: 0.01, error: null });
     const badge = await screen.findByText('AI Warning');
-    expect(badge.closest('button')).toHaveAttribute('title', expect.stringContaining('print quality 4/10'));
+    expect(badge.closest('button')).toHaveAttribute('data-hint', expect.stringContaining('print quality 4/10'));
     expect(screen.queryByText('AI Safe')).toBeNull();
   });
 });

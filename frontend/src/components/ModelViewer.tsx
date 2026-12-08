@@ -1163,7 +1163,7 @@ export function ModelViewer({
             variant="secondary"
             size="sm"
             onClick={() => setWireframe((v) => !v)}
-            title={t('modelViewer.wireframeTitle', { defaultValue: 'Toggle wireframe / X-ray view' })}
+            aria-label={t('modelViewer.wireframeTitle', { defaultValue: 'Toggle wireframe / X-ray view' })} data-hint={t('modelViewer.wireframeTitle', { defaultValue: 'Toggle wireframe / X-ray view' })}
             className={wireframe ? 'text-bambu-green' : undefined}
           >
             {wireframe ? <Grid3x3 className="w-4 h-4" /> : <Box className="w-4 h-4" />}
@@ -1172,7 +1172,7 @@ export function ModelViewer({
             variant="secondary"
             size="sm"
             onClick={handleExportPng}
-            title={t('modelViewer.exportPngTitle', { defaultValue: 'Save current view as PNG' })}
+            aria-label={t('modelViewer.exportPngTitle', { defaultValue: 'Save current view as PNG' })} data-hint={t('modelViewer.exportPngTitle', { defaultValue: 'Save current view as PNG' })}
           >
             <Download className="w-4 h-4" />
           </Button>

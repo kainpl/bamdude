@@ -142,7 +142,7 @@ export function LogArchivesPanel() {
                           onClick={() => handleDownload(a.filename)}
                           disabled={downloadingFile !== null}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-colors disabled:opacity-50"
-                          title={isCurrent ? t('logArchives.currentHint') : t('common.download', { defaultValue: 'Download' })}
+                          data-hint={isCurrent ? t('logArchives.currentHint') : t('common.download', { defaultValue: 'Download' })}
                           aria-label={t('common.download', { defaultValue: 'Download' })}
                         >
                           {isDownloading ? (
@@ -179,7 +179,7 @@ export function LogArchivesPanel() {
                             type="button"
                             onClick={() => setPendingDelete(a.filename)}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs text-bambu-gray hover:text-red-700 dark:hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                            title={t('common.delete', { defaultValue: 'Delete' })}
+                            aria-label={t('common.delete', { defaultValue: 'Delete' })} data-hint={t('common.delete', { defaultValue: 'Delete' })}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>

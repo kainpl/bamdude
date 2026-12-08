@@ -421,7 +421,7 @@ export function SystemInfoPage() {
               onClick={handleDownloadBundle}
               disabled={bundleBuilding || !debugLoggingState?.enabled}
               className="px-4 py-2 rounded-lg font-medium bg-bambu-green/20 text-bambu-green hover:bg-bambu-green/30 transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-              title={!debugLoggingState?.enabled ? t('support.enableDebugFirst', 'Enable debug logging first') : undefined}
+              data-hint={!debugLoggingState?.enabled ? t('support.enableDebugFirst', 'Enable debug logging first') : undefined}
             >
               {bundleBuilding && <Loader2 className="w-4 h-4 animate-spin" />}
               {bundleBuilding

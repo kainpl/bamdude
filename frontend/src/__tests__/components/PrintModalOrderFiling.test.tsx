@@ -20,7 +20,7 @@ import userEvent from '@testing-library/user-event';
 import { delay, http, HttpResponse } from 'msw';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { server } from '../mocks/server';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { PrintModal } from '../../components/PrintModal';
 import { api, type Order, type OrderCandidate } from '../../api/client';
 import {
@@ -322,7 +322,7 @@ describe('PrintModal — the order this print is filed under', () => {
 
     // The numbered button only makes a plate ACTIVE; the card beside it is what
     // selects it — which is the plate the dialog is then about.
-    await user.click(screen.getByTitle('Plate 2'));
+    await user.click(getByHint('Plate 2'));
     await user.click(screen.getByText('Plate 2'));
 
     // ⚠️ The field is re-queried: while the new plate's candidates are in
@@ -363,7 +363,7 @@ describe('PrintModal — the order this print is filed under', () => {
     const field = (await screen.findByLabelText('Order')) as HTMLSelectElement;
     await waitFor(() => expect(field.value).toBe('4:9'));
 
-    await user.click(screen.getByTitle('Plate 2'));
+    await user.click(getByHint('Plate 2'));
     await user.click(screen.getByText('Plate 2'));
     await waitFor(() => expect(releasePlate2).not.toBeNull());
 
@@ -410,7 +410,7 @@ describe('PrintModal — the order this print is filed under', () => {
     const field = (await screen.findByLabelText('Order')) as HTMLSelectElement;
     await waitFor(() => expect(field.value).toBe('4:9'));
 
-    await user.click(screen.getByTitle('Plate 2'));
+    await user.click(getByHint('Plate 2'));
     await user.click(screen.getByText('Plate 2'));
     await waitFor(() => expect(releasePlate2).not.toBeNull());
 
@@ -434,7 +434,7 @@ describe('PrintModal — the order this print is filed under', () => {
     await user.selectOptions(field, '');
     expect(field.value).toBe('');
 
-    await user.click(screen.getByTitle('Plate 2'));
+    await user.click(getByHint('Plate 2'));
     await user.click(screen.getByText('Plate 2'));
 
     await waitFor(() => expect(screen.getByRole('option', { name: /Spare stock/ })).toBeInTheDocument());
@@ -462,7 +462,7 @@ describe('PrintModal — the order this print is filed under', () => {
     await user.selectOptions(field, '4:9');
     expect(field.value).toBe('4:9');
 
-    await user.click(screen.getByTitle('Plate 2'));
+    await user.click(getByHint('Plate 2'));
     await user.click(screen.getByText('Plate 2'));
 
     await waitFor(() =>
@@ -493,7 +493,7 @@ describe('PrintModal — the order this print is filed under', () => {
     await user.selectOptions(field, '');
     await user.selectOptions(screen.getByLabelText('Order'), '4:9');
 
-    await user.click(screen.getByTitle('Plate 2'));
+    await user.click(getByHint('Plate 2'));
     await user.click(screen.getByText('Plate 2'));
 
     await waitFor(() => expect(screen.queryByLabelText('Order')).not.toBeInTheDocument());
@@ -593,10 +593,10 @@ describe('PrintModal — the order this print is filed under', () => {
 
     const submit = await screen.findByRole('button', { name: /^add to queue$/i });
     expect(submit).toBeDisabled();
-    expect(submit).toHaveAttribute('title', 'Checking which order needs this…');
+    expect(submit).toHaveAttribute('data-hint', 'Checking which order needs this…');
 
     await waitFor(() => expect(submit).toBeEnabled());
-    expect(submit).not.toHaveAttribute('title');
+    expect(submit).not.toHaveAttribute('data-hint');
   });
 
   it('holds a silent member back while the plate list it waits on is still loading', async () => {
@@ -672,7 +672,7 @@ describe('PrintModal — the order this print is filed under', () => {
     const submit = await screen.findByRole('button', { name: /^add to queue$/i });
     await waitFor(() => expect(releasePlates).not.toBeNull());
     expect(submit).toBeDisabled();
-    expect(submit).toHaveAttribute('title', 'Checking which order needs this…');
+    expect(submit).toHaveAttribute('data-hint', 'Checking which order needs this…');
 
     releasePlates!();
 

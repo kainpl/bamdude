@@ -173,7 +173,7 @@ export function PrintCalendar({ dayCounts, months = 3 }: PrintCalendarProps) {
                       key={dayOfWeek}
                       className={`rounded-sm ${getColor(count)} ${isToday ? 'ring-1 ring-white' : ''}`}
                       style={{ width: cellSize, height: cellSize }}
-                      title={`${day.toLocaleDateString(locale)}: ${t('stats.printsCount', { count })}`}
+                      data-hint={`${day.toLocaleDateString(locale)}: ${t('stats.printsCount', { count })}`}
                     />
                   );
                 })}

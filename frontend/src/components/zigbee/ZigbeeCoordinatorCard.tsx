@@ -257,7 +257,7 @@ export function ZigbeeCoordinatorCard({ onAdoptSensor }: Props = {}) {
                   </option>
                 ))}
               </Select>
-              <Button variant="secondary" onClick={() => refetchPorts()} title={t('settings.zigbee.refreshPorts')}>
+              <Button variant="secondary" onClick={() => refetchPorts()} aria-label={t('settings.zigbee.refreshPorts')} data-hint={t('settings.zigbee.refreshPorts')}>
                 <RefreshCw className="w-4 h-4" />
               </Button>
             </div>
@@ -408,7 +408,7 @@ export function ZigbeeCoordinatorCard({ onAdoptSensor }: Props = {}) {
                     <button
                       type="button"
                       onClick={() => setRemoving(device)}
-                      title={t('settings.zigbee.removeDevice')}
+                      data-hint={t('settings.zigbee.removeDevice')}
                       aria-label={t('settings.zigbee.removeDevice')}
                       className="p-1.5 rounded text-bambu-gray hover:text-red-500 hover:bg-bambu-dark-tertiary transition-colors shrink-0"
                     >

@@ -421,7 +421,7 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
                 <button
                   key={status}
                   onClick={() => toggleStatus(status)}
-                  title={STATUS_HINT_KEYS[status] ? t(STATUS_HINT_KEYS[status]) : undefined}
+                  data-hint={STATUS_HINT_KEYS[status] ? t(STATUS_HINT_KEYS[status]) : undefined}
                   className={`px-3 py-1.5 text-xs font-medium transition-colors ${
                     statuses.includes(status)
                       ? 'bg-bambu-green/20 text-bambu-green'
@@ -464,14 +464,14 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
           </button>
           <button
             onClick={() => setAssigned('assigned')}
-            title={t('inventory.inPrinterHint')}
+            data-hint={t('inventory.inPrinterHint')}
             className={segment(assigned === 'assigned')}
           >
             {t('inventory.inPrinter')}
           </button>
           <button
             onClick={() => setAssigned('unassigned')}
-            title={t('inventory.onShelfHint')}
+            data-hint={t('inventory.onShelfHint')}
             className={segment(assigned === 'unassigned', 'amber')}
           >
             {t('inventory.onShelf')}
@@ -526,7 +526,7 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
           value={dateFrom}
           onChange={(e) => setDateFrom(e.target.value)}
           aria-label={t('inventory.usageView.dateFrom')}
-          title={t('inventory.usageView.dateFrom')}
+          data-hint={t('inventory.usageView.dateFrom')}
           className={chipClass(dateFrom !== '')}
         />
         <span className="text-bambu-gray text-xs">—</span>
@@ -535,7 +535,7 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
           value={dateTo}
           onChange={(e) => setDateTo(e.target.value)}
           aria-label={t('inventory.usageView.dateTo')}
-          title={t('inventory.usageView.dateTo')}
+          data-hint={t('inventory.usageView.dateTo')}
           className={chipClass(dateTo !== '')}
         />
 
@@ -626,7 +626,7 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
                       {row.is_calibration ? (
                         <span className="block truncate">{t('inventory.usageView.calibrationPrint')}</span>
                       ) : (
-                        <span className="block truncate" title={row.print_name ?? undefined}>{row.print_name || '—'}</span>
+                        <span className="block truncate" data-hint={row.print_name ?? undefined}>{row.print_name || '—'}</span>
                       )}
                     </td>
                     <td className="py-3 px-4 text-bambu-gray whitespace-nowrap">
@@ -642,7 +642,7 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span
                         className={STATUS_COLORS[row.status] || 'text-bambu-gray'}
-                        title={STATUS_HINT_KEYS[row.status] ? t(STATUS_HINT_KEYS[row.status]) : undefined}
+                        data-hint={STATUS_HINT_KEYS[row.status] ? t(STATUS_HINT_KEYS[row.status]) : undefined}
                       >
                         {statusLabel(row.status)}
                       </span>
@@ -652,7 +652,7 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
                         type="button"
                         onClick={() => deleteMutation.mutate({ spoolId: row.spool_id, usageId: row.id })}
                         disabled={deleteMutation.isPending}
-                        title={deleteHint}
+                        data-hint={deleteHint}
                         aria-label={deleteHint}
                         className="text-bambu-gray/40 hover:text-red-600 dark:hover:text-red-400 can-hover:opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity disabled:opacity-30"
                       >

@@ -126,7 +126,7 @@ export function MotionModal({ printerId, isOpen, onClose, status, isDualNozzle, 
       type="button"
       onClick={onClick}
       disabled={disabled}
-      title={title}
+      data-hint={title}
       aria-label={title}
       className={`flex items-center justify-center rounded bg-bambu-dark-tertiary text-bambu-gray hover:text-white disabled:opacity-30 disabled:hover:text-bambu-gray transition-colors ${className}`}
     >

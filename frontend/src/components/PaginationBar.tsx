@@ -118,7 +118,7 @@ export function PaginationBar({
               onClick={() => onPageChange(1)}
               disabled={atFirst}
               className={arrow}
-              title={t('common.firstPage')}
+              data-hint={t('common.firstPage')}
               aria-label={t('common.firstPage')}
             >
               <ChevronsLeft className="w-4 h-4" />
@@ -128,7 +128,7 @@ export function PaginationBar({
               onClick={() => onPageChange(Math.max(1, page - 1))}
               disabled={atFirst}
               className={arrow}
-              title={t('common.previousPage')}
+              data-hint={t('common.previousPage')}
               aria-label={t('common.previousPage')}
             >
               <ChevronLeft className="w-4 h-4" />
@@ -141,7 +141,7 @@ export function PaginationBar({
               onClick={() => onPageChange(Math.min(totalPages, page + 1))}
               disabled={atLast}
               className={arrow}
-              title={t('common.nextPage')}
+              data-hint={t('common.nextPage')}
               aria-label={t('common.nextPage')}
             >
               <ChevronRight className="w-4 h-4" />
@@ -151,7 +151,7 @@ export function PaginationBar({
               onClick={() => onPageChange(totalPages)}
               disabled={atLast}
               className={arrow}
-              title={t('common.lastPage')}
+              data-hint={t('common.lastPage')}
               aria-label={t('common.lastPage')}
             >
               <ChevronsRight className="w-4 h-4" />

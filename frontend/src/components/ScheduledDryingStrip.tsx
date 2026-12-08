@@ -107,7 +107,7 @@ export function ScheduledDryingStrip({ printerId }: { printerId: number }) {
                 onClick={() => onRunButton(run)}
                 disabled={cancel.isPending}
                 aria-label={label}
-                title={label}
+                data-hint={label}
                 className="shrink-0 hover:opacity-70 disabled:opacity-50"
               >
                 <X className="w-3 h-3" />
@@ -137,7 +137,7 @@ export function ScheduledDryingStrip({ printerId }: { printerId: number }) {
                   type="button"
                   onClick={() => setEditing(rule)}
                   aria-label={t('printers.drying.editSchedule')}
-                  title={t('printers.drying.editSchedule')}
+                  data-hint={t('printers.drying.editSchedule')}
                   className="shrink-0 hover:text-white"
                 >
                   <Pencil className="w-3 h-3" />
@@ -147,7 +147,7 @@ export function ScheduledDryingStrip({ printerId }: { printerId: number }) {
                   onClick={() => toggle.mutate(rule)}
                   disabled={toggle.isPending}
                   aria-label={toggleLabel}
-                  title={toggleLabel}
+                  data-hint={toggleLabel}
                   className="shrink-0 hover:text-white disabled:opacity-50"
                 >
                   {rule.enabled ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
@@ -156,7 +156,7 @@ export function ScheduledDryingStrip({ printerId }: { printerId: number }) {
                   type="button"
                   onClick={() => setConfirmDelete(rule)}
                   aria-label={t('printers.drying.deleteSchedule')}
-                  title={t('printers.drying.deleteSchedule')}
+                  data-hint={t('printers.drying.deleteSchedule')}
                   className="shrink-0 hover:text-white"
                 >
                   <X className="w-3 h-3" />

@@ -75,7 +75,7 @@ function cardOf(id: number): HTMLElement {
 }
 
 async function menuItem(id: number, name: string): Promise<HTMLElement> {
-  fireEvent.click(within(cardOf(id)).getByTitle('Right-click for more options'));
+  fireEvent.click(getByHint('Right-click for more options', cardOf(id)));
   // The card carries buttons of the same names; the menu's own sit in its fixed box.
   const found = await screen.findAllByRole('button', { name });
   return found.find((el) => el.closest('.fixed')) as HTMLElement;

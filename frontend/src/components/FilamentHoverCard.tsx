@@ -537,7 +537,7 @@ export function FilamentHoverCard({ data, children, disabled, className = '', sp
                           handleCopyUuid();
                         }}
                         className="flex items-center gap-1 text-xs text-bambu-gray hover:text-white transition-colors"
-                        title="Copy spool UUID"
+                        data-hint="Copy spool UUID"
                       >
                         <span className="font-mono text-[10px] truncate max-w-[80px]">
                           {data.trayUuid.slice(0, 8)}...
@@ -563,7 +563,7 @@ export function FilamentHoverCard({ data, children, disabled, className = '', sp
                           navigate(`/inventory?spool=${spoolman.linkedSpoolId}`);
                         }}
                         className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium rounded transition-colors bg-bambu-green/20 hover:bg-bambu-green/40 text-bambu-green"
-                        title={t('inventory.openInInventory')}
+                        data-hint={t('inventory.openInInventory')}
                       >
                         <Package className="w-3.5 h-3.5" />
                         {t('inventory.openInInventory')}
@@ -601,7 +601,7 @@ export function FilamentHoverCard({ data, children, disabled, className = '', sp
                         </span>
                       </div>
                       <div className="flex items-baseline gap-1.5 min-w-0">
-                        <p className="text-xs text-white truncate" title={inventory.assignedSpool.displayName}>
+                        <p className="text-xs text-white truncate" data-hint={inventory.assignedSpool.displayName}>
                           {inventory.assignedSpool.displayName}
                         </p>
                         {/* Spool ID next to the display name so operators
@@ -617,7 +617,7 @@ export function FilamentHoverCard({ data, children, disabled, className = '', sp
                             navigate(`/inventory?spool=${inventory.assignedSpool!.id}`);
                           }}
                           className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium rounded transition-colors bg-bambu-green/20 hover:bg-bambu-green/40 text-bambu-green"
-                          title={t('inventory.openInInventory')}
+                          data-hint={t('inventory.openInInventory')}
                         >
                           <Package className="w-3.5 h-3.5" />
                           {t('inventory.openInInventory')}
@@ -701,7 +701,7 @@ export function FilamentHoverCard({ data, children, disabled, className = '', sp
                       configureSlot.onConfigure?.();
                     }}
                     className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium rounded transition-colors bg-bambu-blue/20 hover:bg-bambu-blue/40 text-bambu-blue"
-                    title={t('ams.configureSlot')}
+                    data-hint={t('ams.configureSlot')}
                   >
                     <Settings2 className="w-3.5 h-3.5" />
                     {t('ams.configure')}
@@ -880,7 +880,7 @@ export function EmptySlotHoverCard({ children, className = '', configureSlot, on
                       configureSlot.onConfigure?.();
                     }}
                     className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium rounded transition-colors bg-bambu-blue/20 hover:bg-bambu-blue/40 text-bambu-blue"
-                    title={t('ams.configureSlot')}
+                    data-hint={t('ams.configureSlot')}
                   >
                     <Settings2 className="w-3.5 h-3.5" />
                     {t('ams.configure')}

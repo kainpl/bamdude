@@ -215,7 +215,7 @@ export function SettingsNav({ access, location, onNavigate, contentRef, target, 
           aria-current={isSelected(node) ? 'location' : undefined}
           aria-label={searching ? label(node) : undefined}
           className={rowClass(isSelected(node), isCurrentPage(node))}
-          title={label(node)}
+          data-hint={label(node)}
         >
           {Icon && <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />}
           <span className={`truncate ${node.kind === 'page' && depth === 0 ? 'font-medium' : ''}`}>{content}</span>
@@ -250,7 +250,7 @@ export function SettingsNav({ access, location, onNavigate, contentRef, target, 
                 <button
                   type="button"
                   onClick={() => go(hit.node, text)}
-                  title={text}
+                  data-hint={text}
                   aria-label={text}
                   className="flex-1 min-w-0 flex items-start gap-1.5 rounded-md px-2 py-1 text-left text-xs text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white"
                 >

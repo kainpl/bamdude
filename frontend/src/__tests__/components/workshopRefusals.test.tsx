@@ -374,7 +374,7 @@ describe('library — LinkToProductsModal (404)', () => {
     expect(await slot()).toHaveTextContent('Product 8 not found');
     expect(onClose).not.toHaveBeenCalled();
     // A chosen chip offers its removal: the pick survived the refusal.
-    expect(screen.getByRole('button', { name: /Vase/ })).toHaveAttribute('title', 'Remove from Vase');
+    expect(screen.getByRole('button', { name: /Vase/ })).toHaveAttribute('data-hint', 'Remove from Vase');
 
     await waitFor(() => expect(save()).toBeEnabled());
     fireEvent.click(save());

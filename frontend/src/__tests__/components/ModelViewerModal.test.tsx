@@ -5,7 +5,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, screen, fireEvent, waitFor } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findByHint } from '../utils';
 import { ModelViewerModal } from '../../components/ModelViewerModal';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -238,7 +238,7 @@ describe('ModelViewerModal', () => {
         // Look for the maximize icon button
         const buttons = screen.getAllByRole('button');
         const fullscreenButton = buttons.find(
-          (btn) => btn.querySelector('.lucide-maximize-2') || btn.title === 'Enter fullscreen'
+          (btn) => btn.querySelector('.lucide-maximize-2') || btn.dataset.hint === 'Enter fullscreen'
         );
         expect(fullscreenButton).toBeInTheDocument();
       });
@@ -251,8 +251,8 @@ describe('ModelViewerModal', () => {
       try {
         render(<ModelViewerModal archiveId={1} title="Test Model" onClose={mockOnClose} />);
 
-        fireEvent.click(await screen.findByTitle('На все вікно'));
-        expect(await screen.findByTitle('Звичайний розмір')).toBeInTheDocument();
+        fireEvent.click(await findByHint('На все вікно'));
+        expect(await findByHint('Звичайний розмір')).toBeInTheDocument();
       } finally {
         await i18n.changeLanguage('en');
       }

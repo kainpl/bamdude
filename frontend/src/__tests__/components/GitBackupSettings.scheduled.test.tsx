@@ -8,7 +8,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findByHint, getByHint } from '../utils';
 import { GitBackupSettings } from '../../components/GitBackupSettings';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -79,7 +79,7 @@ describe('GitBackupSettings - Scheduled Local Backups', () => {
     const { container } = render(<GitBackupSettings />);
     await screen.findByText('bamdude-backup-20260412-120000.zip');
     if (entry === 'scheduled') {
-      fireEvent.click(screen.getByTitle('Restore from this backup'));
+      fireEvent.click(getByHint('Restore from this backup'));
     } else {
       const input = container.querySelector('input[type="file"][accept=".zip"]');
       expect(input).not.toBeNull();
@@ -120,7 +120,7 @@ describe('GitBackupSettings - Scheduled Local Backups', () => {
     }));
     const { container } = render(<GitBackupSettings />);
     await screen.findByText('bamdude-backup-20260412-120000.zip');
-    if (entry === 'scheduled') fireEvent.click(screen.getByTitle('Restore from this backup'));
+    if (entry === 'scheduled') fireEvent.click(getByHint('Restore from this backup'));
     else fireEvent.change(container.querySelector('input[type="file"][accept=".zip"]')!, {
       target: { files: [new File(['zip'], 'same-backup.zip', { type: 'application/zip' })] },
     });
@@ -181,7 +181,7 @@ describe('GitBackupSettings - Scheduled Local Backups', () => {
     );
 
     render(<GitBackupSettings />);
-    fireEvent.click(await screen.findByTitle('Download'));
+    fireEvent.click(await findByHint('Download'));
     await waitFor(() => expect(authorization).toBe('Bearer test-admin-token'));
     expect(createObjectURL).toHaveBeenCalledOnce();
     expect(click).toHaveBeenCalledOnce();

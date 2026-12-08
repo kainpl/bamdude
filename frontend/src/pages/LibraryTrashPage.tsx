@@ -393,7 +393,7 @@ export function LibraryTrashPage() {
                     </td>
                     <td
                       className="px-3 py-2 text-white truncate max-w-md"
-                      title={item.filename}
+                      data-hint={item.filename}
                     >
                       {item.filename}
                     </td>
@@ -405,7 +405,7 @@ export function LibraryTrashPage() {
                       {formatDeletedAt(item.deleted_at)}
                     </td>
                     <td className="px-3 py-2 text-bambu-gray whitespace-nowrap">
-                      <span title={formatDeletedAt(item.auto_purge_at)}>
+                      <span data-hint={formatDeletedAt(item.auto_purge_at)}>
                         {t('libraryTrash.autoPurgeIn', { when: formatRelativeDays(item.auto_purge_at, t) })}
                       </span>
                     </td>

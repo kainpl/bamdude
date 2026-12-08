@@ -42,7 +42,7 @@ export function InstallAppButton() {
     <button
       onClick={handleInstall}
       className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-      title={t('nav.installApp')}
+      data-hint={t('nav.installApp')}
       aria-label={t('nav.installApp')}
     >
       <Download className="w-5 h-5" />

@@ -104,7 +104,7 @@ export function PlateSelector({
                     ? 'border-bambu-green bg-bambu-green/10 text-bambu-green'
                     : 'border-bambu-dark-tertiary bg-bambu-dark text-bambu-gray hover:border-bambu-gray'
                 }`}
-                title={p.name || t('printModal.plateNFallback', { index: p.index })}
+                data-hint={p.name || t('printModal.plateNFallback', { index: p.index })}
               >
                 {p.index}
                 {isSelected && (
@@ -184,7 +184,7 @@ export function PlateSelector({
                     const bed = getBedTypeInfo(active.bed_type);
                     if (!bed) return null;
                     return (
-                      <span className="flex items-center gap-1 min-w-0" title={bed.label}>
+                      <span className="flex items-center gap-1 min-w-0" data-hint={bed.label}>
                         <img src={bed.icon} alt="" className="w-3.5 h-3.5 object-contain flex-shrink-0" />
                         <span className="truncate">{bed.label}</span>
                       </span>

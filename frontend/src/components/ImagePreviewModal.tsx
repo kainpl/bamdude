@@ -199,7 +199,7 @@ export function ImagePreviewModal({ src, title, fileSize, onClose }: Props) {
         onClick={() => zoomBy(1 / STEP)}
         disabled={view.scale <= MIN_SCALE}
         aria-label={t('filePreview.zoomOut')}
-        title={t('filePreview.zoomOut')}
+        data-hint={t('filePreview.zoomOut')}
       >
         <ZoomOut className="h-5 w-5" />
       </button>
@@ -208,7 +208,7 @@ export function ImagePreviewModal({ src, title, fileSize, onClose }: Props) {
         className={`${PREVIEW_CONTROL_CLASS} min-w-14 tabular-nums`}
         onClick={reset}
         aria-label={t('filePreview.resetZoom')}
-        title={t('filePreview.resetZoom')}
+        data-hint={t('filePreview.resetZoom')}
       >
         {Math.round(view.scale * 100)}%
       </button>
@@ -218,7 +218,7 @@ export function ImagePreviewModal({ src, title, fileSize, onClose }: Props) {
         onClick={() => zoomBy(STEP)}
         disabled={view.scale >= MAX_SCALE}
         aria-label={t('filePreview.zoomIn')}
-        title={t('filePreview.zoomIn')}
+        data-hint={t('filePreview.zoomIn')}
       >
         <ZoomIn className="h-5 w-5" />
       </button>

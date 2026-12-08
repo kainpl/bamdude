@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { screen } from '@testing-library/react';
-import { render } from '../../../utils';
+import { render, getByHint } from '../../../utils';
 import type { OrderListItem } from '../../../../api/client';
 import { ReadyEstimate } from '../../../../components/projects/orderRow/ReadyEstimate';
 import { EstimateWarning } from '../../../../components/projects/orderRow/EstimateWarning';
@@ -29,7 +29,7 @@ describe('ReadyEstimate', () => {
     const date = screen.getByTestId('ready-estimate');
     expect(date).toHaveTextContent(day(2026, 10, 6));
     expect(date.querySelector('[data-late="true"]')).not.toBeNull();
-    expect(date.querySelector('[title]')?.getAttribute('title')).toMatch(/6/);
+    expect(date.querySelector('[data-hint]')?.getAttribute('data-hint')).toMatch(/6/);
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
   });
 
@@ -92,7 +92,7 @@ describe('ReadyEstimate', () => {
     expect(screen.getByTestId('ready-estimate')).toHaveAttribute('aria-busy', 'true');
     rerender(<ReadyEstimate readiness={{ kind: 'error' }} />);
     expect(screen.getByTestId('ready-estimate')).toHaveTextContent('—');
-    expect(screen.getByTitle('Forecast not read')).toBeInTheDocument();
+    expect(getByHint('Forecast not read')).toBeInTheDocument();
     rerender(<ReadyEstimate readiness={{ kind: 'closed' }} />);
     expect(screen.getByTestId('ready-estimate')).toHaveTextContent('—');
   });
@@ -107,7 +107,7 @@ describe('EstimateWarning', () => {
     render(<EstimateWarning reasons={[{ code: 'needs_slicing', count: 2 }, { code: 'truncated', count: null }]} />);
     const icon = screen.getByRole('img');
     expect(icon).toHaveAccessibleName(/^Incomplete estimate: Parts only on unsliced plates: 2, .+$/);
-    expect(icon.closest('[title]')?.getAttribute('title')).toBe(icon.getAttribute('aria-label'));
+    expect(icon.closest('[data-hint]')?.getAttribute('data-hint')).toBe(icon.getAttribute('aria-label'));
   });
 });
 

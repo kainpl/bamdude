@@ -321,7 +321,7 @@ export function LibraryFileNotesPopover({ fileId, open, anchorRef, onClose, onCo
               <button
                 type="button"
                 aria-label={t('libraryNotes.add')}
-                title={t('libraryNotes.add')}
+                data-hint={t('libraryNotes.add')}
                 onClick={handleStartCreate}
                 className="p-1.5 rounded text-bambu-green hover:bg-bambu-green/20"
               >
@@ -390,14 +390,14 @@ export function LibraryFileNotesPopover({ fileId, open, anchorRef, onClose, onCo
             <>
               <p className="text-sm text-white whitespace-pre-wrap break-words">{currentNote.body}</p>
               <div className="flex items-center justify-between text-xs text-bambu-gray pt-1 border-t border-bambu-dark-tertiary">
-                <span className="truncate" title={formatMeta(currentNote)}>{formatMeta(currentNote)}</span>
+                <span className="truncate" data-hint={formatMeta(currentNote)}>{formatMeta(currentNote)}</span>
                 <div className="flex items-center gap-1 shrink-0">
                   {currentNote.can_edit && (
                     <>
                       <button
                         type="button"
                         aria-label={t('libraryNotes.edit')}
-                        title={t('libraryNotes.edit')}
+                        data-hint={t('libraryNotes.edit')}
                         onClick={handleStartEdit}
                         className="p-1 rounded hover:bg-bambu-dark-tertiary hover:text-white"
                       >
@@ -406,7 +406,7 @@ export function LibraryFileNotesPopover({ fileId, open, anchorRef, onClose, onCo
                       <button
                         type="button"
                         aria-label={t('libraryNotes.delete')}
-                        title={t('libraryNotes.delete')}
+                        data-hint={t('libraryNotes.delete')}
                         onClick={() => setConfirmDeleteId(currentNote.id)}
                         className="p-1 rounded hover:bg-red-500/20 hover:text-red-600 dark:hover:text-red-400"
                       >

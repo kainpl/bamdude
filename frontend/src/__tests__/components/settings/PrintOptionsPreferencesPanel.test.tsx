@@ -9,7 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { render } from '../../utils';
+import { render, findByHint } from '../../utils';
 import { server } from '../../mocks/server';
 import { PrintOptionsPreferencesPanel } from '../../../components/settings/PrintOptionsPreferencesPanel';
 import type { PrintOptionsPreferenceAdminEntry, PrintOptionsPreferenceData } from '../../../api/client';
@@ -53,7 +53,7 @@ function stub(model: string, saved: PrintOptionsPreferenceData[]) {
 }
 
 async function openEditor() {
-  await userEvent.click(await screen.findByTitle('Edit'));
+  await userEvent.click(await findByHint('Edit'));
   await screen.findByRole('dialog');
 }
 

@@ -169,7 +169,7 @@ describe('OrdersDeadlines', () => {
     const friday = await screen.findByTestId('deadline-day-2026-10-09');
     const mark = await within(friday).findByRole('link', { name: /OR-0003 ready ≈/ });
     expect(mark).toHaveAttribute('href', '/projects/3');
-    expect(mark.getAttribute('title')).toMatch(/^Forecast: /);
+    expect(mark.getAttribute('data-hint')).toMatch(/^Forecast: /);
   });
   it('lists what needs attention: order and customer on the left, the server’s reason on the right', async () => {
     vi.spyOn(api, 'getOrderDeadlines').mockResolvedValue(answer());

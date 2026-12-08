@@ -10,7 +10,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findAllByHint } from '../utils';
 import { PrintersPage } from '../../pages/PrintersPage';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -74,7 +74,7 @@ function renderWith(over: Record<string, unknown>) {
 }
 
 async function openFirstSlotMenu() {
-  const buttons = await screen.findAllByTitle('Slot options', {}, { timeout: 5000 });
+  const buttons = await findAllByHint('Slot options', undefined, { timeout: 5000 });
   fireEvent.click(buttons[0]);
 }
 

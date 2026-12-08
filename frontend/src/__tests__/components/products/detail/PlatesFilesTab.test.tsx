@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
-import { render } from '../../../utils';
+import { render, getByHint } from '../../../utils';
 import { api, ApiError } from '../../../../api/client';
 import type { Permission, PlateRecipe, Product, ProductFileGroup, ProductFileGroups } from '../../../../api/client';
 import { PlatesFilesTab } from '../../../../components/products/detail/PlatesFilesTab';
@@ -167,12 +167,12 @@ describe('PlatesFilesTab', () => {
       expect(within(row).getByText('Body × 2')).toBeInTheDocument();
       // An object no part claims is shown, dashed, with why.
       const stray = within(row).getByText('cube × 1');
-      expect(stray).toHaveAttribute('title', expect.stringMatching(/not in composition/i));
+      expect(stray).toHaveAttribute('data-hint', expect.stringMatching(/not in composition/i));
       expect(stray.className).toContain('border-dashed');
       expect(within(row).getByText('1h 0m')).toBeInTheDocument();
       expect(within(row).getByText('13g')).toBeInTheDocument();
       expect(within(row).getByText('PLA, PETG')).toBeInTheDocument();
-      expect(within(row).getByTitle('Red')).toBeInTheDocument();
+      expect(getByHint('Red', row)).toBeInTheDocument();
     });
 
     it('plate 0 is the whole file; an STL has no plates and says what to do', async () => {

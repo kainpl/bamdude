@@ -11,7 +11,7 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { render } from '../utils';
+import { render, findByHint } from '../utils';
 import { PrintModal } from '../../components/PrintModal';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -221,7 +221,7 @@ describe('the group toggle', () => {
   it('counts the OTHERS in its hint, not the group', async () => {
     mountWithBadge(4);
 
-    const label = await screen.findByTitle(/other 3 files/i);
+    const label = await findByHint(/other 3 files/i);
     expect(label).toBeInTheDocument();
   });
 });

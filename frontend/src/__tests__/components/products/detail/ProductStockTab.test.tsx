@@ -144,7 +144,7 @@ describe('ProductStockTab', () => {
       render(<ProductStockTab product={plain} />);
       const button = await screen.findByRole('button', { name: 'Assemble finished units from parts…' });
       await waitFor(() => expect(button).toBeDisabled());
-      expect(button).toHaveAttribute('title', 'Not one whole kit');
+      expect(button).toHaveAttribute('data-hint', 'Not one whole kit');
     });
 
     it('R03 with variants it never closes — the dialog decides, for THIS product', async () => {

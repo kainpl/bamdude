@@ -509,11 +509,11 @@ function LinkedMark({ onManage, className, manageClassName, title, children }: {
   children: ReactNode;
 }) {
   return onManage ? (
-    <button onClick={onManage} className={`${className} ${manageClassName}`} title={title}>
+    <button onClick={onManage} className={`${className} ${manageClassName}`} aria-label={title} data-hint={title}>
       {children}
     </button>
   ) : (
-    <span className={className} title={title}>
+    <span className={className} data-hint={title}>
       {children}
     </span>
   );
@@ -653,17 +653,17 @@ function FolderTreeItem({ folder, selectedFolderId, onSelect, onDelete, onLink, 
         ) : (
           <FolderOpen className="w-4 h-4 text-bambu-green flex-shrink-0" />
         )}
-        <span className={`text-sm flex-1 min-w-0 ${wrapNames ? 'break-all' : 'truncate'}`} title={nameTitle}>{folder.name}</span>
+        <span className={`text-sm flex-1 min-w-0 ${wrapNames ? 'break-all' : 'truncate'}`} data-hint={nameTitle}>{folder.name}</span>
         {/* Read-only indicator for external folders — non-interactive
             metadata, kept adjacent to the name. */}
         {isExternal && folder.external_readonly && (
-          <span title={t('fileManager.readOnly')}>
+          <span data-hint={t('fileManager.readOnly')}>
             <Lock className="w-3 h-3 text-amber-600 dark:text-amber-400 flex-shrink-0" />
           </span>
         )}
         {/* Shared with everyone (N56). A mount is always shared, so it says nothing there. */}
         {folder.shared && !isExternal && (
-          <span title={t('fileManager.sharedFolder')} data-testid="folder-shared-mark">
+          <span data-hint={t('fileManager.sharedFolder')} data-testid="folder-shared-mark">
             <Users className="w-3 h-3 text-bambu-gray flex-shrink-0" />
           </span>
         )}
@@ -688,7 +688,7 @@ function FolderTreeItem({ folder, selectedFolderId, onSelect, onDelete, onLink, 
           <button
             onClick={(e) => { e.stopPropagation(); onLink(folder); }}
             className="flex-shrink-0 p-1 rounded hover:bg-bambu-dark-tertiary"
-            title={t('fileManager.linkToProducts')}
+            aria-label={t('fileManager.linkToProducts')} data-hint={t('fileManager.linkToProducts')}
           >
             <Link2 className="w-3.5 h-3.5 text-bambu-gray hover:text-bambu-green" />
           </button>
@@ -725,7 +725,7 @@ function FolderTreeItem({ folder, selectedFolderId, onSelect, onDelete, onLink, 
                   }`}
                   onClick={() => { if (canRename) { onRename(folder); setShowActions(false); } }}
                   disabled={!canRename}
-                  title={why}
+                  data-hint={why}
                 >
                   <Pencil className="w-3.5 h-3.5" />
                   {t('common.rename')}
@@ -750,7 +750,7 @@ function FolderTreeItem({ folder, selectedFolderId, onSelect, onDelete, onLink, 
                   }`}
                   onClick={() => { if (!why) { onMove(folder); setShowActions(false); } }}
                   disabled={!!why}
-                  title={why}
+                  data-hint={why}
                 >
                   <MoveRight className="w-3.5 h-3.5" />
                   {t('fileManager.moveFolder.action')}
@@ -763,7 +763,7 @@ function FolderTreeItem({ folder, selectedFolderId, onSelect, onDelete, onLink, 
                   }`}
                   onClick={() => { if (canLink) { onLink(folder); setShowActions(false); } }}
                   disabled={!canLink}
-                  title={
+                  data-hint={
                     !hasPermission('library:update_all')
                       ? t('fileManager.noPermissionLinkFolder')
                       : !canLink
@@ -780,7 +780,7 @@ function FolderTreeItem({ folder, selectedFolderId, onSelect, onDelete, onLink, 
                 <button
                   className="w-full px-3 py-1.5 text-left text-sm flex items-center gap-2 text-white hover:bg-bambu-dark"
                   onClick={() => { onToggleShared(folder); setShowActions(false); }}
-                  title={t('fileManager.shareFolderHint')}
+                  data-hint={t('fileManager.shareFolderHint')}
                 >
                   <Users className="w-3.5 h-3.5" />
                   {folder.shared ? t('fileManager.unshareFolder') : t('fileManager.shareFolder')}
@@ -808,7 +808,7 @@ function FolderTreeItem({ folder, selectedFolderId, onSelect, onDelete, onLink, 
                   }`}
                   onClick={() => { if (canDelete) { onDelete(folder.id); setShowActions(false); } }}
                   disabled={!canDelete}
-                  title={why}
+                  data-hint={why}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   {t('common.delete')}
@@ -1005,7 +1005,7 @@ function ThumbnailMenuEntry({ file, t, hasPermission, canModify, onGenerate, onC
       className={`w-full px-3 py-1.5 text-left text-sm flex items-center gap-2 ${allowed ? 'text-white hover:bg-bambu-dark' : 'text-bambu-gray cursor-not-allowed'}`}
       onClick={() => { if (allowed) { onGenerate(file); close(); } }}
       disabled={!allowed}
-      title={!allowed ? refusal : undefined}
+      data-hint={!allowed ? refusal : undefined}
     >
       <Image className="w-3.5 h-3.5" />
       {t('fileManager.generateThumbnail')}
@@ -1148,7 +1148,7 @@ function FileListActions({ file, t, hasPermission, canModify, onPrint, onSchedul
                   closeMenu();
                 }}
                 disabled={sliceDisabled}
-                title={sliceDisabled ? (useSlicerApi ? t('fileManager.noPermissionSlice') : t('fileManager.noPermissionDownload')) : undefined}
+                data-hint={sliceDisabled ? (useSlicerApi ? t('fileManager.noPermissionSlice') : t('fileManager.noPermissionDownload')) : undefined}
               >
                 {useSlicerApi ? <Cog className="w-3.5 h-3.5" /> : <ExternalLink className="w-3.5 h-3.5" />}
                 {useSlicerApi ? t('slice.action') : t('modelViewer.openInSlicer')}
@@ -1435,7 +1435,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
             </button>
             <span
               data-testid="plate-counter"
-              title={plate ? t('fileManager.plateOf', { index: plate.index, count: slices.length }) : undefined}
+              data-hint={plate ? t('fileManager.plateOf', { index: plate.index, count: slices.length }) : undefined}
               className="absolute top-2 left-9 z-20 px-1.5 py-0.5 rounded bg-black/60 text-[11px] text-white tabular-nums"
             >
               {current + 1}/{slices.length}
@@ -1475,7 +1475,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
               <button
                 onClick={() => onPlateGallery(file, plate?.index)}
                 className="rounded-md bg-bambu-dark/80 backdrop-blur text-bambu-gray hover:text-bambu-green hover:bg-bambu-dark transition-colors flex items-center"
-                title={t('fileManager.plateGallery')}
+                aria-label={t('fileManager.plateGallery')} data-hint={t('fileManager.plateGallery')}
               >
                 <Layers className="w-5 h-5" />
               </button>
@@ -1514,7 +1514,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
               <button
                 onClick={() => onLink(file)}
                 className="rounded-md bg-bambu-dark/80 backdrop-blur text-bambu-gray hover:text-bambu-green hover:bg-bambu-dark transition-colors flex items-center p-1 can-hover:opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                title={t('fileManager.linkToProducts')}
+                aria-label={t('fileManager.linkToProducts')} data-hint={t('fileManager.linkToProducts')}
               >
                 <Link2 className="w-5 h-5" />
               </button>
@@ -1529,7 +1529,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onOpenArchives(file); }}
-            title={t('fileManager.viewPrintsOf', { name: file.print_name || file.filename })}
+            data-hint={t('fileManager.viewPrintsOf', { name: file.print_name || file.filename })}
             className="block w-full truncate text-left hover:text-bambu-green hover:underline transition-colors cursor-pointer"
           >
             {file.print_name || file.filename}
@@ -1538,7 +1538,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-bambu-gray">
           <span className="shrink-0 whitespace-nowrap">{formatFileSize(file.file_size)}</span>
           {file.sliced_for_model && (
-            <span className="flex min-w-0 max-w-full items-center gap-1" title={file.sliced_for_model}>
+            <span className="flex min-w-0 max-w-full items-center gap-1" data-hint={file.sliced_for_model}>
               <Printer className="w-3 h-3 shrink-0" />
               <span className="truncate">{file.sliced_for_model}</span>
             </span>
@@ -1555,7 +1555,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
             {/* The plate's filament types, plus-joined (spec 5): shown for a
                 single-plate file too - it never said what it prints with. */}
             {figures.filament_types.length > 0 && (
-              <span className="min-w-0 max-w-full truncate" title={t('fileManager.materials')} data-testid="plate-materials">
+              <span className="min-w-0 max-w-full truncate" data-hint={t('fileManager.materials')} data-testid="plate-materials">
                 {formatMaterials(figures.filament_types)}
               </span>
             )}
@@ -1574,7 +1574,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
                   type="button"
                   onClick={(e) => { e.stopPropagation(); setShowPlateObjects(true); }}
                   className="flex items-center gap-1 hover:text-bambu-green transition-colors"
-                  title={t('library.plateObjects.open')}
+                  data-hint={t('library.plateObjects.open')}
                 >
                   <Box className="w-3 h-3" />
                   {figures.object_count}
@@ -1597,7 +1597,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
                 type="button"
                 onClick={(e) => { e.stopPropagation(); onOpenArchives(file); }}
                 aria-label={t('fileManager.printedTimes', { count: file.print_count })}
-                title={t('fileManager.printedTimes', { count: file.print_count })}
+                data-hint={t('fileManager.printedTimes', { count: file.print_count })}
                 className="flex shrink-0 items-center gap-1 hover:text-bambu-green transition-colors"
               >
                 <History className="w-3 h-3" />
@@ -1627,7 +1627,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
                 type="button"
                 onClick={() => onTagClick?.(tag.id)}
                 className="text-[11px] px-1.5 py-0.5 rounded-full bg-bambu-green/15 text-bambu-green border border-bambu-green/30 hover:bg-bambu-green/25 transition-colors max-w-full truncate"
-                title={tag.name}
+                data-hint={tag.name}
               >
                 {tag.name}
               </button>
@@ -1670,7 +1670,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
                   }`}
                   onClick={() => { if (hasPermission('printers:control')) { onPrint(file); closeActions(); } }}
                   disabled={!hasPermission('printers:control')}
-                  title={!hasPermission('printers:control') ? t('fileManager.noPermissionPrint') : undefined}
+                  data-hint={!hasPermission('printers:control') ? t('fileManager.noPermissionPrint') : undefined}
                 >
                   <Printer className="w-3.5 h-3.5" />
                   {t('common.print')}
@@ -1683,7 +1683,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
                   }`}
                   onClick={() => { if (hasPermission('queue:create')) { onAddToQueue(file.id); closeActions(); } }}
                   disabled={!hasPermission('queue:create')}
-                  title={!hasPermission('queue:create') ? t('fileManager.noPermissionAddToQueue') : undefined}
+                  data-hint={!hasPermission('queue:create') ? t('fileManager.noPermissionAddToQueue') : undefined}
                 >
                   <Clock className="w-3.5 h-3.5" />
                   {t('fileManager.schedulePrint')}
@@ -1717,7 +1717,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
                     closeActions();
                   }}
                   disabled={sliceDisabled}
-                  title={sliceDisabled ? (useSlicerApi ? t('fileManager.noPermissionSlice') : t('fileManager.noPermissionDownload')) : undefined}
+                  data-hint={sliceDisabled ? (useSlicerApi ? t('fileManager.noPermissionSlice') : t('fileManager.noPermissionDownload')) : undefined}
                 >
                   {useSlicerApi ? <Cog className="w-3.5 h-3.5" /> : <ExternalLink className="w-3.5 h-3.5" />}
                   {useSlicerApi ? t('slice.action') : t('modelViewer.openInSlicer')}
@@ -1848,7 +1848,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
                   }`}
                   onClick={() => { if (canModify('library', 'update', file.created_by_id)) { onRename(file); closeActions(); } }}
                   disabled={!canModify('library', 'update', file.created_by_id)}
-                  title={!canModify('library', 'update', file.created_by_id) ? t('fileManager.noPermissionRenameFile') : undefined}
+                  data-hint={!canModify('library', 'update', file.created_by_id) ? t('fileManager.noPermissionRenameFile') : undefined}
                 >
                   <Pencil className="w-3.5 h-3.5" />
                   {t('common.rename')}
@@ -1913,7 +1913,7 @@ function FileCard({ file, isSelected, onSelect, onOpenArchives, onDelete, onDown
                 }`}
                 onClick={() => { if (canModify('library', 'delete', file.created_by_id)) { onDelete(file.id); closeActions(); } }}
                 disabled={!canModify('library', 'delete', file.created_by_id)}
-                title={!canModify('library', 'delete', file.created_by_id) ? t('fileManager.noPermissionDeleteFile') : undefined}
+                data-hint={!canModify('library', 'delete', file.created_by_id) ? t('fileManager.noPermissionDeleteFile') : undefined}
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 {t('common.delete')}
@@ -3295,7 +3295,7 @@ export function FileManagerPage() {
             size="sm"
             onClick={() => batchThumbnailMutation.mutate()}
             disabled={batchThumbnailMutation.isPending || !hasAnyPermission('library:update_own', 'library:update_all')}
-            title={!hasAnyPermission('library:update_own', 'library:update_all') ? t('fileManager.noPermissionGenerateThumbnail') : t('fileManager.generateThumbnailsForMissing')}
+            data-hint={!hasAnyPermission('library:update_own', 'library:update_all') ? t('fileManager.noPermissionGenerateThumbnail') : t('fileManager.generateThumbnailsForMissing')}
           >
             {batchThumbnailMutation.isPending ? (
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />
@@ -3310,7 +3310,7 @@ export function FileManagerPage() {
             data-library-action="external"
             onClick={() => setShowExternalFolderModal(true)}
             disabled={!hasPermission('settings:update')}
-            title={!hasPermission('settings:update') ? t('fileManager.noPermissionLinkExternal') : t('fileManager.linkExternalFolder')}
+            data-hint={!hasPermission('settings:update') ? t('fileManager.noPermissionLinkExternal') : t('fileManager.linkExternalFolder')}
           >
             <FolderSymlink className="w-4 h-4 mr-2" />
             {t('fileManager.linkExternal')}
@@ -3321,7 +3321,7 @@ export function FileManagerPage() {
             data-library-action="new-folder"
             onClick={() => setShowNewFolderModal(true)}
             disabled={!canUploadHere || atExternalRoot}
-            title={
+            data-hint={
               !hasPermission('library:upload')
                 ? t('fileManager.noPermissionCreateFolder')
                 : atExternalRoot
@@ -3337,7 +3337,7 @@ export function FileManagerPage() {
             size="sm"
             data-library-action="tags"
             onClick={() => setShowTagsModal(true)}
-            title={t('fileManager.tags.manageTitle')}
+            data-hint={t('fileManager.tags.manageTitle')}
           >
             <TagIcon className="w-4 h-4 mr-2" />
             {t('fileManager.tags.manage')}
@@ -3348,7 +3348,7 @@ export function FileManagerPage() {
             size="sm"
             onClick={() => setShowUploadModal(true)}
             disabled={!canUploadHere}
-            title={!hasPermission('library:upload') ? t('fileManager.noPermissionUpload') : notWritableTitle}
+            data-hint={!hasPermission('library:upload') ? t('fileManager.noPermissionUpload') : notWritableTitle}
           >
             <Upload className="w-4 h-4 mr-2" />
             {t('common.upload')}
@@ -3513,7 +3513,7 @@ export function FileManagerPage() {
               setSidebarWidth(256); // Reset to default w-64
               localStorage.setItem('library-sidebar-width', '256');
             }}
-            title={t('fileManager.dragToResizeTooltip')}
+            data-hint={t('fileManager.dragToResizeTooltip')}
           >
             {/* Grip dots */}
             <div className={`flex flex-col gap-1 opacity-0 group-hover/resize:opacity-100 transition-opacity ${isResizing ? 'opacity-100' : ''}`}>
@@ -3538,7 +3538,7 @@ export function FileManagerPage() {
                   setFolderSortField(v);
                   localStorage.setItem('library-folder-sort-field', v);
                 }}
-                title={t('fileManager.folderSort')}
+                data-hint={t('fileManager.folderSort')}
                 aria-label={t('fileManager.folderSort')}
               >
                 <option value="name">{t('fileManager.folderSortByName')}</option>
@@ -3557,7 +3557,7 @@ export function FileManagerPage() {
                     localStorage.setItem('library-folder-sort-direction', newValue);
                   }}
                   className="p-1 rounded text-bambu-gray hover:text-white hover:bg-bambu-dark transition-colors"
-                  title={folderSortDirection === 'asc' ? t('fileManager.ascending') : t('fileManager.descending')}
+                  data-hint={folderSortDirection === 'asc' ? t('fileManager.ascending') : t('fileManager.descending')}
                   aria-label={folderSortDirection === 'asc' ? t('fileManager.ascending') : t('fileManager.descending')}
                 >
                   {folderSortDirection === 'asc' ? (
@@ -3579,7 +3579,7 @@ export function FileManagerPage() {
                       ? 'bg-bambu-green/20 text-bambu-green'
                       : 'text-bambu-gray hover:text-white hover:bg-bambu-dark'
                   }`}
-                  title={expandFoldersByDefault ? t('fileManager.collapseFoldersByDefault') : t('fileManager.expandFoldersByDefault')}
+                  data-hint={expandFoldersByDefault ? t('fileManager.collapseFoldersByDefault') : t('fileManager.expandFoldersByDefault')}
                   aria-label={expandFoldersByDefault ? t('fileManager.collapseFoldersByDefault') : t('fileManager.expandFoldersByDefault')}
                 >
                   <ListCollapse className="w-4 h-4" />
@@ -3595,7 +3595,7 @@ export function FileManagerPage() {
                       ? 'bg-bambu-green/20 text-bambu-green'
                       : 'text-bambu-gray hover:text-white hover:bg-bambu-dark'
                   }`}
-                  title={wrapFolderNames ? t('fileManager.disableTextWrapping') : t('fileManager.enableTextWrapping')}
+                  data-hint={wrapFolderNames ? t('fileManager.disableTextWrapping') : t('fileManager.enableTextWrapping')}
                   aria-label={wrapFolderNames ? t('fileManager.disableTextWrapping') : t('fileManager.enableTextWrapping')}
                 >
                   <WrapText className="w-4 h-4" />
@@ -3687,7 +3687,7 @@ export function FileManagerPage() {
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-bambu-gray truncate font-mono" title={selectedFolder.external_path || ''}>
+                <p className="text-xs text-bambu-gray truncate font-mono" data-hint={selectedFolder.external_path || ''}>
                   {selectedFolder.external_path}
                 </p>
               </div>
@@ -3696,7 +3696,7 @@ export function FileManagerPage() {
                 size="sm"
                 onClick={() => selectedFolderId && scanExternalFolderMutation.mutate(selectedFolderId)}
                 disabled={scanExternalFolderMutation.isPending || activeScan?.status === 'running'}
-                title={t('fileManager.scanFolder')}
+                data-hint={t('fileManager.scanFolder')}
               >
                 {scanExternalFolderMutation.isPending || activeScan?.status === 'running' ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -3749,7 +3749,7 @@ export function FileManagerPage() {
               <button
                 onClick={() => selectedFolderId && dismissScan(selectedFolderId)}
                 className="text-bambu-gray hover:text-white flex-shrink-0"
-                title={t('common.dismiss')}
+                aria-label={t('common.dismiss')} data-hint={t('common.dismiss')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3769,7 +3769,7 @@ export function FileManagerPage() {
               <button
                 onClick={() => selectedFolderId && dismissScan(selectedFolderId)}
                 className="text-bambu-gray hover:text-white flex-shrink-0"
-                title={t('common.dismiss')}
+                aria-label={t('common.dismiss')} data-hint={t('common.dismiss')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3822,7 +3822,7 @@ export function FileManagerPage() {
                       setSearchCurrentFolder(false);
                     }}
                     className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-bambu-gray hover:text-white"
-                    title={t('common.clear')}
+                    data-hint={t('common.clear')}
                     aria-label={t('common.clear')}
                   >
                     <X className="w-3.5 h-3.5" />
@@ -3837,7 +3837,7 @@ export function FileManagerPage() {
                   aria-pressed={searchCurrentFolder}
                   // A column is one folder: its search never reaches below it.
                   disabled={columnsView}
-                  title={columnsView ? t('fileManager.columns.noSubfolderSearch') : undefined}
+                  data-hint={columnsView ? t('fileManager.columns.noSubfolderSearch') : undefined}
                   className={`h-9 px-3 text-sm rounded-lg border transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                     searchCurrentFolder
                       ? 'bg-bambu-green/20 border-bambu-green text-bambu-green'
@@ -3931,7 +3931,7 @@ export function FileManagerPage() {
                     return newDir;
                   })}
                   className="h-9 w-9 flex items-center justify-center bg-bambu-dark border border-bambu-dark-tertiary rounded-lg hover:border-bambu-green transition-colors"
-                  title={sortDirection === 'asc' ? t('fileManager.ascending') : t('fileManager.descending')}
+                  aria-label={sortDirection === 'asc' ? t('fileManager.ascending') : t('fileManager.descending')} data-hint={sortDirection === 'asc' ? t('fileManager.ascending') : t('fileManager.descending')}
                 >
                   {sortDirection === 'asc' ? (
                     <ArrowUpNarrowWide className="w-4 h-4 text-bambu-gray" />
@@ -4052,7 +4052,7 @@ export function FileManagerPage() {
                         size="sm"
                         onClick={() => setPrintMultiFile(selectedSlicedFiles[0])}
                         disabled={!hasPermission('printers:control')}
-                        title={!hasPermission('printers:control') ? t('fileManager.noPermissionPrint') : undefined}
+                        data-hint={!hasPermission('printers:control') ? t('fileManager.noPermissionPrint') : undefined}
                       >
                         <Play className="w-4 h-4 sm:mr-1" />
                         <span className="sr-only sm:not-sr-only">{t('common.print')}</span>
@@ -4070,7 +4070,7 @@ export function FileManagerPage() {
                         size="sm"
                         onClick={() => setQueueSequence({ files: selectedSlicedFiles, fromSelection: true })}
                         disabled={!hasPermission('queue:create')}
-                        title={!hasPermission('queue:create') ? t('fileManager.noPermissionAddToQueue') : undefined}
+                        data-hint={!hasPermission('queue:create') ? t('fileManager.noPermissionAddToQueue') : undefined}
                       >
                         <Clock className="w-4 h-4 sm:mr-1" />
                         <span className="sr-only sm:not-sr-only">{t('fileManager.schedulePrint')}</span>
@@ -4092,7 +4092,7 @@ export function FileManagerPage() {
                         size="sm"
                         onClick={() => setAssembleMode({ kind: 'new', files: selectedForAssembly })}
                         disabled={assemblyBlocked}
-                        title={
+                        data-hint={
                           assemblyBlocked
                             ? `${t('fileManager.assemble.onlyMeshes')}: ${notAssemblable.map((f) => f.filename).join(', ')}`
                             : t('fileManager.assemble.hint')
@@ -4107,7 +4107,7 @@ export function FileManagerPage() {
                       size="sm"
                       onClick={() => setShowMoveModal(true)}
                       disabled={!hasAnyPermission('library:update_own', 'library:update_all')}
-                      title={!hasAnyPermission('library:update_own', 'library:update_all') ? t('fileManager.noPermissionMoveFiles') : undefined}
+                      data-hint={!hasAnyPermission('library:update_own', 'library:update_all') ? t('fileManager.noPermissionMoveFiles') : undefined}
                     >
                       <MoveRight className="w-4 h-4 sm:mr-1" />
                       <span className="sr-only sm:not-sr-only">{t('common.move')}</span>
@@ -4117,7 +4117,7 @@ export function FileManagerPage() {
                       size="sm"
                       onClick={() => setShowBulkTagsModal(true)}
                       disabled={!hasAnyPermission('library:update_own', 'library:update_all')}
-                      title={!hasAnyPermission('library:update_own', 'library:update_all') ? t('fileManager.tags.noPermission') : t('fileManager.tags.bulkTooltip')}
+                      data-hint={!hasAnyPermission('library:update_own', 'library:update_all') ? t('fileManager.tags.noPermission') : t('fileManager.tags.bulkTooltip')}
                     >
                       <TagIcon className="w-4 h-4 sm:mr-1" />
                       <span className="sr-only sm:not-sr-only">{t('fileManager.tags.tagAction')}</span>
@@ -4133,7 +4133,7 @@ export function FileManagerPage() {
                         }
                       }}
                       disabled={!hasAnyPermission('library:delete_own', 'library:delete_all')}
-                      title={!hasAnyPermission('library:delete_own', 'library:delete_all') ? t('fileManager.noPermissionDeleteFiles') : undefined}
+                      data-hint={!hasAnyPermission('library:delete_own', 'library:delete_all') ? t('fileManager.noPermissionDeleteFiles') : undefined}
                     >
                       <Trash2 className="w-4 h-4 sm:mr-1" />
                       <span className="sr-only sm:not-sr-only">{t('common.delete')}</span>
@@ -4208,7 +4208,7 @@ export function FileManagerPage() {
               <Button
                 onClick={() => setShowUploadModal(true)}
                 disabled={!canUploadHere}
-                title={!hasPermission('library:upload') ? t('fileManager.noPermissionUpload') : notWritableTitle}
+                data-hint={!hasPermission('library:upload') ? t('fileManager.noPermissionUpload') : notWritableTitle}
               >
                 <Plus className="w-4 h-4 mr-2" />
                 {t('fileManager.uploadFiles')}
@@ -4347,7 +4347,7 @@ export function FileManagerPage() {
                         <button
                           type="button"
                           onClick={(e) => { e.stopPropagation(); handleOpenArchives(file); }}
-                          title={t('fileManager.viewPrintsOf', { name: file.print_name || file.filename })}
+                          data-hint={t('fileManager.viewPrintsOf', { name: file.print_name || file.filename })}
                           className="block w-full text-sm text-white truncate text-left hover:text-bambu-green hover:underline transition-colors cursor-pointer"
                         >
                           {file.print_name || file.filename}
@@ -4380,7 +4380,7 @@ export function FileManagerPage() {
                                 type="button"
                                 onClick={(e) => { e.stopPropagation(); setPreviewTarget({ id: file.id, plate: plateSlices(file)[0]?.index }); }}
                                 className="flex items-center gap-1 text-[11px] text-bambu-gray hover:text-bambu-green transition-colors"
-                                title={t('library.plateObjects.open')}
+                                data-hint={t('library.plateObjects.open')}
                               >
                                 <Box className="w-3 h-3" />
                                 {rowFigures.object_count}
@@ -4392,7 +4392,7 @@ export function FileManagerPage() {
                             {rowFigures.filament_types.length > 0 && (
                               <span
                                 className="text-[11px] text-bambu-gray truncate"
-                                title={t('fileManager.materials')}
+                                data-hint={t('fileManager.materials')}
                                 data-testid="plate-materials"
                               >
                                 {formatMaterials(rowFigures.filament_types)}
@@ -4403,7 +4403,7 @@ export function FileManagerPage() {
                                 type="button"
                                 onClick={(e) => { e.stopPropagation(); handleOpenArchives(file); }}
                                 aria-label={t('fileManager.printedTimes', { count: file.print_count })}
-                                title={t('fileManager.printedTimes', { count: file.print_count })}
+                                data-hint={t('fileManager.printedTimes', { count: file.print_count })}
                                 className="flex items-center gap-1 text-[11px] text-bambu-gray hover:text-bambu-green transition-colors"
                               >
                                 <History className="w-3 h-3" />
@@ -4452,7 +4452,7 @@ export function FileManagerPage() {
                           type="button"
                           onClick={(e) => { e.stopPropagation(); toggleTagFilter(tag.id); }}
                           className="text-[11px] px-1.5 py-0.5 rounded-full bg-bambu-green/15 text-bambu-green border border-bambu-green/30 hover:bg-bambu-green/25 transition-colors max-w-[12rem] truncate"
-                          title={tag.name}
+                          data-hint={tag.name}
                         >
                           {tag.name}
                         </button>
@@ -4477,7 +4477,7 @@ export function FileManagerPage() {
                         <button
                           onClick={() => setGalleryTarget({ file })}
                           className="p-1.5 rounded transition-colors hover:bg-bambu-dark text-bambu-gray hover:text-bambu-green"
-                          title={t('fileManager.plateGallery')}
+                          aria-label={t('fileManager.plateGallery')} data-hint={t('fileManager.plateGallery')}
                         >
                           <Layers className="w-4 h-4" />
                         </button>
@@ -4509,7 +4509,7 @@ export function FileManagerPage() {
                         <button
                           onClick={() => setLinkFile(file)}
                           className="p-1.5 rounded transition-colors hover:bg-bambu-dark text-bambu-gray hover:text-bambu-green"
-                          title={t('fileManager.linkToProducts')}
+                          aria-label={t('fileManager.linkToProducts')} data-hint={t('fileManager.linkToProducts')}
                         >
                           <Link2 className="w-4 h-4" />
                         </button>
@@ -4536,7 +4536,7 @@ export function FileManagerPage() {
                                 ? 'hover:bg-bambu-dark text-bambu-gray hover:text-bambu-green'
                                 : 'text-bambu-gray/50 cursor-not-allowed'
                             }`}
-                            title={hasPermission('printers:control') ? t('common.print') : t('fileManager.noPermissionPrint')}
+                            aria-label={hasPermission('printers:control') ? t('common.print') : t('fileManager.noPermissionPrint')} data-hint={hasPermission('printers:control') ? t('common.print') : t('fileManager.noPermissionPrint')}
                             disabled={!hasPermission('printers:control')}
                           >
                             <Printer className="w-4 h-4" />
@@ -4548,7 +4548,7 @@ export function FileManagerPage() {
                                 ? 'hover:bg-bambu-dark text-bambu-gray hover:text-bambu-green'
                                 : 'text-bambu-gray/50 cursor-not-allowed'
                             }`}
-                            title={hasPermission('queue:create') ? t('fileManager.schedulePrint') : t('fileManager.noPermissionAddToQueue')}
+                            aria-label={hasPermission('queue:create') ? t('fileManager.schedulePrint') : t('fileManager.noPermissionAddToQueue')} data-hint={hasPermission('queue:create') ? t('fileManager.schedulePrint') : t('fileManager.noPermissionAddToQueue')}
                             disabled={!hasPermission('queue:create')}
                           >
                             <Clock className="w-4 h-4" />
@@ -4559,7 +4559,7 @@ export function FileManagerPage() {
                         <button
                           onClick={() => setViewerFile(file)}
                           className="p-1.5 rounded transition-colors hover:bg-bambu-dark text-bambu-gray hover:text-bambu-green"
-                          title={t('fileManagerModal.threeView')}
+                          aria-label={t('fileManagerModal.threeView')} data-hint={t('fileManagerModal.threeView')}
                         >
                           <Box className="w-4 h-4" />
                         </button>

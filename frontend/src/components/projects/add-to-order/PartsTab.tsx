@@ -87,7 +87,7 @@ export function PartsTab({ picks, onPicksChange }: { picks: PartPicks; onPicksCh
           active={model !== ''}
           aria-label={t('products.catalog.model')}
           // PS4: the filter is on the PRODUCT — a product sliced for this printer.
-          title={t('orders.add.parts.modelHint')}
+          data-hint={t('orders.add.parts.modelHint')}
           value={model}
           onChange={(e) => {
             setModel(e.target.value);
@@ -211,7 +211,7 @@ function PartRow({
             <div className="font-semibold [overflow-wrap:break-word]">
               {row.name}
               {row.variants.length > 0 && (
-                <span className={`ml-1.5 ${VARIANT_CHIP}`} title={variantsTitle(row.variants) ?? undefined}>
+                <span className={`ml-1.5 ${VARIANT_CHIP}`} data-hint={variantsTitle(row.variants) ?? undefined}>
                   {variantsLabel(row.variants)}
                 </span>
               )}

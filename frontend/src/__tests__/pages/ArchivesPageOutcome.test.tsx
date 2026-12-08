@@ -11,7 +11,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { ArchivesPage } from '../../pages/ArchivesPage';
 import type { Permission } from '../../api/client';
@@ -68,7 +68,7 @@ function cardOf(id: number): HTMLElement {
 }
 
 async function openMenu(id: number): Promise<void> {
-  fireEvent.click(within(cardOf(id)).getByTitle('Right-click for more options'));
+  fireEvent.click(getByHint('Right-click for more options', cardOf(id)));
   await screen.findAllByRole('button', { name: 'Edit' });
 }
 

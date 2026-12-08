@@ -198,7 +198,7 @@ export function ProductStock({ productId, productName, canEdit, hasVariants = fa
           size="sm"
           variant="secondary"
           disabled={noKit}
-          title={noKit ? t('products.detail.stockTab.noKit') : undefined}
+          data-hint={noKit ? t('products.detail.stockTab.noKit') : undefined}
           onClick={() => setAssembling(true)}
         >
           {t('products.detail.stockTab.assemble')}

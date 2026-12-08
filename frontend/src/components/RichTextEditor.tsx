@@ -84,7 +84,8 @@ export function RichTextEditor({ content, onChange, placeholder }: RichTextEdito
     <button
       type="button"
       onClick={onClick}
-      title={title}
+      aria-label={title}
+      data-hint={title}
       className={`p-1.5 rounded hover:bg-bambu-dark-tertiary transition-colors ${
         isActive ? 'bg-bambu-dark-tertiary text-bambu-green' : 'text-bambu-gray'
       }`}

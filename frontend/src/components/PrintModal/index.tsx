@@ -2849,7 +2849,7 @@ export function PrintModal({
             {sequence && (
               <span
                 className="px-2 py-0.5 rounded-full bg-bambu-dark text-xs text-bambu-gray tabular-nums"
-                title={t('printModal.fileOfTotal', sequence)}
+                data-hint={t('printModal.fileOfTotal', sequence)}
                 aria-label={t('printModal.fileOfTotal', sequence)}
               >
                 {sequence.current}/{sequence.total}
@@ -2876,7 +2876,7 @@ export function PrintModal({
             {groupBadge && groupBadge.units > 1 && onApplyToRestChange && (
               <label
                 className="flex items-center gap-1.5 text-xs text-bambu-gray cursor-pointer select-none"
-                title={t('queue.applyToRestHint', { count: groupBadge.units - 1 })}
+                data-hint={t('queue.applyToRestHint', { count: groupBadge.units - 1 })}
               >
                 <input
                   type="checkbox"
@@ -2987,7 +2987,7 @@ export function PrintModal({
               const bed = getBedTypeInfo(target?.bed_type);
               if (!bed) return null;
               return (
-                <p className="flex items-center gap-1.5 text-xs text-bambu-gray -mt-2" title={bed.label}>
+                <p className="flex items-center gap-1.5 text-xs text-bambu-gray -mt-2" data-hint={bed.label}>
                   <img src={bed.icon} alt="" className="w-4 h-4 object-contain flex-shrink-0" />
                   <span className="truncate">{bed.label}</span>
                 </p>
@@ -3428,7 +3428,7 @@ export function PrintModal({
               <Button
                 type="submit"
                 disabled={!canSubmit || orderAnswerPending || verdictBlocks || (!isEditMode && feasibilityPending)}
-                title={
+                data-hint={
                   orderAnswerPending ? t('orderFiling.loading') : verdictBlocks ? feasibilityMessage : undefined
                 }
                 className="flex-1"

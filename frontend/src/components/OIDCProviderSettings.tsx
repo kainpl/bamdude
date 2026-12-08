@@ -488,7 +488,7 @@ export function OIDCProviderSettings() {
                   {provider.is_env_managed && (
                     <span
                       className="flex items-center gap-1 text-xs text-bambu-green"
-                      title={t('settings.oidc.envManagedHint')}
+                      data-hint={t('settings.oidc.envManagedHint')}
                     >
                       <Lock className="w-3 h-3" /> {t('settings.oidc.envManaged')}
                     </span>

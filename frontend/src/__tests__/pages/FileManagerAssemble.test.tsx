@@ -103,7 +103,7 @@ describe('FileManagerPage — "Assemble project"', () => {
     show('1,3');
     const button = await screen.findByRole('button', { name: 'Assemble project' });
     expect(button).toBeDisabled();
-    expect(button).toHaveAttribute('title', expect.stringContaining('Only STL, OBJ and STEP models'));
+    expect(button).toHaveAttribute('data-hint', expect.stringContaining('Only STL, OBJ and STEP models'));
   });
 
   it('takes a STEP model like a mesh', async () => {

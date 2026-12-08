@@ -73,7 +73,7 @@ describe('OrderFigures · eight tiles', () => {
       makeFigures({ total_cost: 8, procurement_known_cost: 4, procurement_partial: true, procurement_cost: null, cost_with_procurement: null }),
     );
     expect(tile('cost')).toHaveTextContent('≥ $12.00');
-    expect(tile('cost').querySelector('[title]')).toHaveAttribute('title', expect.stringMatching(/purchased parts/i));
+    expect(tile('cost').querySelector('[data-hint]')).toHaveAttribute('data-hint', expect.stringMatching(/purchased parts/i));
     unmount();
 
     mount(makeFigures({ total_cost: 0, procurement_known_cost: 0, procurement_partial: true, procurement_cost: null, cost_with_procurement: null }));

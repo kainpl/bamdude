@@ -195,7 +195,7 @@ export function LocationsModal({ open, onClose, onPickLocation, startCreating = 
                             type="button"
                             className="p-1.5 text-bambu-gray hover:text-bambu-green rounded"
                             onClick={() => setScanTarget(loc)}
-                            title={t('inventory.qrScan.scan')}
+                            data-hint={t('inventory.qrScan.scan')}
                             aria-label={t('inventory.qrScan.scanAt', { location: loc.name })}
                           >
                             <QrCode className="w-4 h-4" />
@@ -205,7 +205,7 @@ export function LocationsModal({ open, onClose, onPickLocation, startCreating = 
                           type="button"
                           className="p-1.5 text-bambu-gray hover:text-bambu-green rounded"
                           onClick={() => openEdit(loc)}
-                          title={t('common.edit')}
+                          data-hint={t('common.edit')}
                           aria-label={t('locations.editAria', { name: loc.name, defaultValue: `Edit ${loc.name}` })}
                         >
                           <Pencil className="w-4 h-4" />
@@ -215,7 +215,7 @@ export function LocationsModal({ open, onClose, onPickLocation, startCreating = 
                           className="p-1.5 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 rounded disabled:opacity-40"
                           disabled={loc.spool_count > 0 || (loc.sensor_count ?? 0) > 0}
                           onClick={() => setDeleteTarget(loc)}
-                          title={loc.spool_count > 0 || (loc.sensor_count ?? 0) > 0
+                          data-hint={loc.spool_count > 0 || (loc.sensor_count ?? 0) > 0
                             ? t('locations.deleteBlocked') : t('common.delete')}
                           aria-label={t('locations.deleteAria', { name: loc.name, defaultValue: `Delete ${loc.name}` })}
                         >

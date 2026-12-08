@@ -261,7 +261,7 @@ export function CameraTile({
     <div
       ref={tileRef}
       className={rootClass}
-      title={name}
+      data-hint={name}
     >
       {interactive && (
         <button
@@ -371,7 +371,7 @@ export function CameraTile({
         {showInfoStrip && (
           <div className="mb-0.5 space-y-0.5 text-[11px] leading-tight text-white/90">
             {fileLabel && (
-              <div className="truncate" title={fileLabel}>
+              <div className="truncate" data-hint={fileLabel}>
                 {fileLabel}
               </div>
             )}
@@ -414,19 +414,19 @@ export function CameraTile({
             }`}
           >
             {nozzleTemps.length > 0 && (
-              <span className="flex items-center gap-0.5" title={t('printers.temperatures.nozzle')}>
+              <span className="flex items-center gap-0.5" data-hint={t('printers.temperatures.nozzle')}>
                 <Flame className="h-3 w-3" aria-label={t('printers.temperatures.nozzle')} />
                 {nozzleTemps.map((v) => `${Math.round(v)}°`).join(' / ')}
               </span>
             )}
             {temperatures?.bed != null && (
-              <span className="flex items-center gap-0.5" title={t('printers.temperatures.bed')}>
+              <span className="flex items-center gap-0.5" data-hint={t('printers.temperatures.bed')}>
                 <RectangleHorizontal className="h-3 w-3" aria-label={t('printers.temperatures.bed')} />
                 {Math.round(temperatures.bed)}°
               </span>
             )}
             {temperatures?.chamber != null && (
-              <span className="flex items-center gap-0.5" title={t('printers.temperatures.chamber')}>
+              <span className="flex items-center gap-0.5" data-hint={t('printers.temperatures.chamber')}>
                 <Box className="h-3 w-3" aria-label={t('printers.temperatures.chamber')} />
                 {Math.round(temperatures.chamber)}°
               </span>
@@ -467,7 +467,7 @@ export function CameraTile({
             onOpenPrinterCard();
           }}
           aria-label={t('printers.camWall.openPrinterCard', { printer: name })}
-          title={t('printers.camWall.openPrinterCard')}
+          data-hint={t('printers.camWall.openPrinterCard')}
           className="absolute bottom-2 right-2 z-20 inline-flex h-7 w-7 items-center justify-center rounded-md bg-black/70 text-white transition-colors hover:bg-bambu-dark-tertiary focus:outline-none focus-visible:ring-2 focus-visible:ring-bambu-green"
         >
           <Expand className="h-4 w-4" aria-hidden="true" />

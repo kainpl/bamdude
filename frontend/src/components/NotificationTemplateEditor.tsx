@@ -217,7 +217,8 @@ export function NotificationTemplateEditor({ template, onClose }: NotificationTe
                 key={i}
                 type="button"
                 onClick={() => wrapSelection(action.prefix, action.suffix)}
-                title={action.label}
+                aria-label={action.label}
+                data-hint={action.label}
                 className="p-1.5 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary rounded transition-colors"
               >
                 {action.icon}

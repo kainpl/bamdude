@@ -14,7 +14,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor, fireEvent } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findAllByHint } from '../utils';
 import InventoryPageRouter from '../../pages/InventoryPage';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -197,7 +197,7 @@ describe('InventoryPage — copy button', () => {
     });
 
     // Find the "Copy Spool" button (title attribute) in the table row.
-    const copyButtons = await screen.findAllByTitle('Copy Spool');
+    const copyButtons = await findAllByHint('Copy Spool');
     expect(copyButtons.length).toBeGreaterThan(0);
 
     // Click the first copy button (table view is default).
@@ -222,7 +222,7 @@ describe('InventoryPage — copy button', () => {
 
     // The card-view copy button has the same title; wait for the card render
     // to settle, then click it.
-    const copyButtons = await screen.findAllByTitle('Copy Spool');
+    const copyButtons = await findAllByHint('Copy Spool');
     expect(copyButtons.length).toBeGreaterThan(0);
     fireEvent.click(copyButtons[0]);
 

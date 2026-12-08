@@ -253,7 +253,7 @@ export function AddExternalLinkModal({ link, onClose }: AddExternalLinkModalProp
                     type="button"
                     onClick={handleRemoveCustomIcon}
                     className="p-1 text-red-700 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 transition-colors"
-                    title="Remove custom icon"
+                    aria-label="Remove custom icon" data-hint="Remove custom icon"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

@@ -458,7 +458,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
       <span
         className="w-5 h-5 rounded-full border border-black/20 flex-shrink-0"
         style={spoolSwatchStyle(spool)}
-        title={spool.rgba ? `#${spool.rgba.substring(0, 6)}` : undefined}
+        data-hint={spool.rgba ? `#${spool.rgba.substring(0, 6)}` : undefined}
       />
     </div>
   ),
@@ -479,7 +479,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
       <span
         className="w-5 h-5 rounded-full border border-black/20 flex-shrink-0"
         style={spoolSwatchStyle(spool)}
-        title={spool.rgba ? `#${spool.rgba.substring(0, 6)}` : undefined}
+        data-hint={spool.rgba ? `#${spool.rgba.substring(0, 6)}` : undefined}
       />
       <span className="text-sm text-bambu-gray truncate">
         {resolveSpoolColorName(spool.color_name, spool.rgba, spool.color_name_is_synthesized) || '-'}
@@ -490,7 +490,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     <span className="text-sm text-bambu-gray">{spool.brand || '-'}</span>
   ),
   slicer_filament: ({ spool }) => (
-    <span className="text-sm text-bambu-gray" title={spool.slicer_filament || undefined}>
+    <span className="text-sm text-bambu-gray" data-hint={spool.slicer_filament || undefined}>
       {spool.slicer_filament_name || spool.slicer_filament || '-'}
     </span>
   ),
@@ -559,7 +559,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     <span className="text-sm text-bambu-gray/50">-</span>
   ),
   note: ({ spool }) => (
-    <span className="text-sm text-bambu-gray max-w-[150px] truncate block" title={spool.note || undefined}>{spool.note || '-'}</span>
+    <span className="text-sm text-bambu-gray max-w-[150px] truncate block" data-hint={spool.note || undefined}>{spool.note || '-'}</span>
   ),
   pa_k: ({ spool }) => {
     // Server-driven list rows are slim: `k_profiles` is null and the scalar
@@ -577,7 +577,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     const tag = spool.tag_uid || spool.tray_uuid;
     if (!tag) return <span className="text-sm text-bambu-gray/50">-</span>;
     return (
-      <span className="text-sm text-bambu-gray font-mono" title={tag}>
+      <span className="text-sm text-bambu-gray font-mono" data-hint={tag}>
         {tag.length > 12 ? `${tag.slice(0, 6)}...${tag.slice(-4)}` : tag}
       </span>
     );
@@ -626,7 +626,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
   },
   weight_check: ({ spool, remaining, onSyncWeight, isGroup }) => {
     const scaleWeight = spool.last_scale_weight;
-    if (scaleWeight == null) return <span className="text-sm text-bambu-gray/50" title="No scale measurement">-</span>;
+    if (scaleWeight == null) return <span className="text-sm text-bambu-gray/50" data-hint="No scale measurement">-</span>;
 
     const coreWeight = spool.core_weight || 0;
     const calculatedWeight = remaining + coreWeight;
@@ -651,7 +651,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     return (
       <div
         className={`flex items-center gap-1 text-sm font-medium ${isMatch ? 'text-green-700 dark:text-green-400' : 'text-yellow-700 dark:text-yellow-400'}`}
-        title={tooltip}
+        data-hint={tooltip}
       >
         <span>{Math.round(scaleWeight)}g</span>
         {isMatch ? (
@@ -668,7 +668,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
                   onSyncWeight(spool);
                 }}
                 className="p-1 hover:bg-bambu-green/20 rounded transition-colors text-bambu-green"
-                title="Sync: trust scale weight and reset tracking"
+                aria-label="Sync: trust scale weight and reset tracking" data-hint="Sync: trust scale weight and reset tracking"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
               </button>
@@ -2407,7 +2407,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
               size="sm"
               disabled={totalRows === 0}
               onClick={() => setShowBulkEdit(true)}
-              title={t('inventory.bulkEdit.title')}
+              data-hint={t('inventory.bulkEdit.title')}
             >
               <Layers className="w-4 h-4" />
               {t('inventory.bulkEdit.button')}
@@ -2423,7 +2423,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
             // 'all' resolves at render: Spoolman from its client array, the
             // server mode from the label-set fetch (every page of the filter).
             onClick={() => setLabelPickerSpoolIds('all')}
-            title={
+            data-hint={
               (spoolmanMode ? filteredSpools.length === 0 : totalRows === 0)
                 ? t('inventory.labels.noSpoolsTitle')
                 : spoolmanMode
@@ -2443,11 +2443,11 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
               disabled with a hint pointing at Spoolman's own CSV export, since
               Spoolman owns the data store in that mode. */}
           {!forecastViewActive && !historyViewActive && <>
-            <Button variant="outline" size="sm" disabled={spoolmanMode} onClick={() => setCsvImportOpen(true)} title={spoolmanCsvHint}>
+            <Button variant="outline" size="sm" disabled={spoolmanMode} onClick={() => setCsvImportOpen(true)} data-hint={spoolmanCsvHint}>
               <Upload className="w-4 h-4" />
               {t('inventory.csv.importButton', 'Import CSV')}
             </Button>
-            <Button variant="outline" size="sm" disabled={spoolmanMode} onClick={() => setCsvExportOpen(true)} title={spoolmanCsvHint}>
+            <Button variant="outline" size="sm" disabled={spoolmanMode} onClick={() => setCsvExportOpen(true)} data-hint={spoolmanCsvHint}>
               <Download className="w-4 h-4" />
               {t('inventory.csv.exportButton', 'Export CSV')}
             </Button>
@@ -2527,7 +2527,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
                 <button
                   onClick={() => setConfirmAction({ type: 'reset-all-consumed-counters' })}
                   className="p-1 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 rounded transition-colors"
-                  title={t('inventory.resetAllConsumedCountersTooltip')}
+                  data-hint={t('inventory.resetAllConsumedCountersTooltip')}
                   aria-label={t('inventory.resetAllConsumedCounters')}
                 >
                   <Eraser className="w-3.5 h-3.5" />
@@ -2597,7 +2597,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
                   <span className="text-bambu-gray">{'< '}{lowStockThreshold}%</span>
                   <button
                     className="p-1.5 text-bambu-gray hover:text-white rounded transition-colors"
-                    title={t('common.edit')}
+                    aria-label={t('common.edit')} data-hint={t('common.edit')}
                     onClick={() => {
                       setThresholdInput(lowStockThreshold.toString());
                       setShowThresholdInput(true);
@@ -2642,7 +2642,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
             <button
               onClick={() => setShowColumnModal(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-bambu-gray border border-bambu-dark-tertiary rounded-lg hover:bg-bambu-dark-tertiary transition-colors"
-              title={t('inventory.configureColumns')}
+              data-hint={t('inventory.configureColumns')}
             >
               <Columns className="w-4 h-4" />
               <span className="hidden sm:inline">{t('inventory.columnsLabel')}</span>
@@ -2658,7 +2658,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
                 ? 'bg-bambu-green/20 text-bambu-green border-bambu-green/30'
                 : 'text-bambu-gray border-bambu-dark-tertiary hover:bg-bambu-dark-tertiary'
             }`}
-            title={t('inventory.groupSimilar')}
+            data-hint={t('inventory.groupSimilar')}
           >
             <Group className="w-4 h-4" />
             <span className="hidden sm:inline">{t('inventory.groupSimilar')}</span>
@@ -2797,7 +2797,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
           </button>
           <button
             onClick={() => { setAssignedFilter('assigned'); resetPage(); }}
-            title={t('inventory.inPrinterHint')}
+            data-hint={t('inventory.inPrinterHint')}
             className={`px-3 py-1.5 text-xs font-medium transition-colors ${
               assignedFilter === 'assigned'
                 ? 'bg-bambu-green/20 text-bambu-green'
@@ -2808,7 +2808,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
           </button>
           <button
             onClick={() => { setAssignedFilter('unassigned'); resetPage(); }}
-            title={t('inventory.onShelfHint')}
+            data-hint={t('inventory.onShelfHint')}
             className={`px-3 py-1.5 text-xs font-medium transition-colors ${
               assignedFilter === 'unassigned'
                 ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400'
@@ -3500,7 +3500,7 @@ function SpoolCard({
               <button
                 onClick={(e) => { e.stopPropagation(); onCopy(); }}
                 className="p-1 text-bambu-gray hover:text-bambu-green rounded transition-colors"
-                title={t('inventory.copySpool')}
+                data-hint={t('inventory.copySpool')}
                 aria-label={t('inventory.copySpool')}
               >
                 <Copy className="w-4 h-4" />
@@ -3510,7 +3510,7 @@ function SpoolCard({
               <button
                 onClick={(e) => { e.stopPropagation(); onPrintLabel(); }}
                 className="p-1 text-bambu-gray hover:text-white rounded transition-colors"
-                title={t('inventory.labels.printOne')}
+                data-hint={t('inventory.labels.printOne')}
                 aria-label={t('inventory.labels.printOne')}
               >
                 <Printer className="w-4 h-4" />
@@ -3571,7 +3571,7 @@ function SpoolCard({
                   <span
                     key={kp.id}
                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] bg-bambu-green/15 text-bambu-green"
-                    title={kp.name || undefined}
+                    data-hint={kp.name || undefined}
                   >
                     {kp.auto_linked && (
                       <Sparkles className="w-3 h-3 opacity-80" aria-label={t('inventory.kprofile.autoTooltip')} />
@@ -3587,7 +3587,7 @@ function SpoolCard({
         {spool.note && (
           <div
             className="text-xs text-bambu-gray/60 pt-2 border-t border-bambu-dark-tertiary truncate"
-            title={spool.note}
+            data-hint={spool.note}
           >
             {spool.note}
           </div>
@@ -3672,7 +3672,7 @@ function SpoolCardGroup({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-sm text-bambu-gray" title={t('inventory.remaining')}>
+            <span className="text-sm text-bambu-gray" data-hint={t('inventory.remaining')}>
               {formatWeight(groupRemaining)}
             </span>
             <span className="text-xs font-medium bg-bambu-green/20 text-bambu-green px-2 py-0.5 rounded-full">
@@ -3767,16 +3767,16 @@ function SpoolTableRow({
       ))}
       <td className="py-3 px-4">
         <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-          <button onClick={onEdit} className="p-1.5 text-bambu-gray hover:text-white rounded transition-colors" title={t('common.edit')}>
+          <button onClick={onEdit} className="p-1.5 text-bambu-gray hover:text-white rounded transition-colors" aria-label={t('common.edit')} data-hint={t('common.edit')}>
             <Edit2 className="w-4 h-4" />
           </button>
           {onCopy && (
-            <button onClick={onCopy} className="p-1.5 text-bambu-gray hover:text-bambu-green rounded transition-colors" title={t('inventory.copySpool')}>
+            <button onClick={onCopy} className="p-1.5 text-bambu-gray hover:text-bambu-green rounded transition-colors" aria-label={t('inventory.copySpool')} data-hint={t('inventory.copySpool')}>
               <Copy className="w-4 h-4" />
             </button>
           )}
           {onPrintLabel && (
-            <button onClick={onPrintLabel} className="p-1.5 text-bambu-gray hover:text-white rounded transition-colors" title={t('inventory.labels.printOne')}>
+            <button onClick={onPrintLabel} className="p-1.5 text-bambu-gray hover:text-white rounded transition-colors" aria-label={t('inventory.labels.printOne')} data-hint={t('inventory.labels.printOne')}>
               <Printer className="w-4 h-4" />
             </button>
           )}
@@ -3785,20 +3785,20 @@ function SpoolTableRow({
               the user needs a way to zero an archived spool's tracking
               counter individually without having to un-archive it first. */}
           {onResetConsumedCounter && spool.weight_used > (spool.weight_used_baseline ?? 0) && (
-            <button onClick={onResetConsumedCounter} className="p-1.5 text-bambu-gray hover:text-orange-600 dark:hover:text-orange-400 rounded transition-colors" title={t('inventory.resetConsumedCounterTooltip')}>
+            <button onClick={onResetConsumedCounter} className="p-1.5 text-bambu-gray hover:text-orange-600 dark:hover:text-orange-400 rounded transition-colors" aria-label={t('inventory.resetConsumedCounterTooltip')} data-hint={t('inventory.resetConsumedCounterTooltip')}>
               <Eraser className="w-4 h-4" />
             </button>
           )}
           {spool.archived_at ? (
-            <button onClick={onRestore} className="p-1.5 text-bambu-gray hover:text-bambu-green rounded transition-colors" title={t('inventory.restore')}>
+            <button onClick={onRestore} className="p-1.5 text-bambu-gray hover:text-bambu-green rounded transition-colors" aria-label={t('inventory.restore')} data-hint={t('inventory.restore')}>
               <RotateCcw className="w-4 h-4" />
             </button>
           ) : (
-            <button onClick={onArchive} className="p-1.5 text-bambu-gray hover:text-yellow-600 dark:hover:text-yellow-400 rounded transition-colors" title={t('inventory.archive')}>
+            <button onClick={onArchive} className="p-1.5 text-bambu-gray hover:text-yellow-600 dark:hover:text-yellow-400 rounded transition-colors" aria-label={t('inventory.archive')} data-hint={t('inventory.archive')}>
               <Archive className="w-4 h-4" />
             </button>
           )}
-          <button onClick={onDelete} className="p-1.5 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 rounded transition-colors" title={t('common.delete')}>
+          <button onClick={onDelete} className="p-1.5 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 rounded transition-colors" aria-label={t('common.delete')} data-hint={t('common.delete')}>
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
@@ -3982,7 +3982,7 @@ function SpoolTableGroup({
         <td className="py-3 px-4">
           <span
             className="text-xs text-bambu-gray whitespace-nowrap"
-            title={memberIds.map((id) => `#${id}`).join(', ')}
+            data-hint={memberIds.map((id) => `#${id}`).join(', ')}
           >
             {memberIds.slice(0, GROUP_ID_PREVIEW).map((id) => `#${id}`).join(', ')}
             {memberIds.length > GROUP_ID_PREVIEW && ` +${memberIds.length - GROUP_ID_PREVIEW}`}

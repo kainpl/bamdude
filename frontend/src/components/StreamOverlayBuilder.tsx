@@ -549,7 +549,7 @@ export function StreamOverlayBuilder({ onTokenCreated }: StreamOverlayBuilderPro
               aria-label={revealToken
                 ? t('streamOverlay.builder.hideToken', 'Hide token')
                 : t('streamOverlay.builder.showToken', 'Show token')}
-              title={revealToken
+              data-hint={revealToken
                 ? t('streamOverlay.builder.hideToken', 'Hide token')
                 : t('streamOverlay.builder.showToken', 'Show token')}
               className="shrink-0 rounded-md bg-bambu-dark-tertiary p-2 text-white hover:bg-bambu-dark-tertiary/80"
@@ -730,7 +730,7 @@ export function StreamOverlayBuilder({ onTokenCreated }: StreamOverlayBuilderPro
           <button
             type="button"
             onClick={resetChoices}
-            title={t('streamOverlay.builder.resetChoicesHint', 'Back to the defaults. The token stays.')}
+            data-hint={t('streamOverlay.builder.resetChoicesHint', 'Back to the defaults. The token stays.')}
             className="flex items-center gap-1 text-xs text-bambu-gray hover:text-white"
           >
             <RotateCcw className="w-3 h-3" />

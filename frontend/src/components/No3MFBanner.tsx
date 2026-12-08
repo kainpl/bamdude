@@ -96,7 +96,7 @@ export function No3MFBanner({ warning }: { warning: No3MFWarning | undefined }) 
       <button
         onClick={dismiss}
         className="text-amber-800/70 dark:text-amber-200/60 hover:text-amber-900 dark:hover:text-amber-200 flex-shrink-0 p-1 -m-1"
-        title={t('archives.no3mfBanner.dismissLabel')}
+        data-hint={t('archives.no3mfBanner.dismissLabel')}
         aria-label={t('archives.no3mfBanner.dismissLabel')}
       >
         <X className="w-4 h-4" />

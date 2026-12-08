@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { ArchivesPage } from '../../pages/ArchivesPage';
 import { ArchiveTrashPage } from '../../pages/ArchiveTrashPage';
@@ -55,7 +55,7 @@ function cardOf(id: number): HTMLElement {
 
 /** Opens the card's menu and answers the menu's own box (`ContextMenu` is a fixed div). */
 async function menuOf(id: number): Promise<HTMLElement> {
-  fireEvent.click(within(cardOf(id)).getByTitle('Right-click for more options'));
+  fireEvent.click(getByHint('Right-click for more options', cardOf(id)));
   return (await screen.findByRole('button', { name: 'Add to order' })).closest('.fixed') as HTMLElement;
 }
 
@@ -151,7 +151,7 @@ describe('ArchivesPage — who may file a print under an order (E13 B06)', () =>
     fireEvent.click(cardOf(2)); // selection mode: a click on a card toggles it
     await waitFor(() => expect(screen.getByRole('button', { name: 'Order' })).toBeDisabled());
     expect(screen.getByRole('button', { name: 'Order' })).toHaveAttribute(
-      'title',
+      'data-hint',
       'Some of the selected prints are not yours to change',
     );
   });
@@ -258,10 +258,10 @@ describe('a filed print leaves or comes back only with the filing right', () => 
     render(<ArchiveTrashPage />);
     const restore = await screen.findByRole('button', { name: 'Restore' });
     expect(restore).toBeDisabled();
-    expect(restore).toHaveAttribute('title', 'This print is filed under an order — restoring it needs the right to change orders or to file prints');
+    expect(restore).toHaveAttribute('data-hint', 'This print is filed under an order — restoring it needs the right to change orders or to file prints');
     fireEvent.click(screen.getAllByRole('checkbox').at(-1) as HTMLElement);
     const bulk = await screen.findByRole('button', { name: 'Restore selected' });
     expect(bulk).toBeDisabled();
-    expect(bulk).toHaveAttribute('title', 'This print is filed under an order — restoring it needs the right to change orders or to file prints');
+    expect(bulk).toHaveAttribute('data-hint', 'This print is filed under an order — restoring it needs the right to change orders or to file prints');
   });
 });

@@ -76,7 +76,7 @@ export function CopyButton({
     <button
       onClick={handleCopy}
       className={className}
-      title={copied ? t(copiedTitleKey) : t(titleKey)}
+      aria-label={copied ? t(copiedTitleKey) : t(titleKey)} data-hint={copied ? t(copiedTitleKey) : t(titleKey)}
     >
       {copied ? <Check className={`${iconClassName} text-bambu-green`} /> : <Copy className={iconClassName} />}
     </button>

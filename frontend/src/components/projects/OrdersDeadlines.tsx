@@ -235,7 +235,7 @@ function EtaMarkLink({ mark, time, full }: { mark: EtaMark; time: string; full: 
   return (
     <Link
       to={`/projects/${mark.id}`}
-      title={t('orders.deadlines.etaMarkTitle', { when: full })}
+      data-hint={t('orders.deadlines.etaMarkTitle', { when: full })}
       className="flex items-center gap-1 rounded-md border border-dashed border-bambu-dark-tertiary px-2 py-1 text-[11px] text-bambu-gray hover:text-white"
     >
       <Clock className="w-3 h-3 flex-shrink-0" aria-hidden="true" />

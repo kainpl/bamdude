@@ -53,7 +53,7 @@ export function ContactRows({ value, onChange }: ContactRowsProps) {
             <button
               type="button"
               aria-label={t('bugReport.contacts.remove')}
-              title={t('bugReport.contacts.remove')}
+              data-hint={t('bugReport.contacts.remove')}
               onClick={() => onChange(value.filter((_, i) => i !== index))}
               className="px-2 text-bambu-gray hover:text-white"
             >

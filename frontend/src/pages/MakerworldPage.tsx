@@ -609,7 +609,7 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
                     setImportsByProfile({});
                   }}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-colors"
-                  title={t('makerworld.clearButton')}
+                  data-hint={t('makerworld.clearButton')}
                   aria-label={t('makerworld.clearButton')}
                 >
                   <X className="w-4 h-4" />
@@ -821,7 +821,7 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
                           )}
                         </div>
                         {otherPrinters.length > 0 && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1" title={otherPrinters.join(', ')}>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1" data-hint={otherPrinters.join(', ')}>
                             {t('makerworld.alsoCompatible', {
                               printers: otherPrinters.slice(0, 6).join(', ') + (otherPrinters.length > 6 ? '…' : ''),
                               defaultValue: 'Also marked compatible: {{printers}}',
@@ -856,7 +856,7 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
                                     profileId,
                                   })
                                 }
-                                title={!canDownload ? signInTitle : undefined}
+                                data-hint={!canDownload ? signInTitle : undefined}
                               >
                                 {isRedownloading ? (
                                   <>
@@ -878,7 +878,7 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
                             size="sm"
                             disabled={!canImport || !canDownload || isImporting || isPrinting || bulkProgress !== null}
                             onClick={() => importMutation.mutate({ instanceId, profileId })}
-                            title={!canDownload ? signInTitle : undefined}
+                            data-hint={!canDownload ? signInTitle : undefined}
                           >
                             {isImporting ? (
                               <>
@@ -901,7 +901,7 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
                           size="sm"
                           disabled={!canImport || !canDownload || isImporting || isPrinting || bulkProgress !== null}
                           onClick={() => sliceMutation.mutate({ instanceId, profileId })}
-                          title={!canDownload ? signInTitle : undefined}
+                          data-hint={!canDownload ? signInTitle : undefined}
                         >
                           {isPrinting ? (
                             <>
@@ -992,7 +992,7 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
                                 filename: imported.filename,
                               });
                             }}
-                            title={t('makerworld.deleteImport')}
+                            aria-label={t('makerworld.deleteImport')} data-hint={t('makerworld.deleteImport')}
                           >
                             {deleteImportMutation.isPending &&
                             deleteImportMutation.variables?.profileId === profileId ? (
@@ -1100,13 +1100,13 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
                               fileName: displayTitle,
                             }).toString()}`
                           )}
-                          title={t('makerworld.history.viewPrints', { name: displayTitle })}
+                          data-hint={t('makerworld.history.viewPrints', { name: displayTitle })}
                           className="block w-full text-sm font-medium text-white truncate text-left hover:text-bambu-green hover:underline transition-colors cursor-pointer"
                         >
                           {displayTitle}
                         </button>
                         {item.author_name && (
-                          <p className="text-xs text-bambu-gray truncate" title={item.author_name}>
+                          <p className="text-xs text-bambu-gray truncate" data-hint={item.author_name}>
                             {item.author_name}
                           </p>
                         )}
@@ -1120,7 +1120,7 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
                                 : '/files';
                               window.location.assign(target);
                             }}
-                            title={t('makerworld.viewInLibrary')}
+                            aria-label={t('makerworld.viewInLibrary')} data-hint={t('makerworld.viewInLibrary')}
                           >
                             <FolderOpen className="w-3.5 h-3.5" />
                           </Button>
@@ -1129,7 +1129,7 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
                               variant="ghost"
                               size="sm"
                               onClick={() => openSliceForLibraryFile(item.library_file_id, item.filename)}
-                              title={t('slice.action', 'Slice')}
+                              aria-label={t('slice.action', 'Slice')} data-hint={t('slice.action', 'Slice')}
                             >
                               <Cog className="w-3.5 h-3.5" />
                             </Button>
@@ -1140,7 +1140,7 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
                               onClick={() =>
                                 handleOpenInSlicer(item.library_file_id, item.filename, 'bambu_studio')
                               }
-                              title={t('makerworld.openInBambuStudio')}
+                              aria-label={t('makerworld.openInBambuStudio')} data-hint={t('makerworld.openInBambuStudio')}
                             >
                               <ExternalLink className="w-3.5 h-3.5" />
                             </Button>
@@ -1151,7 +1151,7 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center justify-center h-7 w-7 rounded text-bambu-gray hover:text-white"
-                              title={t('makerworld.openOnMakerworld')}
+                              aria-label={t('makerworld.openOnMakerworld')} data-hint={t('makerworld.openOnMakerworld')}
                             >
                               <MakerWorldIcon className="w-3.5 h-3.5" />
                             </a>

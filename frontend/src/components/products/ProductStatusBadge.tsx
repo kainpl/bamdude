@@ -28,7 +28,7 @@ export function ProductStatusBadge({
   if (product.parts_count === 0 || product.plates_count === 0) {
     return (
       <span
-        title={t('products.status.incompleteHint')}
+        data-hint={t('products.status.incompleteHint')}
         className="inline-block px-2 py-0.5 rounded-full text-xs bg-red-500/15 text-red-600 dark:text-red-400"
       >
         {t('products.status.incomplete')}

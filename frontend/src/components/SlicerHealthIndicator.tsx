@@ -63,7 +63,7 @@ export function SlicerHealthIndicator(props: SlicerHealthIndicatorProps) {
     return (
       <span
         className="inline-flex items-center"
-        title={tooltip}
+        data-hint={tooltip}
         aria-label={tooltip}
       >
         {isLoading ? (
@@ -88,7 +88,7 @@ export function SlicerHealthIndicator(props: SlicerHealthIndicatorProps) {
         ? 'text-emerald-400'
         : 'text-red-700 dark:text-red-400';
     return (
-      <span className={`inline-flex items-center gap-1.5 text-xs ${tone}`} title={tooltip}>
+      <span className={`inline-flex items-center gap-1.5 text-xs ${tone}`} data-hint={tooltip}>
         <Icon className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
         {props.showLabel ? (
           <span className="text-white">{label}</span>
@@ -147,7 +147,7 @@ export function SlicerHealthIndicator(props: SlicerHealthIndicatorProps) {
               : t('slicerHealth.cardOffline', 'Offline')}
         </p>
         {url && (
-          <p className="text-xs text-bambu-gray mt-0.5 truncate" title={url}>
+          <p className="text-xs text-bambu-gray mt-0.5 truncate" data-hint={url}>
             {url}
           </p>
         )}

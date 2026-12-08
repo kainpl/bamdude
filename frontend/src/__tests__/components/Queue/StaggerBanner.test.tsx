@@ -92,7 +92,7 @@ describe('StaggerBanner', () => {
     await waitFor(() => expect(served).toBe(true));
     // The assertion is about the banner itself, not about an empty tree: the
     // shared render wrapper mounts providers around it.
-    expect(container.querySelector('[title]')).toBeNull();
+    expect(container.querySelector('[data-hint]')).toBeNull();
     expect(screen.queryByText(/Stagger:/)).not.toBeInTheDocument();
   });
 });

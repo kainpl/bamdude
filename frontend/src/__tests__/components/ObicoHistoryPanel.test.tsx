@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findByHint } from '../utils';
 import { api, ApiError, type ObicoEventDetail } from '../../api/client';
 import { ObicoEvidenceViewer, ObicoHistoryPanel } from '../../components/ObicoHistoryPanel';
 
@@ -134,7 +134,7 @@ describe('saved Obico evidence', () => {
     access.permissions = new Set(['printers:read']);
     panel();
     fireEvent.click(screen.getByRole('tab', { name: 'Saved frames' }));
-    expect(await screen.findByTitle(event.task_name)).toBeInTheDocument();
+    expect(await findByHint(event.task_name)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'View detection' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Clear saved history' })).toBeNull();
     expect(api.getObicoEvent).not.toHaveBeenCalled();

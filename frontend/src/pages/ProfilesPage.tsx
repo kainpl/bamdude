@@ -410,9 +410,9 @@ function PresetListItem({
             </span>
           )}
           {!isCompareSelected && isEditable && (
-            <span className="flex-shrink-0 w-1.5 h-1.5 rounded-full bg-bambu-green" title={t('profiles.presets.myPreset')} />
+            <span className="flex-shrink-0 w-1.5 h-1.5 rounded-full bg-bambu-green" data-hint={t('profiles.presets.myPreset')} />
           )}
-          <span className="text-white text-sm truncate flex-1" title={setting.name}>
+          <span className="text-white text-sm truncate flex-1" data-hint={setting.name}>
             {setting.name}
           </span>
           {/* Show relevant metadata tag */}
@@ -436,7 +436,7 @@ function PresetListItem({
       <button
         onClick={(e) => { e.stopPropagation(); onDuplicate(); }}
         className="can-hover:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-bambu-gray hover:text-white transition-all p-1"
-        title={t('profiles.presets.duplicate')}
+        aria-label={t('profiles.presets.duplicate')} data-hint={t('profiles.presets.duplicate')}
       >
         <Copy className="w-4 h-4" />
       </button>
@@ -597,7 +597,7 @@ function PresetDetailModal({
               variant="secondary"
               onClick={onDuplicate}
               disabled={!hasPermission('cloud:auth')}
-              title={!hasPermission('cloud:auth') ? t('profiles.presets.noDuplicatePermission') : undefined}
+              data-hint={!hasPermission('cloud:auth') ? t('profiles.presets.noDuplicatePermission') : undefined}
             >
               <Copy className="w-4 h-4" />
               {t('profiles.presets.duplicate')}
@@ -608,7 +608,7 @@ function PresetDetailModal({
                   variant="secondary"
                   onClick={onEdit}
                   disabled={isLoading || !detail || !hasPermission('cloud:auth')}
-                  title={!hasPermission('cloud:auth') ? t('profiles.presets.noEditPermission') : undefined}
+                  data-hint={!hasPermission('cloud:auth') ? t('profiles.presets.noEditPermission') : undefined}
                 >
                   <Pencil className="w-4 h-4" />
                   {t('common.edit')}
@@ -617,7 +617,7 @@ function PresetDetailModal({
                   variant="danger"
                   onClick={() => setShowDeleteConfirm(true)}
                   disabled={!hasPermission('cloud:auth')}
-                  title={!hasPermission('cloud:auth') ? t('profiles.presets.noDeletePermission') : undefined}
+                  aria-label={!hasPermission('cloud:auth') ? t('profiles.presets.noDeletePermission') : undefined} data-hint={!hasPermission('cloud:auth') ? t('profiles.presets.noDeletePermission') : undefined}
                 >
                   <Trash2 className="w-4 h-4" />
                 </Button>
@@ -908,7 +908,7 @@ function TemplatesModal({
                         ? 'text-bambu-green hover:text-bambu-green/70'
                         : 'text-bambu-gray hover:text-white'
                     }`}
-                    title={template.showInModal ? t('profiles.templates.shownInModals') : t('profiles.templates.hiddenInModals')}
+                    aria-label={template.showInModal ? t('profiles.templates.shownInModals') : t('profiles.templates.hiddenInModals')} data-hint={template.showInModal ? t('profiles.templates.shownInModals') : t('profiles.templates.hiddenInModals')}
                   >
                     {template.showInModal ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
                   </button>
@@ -921,14 +921,14 @@ function TemplatesModal({
                   <button
                     onClick={() => handleEdit(template)}
                     className="p-1 text-bambu-gray hover:text-white"
-                    title={t('common.edit')}
+                    aria-label={t('common.edit')} data-hint={t('common.edit')}
                   >
                     <Pencil className="w-4 h-4" />
                   </button>
                   <button
                     onClick={() => setDeleteConfirmId(template.id)}
                     className="p-1 text-bambu-gray hover:text-red-600 dark:hover:text-red-400"
-                    title={t('common.delete')}
+                    aria-label={t('common.delete')} data-hint={t('common.delete')}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -1705,7 +1705,7 @@ function CreatePresetModal({
             <button
               onClick={() => setShowDiffModal(true)}
               className="flex items-center gap-2 px-3 py-2 text-sm text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary rounded-lg transition-colors"
-              title={t('profiles.presets.compareWithBase')}
+              data-hint={t('profiles.presets.compareWithBase')}
             >
               <GitCompare className="w-4 h-4" />
               {t('profiles.presets.compare')}
@@ -1856,7 +1856,7 @@ function CreatePresetModal({
               showToast(t('profiles.presets.toast.exported'));
             }}
             className="flex items-center gap-2 px-4 py-3 text-sm text-bambu-gray hover:text-white transition-colors"
-            title={t('profiles.presets.exportToJson')}
+            data-hint={t('profiles.presets.exportToJson')}
           >
             <Download className="w-4 h-4" />
             {t('common.download')}
@@ -1864,7 +1864,7 @@ function CreatePresetModal({
           <button
             onClick={() => document.getElementById('file-import')?.click()}
             className="flex items-center gap-2 px-4 py-3 text-sm text-bambu-gray hover:text-white transition-colors"
-            title={t('profiles.presets.importFromJson')}
+            data-hint={t('profiles.presets.importFromJson')}
           >
             <Upload className="w-4 h-4" />
             {t('common.upload')}
@@ -2075,7 +2075,7 @@ function CreatePresetModal({
                           </div>
                           <div className="flex items-center gap-2 flex-shrink-0">
                             {formattedVal && (
-                              <span className="text-xs text-bambu-gray bg-bambu-dark px-2 py-0.5 rounded max-w-32 truncate" title={formattedVal}>
+                              <span className="text-xs text-bambu-gray bg-bambu-dark px-2 py-0.5 rounded max-w-32 truncate" data-hint={formattedVal}>
                                 {formattedVal.slice(0, 20)}{formattedVal.length > 20 ? '...' : ''}
                               </span>
                             )}
@@ -2486,7 +2486,7 @@ function CloudProfilesView({
               variant="secondary"
               onClick={() => setShowTemplatesModal(true)}
               disabled={!hasPermission('cloud:auth')}
-              title={!hasPermission('cloud:auth') ? t('profiles.cloudView.noTemplatesPermission') : undefined}
+              data-hint={!hasPermission('cloud:auth') ? t('profiles.cloudView.noTemplatesPermission') : undefined}
             >
               <Sparkles className="w-4 h-4" />
               {t('profiles.cloudView.templates')}
@@ -2495,7 +2495,7 @@ function CloudProfilesView({
               variant="secondary"
               onClick={onRefresh}
               disabled={isRefreshing || !hasPermission('cloud:auth')}
-              title={!hasPermission('cloud:auth') ? t('profiles.cloudView.noRefreshPermission') : undefined}
+              data-hint={!hasPermission('cloud:auth') ? t('profiles.cloudView.noRefreshPermission') : undefined}
             >
               <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
               {t('profiles.cloudView.refresh')}
@@ -2503,7 +2503,7 @@ function CloudProfilesView({
             <Button
               onClick={() => setShowCreateModal(true)}
               disabled={!hasPermission('cloud:auth')}
-              title={!hasPermission('cloud:auth') ? t('profiles.cloudView.noCreatePermission') : undefined}
+              data-hint={!hasPermission('cloud:auth') ? t('profiles.cloudView.noCreatePermission') : undefined}
             >
               <Plus className="w-4 h-4" />
               {t('profiles.cloudView.newPreset')}
@@ -2511,7 +2511,7 @@ function CloudProfilesView({
             <Button
               onClick={() => setShowCreateFamilyModal(true)}
               disabled={!hasPermission('cloud:auth')}
-              title={!hasPermission('cloud:auth') ? t('profiles.cloudView.noCreatePermission') : undefined}
+              data-hint={!hasPermission('cloud:auth') ? t('profiles.cloudView.noCreatePermission') : undefined}
             >
               <Plus className="w-4 h-4" />
               {t('authoring.createButton')}
@@ -2959,7 +2959,7 @@ export function ProfilesPage() {
                 size="sm"
                 onClick={() => logoutMutation.mutate()}
                 disabled={logoutMutation.isPending || !hasPermission('cloud:auth')}
-                title={!hasPermission('cloud:auth') ? t('profiles.noLogoutPermission') : undefined}
+                data-hint={!hasPermission('cloud:auth') ? t('profiles.noLogoutPermission') : undefined}
               >
                 <LogOut className="w-4 h-4" />
                 {t('profiles.logout')}

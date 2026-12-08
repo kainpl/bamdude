@@ -283,17 +283,17 @@ export function SpoolCsvImportModal({ onClose, onImported }: SpoolCsvImportModal
                               )}
                               <span className="text-white">{row.color_name || '—'}</span>
                               {row.resolved_color && !row.cross_material_color && (
-                                <span title={t('inventory.csv.colorResolved', 'Color filled from catalog')}>
+                                <span data-hint={t('inventory.csv.colorResolved', 'Color filled from catalog')}>
                                   <Wand2 className="w-3.5 h-3.5 text-bambu-green flex-shrink-0" />
                                 </span>
                               )}
                               {row.cross_material_color && (
-                                <span title={t('inventory.csv.colorCrossMaterial', 'Color taken from a different material — no exact match in catalog')}>
+                                <span data-hint={t('inventory.csv.colorCrossMaterial', 'Color taken from a different material — no exact match in catalog')}>
                                   <AlertTriangle className="w-3.5 h-3.5 text-yellow-500 flex-shrink-0" />
                                 </span>
                               )}
                               {row.duplicate_of_existing && (
-                                <span title={t('inventory.csv.duplicateExisting', 'A spool with this material, brand and color already exists — it will still be imported as a new spool')}>
+                                <span data-hint={t('inventory.csv.duplicateExisting', 'A spool with this material, brand and color already exists — it will still be imported as a new spool')}>
                                   <Copy className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
                                 </span>
                               )}

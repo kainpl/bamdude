@@ -238,7 +238,7 @@ export function SkipObjectsModal({ printerId, isOpen, onClose, archiveId }: Skip
                             ? 'bg-gray-100 dark:bg-bambu-dark text-gray-400 dark:text-bambu-gray/50 cursor-not-allowed'
                             : 'bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-400 hover:bg-red-200 dark:hover:bg-red-500/30 border border-red-300 dark:border-red-500/30'
                         }`}
-                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : t('printers.skipObjects.skip')}
+                        data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : t('printers.skipObjects.skip')}
                       >
                         {t('printers.skipObjects.skip')}
                       </button>

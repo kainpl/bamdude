@@ -378,7 +378,8 @@ export function ColorSection({
                 const hex = e.target.value.replace('#', '').toUpperCase();
                 updateField('rgba', hex + 'FF');
               }}
-              title={t('inventory.pickColor')}
+              aria-label={t('inventory.pickColor')}
+              data-hint={t('inventory.pickColor')}
             />
           </div>
         </div>

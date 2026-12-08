@@ -203,7 +203,7 @@ describe('ArchivesPage', () => {
       });
 
       // F3D files have cyan badge indicator - look for it by title or class
-      const f3dElements = document.querySelectorAll('[title*="F3D"]');
+      const f3dElements = document.querySelectorAll('[data-hint*="F3D"]');
       expect(f3dElements.length).toBeGreaterThanOrEqual(0);
     });
   });

@@ -35,7 +35,7 @@ describe('PrintersPage — adding a printer when limited to printers', () => {
         expect(buttons.length).toBeGreaterThan(0);
         for (const button of buttons) {
           expect(button).toBeDisabled();
-          expect(button).toHaveAttribute('title', expect.stringContaining('ask an administrator'));
+          expect(button).toHaveAttribute('data-hint', expect.stringContaining('ask an administrator'));
         }
       });
     } finally {

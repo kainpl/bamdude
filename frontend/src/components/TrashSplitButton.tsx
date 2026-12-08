@@ -75,7 +75,7 @@ export function TrashSplitButton({
       <Link
         to={trashHref}
         className={`${baseCls} ${hasCaret ? 'rounded-l-lg border-r-0' : 'rounded-lg'}`}
-        title={trashTooltip}
+        data-hint={trashTooltip}
       >
         <Trash2 className="w-4 h-4 mr-2" />
         {trashLabel}
@@ -95,7 +95,7 @@ export function TrashSplitButton({
             aria-label={purgeLabel ?? purgeTooltip ?? 'More'}
             aria-haspopup="menu"
             aria-expanded={open}
-            title={purgeTooltip}
+            data-hint={purgeTooltip}
           >
             <ChevronDown className="w-4 h-4" />
           </button>
@@ -121,7 +121,7 @@ export function TrashSplitButton({
                     onPurgeClick?.();
                   }}
                   role="menuitem"
-                  title={purgeTooltip}
+                  data-hint={purgeTooltip}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   {purgeLabel}

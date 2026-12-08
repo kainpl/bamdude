@@ -193,7 +193,7 @@ function PrintingRow({ print, lineName }: { print: OrderQueuePrinting; lineName:
           <Play className="h-3.5 w-3.5 shrink-0 text-bambu-green" aria-hidden />
           <AutoEjectBadge mode={print.auto_eject} settings={print.auto_eject_settings} />
           {print.printer_id != null && print.printer_name ? (
-            <Link to={`/#printer-${print.printer_id}`} className="truncate hover:text-bambu-green" title={t('queueCard.goToPrinter')}>
+            <Link to={`/#printer-${print.printer_id}`} className="truncate hover:text-bambu-green" data-hint={t('queueCard.goToPrinter')}>
               {print.printer_name}
             </Link>
           ) : (

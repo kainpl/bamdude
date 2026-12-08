@@ -90,7 +90,7 @@ export function FilamentSwatch({
       data-testid="filament-swatch"
       className={`${className} ${shapeClass} border border-black/20 inline-block flex-shrink-0`}
       style={{ backgroundImage, backgroundSize, ...style }}
-      title={computedTitle}
+      data-hint={computedTitle}
     />
   );
 }

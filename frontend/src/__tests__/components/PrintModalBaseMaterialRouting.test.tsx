@@ -17,7 +17,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { PrintModal } from '../../components/PrintModal';
 import type { PrintQueueItem } from '../../api/client';
 
@@ -164,6 +164,6 @@ describe('what the print dialog counts as a match', () => {
     expect(await screen.findByText(/filament variant does not match/i)).toBeInTheDocument();
     expect(screen.queryByText(/type not found/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByText(/filament variant does not match/i).closest('button')!);
-    expect(screen.getByTitle(/filament variant does not match/i)).toBeInTheDocument();
+    expect(getByHint(/filament variant does not match/i)).toBeInTheDocument();
   });
 });

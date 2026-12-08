@@ -30,7 +30,7 @@ export function ProductMaterials({
             <span
               key={name + swatch}
               data-swatch
-              title={name}
+              data-hint={name}
               className="relative z-10 inline-block h-2.5 w-2.5 rounded-full border border-bambu-gray/60"
               style={{ backgroundColor: swatch }}
             />

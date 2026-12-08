@@ -229,7 +229,7 @@ export function PlanLine({
               onClick={onRebalance}
               disabled={busy}
               data-testid={`plan-line-${line.line_id}-rebalance`}
-              title={t('orders.plan.rebalance.title')}
+              data-hint={t('orders.plan.rebalance.title')}
               className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-lg text-bambu-gray-light hover:text-white hover:bg-bambu-dark-tertiary disabled:opacity-40 whitespace-nowrap"
             >
               <Shuffle className="w-3.5 h-3.5" />

@@ -120,7 +120,7 @@ export function IconPicker({ value, onChange }: IconPickerProps) {
                       ? 'bg-bambu-green text-white'
                       : 'hover:bg-bambu-dark-tertiary text-bambu-gray hover:text-white'
                   }`}
-                  title={name}
+                  aria-label={name} data-hint={name}
                 >
                   <Icon className="w-5 h-5" />
                 </button>

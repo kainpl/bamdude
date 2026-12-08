@@ -55,7 +55,7 @@ export function PipelineSelect({ onApply, filterSets, save, disabled, applied, u
             }}
             disabled={disabled || !save.canSave}
             className="text-xs text-bambu-green hover:text-bambu-green/80 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            title={t('slice.pipelines.saveTitle', 'Save the current four-slot selection as a reusable pipeline')}
+            data-hint={t('slice.pipelines.saveTitle', 'Save the current four-slot selection as a reusable pipeline')}
           >
             {t('slice.pipelines.saveButton', 'Save as pipeline')}
           </button>

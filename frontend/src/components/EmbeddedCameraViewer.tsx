@@ -667,7 +667,7 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
             onClick={() => chamberLightMutation.mutate(!status?.chamber_light)}
             disabled={!status?.connected || chamberLightMutation.isPending || !hasPermission('printers:control')}
             className={`p-1 rounded disabled:opacity-50 ${status?.chamber_light ? 'bg-yellow-500/20 hover:bg-yellow-500/30' : 'hover:bg-bambu-dark-tertiary'}`}
-            title={!hasPermission('printers:control') ? t('printers.permission.noControl') : t('camera.chamberLight')}
+            aria-label={!hasPermission('printers:control') ? t('printers.permission.noControl') : t('camera.chamberLight')} data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : t('camera.chamberLight')}
           >
             <ChamberLight on={status?.chamber_light ?? false} className="w-3.5 h-3.5" />
           </button>
@@ -675,7 +675,13 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
             onClick={() => setShowSkipObjectsModal(true)}
             disabled={!isPrintingWithObjects || !hasPermission('printers:control')}
             className={`p-1 rounded disabled:opacity-50 ${isPrintingWithObjects && hasPermission('printers:control') ? 'hover:bg-bambu-dark-tertiary' : ''}`}
-            title={
+            aria-label={
+              !hasPermission('printers:control')
+                ? t('printers.permission.noControl')
+                : !isPrintingWithObjects
+                  ? t('printers.skipObjects.onlyWhilePrinting')
+                  : t('printers.skipObjects.tooltip')
+            } data-hint={
               !hasPermission('printers:control')
                 ? t('printers.permission.noControl')
                 : !isPrintingWithObjects
@@ -689,21 +695,21 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
             onClick={refresh}
             disabled={streamLoading || isReconnecting}
             className="p-1 hover:bg-bambu-dark-tertiary rounded disabled:opacity-50"
-            title={t('embeddedCameraViewer.refreshStream')}
+            aria-label={t('embeddedCameraViewer.refreshStream')} data-hint={t('embeddedCameraViewer.refreshStream')}
           >
             <RefreshCw className={`w-3.5 h-3.5 text-bambu-gray ${streamLoading ? 'animate-spin' : ''}`} />
           </button>
           <button
             onClick={() => setShowDiagnoseModal(true)}
             className="p-1 hover:bg-bambu-dark-tertiary rounded"
-            title={t('camera.diagnose.button')}
+            aria-label={t('camera.diagnose.button')} data-hint={t('camera.diagnose.button')}
           >
             <Stethoscope className="w-3.5 h-3.5 text-bambu-gray" />
           </button>
           <button
             onClick={toggleFullscreen}
             className="p-1 hover:bg-bambu-dark-tertiary rounded"
-            title={isFullscreen ? t('embeddedCameraViewer.exitFullscreen') : t('embeddedCameraViewer.fullscreen')}
+            aria-label={isFullscreen ? t('embeddedCameraViewer.exitFullscreen') : t('embeddedCameraViewer.fullscreen')} data-hint={isFullscreen ? t('embeddedCameraViewer.exitFullscreen') : t('embeddedCameraViewer.fullscreen')}
           >
             {isFullscreen ? (
               <Minimize className="w-3.5 h-3.5 text-bambu-gray" />
@@ -714,7 +720,7 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
           <button
             onClick={() => setIsMinimized(!isMinimized)}
             className="p-1 hover:bg-bambu-dark-tertiary rounded"
-            title={isMinimized ? t('embeddedCameraViewer.expand') : t('embeddedCameraViewer.minimize')}
+            aria-label={isMinimized ? t('embeddedCameraViewer.expand') : t('embeddedCameraViewer.minimize')} data-hint={isMinimized ? t('embeddedCameraViewer.expand') : t('embeddedCameraViewer.minimize')}
           >
             {isMinimized ? (
               <Maximize2 className="w-3.5 h-3.5 text-bambu-gray" />
@@ -725,7 +731,7 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
           <button
             onClick={onClose}
             className="p-1 hover:bg-red-500/20 rounded"
-            title={t('embeddedCameraViewer.close')}
+            aria-label={t('embeddedCameraViewer.close')} data-hint={t('embeddedCameraViewer.close')}
           >
             <X className="w-3.5 h-3.5 text-bambu-gray hover:text-red-600 dark:hover:text-red-400" />
           </button>
@@ -813,14 +819,14 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
               onClick={handleZoomOut}
               disabled={zoomLevel <= 1}
               className="p-1 hover:bg-white/10 rounded disabled:opacity-30"
-              title={t('embeddedCameraViewer.zoomOut')}
+              aria-label={t('embeddedCameraViewer.zoomOut')} data-hint={t('embeddedCameraViewer.zoomOut')}
             >
               <ZoomOut className="w-3.5 h-3.5 text-white" />
             </button>
             <button
               onClick={resetZoom}
               className="px-1.5 py-0.5 text-xs text-white hover:bg-white/10 rounded min-w-[32px]"
-              title={t('embeddedCameraViewer.resetZoom')}
+              data-hint={t('embeddedCameraViewer.resetZoom')}
             >
               {Math.round(zoomLevel * 100)}%
             </button>
@@ -828,7 +834,7 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
               onClick={handleZoomIn}
               disabled={zoomLevel >= 4}
               className="p-1 hover:bg-white/10 rounded disabled:opacity-30"
-              title={t('embeddedCameraViewer.zoomIn')}
+              aria-label={t('embeddedCameraViewer.zoomIn')} data-hint={t('embeddedCameraViewer.zoomIn')}
             >
               <ZoomIn className="w-3.5 h-3.5 text-white" />
             </button>
@@ -840,7 +846,7 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
               className="absolute bottom-0 right-0 w-6 h-6 cursor-se-resize no-drag hover:bg-white/10 rounded-tl transition-colors"
               onMouseDown={handleResizeMouseDown}
               onTouchStart={handleResizeTouchStart}
-              title={t('embeddedCameraViewer.dragToResize')}
+              data-hint={t('embeddedCameraViewer.dragToResize')}
             >
               <svg
                 className="w-6 h-6 text-bambu-gray/70 hover:text-bambu-gray"

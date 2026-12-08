@@ -48,7 +48,7 @@ describe('FailureDetectionSettings — Test Connection', () => {
     } as never);
     render(<FailureDetectionSettings />);
     const cell = await screen.findByText('not checking');
-    expect(cell).toHaveAttribute('title', 'Obico ML API rejected the token.');
+    expect(cell).toHaveAttribute('data-hint', 'Obico ML API rejected the token.');
     expect(screen.queryByText(/0\.000/)).toBeNull();
   });
 
@@ -59,7 +59,7 @@ describe('FailureDetectionSettings — Test Connection', () => {
     } as never);
     render(<FailureDetectionSettings />);
     const cell = await screen.findByText('safe (0.012, checked: 42)');
-    expect(cell.getAttribute('title')).toMatch(/Not every checked frame is saved/);
+    expect(cell.getAttribute('data-hint')).toMatch(/Not every checked frame is saved/);
   });
 
   it('tests opaque saved URLs and saved tokens by omission without saving a reconstructed URL', async () => {

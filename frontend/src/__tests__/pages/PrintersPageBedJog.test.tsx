@@ -22,9 +22,9 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { render } from '../utils';
+import { render, findByHint } from '../utils';
 import { PrintersPage } from '../../pages/PrintersPage';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -96,7 +96,7 @@ async function openJogMenu(title: string) {
     expect(el).not.toBeNull();
     return el!;
   });
-  await userEvent.click(await within(card).findByTitle(title));
+  await userEvent.click(await findByHint(title, card));
 }
 
 beforeEach(() => {

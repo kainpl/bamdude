@@ -12,7 +12,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { FileManagerPage } from '../../pages/FileManagerPage';
 
@@ -187,7 +187,7 @@ describe('the columns of a path', () => {
     expect(rows[0]).toHaveAttribute('aria-selected', 'true');
     expect(await option('Alpha', 'Beta')).toHaveAttribute('aria-selected', 'true');
     // A linked folder keeps its product mark.
-    expect(within(await option('Library', 'Other')).getByTitle('Lamp')).toBeInTheDocument();
+    expect(getByHint('Lamp', await option('Library', 'Other'))).toBeInTheDocument();
     // 120 files in Alpha — counted by the server, 50 of them shown.
     const alpha = (await column('Alpha')).closest('[data-column]') as HTMLElement;
     expect(await within(alpha).findByText('120 files')).toBeInTheDocument();
@@ -330,7 +330,7 @@ describe('a column’s files', () => {
 
     const toggle = await screen.findByRole('button', { name: 'This folder and subfolders' });
     expect(toggle).toBeDisabled();
-    expect(toggle).toHaveAttribute('title', 'Columns show one folder each — a search here does not reach into subfolders.');
+    expect(toggle).toHaveAttribute('data-hint', 'Columns show one folder each — a search here does not reach into subfolders.');
   });
 
   it('say when a folder is empty, and while they load', async () => {
@@ -476,7 +476,7 @@ describe('moving a folder without a mouse', () => {
 
     const move = within(nas).getByRole('button', { name: 'Move “NAS”' });
     expect(move).toBeDisabled();
-    expect(move).toHaveAttribute('title', 'An external folder and its subfolders cannot be moved.');
+    expect(move).toHaveAttribute('data-hint', 'An external folder and its subfolders cannot be moved.');
 
     (await option('Library', 'NAS')).focus();
     await userEvent.keyboard('m');

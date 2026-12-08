@@ -533,7 +533,7 @@ export function ForecastPanel({ spoolmanMode = false }: { spoolmanMode?: boolean
                     {t('forecast.stock')}
                   </SortableTh>
                   <SortableTh col="reserved" active={sortKey} dir={sortDir} onSort={handleSort}>
-                    <span title={t('forecast.reservedHint')}>{t('forecast.reserved')}</span>
+                    <span data-hint={t('forecast.reservedHint')}>{t('forecast.reserved')}</span>
                   </SortableTh>
                   <SortableTh col="used" active={sortKey} dir={sortDir} onSort={handleSort}>
                     {t('forecast.dailyRate')}
@@ -1147,7 +1147,7 @@ function ForecastRow({
               <button
                 onClick={onCart}
                 className="p-1.5 text-bambu-gray hover:text-bambu-green rounded transition-colors"
-                title={t('forecast.addToCart')}
+                aria-label={t('forecast.addToCart')} data-hint={t('forecast.addToCart')}
               >
                 <ShoppingCart className="w-4 h-4" />
               </button>
@@ -1163,7 +1163,7 @@ function ForecastRow({
               <button
                 onClick={toggleSnooze}
                 className={`p-1 rounded transition-colors ${snoozed ? 'text-amber-600/80 dark:text-amber-400/80 hover:text-amber-700 dark:hover:text-amber-300' : 'text-slate-400 hover:text-white'}`}
-                title={t(snoozed ? 'forecast.alertsEnabled' : 'forecast.alertsSnoozed')}
+                aria-label={t(snoozed ? 'forecast.alertsEnabled' : 'forecast.alertsSnoozed')} data-hint={t(snoozed ? 'forecast.alertsEnabled' : 'forecast.alertsSnoozed')}
               >
                 <BellOff className="w-3.5 h-3.5" />
               </button>
@@ -1322,7 +1322,7 @@ function ForecastRow({
 
 function LogisticStat({ label, value, hint }: { label: string; value: string; hint: string }) {
   return (
-    <div className="bg-bambu-dark-tertiary/40 rounded-lg p-3" title={hint}>
+    <div className="bg-bambu-dark-tertiary/40 rounded-lg p-3" data-hint={hint}>
       <div className="text-xs font-medium text-white mb-1">{label}</div>
       <div className="text-lg font-semibold text-white">{value}</div>
     </div>
@@ -1346,7 +1346,7 @@ function SettingField({
     <div className="bg-bambu-dark-tertiary/40 rounded-lg p-3 space-y-1">
       <div className="flex items-center gap-1.5">
         <span className="text-xs font-medium text-white">{label}</span>
-        <span title={hint}><Info className="w-3 h-3 text-bambu-gray/50" /></span>
+        <span data-hint={hint}><Info className="w-3 h-3 text-bambu-gray/50" /></span>
       </div>
       {editing ? (
         <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); onSave(); }}>
@@ -1401,7 +1401,7 @@ function SafetyMarginField({
     <div className="bg-bambu-dark-tertiary/40 rounded-lg p-3 space-y-1">
       <div className="flex items-center gap-1.5">
         <span className="text-xs font-medium text-white">{safetyMarginLabel}</span>
-        <span title={hint}><Info className="w-3 h-3 text-bambu-gray/50" /></span>
+        <span data-hint={hint}><Info className="w-3 h-3 text-bambu-gray/50" /></span>
       </div>
       {editing ? (
         <form className="flex items-center gap-2 flex-wrap" onSubmit={(e) => { e.preventDefault(); onSave(); }}>
@@ -1742,7 +1742,7 @@ function ShoppingListPanel({
                             <button
                               onClick={() => statusMutation.mutate({ id: item.id, status: isPurchased ? 'pending' : 'purchased' })}
                               disabled={isMutating || isReceived}
-                              title={isPurchased ? t('forecast.resetToPending') : t('forecast.markPurchased')}
+                              aria-label={isPurchased ? t('forecast.resetToPending') : t('forecast.markPurchased')} data-hint={isPurchased ? t('forecast.resetToPending') : t('forecast.markPurchased')}
                               className={`p-1.5 rounded transition-colors disabled:opacity-30 ${
                                 isPurchased
                                   ? 'text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300'
@@ -1758,7 +1758,7 @@ function ShoppingListPanel({
                               // fallback because the feed was still in flight
                               // is silent and permanent — wait for the answer.
                               disabled={isMutating || !isPurchased || isReceived || rowsPending}
-                              title={t('forecast.markReceived')}
+                              aria-label={t('forecast.markReceived')} data-hint={t('forecast.markReceived')}
                               className="p-1.5 rounded transition-colors text-bambu-green/50 hover:text-bambu-green disabled:opacity-30"
                             >
                               <PackageCheck className="w-4 h-4" />
@@ -1767,7 +1767,7 @@ function ShoppingListPanel({
                             <button
                               onClick={() => onRemove(item.id)}
                               className="p-1 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 transition-colors"
-                              title={t('forecast.remove')}
+                              aria-label={t('forecast.remove')} data-hint={t('forecast.remove')}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

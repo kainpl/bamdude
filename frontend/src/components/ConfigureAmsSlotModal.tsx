@@ -545,7 +545,7 @@ export function ConfigureAmsSlotModal({
                     ? 'border-bambu-green scale-105'
                     : 'border-white/20 hover:border-white/40'
                 }`}
-                title={entry.color_name}
+                data-hint={entry.color_name}
               >
                 <span className="w-4 h-4 rounded-full border border-black/20 flex-shrink-0"
                   style={{ backgroundColor: entry.hex_color }} />
@@ -676,7 +676,7 @@ export function ConfigureAmsSlotModal({
                       }`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-white text-sm truncate group-hover:whitespace-normal group-hover:break-all" title={preset.name}>{preset.name}</span>
+                        <span className="text-white text-sm truncate group-hover:whitespace-normal group-hover:break-all" data-hint={preset.name}>{preset.name}</span>
                         <div className="flex items-center gap-1 flex-shrink-0">
                           {preset.source === 'local' && (
                             <span className="text-xs px-1.5 py-0.5 rounded bg-green-100 dark:bg-green-500/20 text-green-700 dark:text-green-400">
@@ -775,13 +775,13 @@ export function ConfigureAmsSlotModal({
                           : 'border-white/20 hover:border-white/40'
                       }`}
                       style={{ backgroundColor: `#${color.hex}` }}
-                      title={color.name}
+                      aria-label={color.name} data-hint={color.name}
                     />
                   ))}
                   <button
                     onClick={() => setShowExtendedColors(!showExtendedColors)}
                     className="w-7 h-7 rounded-md border-2 border-white/20 hover:border-white/40 flex items-center justify-center text-white/60 hover:text-white/80 transition-all text-xs"
-                    title={showExtendedColors ? t('configureAmsSlot.showLessColors') : t('configureAmsSlot.showMoreColors')}
+                    aria-label={showExtendedColors ? t('configureAmsSlot.showLessColors') : t('configureAmsSlot.showMoreColors')} data-hint={showExtendedColors ? t('configureAmsSlot.showLessColors') : t('configureAmsSlot.showMoreColors')}
                   >
                     {showExtendedColors ? '−' : '+'}
                   </button>
@@ -801,7 +801,7 @@ export function ConfigureAmsSlotModal({
                             : 'border-white/20 hover:border-white/40'
                         }`}
                         style={{ backgroundColor: `#${color.hex}` }}
-                        title={color.name}
+                        aria-label={color.name} data-hint={color.name}
                       />
                     ))}
                   </div>
@@ -839,7 +839,7 @@ export function ConfigureAmsSlotModal({
                         setColorInput('');
                       }}
                       className="px-2 py-1 text-xs text-bambu-gray hover:text-white bg-bambu-dark-tertiary rounded"
-                      title={t('configureAmsSlot.clearCustomColor')}
+                      data-hint={t('configureAmsSlot.clearCustomColor')}
                     >
                       {t('configureAmsSlot.clear')}
                     </button>
@@ -888,7 +888,7 @@ export function ConfigureAmsSlotModal({
                         }`}
                       >
                         <div className="flex items-center justify-between">
-                          <span className="text-white text-sm truncate group-hover:whitespace-normal group-hover:break-all" title={preset.name}>{preset.name}</span>
+                          <span className="text-white text-sm truncate group-hover:whitespace-normal group-hover:break-all" data-hint={preset.name}>{preset.name}</span>
                           <div className="flex items-center gap-1 flex-shrink-0">
                             {preset.source === 'local' && (
                               <span className="text-xs px-1.5 py-0.5 rounded bg-green-100 dark:bg-green-500/20 text-green-700 dark:text-green-400">
@@ -992,13 +992,13 @@ export function ConfigureAmsSlotModal({
                         : 'border-white/20 hover:border-white/40'
                     }`}
                     style={{ backgroundColor: `#${color.hex}` }}
-                    title={color.name}
+                    aria-label={color.name} data-hint={color.name}
                   />
                 ))}
                 <button
                   onClick={() => setShowExtendedColors(!showExtendedColors)}
                   className="w-7 h-7 rounded-md border-2 border-white/20 hover:border-white/40 flex items-center justify-center text-white/60 hover:text-white/80 transition-all text-xs"
-                  title={showExtendedColors ? t('configureAmsSlot.showLessColors') : t('configureAmsSlot.showMoreColors')}
+                  aria-label={showExtendedColors ? t('configureAmsSlot.showLessColors') : t('configureAmsSlot.showMoreColors')} data-hint={showExtendedColors ? t('configureAmsSlot.showLessColors') : t('configureAmsSlot.showMoreColors')}
                 >
                   {showExtendedColors ? '−' : '+'}
                 </button>
@@ -1019,7 +1019,7 @@ export function ConfigureAmsSlotModal({
                           : 'border-white/20 hover:border-white/40'
                       }`}
                       style={{ backgroundColor: `#${color.hex}` }}
-                      title={color.name}
+                      aria-label={color.name} data-hint={color.name}
                     />
                   ))}
                 </div>
@@ -1062,7 +1062,7 @@ export function ConfigureAmsSlotModal({
                       setColorInput('');
                     }}
                     className="px-2 py-1 text-xs text-bambu-gray hover:text-white bg-bambu-dark-tertiary rounded"
-                    title={t('configureAmsSlot.clearCustomColor')}
+                    data-hint={t('configureAmsSlot.clearCustomColor')}
                   >
                     {t('configureAmsSlot.clear')}
                   </button>
@@ -1085,7 +1085,7 @@ export function ConfigureAmsSlotModal({
           variant="secondary"
           onClick={() => setConfirmReset(true)}
           disabled={printerBusy || resetMutation.isPending || configureMutation.isPending}
-          title={printerBusy ? t('configureAmsSlot.resetBlockedPrinting') : undefined}
+          data-hint={printerBusy ? t('configureAmsSlot.resetBlockedPrinting') : undefined}
           className="text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-500/10"
         >
           {resetMutation.isPending ? (

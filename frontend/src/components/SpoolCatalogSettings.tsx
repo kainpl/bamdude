@@ -223,7 +223,7 @@ export function SpoolCatalogSettings() {
           <button
             onClick={handleExport}
             className="px-3 py-1.5 text-sm bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-bambu-gray hover:text-white transition-colors flex items-center gap-1.5"
-            title={t('settings.catalog.exportTooltip')}
+            data-hint={t('settings.catalog.exportTooltip')}
           >
             <Download className="w-4 h-4" />
             <span className="hidden sm:inline">{t('common.export')}</span>
@@ -231,7 +231,7 @@ export function SpoolCatalogSettings() {
           <button
             onClick={() => fileInputRef.current?.click()}
             className="px-3 py-1.5 text-sm bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-bambu-gray hover:text-white transition-colors flex items-center gap-1.5"
-            title={t('settings.catalog.importTooltip')}
+            data-hint={t('settings.catalog.importTooltip')}
           >
             <Upload className="w-4 h-4" />
             <span className="hidden sm:inline">{t('common.import')}</span>
@@ -240,7 +240,7 @@ export function SpoolCatalogSettings() {
           <button
             onClick={() => setShowResetConfirm(true)}
             className="px-3 py-1.5 text-sm bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-bambu-gray hover:text-white transition-colors flex items-center gap-1.5"
-            title={t('settings.catalog.resetTooltip')}
+            data-hint={t('settings.catalog.resetTooltip')}
           >
             <RotateCcw className="w-4 h-4" />
             <span className="hidden sm:inline">{t('common.reset')}</span>

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { FolderKanban } from 'lucide-react';
-import { render } from '../../utils';
+import { render, getByHint, queryByHint } from '../../utils';
 import { NavParentItem } from '../../../components/sidebar/NavParentItem';
 import type { NavChild } from '../../../components/sidebar/navChildren';
 import { register, unregister, _resetForTests } from '../../../components/modalStack';
@@ -56,16 +56,16 @@ describe('NavParentItem · expanded', () => {
 
   it('shows the count beside its child, hides a zero', () => {
     const view = mountParent({ badges: { activeOrders: 3 } });
-    expect(screen.getByTitle('Active orders')).toHaveTextContent('3');
+    expect(getByHint('Active orders')).toHaveTextContent('3');
     expect(screen.queryByTestId('nav-dot-projects')).not.toBeInTheDocument(); // children are visible — no dot
     view.unmount();
     mountParent({ badges: { activeOrders: 0 } });
-    expect(screen.queryByTitle('Active orders')).not.toBeInTheDocument();
+    expect(queryByHint('Active orders')).not.toBeInTheDocument();
   });
 
   it('caps the badge at 99+', () => {
     mountParent({ badges: { activeOrders: 150 } });
-    expect(screen.getByTitle('Active orders')).toHaveTextContent('99+');
+    expect(getByHint('Active orders')).toHaveTextContent('99+');
   });
 });
 
@@ -270,6 +270,6 @@ describe('NavParentItem · rail flyout, how people actually reach it', () => {
 
   it('the rail icon draws no native tooltip over its own flyout', () => {
     mountParent({ expanded: false });
-    expect(icon()).not.toHaveAttribute('title');
+    expect(icon()).not.toHaveAttribute('data-hint');
   });
 });

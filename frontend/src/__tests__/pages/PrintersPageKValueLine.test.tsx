@@ -67,7 +67,7 @@ describe('PrintersPage — K value on the AMS slot card', () => {
       ams: [{ id: 0, tray: [{ id: 0, tray_type: 'PETG', tray_color: 'FF0000FF', k: 0.024 }, { id: 1, ...EMPTY }, { id: 2, ...EMPTY }, { id: 3, ...EMPTY }] }],
     });
     await waitFor(() => expect(screen.getByText('K 0.024')).toBeInTheDocument(), { timeout: 5000 });
-    expect(screen.getByText('K 0.024')).toHaveAttribute('title', 'K Factor');
+    expect(screen.getByText('K 0.024')).toHaveAttribute('data-hint', 'K Factor');
   });
 
   it('shows nothing on a card whose slots are all empty — no default 0.020 leaks out', async () => {

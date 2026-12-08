@@ -439,7 +439,7 @@ export function PrintingPage() {
                             {macro.action_type === 'mqtt_action' && (
                               <span
                                 className="text-xs px-1.5 py-0.5 rounded bg-amber-900/40 text-amber-400 border border-amber-800/50"
-                                title={[macro.mqtt_action, macro.mqtt_action_param].filter(Boolean).join(': ')}
+                                data-hint={[macro.mqtt_action, macro.mqtt_action_param].filter(Boolean).join(': ')}
                               >
                                 MQTT
                               </span>
@@ -449,14 +449,14 @@ export function PrintingPage() {
                                 {t('settings.macroLayerBadge', { layer: macro.trigger_layer })}
                               </span>
                             )}
-                            {macro.action_type !== 'mqtt_action' && macro.gcode && <span className="text-xs text-bambu-gray" title="Has G-code"><Code className="w-3 h-3 inline" /></span>}
-                            {!macro.is_custom && <span className="text-xs text-bambu-gray" title={t('settings.macroBuiltIn')}><Lock className="w-3 h-3 inline" /></span>}
+                            {macro.action_type !== 'mqtt_action' && macro.gcode && <span className="text-xs text-bambu-gray" data-hint="Has G-code"><Code className="w-3 h-3 inline" /></span>}
+                            {!macro.is_custom && <span className="text-xs text-bambu-gray" data-hint={t('settings.macroBuiltIn')}><Lock className="w-3 h-3 inline" /></span>}
                           </div>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 flex-shrink-0 ml-3">
                         <Toggle checked={macro.enabled} onChange={(checked) => updateMacroMutation.mutate({ id: macro.id, data: { enabled: checked } })} />
-                        <button onClick={() => handleOpenEditMacro(macro)} className="p-1.5 text-bambu-gray hover:text-white transition-colors" title={t('settings.editMacro')}><Pencil className="w-4 h-4" /></button>
+                        <button onClick={() => handleOpenEditMacro(macro)} className="p-1.5 text-bambu-gray hover:text-white transition-colors" aria-label={t('settings.editMacro')} data-hint={t('settings.editMacro')}><Pencil className="w-4 h-4" /></button>
                         {macro.is_custom ? (
                           <button onClick={() => setDeleteMacroId(macro.id)} className="p-1.5 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 transition-colors"><Trash2 className="w-4 h-4" /></button>
                         ) : (
@@ -1105,7 +1105,7 @@ export function PrintingPage() {
                   <button
                     type="button"
                     onClick={() => updateSetting('preheat_filament_targets', '')}
-                    title={t('settings.preheatFilamentTargetsReset')}
+                    aria-label={t('settings.preheatFilamentTargetsReset')} data-hint={t('settings.preheatFilamentTargetsReset')}
                     className="text-bambu-gray hover:text-white transition-colors p-1 rounded hover:bg-bambu-dark-tertiary"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />

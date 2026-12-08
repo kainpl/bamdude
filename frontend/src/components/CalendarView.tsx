@@ -169,7 +169,7 @@ export function CalendarView({ buckets, printerMap }: CalendarViewProps) {
                     : ''
                 }`}
                 style={!isSelected ? { backgroundColor: bgColor } : undefined}
-                title={count > 0 ? `${dateKey}: ${count} (✓${daySuccess} ✗${dayFailed})` : dateKey}
+                data-hint={count > 0 ? `${dateKey}: ${count} (✓${daySuccess} ✗${dayFailed})` : dateKey}
               >
                 <span className={`text-sm font-medium ${
                   isToday ? 'text-bambu-green' : count > 0 ? 'text-white' : 'text-bambu-gray'

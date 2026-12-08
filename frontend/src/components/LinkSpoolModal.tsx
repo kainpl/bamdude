@@ -100,7 +100,7 @@ export function LinkSpoolModal({ isOpen, onClose, tagUid, trayUuid, printerId, a
           />
         </div>
         {(trayUuid || tagUid) && (
-          <p className="text-xs text-bambu-gray mt-2 font-mono truncate" title={trayUuid || tagUid}>
+          <p className="text-xs text-bambu-gray mt-2 font-mono truncate" data-hint={trayUuid || tagUid}>
             Tag: {trayUuid || tagUid}
           </p>
         )}

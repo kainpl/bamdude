@@ -155,7 +155,7 @@ export function OrderHeader({
                     {formatMoney(margin, settings?.currency)}
                   </b>
                 ) : (
-                  <span data-testid="order-margin" title={t('orders.header.marginUnknown')}>
+                  <span data-testid="order-margin" data-hint={t('orders.header.marginUnknown')}>
                     —<span className="sr-only"> ({t('orders.header.marginUnknown')})</span>
                   </span>
                 )}
@@ -225,7 +225,7 @@ export function OrderHeader({
             size="sm"
             data-testid="order-bank-surplus"
             onClick={() => actions.run('bank', ref, extra)}
-            title={t('orders.header.bankHint')}
+            data-hint={t('orders.header.bankHint')}
           >
             <PackagePlus className="w-4 h-4" />
             {t('stock.bank.actionCount', { count: bankable })}

@@ -555,7 +555,7 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
               variant="secondary"
               size="sm"
               onClick={() => setIsFullscreen((prev) => !prev)}
-              title={isFullscreen ? t('modelViewer.restoreSize') : t('modelViewer.fillWindow')}
+              aria-label={isFullscreen ? t('modelViewer.restoreSize') : t('modelViewer.fillWindow')} data-hint={isFullscreen ? t('modelViewer.restoreSize') : t('modelViewer.fillWindow')}
             >
               {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </Button>
@@ -609,7 +609,7 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
           {(activeTab === '3d' || activeTab === 'gcode') && (
             <span
               className="mr-2 text-xs text-bambu-gray font-mono whitespace-nowrap"
-              title={t('modelViewer.buildVolumeTooltip', { defaultValue: 'Build volume drawn under the preview' })}
+              data-hint={t('modelViewer.buildVolumeTooltip', { defaultValue: 'Build volume drawn under the preview' })}
             >
               {t('modelViewer.buildVolumeLabel', { defaultValue: 'Bed' })}{' '}
               {capabilities.build_volume.x}×{capabilities.build_volume.y}×{capabilities.build_volume.z}{' '}

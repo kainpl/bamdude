@@ -1421,7 +1421,7 @@ function GitBackupSettingsContent() {
                       <button
                         type="button"
                         onClick={() => void handleLocalBackupDownload(b.filename)}
-                        title={t('backup.scheduledLocalBackup.download')}
+                        aria-label={t('backup.scheduledLocalBackup.download')} data-hint={t('backup.scheduledLocalBackup.download')}
                         className="p-1.5 rounded hover:bg-bambu-green/20 text-bambu-green transition-colors"
                       >
                         <Download className="w-4 h-4" />
@@ -1429,7 +1429,7 @@ function GitBackupSettingsContent() {
                       {canRestoreBackup && <button
                         type="button"
                         onClick={() => setScheduledRestoreFile(b.filename)}
-                        title={t('backup.scheduledLocalBackup.restore')}
+                        aria-label={t('backup.scheduledLocalBackup.restore')} data-hint={t('backup.scheduledLocalBackup.restore')}
                         className="p-1.5 rounded hover:bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 transition-colors"
                       >
                         <RotateCcw className="w-4 h-4" />
@@ -1437,7 +1437,7 @@ function GitBackupSettingsContent() {
                       {canCreateBackup && <button
                         type="button"
                         onClick={() => setScheduledDeleteFile(b.filename)}
-                        title={t('backup.scheduledLocalBackup.delete')}
+                        aria-label={t('backup.scheduledLocalBackup.delete')} data-hint={t('backup.scheduledLocalBackup.delete')}
                         className="p-1.5 rounded hover:bg-red-500/20 text-red-700 dark:text-red-400 transition-colors"
                       >
                         <Trash2 className="w-4 h-4" />

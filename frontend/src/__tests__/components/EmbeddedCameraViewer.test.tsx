@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { CAMERA_HIDDEN_RELEASE_MS, EmbeddedCameraViewer } from '../../components/EmbeddedCameraViewer';
 import { printerSource, standaloneSource } from '../../utils/cameraSource';
 import { holdsImage, stubBoxSize } from '../stubBoxSize';
@@ -22,7 +22,7 @@ describe('floating camera lifecycle', () => {
     const first = image();
     expect(first.src).toContain('/camera/stream?');
     fireEvent.load(first);
-    fireEvent.click(screen.getByTitle('Refresh stream'));
+    fireEvent.click(getByHint('Refresh stream'));
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     const replacement = image();
     expect(replacement).not.toBe(first);
@@ -36,10 +36,10 @@ describe('floating camera lifecycle', () => {
     const { unmount } = render(viewer());
     await settle();
     const first = image();
-    fireEvent.click(screen.getByTitle('Minimize'));
+    fireEvent.click(getByHint('Minimize'));
     expect(first.src).toMatch(/^data:image\/gif;/);
     expect(screen.queryByAltText('Camera stream')).toBeNull();
-    fireEvent.click(screen.getByTitle('Expand'));
+    fireEvent.click(getByHint('Expand'));
     const restored = image();
     expect(restored.src).toContain('/camera/stream?');
     unmount();
@@ -338,7 +338,7 @@ describe('floating camera placement', () => {
       value: (name: string) => (name === '--app-top' ? '3.5rem' : ''),
     });
     try {
-      fireEvent.mouseDown(screen.getByTitle('Drag to resize'), { clientX: 310, clientY: 220 });
+      fireEvent.mouseDown(getByHint('Drag to resize'), { clientX: 310, clientY: 220 });
       fireEvent.mouseMove(document, { clientX: 5000, clientY: 5000 });
       fireEvent.mouseUp(document);
 
@@ -403,7 +403,7 @@ describe('floating camera turned sideways', () => {
     const img = await screen.findByAltText('Camera stream');
     await waitFor(() => expect(img).toHaveStyle({ maxWidth: '260px', maxHeight: '400px' }));
 
-    fireEvent.click(screen.getByTitle('Zoom in'));
+    fireEvent.click(getByHint('Zoom in'));
     expect(img.style.transform).toContain('scale(1.5)');
     fireEvent.mouseDown(img, { clientX: 100, clientY: 100 });
     fireEvent.mouseMove(img, { clientX: 130, clientY: 120 });

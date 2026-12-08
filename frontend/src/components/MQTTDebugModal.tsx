@@ -205,7 +205,7 @@ export function MQTTDebugModal({ printerId, printerName, onClose }: MQTTDebugMod
             onClick={() => downloadMutation.mutate()}
             disabled={sizeBytes === 0 || downloadMutation.isPending}
             className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-bambu-gray hover:text-white disabled:opacity-40 disabled:pointer-events-none"
-            title={t('mqttDebug.download')}
+            data-hint={t('mqttDebug.download')}
           >
             <Download className="w-4 h-4" />
             {t('mqttDebug.download')}
@@ -327,7 +327,7 @@ export function MQTTDebugModal({ printerId, printerName, onClose }: MQTTDebugMod
                       className={`shrink-0 ${
                         isIncoming ? 'text-blue-400' : 'text-green-400'
                       }`}
-                      title={isIncoming ? t('mqttDebug.incoming') : t('mqttDebug.outgoing')}
+                      data-hint={isIncoming ? t('mqttDebug.incoming') : t('mqttDebug.outgoing')}
                     >
                       {isIncoming ? (
                         <ArrowDown className="w-3 h-3" />

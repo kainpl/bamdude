@@ -34,7 +34,7 @@ export function ZigbeeStatusBadge({ variant }: ZigbeeStatusBadgeProps) {
   if (variant === 'dot') {
     return (
       <span
-        title={explanation}
+        data-hint={explanation}
         aria-label={explanation}
         className="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0"
       />

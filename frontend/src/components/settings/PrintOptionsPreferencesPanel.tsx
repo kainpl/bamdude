@@ -203,7 +203,7 @@ export function PrintOptionsPreferencesPanel() {
                       type="button"
                       onClick={() => setDialog({ kind: 'edit', entry })}
                       className="p-1.5 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary rounded"
-                      title={t('common.edit')}
+                      aria-label={t('common.edit')} data-hint={t('common.edit')}
                     >
                       <Pencil className="w-4 h-4" />
                     </button>
@@ -212,7 +212,7 @@ export function PrintOptionsPreferencesPanel() {
                         type="button"
                         onClick={() => setDialog({ kind: 'copy', src: entry })}
                         className="p-1.5 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary rounded"
-                        title={t('printOptionsPrefs.copyToUser')}
+                        aria-label={t('printOptionsPrefs.copyToUser')} data-hint={t('printOptionsPrefs.copyToUser')}
                       >
                         <Copy className="w-4 h-4" />
                       </button>
@@ -221,7 +221,7 @@ export function PrintOptionsPreferencesPanel() {
                       type="button"
                       onClick={() => handleDelete(entry)}
                       className="p-1.5 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 hover:bg-bambu-dark-tertiary rounded"
-                      title={t('common.delete')}
+                      aria-label={t('common.delete')} data-hint={t('common.delete')}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

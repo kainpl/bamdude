@@ -51,7 +51,7 @@ export function LocationCameras({ locationId, onOpenEmbedded }: Props) {
             if (onOpenEmbedded) onOpenEmbedded(camera.id, camera.name);
             else openCameraWindow(standaloneSource(camera.id));
           }}
-          title={t('printers.openCameraWindow')}
+          data-hint={t('printers.openCameraWindow')}
           className="inline-flex items-center gap-1 rounded-md border border-bambu-dark-tertiary bg-bambu-dark px-2 py-0.5 text-xs text-bambu-gray-light transition-colors hover:bg-bambu-dark-tertiary hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-bambu-green"
         >
           <Video className="h-3.5 w-3.5" aria-hidden="true" />

@@ -131,10 +131,10 @@ describe('a folder’s owner and sharing', () => {
     const row = await openFolderMenu('For everyone');
     const rename = within(row).getByRole('button', { name: /Rename/ });
     expect(rename).toBeDisabled();
-    expect(rename).toHaveAttribute('title', 'Only the folder’s owner can rename it');
+    expect(rename).toHaveAttribute('data-hint', 'Only the folder’s owner can rename it');
     const move = within(row).getByRole('button', { name: /Move/ });
     expect(move).toBeDisabled();
-    expect(move).toHaveAttribute('title', 'Only the folder’s owner can move it');
+    expect(move).toHaveAttribute('data-hint', 'Only the folder’s owner can move it');
     expect(within(row).getByRole('button', { name: /Delete/ })).toBeDisabled();
     expect(within(row).queryByRole('button', { name: 'Share with everyone' })).not.toBeInTheDocument();
   });
@@ -146,7 +146,7 @@ describe('a folder’s owner and sharing', () => {
 
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /^Upload$/ })).toHaveAttribute(
-        'title',
+        'data-hint',
         'You can add only to your own folders and folders shared with everyone',
       ),
     );

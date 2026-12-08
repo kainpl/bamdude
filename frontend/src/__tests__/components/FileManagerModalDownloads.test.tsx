@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { FileManagerModal } from '../../components/FileManagerModal';
 import type { DownloadJob } from '../../api/client';
@@ -139,7 +139,7 @@ describe('FileManagerModal downloads', () => {
     fireEvent.click(checkbox('b.gcode'));
     // The printer did not answer: the last list stays, and so does the selection.
     listing = { status: 'unavailable', stale: true, files: FILES };
-    fireEvent.click(screen.getByTitle('Refresh'));
+    fireEvent.click(getByHint('Refresh'));
     await waitFor(() => expect(screen.getByTestId('printer-files-listing-state')).toHaveTextContent(
       'Showing the last complete listing of this folder.'
     ));
@@ -151,7 +151,7 @@ describe('FileManagerModal downloads', () => {
 
     // A complete answer without b.gcode: now it leaves the selection.
     listing = { status: 'complete', files: FILES.filter((file) => file.name !== 'b.gcode') };
-    fireEvent.click(screen.getByTitle('Refresh'));
+    fireEvent.click(getByHint('Refresh'));
     await waitFor(() => expect(screen.getByText('1 selected')).toBeInTheDocument());
   });
 

@@ -126,7 +126,7 @@ export function PresetSelect({
         {colour && (
           <label
             htmlFor={colourId}
-            title={colour.label}
+            data-hint={colour.label}
             // Pinned to the select's own row and height: with the search box
             // open the group beside it is two rows tall.
             className={`self-end h-9 min-h-[44px] md:min-h-0 flex items-center gap-2 px-2.5 rounded-md bg-bambu-dark border border-bambu-dark-tertiary text-sm ${

@@ -62,7 +62,7 @@ export function PauseChip({ state, pauseReason, pauseReasonLabel, pauseStartedAt
   return (
     <span
       className={`inline-flex items-center gap-1 ${padding} bg-status-warning/20 text-status-warning rounded-full ${text} font-medium whitespace-nowrap`}
-      title={reason}
+      data-hint={reason}
     >
       <Pause className={icon} />
       <span className="truncate max-w-[180px]">{reason}</span>

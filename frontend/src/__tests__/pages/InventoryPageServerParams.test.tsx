@@ -21,7 +21,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, fireEvent, act, within } from '@testing-library/react';
 import { focusManager } from '@tanstack/react-query';
-import { render } from '../utils';
+import { render, findByHint, getByHint } from '../utils';
 import InventoryPageRouter from '../../pages/InventoryPage';
 import { http, HttpResponse, delay } from 'msw';
 import { server } from '../mocks/server';
@@ -509,7 +509,7 @@ describe('InventoryPage — server-driven params (task 4)', () => {
         ),
       );
       render(<InventoryPageRouter />);
-      fireEvent.click(await screen.findByTitle('#10, #20, #30'));
+      fireEvent.click(await findByHint('#10, #20, #30'));
       const header = screen.getByRole('columnheader', { name: label });
       const memberIds = () => screen.getAllByRole('row').slice(2).map((row) =>
         members.find((m) => within(row).queryByText(String(m.id), { exact: true }))?.id,
@@ -549,13 +549,13 @@ describe('InventoryPage — server-driven params (task 4)', () => {
       ),
     );
     render(<InventoryPageRouter />);
-    const open = await screen.findByTitle('#10, #20');
+    const open = await findByHint('#10, #20');
     const group = open.closest('tr')!;
     expect(within(group).queryByText('1100g')).toBeNull();
     if (scaleWeight === null) {
-      expect(within(group).getByTitle('No scale measurement')).toBeInTheDocument();
+      expect(getByHint('No scale measurement', group)).toBeInTheDocument();
     } else {
-      expect(within(group).getByTitle(/Calculated: 1250g.*within tolerance/s)).toHaveTextContent('1250g');
+      expect(getByHint(/Calculated: 1250g.*within tolerance/s, group)).toHaveTextContent('1250g');
     }
     fireEvent.click(open);
     expect(await screen.findByText('1100g')).toBeInTheDocument();
@@ -583,14 +583,14 @@ describe('InventoryPage — server-driven params (task 4)', () => {
       ),
     );
     render(<InventoryPageRouter />);
-    const open = await screen.findByTitle('#10, #20');
+    const open = await findByHint('#10, #20');
     const group = open.closest('tr')!;
     expect(within(group).getByText('230g').parentElement).toHaveAttribute(
-      'title', 'Scale: 230g\nCalculated: 1250g\nDifference: -1020g (mismatch!)',
+      'data-hint', 'Scale: 230g\nCalculated: 1250g\nDifference: -1020g (mismatch!)',
     );
     fireEvent.click(open);
     expect((await screen.findByText('90g')).parentElement).toHaveAttribute(
-      'title', 'Scale: 90g\nCalculated: 1100g\nDifference: -10g (within tolerance)',
+      'data-hint', 'Scale: 90g\nCalculated: 1100g\nDifference: -10g (within tolerance)',
     );
   });
 
@@ -607,7 +607,7 @@ describe('InventoryPage — server-driven params (task 4)', () => {
       http.get('/api/v1/spoolman/inventory/slot-assignments/all', () => HttpResponse.json([])),
     );
     render(<InventoryPageRouter />);
-    const group = await screen.findByTitle(/#(?:10, #20|20, #10)/);
+    const group = await findByHint(/#(?:10, #20|20, #10)/);
     const single = screen.getByText('30', { exact: true });
     expect(screen.getAllByRole('row').slice(1)).toEqual([single.closest('tr'), group.closest('tr')]);
     fireEvent.click(screen.getByRole('columnheader', { name: 'Net' }));

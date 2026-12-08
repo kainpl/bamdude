@@ -22,6 +22,7 @@ import { AuthProvider, useAuth } from '../../contexts/AuthContext';
 import { EmbeddedCameraProvider, useEmbeddedCamera } from '../../contexts/EmbeddedCameraContext';
 import { Layout } from '../../components/Layout';
 import { setAuthToken } from '../../api/client';
+import { getByHint } from '../utils';
 
 const STORAGE = 'openEmbeddedCameras';
 const printers = [
@@ -210,7 +211,7 @@ describe('the floating camera window of the app shell', () => {
       expect(stream()).toBe(current);
       expect(screen.getByText('some other page').closest('[inert]')).toBeNull();
 
-      const closeButton = screen.getByTitle('Close');
+      const closeButton = getByHint('Close');
       expect(closeButton.tagName).toBe('BUTTON');
       await userEvent.click(closeButton);
       expect(screen.queryByAltText('Camera stream')).not.toBeInTheDocument();

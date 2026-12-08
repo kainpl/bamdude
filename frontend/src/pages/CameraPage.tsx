@@ -733,7 +733,7 @@ export function CameraPage() {
             onClick={() => chamberLightMutation.mutate(!status?.chamber_light)}
             disabled={!status?.connected || chamberLightMutation.isPending || !hasPermission('printers:control')}
             className={`p-1.5 rounded disabled:opacity-50 ${status?.chamber_light ? 'bg-yellow-500/20 hover:bg-yellow-500/30' : 'hover:bg-bambu-dark-tertiary'}`}
-            title={!hasPermission('printers:control') ? t('printers.permission.noControl') : t('camera.chamberLight')}
+            aria-label={!hasPermission('printers:control') ? t('printers.permission.noControl') : t('camera.chamberLight')} data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : t('camera.chamberLight')}
           >
             <ChamberLight on={status?.chamber_light ?? false} className="w-4 h-4" />
           </button>
@@ -741,7 +741,13 @@ export function CameraPage() {
             onClick={() => setShowSkipObjectsModal(true)}
             disabled={!isPrintingWithObjects || !hasPermission('printers:control')}
             className={`p-1.5 rounded disabled:opacity-50 ${isPrintingWithObjects && hasPermission('printers:control') ? 'hover:bg-bambu-dark-tertiary' : ''}`}
-            title={
+            aria-label={
+              !hasPermission('printers:control')
+                ? t('printers.permission.noControl')
+                : !isPrintingWithObjects
+                  ? t('printers.skipObjects.onlyWhilePrinting')
+                  : t('printers.skipObjects.tooltip')
+            } data-hint={
               !hasPermission('printers:control')
                 ? t('printers.permission.noControl')
                 : !isPrintingWithObjects
@@ -755,21 +761,21 @@ export function CameraPage() {
             onClick={refresh}
             disabled={isDisabled}
             className="p-1.5 hover:bg-bambu-dark-tertiary rounded disabled:opacity-50"
-            title={streamMode === 'stream' ? t('camera.restartStream') : t('camera.refreshSnapshot')}
+            aria-label={streamMode === 'stream' ? t('camera.restartStream') : t('camera.refreshSnapshot')} data-hint={streamMode === 'stream' ? t('camera.restartStream') : t('camera.refreshSnapshot')}
           >
             <RefreshCw className={`w-4 h-4 text-bambu-gray ${isDisabled ? 'animate-spin' : ''}`} />
           </button>
           <button
             onClick={() => setShowDiagnoseModal(true)}
             className="p-1.5 hover:bg-bambu-dark-tertiary rounded"
-            title={t('camera.diagnose.button')}
+            aria-label={t('camera.diagnose.button')} data-hint={t('camera.diagnose.button')}
           >
             <Stethoscope className="w-4 h-4 text-bambu-gray" />
           </button>
           <button
             onClick={toggleFullscreen}
             className="p-1.5 hover:bg-bambu-dark-tertiary rounded"
-            title={isFullscreen ? t('camera.exitFullscreen') : t('camera.fullscreen')}
+            aria-label={isFullscreen ? t('camera.exitFullscreen') : t('camera.fullscreen')} data-hint={isFullscreen ? t('camera.exitFullscreen') : t('camera.fullscreen')}
           >
             {isFullscreen ? (
               <Minimize className="w-4 h-4 text-bambu-gray" />
@@ -874,14 +880,14 @@ export function CameraPage() {
               onClick={handleZoomOut}
               disabled={zoomLevel <= 1}
               className="p-1.5 hover:bg-white/10 rounded disabled:opacity-30"
-              title={t('camera.zoomOut')}
+              aria-label={t('camera.zoomOut')} data-hint={t('camera.zoomOut')}
             >
               <ZoomOut className="w-4 h-4 text-white" />
             </button>
             <button
               onClick={resetZoom}
               className="px-2 py-1 text-sm text-white hover:bg-white/10 rounded min-w-[48px]"
-              title={t('camera.resetZoom')}
+              data-hint={t('camera.resetZoom')}
             >
               {Math.round(zoomLevel * 100)}%
             </button>
@@ -889,7 +895,7 @@ export function CameraPage() {
               onClick={handleZoomIn}
               disabled={zoomLevel >= 4}
               className="p-1.5 hover:bg-white/10 rounded disabled:opacity-30"
-              title={t('camera.zoomIn')}
+              aria-label={t('camera.zoomIn')} data-hint={t('camera.zoomIn')}
             >
               <ZoomIn className="w-4 h-4 text-white" />
             </button>

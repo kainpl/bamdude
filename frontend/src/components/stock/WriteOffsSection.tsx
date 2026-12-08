@@ -174,7 +174,7 @@ export function WriteOffsList({
                             <SectionLink
                               to={`/projects/${act.project_id}`}
                               className="block max-w-[14rem] truncate hover:underline"
-                              title={act.order_external_id ? orderCodeLabel(t, act.order_code, act.order_external_id) : undefined}
+                              data-hint={act.order_external_id ? orderCodeLabel(t, act.order_code, act.order_external_id) : undefined}
                             >
                               {orderCodeLabel(t, act.order_code, act.order_external_id)}
                             </SectionLink>

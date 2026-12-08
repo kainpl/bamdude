@@ -101,15 +101,15 @@ export function SpoolSortOrderSettings() {
                     </span>
                   </button>
                   <button type="button" onClick={() => move(index, -1)} disabled={index === 0}
-                    title={t('settings.spoolSortOrder.moveUp')} aria-label={t('settings.spoolSortOrder.moveUp')} className={iconButton}>
+                    data-hint={t('settings.spoolSortOrder.moveUp')} aria-label={t('settings.spoolSortOrder.moveUp')} className={iconButton}>
                     <ChevronUp className="w-4 h-4" />
                   </button>
                   <button type="button" onClick={() => move(index, 1)} disabled={index === levels.length - 1}
-                    title={t('settings.spoolSortOrder.moveDown')} aria-label={t('settings.spoolSortOrder.moveDown')} className={iconButton}>
+                    data-hint={t('settings.spoolSortOrder.moveDown')} aria-label={t('settings.spoolSortOrder.moveDown')} className={iconButton}>
                     <ChevronDown className="w-4 h-4" />
                   </button>
                   <button type="button" onClick={() => setLevels((prev) => prev.filter((_, i) => i !== index))}
-                    title={t('settings.spoolSortOrder.remove')} aria-label={t('settings.spoolSortOrder.remove')} className={iconButton}>
+                    data-hint={t('settings.spoolSortOrder.remove')} aria-label={t('settings.spoolSortOrder.remove')} className={iconButton}>
                     <X className="w-4 h-4" />
                   </button>
                 </li>

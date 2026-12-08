@@ -27,7 +27,7 @@ function NavCount({ kind, count, onAccent }: { kind: NavBadgeKind; count: number
   if (count <= 0) return null;
   return (
     <span
-      title={t(`nav.badge.${kind}`)}
+      data-hint={t(`nav.badge.${kind}`)}
       className={`min-w-[22px] h-5 px-1.5 inline-flex items-center justify-center rounded-md text-[11px] font-bold tabular-nums ${
         onAccent ? 'bg-white/20 text-white' : 'bg-bambu-green/20 text-bambu-green'
       }`}
@@ -290,7 +290,7 @@ export function NavParentItem({ item, expanded, showGrip, badges, liProps }: Nav
   const dot: ReactNode = (
     <span
       data-testid={`nav-dot-${item.id}`}
-      role="img" aria-label={t(item.labelKey)} title={t(item.labelKey)}
+      role="img" aria-label={t(item.labelKey)} data-hint={t(item.labelKey)}
       className="w-2.5 h-2.5 bg-bambu-green rounded-full"
     />
   );

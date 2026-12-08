@@ -267,7 +267,7 @@ export function ArchiveTrashPage() {
                   variant="secondary"
                   onClick={() => bulkRestoreMutation.mutate(Array.from(selected))}
                   disabled={bulkRestoreMutation.isPending || !selectionRestorable}
-                  title={selectionRestorable ? undefined : t('archives.permission.noUnfileToRestore')}
+                  data-hint={selectionRestorable ? undefined : t('archives.permission.noUnfileToRestore')}
                 >
                   <RotateCcw className="w-4 h-4 mr-1" />
                   {t('archiveTrash.bulkRestore')}
@@ -346,11 +346,11 @@ export function ArchiveTrashPage() {
                     </td>
                     <td
                       className="px-3 py-2 text-white truncate max-w-md"
-                      title={item.filename}
+                      data-hint={item.filename}
                     >
                       {item.filename}
                     </td>
-                    <td className="px-3 py-2 text-bambu-gray truncate max-w-md" title={item.print_name ?? ''}>
+                    <td className="px-3 py-2 text-bambu-gray truncate max-w-md" data-hint={item.print_name ?? ''}>
                       {item.print_name ?? '—'}
                     </td>
                     <td className="px-3 py-2 text-right text-bambu-gray tabular-nums whitespace-nowrap">
@@ -360,7 +360,7 @@ export function ArchiveTrashPage() {
                       {formatDeletedAt(item.deleted_at)}
                     </td>
                     <td className="px-3 py-2 text-bambu-gray whitespace-nowrap">
-                      <span title={formatDeletedAt(item.auto_purge_at)}>
+                      <span data-hint={formatDeletedAt(item.auto_purge_at)}>
                         {t('archiveTrash.autoPurgeIn', { when: formatRelativeDays(item.auto_purge_at, t) })}
                       </span>
                     </td>
@@ -371,7 +371,7 @@ export function ArchiveTrashPage() {
                       <button
                         onClick={() => restoreMutation.mutate(item.id)}
                         disabled={restoreMutation.isPending || !mayRestore(item)}
-                        title={mayRestore(item) ? undefined : t('archives.permission.noUnfileToRestore')}
+                        data-hint={mayRestore(item) ? undefined : t('archives.permission.noUnfileToRestore')}
                         className="inline-flex items-center gap-1 px-2 py-1 text-xs text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />

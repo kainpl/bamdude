@@ -210,7 +210,7 @@ export function CustomerPicker({ value, onChange, disabled, allowCreate, id }: C
             onClick={cancelCreate}
             aria-disabled={pending || undefined}
             aria-label={t('pickers.cancelCreate')}
-            title={t('pickers.cancelCreate')}
+            data-hint={t('pickers.cancelCreate')}
             className="px-2 py-2 rounded-lg text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-colors aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
           >
             <X className="w-4 h-4" />

@@ -168,7 +168,7 @@ function CostValue({ figures, money }: { figures: ProjectFigures; money: (value:
   const why = t('orders.header.marginUnknown');
   return (
     <Value>
-      <span title={why}>{known > 0 ? `≥ ${money(known)}` : '—'}</span>
+      <span data-hint={why}>{known > 0 ? `≥ ${money(known)}` : '—'}</span>
       <span className="sr-only"> ({why})</span>
     </Value>
   );

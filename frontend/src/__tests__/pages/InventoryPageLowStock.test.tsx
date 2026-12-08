@@ -285,7 +285,7 @@ describe('InventoryPage - Low Stock Threshold', () => {
 
       // Find the edit button within the low stock threshold section
       const thresholdText = screen.getByText(/< 20%/i);
-      const editButton = thresholdText.parentElement!.querySelector('button[title]') as HTMLElement;
+      const editButton = thresholdText.parentElement!.querySelector('button[data-hint]') as HTMLElement;
       expect(editButton).toBeInTheDocument();
 
       await user.click(editButton);
@@ -317,7 +317,7 @@ describe('InventoryPage - Low Stock Threshold', () => {
 
       // Click edit button within the low stock threshold section
       const thresholdText = screen.getByText(/< 20%/i);
-      const editButton = thresholdText.parentElement!.querySelector('button[title]') as HTMLElement;
+      const editButton = thresholdText.parentElement!.querySelector('button[data-hint]') as HTMLElement;
       await user.click(editButton);
 
       // Enter new value
@@ -349,7 +349,7 @@ describe('InventoryPage - Low Stock Threshold', () => {
 
       const editButton = screen
         .getByText(/< 20%/i)
-        .parentElement!.querySelector('button[title]') as HTMLElement;
+        .parentElement!.querySelector('button[data-hint]') as HTMLElement;
       await user.click(editButton);
       const input = screen.getByDisplayValue('20');
       await user.clear(input);
@@ -381,7 +381,7 @@ describe('InventoryPage - Low Stock Threshold', () => {
 
       // Click edit button within the low stock threshold section
       const thresholdText = screen.getByText(/< 20%/i);
-      const editButton = thresholdText.parentElement!.querySelector('button[title]') as HTMLElement;
+      const editButton = thresholdText.parentElement!.querySelector('button[data-hint]') as HTMLElement;
       await user.click(editButton);
 
       // Try invalid values
@@ -410,7 +410,7 @@ describe('InventoryPage - Low Stock Threshold', () => {
 
       // Click edit button within the low stock threshold section
       const thresholdText = screen.getByText(/< 20%/i);
-      const editButton = thresholdText.parentElement!.querySelector('button[title]') as HTMLElement;
+      const editButton = thresholdText.parentElement!.querySelector('button[data-hint]') as HTMLElement;
       await user.click(editButton);
 
       // Change value

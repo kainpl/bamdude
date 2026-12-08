@@ -172,7 +172,7 @@ export function SmartPlugCard({ plug, onEdit }: SmartPlugCardProps) {
                     is loaded anyway. */}
                 <p
                   className="text-sm text-bambu-gray truncate"
-                  title={plug.plug_type === 'mqtt' ? plug.mqtt_topic ?? undefined : plug.plug_type === 'homeassistant' ? plug.ha_entity_id ?? undefined : plug.plug_type === 'rest' ? restSummary : plug.plug_type === 'zigbee' ? plug.zigbee_ieee ?? undefined : plug.ip_address ?? undefined}
+                  data-hint={plug.plug_type === 'mqtt' ? plug.mqtt_topic ?? undefined : plug.plug_type === 'homeassistant' ? plug.ha_entity_id ?? undefined : plug.plug_type === 'rest' ? restSummary : plug.plug_type === 'zigbee' ? plug.zigbee_ieee ?? undefined : plug.ip_address ?? undefined}
                 >
                   {plug.plug_type === 'mqtt' ? plug.mqtt_topic : plug.plug_type === 'homeassistant' ? plug.ha_entity_id : plug.plug_type === 'rest' ? restSummary : plug.plug_type === 'zigbee' ? plug.zigbee_ieee : plug.ip_address}
                 </p>
@@ -193,7 +193,7 @@ export function SmartPlugCard({ plug, onEdit }: SmartPlugCardProps) {
                   <button
                     type="button"
                     onClick={() => setConfiguring(true)}
-                    title={t('settings.zigbee.reporting.title')}
+                    data-hint={t('settings.zigbee.reporting.title')}
                     aria-label={t('settings.zigbee.reporting.title')}
                     className="p-1.5 rounded text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-colors"
                   >
@@ -203,7 +203,7 @@ export function SmartPlugCard({ plug, onEdit }: SmartPlugCardProps) {
                 <button
                   type="button"
                   onClick={() => onEdit(plug)}
-                  title={t('smartPlugs.edit')}
+                  data-hint={t('smartPlugs.edit')}
                   aria-label={t('smartPlugs.edit')}
                   className="p-1.5 rounded text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-colors"
                 >
@@ -212,7 +212,7 @@ export function SmartPlugCard({ plug, onEdit }: SmartPlugCardProps) {
                 <button
                   type="button"
                   onClick={() => setShowDeleteConfirm(true)}
-                  title={t('smartPlugs.delete')}
+                  data-hint={t('smartPlugs.delete')}
                   aria-label={t('smartPlugs.delete')}
                   className="p-1.5 rounded text-bambu-gray hover:text-red-500 hover:bg-bambu-dark-tertiary transition-colors"
                 >
@@ -263,7 +263,7 @@ export function SmartPlugCard({ plug, onEdit }: SmartPlugCardProps) {
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-1 px-2 py-0.5 bg-bambu-dark hover:bg-bambu-dark-tertiary text-bambu-gray hover:text-white text-xs rounded-full transition-colors"
-                  title={t('smartPlugs.openPlugAdminPage')}
+                  data-hint={t('smartPlugs.openPlugAdminPage')}
                 >
                   <ExternalLink className="w-3 h-3" />
                   {t('smartPlugs.admin')}

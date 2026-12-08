@@ -51,7 +51,7 @@ export function ListSortControl({
         type="button"
         onClick={() => onChange(`${key}-${descending ? 'asc' : 'desc'}`)}
         aria-label={descending ? t('list.sort.desc') : t('list.sort.asc')}
-        title={descending ? t('list.sort.desc') : t('list.sort.asc')}
+        data-hint={descending ? t('list.sort.desc') : t('list.sort.asc')}
         className="h-9 w-9 flex items-center justify-center bg-bambu-dark border border-bambu-dark-tertiary rounded-lg hover:border-bambu-green transition-colors"
       >
         {descending ? (

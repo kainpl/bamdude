@@ -48,7 +48,7 @@ describe('the parts tab of «Add to order»', () => {
     open();
     const elbow = await screen.findByTestId('add-part-12');
     // WS-13 E5 D03: the chip names the option; the group is its title.
-    expect(within(elbow).getByText('angled')).toHaveAttribute('title', 'Tail: angled');
+    expect(within(elbow).getByText('angled')).toHaveAttribute('data-hint', 'Tail: angled');
     // The SKU sits in its own monospace run inside that line (E5 D03).
     expect(within(elbow).getByText((_c, el) => el?.textContent === 'Pipe · PP-1 · PR-0001' && el.tagName === 'DIV')).toBeInTheDocument();
     expect(within(screen.getByTestId('add-part-21')).getByText('Lamp · PR-0002')).toBeInTheDocument();

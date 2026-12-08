@@ -75,7 +75,7 @@ describe('the plate defects row records the result on its own', () => {
     await user.click(await screen.findByTestId('plate-defects-toggle'));
     const fields = screen.getByTestId('plate-defects-fields');
     expect(within(fields).getByText('Arm')).toHaveClass('text-xs');
-    expect(within(fields).getByText('Arm')).toHaveAttribute('title', 'Arm');
+    expect(within(fields).getByText('Arm')).toHaveAttribute('data-hint', 'Arm');
     expect(within(fields).getAllByRole('spinbutton')[0]).toHaveClass('w-14', 'py-1');
   });
 });

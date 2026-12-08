@@ -73,8 +73,8 @@ export function HASensorCard({ group, printerNames, locationNames, canUpdate, ca
   return <Card><CardContent>
     <div className="flex items-start justify-between gap-2">
       <div className="min-w-0">
-        <p className="truncate text-white" title={title}>{title}</p>
-        {title !== group.entityId && <p className="truncate text-xs text-bambu-gray" title={group.entityId}>{group.entityId}</p>}
+        <p className="truncate text-white" data-hint={title}>{title}</p>
+        {title !== group.entityId && <p className="truncate text-xs text-bambu-gray" data-hint={group.entityId}>{group.entityId}</p>}
       </div>
       <span className="shrink-0 rounded bg-bambu-dark-tertiary px-2 py-0.5 text-xs text-bambu-gray">Home Assistant</span>
     </div>

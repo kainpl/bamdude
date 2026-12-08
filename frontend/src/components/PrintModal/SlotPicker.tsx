@@ -188,7 +188,7 @@ export function SlotPicker({
         aria-controls={listId}
         aria-activedescendant={open ? optionId(active) : undefined}
         aria-label={ariaLabel}
-        title={title}
+        data-hint={title}
         data-slot-picker
         data-value={value ?? ''}
         onClick={() => (open ? close(false) : show())}
@@ -252,7 +252,7 @@ export function SlotPicker({
                 aria-disabled={option.disabled || undefined}
                 data-value={option.value}
                 data-active={active === index}
-                title={option.disabled ? option.disabledReason : undefined}
+                data-hint={option.disabled ? option.disabledReason : undefined}
                 onMouseEnter={() => !option.disabled && setActive(index)}
                 onClick={() => choose(index)}
                 className={`min-h-[44px] flex items-center gap-2 px-3 py-1.5 text-xs ${
@@ -277,7 +277,7 @@ export function SlotPicker({
                   {hex && <span className="block font-mono text-[10px] text-bambu-gray">{hex}</span>}
                 </span>
                 {option.exact && (
-                  <span title={exactLabel} aria-label={exactLabel} className="shrink-0 text-bambu-green">
+                  <span data-hint={exactLabel} aria-label={exactLabel} className="shrink-0 text-bambu-green">
                     <Check className="w-4 h-4" />
                   </span>
                 )}

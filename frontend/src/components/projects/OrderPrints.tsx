@@ -538,7 +538,7 @@ function ArchiveCard({ archive, order, lines, canEdit, printerName, when }: Arch
                 ? 'bg-blue-500/20 text-blue-700 dark:text-blue-400'
                 : 'bg-gray-200 dark:bg-gray-500/20 text-gray-600 dark:text-gray-400'
             }`}
-            title={lineName}
+            data-hint={lineName}
           >
             {archive.project_line_id != null ? t('orders.prints.explicit') : t('orders.prints.attributed')}
           </span>

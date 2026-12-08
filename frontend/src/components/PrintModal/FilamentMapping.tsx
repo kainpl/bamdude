@@ -353,7 +353,7 @@ export function FilamentMapping({
                 }`}
               >
                 {/* Required color */}
-                <span title={t('printModal.requiredFilament', { type: resolvedName, color: requiredColorLabel })}>
+                <span data-hint={t('printModal.requiredFilament', { type: resolvedName, color: requiredColorLabel })}>
                   <Circle className="w-3 h-3" fill={item.color} stroke={item.color} />
                 </span>
                 {/* Required type + grams + nozzle badge. Only the name truncates:
@@ -370,7 +370,7 @@ export function FilamentMapping({
                         value={effectiveRackChoice[item.group_id] ?? ''}
                         onChange={(e) => pickRackPosition(item.group_id!, Number(e.target.value))}
                         disabled={!onNozzleRackChoiceChange}
-                        title={t('printModal.rackPositionTooltip')}
+                        data-hint={t('printModal.rackPositionTooltip')}
                         aria-label={t('printModal.rackPosition')}
                         className="shrink-0 font-bold"
                       >
@@ -390,7 +390,7 @@ export function FilamentMapping({
                       // Not on the rack: the fixed hotend, which is the left one.
                       <span
                         className="inline-flex items-center justify-center w-3.5 h-3.5 rounded text-[9px] font-bold leading-none bg-bambu-gray/20 text-bambu-gray shrink-0"
-                        title={t('printModal.leftNozzleTooltip')}
+                        data-hint={t('printModal.leftNozzleTooltip')}
                       >
                         {t('printModal.leftNozzle')}
                       </span>
@@ -398,12 +398,12 @@ export function FilamentMapping({
                   ) : isDualNozzle && item.nozzle_id != null ? (
                     <span
                       className="inline-flex items-center justify-center w-3.5 h-3.5 rounded text-[9px] font-bold leading-none bg-bambu-gray/20 text-bambu-gray shrink-0"
-                      title={item.nozzle_id === 1 ? t('printModal.leftNozzleTooltip') : t('printModal.rightNozzleTooltip')}
+                      data-hint={item.nozzle_id === 1 ? t('printModal.leftNozzleTooltip') : t('printModal.rightNozzleTooltip')}
                     >
                       {item.nozzle_id === 1 ? t('printModal.leftNozzle') : t('printModal.rightNozzle')}
                     </span>
                   ) : null}
-                  <span className="truncate min-w-0" title={resolvedName}>{resolvedName}</span>
+                  <span className="truncate min-w-0" data-hint={resolvedName}>{resolvedName}</span>
                   <span className="text-bambu-gray shrink-0 whitespace-nowrap">({item.used_grams}g)</span>
                 </span>
                 {/* Arrow */}
@@ -491,7 +491,7 @@ export function FilamentMapping({
                 ) : item.status === 'type_only' ? (
                   <span
                     className="max-sm:col-start-3 max-sm:row-start-1"
-                    title={
+                    data-hint={
                       requiredColorLabel && loadedColorLabel
                         ? t('printModal.sameTypeDifferentColorDetail', {
                             required: requiredColorLabel,
@@ -503,11 +503,11 @@ export function FilamentMapping({
                     <AlertTriangle className="w-3 h-3 text-yellow-600 dark:text-yellow-400" />
                   </span>
                 ) : item.status === 'unverified' ? (
-                  <span className="max-sm:col-start-3 max-sm:row-start-1" title={t('filamentRouting.channelUnverified')}>
+                  <span className="max-sm:col-start-3 max-sm:row-start-1" data-hint={t('filamentRouting.channelUnverified')}>
                     <Circle className="w-3 h-3 text-bambu-gray" />
                   </span>
                 ) : (
-                  <span className="max-sm:col-start-3 max-sm:row-start-1" title={routingReason || t(profileMismatch ? 'filamentRouting.feasibility.reason.variant_mismatch' : requireExactColor && rawColorMismatch ? 'printModal.filamentColorMismatch' : 'printModal.filamentTypeNotLoaded')}>
+                  <span className="max-sm:col-start-3 max-sm:row-start-1" data-hint={routingReason || t(profileMismatch ? 'filamentRouting.feasibility.reason.variant_mismatch' : requireExactColor && rawColorMismatch ? 'printModal.filamentColorMismatch' : 'printModal.filamentTypeNotLoaded')}>
                     <AlertTriangle className="w-3 h-3 text-orange-600 dark:text-orange-400" />
                   </span>
                 )}

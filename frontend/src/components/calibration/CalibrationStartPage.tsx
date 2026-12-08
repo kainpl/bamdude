@@ -82,7 +82,7 @@ export function CalibrationStartPage({ capabilities, onPick }: Props) {
         type="button"
         onClick={() => interactive && onPick(r.mode, r.method)}
         disabled={!interactive}
-        title={reason}
+        data-hint={reason}
         className={`w-full text-left p-3 rounded-lg border transition-colors ${
           !interactive
             ? 'border-bambu-dark-tertiary bg-bambu-dark opacity-50 cursor-not-allowed'

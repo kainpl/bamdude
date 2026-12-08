@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { QueryClient } from '@tanstack/react-query';
-import { render } from '../utils';
+import { render, getByHint, queryAllByHint } from '../utils';
 import { server } from '../mocks/server';
 import { FileManagerPage } from '../../pages/FileManagerPage';
 import type { Permission } from '../../api/client';
@@ -108,21 +108,21 @@ describe('FileManagerPage — links to products ask the right to change orders (
     auth.granted = new Set(LIBRARY);
     render(<FileManagerPage />);
     await screen.findByText('Linked');
-    expect(screen.queryAllByTitle('Link to products')).toHaveLength(0);
-    const badge = screen.getByTitle('Linked to 1 product');
+    expect(queryAllByHint('Link to products')).toHaveLength(0);
+    const badge = getByHint('Linked to 1 product');
     expect(badge.tagName).not.toBe('BUTTON');
-    expect(screen.getByTitle('Lamp').tagName).not.toBe('BUTTON');
+    expect(getByHint('Lamp').tagName).not.toBe('BUTTON');
     const item = await openFolderMenu('Loose folder');
     expect(item).toBeDisabled();
-    expect(item).toHaveAttribute('title', 'Linking to products needs the right to change products');
+    expect(item).toHaveAttribute('data-hint', 'Linking to products needs the right to change products');
   });
 
   it('offers it with the right to change orders too', async () => {
     auth.granted = new Set([...LIBRARY, 'orders:update', 'products:update', 'customers:update', 'stock:move', 'stock:adjust']);
     render(<FileManagerPage />);
     await screen.findByText('Linked');
-    expect(screen.queryAllByTitle('Link to products').length).toBeGreaterThan(0);
-    expect(screen.getByTitle('Linked to 1 product (click to manage)').tagName).toBe('BUTTON');
+    expect(queryAllByHint('Link to products').length).toBeGreaterThan(0);
+    expect(getByHint('Linked to 1 product (click to manage)').tagName).toBe('BUTTON');
     expect(await openFolderMenu('Loose folder')).not.toBeDisabled();
   });
 
@@ -200,7 +200,7 @@ describe('FileManagerPage — linking an external folder asks the right to chang
     render(<FileManagerPage />);
     const button = await linkExternalButton();
     expect(button).toBeDisabled();
-    expect(button).toHaveAttribute('title', 'Linking a folder of the host needs the permission to change settings');
+    expect(button).toHaveAttribute('data-hint', 'Linking a folder of the host needs the permission to change settings');
   });
 
   it('is offered with the right to change settings', async () => {
@@ -208,6 +208,6 @@ describe('FileManagerPage — linking an external folder asks the right to chang
     render(<FileManagerPage />);
     const button = await linkExternalButton();
     expect(button).not.toBeDisabled();
-    expect(button).toHaveAttribute('title', 'Link External Folder');
+    expect(button).toHaveAttribute('data-hint', 'Link External Folder');
   });
 });

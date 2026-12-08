@@ -135,7 +135,7 @@ export function StaggerGroupPickers({ byTags, tagIds, tagLimits: tagLimitsRaw, b
           {(locations.data?.locations ?? []).length === 0 && <p className="text-xs text-bambu-gray">{t('printers.locations.empty')}</p>}
           <div className="flex flex-col gap-1">
             {[...(locations.data?.locations ?? [])].sort(byLocationName((loc) => loc.path)).map((loc) => (
-              <label key={loc.id} className="inline-flex items-center gap-1.5 text-sm text-white" style={{ paddingLeft: (loc.depth - 1) * 16 }} title={loc.path}>
+              <label key={loc.id} className="inline-flex items-center gap-1.5 text-sm text-white" style={{ paddingLeft: (loc.depth - 1) * 16 }} data-hint={loc.path}>
                 <input type="checkbox" checked={pickedLocations.includes(loc.id)} aria-label={loc.name}
                   onChange={() => {
                     const wasPicked = pickedLocations.includes(loc.id);

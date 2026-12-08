@@ -8,9 +8,8 @@
  * nothing-to-skip case.
  */
 import { describe, it, expect } from 'vitest';
-import { screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, findByHint } from '../utils';
 import { server } from '../mocks/server';
 import { PrintersPage } from '../../pages/PrintersPage';
 
@@ -42,16 +41,16 @@ function mount(objectCount: number) {
 describe('Skip Objects on the printer card', () => {
   it('stays usable while the object list is not loaded yet (count 0)', async () => {
     mount(0);
-    expect(await screen.findByTitle('Skip objects')).toBeEnabled();
+    expect(await findByHint('Skip objects')).toBeEnabled();
   });
 
   it('is off when the print has exactly one object', async () => {
     mount(1);
-    expect(await screen.findByTitle('Skip objects (requires 2+ objects)')).toBeDisabled();
+    expect(await findByHint('Skip objects (requires 2+ objects)')).toBeDisabled();
   });
 
   it('is usable with several objects', async () => {
     mount(3);
-    expect(await screen.findByTitle('Skip objects')).toBeEnabled();
+    expect(await findByHint('Skip objects')).toBeEnabled();
   });
 });

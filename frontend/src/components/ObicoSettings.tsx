@@ -423,7 +423,7 @@ export function ObicoSettings() {
                           <div key={pid} className="flex justify-between gap-2">
                             <span className="text-white">{printer?.name ?? `Printer ${pid}`}</span>
                             <span className={`font-mono text-right ${colorClass}`}
-                              title={info.error ?? (verdict ? t('failureDetection.framesCheckedHint') : undefined)}>
+                              data-hint={info.error ?? (verdict ? t('failureDetection.framesCheckedHint') : undefined)}>
                               {verdict
                                 ? `${info.class} (${info.score.toFixed(3)}, ${t('failureDetection.framesChecked', { count: info.frame_count })})`
                                 : info.class === 'error'

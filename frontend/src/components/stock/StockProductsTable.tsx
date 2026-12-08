@@ -123,7 +123,7 @@ export function StockProductsTable({ products, canEdit, onAdjust, onAssemble, so
                       ) : (
                         p.reservations.map((r) => (
                           <span key={r.line_id} className="block whitespace-nowrap">
-                            <SectionLink to={`/projects/${r.order_id}`} title={r.order_name} className="text-bambu-green hover:underline">
+                            <SectionLink to={`/projects/${r.order_id}`} data-hint={r.order_name} className="text-bambu-green hover:underline">
                               {r.order_code}
                             </SectionLink>
                             {` · ${r.kits}`}
@@ -182,7 +182,7 @@ export function StockProductsTable({ products, canEdit, onAdjust, onAssemble, so
                                       {b.name}
                                       {(b.variants ?? []).length > 0 && (
                                         <span
-                                          title={variantsTitle(b.variants ?? []) ?? undefined}
+                                          data-hint={variantsTitle(b.variants ?? []) ?? undefined}
                                           className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-bambu-dark-tertiary text-bambu-gray"
                                         >
                                           {t('stock.page.variant')}

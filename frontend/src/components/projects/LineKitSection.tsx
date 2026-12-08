@@ -112,7 +112,7 @@ export function LineKitSection({
                     return (
                       <label
                         key={option.id}
-                        title={mark ? t(`orders.combination.option.${mark}`) : undefined}
+                        data-hint={mark ? t(`orders.combination.option.${mark}`) : undefined}
                         className={`inline-flex items-center gap-1.5 text-sm ${mark ? 'text-amber-700 dark:text-amber-400' : 'text-white'} ${off ? 'cursor-not-allowed opacity-50' : ''}`}
                       >
                         <input
@@ -161,7 +161,7 @@ export function LineKitSection({
                   : t('orders.lineConfig.hint.standard')}
             </span>
             {(overrides > 0 || nonStandardOptions) && (
-              <Button size="sm" variant="ghost" title={t('orders.lineConfig.resetTitle')} onClick={reset} disabled={locked}>
+              <Button size="sm" variant="ghost" data-hint={t('orders.lineConfig.resetTitle')} onClick={reset} disabled={locked}>
                 {t('orders.lineConfig.reset')}
               </Button>
             )}
@@ -318,7 +318,7 @@ function SourceCell({
   if (loading) return <span className="text-bambu-gray">…</span>;
   if (failed) {
     return (
-      <span className="text-bambu-gray" title={t('orders.lineConfig.source.failed')}>
+      <span className="text-bambu-gray" data-hint={t('orders.lineConfig.source.failed')}>
         —
       </span>
     );

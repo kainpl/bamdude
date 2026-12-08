@@ -269,7 +269,7 @@ export function ProductGallery({
                           ? `${t('products.gallery.isCover')}: ${picture.original_name}`
                           : `${t('products.gallery.setCover')}: ${picture.original_name}`
                       }
-                      title={
+                      data-hint={
                         coverFilename === picture.filename
                           ? t('products.gallery.isCover')
                           : t('products.gallery.setCover')

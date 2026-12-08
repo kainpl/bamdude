@@ -63,7 +63,7 @@ function ComparisonContent({ comparison }: { comparison: ArchiveComparison }) {
                   key={archive.id}
                   className="text-left text-sm font-medium pb-2 px-2 min-w-[120px]"
                 >
-                  <div className="text-white truncate max-w-[150px]" title={archive.print_name}>
+                  <div className="text-white truncate max-w-[150px]" data-hint={archive.print_name}>
                     {archive.print_name}
                   </div>
                   <div className={`text-xs ${

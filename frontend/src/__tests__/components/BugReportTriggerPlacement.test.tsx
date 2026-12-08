@@ -23,7 +23,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen } from '@testing-library/react';
 
-import { render } from '../utils';
+import { render, getByHint, queryByHint } from '../utils';
 
 import { BugReportBubble } from '../../components/BugReportBubble';
 import layoutSource from '../../components/Layout.tsx?raw';
@@ -39,7 +39,7 @@ describe('the floating disc', () => {
   it('is drawn by default', () => {
     render(<BugReportBubble />);
 
-    expect(screen.getByTitle(/report a bug/i)).toBeInTheDocument();
+    expect(getByHint(/report a bug/i)).toBeInTheDocument();
   });
 
   it('can be suppressed without unmounting the panel', () => {
@@ -47,7 +47,7 @@ describe('the floating disc', () => {
     // something else owns the button.
     render(<BugReportBubble showTrigger={false} />);
 
-    expect(screen.queryByTitle(/report a bug/i)).not.toBeInTheDocument();
+    expect(queryByHint(/report a bug/i)).not.toBeInTheDocument();
   });
 
   it('opens from a controlled flag, so another component can be the trigger', () => {

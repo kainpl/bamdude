@@ -11,7 +11,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { FileManagerPage } from '../../pages/FileManagerPage';
 
@@ -245,7 +245,7 @@ describe('File Manager — STEP thumbnails', () => {
     await openMenuOf('Bracket');
     const stepItem = await screen.findByRole('button', { name: /^Generate Thumbnail$/i });
     expect(stepItem).toBeDisabled();
-    expect(stepItem).toHaveAttribute('title', expect.stringMatching(/update all library files/i));
+    expect(stepItem).toHaveAttribute('data-hint', expect.stringMatching(/update all library files/i));
   });
 
   it('an own-file updater keeps the STL button', async () => {
@@ -270,7 +270,7 @@ describe('File Manager — STEP thumbnails', () => {
     const menu = entry.parentElement as HTMLElement;
     expect(within(menu).getByRole('button', { name: /^3D View$/i })).toBeInTheDocument();
     const row = screen.getByText('Bracket').closest('[data-file-row]') as HTMLElement;
-    expect(within(row).getByTitle('3D View')).toBeInTheDocument();
+    expect(getByHint('3D View', row)).toBeInTheDocument();
   });
 
   it('the batch button queues the STEP files missing a picture beside the STL ones, one page at a time', async () => {

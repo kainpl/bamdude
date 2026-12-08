@@ -15,7 +15,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
-import { render } from '../utils';
+import { render, findAllByHint, findByHint } from '../utils';
 import { chooseSlot } from '../helpers/slotPicker';
 import { PrintModal } from '../../components/PrintModal';
 import type { PrintQueueItem } from '../../api/client';
@@ -155,7 +155,7 @@ describe('who chose the trays', () => {
     );
 
   /** The slot dropdown, named by the tooltip the operator sees on it. */
-  const slotPicker = (state: 'Auto-matched' | 'Manually selected') => screen.findByTitle(state);
+  const slotPicker = (state: 'Auto-matched' | 'Manually selected') => findByHint(state);
 
   it('an ordinary add says nobody picked the slots', async () => {
     const user = userEvent.setup();
@@ -217,7 +217,7 @@ describe('who chose the trays', () => {
     const custom = await screen.findAllByRole('checkbox', { name: /custom mapping/i });
     await user.click(custom[0]);
     await user.click(custom[1]);
-    const picks = await screen.findAllByTitle('Auto-matched');
+    const picks = await findAllByHint('Auto-matched');
     // Server assignment wins over the local tray-0 provisional preference.
     await waitFor(() => expect(picks[0]).toHaveAttribute('data-value', '1'));
     chooseSlot(picks[0], 0);

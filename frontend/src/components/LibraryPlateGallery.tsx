@@ -75,7 +75,7 @@ function LibraryPlateGallery({ fileId, initialPlateIndex, onAddToOrder }: Props)
                   ? 'border-bambu-green bg-bambu-green/10 text-bambu-green'
                   : 'border-bambu-dark-tertiary bg-bambu-dark text-bambu-gray hover:border-bambu-gray'
               }`}
-              title={p.name || `${t('fileManager.plate')} ${p.index}`}
+              data-hint={p.name || `${t('fileManager.plate')} ${p.index}`}
             >
               {p.index}
             </button>

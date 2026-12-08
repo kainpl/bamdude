@@ -421,7 +421,7 @@ export function GcodeViewer({
                   ? 'border-bambu-green text-bambu-green bg-bambu-green/10'
                   : 'border-bambu-dark-tertiary text-bambu-gray hover:text-white hover:border-bambu-gray'
               }`}
-              title={t('gcodeViewer.travelsTitle', { defaultValue: 'Show travel moves (G0)' })}
+              data-hint={t('gcodeViewer.travelsTitle', { defaultValue: 'Show travel moves (G0)' })}
             >
               {showTravels ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
               {t('gcodeViewer.travels', { defaultValue: 'Travels' })}
@@ -431,7 +431,7 @@ export function GcodeViewer({
               type="button"
               onClick={() => setIsPlaying((v) => !v)}
               className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-bambu-dark-tertiary text-bambu-gray hover:text-white hover:border-bambu-gray text-xs transition-colors"
-              title={isPlaying ? t('gcodeViewer.pause', { defaultValue: 'Pause' }) : t('gcodeViewer.play', { defaultValue: 'Play' })}
+              data-hint={isPlaying ? t('gcodeViewer.pause', { defaultValue: 'Pause' }) : t('gcodeViewer.play', { defaultValue: 'Play' })}
             >
               {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
               {isPlaying
@@ -461,7 +461,7 @@ export function GcodeViewer({
               type="button"
               onClick={handleExportPng}
               className="ml-auto inline-flex items-center gap-1.5 px-2 py-1 rounded border border-bambu-dark-tertiary text-bambu-gray hover:text-white hover:border-bambu-gray text-xs transition-colors"
-              title={t('gcodeViewer.exportPngTitle', { defaultValue: 'Save current view as PNG' })}
+              data-hint={t('gcodeViewer.exportPngTitle', { defaultValue: 'Save current view as PNG' })}
             >
               <Download className="w-3.5 h-3.5" />
               {t('gcodeViewer.exportPng', { defaultValue: 'Export PNG' })}

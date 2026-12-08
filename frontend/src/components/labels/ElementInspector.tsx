@@ -80,7 +80,7 @@ export function ElementInspector({
                 key={placeholder.key}
                 type="button"
                 onClick={() => insertPlaceholder(placeholder.key)}
-                title={`${t(`labelEditor.placeholders.${placeholder.key}.description`, {
+                data-hint={`${t(`labelEditor.placeholders.${placeholder.key}.description`, {
                   defaultValue: placeholder.description,
                 })} — ${t('labelEditor.example')}: ${placeholder.example}`}
                 className="px-1.5 py-0.5 text-xs bg-bambu-dark border border-bambu-dark-tertiary rounded hover:border-bambu-green disabled:opacity-50"

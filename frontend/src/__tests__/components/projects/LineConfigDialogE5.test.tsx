@@ -10,7 +10,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
-import { render } from '../../utils';
+import { render, findByHint } from '../../utils';
 import { api, ApiError } from '../../../api/client';
 import type { Order, Product, ProjectLine } from '../../../api/client';
 import { LineEditDialog } from '../../../components/projects/LineEditDialog';
@@ -249,8 +249,8 @@ describe('«Edit line» · the line’s configuration (WS-13 E5 F)', () => {
   it('does not wait on the sources: a failed read leaves a dash', async () => {
     vi.spyOn(api, 'getProductSources').mockRejectedValue(new ApiError('boom', 500));
     await openWithKit();
-    const flask = within(await screen.findByTestId('config-part-5'));
-    expect(await flask.findByTitle('Could not read the sources')).toHaveTextContent('—');
+    const flask = await screen.findByTestId('config-part-5');
+    expect(await findByHint('Could not read the sources', flask)).toHaveTextContent('—');
   });
 
   it('marks a changed count and says what the draft is against the standard (R03)', async () => {
@@ -263,7 +263,7 @@ describe('«Edit line» · the line’s configuration (WS-13 E5 F)', () => {
 
     fireEvent.click(within(group).getByRole('radio', { name: 'кутовий' }));
     expect(screen.getByText('The kit follows the chosen variants.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Reset to standard' })).toHaveAttribute('title', 'Standard variants and counts');
+    expect(screen.getByRole('button', { name: 'Reset to standard' })).toHaveAttribute('data-hint', 'Standard variants and counts');
 
     fireEvent.change(screen.getByLabelText('Колба — per unit'), { target: { value: '2' } });
     expect(screen.getByText('Counts changed against the chosen variants: 1.')).toBeInTheDocument();

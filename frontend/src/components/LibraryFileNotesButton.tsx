@@ -62,7 +62,7 @@ export function LibraryFileNotesButton({ fileId, initialCount, variant = 'inline
       ref={buttonRef}
       type="button"
       aria-label={label}
-      title={label}
+      data-hint={label}
       onClick={(e) => {
         e.stopPropagation();
         setOpen((v) => !v);

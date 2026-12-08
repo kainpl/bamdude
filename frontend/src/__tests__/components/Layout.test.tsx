@@ -4,7 +4,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findByHint, queryByHint } from '../utils';
 import { Layout } from '../../components/Layout';
 import { register, unregister, _resetForTests } from '../../components/modalStack';
 import { http, HttpResponse } from 'msw';
@@ -509,7 +509,7 @@ describe('Layout', () => {
     it('shows the active-orders count from the server', async () => {
       server.use(http.get('/api/v1/projects/nav-badges', () => HttpResponse.json({ active_orders: 3 })));
       render(<Layout />);
-      expect(await screen.findByTitle('Active orders')).toHaveTextContent('3');
+      expect(await findByHint('Active orders')).toHaveTextContent('3');
     });
 
     it('shows the draft-products count on Products', async () => {
@@ -517,7 +517,7 @@ describe('Layout', () => {
         http.get('/api/v1/projects/nav-badges', () => HttpResponse.json({ active_orders: 0, draft_products: 4 })),
       );
       render(<Layout />);
-      expect(await screen.findByTitle('Draft products')).toHaveTextContent('4');
+      expect(await findByHint('Draft products')).toHaveTextContent('4');
     });
 
     it('shows the below-minimum count on Stock', async () => {
@@ -527,7 +527,7 @@ describe('Layout', () => {
         ),
       );
       render(<Layout />);
-      expect(await screen.findByTitle('Positions below minimum')).toHaveTextContent('2');
+      expect(await findByHint('Positions below minimum')).toHaveTextContent('2');
     });
 
     it('a failed count leaves the entry and no badge', async () => {
@@ -542,7 +542,7 @@ describe('Layout', () => {
       expect(await screen.findByRole('link', { name: 'Orders' })).toBeInTheDocument();
       await waitFor(() => expect(asked).toBeGreaterThan(0)); // the answer really was a 500
       await new Promise((r) => setTimeout(r, 20));
-      expect(screen.queryByTitle('Active orders')).not.toBeInTheDocument();
+      expect(queryByHint('Active orders')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Projects' })).toBeInTheDocument();
     });
 

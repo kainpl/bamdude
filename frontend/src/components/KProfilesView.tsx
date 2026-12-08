@@ -144,17 +144,17 @@ function KProfileCard({ profile, onEdit, onCopy, selectionMode, isSelected, onTo
           {showNozzleId && (
             <span
               className="text-[10px] text-bambu-gray bg-bambu-dark-tertiary/60 rounded px-1 whitespace-nowrap"
-              title={profile.nozzle_sn || undefined}
+              data-hint={profile.nozzle_sn || undefined}
               data-testid="kprofile-nozzle-id"
             >
               {`${t('kProfiles.nozzleId')} ${nozzleIdLabel(profile)}`}
             </span>
           )}
-          <span className="text-white text-sm truncate flex-1" title={profile.name}>
+          <span className="text-white text-sm truncate flex-1" data-hint={profile.name}>
             {profile.name || 'Unnamed'}
           </span>
           {note && (
-            <span title="Has note">
+            <span data-hint="Has note">
               <StickyNote className="w-3 h-3 text-yellow-500" />
             </span>
           )}
@@ -163,7 +163,7 @@ function KProfileCard({ profile, onEdit, onCopy, selectionMode, isSelected, onTo
           </span>
         </div>
         {note && (
-          <div className="text-xs mt-0.5 truncate text-yellow-500/70" title={note}>
+          <div className="text-xs mt-0.5 truncate text-yellow-500/70" data-hint={note}>
             Note: {note.length > 50 ? note.substring(0, 50) + '...' : note}
           </div>
         )}
@@ -175,7 +175,7 @@ function KProfileCard({ profile, onEdit, onCopy, selectionMode, isSelected, onTo
             onCopy();
           }}
           className="text-bambu-gray hover:text-white transition-colors p-1"
-          title="Copy profile"
+          aria-label="Copy profile" data-hint="Copy profile"
         >
           <Copy className="w-4 h-4" />
         </button>
@@ -667,7 +667,7 @@ function KProfileModal({
                 variant="secondary"
                 onClick={() => setShowDeleteConfirm(true)}
                 disabled={deleteMutation.isPending || isSyncing || !hasPermission('kprofiles:delete')}
-                title={!hasPermission('kprofiles:delete') ? t('kProfiles.permission.noDelete') : undefined}
+                aria-label={!hasPermission('kprofiles:delete') ? t('kProfiles.permission.noDelete') : undefined} data-hint={!hasPermission('kprofiles:delete') ? t('kProfiles.permission.noDelete') : undefined}
                 className="text-red-500 hover:bg-red-500/10"
               >
                 {deleteMutation.isPending ? (
@@ -689,7 +689,7 @@ function KProfileModal({
             <Button
               type="submit"
               disabled={saveMutation.isPending || isSyncing || !hasPermission(profile ? 'kprofiles:update' : 'kprofiles:create')}
-              title={!hasPermission(profile ? 'kprofiles:update' : 'kprofiles:create') ? t(profile ? 'kProfiles.permission.noUpdate' : 'kProfiles.permission.noCreate') : undefined}
+              data-hint={!hasPermission(profile ? 'kprofiles:update' : 'kprofiles:create') ? t(profile ? 'kProfiles.permission.noUpdate' : 'kProfiles.permission.noCreate') : undefined}
               className="flex-1"
             >
               {saveMutation.isPending ? (
@@ -1337,7 +1337,7 @@ export function KProfilesView() {
             variant="secondary"
             onClick={() => refetchProfiles()}
             disabled={isFetching || !hasPermission('kprofiles:read')}
-            title={!hasPermission('kprofiles:read') ? t('kProfiles.permission.noRead') : undefined}
+            data-hint={!hasPermission('kprofiles:read') ? t('kProfiles.permission.noRead') : undefined}
           >
             <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} />
             {t('kProfiles.refresh')}
@@ -1345,7 +1345,7 @@ export function KProfilesView() {
           <Button
             onClick={() => setShowAddModal(true)}
             disabled={!hasPermission('kprofiles:create')}
-            title={!hasPermission('kprofiles:create') ? t('kProfiles.permission.noCreate') : undefined}
+            data-hint={!hasPermission('kprofiles:create') ? t('kProfiles.permission.noCreate') : undefined}
           >
             <Plus className="w-4 h-4" />
             {t('kProfiles.addProfile')}
@@ -1384,7 +1384,8 @@ export function KProfilesView() {
               className="w-full"
               value={String(printToolFilter)}
               onChange={(e) => setPrintToolFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-              title={t('kProfiles.printToolHint')}
+              aria-label={t('kProfiles.printToolHint')}
+              data-hint={t('kProfiles.printToolHint')}
               data-testid="kprofile-print-tool-filter"
             >
               <option value="all">{t('kProfiles.allPrintTools')}</option>
@@ -1429,7 +1430,7 @@ export function KProfilesView() {
           variant="secondary"
           onClick={handleExport}
           disabled={!kprofiles?.profiles?.length || !hasPermission('kprofiles:read')}
-          title={!hasPermission('kprofiles:read') ? t('kProfiles.permission.noExport') : undefined}
+          data-hint={!hasPermission('kprofiles:read') ? t('kProfiles.permission.noExport') : undefined}
         >
           <Download className="w-4 h-4" />
           {t('kProfiles.export')}
@@ -1438,7 +1439,7 @@ export function KProfilesView() {
           variant="secondary"
           onClick={handleImport}
           disabled={!hasPermission('kprofiles:create')}
-          title={!hasPermission('kprofiles:create') ? t('kProfiles.permission.noImport') : undefined}
+          data-hint={!hasPermission('kprofiles:create') ? t('kProfiles.permission.noImport') : undefined}
         >
           <Upload className="w-4 h-4" />
           {t('kProfiles.import')}
@@ -1458,7 +1459,7 @@ export function KProfilesView() {
               onClick={handleBulkDelete}
               disabled={selectedProfiles.size === 0 || !hasPermission('kprofiles:delete')}
               className="text-red-500 hover:bg-red-500/10"
-              title={!hasPermission('kprofiles:delete') ? t('kProfiles.permission.noDelete') : undefined}
+              data-hint={!hasPermission('kprofiles:delete') ? t('kProfiles.permission.noDelete') : undefined}
             >
               <Trash2 className="w-4 h-4" />
               {t('kProfiles.delete')} ({selectedProfiles.size})
@@ -1479,7 +1480,7 @@ export function KProfilesView() {
             variant="secondary"
             onClick={() => setSelectionMode(true)}
             disabled={!filteredProfiles.length || !hasPermission('kprofiles:delete')}
-            title={!hasPermission('kprofiles:delete') ? t('kProfiles.permission.noDelete') : undefined}
+            data-hint={!hasPermission('kprofiles:delete') ? t('kProfiles.permission.noDelete') : undefined}
           >
             <CheckSquare className="w-4 h-4" />
             {t('kProfiles.select')}

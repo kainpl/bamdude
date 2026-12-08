@@ -126,7 +126,7 @@ function BackupRing({
             color: innerBg,
           }}
           aria-label={extruderLabel}
-          title={extruderLabel}
+          data-hint={extruderLabel}
         >
           {extruderLabel}
         </span>

@@ -28,7 +28,7 @@ export function PresetListStatus({ catalogue, disabled }: PresetListStatusProps)
         onClick={() => void catalogue.refresh()}
         disabled={disabled || catalogue.refreshing}
         className="flex-shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary/40 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        title={t('slice.refreshPresetsTitle')}
+        data-hint={t('slice.refreshPresetsTitle')}
         aria-label={t('slice.refreshPresets')}
       >
         <RefreshCw className={`w-3.5 h-3.5 ${catalogue.refreshing ? 'animate-spin' : ''}`} />

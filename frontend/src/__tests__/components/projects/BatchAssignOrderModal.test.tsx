@@ -86,7 +86,7 @@ describe('BatchAssignOrderModal', () => {
     fireEvent.click(assign);
     expect(add).not.toHaveBeenCalled();
     answer({ id: 9, code: 'OR-0009', name: 'Shipped', status: 'completed', customer_name: null, lines: [] });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Assign' })).toHaveAttribute('title', expect.any(String)));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Assign' })).toHaveAttribute('data-hint', expect.any(String)));
     expect(screen.getByRole('button', { name: 'Assign' })).toBeDisabled();
   });
 

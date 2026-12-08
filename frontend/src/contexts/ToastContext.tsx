@@ -645,7 +645,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                               {/* min-w-0 + flex-1 is what actually lets truncate fire
                                   once the toast is capped to a phone's width (#2612);
                                   the status chip stays put with shrink-0. */}
-                              <span className="text-xs text-white truncate min-w-0 flex-1" title={job.sourceName}>
+                              <span className="text-xs text-white truncate min-w-0 flex-1" data-hint={job.sourceName}>
                                 {job.sourceName}
                               </span>
                               <div className="flex items-center gap-2">
@@ -654,7 +654,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                                     onClick={() => void cancelDispatchJob(job.jobId)}
                                     disabled={cancellingDispatchJobIds.has(job.jobId)}
                                     className="text-[11px] text-red-700 dark:text-red-300 hover:text-red-800 dark:hover:text-red-200 disabled:opacity-50 disabled:cursor-not-allowed"
-                                    title={t('backgroundDispatch.cancelDispatchJob')}
+                                    data-hint={t('backgroundDispatch.cancelDispatchJob')}
                                   >
                                     {cancellingDispatchJobIds.has(job.jobId)
                                       ? t('backgroundDispatch.cancelling')
@@ -666,11 +666,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                                 </span>
                               </div>
                             </div>
-                            <div className="text-[11px] text-bambu-gray truncate" title={job.printerName}>
+                            <div className="text-[11px] text-bambu-gray truncate" data-hint={job.printerName}>
                               {job.printerName}
                             </div>
                             {job.message && (
-                              <div className="text-[11px] text-bambu-gray truncate" title={job.message}>
+                              <div className="text-[11px] text-bambu-gray truncate" data-hint={job.message}>
                                 {job.message}
                               </div>
                             )}

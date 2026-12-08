@@ -294,7 +294,7 @@ export function CameraWall({
             type="button"
             onClick={() => setShowSettings((v) => !v)}
             className="flex h-7 items-center gap-1 rounded-md border border-bambu-dark-tertiary bg-bambu-dark px-2 text-white hover:bg-bambu-dark-tertiary"
-            title={t('printers.camWall.settings.title')}
+            data-hint={t('printers.camWall.settings.title')}
           >
             <SettingsIcon className="h-3.5 w-3.5" />
             <span>{t('printers.camWall.settings.title')}</span>

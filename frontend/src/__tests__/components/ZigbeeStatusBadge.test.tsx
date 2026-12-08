@@ -15,7 +15,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 
-import { render } from '../utils';
+import { render, findByHint } from '../utils';
 import { ZigbeeStatusBadge } from '../../components/zigbee/ZigbeeStatusBadge';
 import { api } from '../../api/client';
 import type { ZigbeeStatus } from '../../api/client';
@@ -89,7 +89,7 @@ describe('ZigbeeStatusBadge', () => {
 
     render(<ZigbeeStatusBadge variant="dot" />);
 
-    expect(await screen.findByTitle(/no dongle/)).toBeInTheDocument();
+    expect(await findByHint(/no dongle/)).toBeInTheDocument();
   });
 
   it('falls back to a generic label when the backend gave no reason', async () => {

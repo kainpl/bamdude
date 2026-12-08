@@ -45,7 +45,7 @@ export function StatTile({ label, value, suffix, sub, tone, failed, children, te
     >
       <p className="text-xs text-bambu-gray">{label}</p>
       {pending ? (
-        <p className="text-2xl font-semibold text-bambu-gray" title={failed ? t('list.tiles.failed') : undefined}>
+        <p className="text-2xl font-semibold text-bambu-gray" data-hint={failed ? t('list.tiles.failed') : undefined}>
           {failed ? '—' : '…'}
         </p>
       ) : value !== undefined ? (

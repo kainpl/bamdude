@@ -179,7 +179,7 @@ export function OrcaCloudView() {
               size="sm"
               onClick={() => setCreateFamilyOpen(true)}
               disabled={!canManage}
-              title={!canManage ? t('profiles.orcaCloud.noLogoutPermission') : undefined}
+              data-hint={!canManage ? t('profiles.orcaCloud.noLogoutPermission') : undefined}
             >
               <Plus className="w-4 h-4" />
               {t('authoring.createButton')}
@@ -189,7 +189,7 @@ export function OrcaCloudView() {
               size="sm"
               onClick={() => logoutMutation.mutate()}
               disabled={logoutMutation.isPending || !canManage}
-              title={!canManage ? t('profiles.orcaCloud.noLogoutPermission') : undefined}
+              data-hint={!canManage ? t('profiles.orcaCloud.noLogoutPermission') : undefined}
             >
               <LogOut className="w-4 h-4" />
               {t('profiles.orcaCloud.logout')}
@@ -297,7 +297,7 @@ function ConnectCard({ pairing, connectError, onConnect, onCancel, isStarting, c
           <Button
             onClick={onConnect}
             disabled={isStarting || !canManage}
-            title={!canManage ? t('profiles.orcaCloud.noConnectPermission') : undefined}
+            data-hint={!canManage ? t('profiles.orcaCloud.noConnectPermission') : undefined}
             className="w-full"
           >
             {isStarting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}

@@ -8,9 +8,9 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { CalendarView } from '../../components/CalendarView';
 import type { AggregateBucket } from '../../api/client';
@@ -46,7 +46,7 @@ describe('CalendarView — the day of a print', () => {
     const buckets: AggregateBucket[] = [{ at: today, started: metrics(3, 2, 1), ended: metrics(5, 4, 1) }];
     render(<CalendarView buckets={buckets} />);
 
-    const cell = screen.getByTitle(`${today}: 3 (✓2 ✗1)`);
+    const cell = getByHint(`${today}: 3 (✓2 ✗1)`);
     expect(cell).toHaveTextContent('3');
 
     fireEvent.click(cell);

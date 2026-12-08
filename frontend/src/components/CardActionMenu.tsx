@@ -172,7 +172,7 @@ export function CardActionMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={label}
-        title={title}
+        data-hint={title}
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
         className={triggerClassName}
@@ -251,7 +251,7 @@ export function CardActionMenuItem({
       aria-checked={role === 'menuitemradio' ? !!checked : undefined}
       onClick={onSelect}
       disabled={disabled}
-      title={title}
+      data-hint={title}
       className={`w-full px-3 py-2 text-left text-sm flex items-center gap-2 hover:bg-bambu-dark disabled:opacity-50 disabled:hover:bg-transparent ${
         danger ? 'text-red-500' : 'text-white'
       } ${className}`}

@@ -194,7 +194,7 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
                                 !provider.last_success || (parseUTCDate(provider.last_error_at)?.getTime() || 0) > (parseUTCDate(provider.last_success)?.getTime() || 0)
                             ) && (
                                 <span className="text-xs text-status-error"
-                                      title={provider.last_error}>{t('notifications.error')}</span>
+                                      data-hint={provider.last_error}>{t('notifications.error')}</span>
                             )}
                             <Toggle
                                 checked={provider.enabled}
@@ -203,14 +203,14 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
                             <button
                                 onClick={() => onEdit(provider)}
                                 className="p-1.5 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary rounded transition-colors"
-                                title={t('notifications.edit')}
+                                aria-label={t('notifications.edit')} data-hint={t('notifications.edit')}
                             >
                                 <Edit2 className="w-4 h-4"/>
                             </button>
                             <button
                                 onClick={() => setShowDeleteConfirm(true)}
                                 className="p-1.5 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 hover:bg-bambu-dark-tertiary rounded transition-colors"
-                                title={t('notifications.delete')}
+                                aria-label={t('notifications.delete')} data-hint={t('notifications.delete')}
                             >
                                 <Trash2 className="w-4 h-4"/>
                             </button>

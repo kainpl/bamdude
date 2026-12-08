@@ -346,7 +346,7 @@ function PresetCard({
       className="w-full text-left px-3 py-2 rounded bg-bambu-dark hover:bg-bambu-dark-tertiary transition-colors"
     >
       <div className="flex items-center gap-2">
-        <span className="text-white text-sm truncate flex-1" title={preset.name}>
+        <span className="text-white text-sm truncate flex-1" data-hint={preset.name}>
           {preset.name}
         </span>
         {preset.meta.filamentType && preset.type === 'filament' && (

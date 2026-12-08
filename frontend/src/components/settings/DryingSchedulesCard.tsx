@@ -100,7 +100,7 @@ export function DryingSchedulesCard() {
                             type="button"
                             onClick={() => setEditing(rule)}
                             aria-label={t('printers.drying.editSchedule')}
-                            title={t('printers.drying.editSchedule')}
+                            data-hint={t('printers.drying.editSchedule')}
                             className="p-1 hover:text-white"
                           >
                             <Pencil className="w-3.5 h-3.5" />
@@ -110,7 +110,7 @@ export function DryingSchedulesCard() {
                             onClick={() => toggle.mutate(rule)}
                             disabled={toggle.isPending}
                             aria-label={toggleLabel}
-                            title={toggleLabel}
+                            data-hint={toggleLabel}
                             className="p-1 hover:text-white disabled:opacity-50"
                           >
                             {rule.enabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -119,7 +119,7 @@ export function DryingSchedulesCard() {
                             type="button"
                             onClick={() => setConfirmDelete(rule)}
                             aria-label={t('printers.drying.deleteSchedule')}
-                            title={t('printers.drying.deleteSchedule')}
+                            data-hint={t('printers.drying.deleteSchedule')}
                             className="p-1 hover:text-red-400"
                           >
                             <Trash2 className="w-3.5 h-3.5" />

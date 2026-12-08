@@ -55,7 +55,7 @@ export function FolderReadmePanel({ folderId }: FolderReadmePanelProps) {
         <button
           type="button"
           onClick={() => setCollapsed(false)}
-          title={t('fileManager.readme.show')}
+          data-hint={t('fileManager.readme.show')}
           aria-label={t('fileManager.readme.show')}
           className="flex lg:hidden w-full items-center gap-2 px-3 py-2 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg hover:bg-bambu-dark/40 transition-colors"
         >
@@ -67,7 +67,7 @@ export function FolderReadmePanel({ folderId }: FolderReadmePanelProps) {
         <button
           type="button"
           onClick={() => setCollapsed(false)}
-          title={t('fileManager.readme.show')}
+          data-hint={t('fileManager.readme.show')}
           aria-label={t('fileManager.readme.show')}
           className="hidden lg:flex h-full w-10 flex-col items-center gap-2 py-3 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg hover:bg-bambu-dark/40 transition-colors"
         >
@@ -85,7 +85,7 @@ export function FolderReadmePanel({ folderId }: FolderReadmePanelProps) {
       <div className="flex items-center justify-between gap-2 px-3 py-2">
         <div className="flex items-center gap-2 min-w-0">
           <FileText className="w-4 h-4 text-bambu-green flex-shrink-0" />
-          <span className="text-sm font-medium text-white truncate" title={data.filename}>
+          <span className="text-sm font-medium text-white truncate" data-hint={data.filename}>
             {data.filename}
           </span>
           {data.truncated && (
@@ -97,7 +97,7 @@ export function FolderReadmePanel({ folderId }: FolderReadmePanelProps) {
         <button
           type="button"
           onClick={() => setCollapsed(true)}
-          title={t('fileManager.readme.hide')}
+          data-hint={t('fileManager.readme.hide')}
           aria-label={t('fileManager.readme.hide')}
           className="p-1 rounded text-bambu-gray hover:text-white hover:bg-bambu-dark/40 transition-colors flex-shrink-0"
         >

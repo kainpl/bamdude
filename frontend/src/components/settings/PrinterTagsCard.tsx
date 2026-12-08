@@ -95,7 +95,7 @@ function ColorPalette({ value, open, onToggle, onPick, onClose, anchorLabel }: C
               key={swatch.hex}
               type="button"
               aria-label={t(`printers.tags.colors.${swatch.nameKey}`)}
-              title={t(`printers.tags.colors.${swatch.nameKey}`)}
+              data-hint={t(`printers.tags.colors.${swatch.nameKey}`)}
               onClick={() => onPick(swatch.hex)}
               className={`w-5 h-5 rounded-full border-2 ${value === swatch.hex ? 'border-white' : 'border-transparent'}`}
               style={{ backgroundColor: swatch.hex }}
@@ -290,7 +290,7 @@ export function PrinterTagsCard() {
                   type="button"
                   onClick={() => startRename(tag.id, tag.name)}
                   className="p-1.5 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary rounded"
-                  title={t('common.edit')}
+                  aria-label={t('common.edit')} data-hint={t('common.edit')}
                 >
                   <Pencil className="w-4 h-4" />
                 </button>
@@ -309,7 +309,7 @@ export function PrinterTagsCard() {
                     remove.mutate(tag.id);
                   }}
                   className="p-1.5 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 hover:bg-bambu-dark-tertiary rounded"
-                  title={t('common.delete')}
+                  aria-label={t('common.delete')} data-hint={t('common.delete')}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>

@@ -13,7 +13,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 
-import { render } from '../utils';
+import { render, findByHint, queryByHint } from '../utils';
 import { server } from '../mocks/server';
 import { SliceModal } from '../../components/SliceModal';
 import { SliceJobTrackerProvider } from '../../contexts/SliceJobTrackerContext';
@@ -299,12 +299,12 @@ describe('SliceModal — a filament chosen by hand from "Other printers"', () =>
     await user.selectOptions(first, A1_PLA);
 
     await user.click(screen.getByRole('checkbox', { name: 'Slice all plates' }));
-    await waitFor(() => expect(screen.queryByTitle('Plate 2')).toBeNull());
+    await waitFor(() => expect(queryByHint('Plate 2')).toBeNull());
     expect((await picker('Filament profile')).value).toBe(A1_PLA);
 
     await user.click(screen.getByRole('checkbox', { name: 'Slice all plates' }));
     // Browse to plate 2 in the strip, then commit it on its card.
-    await user.click(await screen.findByTitle('Plate 2'));
+    await user.click(await findByHint('Plate 2'));
     await user.click(await screen.findByRole('button', { name: /Plate 2/ }));
     await waitFor(() => expect(screen.getByText(/Cube\.3mf.*Plate 2/)).toBeInTheDocument());
     await waitFor(async () => expect((await picker('Filament profile')).value).toBe(A1_PLA));
@@ -318,7 +318,7 @@ describe('SliceModal — a filament chosen by hand from "Other printers"', () =>
     const first = await picker('Filament profile');
     await waitFor(() => expect(first.value).toBe('standard:Bambu PLA Basic @BBL H2D'));
     await user.selectOptions(first, A1_PLA);
-    await user.click(await screen.findByTitle('Plate 2'));
+    await user.click(await findByHint('Plate 2'));
     await user.click(await screen.findByRole('button', { name: /Plate 2/ }));
 
     // Slot 1 of the new plate is not slot 1 of the old one: picked afresh.

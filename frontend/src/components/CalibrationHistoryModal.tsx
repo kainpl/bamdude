@@ -94,7 +94,7 @@ export function CalibrationHistoryModal({ isOpen, onClose, printerId }: Props) {
                 onClick={() => h.refreshFromPrinter(refreshDia)}
                 disabled={h.isRefreshing}
                 className="px-2 py-1 text-xs rounded border border-bambu-dark-tertiary text-bambu-gray hover:text-white flex items-center gap-1"
-                title={t('filamentCali.history.refreshHint')}
+                data-hint={t('filamentCali.history.refreshHint')}
               >
                 <RefreshCw className={`h-3 w-3 ${h.isRefreshing ? 'animate-spin' : ''}`} />
                 {t('filamentCali.history.refresh')}

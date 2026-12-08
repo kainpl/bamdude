@@ -439,7 +439,7 @@ export function ProductVariantsDialog({ product, onClose }: { product: Product; 
                               variant="ghost"
                               onClick={() => update((d) => ({ groups: d.groups.filter((g) => g.key !== group.key) }))}
                               disabled={pending || blocked !== null}
-                              title={blocked ?? undefined}
+                              data-hint={blocked ?? undefined}
                               aria-label={t('products.variants.deleteGroup', { name: group.name })}
                             >
                               {t('products.variantsDialog.deleteGroupLabel')}
@@ -538,7 +538,7 @@ export function ProductVariantsDialog({ product, onClose }: { product: Product; 
                                                   }))
                                                 }
                                                 disabled={pending || reason !== null}
-                                                title={reason ?? undefined}
+                                                data-hint={reason ?? undefined}
                                                 aria-describedby={usageReason ? reasonId : undefined}
                                                 aria-label={t('products.variants.deleteOption', { name: option.name })}
                                                 className="shrink-0 rounded-lg p-1.5 text-bambu-gray transition-colors hover:bg-bambu-dark hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-bambu-gray"

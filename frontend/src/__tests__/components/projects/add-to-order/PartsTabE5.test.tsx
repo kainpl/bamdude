@@ -86,7 +86,7 @@ describe('the parts tab of «Add to order» (WS-13 E5 D)', () => {
 
   it('names the part with its option, and the product under it', async () => {
     const row = await openParts();
-    expect(row.getByText('DIN')).toHaveAttribute('title', 'Mount: DIN');
+    expect(row.getByText('DIN')).toHaveAttribute('data-hint', 'Mount: DIN');
     expect(row.getByText('PP-1')).toHaveClass('font-mono');
     expect(row.getByText(/Pipe/)).toBeInTheDocument();
   });

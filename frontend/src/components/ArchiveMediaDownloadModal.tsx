@@ -496,7 +496,7 @@ function LocalSection({
                   <button
                     type="button"
                     onClick={() => onRemove(item)}
-                    title={t('archives.media.removeSaved')}
+                    data-hint={t('archives.media.removeSaved')}
                     aria-label={t('archives.media.removeSaved')}
                     className="flex-shrink-0 rounded p-2 text-bambu-gray hover:bg-red-500/20 hover:text-red-400"
                   >

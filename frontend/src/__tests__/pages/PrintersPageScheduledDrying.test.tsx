@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, findByHint } from '../utils';
 import { server } from '../mocks/server';
 import { PrintersPage } from '../../pages/PrintersPage';
 
@@ -56,7 +56,7 @@ function mount(unit: Record<string, unknown> = {}) {
 describe('PrintersPage — scheduling a drying', () => {
   it('After delay creates a one-shot run', async () => {
     const posted = mount();
-    fireEvent.click(await screen.findByTitle('Start Drying'));
+    fireEvent.click(await findByHint('Start Drying'));
     fireEvent.click(await screen.findByRole('button', { name: 'After delay' }));
     fireEvent.click(screen.getByTestId('drying-start-confirm'));
     await waitFor(() => expect(posted.map((p) => p.path)).toEqual(['run']));
@@ -65,7 +65,7 @@ describe('PrintersPage — scheduling a drying', () => {
 
   it('Repeat creates a rule', async () => {
     const posted = mount();
-    fireEvent.click(await screen.findByTitle('Start Drying'));
+    fireEvent.click(await findByHint('Start Drying'));
     fireEvent.click(await screen.findByRole('button', { name: 'Repeat' }));
     fireEvent.click(screen.getByTestId('drying-start-confirm'));
     await waitFor(() => expect(posted.map((p) => p.path)).toEqual(['rule']));
@@ -74,21 +74,21 @@ describe('PrintersPage — scheduling a drying', () => {
 
   it('Now still starts immediately', async () => {
     const posted = mount();
-    fireEvent.click(await screen.findByTitle('Start Drying'));
+    fireEvent.click(await findByHint('Start Drying'));
     fireEvent.click(screen.getByTestId('drying-start-confirm'));
     await waitFor(() => expect(posted.map((p) => p.path)).toEqual(['now']));
   });
 
   it('names the actual blocker', async () => {
     mount({ dry_sf_reason: [3] });
-    expect(await screen.findByTitle(/Retract the filament at the AMS outlet/)).toBeInTheDocument();
+    expect(await findByHint(/Retract the filament at the AMS outlet/)).toBeInTheDocument();
   });
 });
 
 describe('PrintersPage — scheduling while the unit cannot dry now', () => {
   it('a blocked unit still opens the popover; only "Now" is off', async () => {
     const posted = mount({ dry_sf_reason: [3] });
-    fireEvent.click(await screen.findByTitle(/Retract the filament at the AMS outlet/));
+    fireEvent.click(await findByHint(/Retract the filament at the AMS outlet/));
     const popover = await screen.findByTestId('ams-drying-popover');
     expect(within(popover).getByRole('button', { name: 'Now' })).toBeDisabled();
     fireEvent.click(within(popover).getByTestId('drying-start-confirm'));
@@ -98,7 +98,7 @@ describe('PrintersPage — scheduling while the unit cannot dry now', () => {
 
   it('a drying unit opens the popover to plan the next cycle', async () => {
     const posted = mount({ dry_time: 120 });
-    fireEvent.click(await screen.findByTitle('Schedule the next drying'));
+    fireEvent.click(await findByHint('Schedule the next drying'));
     const popover = await screen.findByTestId('ams-drying-popover');
     expect(within(popover).getByRole('button', { name: 'Now' })).toBeDisabled();
     fireEvent.click(within(popover).getByRole('button', { name: 'Repeat' }));
@@ -108,7 +108,7 @@ describe('PrintersPage — scheduling while the unit cannot dry now', () => {
 
   it('the header says it schedules when it does', async () => {
     mount();
-    fireEvent.click(await screen.findByTitle('Start Drying'));
+    fireEvent.click(await findByHint('Start Drying'));
     const popover = await screen.findByTestId('ams-drying-popover');
     fireEvent.click(within(popover).getByRole('button', { name: 'After delay' }));
     expect(within(popover).getByText('Schedule drying')).toBeInTheDocument();

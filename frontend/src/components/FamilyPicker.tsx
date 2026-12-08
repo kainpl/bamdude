@@ -210,7 +210,7 @@ export function FamilyPicker({ value, onChange, disabled, legacyHint, onCreateNe
         <button
           type="button"
           aria-label={t('familyPicker.clear')}
-          title={t('familyPicker.clear')}
+          data-hint={t('familyPicker.clear')}
           className="absolute right-7 top-1/2 -translate-y-1/2 rounded p-1 text-bambu-gray hover:text-white focus-visible:outline focus-visible:outline-bambu-green"
           onClick={() => {
             onChange(null, null);

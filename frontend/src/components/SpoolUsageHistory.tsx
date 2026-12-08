@@ -112,7 +112,7 @@ export function SpoolUsageHistory({ spoolId, spoolmanMode = false }: SpoolUsageH
           size="sm"
           onClick={() => clearMutation.mutate()}
           disabled={clearMutation.isPending}
-          title={spoolmanMode ? t('inventory.clearHistorySpoolmanHint') : undefined}
+          data-hint={spoolmanMode ? t('inventory.clearHistorySpoolmanHint') : undefined}
           className="text-xs text-bambu-gray hover:text-red-700 dark:hover:text-red-400"
         >
           <Trash2 className="w-3 h-3 mr-1" />
@@ -134,7 +134,7 @@ export function SpoolUsageHistory({ spoolId, spoolmanMode = false }: SpoolUsageH
                 <span className="text-white ml-2 truncate">{t('inventory.usageView.calibrationPrint')}</span>
               ) : (
                 record.print_name && (
-                  <span className="text-white ml-2 truncate" title={record.print_name}>
+                  <span className="text-white ml-2 truncate" data-hint={record.print_name}>
                     {record.print_name}
                   </span>
                 )
@@ -145,7 +145,7 @@ export function SpoolUsageHistory({ spoolId, spoolmanMode = false }: SpoolUsageH
               <span className="text-bambu-gray">({record.percent_used}%)</span>
               <span
                 className={STATUS_COLORS[record.status] || 'text-bambu-gray'}
-                title={record.status === 'ams_sync' ? t('inventory.usageStatusAmsSyncHint') : record.status === 'runout' ? t('inventory.usageStatusRunoutHint') : undefined}
+                data-hint={record.status === 'ams_sync' ? t('inventory.usageStatusAmsSyncHint') : record.status === 'runout' ? t('inventory.usageStatusRunoutHint') : undefined}
               >
                 {STATUS_LABEL_KEYS[record.status] ? t(STATUS_LABEL_KEYS[record.status]) : record.status}
               </span>
@@ -153,7 +153,7 @@ export function SpoolUsageHistory({ spoolId, spoolmanMode = false }: SpoolUsageH
                 type="button"
                 onClick={() => deleteRowMutation.mutate(record.id)}
                 disabled={deleteRowMutation.isPending}
-                title={deleteHint}
+                data-hint={deleteHint}
                 aria-label={deleteHint}
                 className="text-bambu-gray/40 hover:text-red-600 dark:hover:text-red-400 can-hover:opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity disabled:opacity-30"
               >

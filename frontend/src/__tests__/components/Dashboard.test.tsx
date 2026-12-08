@@ -5,7 +5,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
-import { render } from '../utils';
+import { render, getAllByHint } from '../utils';
 import { Dashboard, type DashboardWidget } from '../../components/Dashboard';
 
 const mockWidgets: DashboardWidget[] = [
@@ -98,7 +98,7 @@ describe('Dashboard', () => {
       render(<Dashboard widgets={mockWidgets} storageKey="test-dashboard" />);
 
       // Find and click the hide button for Widget One
-      const hideButtons = screen.getAllByTitle('Hide widget');
+      const hideButtons = getAllByHint('Hide widget');
       fireEvent.click(hideButtons[0]);
 
       await waitFor(() => {
@@ -144,7 +144,7 @@ describe('Dashboard', () => {
       render(<Dashboard widgets={mockWidgets} storageKey="test-dashboard" />);
 
       // Hide Widget One
-      const hideButtons = screen.getAllByTitle('Hide widget');
+      const hideButtons = getAllByHint('Hide widget');
       fireEvent.click(hideButtons[0]);
 
       await waitFor(() => {
@@ -182,13 +182,13 @@ describe('Dashboard', () => {
       render(<Dashboard widgets={mockWidgets} storageKey="test-dashboard" />);
 
       // Widget One starts at size 2, should cycle to 4
-      const sizeButtons = screen.getAllByTitle(/Size:/);
+      const sizeButtons = getAllByHint(/Size:/);
       fireEvent.click(sizeButtons[0]);
 
       // After click, size should change (verify by checking title updates)
       await waitFor(() => {
         // The button title should now show a different size
-        expect(screen.getAllByTitle(/Size:/)[0]).toBeInTheDocument();
+        expect(getAllByHint(/Size:/)[0]).toBeInTheDocument();
       });
     });
   });
@@ -198,7 +198,7 @@ describe('Dashboard', () => {
       render(<Dashboard widgets={mockWidgets} storageKey="test-dashboard-persist" />);
 
       // Hide a widget to trigger a layout change
-      const hideButtons = screen.getAllByTitle('Hide widget');
+      const hideButtons = getAllByHint('Hide widget');
       fireEvent.click(hideButtons[0]);
 
       await waitFor(() => {

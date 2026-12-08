@@ -85,7 +85,7 @@ export function DispatchNotesTable({
                   <td className="p-2 whitespace-nowrap">
                     {/* A restricted note does not open (WS-13 E13 O25): its code says why. */}
                     {note.restricted ? (
-                      <span title={t('stock.dispatchNote.restricted')}>{note.code}</span>
+                      <span data-hint={t('stock.dispatchNote.restricted')}>{note.code}</span>
                     ) : (
                       <Link to={`/stock/dispatch-notes/${note.id}`} className="text-bambu-green hover:underline">
                         {note.code}
@@ -115,7 +115,7 @@ export function DispatchNotesTable({
                         <SectionLink
                           to={`/projects/${note.project_id}`}
                           className="block max-w-[14rem] truncate hover:underline"
-                          title={note.order_external_id ? orderCodeLabel(t, note.order_code, note.order_external_id) : undefined}
+                          data-hint={note.order_external_id ? orderCodeLabel(t, note.order_code, note.order_external_id) : undefined}
                         >
                           {orderCodeLabel(t, note.order_code, note.order_external_id)}
                         </SectionLink>

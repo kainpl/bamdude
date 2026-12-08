@@ -31,8 +31,8 @@ describe('ArchiveEnergyFact', () => {
 
     const shown = screen.getByText(/0\.04/);
     expect(shown.textContent).toBe('≈ $0.04');
-    expect(shown.getAttribute('title')).toMatch(/0\.200 kWh/);
-    expect(shown.getAttribute('title')).toMatch(/97%/);
+    expect(shown.getAttribute('data-hint')).toMatch(/0\.200 kWh/);
+    expect(shown.getAttribute('data-hint')).toMatch(/97%/);
   });
 
   it('marks a recovered window as approximate', () => {
@@ -53,8 +53,8 @@ describe('ArchiveEnergyFact', () => {
       show(fact({ energy_kwh: 0.12, energy_cost: 0.03, energy_status: 'measured' }));
       show(fact({ energy_kwh: 0.2, energy_cost: 0.04, energy_status: 'estimated', energy_coverage: 0.97 }));
 
-      expect(screen.getByText(/0\.03/).getAttribute('title')).toMatch(/0\.120 кВт·год/);
-      expect(screen.getByText(/0\.04/).getAttribute('title')).toMatch(/0\.200 кВт·год/);
+      expect(screen.getByText(/0\.03/).getAttribute('data-hint')).toMatch(/0\.120 кВт·год/);
+      expect(screen.getByText(/0\.04/).getAttribute('data-hint')).toMatch(/0\.200 кВт·год/);
     } finally {
       await i18n.changeLanguage('en');
     }
@@ -64,20 +64,20 @@ describe('ArchiveEnergyFact', () => {
     show(fact({ energy_status: 'unavailable', energy_reason: 'source_changed' }));
 
     const shown = screen.getByText('Energy unknown');
-    expect(shown.closest('[title]')?.getAttribute('title')).toMatch(/reconfigured or replaced/);
+    expect(shown.closest('[data-hint]')?.getAttribute('data-hint')).toMatch(/reconfigured or replaced/);
     expect(screen.queryByText(/\$0/)).not.toBeInTheDocument();
   });
 
   it('says when the clock went back before the source began', () => {
     show(fact({ energy_status: 'unavailable', energy_reason: 'clock_before_source' }));
 
-    expect(screen.getByText('Energy unknown').closest('[title]')?.getAttribute('title')).toMatch(/clock went back/);
+    expect(screen.getByText('Energy unknown').closest('[data-hint]')?.getAttribute('data-hint')).toMatch(/clock went back/);
   });
 
   it('falls back to a general reason it does not know', () => {
     show(fact({ energy_status: 'unavailable', energy_reason: 'something_new' }));
 
-    expect(screen.getByText('Energy unknown').closest('[title]')?.getAttribute('title')).toMatch(
+    expect(screen.getByText('Energy unknown').closest('[data-hint]')?.getAttribute('data-hint')).toMatch(
       /no reliable energy figure/,
     );
   });

@@ -189,7 +189,7 @@ export function ScheduleOptionsPanel({
                 type="button"
                 onClick={openCalendar}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-bambu-gray hover:text-white"
-                title={t('printModal.openCalendar')}
+                aria-label={t('printModal.openCalendar')} data-hint={t('printModal.openCalendar')}
               >
                 <Calendar className="w-4 h-4" />
               </button>

@@ -78,7 +78,7 @@ describe('SlotPicker', () => {
     expect(entries[3]).toHaveTextContent('#FFFFFF80');
     for (const entry of entries.slice(1)) expect(within(entry).getByTestId('filament-swatch')).toBeInTheDocument();
     // A multi-colour spool is drawn with all its colours, not its base alone.
-    expect(within(entries[2]).getByTestId('filament-swatch').getAttribute('title')).toMatch(/FF0000.*FFFF00/i);
+    expect(within(entries[2]).getByTestId('filament-swatch').getAttribute('data-hint')).toMatch(/FF0000.*FFFF00/i);
     expect(within(entries[2]).getByLabelText('Same material and colour as the file asks for')).toBeInTheDocument();
     expect(within(entries[1]).queryByLabelText('Same material and colour as the file asks for')).toBeNull();
     expect(entries[1]).toHaveAttribute('aria-selected', 'true');

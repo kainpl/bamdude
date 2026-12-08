@@ -833,7 +833,7 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
               size="sm"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortOption)}
-              title="Sort files"
+              data-hint="Sort files"
               aria-label="Sort files"
             >
               {SORT_OPTIONS.map((option) => (
@@ -848,7 +848,7 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
             size="sm"
             onClick={() => refetch()}
             disabled={isLoading}
-            title={t('printerFiles.refresh')}
+            data-hint={t('printerFiles.refresh')}
             aria-label={t('printerFiles.refresh')}
           >
             <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
@@ -863,7 +863,7 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
               onClick={navigateUp}
               disabled={currentPath === '/'}
               className="p-1 rounded hover:bg-bambu-dark-tertiary disabled:opacity-50 disabled:cursor-not-allowed"
-              title="Go to parent folder"
+              data-hint="Go to parent folder"
               aria-label="Go to parent folder"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -949,7 +949,7 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
                                   setViewerFile({ path: file.path, name: file.name });
                                 }}
                                 className="p-1 rounded hover:bg-bambu-dark text-bambu-gray hover:text-bambu-green"
-                                title={t('fileManagerModal.threeView')}
+                                aria-label={t('fileManagerModal.threeView')} data-hint={t('fileManagerModal.threeView')}
                               >
                                 <Box className="w-4 h-4" />
                               </button>
@@ -1021,7 +1021,7 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
                 onClick={() => setShowClearConfirm(true)}
                 disabled={clearSdCardMutation.isPending}
                 className="flex items-center gap-1 text-xs text-red-700 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 transition-colors disabled:opacity-50"
-                title={t('printerFiles.clearSdCardHint')}
+                data-hint={t('printerFiles.clearSdCardHint')}
               >
                 {clearSdCardMutation.isPending ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -1046,7 +1046,7 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
               variant="secondary"
               disabled={importableSelectedPaths.length === 0 || importMutation.isPending}
               onClick={handleOpenImportDialog}
-              title={t('printerFiles.importToLibrary')}
+              data-hint={t('printerFiles.importToLibrary')}
             >
               {importMutation.isPending ? (
                 <Loader2 className="w-4 h-4 animate-spin" />

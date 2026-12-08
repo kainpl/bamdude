@@ -1085,7 +1085,7 @@ export function PlanBlock({
                 // A disabled button with no reason on it is a dead end. `overCap`
                 // is checked first because it names a row's number, which is the
                 // more specific of the two complaints.
-                title={
+                data-hint={
                   overCap
                     ? t('orders.plan.row.tooMany')
                     : splitOff

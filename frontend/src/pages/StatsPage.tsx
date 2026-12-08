@@ -109,7 +109,7 @@ function StatTiles({ items }: { items: StatTile[] }) {
   return (
     <div className="grid grid-cols-2 gap-4">
       {items.map((item) => (
-        <div key={item.label} className="flex items-start gap-3" title={item.tooltip}>
+        <div key={item.label} className="flex items-start gap-3" data-hint={item.tooltip}>
           <div className={`p-2 rounded-lg bg-bambu-dark ${item.color}`}>
             <item.icon className="w-5 h-5" />
           </div>
@@ -334,7 +334,7 @@ function SuccessRateWidget({
             <span className="text-sm text-white font-medium">{stats?.cancelled_prints || 0}</span>
           </div>
           {/* Attempts to START a print that ended — outside the rate above (D-R7). */}
-          <div className="flex items-center gap-2" title={t('stats.dispatchErrorsHint')}>
+          <div className="flex items-center gap-2" data-hint={t('stats.dispatchErrorsHint')}>
             <Unplug className="w-4 h-4 text-bambu-gray flex-shrink-0" />
             <span className="text-sm text-bambu-gray">{t('stats.dispatchErrors')}</span>
             <span className="text-sm text-white font-medium">{stats?.dispatch_failed_prints || 0}</span>
@@ -553,7 +553,7 @@ function HourlyHeatmap({ buckets, dateFrom, dateTo }: { buckets: AggregateBucket
                   key={hour}
                   className={`rounded-sm ${getColor(count)}`}
                   style={{ width: cellSize, height: cellSize }}
-                  title={`${day.label} ${hourLabels[hour]}: ${t('stats.printsCount', { count })}`}
+                  data-hint={`${day.label} ${hourLabels[hour]}: ${t('stats.printsCount', { count })}`}
                 />
               );
             })}
@@ -1332,7 +1332,7 @@ export function StatsPage() {
               showToast(t('stats.layoutReset'));
             }}
             disabled={!hasPermission('settings:update')}
-            title={!hasPermission('settings:update') ? t('stats.noPermissionResetLayout') : undefined}
+            data-hint={!hasPermission('settings:update') ? t('stats.noPermissionResetLayout') : undefined}
           >
             <RotateCcw className="w-4 h-4" />
             {t('stats.resetLayout')}
@@ -1342,7 +1342,7 @@ export function StatsPage() {
             variant="outline"
             onClick={handleRecalculateCosts}
             disabled={isRecalculating || !hasPermission('archives:update_all')}
-            title={!hasPermission('archives:update_all') ? t('stats.noPermissionRecalculate') : t('stats.recalculateCostsHint')}
+            data-hint={!hasPermission('archives:update_all') ? t('stats.noPermissionRecalculate') : t('stats.recalculateCostsHint')}
           >
             {isRecalculating ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -1356,7 +1356,7 @@ export function StatsPage() {
             variant="outline"
             onClick={() => setShowReprice(true)}
             disabled={!hasPermission('archives:update_all')}
-            title={!hasPermission('archives:update_all') ? t('stats.noPermissionRecalculate') : t('stats.repriceUsageHint')}
+            data-hint={!hasPermission('archives:update_all') ? t('stats.noPermissionRecalculate') : t('stats.repriceUsageHint')}
           >
             <Coins className="w-4 h-4" />
             {t('stats.repriceUsage')}

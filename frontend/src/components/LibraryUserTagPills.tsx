@@ -98,7 +98,7 @@ export function LibraryUserTagPills({ tags, selectedIds, onToggle }: Props) {
               key={tag.id}
               type="button"
               onClick={() => onToggle(tag.id)}
-              title={tag.name}
+              data-hint={tag.name}
               className={`text-xs px-2 py-0.5 rounded-full font-medium transition-colors inline-flex max-w-[14rem] items-center gap-1 ${
                 active
                   ? 'bg-bambu-green text-white'

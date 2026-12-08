@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '../utils';
+import { render, screen, fireEvent, waitFor, getByHint } from '../utils';
 import { FilamentHoverCard, EmptySlotHoverCard } from '../../components/FilamentHoverCard';
 import { setColorCatalog, __resetColorCatalogForTests } from '../../utils/colors';
 
@@ -300,7 +300,7 @@ describe('FilamentHoverCard', () => {
       vi.advanceTimersByTime(100);
       await waitFor(() => expect(screen.getByText('PLA Basic')).toBeInTheDocument());
 
-      fireEvent.click(screen.getByTitle('Configure Slot'));
+      fireEvent.click(getByHint('Configure Slot'));
 
       expect(onConfigure).toHaveBeenCalledTimes(1);
       await waitFor(() => expect(screen.queryByText('PLA Basic')).not.toBeInTheDocument());
@@ -320,7 +320,7 @@ describe('FilamentHoverCard', () => {
       // Re-enter queues an 80ms show timer; the dismiss must clear it, otherwise
       // the card pops back over the dialog it just opened.
       mouseEnter(result.container.firstElementChild as HTMLElement);
-      fireEvent.click(screen.getByTitle('Configure Slot'));
+      fireEvent.click(getByHint('Configure Slot'));
       vi.advanceTimersByTime(200);
 
       await waitFor(() => expect(screen.queryByText('PLA Basic')).not.toBeInTheDocument());

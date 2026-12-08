@@ -149,7 +149,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
             </Fact>
             <Fact label={t('fileDetails.hash')}>
               {hash ? (
-                <span title={hash} className="font-mono">
+                <span data-hint={hash} className="font-mono">
                   {hash.slice(0, SHORT_HASH)}
                 </span>
               ) : (

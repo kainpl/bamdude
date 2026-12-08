@@ -53,7 +53,7 @@ export function PlanUnsatisfiable({ lineId, productId, material, part, notSliced
       <button
         type="button"
         disabled
-        title={t('orders.plan.sliceReserved')}
+        data-hint={t('orders.plan.sliceReserved')}
         className="px-2 py-1 rounded border border-bambu-dark-tertiary text-bambu-gray opacity-50 cursor-not-allowed whitespace-nowrap"
       >
         {t('orders.plan.slice')}

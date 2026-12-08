@@ -142,7 +142,7 @@ describe('ProductCard anatomy (WS-13 E8 E01–E04)', () => {
   it('E02 the badges — the «Incomplete» reason in their title — sit above the overlay link', () => {
     mount({ status: 'ready', parts_count: 0 });
     const badge = screen.getByText('Incomplete');
-    expect(badge).toHaveAttribute('title');
+    expect(badge).toHaveAttribute('data-hint');
     expect(badge.closest('.z-10')).toBeTruthy();
   });
 });

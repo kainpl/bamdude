@@ -12,7 +12,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, getAllByHint } from '../utils';
 import { server } from '../mocks/server';
 import { FileManagerPage } from '../../pages/FileManagerPage';
 import type { Permission } from '../../api/client';
@@ -195,7 +195,7 @@ describe('the Move… dialog of a folder', () => {
     const dialog = await openMoveDialog('Spares');
 
     // Both what is being moved and a linked target keep their product mark.
-    expect(within(dialog).getAllByTitle('Lamp').length).toBeGreaterThanOrEqual(2);
+    expect(getAllByHint('Lamp', dialog).length).toBeGreaterThanOrEqual(2);
   });
 
   it('moves under the chosen folder and closes', async () => {
@@ -262,7 +262,7 @@ describe('who gets the Move… entry', () => {
 
     const entry = await screen.findByRole('button', { name: 'Move…' });
     expect(entry).toBeDisabled();
-    expect(entry).toHaveAttribute('title', 'An external folder and its subfolders cannot be moved.');
+    expect(entry).toHaveAttribute('data-hint', 'An external folder and its subfolders cannot be moved.');
   });
 
   it('explains the missing right', async () => {
@@ -273,7 +273,7 @@ describe('who gets the Move… entry', () => {
 
     const entry = await screen.findByRole('button', { name: 'Move…' });
     expect(entry).toBeDisabled();
-    expect(entry).toHaveAttribute('title', 'You do not have permission to move folders');
+    expect(entry).toHaveAttribute('data-hint', 'You do not have permission to move folders');
   });
 });
 

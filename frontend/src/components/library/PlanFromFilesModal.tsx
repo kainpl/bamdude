@@ -242,7 +242,7 @@ export function PlanFromFilesModal({ fileIds, onClose }: PlanFromFilesModalProps
                 <Button
                   onClick={() => create.mutate()}
                   disabled={!canCalculate || create.isPending}
-                  title={!canCalculate && !catalogMode ? t('orders.fromFiles.noTargets') : undefined}
+                  data-hint={!canCalculate && !catalogMode ? t('orders.fromFiles.noTargets') : undefined}
                 >
                   {create.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                   {t('orders.fromFiles.calculate')}

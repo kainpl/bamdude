@@ -242,7 +242,7 @@ export function InboxTab() {
                     {unread && (
                       <span
                         data-testid="unread-dot"
-                        title={t('notifications.center.inbox.unread')}
+                        data-hint={t('notifications.center.inbox.unread')}
                         className="w-2 h-2 rounded-full bg-bambu-green flex-shrink-0"
                       />
                     )}

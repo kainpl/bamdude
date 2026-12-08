@@ -119,7 +119,7 @@ export function PlugsPage() {
                     className="whitespace-nowrap"
                     onClick={() => setShowBulkPlugConfirm('on')}
                     disabled={bulkPlugActionMutation.isPending}
-                    title={t('settings.turnAllPlugsOn')}
+                    data-hint={t('settings.turnAllPlugsOn')}
                   >
                     {bulkPlugActionMutation.isPending ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -134,7 +134,7 @@ export function PlugsPage() {
                     className="whitespace-nowrap"
                     onClick={() => setShowBulkPlugConfirm('off')}
                     disabled={bulkPlugActionMutation.isPending}
-                    title={t('settings.turnAllPlugsOff')}
+                    data-hint={t('settings.turnAllPlugsOff')}
                   >
                     {bulkPlugActionMutation.isPending ? (
                       <Loader2 className="w-4 h-4 animate-spin" />

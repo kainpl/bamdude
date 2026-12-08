@@ -251,14 +251,14 @@ export function TagManagementModal({ onClose }: TagManagementModalProps) {
                       <button
                         onClick={() => startEdit(tag)}
                         className="p-1.5 rounded hover:bg-bambu-dark text-bambu-gray hover:text-white transition-colors"
-                        title="Rename tag"
+                        aria-label="Rename tag" data-hint="Rename tag"
                       >
                         <Pencil className="w-4 h-4" />
                       </button>
                       <button
                         onClick={() => confirmDelete(tag.name)}
                         className="p-1.5 rounded hover:bg-bambu-dark text-bambu-gray hover:text-red-700 dark:hover:text-red-400 transition-colors"
-                        title="Delete tag"
+                        aria-label="Delete tag" data-hint="Delete tag"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>

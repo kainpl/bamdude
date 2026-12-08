@@ -132,7 +132,7 @@ function FilamentChip({ row }: { row: Row }) {
     <span
       data-testid={needTestId(row.material, row.colour, 'filament-chip-')}
       data-short={String(short)}
-      title={tooltip}
+      data-hint={tooltip}
       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs tabular-nums ${
         short ? 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'border-bambu-dark-tertiary bg-bambu-dark text-bambu-gray-light'
       }`}

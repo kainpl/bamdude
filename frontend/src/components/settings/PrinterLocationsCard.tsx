@@ -162,7 +162,7 @@ export function PrinterLocationsCard() {
                 onBlur={() => commitRename(loc.id, loc.name)}
               />
             ) : (
-              <span className="block text-white truncate" title={loc.path}>
+              <span className="block text-white truncate" data-hint={loc.path}>
                 {loc.name}
               </span>
             )}
@@ -227,7 +227,7 @@ export function PrinterLocationsCard() {
                   setEditingName(loc.name);
                 }}
                 className="p-1.5 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary rounded"
-                title={t('common.edit')}
+                aria-label={t('common.edit')} data-hint={t('common.edit')}
               >
                 <Pencil className="w-4 h-4" />
               </button>
@@ -235,7 +235,7 @@ export function PrinterLocationsCard() {
                 type="button"
                 onClick={() => remove.mutate(loc.id)}
                 className="p-1.5 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 hover:bg-bambu-dark-tertiary rounded"
-                title={t('common.delete')}
+                aria-label={t('common.delete')} data-hint={t('common.delete')}
               >
                 <Trash2 className="w-4 h-4" />
               </button>

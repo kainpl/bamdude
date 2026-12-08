@@ -18,7 +18,7 @@ export function ForecastHint({ forecast, className = '' }: { forecast: Pick<Orde
   if (forecast.assumptions.length === 0) return null;
   const title = `${t('farmForecast.assumptionsTitle')} ${forecast.assumptions.map((a) => t(`farmForecast.assumptions.${a}`, a)).join(', ')}`;
   return (
-    <span className={`inline-flex align-text-bottom ${className}`} title={title} aria-label={title}>
+    <span className={`inline-flex align-text-bottom ${className}`} data-hint={title} aria-label={title}>
       <Info className="w-3.5 h-3.5 text-bambu-gray" aria-hidden="true" />
     </span>
   );

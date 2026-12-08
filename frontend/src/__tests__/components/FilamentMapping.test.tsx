@@ -12,7 +12,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { screen, waitFor, cleanup, fireEvent } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, findByHint, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { FilamentMapping } from '../../components/PrintModal/FilamentMapping';
 import type { PrinterRoutingChannel, PrinterStatus } from '../../api/client';
@@ -281,7 +281,7 @@ describe('FilamentMapping — FTS routing', () => {
       />,
     );
     await waitFor(() => expect(screen.getAllByText(/Color mismatch/i)).toHaveLength(2));
-    expect(screen.getByTitle(/Color mismatch/i)).toBeInTheDocument();
+    expect(getByHint(/Color mismatch/i)).toBeInTheDocument();
     expect(document.querySelector('[data-slot-picker]')?.getAttribute('data-value')).toBe('');
   });
 
@@ -301,7 +301,7 @@ describe('FilamentMapping — FTS routing', () => {
       />,
     );
     await waitFor(() => expect(screen.getAllByText(/filament variant does not match/i)).toHaveLength(2));
-    expect(screen.getByTitle(/filament variant does not match/i)).toBeInTheDocument();
+    expect(getByHint(/filament variant does not match/i)).toBeInTheDocument();
     expect(screen.queryByText(/type not found/i)).not.toBeInTheDocument();
   });
 
@@ -398,7 +398,7 @@ describe('FilamentMapping — FTS routing', () => {
     // the generic "Black" bucket; check the title attr on the colour
     // circle's parent span.
     await waitFor(() => {
-      const swatch = screen.getByTitle(/Required: Bambu PLA Matte - Charcoal/);
+      const swatch = getByHint(/Required: Bambu PLA Matte - Charcoal/);
       expect(swatch).toBeInTheDocument();
     });
   });
@@ -442,7 +442,7 @@ describe('FilamentMapping — FTS routing', () => {
     // point of truncating is that you cannot read the rest.
     const name = await screen.findByText('Polymaker PolyTerra PLA Matte Charcoal Black');
     expect(name.className).toContain('truncate');
-    expect(name).toHaveAttribute('title', 'Polymaker PolyTerra PLA Matte Charcoal Black');
+    expect(name).toHaveAttribute('data-hint', 'Polymaker PolyTerra PLA Matte Charcoal Black');
 
     // Separate siblings, so the name shrinking cannot take the grams with it.
     expect(name).not.toBe(grams);
@@ -565,7 +565,7 @@ describe('FilamentMapping — the slot picker', () => {
 
   it('names the chosen slot with its swatch and hex, and marks the slot of the file\'s own colour', async () => {
     renderMapping();
-    const picker = await screen.findByTitle('Auto-matched');
+    const picker = await findByHint('Auto-matched');
     await waitFor(() => expect(picker).toHaveAttribute('data-value', '1'));
     // The row: the auto-matched green PETG, drawn and spelled out.
     expect(picker).toHaveTextContent('#00FF00');
@@ -581,7 +581,7 @@ describe('FilamentMapping — the slot picker', () => {
 
   it('puts the picker on a line of its own on a phone held upright', async () => {
     renderMapping();
-    const picker = await screen.findByTitle('Auto-matched');
+    const picker = await findByHint('Auto-matched');
     const row = screen.getByTestId('filament-mapping-row');
     // Three columns and two lines below `sm`; the single five-column line from `sm` up.
     expect(row).toHaveClass('grid-cols-[16px_minmax(0,1fr)_16px]', 'sm:grid-cols-[16px_minmax(70px,1fr)_auto_2fr_16px]');

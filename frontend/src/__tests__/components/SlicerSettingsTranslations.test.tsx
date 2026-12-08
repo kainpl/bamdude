@@ -47,7 +47,7 @@ describe('OrcaSlicer parameter translations', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Експертний' }));
     expect(screen.getByText('Ширина лінії')).toBeInTheDocument();
     const row = layer.closest('.group')!;
-    expect(row).toHaveAttribute('title', translations[schema.layer_height.tooltip]);
+    expect(row).toHaveAttribute('data-hint', translations[schema.layer_height.tooltip]);
     expect(within(row as HTMLElement).getByText('мм')).toBeInTheDocument();
     const seam = screen.getByLabelText('Розташування шва');
     expect(within(seam).getByRole('option', { name: 'Вирівняне' })).toHaveValue('aligned');
@@ -97,8 +97,8 @@ describe('OrcaSlicer parameter translations', () => {
     expect(screen.getByLabelText('Кут решітки 2').id).toContain('lateral_lattice_angle_2');
     fireEvent.change(search, { target: { value: 'fuzzy_skin_mode' } });
     const field = screen.getByLabelText(translations[schema.fuzzy_skin_mode.label]);
-    expect(field.closest('.group')).toHaveAttribute('title', translations[schema.fuzzy_skin_mode.tooltip]);
-    expect(field.closest('.group')?.getAttribute('title')).toContain('Режим утворення ворсистої поверхні');
-    expect(field.closest('.group')?.getAttribute('title')).toContain('Flow::spacing()');
+    expect(field.closest('.group')).toHaveAttribute('data-hint', translations[schema.fuzzy_skin_mode.tooltip]);
+    expect(field.closest('.group')?.getAttribute('data-hint')).toContain('Режим утворення ворсистої поверхні');
+    expect(field.closest('.group')?.getAttribute('data-hint')).toContain('Flow::spacing()');
   });
 });

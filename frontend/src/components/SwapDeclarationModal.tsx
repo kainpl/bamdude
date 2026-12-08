@@ -238,7 +238,7 @@ export function SwapDeclarationModal({ kind, id, name, canDeclare, onClose }: Sw
             <dt className="text-bambu-gray">{t('swapDeclaration.size')}</dt>
             <dd className="text-white">{formatFileSize(read.size_bytes)}</dd>
             <dt className="text-bambu-gray">{t('swapDeclaration.hash')}</dt>
-            <dd className="text-white font-mono" title={read.sha256}>
+            <dd className="text-white font-mono" data-hint={read.sha256}>
               {read.sha256.slice(0, 12)}…
             </dd>
             <dt className="text-bambu-gray">{t('swapDeclaration.currentLabel')}</dt>

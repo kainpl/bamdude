@@ -8,8 +8,7 @@
  * the printer back on.
  */
 import { describe, it, expect } from 'vitest';
-import { screen } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findByHint } from '../utils';
 import { PrintersPage } from '../../pages/PrintersPage';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -37,11 +36,11 @@ function renderWith(size: '1' | '3') {
 describe('PrintersPage — Clear plate on a switched-off printer', () => {
   it('is offered on the expanded card', async () => {
     renderWith('3');
-    expect(await screen.findByTitle('Mark plate as cleared', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await findByHint('Mark plate as cleared', undefined, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it('is offered on the compact card', async () => {
     renderWith('1');
-    expect(await screen.findByTitle('Mark plate as cleared', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await findByHint('Mark plate as cleared', undefined, { timeout: 5000 })).toBeInTheDocument();
   });
 });

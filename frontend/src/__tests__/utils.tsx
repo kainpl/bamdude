@@ -4,7 +4,7 @@
 
 import React from 'react';
 import { render, waitFor } from '@testing-library/react';
-import type { RenderOptions } from '@testing-library/react';
+import type { RenderOptions, waitForOptions } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router';
 import { ThemeProvider } from '../contexts/ThemeContext';
@@ -114,10 +114,10 @@ export function getByHint(match: string | RegExp, within?: ParentNode): HTMLElem
   return found[0];
 }
 
-export function findByHint(match: string | RegExp, within?: ParentNode): Promise<HTMLElement> {
-  return waitFor(() => getByHint(match, within));
+export function findByHint(match: string | RegExp, within?: ParentNode, options?: waitForOptions): Promise<HTMLElement> {
+  return waitFor(() => getByHint(match, within), options);
 }
 
-export function findAllByHint(match: string | RegExp, within?: ParentNode): Promise<HTMLElement[]> {
-  return waitFor(() => getAllByHint(match, within));
+export function findAllByHint(match: string | RegExp, within?: ParentNode, options?: waitForOptions): Promise<HTMLElement[]> {
+  return waitFor(() => getAllByHint(match, within), options);
 }

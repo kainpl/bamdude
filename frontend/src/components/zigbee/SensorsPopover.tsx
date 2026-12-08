@@ -123,7 +123,7 @@ function SensorRow({ sensor, onChart }: { sensor: ZigbeeSensor; onChart: () => v
                   className={`inline-flex items-center gap-1 text-xs ${
                     reading.stale ? 'text-bambu-gray' : 'text-white'
                   }`}
-                  title={`${t(`settings.zigbee.measurement.${key}`, { defaultValue: key })}: ${formatRelativeTime(
+                  data-hint={`${t(`settings.zigbee.measurement.${key}`, { defaultValue: key })}: ${formatRelativeTime(
                     reading.last_report_at,
                     'system',
                     t,

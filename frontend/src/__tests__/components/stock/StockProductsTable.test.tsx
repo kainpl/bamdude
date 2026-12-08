@@ -184,7 +184,7 @@ describe('StockProductsTable', () => {
     const rows = within(details).getAllByRole('row').slice(1);
     expect(rows.map((r) => r.querySelector('td')?.textContent)).toEqual(['lid', 'shadevariant', 'spare clip']);
     // Bound in two groups: the chip names both, values by a comma (spec product-part-variant-combinations).
-    expect(within(rows[1]).getByText('variant')).toHaveAttribute('title', 'Shade: Large, Huge · Mount: wall');
+    expect(within(rows[1]).getByText('variant')).toHaveAttribute('data-hint', 'Shade: Large, Huge · Mount: wall');
     expect(within(rows[0]).getByText('× 1')).toBeInTheDocument();
     expect(within(rows[1]).getByText('× 2')).toBeInTheDocument();
     expect(within(rows[2]).getByText('Out of kit')).toBeInTheDocument();

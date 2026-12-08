@@ -353,7 +353,7 @@ export function PdfPreviewModal({ fileId, title, fileSize, onClose, onDownload }
         onClick={() => zoomTo(zoomStep(scale, -1))}
         disabled={scale <= MIN_SCALE}
         aria-label={t('filePreview.zoomOut')}
-        title={t('filePreview.zoomOut')}
+        data-hint={t('filePreview.zoomOut')}
       >
         <ZoomOut className="h-5 w-5" />
       </button>
@@ -366,7 +366,7 @@ export function PdfPreviewModal({ fileId, title, fileSize, onClose, onDownload }
         onClick={() => zoomTo(zoomStep(scale, 1))}
         disabled={scale >= MAX_SCALE}
         aria-label={t('filePreview.zoomIn')}
-        title={t('filePreview.zoomIn')}
+        data-hint={t('filePreview.zoomIn')}
       >
         <ZoomIn className="h-5 w-5" />
       </button>
@@ -376,7 +376,7 @@ export function PdfPreviewModal({ fileId, title, fileSize, onClose, onDownload }
         onClick={() => zoomTo('width')}
         aria-pressed={mode === 'width'}
         aria-label={t('filePreview.pdf.fitWidth')}
-        title={t('filePreview.pdf.fitWidth')}
+        data-hint={t('filePreview.pdf.fitWidth')}
       >
         <MoveHorizontal className="h-5 w-5" />
       </button>
@@ -386,7 +386,7 @@ export function PdfPreviewModal({ fileId, title, fileSize, onClose, onDownload }
         onClick={() => zoomTo('page')}
         aria-pressed={mode === 'page'}
         aria-label={t('filePreview.pdf.fitPage')}
-        title={t('filePreview.pdf.fitPage')}
+        data-hint={t('filePreview.pdf.fitPage')}
       >
         <RectangleVertical className="h-5 w-5" />
       </button>
@@ -454,7 +454,7 @@ export function PdfPreviewModal({ fileId, title, fileSize, onClose, onDownload }
             onClick={() => goTo(page - 1)}
             disabled={page <= 1}
             aria-label={t('filePreview.pdf.previousPage')}
-            title={t('filePreview.pdf.previousPage')}
+            data-hint={t('filePreview.pdf.previousPage')}
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -477,7 +477,7 @@ export function PdfPreviewModal({ fileId, title, fileSize, onClose, onDownload }
             onClick={() => goTo(page + 1)}
             disabled={page >= pageCount}
             aria-label={t('filePreview.pdf.nextPage')}
-            title={t('filePreview.pdf.nextPage')}
+            data-hint={t('filePreview.pdf.nextPage')}
           >
             <ChevronRight className="h-5 w-5" />
           </button>

@@ -510,7 +510,7 @@ export function LabelTemplateEditor() {
                     variant="secondary"
                     onClick={() => setConfirmingDelete(true)}
                     disabled={remove.isPending}
-                    title={t('common.delete')}
+                    data-hint={t('common.delete')}
                     aria-label={t('common.delete')}
                   >
                     <Trash2 className="w-4 h-4 text-red-600 dark:text-red-400" />

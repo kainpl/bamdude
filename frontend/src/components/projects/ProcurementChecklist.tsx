@@ -162,7 +162,7 @@ export function ProcurementChecklist({ order, canEdit }: ProcurementChecklistPro
                           target="_blank"
                           rel="noopener noreferrer"
                           aria-label={t('orders.procurement.openSupplier', { name: row.name })}
-                          title={t('orders.procurement.openSupplier', { name: row.name })}
+                          data-hint={t('orders.procurement.openSupplier', { name: row.name })}
                           className="ml-1.5 inline-flex align-[-2px] text-bambu-gray hover:text-white"
                         >
                           <ExternalLink className="w-3.5 h-3.5" aria-hidden />

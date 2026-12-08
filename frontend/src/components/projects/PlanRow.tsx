@@ -166,7 +166,7 @@ export function PlanRow({
               data-testid={`plan-row-${lineId}-${row.plate_id}-file`}
               aria-label={t('orders.plan.row.file')}
               // The title keeps the shortened name readable in full.
-              title={optionLabel(plate, hiddenLabel)}
+              data-hint={optionLabel(plate, hiddenLabel)}
               value={plate.plate_id}
               onChange={(e) => onChoose(Number(e.currentTarget.value))}
             >
@@ -207,7 +207,7 @@ export function PlanRow({
               data-testid={`plan-row-${lineId}-${row.plate_id}-dec`}
               className={step}
               aria-label={t('orders.plan.row.decrease')}
-              title={atZero ? t('orders.plan.row.atZero') : undefined}
+              data-hint={atZero ? t('orders.plan.row.atZero') : undefined}
               disabled={atZero}
               onClick={() => onCount(count - 1)}
             >
@@ -267,7 +267,7 @@ export function PlanRow({
                 className="whitespace-nowrap"
                 data-testid={`plan-row-${lineId}-${row.plate_id}-queue`}
                 disabled={busy || atZero || tooMany || splitOff}
-                title={
+                data-hint={
                   tooMany
                     ? t('orders.plan.row.tooMany')
                     : atZero

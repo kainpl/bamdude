@@ -305,7 +305,7 @@ export function LogViewer() {
                         <span className="shrink-0">
                           <LevelIcon level={log.level} />
                         </span>
-                        <span className="text-purple-400/80 shrink-0 max-w-[200px] truncate" title={log.logger_name}>
+                        <span className="text-purple-400/80 shrink-0 max-w-[200px] truncate" data-hint={log.logger_name}>
                           [{log.logger_name}]
                         </span>
                         <span

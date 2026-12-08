@@ -240,7 +240,7 @@ describe('CompositionTab', () => {
       expect(within(row(1)).getByText('body_v2')).toBeInTheDocument();
       // A zero: out of the kit (a shelf) or not counted (marked) — never an empty cell.
       expect(within(row(2)).getByText('out of kit')).toBeInTheDocument();
-      expect(within(row(2)).getByText('Cork')).toHaveAttribute('title', 'Lid type: Cork');
+      expect(within(row(2)).getByText('Cork')).toHaveAttribute('data-hint', 'Lid type: Cork');
       expect(within(row(3)).getByText('not counted')).toBeInTheDocument();
     });
 
@@ -264,7 +264,7 @@ describe('CompositionTab', () => {
         parts: [part({ id: 1, name: 'Cap', variant_option_ids: [11, 21, 22] })],
       } as unknown as Product;
       render(<Host product={twoGroups} />);
-      expect(within(row(1)).getByText('Cork · 400, 600')).toHaveAttribute('title', 'Lid type: Cork · Weight: 400, 600');
+      expect(within(row(1)).getByText('Cork · 400, 600')).toHaveAttribute('data-hint', 'Lid type: Cork · Weight: 400, 600');
     });
 
     it('the sources: a model chip and «pl. N · ×Y» each, in the server’s order; a hidden file says so', async () => {
@@ -272,10 +272,10 @@ describe('CompositionTab', () => {
       const cells = await within(row(1)).findAllByTestId('part-source');
       expect(cells).toHaveLength(2);
       expect(cells[0]).toHaveTextContent(/^X1Cpl\. 2 · ×2$/);
-      expect(cells[0]).toHaveAttribute('title', 'body.3mf');
+      expect(cells[0]).toHaveAttribute('data-hint', 'body.3mf');
       // Drawn the same, without a file name — and it says why.
       expect(cells[1]).toHaveTextContent(/^P1Spl\. 1 · ×1/);
-      expect(cells[1]).toHaveAttribute('title', 'in a file you cannot see');
+      expect(cells[1]).toHaveAttribute('data-hint', 'in a file you cannot see');
       expect(within(cells[1]).getByText('in a file you cannot see')).toBeInTheDocument();
     });
 
@@ -295,7 +295,7 @@ describe('CompositionTab', () => {
       const cells = await within(row(1)).findAllByTestId('part-source');
       expect(cells).toHaveLength(2);
       expect(cells[0]).toHaveTextContent(/^X1Cpl\. 2 · ×2 · 3 files$/);
-      expect(cells[0]).toHaveAttribute('title', 'a.3mf, b.3mf, c.3mf');
+      expect(cells[0]).toHaveAttribute('data-hint', 'a.3mf, b.3mf, c.3mf');
       expect(cells[1]).toHaveTextContent(/^P1Spl\. 1 · ×1/);
     });
 

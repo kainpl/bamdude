@@ -412,14 +412,14 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
               <button
                 onClick={() => setShowDiagnostic(true)}
                 className="p-1.5 text-bambu-gray hover:text-bambu-green transition-colors flex-shrink-0"
-                title={t('vpDiagnostic.runButton')}
+                aria-label={t('vpDiagnostic.runButton')} data-hint={t('vpDiagnostic.runButton')}
               >
                 <Stethoscope className="w-4 h-4" />
               </button>
               <button
                 onClick={() => setShowDeleteConfirm(true)}
                 className="p-1.5 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 transition-colors"
-                title={t('common.delete')}
+                aria-label={t('common.delete')} data-hint={t('common.delete')}
               >
                 <Trash2 className="w-4 h-4" />
               </button>
@@ -859,7 +859,7 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
                         type="button"
                         onClick={handleClearTargetPrinter}
                         disabled={pendingAction === 'targetPrinter'}
-                        title={t('virtualPrinter.targetPrinter.clear')}
+                        aria-label={t('virtualPrinter.targetPrinter.clear')} data-hint={t('virtualPrinter.targetPrinter.clear')}
                         className="p-1.5 rounded-md border border-bambu-dark-tertiary hover:border-bambu-gray text-bambu-gray hover:text-white transition-colors disabled:opacity-50"
                       >
                         <X className="w-4 h-4" />
@@ -950,7 +950,7 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
                             showToast(t('virtualPrinter.tailscale.copyFailed'), 'error');
                           }
                         }}
-                        title={t('virtualPrinter.tailscale.copyIp')}
+                        aria-label={t('virtualPrinter.tailscale.copyIp')} data-hint={t('virtualPrinter.tailscale.copyIp')}
                         className="p-1 rounded hover:bg-bambu-dark-tertiary text-bambu-gray hover:text-white transition-colors"
                       >
                         <Copy className="w-3.5 h-3.5" />
@@ -969,7 +969,7 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
                             showToast(t('virtualPrinter.tailscale.copyFailed'), 'error');
                           }
                         }}
-                        title={t('virtualPrinter.tailscale.copyHostname')}
+                        aria-label={t('virtualPrinter.tailscale.copyHostname')} data-hint={t('virtualPrinter.tailscale.copyHostname')}
                         className="p-1 rounded hover:bg-bambu-dark-tertiary text-bambu-gray hover:text-white transition-colors"
                       >
                         <Copy className="w-3.5 h-3.5" />
@@ -995,7 +995,7 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
                 {localRemoteInterfaceIp ? (
                   <span className="flex items-center gap-1 text-xs text-green-700 dark:text-green-400"><Check className="w-3 h-3" /></span>
                 ) : (
-                  <span className="flex items-center gap-1 text-xs text-bambu-gray" title={t('virtualPrinter.remoteInterface.optional')}><Info className="w-3 h-3" /></span>
+                  <span className="flex items-center gap-1 text-xs text-bambu-gray" data-hint={t('virtualPrinter.remoteInterface.optional')}><Info className="w-3 h-3" /></span>
                 )}
               </div>
               <Select

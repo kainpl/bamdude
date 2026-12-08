@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { render } from '../utils';
+import { render, queryByHint, getByHint } from '../utils';
 import { supportApi } from '../../api/client';
 import { LogArchivesPanel } from '../../components/LogArchivesPanel';
 
@@ -20,7 +20,7 @@ describe('LogArchivesPanel', () => {
     render(<LogArchivesPanel />);
     expect(await screen.findByText('bamdude.log')).toBeInTheDocument();
     expect(screen.getByText('Current')).toBeInTheDocument();
-    expect(screen.queryByTitle('Delete')).not.toBeInTheDocument();
+    expect(queryByHint('Delete')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Download' }));
     expect(supportApi.downloadLogArchive).toHaveBeenCalledWith('bamdude.log');
     expect(supportApi.deleteLogArchive).not.toHaveBeenCalled();
@@ -36,7 +36,7 @@ describe('LogArchivesPanel', () => {
     const archiveRow = within(rows[2]);
     await user.click(archiveRow.getByRole('button', { name: 'Download' }));
     expect(supportApi.downloadLogArchive).toHaveBeenCalledWith(archive.filename);
-    await user.click(archiveRow.getByTitle('Delete'));
+    await user.click(getByHint('Delete', rows[2]));
     expect(supportApi.deleteLogArchive).not.toHaveBeenCalled();
     await user.click(archiveRow.getByRole('button', { name: 'Confirm' }));
     expect(supportApi.deleteLogArchive).toHaveBeenCalledWith(archive.filename);

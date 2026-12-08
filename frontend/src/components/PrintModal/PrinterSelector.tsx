@@ -139,13 +139,13 @@ function InlineMappingEditor({
           key={idx}
           className="grid items-center gap-2 text-xs grid-cols-[16px_minmax(0,1fr)_16px] sm:grid-cols-[16px_minmax(70px,1fr)_auto_2fr_16px]"
         >
-          <span title={t('printModal.requiredFilament', { type: req.type, color: getColorName(req.color) })}>
+          <span data-hint={t('printModal.requiredFilament', { type: req.type, color: getColorName(req.color) })}>
             <Circle className="w-3 h-3" fill={req.color} stroke={req.color} />
           </span>
           {/* Only the name truncates; the grams are pinned so they cannot clip
               on narrow widths (#2669) — same rule as FilamentMapping. */}
           <span className="text-white flex items-center gap-1 min-w-0">
-            <span className="truncate min-w-0" title={req.type}>{req.type}</span>
+            <span className="truncate min-w-0" data-hint={req.type}>{req.type}</span>
             <span className="text-bambu-gray shrink-0 whitespace-nowrap">({req.used_grams}g)</span>
           </span>
           <span className="text-bambu-gray max-sm:hidden">→</span>
@@ -190,15 +190,15 @@ function InlineMappingEditor({
           {status === 'match' ? (
             <Check className="w-3 h-3 text-bambu-green max-sm:col-start-3 max-sm:row-start-1" />
           ) : status === 'type_only' ? (
-            <span className="max-sm:col-start-3 max-sm:row-start-1" title={t('printModal.sameTypeDifferentColor')}>
+            <span className="max-sm:col-start-3 max-sm:row-start-1" data-hint={t('printModal.sameTypeDifferentColor')}>
               <AlertTriangle className="w-3 h-3 text-yellow-600 dark:text-yellow-400" />
             </span>
           ) : status === 'unverified' ? (
-            <span className="max-sm:col-start-3 max-sm:row-start-1" title={t('filamentRouting.channelUnverified')}>
+            <span className="max-sm:col-start-3 max-sm:row-start-1" data-hint={t('filamentRouting.channelUnverified')}>
               <Circle className="w-3 h-3 text-bambu-gray" />
             </span>
           ) : (
-            <span className="max-sm:col-start-3 max-sm:row-start-1" title={printerResult.routingReason || t('printModal.filamentTypeNotLoaded')}>
+            <span className="max-sm:col-start-3 max-sm:row-start-1" data-hint={printerResult.routingReason || t('printModal.filamentTypeNotLoaded')}>
               <AlertTriangle className="w-3 h-3 text-orange-600 dark:text-orange-400" />
             </span>
           )}
@@ -473,7 +473,7 @@ export function PrinterSelector({
               {pausedQueueIds.has(printer.id) && (
                 <span
                   className="text-xs px-2 py-0.5 rounded-full whitespace-nowrap bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-400"
-                  title={t('printModal.queuePausedHint')}
+                  data-hint={t('printModal.queuePausedHint')}
                 >
                   {t('printModal.queuePaused')}
                 </span>

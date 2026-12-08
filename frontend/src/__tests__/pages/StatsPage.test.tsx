@@ -4,7 +4,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findAllByHint, getAllByHint, queryAllByHint } from '../utils';
 import { StatsPage } from '../../pages/StatsPage';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -651,8 +651,8 @@ describe('in Ukrainian', () => {
   it('labels the widget controls in Ukrainian', async () => {
     render(<StatsPage />);
 
-    expect((await screen.findAllByTitle('Сховати віджет')).length).toBeGreaterThan(0);
-    expect(screen.getAllByTitle('Перетягніть, щоб змінити порядок').length).toBeGreaterThan(0);
-    expect(screen.queryAllByTitle('Hide widget')).toHaveLength(0);
+    expect((await findAllByHint('Сховати віджет')).length).toBeGreaterThan(0);
+    expect(getAllByHint('Перетягніть, щоб змінити порядок').length).toBeGreaterThan(0);
+    expect(queryAllByHint('Hide widget')).toHaveLength(0);
   });
 });

@@ -162,7 +162,7 @@ export function SpoolDisplayNameSettings() {
                   key={ph.key}
                   type="button"
                   onClick={() => insertPlaceholder(ph.key)}
-                  title={ph.description}
+                  data-hint={ph.description}
                   className="text-left px-3 py-2 rounded-lg bg-bambu-dark border border-bambu-dark-tertiary hover:border-bambu-green transition-colors group"
                 >
                   <div className="flex items-baseline justify-between gap-2">

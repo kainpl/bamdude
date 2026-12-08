@@ -102,7 +102,7 @@ describe('product row parts', () => {
     r2.unmount();
     render(<ProductMaterials product={product()} variant="card" />);
     const swatch = screen.getByTestId('product-materials').querySelector('[data-swatch]') as HTMLElement;
-    expect(swatch).toHaveAttribute('title', 'Charcoal');
+    expect(swatch).toHaveAttribute('data-hint', 'Charcoal');
     expect(screen.getByTestId('product-materials')).not.toHaveTextContent('Charcoal');
   });
 

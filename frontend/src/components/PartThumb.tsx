@@ -209,7 +209,7 @@ function ThumbFrame({ state, src, zoomSrc, name, kind, size, zoom }: FrameProps)
           data-mat={mat ?? undefined}
           role={pendingLabel ? 'img' : undefined}
           aria-label={pendingLabel}
-          title={pendingLabel}
+          data-hint={pendingLabel}
           aria-hidden={state === 'none' ? true : undefined}
         >
           {body}

@@ -306,7 +306,7 @@ export function LibraryFilePhotos({ fileId, canEdit, dropZoneRef, onBusyChange }
                       type="button"
                       onClick={() => setConfirming(photo.id)}
                       aria-label={t('fileDetails.photos.delete')}
-                      title={t('fileDetails.photos.delete')}
+                      data-hint={t('fileDetails.photos.delete')}
                       className="absolute right-1 top-1 rounded-md bg-black/60 p-1.5 text-white transition-colors hover:bg-red-600"
                     >
                       <Trash2 className="h-4 w-4" />

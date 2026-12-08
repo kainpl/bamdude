@@ -16,7 +16,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, findByHint } from '../utils';
 import { server } from '../mocks/server';
 import { ForecastPanel } from '../../components/ForecastPanel';
 
@@ -190,7 +190,7 @@ describe('ForecastPanel in Spoolman mode', () => {
     await screen.findByText('Bambu Lab PETG HF Orange');
 
     fireEvent.click(await screen.findByText('Shopping List'));
-    const received = await screen.findByTitle('Mark as received - adds spools to Stock inventory');
+    const received = await findByHint('Mark as received - adds spools to Stock inventory');
     await waitFor(() => expect(received).toBeEnabled());
     fireEvent.click(received);
 

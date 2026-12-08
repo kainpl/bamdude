@@ -169,7 +169,7 @@ export function TimelapseViewer({
                 <button
                   onClick={skipBackward}
                   className="p-2 hover:bg-bambu-dark-tertiary rounded-lg transition-colors"
-                  title="Skip back 5s"
+                  aria-label="Skip back 5s" data-hint="Skip back 5s"
                 >
                   <SkipBack className="w-5 h-5 text-bambu-gray" />
                 </button>
@@ -186,7 +186,7 @@ export function TimelapseViewer({
                 <button
                   onClick={skipForward}
                   className="p-2 hover:bg-bambu-dark-tertiary rounded-lg transition-colors"
-                  title="Skip forward 5s"
+                  aria-label="Skip forward 5s" data-hint="Skip forward 5s"
                 >
                   <SkipForward className="w-5 h-5 text-bambu-gray" />
                 </button>

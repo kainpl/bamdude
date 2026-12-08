@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, findByHint, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { PrintersPage } from '../../pages/PrintersPage';
 
@@ -65,7 +65,7 @@ describe('PrintersPage — a parked drying timer', () => {
     mount([standard(PARKED)]);
     const bar = await screen.findByTestId('ams-drying-parked-0');
     expect(within(bar).getByText('Drying not running')).toBeInTheDocument();
-    expect(bar.getAttribute('title')).toMatch(/holds a drying timer/);
+    expect(bar.getAttribute('data-hint')).toMatch(/holds a drying timer/);
     expect(within(bar).getByText('PLA @ 45°C')).toBeInTheDocument();
     expect(screen.queryByText(/12h 0m/)).not.toBeInTheDocument();
     expect(screen.queryByText('Drying')).not.toBeInTheDocument();
@@ -74,7 +74,7 @@ describe('PrintersPage — a parked drying timer', () => {
   it('the timer can still be taken off', async () => {
     const posted = mount([standard(PARKED)]);
     const bar = await screen.findByTestId('ams-drying-parked-0');
-    fireEvent.click(within(bar).getByTitle('Stop Drying'));
+    fireEvent.click(getByHint('Stop Drying', bar));
     await waitFor(() => expect(posted).toEqual(['stop']));
   });
 
@@ -82,7 +82,7 @@ describe('PrintersPage — a parked drying timer', () => {
     mount([ht(PARKED)]);
     const bar = await screen.findByTestId('ams-drying-parked-128');
     expect(within(bar).getByText('Drying not running')).toBeInTheDocument();
-    expect(within(bar).getByTitle('Stop Drying')).toBeInTheDocument();
+    expect(getByHint('Stop Drying', bar)).toBeInTheDocument();
     expect(screen.queryByText(/12h 0m/)).not.toBeInTheDocument();
   });
 
@@ -94,7 +94,7 @@ describe('PrintersPage — a parked drying timer', () => {
 
   it('the popover treats a parked unit as not drying: "Now" starts and replaces the timer', async () => {
     const posted = mount([standard(PARKED)]);
-    fireEvent.click(await screen.findByTitle('Start Drying'));
+    fireEvent.click(await findByHint('Start Drying'));
     const popover = await screen.findByTestId('ams-drying-popover');
     expect(within(popover).getByRole('button', { name: 'Now' })).not.toBeDisabled();
     fireEvent.click(within(popover).getByTestId('drying-start-confirm'));

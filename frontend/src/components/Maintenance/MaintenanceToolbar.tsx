@@ -62,7 +62,7 @@ function OverflowMenu({
         onClick={() => setIsOpen((v) => !v)}
         className="h-8 w-8 rounded-lg border bg-bambu-dark border-bambu-dark-tertiary text-white hover:bg-bambu-dark-tertiary transition-colors flex items-center justify-center"
         aria-label={label}
-        title={label}
+        data-hint={label}
       >
         {icon}
       </button>
@@ -211,7 +211,7 @@ export function MaintenanceToolbar({
           type="button"
           onClick={onSortDirectionToggle}
           className="h-8 w-8 shrink-0 flex items-center justify-center bg-bambu-dark border border-bambu-dark-tertiary rounded-lg hover:border-bambu-green transition-colors"
-          title={sortAsc ? t('printers.sort.descending') : t('printers.sort.ascending')}
+          aria-label={sortAsc ? t('printers.sort.descending') : t('printers.sort.ascending')} data-hint={sortAsc ? t('printers.sort.descending') : t('printers.sort.ascending')}
         >
           {sortAsc
             ? <ArrowUpNarrowWide className="w-4 h-4 text-white" />
@@ -245,7 +245,7 @@ export function MaintenanceToolbar({
                 ? 'bg-bambu-green text-white'
                 : 'text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white'
             }`}
-            title={label}
+            data-hint={label}
             aria-label={label}
           >
             <Icon className="w-3.5 h-3.5" />

@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { render } from '../utils';
+import { render, getAllByHint } from '../utils';
 import { PrinterLocationsCard } from '../../components/settings/PrinterLocationsCard';
 import { api } from '../../api/client';
 
@@ -147,7 +147,7 @@ describe('renaming a location', () => {
     render(<PrinterLocationsCard />);
     await screen.findAllByText('Shelf 1');
     // Second row's pencil — the rows are Workshop, then Shelf 1.
-    await userEvent.click(screen.getAllByTitle('Edit')[1]);
+    await userEvent.click(getAllByHint('Edit')[1]);
     return screen.getByRole('textbox', { name: /Shelf 1$/ });
   };
 

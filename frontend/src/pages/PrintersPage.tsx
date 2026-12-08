@@ -302,7 +302,7 @@ function KValueLine({ k, reserve }: { k: number | null | undefined; reserve: boo
   // Short label with the full name on the title: a spelled-out "K Factor"
   // clipped the value itself at the narrowest slot width.
   return (
-    <div className={className} title={t('ams.kFactor')}>
+    <div className={className} data-hint={t('ams.kFactor')}>
       {t('ams.kFactorShort')} {formatKValue(k)}
     </div>
   );
@@ -318,7 +318,7 @@ function NozzleBadge({ side }: { side: 'L' | 'R' }) {
     <span
       className="inline-flex shrink-0 items-center justify-center w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)] text-[length:var(--pc-t10,10px)] font-bold rounded"
       style={{ backgroundColor: bgColor, color: '#00ae42' }}
-      title={side === 'L' ? t('common.left') : t('common.right')}
+      data-hint={side === 'L' ? t('common.left') : t('common.right')}
     >
       {side}
     </span>
@@ -336,7 +336,7 @@ function InletBadge({ inlet, title }: { inlet: 'A' | 'B'; title: string }) {
     <span
       className="inline-flex shrink-0 items-center justify-center w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)] text-[length:var(--pc-t10,10px)] font-bold rounded"
       style={{ backgroundColor: bgColor, color: '#3b82f6' }}
-      title={title}
+      data-hint={title}
       data-testid="ams-inlet-badge"
     >
       {inlet}
@@ -877,7 +877,7 @@ function DirectRackCard({ slots, filamentInfo, cardSize, rackSize }: { slots: im
                     : 'bg-bambu-dark-tertiary/40 border-bambu-dark-tertiary/40'
                 }`}
                 style={filamentBg ? { backgroundColor: filamentBg } : undefined}
-                title={onToolhead ? t('printers.nozzleMounted') : undefined}
+                data-hint={onToolhead ? t('printers.nozzleMounted') : undefined}
               >
                 <span
                   data-rack-diameter
@@ -1012,7 +1012,7 @@ function ExternalSpoolToggle({ hidden, onClick }: ExternalSpoolToggleProps) {
       type="button"
       onClick={onClick}
       aria-pressed={hidden}
-      title={title}
+      data-hint={title}
       aria-label={title}
       className={`p-1 rounded transition-colors ${
         hidden
@@ -1076,7 +1076,7 @@ function HumidityIndicator({ humidity, goodThreshold = 40, fairThreshold = 60, o
       type="button"
       onClick={onClick}
       className={`flex items-center gap-1 ${onClick ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
-      title={`Humidity: ${humidityValue}% - ${statusText}${onClick ? ' (click for history)' : ''}`}
+      data-hint={`Humidity: ${humidityValue}% - ${statusText}${onClick ? ' (click for history)' : ''}`}
     >
       <DropComponent className={compact ? "w-2.5 h-3" : "w-3 h-4"} />
       <span className={`font-medium tabular-nums ${compact ? 'text-[length:var(--pc-t10,10px)]' : 'text-xs'}`} style={{ color: textColor }}>{humidityValue}%</span>
@@ -1121,7 +1121,7 @@ function TemperatureIndicator({ temp, goodThreshold = 28, fairThreshold = 35, on
       type="button"
       onClick={onClick}
       className={`flex items-center gap-1 ${onClick ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
-      title={`Temperature: ${temp}°C - ${statusText}${onClick ? ' (click for history)' : ''}`}
+      data-hint={`Temperature: ${temp}°C - ${statusText}${onClick ? ' (click for history)' : ''}`}
     >
       <ThermoComponent className={compact ? "w-2.5 h-3" : "w-3 h-4"} />
       <span className={`tabular-nums text-right whitespace-nowrap ${compact ? 'text-[length:var(--pc-t10,10px)] min-w-[calc(var(--pc-i4,1rem)*2)]' : 'w-12'}`} style={{ color: textColor }}>{temp}°C</span>
@@ -1552,7 +1552,7 @@ function ToolbarMenu({
         aria-controls={isOpen ? panelId : undefined}
         className="h-8 w-8 rounded-lg border bg-bambu-dark border-bambu-dark-tertiary text-white hover:bg-bambu-dark-tertiary transition-colors flex items-center justify-center"
         aria-label={label}
-        title={label}
+        data-hint={label}
       >
         {icon}
       </button>
@@ -1767,7 +1767,7 @@ function AmsNameHoverCard({
                 }}
                 placeholder={canEdit ? t('printers.amsPopup.friendlyNamePlaceholder') : (amsLabels?.[ams.id] || '-')}
                 disabled={!canEdit}
-                title={!canEdit ? t('printers.amsPopup.noEditPermission') : undefined}
+                data-hint={!canEdit ? t('printers.amsPopup.noEditPermission') : undefined}
                 className="w-full bg-bambu-dark border border-bambu-dark-tertiary rounded px-2 py-1 text-xs text-white placeholder-bambu-gray/60 focus:outline-none focus:border-bambu-green disabled:opacity-50 disabled:cursor-not-allowed"
                 maxLength={100}
               />
@@ -1898,7 +1898,7 @@ function AiDetectionBadge({ printerId }: { printerId: number }) {
       type="button"
       onClick={() => navigate('/settings?tab=printing#failure-detection')}
       className={`flex items-center gap-1.5 px-2 py-1 rounded-full text-xs transition-opacity hover:opacity-80 ${look}`}
-      title={title}
+      data-hint={title}
     >
       <Sparkles className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
       {label}
@@ -1961,7 +1961,7 @@ function FanBadge({
 
   if (!interactive) {
     return (
-      <div className={className} title={title}>
+      <div className={className} data-hint={title}>
         {body}
       </div>
     );
@@ -1978,7 +1978,7 @@ function FanBadge({
   );
   return (
     <div className="relative">
-      <button onClick={onToggle} className={`${className} hover:brightness-125 transition-all`} title={title}>
+      <button onClick={onToggle} className={`${className} hover:brightness-125 transition-all`} data-hint={title}>
         {body}
       </button>
       {open && (
@@ -2814,7 +2814,7 @@ const PrinterCard = memo(function PrinterCard({
   const queueStrip = compact && status?.connected && nextQueued && pendingQueue ? (
     <div className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs text-bambu-gray-light">
       <List className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] shrink-0" />
-      <span className="min-w-0 truncate" title={`${t('queue.nextInQueue')}: ${nextQueuedName}`}>
+      <span className="min-w-0 truncate" data-hint={`${t('queue.nextInQueue')}: ${nextQueuedName}`}>
         {t('printers.queueStrip.next', { name: nextQueuedName })}
       </span>
       <QueueDuration seconds={nextQueued.print_time_seconds} />
@@ -3647,7 +3647,7 @@ const PrinterCard = memo(function PrinterCard({
           onClick={() => plateDefects.answer(() => repeatPrintMutation.mutate())}
           disabled={repeatPrintMutation.isPending || !hasPermission('printers:clear_plate') || !plateDefects.repeatReady}
           className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-yellow-100 dark:bg-yellow-500/20 border border-yellow-300 dark:border-yellow-400/40 text-yellow-700 dark:text-yellow-400 hover:bg-yellow-500/30 transition-colors text-xs font-medium disabled:opacity-50"
-          title={
+          data-hint={
             !hasPermission('printers:clear_plate')
               ? t('printers.permission.noControl')
               : plateDefects.repeatWithoutOrder
@@ -3668,7 +3668,7 @@ const PrinterCard = memo(function PrinterCard({
         onClick={() => plateDefects.answer(() => clearPlateMutation.mutate())}
         disabled={clearPlateMutation.isPending || !hasPermission('printers:clear_plate')}
         className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-yellow-100 dark:bg-yellow-500/20 border border-yellow-300 dark:border-yellow-400/40 text-yellow-700 dark:text-yellow-400 hover:bg-yellow-500/30 transition-colors text-xs font-medium disabled:opacity-50"
-        title={!hasPermission('printers:clear_plate') ? t('printers.permission.noControl') : t('printers.plateStatus.markCleared')}
+        data-hint={!hasPermission('printers:clear_plate') ? t('printers.permission.noControl') : t('printers.plateStatus.markCleared')}
       >
         {clearPlateMutation.isPending ? (
           <Loader2 className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] animate-spin" />
@@ -3781,7 +3781,7 @@ const PrinterCard = memo(function PrinterCard({
                         <button
                           type="button"
                           onClick={() => setShowHMSModal(true)}
-                          title={t('hmsErrors.openFromCard')}
+                          data-hint={t('hmsErrors.openFromCard')}
                           className={`max-w-full truncate text-left underline decoration-2 underline-offset-[3px] transition-colors ${
                             hmsSevere ? 'decoration-status-error/70 hover:text-status-error' : 'decoration-status-warning/60 hover:text-status-warning'
                           }`}
@@ -3812,7 +3812,7 @@ const PrinterCard = memo(function PrinterCard({
                       <button
                         type="button"
                         className="inline-flex items-center gap-1 text-[length:var(--pc-t10,10px)] font-semibold px-1.5 py-0.5 rounded bg-red-900/50 text-red-300 flex-shrink-0 hover:bg-red-900/70 transition-colors"
-                        title={t('printers.mqttRecording.tooltip')}
+                        data-hint={t('printers.mqttRecording.tooltip')}
                         onClick={(e) => {
                           e.stopPropagation();
                           setShowMQTTDebug(true);
@@ -3830,14 +3830,14 @@ const PrinterCard = memo(function PrinterCard({
                     )}
                     {status?.connected && plateStatusPill}
                     {compactHms && !hmsSevere && (
-                      <span className="min-w-0 truncate text-xs text-amber-400" title={compactHms.description}>
+                      <span className="min-w-0 truncate text-xs text-amber-400" data-hint={compactHms.description}>
                         HMS {compactHms.code}
                         {compactHms.description ? ` · ${compactHms.description}` : ''}
                       </span>
                     )}
                   </div>
                   {compactHms && hmsSevere && (
-                    <p className="mt-1 min-w-0 truncate text-xs text-red-300" title={compactHms.description}>
+                    <p className="mt-1 min-w-0 truncate text-xs text-red-300" data-hint={compactHms.description}>
                       HMS {compactHms.code}
                       {compactHms.description ? ` · ${compactHms.description}` : ''}
                     </p>
@@ -3874,7 +3874,7 @@ const PrinterCard = memo(function PrinterCard({
                     <button
                       type="button"
                       className="inline-flex items-center gap-1 text-[length:var(--pc-t10,10px)] font-semibold px-1.5 py-0.5 rounded bg-red-900/50 text-red-300 flex-shrink-0 hover:bg-red-900/70 transition-colors"
-                      title={t('printers.mqttRecording.tooltip')}
+                      data-hint={t('printers.mqttRecording.tooltip')}
                       onClick={(e) => {
                         // ⚠️ The badge is the fast way back into a running
                         // recording. Stopping it lives in the dialog, so hunting
@@ -3906,7 +3906,7 @@ const PrinterCard = memo(function PrinterCard({
                 )}
                 <p className="text-sm text-bambu-gray flex items-center gap-1.5 flex-wrap">
                   {printer.swap_mode_enabled && (
-                    <span className="text-[length:var(--pc-t10,10px)] px-1 py-0.5 bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400 rounded inline-flex items-center gap-0.5" title={t('printers.swapMode')}>
+                    <span className="text-[length:var(--pc-t10,10px)] px-1 py-0.5 bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400 rounded inline-flex items-center gap-0.5" data-hint={t('printers.swapMode')}>
                       <ArrowLeftRight className="w-[var(--pc-i25,0.625rem)] h-[var(--pc-i25,0.625rem)]" />
                       SWAP
                     </span>
@@ -3921,7 +3921,7 @@ const PrinterCard = memo(function PrinterCard({
                     return (
                       <span
                         className="text-bambu-gray"
-                        title={nozzles.map((n, i) => `${side(i)}${n.nozzle_type || 'Nozzle'}`).join(' · ')}
+                        data-hint={nozzles.map((n, i) => `${side(i)}${n.nozzle_type || 'Nozzle'}`).join(' · ')}
                       >
                         • {nozzles.map((n) => n.nozzle_diameter).join('/')}mm
                       </span>
@@ -3967,7 +3967,7 @@ const PrinterCard = memo(function PrinterCard({
                     e.stopPropagation();
                     onSelect(printer.id, e);
                   }}
-                  title={t('printers.bulk.selectHint')}
+                  aria-label={t('printers.bulk.selectHint')} data-hint={t('printers.bulk.selectHint')}
                   aria-pressed={isSelected}
                   className={compact ? '!p-1.5 !rounded-md' : undefined}
                 >
@@ -3991,7 +3991,7 @@ const PrinterCard = memo(function PrinterCard({
                     e.stopPropagation();
                     onExpand(printer.id);
                   }}
-                  title={t('printers.expandCardHint')}
+                  data-hint={t('printers.expandCardHint')}
                   aria-label={t('printers.expandCard')}
                   className="!p-1.5 !rounded-md"
                 >
@@ -4215,7 +4215,7 @@ const PrinterCard = memo(function PrinterCard({
                     e.stopPropagation();
                     onCollapse();
                   }}
-                  title={t('printers.collapseCardHint')}
+                  data-hint={t('printers.collapseCardHint')}
                   aria-label={t('printers.collapseCard')}
                 >
                   <X className="w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)]" />
@@ -4247,7 +4247,7 @@ const PrinterCard = memo(function PrinterCard({
               {printer.is_active === false ? (
                 <span
                   className="flex items-center gap-1.5 px-2 py-1 rounded-full text-xs bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400"
-                  title={t('printers.maintenance.subtitle')}
+                  data-hint={t('printers.maintenance.subtitle')}
                 >
                   <Wrench className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                   {t('printers.maintenance.pillLabel')}
@@ -4277,7 +4277,7 @@ const PrinterCard = memo(function PrinterCard({
                 <button
                   onClick={() => setShowDiagnostic(true)}
                   className="flex items-center gap-1 px-2 py-1 rounded-full text-xs cursor-pointer bg-bambu-dark-tertiary text-bambu-gray hover:text-white transition-colors"
-                  title={t('diagnostic.runButton')}
+                  data-hint={t('diagnostic.runButton')}
                 >
                   <Stethoscope className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                   {t('diagnostic.runButton')}
@@ -4287,7 +4287,7 @@ const PrinterCard = memo(function PrinterCard({
               {status?.connected && status?.wired_network && (
                 <span
                   className="flex items-center gap-1 px-2 py-1 rounded-full text-xs bg-status-ok/20 text-status-ok"
-                  title={t('printers.connection.ethernet', 'Ethernet')}
+                  data-hint={t('printers.connection.ethernet', 'Ethernet')}
                 >
                   <Cable className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                   {t('printers.connection.ethernet', 'Ethernet')}
@@ -4307,7 +4307,7 @@ const PrinterCard = memo(function PrinterCard({
                       ? 'bg-orange-100 dark:bg-orange-500/20 text-orange-600'
                       : 'bg-status-error/20 text-status-error'
                   }`}
-                  title={`WiFi: ${wifiSignal} dBm - ${t(getWifiStrength(wifiSignal).labelKey)}`}
+                  data-hint={`WiFi: ${wifiSignal} dBm - ${t(getWifiStrength(wifiSignal).labelKey)}`}
                 >
                   <Signal className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                   {wifiSignal}dBm
@@ -4326,7 +4326,7 @@ const PrinterCard = memo(function PrinterCard({
                           : 'bg-status-warning/20 text-status-warning'
                         : 'bg-status-ok/20 text-status-ok'
                     }`}
-                    title={t('printers.clickToViewHmsErrors')}
+                    data-hint={t('printers.clickToViewHmsErrors')}
                   >
                     <AlertTriangle className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                     {knownErrors.length > 0 ? knownErrors.length : 'OK'}
@@ -4343,7 +4343,7 @@ const PrinterCard = memo(function PrinterCard({
               {status?.connected && (status.firmware_consistency_request || status.firmware_force_upgrade) && (
                 <span
                   className="flex items-center gap-1 px-2 py-1 rounded-full text-xs bg-status-error/20 text-status-error"
-                  title={
+                  data-hint={
                     status.firmware_consistency_request
                       ? t('printers.firmwareBlocked.consistency')
                       : t('printers.firmwareBlocked.forced')
@@ -4369,7 +4369,7 @@ const PrinterCard = memo(function PrinterCard({
                 <button
                   onClick={() => setShowPrinterInfo(true)}
                   className="flex items-center gap-1 px-2 py-1 rounded-full text-xs bg-status-warning/20 text-status-warning cursor-pointer hover:opacity-80 transition-opacity"
-                  title={t('printers.sdCardMissing')}
+                  data-hint={t('printers.sdCardMissing')}
                 >
                   <HardDrive className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                   {t('printers.noSd')}
@@ -4388,7 +4388,7 @@ const PrinterCard = memo(function PrinterCard({
                       ? 'bg-status-warning/20 text-status-warning'
                       : 'bg-status-ok/20 text-status-ok'
                   }`}
-                  title={status.door_open ? t('printers.door.open') : t('printers.door.closed')}
+                  data-hint={status.door_open ? t('printers.door.open') : t('printers.door.closed')}
                 >
                   {status.door_open ? <DoorOpen className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" /> : <DoorClosed className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />}
                 </span>
@@ -4404,7 +4404,7 @@ const PrinterCard = memo(function PrinterCard({
                       ? 'bg-status-warning/20 text-status-warning'
                       : 'bg-status-ok/20 text-status-ok'
                   }`}
-                  title={
+                  data-hint={
                     maintenanceInfo.due_count > 0 && maintenanceInfo.warning_count > 0
                       ? t('printers.maintenanceDueAndWarningTooltip', {
                           due: maintenanceInfo.due_count,
@@ -4428,7 +4428,7 @@ const PrinterCard = memo(function PrinterCard({
                 <button
                   onClick={() => navigate('/queue')}
                   className="flex items-center gap-1 px-2 py-1 rounded-full text-xs bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-400 hover:opacity-80 transition-opacity"
-                  title={t('printers.queue.inQueue', { count: queueCount })}
+                  data-hint={t('printers.queue.inQueue', { count: queueCount })}
                 >
                   <Layers className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                   {queueCount}
@@ -4443,7 +4443,7 @@ const PrinterCard = memo(function PrinterCard({
                       ? 'bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-400'
                       : 'bg-status-ok/20 text-status-ok'
                   }`}
-                  title={
+                  data-hint={
                     firmwareInfo.update_available
                       ? t('printers.firmwareUpdateAvailable', { current: firmwareInfo.current_version, latest: firmwareInfo.latest_version })
                       : t('printers.firmwareUpToDate', { version: firmwareInfo.current_version })
@@ -4564,7 +4564,7 @@ const PrinterCard = memo(function PrinterCard({
                     size="sm"
                     disabled={maintenanceMutation.isPending || !hasPermission('printers:update')}
                     onClick={() => maintenanceMutation.mutate(true)}
-                    title={!hasPermission('printers:update') ? t('printers.permission.noEdit') : undefined}
+                    data-hint={!hasPermission('printers:update') ? t('printers.permission.noEdit') : undefined}
                   >
                     {t('printers.maintenance.exitButton')}
                   </Button>
@@ -4583,7 +4583,7 @@ const PrinterCard = memo(function PrinterCard({
                 {(status.state === 'RUNNING' || status.state === 'PAUSE') ? (
                   <>
                     {compactJobName && (
-                      <p className="mt-2 min-w-0 truncate text-sm text-bambu-gray-light" title={compactJobName}>{compactJobName}</p>
+                      <p className="mt-2 min-w-0 truncate text-sm text-bambu-gray-light" data-hint={compactJobName}>{compactJobName}</p>
                     )}
                     <div className="mt-1 flex items-center gap-2">
                       <div className="flex-1 bg-bambu-dark-tertiary rounded-full h-1.5">
@@ -4601,7 +4601,7 @@ const PrinterCard = memo(function PrinterCard({
                             <Clock className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                             {formatDuration(status.remaining_time * 60)}
                           </span>
-                          <span className="shrink-0 font-medium text-bambu-green" title={t('printers.estimatedCompletion')}>
+                          <span className="shrink-0 font-medium text-bambu-green" data-hint={t('printers.estimatedCompletion')}>
                             ETA {formatETA(status.remaining_time, timeFormat, t)}
                           </span>
                         </>
@@ -4630,7 +4630,7 @@ const PrinterCard = memo(function PrinterCard({
                       const name = lastPrint.print_name || lastPrint.filename;
                       return (
                         <div className="mt-2 flex min-w-0 items-baseline gap-1.5">
-                          <span className="min-w-0 truncate text-sm text-bambu-gray-light" title={name}>{name}</span>
+                          <span className="min-w-0 truncate text-sm text-bambu-gray-light" data-hint={name}>{name}</span>
                           {finishedAt && (
                             <span className="shrink-0 text-[length:var(--pc-t11,11px)] text-bambu-gray">{formatTimeOnly(finishedAt, timeFormat)}</span>
                           )}
@@ -4670,7 +4670,7 @@ const PrinterCard = memo(function PrinterCard({
                         ? 'text-bambu-gray hover:text-white hover:bg-white/10'
                         : 'text-bambu-gray/30 cursor-not-allowed'
                     }`}
-                    title={
+                    data-hint={
                       !hasPermission('printers:control')
                         ? t('printers.permission.noControl')
                         : !printing
@@ -4724,7 +4724,7 @@ const PrinterCard = memo(function PrinterCard({
                                   <Clock className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                   {formatDuration(status.remaining_time * 60)}
                                 </span>
-                                <span className="text-bambu-green font-medium" title={t('printers.estimatedCompletion')}>
+                                <span className="text-bambu-green font-medium" data-hint={t('printers.estimatedCompletion')}>
                                   ETA {formatETA(status.remaining_time, timeFormat, t)}
                                 </span>
                               </>
@@ -4736,7 +4736,7 @@ const PrinterCard = memo(function PrinterCard({
                               </span>
                             )}
                             {currentPrintUser && (
-                              <span className="flex items-center gap-1" title={`Started by ${currentPrintUser}`}>
+                              <span className="flex items-center gap-1" data-hint={`Started by ${currentPrintUser}`}>
                                 <User className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                 {currentPrintUser}
                               </span>
@@ -4765,7 +4765,7 @@ const PrinterCard = memo(function PrinterCard({
                             <span className="text-bambu-gray">-</span>
                           </div>
                           {lastPrint ? (
-                            <p className="text-xs text-bambu-gray mt-2 truncate" title={lastPrint.print_name || lastPrint.filename}>
+                            <p className="text-xs text-bambu-gray mt-2 truncate" data-hint={lastPrint.print_name || lastPrint.filename}>
                               {t('printers.lastPrint', { name: lastPrint.print_name || lastPrint.filename })}
                               {lastPrint.completed_at && (
                                 <span className="ml-1 text-bambu-gray/60">
@@ -4869,7 +4869,7 @@ const PrinterCard = memo(function PrinterCard({
                       type="button"
                       onClick={() => setShowTemperatureModal(true)}
                       className="px-2 py-1.5 bg-bambu-dark rounded-lg flex flex-col justify-center items-center text-bambu-gray hover:text-white transition-colors"
-                      title={t('printers.temperatureControl.title')}
+                      data-hint={t('printers.temperatureControl.title')}
                       aria-label={t('printers.temperatureControl.title')}
                     >
                       <Thermometer className="w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)]" />
@@ -4883,7 +4883,7 @@ const PrinterCard = memo(function PrinterCard({
                       type="button"
                       onClick={() => setShowMotionModal(true)}
                       className="px-2 py-1.5 bg-bambu-dark rounded-lg flex flex-col justify-center items-center text-bambu-gray hover:text-white transition-colors"
-                      title={t('printers.motion.title')}
+                      data-hint={t('printers.motion.title')}
                       aria-label={t('printers.motion.title')}
                     >
                       <Move className="w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)]" />
@@ -4894,7 +4894,7 @@ const PrinterCard = memo(function PrinterCard({
                     type="button"
                     onClick={() => setHeaterHistoryOpen(true)}
                     className="px-2 py-1.5 bg-bambu-dark rounded-lg flex flex-col justify-center items-center text-bambu-gray hover:text-white transition-colors"
-                    title={t('printers.heaterHistory.title')}
+                    data-hint={t('printers.heaterHistory.title')}
                     aria-label={t('printers.heaterHistory.title')}
                   >
                     <LineChart className="w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)]" />
@@ -4907,7 +4907,7 @@ const PrinterCard = memo(function PrinterCard({
                       activeNozzle={activeNozzle}
                       filamentInfo={filamentInfo}
                     >
-                      <div className="text-center px-3 py-1.5 bg-bambu-dark rounded-lg h-full flex flex-col justify-center items-center cursor-default" title={t('printers.activeNozzle', { nozzle: activeNozzle === 'L' ? t('common.left') : t('common.right') })}>
+                      <div className="text-center px-3 py-1.5 bg-bambu-dark rounded-lg h-full flex flex-col justify-center items-center cursor-default" data-hint={t('printers.activeNozzle', { nozzle: activeNozzle === 'L' ? t('common.left') : t('common.right') })}>
                         <NozzleIcon className="w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)] mb-0.5 text-amber-600 dark:text-amber-400" />
                         <div className="flex items-center gap-2">
                           <span className={`text-[length:var(--pc-t11,11px)] font-bold ${activeNozzle === 'L' ? 'text-amber-400' : 'text-gray-500'}`}>
@@ -5025,7 +5025,7 @@ const PrinterCard = memo(function PrinterCard({
                         <button
                           onClick={() => setShowAirductModal(true)}
                           className="flex items-center gap-1 px-1.5 py-1 rounded bg-bambu-dark hover:bg-bambu-dark-tertiary transition-colors"
-                          title={t('printers.airduct.title')}
+                          aria-label={t('printers.airduct.title')} data-hint={t('printers.airduct.title')}
                         >
                           <SlidersHorizontal className="w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)] text-bambu-gray" />
                         </button>
@@ -5048,7 +5048,7 @@ const PrinterCard = memo(function PrinterCard({
                                   ? 'bg-amber-500/10 hover:bg-amber-500/20'
                                   : 'bg-bambu-dark cursor-not-allowed'
                               }`}
-                              title={isPrinting ? t('printers.speed.title') : undefined}
+                              data-hint={isPrinting ? t('printers.speed.title') : undefined}
                             >
                               <Gauge className={`w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)] ${
                                 isPrinting ? 'text-amber-400' : 'text-bambu-gray/50'
@@ -5136,7 +5136,7 @@ const PrinterCard = memo(function PrinterCard({
                                   ? 'bg-bambu-dark cursor-not-allowed'
                                   : 'bg-indigo-500/10 hover:bg-indigo-500/20'
                               }`}
-                              title={!canControl ? t('printers.permission.noControl') : isPrinting ? t('printers.bedJog.disabledWhilePrinting') : t(zMovesToolhead ? 'printers.bedJog.titleToolhead' : 'printers.bedJog.title')}
+                              data-hint={!canControl ? t('printers.permission.noControl') : isPrinting ? t('printers.bedJog.disabledWhilePrinting') : t(zMovesToolhead ? 'printers.bedJog.titleToolhead' : 'printers.bedJog.title')}
                             >
                               <MoveVertical className={`w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)] ${disabled ? 'text-bambu-gray/50' : 'text-indigo-400'}`} />
                               <span className={`text-[length:var(--pc-t10,10px)] ${disabled ? 'text-bambu-gray/50' : 'text-indigo-400'}`}>
@@ -5222,7 +5222,7 @@ const PrinterCard = memo(function PrinterCard({
                             : 'bg-bambu-dark text-bambu-gray/50 cursor-not-allowed'
                           }
                         `}
-                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : t('printers.stop')}
+                        data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : t('printers.stop')}
                       >
                         <Square className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                         {t('printers.stop')}
@@ -5242,7 +5242,7 @@ const PrinterCard = memo(function PrinterCard({
                             : 'bg-bambu-dark text-bambu-gray/50 cursor-not-allowed'
                           }
                         `}
-                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : (isPaused ? t('printers.resume') : t('printers.pause'))}
+                        data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : (isPaused ? t('printers.resume') : t('printers.pause'))}
                       >
                         {isPaused ? <Play className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" /> : <Pause className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />}
                         {isPaused ? t('printers.resume') : t('printers.pause')}
@@ -5342,7 +5342,7 @@ const PrinterCard = memo(function PrinterCard({
                         <button
                           type="button"
                           onClick={() => setAmsBackupModalOpen(true)}
-                          title={title}
+                          data-hint={title}
                           aria-label={title}
                           className={`flex items-center p-1 rounded ${color} hover:bg-bambu-dark-tertiary/30`}
                         >
@@ -5354,7 +5354,7 @@ const PrinterCard = memo(function PrinterCard({
                       <button
                         type="button"
                         onClick={() => setAmsSettingsOpen(true)}
-                        title={t('amsSettings.openTooltip')}
+                        data-hint={t('amsSettings.openTooltip')}
                         aria-label={t('amsSettings.openTooltip')}
                         className="p-1 rounded hover:bg-bambu-dark-tertiary/30 text-bambu-gray hover:text-white"
                       >
@@ -5451,7 +5451,7 @@ const PrinterCard = memo(function PrinterCard({
                                       onClick={() => readAllRfidMutation.mutate(ams.id)}
                                       disabled={readAllRfidMutation.isPending}
                                       className="flex items-center gap-0.5 px-1 py-0.5 rounded text-[length:var(--pc-t9,9px)] bg-bambu-dark-tertiary/50 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary disabled:opacity-50"
-                                      title={t('printers.rackAms.readAll')}
+                                      aria-label={t('printers.rackAms.readAll')} data-hint={t('printers.rackAms.readAll')}
                                     >
                                       <RefreshCw className={`w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] ${readAllRfidMutation.isPending ? 'animate-spin' : ''}`} />
                                     </button>
@@ -5478,7 +5478,7 @@ const PrinterCard = memo(function PrinterCard({
                                               ? 'bg-bambu-dark-tertiary/30 text-bambu-gray/50 hover:text-white'
                                               : 'bg-bambu-dark-tertiary/50 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary'
                                       }`}
-                                      title={dryingButtonTitle(ams)}
+                                      aria-label={dryingButtonTitle(ams)} data-hint={dryingButtonTitle(ams)}
                                     >
                                       <Flame className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                     </button>
@@ -5491,7 +5491,7 @@ const PrinterCard = memo(function PrinterCard({
                             {isDryingParked(ams) && (
                               <div
                                 data-testid={`ams-drying-parked-${ams.id}`}
-                                title={t('printers.drying.notRunningHint')}
+                                data-hint={t('printers.drying.notRunningHint')}
                                 className="flex items-center gap-2 px-2 py-1 mb-1 bg-bambu-dark-tertiary/30 border border-bambu-dark-tertiary rounded text-[length:var(--pc-t9,9px)]"
                               >
                                 <Hourglass className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] text-bambu-gray shrink-0" />
@@ -5506,7 +5506,7 @@ const PrinterCard = memo(function PrinterCard({
                                     onClick={() => stopDryingMutation.mutate(ams.id)}
                                     disabled={stopDryingMutation.isPending}
                                     className="ml-auto text-bambu-gray hover:text-white transition-colors disabled:opacity-50"
-                                    title={t('printers.drying.stop')}
+                                    aria-label={t('printers.drying.stop')} data-hint={t('printers.drying.stop')}
                                   >
                                     <X className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                   </button>
@@ -5537,7 +5537,7 @@ const PrinterCard = memo(function PrinterCard({
                                     onClick={() => stopDryingMutation.mutate(ams.id)}
                                     disabled={stopDryingMutation.isPending}
                                     className="ml-auto text-amber-700 dark:text-amber-400 hover:text-amber-900 dark:hover:text-amber-300 transition-colors disabled:opacity-50"
-                                    title={t('printers.drying.stop')}
+                                    aria-label={t('printers.drying.stop')} data-hint={t('printers.drying.stop')}
                                   >
                                     <X className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                   </button>
@@ -5686,7 +5686,7 @@ const PrinterCard = memo(function PrinterCard({
                                     {activePrintSlotLabel && (
                                       <span
                                         aria-label={t('printers.activeJobSlot.ariaLabel', { n: activePrintSlotIdx + 1 })}
-                                        title={t('printers.activeJobSlot.title', { n: activePrintSlotIdx + 1 })}
+                                        data-hint={t('printers.activeJobSlot.title', { n: activePrintSlotIdx + 1 })}
                                         className="absolute top-0.5 right-0.5 px-1 py-px text-[length:var(--pc-t8,8px)] font-bold text-white bg-bambu-green rounded pointer-events-none leading-none"
                                       >
                                         {activePrintSlotLabel}
@@ -5695,7 +5695,7 @@ const PrinterCard = memo(function PrinterCard({
                                     {isExpectedSlot && (
                                       <span
                                         aria-label={t('printers.expectedSlot.ariaLabel', { n: slotIdx + 1 })}
-                                        title={t('printers.expectedSlot.title')}
+                                        data-hint={t('printers.expectedSlot.title')}
                                         className="absolute top-0.5 left-0.5 px-1 py-px text-[length:var(--pc-t8,8px)] font-bold text-bambu-dark bg-amber-400 rounded pointer-events-none leading-none"
                                       >
                                         ↓
@@ -5714,7 +5714,7 @@ const PrinterCard = memo(function PrinterCard({
                                     />
                                     <div
                                       className="text-[length:var(--pc-t9,9px)] text-white font-bold truncate"
-                                      title={emptyKind === 'reset' ? t('printers.ams.slotUnconfiguredTooltip') : undefined}
+                                      data-hint={emptyKind === 'reset' ? t('printers.ams.slotUnconfiguredTooltip') : undefined}
                                     >
                                       {tray?.tray_type || (emptyKind === 'reset' ? t('printers.ams.slotUnconfigured') : '-')}
                                     </div>
@@ -5755,7 +5755,7 @@ const PrinterCard = memo(function PrinterCard({
                                           );
                                         }}
                                         className="absolute -top-1 -right-1 w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)] bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-full flex items-center justify-center can-hover:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity z-10 hover:bg-bambu-dark-tertiary"
-                                        title={t('printers.slotOptions')}
+                                        aria-label={t('printers.slotOptions')} data-hint={t('printers.slotOptions')}
                                       >
                                         <MoreVertical className="w-[var(--pc-i25,0.625rem)] h-[var(--pc-i25,0.625rem)] text-bambu-gray" />
                                       </button>
@@ -5776,7 +5776,7 @@ const PrinterCard = memo(function PrinterCard({
                                             setAmsSlotMenu(null);
                                           }}
                                           disabled={isRefreshing || !hasPermission('printers:ams_rfid') || rackAction?.can_read === false}
-                                          title={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : rackRefusalText(rackAction?.read_refusal)}
+                                          data-hint={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : rackRefusalText(rackAction?.read_refusal)}
                                         >
                                           <RefreshCw className={`w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] ${isRefreshing ? 'animate-spin' : ''}`} />
                                           {t('printers.rfid.reread')}
@@ -5794,7 +5794,7 @@ const PrinterCard = memo(function PrinterCard({
                                             setAmsSlotMenu(null);
                                           }}
                                           disabled={amsLoadMutation.isPending || !hasPermission('printers:control') || rackAction?.can_load === false}
-                                          title={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(rackAction?.load_refusal)}
+                                          data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(rackAction?.load_refusal)}
                                         >
                                           <ArrowDownToLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                           {amsLoadMutation.isPending ? t('printers.ams.loading') : t('printers.ams.load')}
@@ -5812,7 +5812,7 @@ const PrinterCard = memo(function PrinterCard({
                                             setAmsSlotMenu(null);
                                           }}
                                           disabled={amsUnloadMutation.isPending || !hasPermission('printers:control') || rackAction?.can_unload === false}
-                                          title={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(rackAction?.unload_refusal)}
+                                          data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(rackAction?.unload_refusal)}
                                         >
                                           <ArrowUpFromLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                           {amsUnloadMutation.isPending ? t('printers.ams.unloading') : t('printers.ams.unload')}
@@ -6083,7 +6083,7 @@ const PrinterCard = memo(function PrinterCard({
                             {activePrintSlotLabel && (
                               <span
                                 aria-label={t('printers.activeJobSlot.ariaLabel', { n: activePrintSlotIdx + 1 })}
-                                title={t('printers.activeJobSlot.title', { n: activePrintSlotIdx + 1 })}
+                                data-hint={t('printers.activeJobSlot.title', { n: activePrintSlotIdx + 1 })}
                                 className="absolute top-0.5 right-0.5 px-1 py-px text-[length:var(--pc-t8,8px)] font-bold text-white bg-bambu-green rounded pointer-events-none leading-none"
                               >
                                 {activePrintSlotLabel}
@@ -6092,7 +6092,7 @@ const PrinterCard = memo(function PrinterCard({
                             {isExpectedSlot && (
                               <span
                                 aria-label={t('printers.expectedSlot.ariaLabel', { n: 1 })}
-                                title={t('printers.expectedSlot.title')}
+                                data-hint={t('printers.expectedSlot.title')}
                                 className="absolute top-0.5 left-0.5 px-1 py-px text-[length:var(--pc-t8,8px)] font-bold text-bambu-dark bg-amber-400 rounded pointer-events-none leading-none"
                               >
                                 ↓
@@ -6111,7 +6111,7 @@ const PrinterCard = memo(function PrinterCard({
                             />
                             <div
                               className="text-[length:var(--pc-t9,9px)] text-white font-bold truncate"
-                              title={emptyKind === 'reset' ? t('printers.ams.slotUnconfiguredTooltip') : undefined}
+                              data-hint={emptyKind === 'reset' ? t('printers.ams.slotUnconfiguredTooltip') : undefined}
                             >
                               {tray?.tray_type || (emptyKind === 'reset' ? t('printers.ams.slotUnconfigured') : '-')}
                             </div>
@@ -6176,7 +6176,7 @@ const PrinterCard = memo(function PrinterCard({
                                           ? 'bg-bambu-dark-tertiary/30 text-bambu-gray/50 cursor-not-allowed'
                                           : 'bg-bambu-dark-tertiary/50 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary'
                                     }`}
-                                    title={dryingButtonTitle(ams)}
+                                    aria-label={dryingButtonTitle(ams)} data-hint={dryingButtonTitle(ams)}
                                   >
                                     <Flame className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                   </button>
@@ -6187,7 +6187,7 @@ const PrinterCard = memo(function PrinterCard({
                             {isDryingParked(ams) && (
                               <div
                                 data-testid={`ams-drying-parked-${ams.id}`}
-                                title={t('printers.drying.notRunningHint')}
+                                data-hint={t('printers.drying.notRunningHint')}
                                 className="flex items-center gap-1.5 px-2 py-1 mb-1 bg-bambu-dark-tertiary/30 border border-bambu-dark-tertiary rounded text-[length:var(--pc-t9,9px)] whitespace-nowrap overflow-hidden"
                               >
                                 <Hourglass className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] text-bambu-gray shrink-0" />
@@ -6197,7 +6197,7 @@ const PrinterCard = memo(function PrinterCard({
                                     onClick={() => stopDryingMutation.mutate(ams.id)}
                                     disabled={stopDryingMutation.isPending}
                                     className="ml-auto text-bambu-gray hover:text-white transition-colors disabled:opacity-50 shrink-0"
-                                    title={t('printers.drying.stop')}
+                                    aria-label={t('printers.drying.stop')} data-hint={t('printers.drying.stop')}
                                   >
                                     <X className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                   </button>
@@ -6223,7 +6223,7 @@ const PrinterCard = memo(function PrinterCard({
                                     onClick={() => stopDryingMutation.mutate(ams.id)}
                                     disabled={stopDryingMutation.isPending}
                                     className="ml-auto text-amber-700 dark:text-amber-400 hover:text-amber-900 dark:hover:text-amber-300 transition-colors disabled:opacity-50 shrink-0"
-                                    title={t('printers.drying.stop')}
+                                    aria-label={t('printers.drying.stop')} data-hint={t('printers.drying.stop')}
                                   >
                                     <X className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                   </button>
@@ -6252,7 +6252,7 @@ const PrinterCard = memo(function PrinterCard({
                                       );
                                     }}
                                     className="absolute -top-1 -right-1 w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)] bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-full flex items-center justify-center can-hover:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity z-10 hover:bg-bambu-dark-tertiary"
-                                    title={t('printers.slotOptions')}
+                                    aria-label={t('printers.slotOptions')} data-hint={t('printers.slotOptions')}
                                   >
                                     <MoreVertical className="w-[var(--pc-i25,0.625rem)] h-[var(--pc-i25,0.625rem)] text-bambu-gray" />
                                   </button>
@@ -6273,7 +6273,7 @@ const PrinterCard = memo(function PrinterCard({
                                         setAmsSlotMenu(null);
                                       }}
                                       disabled={isHtRefreshing || !hasPermission('printers:ams_rfid')}
-                                      title={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : undefined}
+                                      data-hint={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : undefined}
                                     >
                                       <RefreshCw className={`w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] ${isHtRefreshing ? 'animate-spin' : ''}`} />
                                       {t('printers.rfid.reread')}
@@ -6291,7 +6291,7 @@ const PrinterCard = memo(function PrinterCard({
                                         setAmsSlotMenu(null);
                                       }}
                                       disabled={amsLoadMutation.isPending || !hasPermission('printers:control')}
-                                      title={!hasPermission('printers:control') ? t('printers.permission.noControl') : undefined}
+                                      data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : undefined}
                                     >
                                       <ArrowDownToLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                       {amsLoadMutation.isPending ? t('printers.ams.loading') : t('printers.ams.load')}
@@ -6309,7 +6309,7 @@ const PrinterCard = memo(function PrinterCard({
                                         setAmsSlotMenu(null);
                                       }}
                                       disabled={amsUnloadMutation.isPending || !hasPermission('printers:control')}
-                                      title={!hasPermission('printers:control') ? t('printers.permission.noControl') : undefined}
+                                      data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : undefined}
                                     >
                                       <ArrowUpFromLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                       {amsUnloadMutation.isPending ? t('printers.ams.unloading') : t('printers.ams.unload')}
@@ -6626,7 +6626,7 @@ const PrinterCard = memo(function PrinterCard({
                                         );
                                       }}
                                       className="absolute -top-1 -right-1 w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)] bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-full flex items-center justify-center can-hover:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity z-10 hover:bg-bambu-dark-tertiary"
-                                      title={t('printers.slotOptions')}
+                                      aria-label={t('printers.slotOptions')} data-hint={t('printers.slotOptions')}
                                     >
                                       <MoreVertical className="w-[var(--pc-i25,0.625rem)] h-[var(--pc-i25,0.625rem)] text-bambu-gray" />
                                     </button>
@@ -6646,7 +6646,7 @@ const PrinterCard = memo(function PrinterCard({
                                           setAmsSlotMenu(null);
                                         }}
                                         disabled={amsLoadMutation.isPending || !hasPermission('printers:control') || extRackAction?.can_load === false}
-                                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(extRackAction?.load_refusal)}
+                                        data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(extRackAction?.load_refusal)}
                                       >
                                         <ArrowDownToLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                         {amsLoadMutation.isPending ? t('printers.ams.loading') : t('printers.ams.load')}
@@ -6664,7 +6664,7 @@ const PrinterCard = memo(function PrinterCard({
                                           setAmsSlotMenu(null);
                                         }}
                                         disabled={amsUnloadMutation.isPending || !hasPermission('printers:control') || extRackAction?.can_unload === false}
-                                        title={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(extRackAction?.unload_refusal)}
+                                        data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(extRackAction?.unload_refusal)}
                                       >
                                         <ArrowUpFromLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                         {amsUnloadMutation.isPending ? t('printers.ams.unloading') : t('printers.ams.unload')}
@@ -6684,7 +6684,7 @@ const PrinterCard = memo(function PrinterCard({
                                             setAmsSlotMenu(null);
                                           }}
                                           disabled={!hasPermission('printers:ams_rfid') || !extRackAction.can_read}
-                                          title={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : rackRefusalText(extRackAction.read_refusal)}
+                                          data-hint={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : rackRefusalText(extRackAction.read_refusal)}
                                         >
                                           <RefreshCw className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                           {t('printers.rfid.reread')}
@@ -6888,7 +6888,7 @@ const PrinterCard = memo(function PrinterCard({
                     already says what it is drawing right now. */}
                 <button
                   onClick={() => setPlugPowerHistoryOpen(true)}
-                  title={t('smartPlugs.powerHistory.open')}
+                  data-hint={t('smartPlugs.powerHistory.open')}
                   aria-label={t('smartPlugs.powerHistory.open')}
                   className="p-1.5 rounded text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-colors"
                 >
@@ -6904,7 +6904,7 @@ const PrinterCard = memo(function PrinterCard({
                         ? 'bg-bambu-green text-white'
                         : 'bg-bambu-dark text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary'
                   }`}
-                  title={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : undefined}
+                  data-hint={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : undefined}
                 >
                   <Power className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                   On
@@ -6919,7 +6919,7 @@ const PrinterCard = memo(function PrinterCard({
                         ? 'bg-red-500/30 text-red-400'
                         : 'bg-bambu-dark text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary'
                   }`}
-                  title={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : undefined}
+                  data-hint={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : undefined}
                 >
                   <PowerOff className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                   Off
@@ -6934,7 +6934,7 @@ const PrinterCard = memo(function PrinterCard({
                 <button
                   onClick={() => toggleAutoOffMutation.mutate(!smartPlug.auto_off)}
                   disabled={toggleAutoOffMutation.isPending || smartPlug.auto_off_executed || !hasPermission('smart_plugs:control')}
-                  title={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : (smartPlug.auto_off_executed ? t('printers.autoOffExecuted') : t('printers.autoOffAfterPrint'))}
+                  aria-label={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : (smartPlug.auto_off_executed ? t('printers.autoOffExecuted') : t('printers.autoOffAfterPrint'))} data-hint={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : (smartPlug.auto_off_executed ? t('printers.autoOffExecuted') : t('printers.autoOffAfterPrint'))}
                   className={`relative w-9 h-5 rounded-full transition-colors flex-shrink-0 ${
                     !hasPermission('smart_plugs:control')
                       ? 'bg-bambu-dark-tertiary/50 cursor-not-allowed'
@@ -6971,7 +6971,7 @@ const PrinterCard = memo(function PrinterCard({
                           }
                         }}
                         disabled={runScriptMutation.isPending}
-                        title={`${isScript ? 'Run' : 'Toggle'} ${script.ha_entity_id}`}
+                        data-hint={`${isScript ? 'Run' : 'Toggle'} ${script.ha_entity_id}`}
                         className="px-2 py-0.5 text-xs bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400 hover:bg-blue-500/30 rounded transition-colors flex items-center gap-1"
                       >
                         <Play className="w-[var(--pc-i25,0.625rem)] h-[var(--pc-i25,0.625rem)]" />
@@ -7002,7 +7002,7 @@ const PrinterCard = memo(function PrinterCard({
             <RouterLink
               to={`/archives?printer=${printer.id}`}
               className={`${compact ? 'min-w-0 flex-1' : 'block pt-2 mt-2 border-t border-bambu-dark-tertiary'} text-xs text-bambu-gray hover:text-white transition-colors ${compactDim}`}
-              title={t('queueCard.footer.viewArchivesTitle')}
+              data-hint={t('queueCard.footer.viewArchivesTitle')}
             >
               {t('queueCard.footer.pending', { count: printerQueue.pending_count })}
               {' \u00B7 '}
@@ -7022,7 +7022,7 @@ const PrinterCard = memo(function PrinterCard({
                 size="sm"
                 onClick={() => chamberLightMutation.mutate(!status?.chamber_light)}
                 disabled={!status?.connected || chamberLightMutation.isPending || !hasPermission('printers:control')}
-                title={!hasPermission('printers:control') ? t('printers.permission.noControl') : (status?.chamber_light ? t('printers.chamberLightOff') : t('printers.chamberLightOn'))}
+                aria-label={!hasPermission('printers:control') ? t('printers.permission.noControl') : (status?.chamber_light ? t('printers.chamberLightOff') : t('printers.chamberLightOn'))} data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : (status?.chamber_light ? t('printers.chamberLightOff') : t('printers.chamberLightOn'))}
                 className={status?.chamber_light ? '!border-yellow-500 !text-yellow-700 dark:!text-yellow-400 hover:!bg-yellow-500/20' : ''}
               >
                 <ChamberLight on={status?.chamber_light ?? false} className={`w-[var(--pc-i5,1.25rem)] h-[var(--pc-i5,1.25rem)] ${status?.chamber_light ? 'text-yellow-400' : ''}`} />
@@ -7035,7 +7035,7 @@ const PrinterCard = memo(function PrinterCard({
                   size="sm"
                   onClick={() => openCamera(cameraViewMode)}
                   disabled={!status?.connected || !hasPermission('camera:view')}
-                  title={!hasPermission('camera:view') ? t('printers.permission.noCamera') : (cameraViewMode === 'embedded' ? t('printers.openCameraOverlay') : t('printers.openCameraWindow'))}
+                  aria-label={!hasPermission('camera:view') ? t('printers.permission.noCamera') : (cameraViewMode === 'embedded' ? t('printers.openCameraOverlay') : t('printers.openCameraWindow'))} data-hint={!hasPermission('camera:view') ? t('printers.permission.noCamera') : (cameraViewMode === 'embedded' ? t('printers.openCameraOverlay') : t('printers.openCameraWindow'))}
                   className="!rounded-r-none !border-r-0"
                 >
                   <Video className="w-[var(--pc-i5,1.25rem)] h-[var(--pc-i5,1.25rem)]" />
@@ -7075,7 +7075,7 @@ const PrinterCard = memo(function PrinterCard({
                   size="sm"
                   onClick={handleTogglePlateDetection}
                   disabled={!status?.connected || plateDetectionMutation.isPending || !hasPermission('printers:update')}
-                  title={!hasPermission('printers:update') ? t('printers.plateDetection.noPermission') : (printer.plate_detection_enabled ? t('printers.plateDetection.enabledClick') : t('printers.plateDetection.disabledClick'))}
+                  aria-label={!hasPermission('printers:update') ? t('printers.plateDetection.noPermission') : (printer.plate_detection_enabled ? t('printers.plateDetection.enabledClick') : t('printers.plateDetection.disabledClick'))} data-hint={!hasPermission('printers:update') ? t('printers.plateDetection.noPermission') : (printer.plate_detection_enabled ? t('printers.plateDetection.enabledClick') : t('printers.plateDetection.disabledClick'))}
                   className={`!rounded-r-none !border-r-0 ${printer.plate_detection_enabled ? "!border-green-500 !text-green-700 dark:!text-green-400 hover:!bg-green-500/20" : ""}`}
                 >
                   {plateDetectionMutation.isPending ? (
@@ -7089,7 +7089,7 @@ const PrinterCard = memo(function PrinterCard({
                   size="sm"
                   onClick={handleOpenPlateManagement}
                   disabled={!status?.connected || isCheckingPlate || !hasPermission('printers:update')}
-                  title={!hasPermission('printers:update') ? t('printers.plateDetection.noPermission') : t('printers.plateDetection.manageCalibration')}
+                  aria-label={!hasPermission('printers:update') ? t('printers.plateDetection.noPermission') : t('printers.plateDetection.manageCalibration')} data-hint={!hasPermission('printers:update') ? t('printers.plateDetection.noPermission') : t('printers.plateDetection.manageCalibration')}
                   className={`!rounded-l-none !px-1.5 ${printer.plate_detection_enabled ? "!border-green-500 !text-green-700 dark:!text-green-400 hover:!bg-green-500/20" : ""}`}
                 >
                   {isCheckingPlate ? (
@@ -7104,7 +7104,7 @@ const PrinterCard = memo(function PrinterCard({
                 size="sm"
                 onClick={() => setShowFileManager(true)}
                 disabled={!isConnected || !hasPermission('printers:files')}
-                title={!hasPermission('printers:files') ? t('printers.permission.noFiles') : t('printers.browseFiles')}
+                data-hint={!hasPermission('printers:files') ? t('printers.permission.noFiles') : t('printers.browseFiles')}
               >
                 <HardDrive className="w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)]" />
                 {t('printers.files')}
@@ -7119,7 +7119,7 @@ const PrinterCard = memo(function PrinterCard({
                   variant="secondary"
                   size="sm"
                   onClick={() => setPickerOpen(true)}
-                  title={t('libraryPicker.open')}
+                  data-hint={t('libraryPicker.open')}
                   aria-label={t('libraryPicker.open')}
                 >
                   <ListPlus className="w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)]" />
@@ -7130,7 +7130,7 @@ const PrinterCard = memo(function PrinterCard({
                   size="sm"
                   onClick={() => setShowUploadForPrint(true)}
                   disabled={!hasPermission('printers:control')}
-                  title={!hasPermission('printers:control') ? t('printers.permission.noControl') : t('common.print')}
+                  data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : t('common.print')}
                   className="!bg-bambu-green hover:!bg-bambu-green/80 !text-white"
                 >
                   <PrinterIcon className="w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)]" />
@@ -7358,7 +7358,7 @@ const PrinterCard = memo(function PrinterCard({
                       <button
                         onClick={() => handleDeleteRef(ref.index)}
                         className="absolute top-1 right-1 p-0.5 bg-red-500/80 rounded can-hover:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
-                        title={t('printers.plateDetection.deleteReference')}
+                        aria-label={t('printers.plateDetection.deleteReference')} data-hint={t('printers.plateDetection.deleteReference')}
                       >
                         <X className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] text-white" />
                       </button>
@@ -7387,7 +7387,7 @@ const PrinterCard = memo(function PrinterCard({
                         <p
                           className="text-xs text-bambu-gray mt-1 truncate cursor-pointer hover:text-white"
                           onClick={() => setEditingRefLabel({ index: ref.index, label: ref.label })}
-                          title={ref.label ? t('printers.plateDetection.clickToEdit', { label: ref.label }) : t('printers.plateDetection.clickToAddLabel')}
+                          data-hint={ref.label ? t('printers.plateDetection.clickToEdit', { label: ref.label }) : t('printers.plateDetection.clickToAddLabel')}
                         >
                           {ref.label || <span className="italic opacity-50">{t('printers.noLabel')}</span>}
                         </p>
@@ -8086,7 +8086,7 @@ const PrinterCard = memo(function PrinterCard({
                         type="button"
                         aria-pressed={dryingMode === mode}
                         disabled={mode === 'now' && !!nowBlocked}
-                        title={mode === 'now' && nowBlocked ? nowBlocked : undefined}
+                        data-hint={mode === 'now' && nowBlocked ? nowBlocked : undefined}
                         onClick={() => setDryingMode(mode)}
                         className={`px-1.5 py-0.5 rounded text-[length:var(--pc-t10,10px)] border transition-colors ${
                           dryingMode === mode
@@ -8178,7 +8178,7 @@ const PrinterCard = memo(function PrinterCard({
                 {/* Rotate tray — unavailable while a tray in this AMS is loaded */}
                 <label
                   className={`flex items-center gap-2 ${anyTrayLoaded ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
-                  title={anyTrayLoaded ? t('printers.drying.rotateDisabledLoaded') : undefined}
+                  data-hint={anyTrayLoaded ? t('printers.drying.rotateDisabledLoaded') : undefined}
                 >
                   <input
                     type="checkbox"
@@ -10904,7 +10904,7 @@ export function PrintersPage() {
           type="button"
           onClick={toggleSortDirection}
           className="h-8 shrink-0 px-2 rounded-lg border bg-bambu-dark border-bambu-dark-tertiary text-white hover:bg-bambu-dark-tertiary transition-colors flex items-center justify-center"
-          title={sortAsc ? t('printers.sort.descending') : t('printers.sort.ascending')}
+          aria-label={sortAsc ? t('printers.sort.descending') : t('printers.sort.ascending')} data-hint={sortAsc ? t('printers.sort.descending') : t('printers.sort.ascending')}
         >
           {sortAsc ? (
             <ArrowUpNarrowWide className="w-4 h-4 text-white" />
@@ -11041,7 +11041,7 @@ export function PrintersPage() {
       <Button
         onClick={() => { onComplete?.(); setShowAddModal(true); }}
         disabled={!canAddPrinter}
-        title={addPrinterTitle}
+        data-hint={addPrinterTitle}
         className={`!h-8 !min-h-8 px-2 py-0 ${inMenu ? 'w-full' : ''}`}
       >
         <Plus className="w-4 h-4" />
@@ -11184,7 +11184,7 @@ export function PrintersPage() {
             <Button
               onClick={() => setShowAddModal(true)}
               disabled={!canAddPrinter}
-              title={addPrinterTitle}
+              data-hint={addPrinterTitle}
             >
               <Plus className="w-4 h-4" />
               {t('printers.addPrinter')}
@@ -11232,7 +11232,7 @@ export function PrintersPage() {
             <div key={group.key}>
               <h2
                 className="text-lg font-semibold text-white mb-3 flex items-center gap-2 flex-wrap"
-                title={sortBy === 'tag' ? t('printers.tagGroupHint') : undefined}
+                data-hint={sortBy === 'tag' ? t('printers.tagGroupHint') : undefined}
               >
                 <span className="w-2 h-2 rounded-full bg-bambu-green" style={group.color ? { backgroundColor: group.color } : undefined} />
                 {group.label}

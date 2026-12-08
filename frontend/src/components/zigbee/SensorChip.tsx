@@ -40,7 +40,7 @@ export function SensorChip({ sensor, onOpen }: { sensor: ZigbeeSensor; onOpen: (
     return (
       <span
         className="inline-flex items-center gap-1 text-sm font-normal text-bambu-gray"
-        title={t('settings.zigbee.sensors.notOnNetwork')}
+        data-hint={t('settings.zigbee.sensors.notOnNetwork')}
       >
         <WifiOff className="w-3.5 h-3.5" />
         {sensor.name}
@@ -52,7 +52,7 @@ export function SensorChip({ sensor, onOpen }: { sensor: ZigbeeSensor; onOpen: (
     <button
       type="button"
       onClick={onOpen}
-      title={title}
+      data-hint={title}
       aria-label={t('locationConditions.openChart', { name: sensor.name })}
       className={`inline-flex items-center gap-2 px-2 py-0.5 rounded-lg text-sm font-normal bg-bambu-dark-secondary hover:bg-bambu-dark-tertiary ${
         sensor.unreachable ? 'opacity-50' : ''

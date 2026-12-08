@@ -83,7 +83,7 @@ export function SlicePlateSelector({
                     ? 'border-bambu-green bg-bambu-green/10 text-bambu-green'
                     : 'border-bambu-dark-tertiary bg-bambu-dark text-bambu-gray hover:border-bambu-gray'
                 }`}
-                title={p.name || t('archives.platePicker.plateLabel', { index: p.index })}
+                data-hint={p.name || t('archives.platePicker.plateLabel', { index: p.index })}
               >
                 {p.index}
                 {isSelected && (

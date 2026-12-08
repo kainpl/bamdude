@@ -316,7 +316,7 @@ function TokenRow({ token, showOwner, ownerLabel, onRevoke }: TokenRowProps) {
           onClick={() => onRevoke(token.id)}
           disabled={!token.token_identity || !hasPermission(token.scope === 'monitor' ? 'api_keys:delete' : 'camera:view')}
           className="inline-flex items-center gap-1 px-2 py-1 text-sm text-red-700 dark:text-red-400 hover:text-red-900 dark:hover:text-red-300"
-          title={retired ? t('common.delete') : t('cameraTokens.list.revoke')}
+          data-hint={retired ? t('common.delete') : t('cameraTokens.list.revoke')}
         >
           <Trash2 className="w-4 h-4" />
           {retired ? t('common.delete') : t('cameraTokens.list.revoke')}

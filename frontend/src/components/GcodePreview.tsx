@@ -101,7 +101,7 @@ export function GcodePreview({
       <button
         type="button"
         onClick={toggle}
-        title={
+        data-hint={
           isToolpath
             ? t('gcodeViewer.switchToClassic', 'Switch to the classic renderer')
             : t('gcodeViewer.switchToToolpath', 'Switch to the slicer renderer')

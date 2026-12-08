@@ -32,7 +32,7 @@ export function ArchiveEnergyFact({
   if (archive.energy_status === 'unavailable') {
     const reason = archive.energy_reason && KNOWN_REASONS.has(archive.energy_reason) ? archive.energy_reason : 'other';
     return (
-      <span className={`${className} text-status-warning`} title={t(`archives.energy.reasons.${reason}`)}>
+      <span className={`${className} text-status-warning`} data-hint={t(`archives.energy.reasons.${reason}`)}>
         <Zap className={iconClassName} />
         {t('archives.energy.unknown')}
       </span>
@@ -48,7 +48,7 @@ export function ArchiveEnergyFact({
         ? t('archives.energy.approximate', { kwh })
         : t('archives.energy.measured', { kwh });
   return (
-    <span className={approximate ? `${className} text-status-warning` : className} title={title}>
+    <span className={approximate ? `${className} text-status-warning` : className} data-hint={title}>
       <Zap className={iconClassName} />
       {approximate ? '≈ ' : ''}
       {currency}

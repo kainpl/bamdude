@@ -69,7 +69,7 @@ function SourcesCell({ state, partId }: { state: SourcesState; partId: number })
           key={source.plate_id}
           data-testid="part-source"
           // A file the reader may not see is drawn the same, without its name (R10).
-          title={source.hidden ? t('products.detail.composition.hiddenSource') : files.filter(Boolean).join(', ') || undefined}
+          data-hint={source.hidden ? t('products.detail.composition.hiddenSource') : files.filter(Boolean).join(', ') || undefined}
           className="inline-flex items-center gap-1 text-xs text-bambu-gray-light"
         >
           {!source.sliced ? (
@@ -156,7 +156,7 @@ export function CompositionTab({
     return label ? (
       <span
         className={`${CHIP} bg-amber-500/15 ${AMBER}`}
-        title={variantsTitle(bindingVariants(groups, part.variant_option_ids)) ?? undefined}
+        data-hint={variantsTitle(bindingVariants(groups, part.variant_option_ids)) ?? undefined}
       >
         {label}
       </span>
@@ -374,7 +374,7 @@ export function CompositionTab({
                           href={part.sourcing_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          title={part.sourcing_url}
+                          data-hint={part.sourcing_url}
                           className="inline-flex items-center gap-1 text-bambu-gray-light hover:text-white"
                         >
                           {t('products.detail.composition.link')}

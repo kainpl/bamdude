@@ -58,7 +58,7 @@ export function OrderCard({ order, actions, readiness }: OrderCardProps) {
           <span
             data-code
             className="min-w-0 max-w-full truncate text-xs text-bambu-gray"
-            title={order.external_id ? orderCodeLabel(t, order.code, order.external_id) : undefined}
+            data-hint={order.external_id ? orderCodeLabel(t, order.code, order.external_id) : undefined}
           >
             {orderCodeLabel(t, order.code, order.external_id)}
           </span>

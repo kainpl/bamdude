@@ -23,7 +23,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
-import { render } from '../utils';
+import { render, findByHint } from '../utils';
 import { chooseSlot } from '../helpers/slotPicker';
 import { PrintModal } from '../../components/PrintModal';
 import type { FilamentRoutingSnapshot, PrintQueueItem, RoutingPreview } from '../../api/client';
@@ -242,7 +242,7 @@ describe('the print button and what the trays actually hold', () => {
       }));
     openQueueDialog();
     await screen.findByTestId('feasibility-notice');
-    chooseSlot(await screen.findByTitle('Auto-matched'), 0);
+    chooseSlot(await findByHint('Auto-matched'), 0);
     await waitFor(() => expect(manualSeen).toBe(true));
     expect(await submitButton()).toBeDisabled();
     expect(queuePosts).toBe(0);
@@ -269,7 +269,7 @@ describe('the print button and what the trays actually hold', () => {
       }));
     openQueueDialog({ initialRouting: routing({ force_color_match: true }) });
     await screen.findByTestId('feasibility-notice');
-    chooseSlot(await screen.findByTitle('Auto-matched'), 0);
+    chooseSlot(await findByHint('Auto-matched'), 0);
     await waitFor(() => expect(manualMapping).toEqual([0]));
     expect(await submitButton()).toBeDisabled();
     expect(queuePosts).toBe(0);

@@ -73,7 +73,7 @@ export function StorageLocationConditions({ locationId }: { locationId: number }
         onOpen={() => setCharting(sensor)} />)}
       {haReadings?.map(reading => {
         const Icon = iconForHASensor(reading);
-        return <button type="button" key={`ha-${reading.id}`} title={reading.entity_id}
+        return <button type="button" key={`ha-${reading.id}`} data-hint={reading.entity_id}
           onClick={event => { event.stopPropagation(); setHaCharting(reading); }}
           className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs ${reading.alerting ? 'bg-red-500/20 text-red-400' : 'bg-bambu-dark-tertiary text-bambu-gray'}`}>
           <Icon className="w-3 h-3" />{reading.name}: {describeHASensorReading(reading, t)}

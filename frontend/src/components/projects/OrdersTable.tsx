@@ -120,7 +120,7 @@ export function OrdersTable({
                 </td>
                 <td className="max-w-[12rem]">
                   {o.materials.length > 0 ? (
-                    <span className="line-clamp-2 text-bambu-gray-light" title={o.materials.join(', ')}>
+                    <span className="line-clamp-2 text-bambu-gray-light" data-hint={o.materials.join(', ')}>
                       {o.materials.join(', ')}
                     </span>
                   ) : (

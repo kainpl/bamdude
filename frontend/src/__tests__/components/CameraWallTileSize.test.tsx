@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findByHint } from '../utils';
 import { CameraWall, type CameraWallStatus } from '../../components/CameraWall';
 import { camWallGridClass, camWallTileSizeFromParam } from '../../utils/camWallTileSize';
 
@@ -142,13 +142,13 @@ describe('CameraWall tile size', () => {
 
   it('offers the size in its settings only to a wall that can change it', async () => {
     const first = renderWall(2);
-    fireEvent.click(await screen.findByTitle('Cam wall settings'));
+    fireEvent.click(await findByHint('Cam wall settings'));
     expect(screen.queryByRole('group', { name: 'Tile size' })).not.toBeInTheDocument();
     first.unmount();
 
     const onChangeTileSize = vi.fn();
     renderWall(2, onChangeTileSize);
-    fireEvent.click(await screen.findByTitle('Cam wall settings'));
+    fireEvent.click(await findByHint('Cam wall settings'));
     const sizes = screen.getByRole('group', { name: 'Tile size' });
     expect(sizes.querySelector('[aria-pressed="true"]')?.textContent).toBe('M');
 

@@ -105,7 +105,7 @@ export function RepriceUsageModal({ spool, currency, onClose, onDone }: RepriceU
             className="flex-1"
             onClick={() => run('apply')}
             disabled={!preview || preview.rows_changed === 0 || busy !== null}
-            title={!preview ? t('stats.reprice.previewFirst') : undefined}
+            data-hint={!preview ? t('stats.reprice.previewFirst') : undefined}
           >
             {busy === 'apply' && <Loader2 className="w-4 h-4 animate-spin" />}
             {t('stats.reprice.apply')}

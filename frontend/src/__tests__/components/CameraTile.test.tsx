@@ -109,7 +109,7 @@ describe('CameraTile', () => {
   // A sideways camera was fitted to the 16:9 tile and then turned, so its long
   // side stuck out above and below the tile and was clipped.
   describe('with the camera turned sideways', () => {
-    const isTile = (element: HTMLElement) => element.title === 'A1-Side';
+    const isTile = (element: HTMLElement) => element.dataset.hint === 'A1-Side';
     const tile = (mode: 'live' | 'snapshot', rotation: number) => (
       <CameraTile
         source={printerSource(9)}

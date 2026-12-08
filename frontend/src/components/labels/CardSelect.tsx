@@ -170,7 +170,7 @@ export function CardSelect({ label, options, value, onChange, disabled }: CardSe
               role="option"
               aria-selected={chosen}
               disabled={option.complaint != null}
-              title={option.complaint ?? undefined}
+              data-hint={option.complaint ?? undefined}
               onClick={() => {
                 onChange(option.id);
                 setOpen(false);

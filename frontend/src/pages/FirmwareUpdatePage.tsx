@@ -317,7 +317,7 @@ export function FirmwareUpdatePage() {
                 }
                 disabled={!activeVersion || downloadToStore.isPending}
                 className="text-xs px-2 py-1 rounded bg-bambu-dark-tertiary text-bambu-gray hover:text-white disabled:opacity-50"
-                title={t('firmware.notInStore')}
+                data-hint={t('firmware.notInStore')}
               >
                 ↓ {t('firmware.downloadToStore')}
               </button>

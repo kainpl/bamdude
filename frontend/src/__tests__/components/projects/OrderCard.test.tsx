@@ -44,7 +44,7 @@ describe('OrderCard (WS-13 E7 E)', () => {
     card({ ...base, external_id: 'DA-12345' });
     const code = screen.getByTestId('order-1-card').querySelector('[data-code]') as HTMLElement;
     expect(code).toHaveTextContent(/^OR-0001 \(DA-12345\)$/);
-    expect(code).toHaveAttribute('title', 'OR-0001 (DA-12345)');
+    expect(code).toHaveAttribute('data-hint', 'OR-0001 (DA-12345)');
   });
 
   it('draws the order colour as a 3 px rail, a neutral one without a colour', () => {

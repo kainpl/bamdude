@@ -45,7 +45,7 @@ export function DefectsFields({ parts, values, onChange, quantity, flat, onFlatC
         <div className={compact ? 'space-y-1' : 'space-y-2'}>
           {parts.map((part) => (
             <div key={part.id} className={`flex items-center justify-between ${compact ? 'gap-2' : 'gap-3'}`}>
-              <span className={`${compact ? 'text-xs' : 'text-sm'} text-white truncate flex-1`} title={part.name}>{part.name}</span>
+              <span className={`${compact ? 'text-xs' : 'text-sm'} text-white truncate flex-1`} data-hint={part.name}>{part.name}</span>
               <span className="text-xs text-bambu-gray whitespace-nowrap">&times; {part.quantity}</span>
               <NumberInput
                 min={0}

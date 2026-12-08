@@ -11,7 +11,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { BugReportBubble } from '../../components/BugReportBubble';
 
@@ -21,7 +21,7 @@ vi.mock('../../components/Collapsible', () => ({ Collapsible: () => null }));
 
 const SESSION_KEY = 'bamdude-bug-report-session';
 
-const disc = () => screen.getByTitle(/report a bug|bug report recording/i);
+const disc = () => getByHint(/report a bug|bug report recording/i);
 
 type Survey = Record<string, string>;
 const environment = (databaseMode: string, survey: Survey | null = null) =>

@@ -299,7 +299,7 @@ export function TimelapseEditorModal({
               size="sm"
               onClick={() => void start('new')}
               disabled={busy || isLoadingInfo}
-              title={t('timelapseEditor.saveAsNewHint')}
+              data-hint={t('timelapseEditor.saveAsNewHint')}
             >
               <CopyPlus className="w-4 h-4" />
               {t('timelapseEditor.saveAsNew')}
@@ -309,7 +309,7 @@ export function TimelapseEditorModal({
               size="sm"
               onClick={() => void start('replace')}
               disabled={busy || isLoadingInfo}
-              title={t('timelapseEditor.saveHint')}
+              data-hint={t('timelapseEditor.saveHint')}
             >
               {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
               {t('timelapseEditor.save')}
@@ -512,7 +512,7 @@ export function TimelapseEditorModal({
                 type="button"
                 onClick={() => setAudioMuted(!audioMuted)}
                 aria-pressed={audioMuted}
-                title={t(audioMuted ? 'timelapseEditor.musicUnmute' : 'timelapseEditor.musicMute')}
+                data-hint={t(audioMuted ? 'timelapseEditor.musicUnmute' : 'timelapseEditor.musicMute')}
                 aria-label={t(audioMuted ? 'timelapseEditor.musicUnmute' : 'timelapseEditor.musicMute')}
                 data-testid="timelapse-mute"
                 className="ml-auto p-2 hover:bg-bambu-dark-tertiary rounded transition-colors"
@@ -553,7 +553,7 @@ export function TimelapseEditorModal({
                 <button
                   onClick={removeAudio}
                   aria-label={t('timelapseEditor.musicRemove')}
-                  title={t('timelapseEditor.musicRemove')}
+                  data-hint={t('timelapseEditor.musicRemove')}
                   className="p-2 hover:bg-red-100 dark:hover:bg-red-500/20 rounded transition-colors"
                 >
                   <Trash2 className="w-4 h-4 text-red-600 dark:text-red-400" />

@@ -113,8 +113,8 @@ describe('FilamentSwatch', () => {
     render(<FilamentSwatch extraColors="ff0000,00ff00" />);
     const el = screen.getByTestId('filament-swatch');
     // Tooltip should show the comma-joined hex stops, not the (unset) rgba.
-    expect(el.title.toLowerCase()).toContain('#ff0000');
-    expect(el.title.toLowerCase()).toContain('#00ff00');
+    expect((el.dataset.hint ?? '').toLowerCase()).toContain('#ff0000');
+    expect((el.dataset.hint ?? '').toLowerCase()).toContain('#00ff00');
   });
 });
 

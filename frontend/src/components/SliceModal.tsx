@@ -903,7 +903,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
             <Cog className="w-4 h-4" />
             {t('slice.title', 'Slice model')}
           </h3>
-          <p className="text-xs text-bambu-gray mt-1 truncate" title={source.filename}>
+          <p className="text-xs text-bambu-gray mt-1 truncate" data-hint={source.filename}>
             {source.filename}
             {selectedPlate != null
               ? ` • ${t('archives.platePicker.plateLabel', { index: selectedPlate })}`
@@ -1129,7 +1129,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                           {o.printer_coupled && (
                             <span
                               className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-700 dark:bg-amber-500/20 dark:text-amber-400"
-                              title={t('slice.designSettingsPrinterCoupledHint')}
+                              data-hint={t('slice.designSettingsPrinterCoupledHint')}
                             >
                               {t('slice.designSettingsPrinterCoupled')}
                             </span>
@@ -1137,7 +1137,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                           {!o.printer_coupled && o.preset_defining && (
                             <span
                               className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-700 dark:bg-amber-500/20 dark:text-amber-400"
-                              title={t('slice.designSettingsOverridesPresetHint')}
+                              data-hint={t('slice.designSettingsOverridesPresetHint')}
                             >
                               {t('slice.designSettingsOverridesPreset')}
                             </span>

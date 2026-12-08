@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findAllByHint } from '../utils';
 import { PrintersPage } from '../../pages/PrintersPage';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -72,7 +72,7 @@ function renderWith(over: Record<string, unknown> = {}) {
 }
 
 async function openFirstSlotMenu() {
-  const buttons = await screen.findAllByTitle('Slot options', {}, { timeout: 5000 });
+  const buttons = await findAllByHint('Slot options', undefined, { timeout: 5000 });
   fireEvent.click(buttons[0]);
 }
 
@@ -121,6 +121,6 @@ describe('PrintersPage — a unit is an AMS-HT by its id', () => {
     expect(await screen.findByText('AMS-B', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.queryByText('HT-B')).toBeNull();
     // All four slots of the unit are drawn, each with its menu.
-    expect(await screen.findAllByTitle('Slot options')).toHaveLength(4);
+    expect(await findAllByHint('Slot options')).toHaveLength(4);
   });
 });

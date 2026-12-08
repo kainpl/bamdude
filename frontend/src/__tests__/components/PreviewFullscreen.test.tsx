@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, findByHint, getByHint, queryByHint } from '../utils';
 import { server } from '../mocks/server';
 import { ImagePreviewModal } from '../../components/ImagePreviewModal';
 import { ModelViewerModal } from '../../components/ModelViewerModal';
@@ -293,7 +293,7 @@ describe('the 3D / G-code viewer in fullscreen', () => {
     show();
 
     await screen.findByTestId('model-viewer');
-    expect(screen.getByTitle('Fill the window')).toBeInTheDocument();
+    expect(getByHint('Fill the window')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Fullscreen' })).not.toBeInTheDocument();
   });
 
@@ -311,7 +311,7 @@ describe('the 3D / G-code viewer in fullscreen', () => {
     expect(within(element).getByRole('button', { name: 'Exit fullscreen' })).toBeInTheDocument();
     // The header opens dialogs (Slice…), and a dialog is not in this subtree.
     expect(within(element).queryByText('Test Model')).not.toBeInTheDocument();
-    expect(within(element).queryByTitle('Fill the window')).not.toBeInTheDocument();
+    expect(queryByHint('Fill the window', element)).not.toBeInTheDocument();
   });
 
   it('gives Escape to the fullscreen first, and "fill the window" is untouched by it', async () => {
@@ -319,15 +319,15 @@ describe('the 3D / G-code viewer in fullscreen', () => {
     const { onClose } = show();
     await screen.findByTestId('model-viewer');
 
-    fireEvent.click(screen.getByTitle('Fill the window'));
-    expect(await screen.findByTitle('Restore size')).toBeInTheDocument();
+    fireEvent.click(getByHint('Fill the window'));
+    expect(await findByHint('Restore size')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
     pressEscape();
 
     expect(fs.exit).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByTitle('Restore size')).toBeInTheDocument();
+    expect(getByHint('Restore size')).toBeInTheDocument();
 
     clock += ESC_GRACE_MS + 1;
     pressEscape();

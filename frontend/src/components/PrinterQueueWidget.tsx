@@ -113,7 +113,7 @@ export function PrinterQueueWidget({ printerId, printerModel, printerState, awai
           <Calendar className="w-5 h-5 text-yellow-600 dark:text-yellow-400 flex-shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="text-xs text-bambu-gray">{heading}</p>
-            <p className="text-sm text-white truncate" title={displayItem?.archive_name || displayItem?.library_file_name || undefined}>
+            <p className="text-sm text-white truncate" data-hint={displayItem?.archive_name || displayItem?.library_file_name || undefined}>
               {displayItem?.archive_name || displayItem?.library_file_name || `File #${displayItem?.archive_id || displayItem?.library_file_id}`}
             </p>
             <ModelCompatChip fileModel={displayItem?.sliced_for_model} targetModel={printerModel} />
@@ -175,7 +175,7 @@ export function PrinterQueueWidget({ printerId, printerModel, printerState, awai
           <Calendar className="w-5 h-5 text-yellow-600 dark:text-yellow-400 flex-shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="text-xs text-bambu-gray">{heading}</p>
-            <p className="text-sm text-white truncate" title={nextItem?.archive_name || nextItem?.library_file_name || undefined}>
+            <p className="text-sm text-white truncate" data-hint={nextItem?.archive_name || nextItem?.library_file_name || undefined}>
               {nextItem?.archive_name || nextItem?.library_file_name || `File #${nextItem?.archive_id || nextItem?.library_file_id}`}
             </p>
             <ModelCompatChip fileModel={nextItem?.sliced_for_model} targetModel={printerModel} />

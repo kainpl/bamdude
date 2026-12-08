@@ -5,7 +5,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, screen, fireEvent, waitFor } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findByHint, getByHint, queryByHint } from '../utils';
 import { FileManagerModal } from '../../components/FileManagerModal';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -577,7 +577,7 @@ describe('FileManagerModal', () => {
       // The breadcrumb renders currentPath in a mono span; on a flat catalogue
       // there is no path to be at.
       expect(document.querySelector('.font-mono')).not.toBeInTheDocument();
-      expect(screen.queryByTitle(/clear/i)).not.toBeInTheDocument();
+      expect(queryByHint(/clear/i)).not.toBeInTheDocument();
     });
 
     it('offers the two catalogues on internal storage', async () => {
@@ -688,7 +688,7 @@ describe('FileManagerModal', () => {
       );
 
       render(<FileManagerModal printerId={1} printerName="X1 Carbon" onClose={mockOnClose} />);
-      fireEvent.click(await screen.findByTitle('3D View'));
+      fireEvent.click(await findByHint('3D View'));
       return askedForPerPlateImage;
     };
 
@@ -714,7 +714,7 @@ describe('FileManagerModal', () => {
         await act(async () => {
           await i18n.changeLanguage('uk');
         });
-        expect(screen.getByTitle('3D перегляд')).toBeInTheDocument();
+        expect(getByHint('3D перегляд')).toBeInTheDocument();
 
         // The tabs, the plate panel and the picture's name.
         expect(await screen.findByText('3D модель')).toBeInTheDocument();

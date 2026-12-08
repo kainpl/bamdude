@@ -165,8 +165,8 @@ describe('OrderPrints', () => {
     const group = await screen.findByTestId('prints-line-10');
     expect(within(cardOf('by-hand.3mf')).getByText('Filed')).toBeInTheDocument();
     expect(within(cardOf('by-the-server.3mf')).getByText('Attributed')).toBeInTheDocument();
-    expect(within(cardOf('by-hand.3mf')).getByText('Filed')).toHaveAttribute('title', 'Flask');
-    expect(within(cardOf('by-the-server.3mf')).getByText('Attributed')).not.toHaveAttribute('title');
+    expect(within(cardOf('by-hand.3mf')).getByText('Filed')).toHaveAttribute('data-hint', 'Flask');
+    expect(within(cardOf('by-the-server.3mf')).getByText('Attributed')).not.toHaveAttribute('data-hint');
     expect(group.textContent).toContain('by-hand.3mf');
     expect(group.textContent).toContain('by-the-server.3mf');
   });

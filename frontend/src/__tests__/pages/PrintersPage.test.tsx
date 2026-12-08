@@ -7,7 +7,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import userEvent from '@testing-library/user-event';
-import { render } from '../utils';
+import { render, findByHint, getByHint } from '../utils';
 import { PrintersPage } from '../../pages/PrintersPage';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -100,7 +100,7 @@ function enabledCameraControl(title: string) {
   return waitFor(() => {
     const printer = document.getElementById('printer-1');
     expect(printer).not.toBeNull();
-    const control = within(printer!).getByTitle(title);
+    const control = getByHint(title, printer!);
     expect(control).toBeEnabled();
     return control;
   });
@@ -476,7 +476,7 @@ describe('PrintersPage', () => {
         await waitFor(() => {
           const card = document.getElementById('printer-1');
           expect(card).not.toBeNull();
-          expect(within(card!).getByTitle('Open camera overlay')).toBeDisabled();
+          expect(getByHint('Open camera overlay', card!)).toBeDisabled();
         });
         reportStatus();
 
@@ -548,7 +548,7 @@ describe('PrintersPage', () => {
       render(<PrintersPage />);
       await screen.findByTestId('usage-projection');
       await waitFor(() => expect(objectReads).toBeGreaterThan(0));
-      expect(screen.getByTitle('Skip objects')).toHaveTextContent('1');
+      expect(getByHint('Skip objects')).toHaveTextContent('1');
       expect(screen.queryByText('Skip Objects')).not.toBeInTheDocument();
     });
 
@@ -1472,7 +1472,7 @@ describe('PrintersPage', () => {
         expect(el).not.toBeNull();
         return el!;
       });
-      const flame = await within(card).findByTitle('Start Drying');
+      const flame = await findByHint('Start Drying', card);
       // The page is scrolled 500px when the button is clicked.
       const rect = (top: number) => ({ top, bottom: top + 20, left: 400, right: 420, width: 20, height: 20, x: 400, y: top, toJSON: () => ({}) });
       flame.getBoundingClientRect = () => rect(100) as DOMRect;

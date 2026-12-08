@@ -700,7 +700,7 @@ describe('ManyfoldTab', () => {
     fireEvent.click(await screen.findByText('Cable Clip'));
     const again = await screen.findByRole('button', { name: 'Import all' });
     expect(again).toBeDisabled();
-    expect(again).toHaveAttribute('title', 'An import is running. Wait for it to finish, or cancel it.');
+    expect(again).toHaveAttribute('data-hint', 'An import is running. Wait for it to finish, or cancel it.');
 
     release();
     expect(await screen.findByText('Imported: 1 · already in library: 0 · failed: 1')).toBeInTheDocument();

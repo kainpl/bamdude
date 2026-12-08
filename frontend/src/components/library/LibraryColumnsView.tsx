@@ -185,14 +185,14 @@ function Column({
         {...dnd.dropProps(folderKey)}
         className={`px-3 py-2 border-b border-bambu-dark-tertiary flex items-center gap-2 text-xs text-bambu-gray ${headerDrop ? DROP_CLASS[headerDrop] : ''}`}
       >
-        <span className="font-medium text-white truncate" title={name}>{name}</span>
+        <span className="font-medium text-white truncate" data-hint={name}>{name}</span>
         {move && (
           <button
             type="button"
             onClick={move.open}
             disabled={!!move.why}
             aria-label={t('fileManager.moveFolder.title', { name })}
-            title={move.why ?? t('fileManager.moveFolder.action')}
+            data-hint={move.why ?? t('fileManager.moveFolder.action')}
             className="shrink-0 p-1 rounded text-bambu-gray hover:text-white hover:bg-bambu-dark disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-bambu-gray focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bambu-green"
           >
             <MoveRight className="w-3.5 h-3.5" />
@@ -229,16 +229,16 @@ function Column({
                   ) : (
                     <FolderOpen className="w-4 h-4 shrink-0 text-bambu-green" />
                   )}
-                  <span className="flex-1 min-w-0 truncate" title={folder.name}>{folder.name}</span>
+                  <span className="flex-1 min-w-0 truncate" data-hint={folder.name}>{folder.name}</span>
                   {folder.shared && !folder.is_external && (
-                    <span className="shrink-0" title={t('fileManager.sharedFolder')}>
+                    <span className="shrink-0" data-hint={t('fileManager.sharedFolder')}>
                       <Users className="w-3 h-3 text-bambu-gray" />
                     </span>
                   )}
                   {folder.products.length > 0 && (
                     <span
                       className="shrink-0 flex items-center gap-0.5 text-blue-700 dark:text-blue-400"
-                      title={folder.products.map((p) => p.name).join(', ')}
+                      data-hint={folder.products.map((p) => p.name).join(', ')}
                     >
                       <Link2 className="w-3 h-3" />
                       <Briefcase className="w-3 h-3" />
@@ -261,7 +261,7 @@ function Column({
                   data-select-file
                   aria-hidden="true"
                   onClick={() => onToggleFile(file.id)}
-                  title={t('fileManager.selectFile')}
+                  aria-label={t('fileManager.selectFile')} data-hint={t('fileManager.selectFile')}
                   className={`w-4 h-4 shrink-0 rounded border-2 flex items-center justify-center cursor-pointer ${
                     ticked ? 'bg-bambu-green border-bambu-green' : 'border-bambu-gray/50'
                   }`}
@@ -292,7 +292,7 @@ function Column({
                   ) : (
                     <FileBox className="w-4 h-4 shrink-0 text-bambu-gray/70" />
                   )}
-                  <span className="flex-1 min-w-0 truncate" title={title}>{title}</span>
+                  <span className="flex-1 min-w-0 truncate" data-hint={title}>{title}</span>
                 </div>
               </div>
             );
@@ -633,7 +633,7 @@ export function LibraryColumnsView({
                 type="button"
                 onClick={() => setPreview(null)}
                 aria-label={t('fileManager.columns.closePreview')}
-                title={t('fileManager.columns.closePreview')}
+                data-hint={t('fileManager.columns.closePreview')}
                 className="p-1 rounded text-bambu-gray hover:text-white hover:bg-bambu-dark"
               >
                 <X className="w-4 h-4" />

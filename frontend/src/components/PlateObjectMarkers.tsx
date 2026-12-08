@@ -66,7 +66,7 @@ export function PlateMarkers({
                 : 'cursor-default'
             }`}
             style={{ left: `${x}%`, top: `${y}%`, transform: 'translate(-50%, -50%)' }}
-            title={
+            data-hint={
               obj.skipped
                 ? `${obj.name} — ${t('printers.willBeSkipped')}`
                 : skippable

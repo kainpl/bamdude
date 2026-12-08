@@ -154,9 +154,9 @@ describe('FinishedGoodsTable', () => {
     const panel = screen.getByTestId('finished-5-menu-panel');
     expect(within(panel).queryByRole('menuitem', { name: /Assemble/ })).toBeNull();
     expect(within(panel).getByRole('menuitem', { name: 'Reserve' })).toBeDisabled();
-    expect(within(panel).getByRole('menuitem', { name: 'Reserve' })).toHaveAttribute('title', 'Nothing is available to reserve');
-    expect(within(panel).getByRole('menuitem', { name: 'Release reservation' })).toHaveAttribute('title', 'Nothing is reserved');
-    expect(within(panel).getByRole('menuitem', { name: 'Issue' })).toHaveAttribute('title', 'Nothing is on hand');
+    expect(within(panel).getByRole('menuitem', { name: 'Reserve' })).toHaveAttribute('data-hint', 'Nothing is available to reserve');
+    expect(within(panel).getByRole('menuitem', { name: 'Release reservation' })).toHaveAttribute('data-hint', 'Nothing is reserved');
+    expect(within(panel).getByRole('menuitem', { name: 'Issue' })).toHaveAttribute('data-hint', 'Nothing is on hand');
   });
 
   it('a reader gets only «Open position» in the menu', () => {

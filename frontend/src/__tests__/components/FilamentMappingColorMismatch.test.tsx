@@ -13,7 +13,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { screen, waitFor, cleanup } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { render, findByHint, getByHint } from '../utils';
 import { server } from '../mocks/server';
 import { FilamentMapping } from '../../components/PrintModal/FilamentMapping';
 import type { PrinterStatus } from '../../api/client';
@@ -77,14 +77,14 @@ describe('FilamentMapping — explaining a colour mismatch', () => {
     // labels both saying "Blue", which is the complaint in the report. Both
     // sides are now qualified, in one string, so the difference is readable
     // without the user having to compare two swatches by eye.
-    const warning = await screen.findByTitle(/different color/i);
-    const title = warning.getAttribute('title') ?? '';
+    const warning = await findByHint(/different color/i);
+    const title = warning.getAttribute('data-hint') ?? '';
     expect(title).toMatch(/Blue \(#0028FF\)/);
     expect(title).toMatch(/Blue \(#0A2989\)/);
 
     // The required-filament swatch carries the same qualified label, so the
     // two tooltips in the row cannot disagree about what was asked for.
-    expect(screen.getByTitle(/^Required:/).getAttribute('title')).toMatch(/Blue \(#0028FF\)/);
+    expect(getByHint(/^Required:/).getAttribute('data-hint')).toMatch(/Blue \(#0028FF\)/);
   });
 
   it('still flags the mismatch in the panel header', async () => {

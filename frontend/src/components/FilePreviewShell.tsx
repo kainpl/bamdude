@@ -47,7 +47,7 @@ export function FilePreviewShell({ title, onClose, controls, children }: FilePre
       {/* In fullscreen the lightbox's dark ground is no longer behind the box. */}
       <div ref={boxRef} className={`relative flex h-full w-full flex-col ${fullscreen.active ? 'bg-black' : ''}`}>
         <div className="flex shrink-0 items-center justify-between gap-3 bg-black/50 px-4 py-2">
-          <h2 className="min-w-0 truncate text-base font-semibold text-white" title={title}>
+          <h2 className="min-w-0 truncate text-base font-semibold text-white" data-hint={title}>
             {title}
           </h2>
           <div className="flex shrink-0 items-center gap-1">

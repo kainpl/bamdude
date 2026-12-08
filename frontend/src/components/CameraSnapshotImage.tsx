@@ -127,7 +127,7 @@ export function CameraSnapshotImage({
     />
     {lastFrameAt !== null && <time
       dateTime={new Date(lastFrameAt).toISOString()}
-      title={t('printers.camWall.frameReceivedAt', { time: new Date(lastFrameAt).toLocaleString(i18n.language) })}
+      data-hint={t('printers.camWall.frameReceivedAt', { time: new Date(lastFrameAt).toLocaleString(i18n.language) })}
       aria-label={compactTime ? updated : undefined}
       className={`absolute ${timePositionClassName} z-10 rounded bg-black/80 px-1.5 py-0.5 text-[10px] tabular-nums text-white/90`}
     >

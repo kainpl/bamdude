@@ -147,7 +147,7 @@ export function VirtualPrinterList() {
               {caCert && (
                 <p
                   className="text-[10px] text-bambu-gray font-mono mt-1 truncate"
-                  title={caCert.fingerprint_sha256}
+                  data-hint={caCert.fingerprint_sha256}
                 >
                   {t('virtualPrinter.caCert.fingerprint')}: {caCert.fingerprint_sha256}
                 </p>

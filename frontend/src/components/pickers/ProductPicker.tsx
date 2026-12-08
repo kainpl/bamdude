@@ -108,7 +108,7 @@ export function ProductPicker({ value, onChange, disabled, allowCreate, inputId,
               type="button"
               onClick={() => createMutation.mutate(filter.trim())}
               disabled={disabled || createMutation.isPending}
-              title={t('pickers.newProductName')}
+              data-hint={t('pickers.newProductName')}
               className="w-full px-3 py-1.5 rounded-lg text-sm bg-bambu-green/20 text-bambu-green hover:bg-bambu-green/30 transition-colors"
             >
               {t('pickers.create')} &quot;{filter.trim()}&quot;

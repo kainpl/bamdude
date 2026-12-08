@@ -163,7 +163,7 @@ export function LinkToProductsModal({ kind, item, onClose }: LinkToProductsModal
                     key={product.id}
                     type="button"
                     onClick={() => toggle(product.id)}
-                    title={
+                    data-hint={
                       selected ? t('fileManager.removeFromProduct', { name: product.name }) : product.name
                     }
                     className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${

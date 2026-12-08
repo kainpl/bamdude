@@ -805,7 +805,7 @@ export function Layout() {
           className={`p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors ${
             showSensors ? 'text-bambu-green' : 'text-bambu-gray-light hover:text-white'
           }`}
-          title={t('settings.zigbee.sensors.title')}
+          aria-label={t('settings.zigbee.sensors.title')} data-hint={t('settings.zigbee.sensors.title')}
         >
           <Thermometer className="w-5 h-5" />
         </button>
@@ -821,7 +821,7 @@ export function Layout() {
           className={`p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors ${
             showSwitchbar ? 'text-bambu-green' : 'text-bambu-gray-light hover:text-white'
           }`}
-          title={t('nav.smartSwitches', { defaultValue: 'Smart Switches' })}
+          aria-label={t('nav.smartSwitches', { defaultValue: 'Smart Switches' })} data-hint={t('nav.smartSwitches', { defaultValue: 'Smart Switches' })}
         >
           <Plug className="w-5 h-5" />
         </button>
@@ -830,32 +830,32 @@ export function Layout() {
         )}
       </div>
     ) : null,
-    <button key="shortcuts" onClick={() => setShowShortcuts(true)} className={iconClass} title={t('nav.keyboardShortcuts')}>
+    <button key="shortcuts" onClick={() => setShowShortcuts(true)} className={iconClass} aria-label={t('nav.keyboardShortcuts')} data-hint={t('nav.keyboardShortcuts')}>
       <Keyboard className="w-5 h-5" />
     </button>,
-    <button key="theme" onClick={toggleMode} className={iconClass} title={themeSwitchTitle}>
+    <button key="theme" onClick={toggleMode} className={iconClass} aria-label={themeSwitchTitle} data-hint={themeSwitchTitle}>
       <ThemeIcon className="w-5 h-5" />
     </button>,
     authEnabled && user ? (
-      <button key="password" onClick={() => setShowChangePasswordModal(true)} className={iconClass} title={t('changePassword.title')}>
+      <button key="password" onClick={() => setShowChangePasswordModal(true)} className={iconClass} aria-label={t('changePassword.title')} data-hint={t('changePassword.title')}>
         <Key className="w-5 h-5" />
       </button>
     ) : null,
     authEnabled && user ? (
-      <button key="logout" onClick={logout} className={iconClass} title={t('nav.logout', { defaultValue: 'Logout' })}>
+      <button key="logout" onClick={logout} className={iconClass} aria-label={t('nav.logout', { defaultValue: 'Logout' })} data-hint={t('nav.logout', { defaultValue: 'Logout' })}>
         <LogOut className="w-5 h-5" />
       </button>
     ) : null,
     // Asked about rather than rendered blindly: it draws nothing when the
     // browser has no pending install, which is most sessions.
     canInstall ? <InstallAppButton key="install" /> : null,
-    <a key="github" href="https://github.com/kainpl/bamdude" target="_blank" rel="noopener noreferrer" className={iconClass} title={t('nav.viewOnGitHubIcon')}>
+    <a key="github" href="https://github.com/kainpl/bamdude" target="_blank" rel="noopener noreferrer" className={iconClass} aria-label={t('nav.viewOnGitHubIcon')} data-hint={t('nav.viewOnGitHubIcon')}>
       <GitHubIcon className="w-5 h-5" />
     </a>,
-    <a key="docs" href={DOCS_URL} target="_blank" rel="noopener noreferrer" className={iconClass} title={t('nav.docs')}>
+    <a key="docs" href={DOCS_URL} target="_blank" rel="noopener noreferrer" className={iconClass} aria-label={t('nav.docs')} data-hint={t('nav.docs')}>
       <BookOpen className="w-5 h-5" />
     </a>,
-    <a key="telegram" href={TELEGRAM_SUPPORT_URL} target="_blank" rel="noopener noreferrer" className={iconClass} title={`${t('nav.telegramSupport')} - ${TELEGRAM_SUPPORT_NAME}`}>
+    <a key="telegram" href={TELEGRAM_SUPPORT_URL} target="_blank" rel="noopener noreferrer" className={iconClass} aria-label={`${t('nav.telegramSupport')} - ${TELEGRAM_SUPPORT_NAME}`} data-hint={`${t('nav.telegramSupport')} - ${TELEGRAM_SUPPORT_NAME}`}>
       <TelegramIcon className="w-5 h-5" />
     </a>,
   ].filter(Boolean);
@@ -881,7 +881,7 @@ export function Layout() {
             target="_blank"
             rel="noopener noreferrer"
             className="ml-3 inline-flex items-center"
-            title="BamDude"
+            aria-label="BamDude" data-hint="BamDude"
           >
             <img
               src={resolvedMode === 'dark' ? '/img/brand/lockup-compact-on-dark.svg' : '/img/brand/lockup-compact-on-light.svg'}
@@ -894,7 +894,7 @@ export function Layout() {
               <NavLink
                 to="/notifications"
                 className="relative p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors"
-                title={t('nav.notifications')}
+                data-hint={t('nav.notifications')}
                 aria-label={t('nav.notifications')}
               >
                 <Bell className="w-5 h-5 text-white" />
@@ -911,7 +911,7 @@ export function Layout() {
               className={`p-2 -mr-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors ${
                 bugReportLogging ? 'text-amber-500' : 'text-red-500'
               }`}
-              title={bugReportLogging ? t('bugReport.resumeReport') : t('bugReport.title')}
+              data-hint={bugReportLogging ? t('bugReport.resumeReport') : t('bugReport.title')}
               aria-label={bugReportLogging ? t('bugReport.resumeReport') : t('bugReport.title')}
             >
               <Bug className={`w-5 h-5 ${bugReportLogging ? 'animate-pulse' : ''}`} />
@@ -950,7 +950,7 @@ export function Layout() {
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center justify-center"
-            title="BamDude"
+            aria-label="BamDude" data-hint="BamDude"
           >
             <img
               src={
@@ -1006,7 +1006,7 @@ export function Layout() {
                       ? 'before:absolute before:left-0 before:right-0 before:top-0 before:h-0.5 before:bg-bambu-green'
                       : ''
                   }`}
-                  title={t('nav.dragGroupHint')}
+                  data-hint={t('nav.dragGroupHint')}
                 >
                   <div className={`flex items-center gap-1 text-[10px] uppercase tracking-wider text-bambu-gray font-medium px-3 ${index === 0 ? 'pt-0' : 'pt-2'}`}>
                     <GripVertical className="w-3 h-3 opacity-0 group-hover/grp:opacity-50 -ml-1" />
@@ -1058,7 +1058,8 @@ export function Layout() {
                         target="_blank"
                         rel="noopener noreferrer"
                         className={`relative flex items-center ${isSidebarCompact || sidebarExpanded ? 'gap-3 px-4' : 'justify-center px-2'} py-1.5 rounded-lg transition-colors group text-bambu-gray-light hover:bg-bambu-dark-tertiary hover:text-white`}
-                        title={!isSidebarCompact && !sidebarExpanded ? link.name : undefined}
+                        aria-label={!isSidebarCompact && !sidebarExpanded ? link.name : undefined}
+                        data-hint={!isSidebarCompact && !sidebarExpanded ? link.name : undefined}
                       >
                         {sidebarExpanded && !isSidebarCompact && (
                           <GripVertical className="w-4 h-4 flex-shrink-0 opacity-0 group-hover:opacity-50 cursor-grab active:cursor-grabbing -ml-1" />
@@ -1076,7 +1077,8 @@ export function Layout() {
                               : 'text-bambu-gray-light hover:bg-bambu-dark-tertiary hover:text-white'
                           }`
                         }
-                        title={!isSidebarCompact && !sidebarExpanded ? link.name : undefined}
+                        aria-label={!isSidebarCompact && !sidebarExpanded ? link.name : undefined}
+                        data-hint={!isSidebarCompact && !sidebarExpanded ? link.name : undefined}
                       >
                         {sidebarExpanded && !isSidebarCompact && (
                           <GripVertical className="w-4 h-4 flex-shrink-0 opacity-0 group-hover:opacity-50 cursor-grab active:cursor-grabbing -ml-1" />
@@ -1148,7 +1150,8 @@ export function Layout() {
                             : 'text-bambu-gray-light hover:bg-bambu-dark-tertiary hover:text-white'
                         }`
                       }
-                      title={id === 'queue' && queueStatus.isError ? `${t(labelKey)} · ${t(queueStatus.data ? 'queueOperator.stale' : 'queueOperator.attentionUnavailable')}`
+                      aria-label={!isSidebarCompact && !sidebarExpanded ? t(labelKey) : undefined}
+                      data-hint={id === 'queue' && queueStatus.isError ? `${t(labelKey)} · ${t(queueStatus.data ? 'queueOperator.stale' : 'queueOperator.attentionUnavailable')}`
                         : id === 'maintenance' && maintenanceAttention.isError ? `${t(labelKey)} · ${t(maintenanceAttention.data ? 'queueOperator.stale' : 'queueOperator.attentionUnavailable')}`
                         : !isSidebarCompact && !sidebarExpanded ? t(labelKey) : undefined}
                     >
@@ -1158,7 +1161,7 @@ export function Layout() {
                       <div className="relative">
                         <Icon className="w-5 h-5 flex-shrink-0" />
                         {showBadge && (
-                          <span title={queueBadgeUnavailable && id === 'queue' ? t('queue.summaryUnavailable') : undefined} className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 flex items-center justify-center text-[10px] font-bold rounded-full bg-yellow-500 text-black">
+                          <span data-hint={queueBadgeUnavailable && id === 'queue' ? t('queue.summaryUnavailable') : undefined} className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 flex items-center justify-center text-[10px] font-bold rounded-full bg-yellow-500 text-black">
                             {typeof badgeCount === 'number' && badgeCount > 99 ? '99+' : badgeCount}
                           </span>
                         )}
@@ -1167,7 +1170,7 @@ export function Layout() {
                       <span className="absolute right-1 top-1/2 -translate-y-1/2 flex w-2.5 shrink-0 justify-center" data-nav-attention-slot>
                         {(severity === 'error' || severity === 'paused') && <span
                           data-testid={`nav-attention-${id}`} role="img" aria-label={dotTitle}
-                          title={`${dotTitle}${stale ? ` · ${t('queueOperator.stale')}` : ''}`}
+                          data-hint={`${dotTitle}${stale ? ` · ${t('queueOperator.stale')}` : ''}`}
                           className={`block h-2.5 w-2.5 rounded-full ${severity === 'error' ? 'bg-red-500' : 'bg-yellow-500'}`} />}
                       </span>
                     </NavLink>
@@ -1184,7 +1187,7 @@ export function Layout() {
           <button
             onClick={() => setSidebarExpanded(!sidebarExpanded)}
             className="p-2 mx-2 mb-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white flex items-center justify-center"
-            title={sidebarExpanded ? t('nav.collapseSidebar') : t('nav.expandSidebar')}
+            aria-label={sidebarExpanded ? t('nav.collapseSidebar') : t('nav.expandSidebar')} data-hint={sidebarExpanded ? t('nav.collapseSidebar') : t('nav.expandSidebar')}
           >
             {sidebarExpanded ? (
               <ChevronLeft className="w-5 h-5" />
@@ -1217,7 +1220,7 @@ export function Layout() {
                   <button
                     onClick={() => navigate('/settings')}
                     className="flex items-center gap-1 text-xs text-bambu-green hover:text-bambu-green/80 transition-colors"
-                    title={t('nav.updateAvailable', { version: updateCheck.latest_version })}
+                    data-hint={t('nav.updateAvailable', { version: updateCheck.latest_version })}
                   >
                     <ArrowUpCircle className="w-4 h-4" />
                     <span>{t('nav.update')}</span>
@@ -1231,7 +1234,7 @@ export function Layout() {
                 <button
                   onClick={() => navigate('/settings')}
                   className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-green hover:text-bambu-green/80"
-                  title={t('nav.updateAvailable', { version: updateCheck.latest_version })}
+                  aria-label={t('nav.updateAvailable', { version: updateCheck.latest_version })} data-hint={t('nav.updateAvailable', { version: updateCheck.latest_version })}
                 >
                   <ArrowUpCircle className="w-5 h-5" />
                 </button>
@@ -1243,7 +1246,7 @@ export function Layout() {
                     className={`p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors ${
                       showSensors ? 'text-bambu-green' : 'text-bambu-gray-light hover:text-white'
                     }`}
-                    title={t('settings.zigbee.sensors.title')}
+                    aria-label={t('settings.zigbee.sensors.title')} data-hint={t('settings.zigbee.sensors.title')}
                   >
                     <Thermometer className="w-5 h-5" />
                   </button>
@@ -1259,7 +1262,7 @@ export function Layout() {
                     className={`p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors ${
                       showSwitchbar ? 'text-bambu-green' : 'text-bambu-gray-light hover:text-white'
                     }`}
-                    title={t('nav.smartSwitches', { defaultValue: 'Smart Switches' })}
+                    aria-label={t('nav.smartSwitches', { defaultValue: 'Smart Switches' })} data-hint={t('nav.smartSwitches', { defaultValue: 'Smart Switches' })}
                   >
                     <Plug className="w-5 h-5" />
                   </button>
@@ -1274,7 +1277,7 @@ export function Layout() {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                title={t('nav.viewOnGitHubIcon')}
+                aria-label={t('nav.viewOnGitHubIcon')} data-hint={t('nav.viewOnGitHubIcon')}
               >
                 <GitHubIcon className="w-5 h-5" />
               </a>
@@ -1283,7 +1286,7 @@ export function Layout() {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                title={t('nav.docs')}
+                aria-label={t('nav.docs')} data-hint={t('nav.docs')}
               >
                 <BookOpen className="w-5 h-5" />
               </a>
@@ -1292,21 +1295,21 @@ export function Layout() {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                title={`${t('nav.telegramSupport')} - ${TELEGRAM_SUPPORT_NAME}`}
+                aria-label={`${t('nav.telegramSupport')} - ${TELEGRAM_SUPPORT_NAME}`} data-hint={`${t('nav.telegramSupport')} - ${TELEGRAM_SUPPORT_NAME}`}
               >
                 <TelegramIcon className="w-5 h-5" />
               </a>
               <button
                 onClick={() => setShowShortcuts(true)}
                 className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                title={t('nav.keyboardShortcuts')}
+                aria-label={t('nav.keyboardShortcuts')} data-hint={t('nav.keyboardShortcuts')}
               >
                 <Keyboard className="w-5 h-5" />
               </button>
               <button
                 onClick={toggleMode}
                 className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                title={themeSwitchTitle}
+                aria-label={themeSwitchTitle} data-hint={themeSwitchTitle}
               >
                 <ThemeIcon className="w-5 h-5" />
               </button>
@@ -1315,14 +1318,14 @@ export function Layout() {
                   <button
                     onClick={() => setShowChangePasswordModal(true)}
                     className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                    title={t('changePassword.title')}
+                    aria-label={t('changePassword.title')} data-hint={t('changePassword.title')}
                   >
                     <Key className="w-5 h-5" />
                   </button>
                   <button
                     onClick={logout}
                     className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                    title={t('nav.logout', { defaultValue: 'Logout' })}
+                    aria-label={t('nav.logout', { defaultValue: 'Logout' })} data-hint={t('nav.logout', { defaultValue: 'Logout' })}
                   >
                     <LogOut className="w-5 h-5" />
                   </button>
@@ -1413,7 +1416,7 @@ export function Layout() {
             <button
               onClick={dismissUpdateBanner}
               className="p-1 hover:bg-bambu-dark-tertiary rounded transition-colors"
-              title={t('common.dismiss', { defaultValue: 'Dismiss' })}
+              aria-label={t('common.dismiss', { defaultValue: 'Dismiss' })} data-hint={t('common.dismiss', { defaultValue: 'Dismiss' })}
             >
               <X className="w-4 h-4" />
             </button>

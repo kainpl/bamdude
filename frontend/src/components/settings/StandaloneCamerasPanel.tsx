@@ -268,7 +268,7 @@ export function StandaloneCamerasPanel() {
             <div className="flex items-center justify-between gap-2">
               <span className="text-white font-medium text-sm truncate">{camera.name}</span>
               <div className="flex items-center gap-2">
-                <label className="relative inline-flex items-center cursor-pointer" title={t('settings.otherCameras.enabled')}>
+                <label className="relative inline-flex items-center cursor-pointer" data-hint={t('settings.otherCameras.enabled')}>
                   <input
                     type="checkbox"
                     aria-label={t('settings.otherCameras.enabled')}
@@ -283,7 +283,7 @@ export function StandaloneCamerasPanel() {
                   size="sm"
                   variant="ghost"
                   onClick={() => setConfirmDelete(camera)}
-                  title={t('common.delete')}
+                  data-hint={t('common.delete')}
                   aria-label={t('settings.otherCameras.deleteAria', { name: camera.name })}
                 >
                   <Trash2 className="w-4 h-4" />

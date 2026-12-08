@@ -630,7 +630,7 @@ function ColorSwatch({
   onChoose: () => void;
 }) {
   return (
-    <label title={label} className="relative inline-flex cursor-pointer">
+    <label data-hint={label} className="relative inline-flex cursor-pointer">
       <input
         type="radio"
         name={name}

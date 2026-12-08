@@ -30,7 +30,7 @@ export const FullscreenButton = forwardRef<HTMLButtonElement, Props>(function Fu
       onClick={fullscreen.toggle}
       aria-pressed={fullscreen.active}
       aria-label={label}
-      title={label}
+      data-hint={label}
       className={className}
     >
       {fullscreen.active ? <Shrink className="h-5 w-5" /> : <Expand className="h-5 w-5" />}

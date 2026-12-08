@@ -86,14 +86,14 @@ export function TelegramChatCard({ chat, onEdit }: TelegramChatCardProps) {
               <button
                 onClick={() => onEdit(chat)}
                 className="p-1.5 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary rounded transition-colors"
-                title={t('telegram.edit')}
+                aria-label={t('telegram.edit')} data-hint={t('telegram.edit')}
               >
                 <Edit2 className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => setShowDeleteConfirm(true)}
                 className="p-1.5 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 hover:bg-bambu-dark-tertiary rounded transition-colors"
-                title={t('telegram.delete')}
+                aria-label={t('telegram.delete')} data-hint={t('telegram.delete')}
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -116,7 +116,7 @@ export function TelegramChatCard({ chat, onEdit }: TelegramChatCardProps) {
                 providerDigestOn && providerDigestTime ? (
                   <span
                     className="ml-1.5 inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400"
-                    title={t('telegram.dailyDigestProviderTime', { time: providerDigestTime })}
+                    data-hint={t('telegram.dailyDigestProviderTime', { time: providerDigestTime })}
                   >
                     <CalendarClock className="w-3 h-3" />
                     {providerDigestTime}
@@ -124,7 +124,7 @@ export function TelegramChatCard({ chat, onEdit }: TelegramChatCardProps) {
                 ) : (
                   <span
                     className="ml-1.5 inline-flex items-center gap-1 text-amber-700 dark:text-amber-400"
-                    title={t('telegram.dailyDigestProviderOff')}
+                    data-hint={t('telegram.dailyDigestProviderOff')}
                   >
                     <AlertTriangle className="w-3 h-3" />
                     {t('telegram.dailyDigestOff')}

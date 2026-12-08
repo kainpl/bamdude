@@ -15,6 +15,7 @@ import { AuthProvider } from '../../contexts/AuthContext';
 import { I18nextProvider } from 'react-i18next';
 import i18n from '../../i18n';
 import { holdsImage, stubBoxSize } from '../stubBoxSize';
+import { getByHint } from '../utils';
 
 // Mock navigator.sendBeacon which isn't available in jsdom
 vi.stubGlobal('navigator', {
@@ -131,7 +132,7 @@ describe('CameraPage', () => {
       await waitFor(() => {
         expect(screen.getByText('X1 Carbon')).toBeInTheDocument();
       });
-      expect(screen.getByTitle('Diagnose')).toBeInTheDocument();
+      expect(getByHint('Diagnose')).toBeInTheDocument();
     });
   });
 
@@ -353,7 +354,7 @@ describe('CameraPage', () => {
       const first = await streamImage();
       fireEvent.load(first);
 
-      fireEvent.click(screen.getByTitle('Restart stream'));
+      fireEvent.click(getByHint('Restart stream'));
       await waitFor(() => expect(screen.getByAltText('Camera stream')).not.toBe(first));
       const second = await streamImage();
       expect(first.src).toMatch(/^data:image\/gif;/);

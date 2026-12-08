@@ -192,7 +192,7 @@ export function OrderLinesTable({ order, canEdit, headingLevel = 2, onQueuePlan,
                       onClick={() => toggleExpanded(line.id)}
                       aria-expanded={open}
                       aria-label={open ? t('orders.lines.collapse') : t('orders.lines.expand')}
-                      title={open ? t('orders.lines.collapse') : t('orders.lines.expand')}
+                      data-hint={open ? t('orders.lines.collapse') : t('orders.lines.expand')}
                       className="p-1 rounded-lg text-bambu-gray hover:text-white hover:bg-bambu-dark transition-colors"
                     >
                       {open ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}

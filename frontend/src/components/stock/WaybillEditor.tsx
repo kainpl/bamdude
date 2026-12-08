@@ -135,7 +135,7 @@ function WaybillSession({
               setDraft(shown ?? '');
             }}
             aria-label={t('stock.notes.editWaybill')}
-            title={t('stock.notes.editWaybill')}
+            data-hint={t('stock.notes.editWaybill')}
             className={ICON_BTN}
           >
             <Pencil className="w-3.5 h-3.5" />

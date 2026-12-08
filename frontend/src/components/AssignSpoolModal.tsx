@@ -644,7 +644,7 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
                   <button
                     key={spool.id}
                     onClick={() => { setScannedSpool(null); setSelectedSpoolId(spool.id); setSelectedSpoolmanSpoolId(null); }}
-                    title={spool.note || undefined}
+                    data-hint={spool.note || undefined}
                     className={`p-2.5 rounded-lg border text-left transition-colors ${
                       selectedSpoolId === spool.id
                         ? 'bg-bambu-green/20 border-bambu-green'
@@ -654,7 +654,7 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
                     <div className="flex items-baseline gap-1.5">
                       <p
                         className="text-white text-sm font-medium truncate flex-1 min-w-0"
-                        title={formatSpoolDisplayName(spool, spoolDisplayTemplate)}
+                        data-hint={formatSpoolDisplayName(spool, spoolDisplayTemplate)}
                       >
                         {formatSpoolDisplayName(spool, spoolDisplayTemplate)}
                       </p>
@@ -676,7 +676,7 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
                       </p>
                     )}
                     {spool.note && (
-                      <p className="text-[10px] text-bambu-gray/70 mt-1 truncate" title={spool.note}>
+                      <p className="text-[10px] text-bambu-gray/70 mt-1 truncate" data-hint={spool.note}>
                         {spool.note}
                       </p>
                     )}
@@ -742,7 +742,7 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
                               setSelectedSpoolmanSpoolId(spool.id);
                               setSelectedSpoolId(null);
                             }}
-                            title={spool.note || undefined}
+                            data-hint={spool.note || undefined}
                             className={`p-2.5 rounded-lg border text-left transition-colors ${
                               selectedSpoolmanSpoolId === spool.id
                                 ? 'bg-bambu-green/20 border-bambu-green'
@@ -752,7 +752,7 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
                             <div className="flex items-baseline gap-1.5">
                               <p
                                 className="text-white text-sm font-medium truncate flex-1 min-w-0"
-                                title={formatSpoolDisplayName(spool, spoolDisplayTemplate)}
+                                data-hint={formatSpoolDisplayName(spool, spoolDisplayTemplate)}
                               >
                                 {formatSpoolDisplayName(spool, spoolDisplayTemplate)}
                               </p>
@@ -774,7 +774,7 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
                               </p>
                             )}
                             {spool.note && (
-                              <p className="text-[10px] text-bambu-gray/70 mt-1 truncate" title={spool.note}>
+                              <p className="text-[10px] text-bambu-gray/70 mt-1 truncate" data-hint={spool.note}>
                                 {spool.note}
                               </p>
                             )}

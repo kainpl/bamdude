@@ -145,7 +145,7 @@ export function SensorsSection({ adoptDevice, onAdoptHandled }: Props) {
       <div className="flex gap-2">
         {hasPermission('settings:read') &&
           <Button size="sm" variant="secondary" onClick={() => setOptionsOpen(true)}
-            aria-label={t('sensorSettings.storageOptions')} title={t('sensorSettings.storageOptions')}>
+            aria-label={t('sensorSettings.storageOptions')} data-hint={t('sensorSettings.storageOptions')}>
             <Settings2 className="w-4 h-4" /><span className="hidden sm:inline">{t('sensorSettings.storageOptions')}</span>
           </Button>}
         {canCreate && <Button size="sm" onClick={() => setAddChoice('source')}>

@@ -145,7 +145,7 @@ function ContactRow({
           onClick={onRemove}
           disabled={disabled || confirming}
           aria-label={t('customers.contacts.remove')}
-          title={t('customers.contacts.remove')}
+          data-hint={t('customers.contacts.remove')}
           className="col-start-4 row-start-1 self-end max-[761px]:col-start-2 p-2 rounded-lg text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary disabled:opacity-50"
         >
           <X className="w-4 h-4" />

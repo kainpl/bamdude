@@ -9,7 +9,7 @@ import { fireEvent, render as renderBare, screen, waitFor, within } from '@testi
 import { http, HttpResponse } from 'msw';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render } from '../utils';
+import { render, findByHint, getByHint, queryByHint } from '../utils';
 import { server } from '../mocks/server';
 import { api } from '../../api/client';
 import { ToastProvider } from '../../contexts/ToastContext';
@@ -90,20 +90,20 @@ describe('tile information (full overlay)', () => {
 
   it('shows every heater, both nozzles of a dual-nozzle printer, rounded', () => {
     tile({});
-    expect(screen.getByTitle('Nozzle')).toHaveTextContent('220° / 180°');
-    expect(screen.getByTitle('Bed')).toHaveTextContent('60°');
-    expect(screen.getByTitle('Chamber')).toHaveTextContent('34°');
+    expect(getByHint('Nozzle')).toHaveTextContent('220° / 180°');
+    expect(getByHint('Bed')).toHaveTextContent('60°');
+    expect(getByHint('Chamber')).toHaveTextContent('34°');
   });
 
   it('shows the heaters on an idle printer too', () => {
     tile({ printerState: 'IDLE', remainingMin: null });
-    expect(screen.getByTitle('Bed')).toHaveTextContent('60°');
+    expect(getByHint('Bed')).toHaveTextContent('60°');
   });
 
   it('leaves out a heater the printer does not report', () => {
     tile({ temperatures: { nozzle: 200, bed: 55 } });
-    expect(screen.queryByTitle('Chamber')).not.toBeInTheDocument();
-    expect(screen.getByTitle('Bed')).toHaveTextContent('55°');
+    expect(queryByHint('Chamber')).not.toBeInTheDocument();
+    expect(getByHint('Bed')).toHaveTextContent('55°');
   });
 
   it('adds the finish time beside the time left while printing', () => {
@@ -124,26 +124,26 @@ describe('tile information (full overlay)', () => {
   it('lets the finish time and the heaters give way on a narrow printing tile', () => {
     const { unmount } = tile({});
     expect(screen.getByText(/^ETA /)).toHaveClass('@max-[15rem]:hidden');
-    expect(screen.getByTitle('Bed').parentElement).toHaveClass('@max-[15rem]:hidden');
+    expect(getByHint('Bed').parentElement).toHaveClass('@max-[15rem]:hidden');
     unmount();
     // An idle tile has only the heaters, which fit at any width.
     tile({ printerState: 'IDLE', remainingMin: null });
-    expect(screen.getByTitle('Bed').parentElement).not.toHaveClass('@max-[15rem]:hidden');
+    expect(getByHint('Bed').parentElement).not.toHaveClass('@max-[15rem]:hidden');
   });
 
   // A printing tile with an HMS error shows the error chip, not the print's rows, but
   // its controls still have Pause and Stop: the heaters give way to them as well.
   it('lets the heaters give way on a narrow printing tile with an HMS error', () => {
     tile({ hmsErrorCount: 1 });
-    expect(screen.getByTitle('Bed').parentElement).toHaveClass('@max-[15rem]:hidden');
+    expect(getByHint('Bed').parentElement).toHaveClass('@max-[15rem]:hidden');
   });
 
   it('shows no heaters in the compact overlay or for an offline printer', () => {
     const { unmount } = tile({ statusMode: 'compact' });
-    expect(screen.queryByTitle('Nozzle')).not.toBeInTheDocument();
+    expect(queryByHint('Nozzle')).not.toBeInTheDocument();
     unmount();
     tile({ connected: false });
-    expect(screen.queryByTitle('Nozzle')).not.toBeInTheDocument();
+    expect(queryByHint('Nozzle')).not.toBeInTheDocument();
   });
 });
 
@@ -215,7 +215,7 @@ describe('tile controls', () => {
     renderWall();
 
     // The overlay arrived, so the status did: still no buttons.
-    expect(await screen.findByTitle('Nozzle')).toBeInTheDocument();
+    expect(await findByHint('Nozzle')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Turn on chamber light' })).not.toBeInTheDocument();
   });
@@ -255,14 +255,14 @@ describe('tile controls', () => {
     serveStatus(PRINTING);
     const onChangeControlsMode = vi.fn();
     const { unmount } = renderWall({ onChangeControlsMode });
-    fireEvent.click(screen.getByTitle('Cam wall settings'));
+    fireEvent.click(getByHint('Cam wall settings'));
     const group = await screen.findByRole('radiogroup', { name: 'Tile controls' });
     fireEvent.click(within(group).getByRole('radio', { name: 'Always' }));
     expect(onChangeControlsMode).toHaveBeenCalledWith('always');
     unmount();
 
     renderWall({ showControls: false });
-    fireEvent.click(screen.getByTitle('Cam wall settings'));
+    fireEvent.click(getByHint('Cam wall settings'));
     expect(screen.queryByRole('radiogroup', { name: 'Tile controls' })).not.toBeInTheDocument();
   });
 });

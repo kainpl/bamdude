@@ -48,7 +48,7 @@ export function BatchProcessPanel({ values, onChange }: { values: AssemblyProces
     const defaultValue = bounds ? Number(String(option.default).replace('%', '')) : option.default;
     const label = tr(option.label);
     return <div key={key} className="space-y-1">
-      <label className="flex items-center gap-2 text-sm text-white" title={label}>
+      <label className="flex items-center gap-2 text-sm text-white" data-hint={label}>
         <input type="checkbox" checked={enabled} aria-label={label} onChange={(e) => set(key, e.target.checked ? defaultValue as string | number | boolean : undefined)} />
         {label}{option.sidetext ? ` (${tr(option.sidetext)})` : ''}
       </label>

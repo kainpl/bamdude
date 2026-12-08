@@ -129,7 +129,7 @@ export function AuthoredFamiliesSection() {
             variant="secondary"
             size="sm"
             disabled={!bambuReady || pushMutation.isPending}
-            title={!bambuReady ? t('authoring.cloudRequired') : undefined}
+            data-hint={!bambuReady ? t('authoring.cloudRequired') : undefined}
             onClick={() => pushMutation.mutate({ familyId: family.filament_id, ecosystem: 'bambu' })}
           >
             <CloudUpload className="w-3.5 h-3.5" />
@@ -139,7 +139,7 @@ export function AuthoredFamiliesSection() {
             variant="secondary"
             size="sm"
             disabled={!orcaReady || pushMutation.isPending}
-            title={!orcaReady ? t('authoring.orcaNeedsWrite') : undefined}
+            data-hint={!orcaReady ? t('authoring.orcaNeedsWrite') : undefined}
             onClick={() => pushMutation.mutate({ familyId: family.filament_id, ecosystem: 'orca' })}
           >
             <CloudUpload className="w-3.5 h-3.5" />
@@ -153,7 +153,7 @@ export function AuthoredFamiliesSection() {
             }}
             className="p-1.5 rounded hover:bg-bambu-dark-tertiary text-bambu-gray hover:text-red-400 transition-colors"
             aria-label={t('authoring.families.delete')}
-            title={t('authoring.families.delete')}
+            data-hint={t('authoring.families.delete')}
           >
             <Trash2 className="w-4 h-4" />
           </button>

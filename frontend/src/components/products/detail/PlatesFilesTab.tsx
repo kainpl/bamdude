@@ -56,7 +56,7 @@ function PlateRow({ plate, productId }: { plate: PlateRecipe; productId: number 
           {plate.unassigned.map((entry) => (
             <span
               key={`u-${entry.name_key}`}
-              title={t('products.detail.files.notInComposition')}
+              data-hint={t('products.detail.files.notInComposition')}
               className={`${CHIP} gap-1 border border-dashed border-bambu-gray/40 text-bambu-gray`}
             >
               <InstanceThumb productId={productId} image={entry.image} name={entry.name_key} size="xs" />
@@ -77,7 +77,7 @@ function PlateRow({ plate, productId }: { plate: PlateRecipe; productId: number 
           {plate.colors.map((color) => (
             <span
               key={color}
-              title={getColorName(color)}
+              data-hint={getColorName(color)}
               style={{ backgroundColor: color }}
               className="inline-block h-2.5 w-2.5 rounded-full border border-bambu-gray/60"
             />
@@ -269,7 +269,7 @@ export function PlatesFilesTab({
                     <button
                       type="button"
                       aria-label={t('products.detail.files.unlinkFolder', { name })}
-                      title={t('products.detail.files.unlinkFolderTitle')}
+                      data-hint={t('products.detail.files.unlinkFolderTitle')}
                       onClick={(e) => setUnlinking({ kind: 'folder', folder, row: e.currentTarget.closest('span') })}
                       className="text-bambu-gray hover:text-white"
                     >
@@ -295,7 +295,7 @@ export function PlatesFilesTab({
               {t('products.detail.menu.reread')}
             </Button>
             {library && (
-              <Link to="/files" title={t('products.detail.files.linkHint')} className={LINK_BUTTON}>
+              <Link to="/files" data-hint={t('products.detail.files.linkHint')} className={LINK_BUTTON}>
                 {t('products.detail.files.link')}
               </Link>
             )}

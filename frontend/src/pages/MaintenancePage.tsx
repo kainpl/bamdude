@@ -248,12 +248,12 @@ function MaintenanceCard({
           <div className="flex flex-wrap items-center gap-2">
             <h3
               className={`font-medium truncate ${item.enabled ? 'text-white' : 'text-bambu-gray'}`}
-              title={item.maintenance_type_name}
+              data-hint={item.maintenance_type_name}
             >
               {item.maintenance_type_name}
             </h3>
             {intervalType === 'days' && (
-              <span title={t('maintenance.timeBasedInterval')}>
+              <span data-hint={t('maintenance.timeBasedInterval')}>
                 <Calendar className="w-3.5 h-3.5 text-bambu-gray shrink-0" />
               </span>
             )}
@@ -267,7 +267,7 @@ function MaintenanceCard({
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-bambu-gray hover:text-bambu-green transition-colors shrink-0"
-                  title={t('maintenance.viewDocumentation')}
+                  aria-label={t('maintenance.viewDocumentation')} data-hint={t('maintenance.viewDocumentation')}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -305,7 +305,7 @@ function MaintenanceCard({
 
         {/* Actions */}
         <div className="flex items-center gap-2 shrink-0 @max-[34rem]:w-full @max-[34rem]:justify-end @max-[34rem]:mt-1">
-          <span title={!hasPermission('maintenance:update') ? t('maintenance.noPermissionUpdate') : undefined}>
+          <span data-hint={!hasPermission('maintenance:update') ? t('maintenance.noPermissionUpdate') : undefined}>
             <Toggle
               checked={item.enabled}
               onChange={(checked) => onToggle(item.id, checked)}
@@ -317,7 +317,7 @@ function MaintenanceCard({
             variant={item.is_due ? 'primary' : 'secondary'}
             onClick={() => onPerform(item.id)}
             disabled={!item.enabled || !hasPermission('maintenance:update')}
-            title={!hasPermission('maintenance:update') ? t('maintenance.noPermissionPerform') : undefined}
+            data-hint={!hasPermission('maintenance:update') ? t('maintenance.noPermissionPerform') : undefined}
             className="!px-3"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -384,8 +384,8 @@ function PrinterSection({
       <div className="p-4">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <div className="flex items-center gap-3 min-w-0">
-            <h2 className="text-xl font-semibold text-white truncate" title={overview.printer_name}>{overview.printer_name}</h2>
-            <Link to={`/maintenance?printer=${overview.printer_id}`} className="p-1 rounded hover:bg-bambu-dark-tertiary text-bambu-gray hover:text-white transition-colors shrink-0" title={t('maintenance.viewHistory')}>
+            <h2 className="text-xl font-semibold text-white truncate" data-hint={overview.printer_name}>{overview.printer_name}</h2>
+            <Link to={`/maintenance?printer=${overview.printer_id}`} className="p-1 rounded hover:bg-bambu-dark-tertiary text-bambu-gray hover:text-white transition-colors shrink-0" aria-label={t('maintenance.viewHistory')} data-hint={t('maintenance.viewHistory')}>
               <History className="w-4 h-4" />
             </Link>
             {/* The badge is the one thing here that must stay legible whole —
@@ -455,7 +455,7 @@ function PrinterSection({
                   setEditingHours(true);
                 }}
                 className={`group ${!hasPermission('maintenance:update') ? 'cursor-not-allowed opacity-60' : ''}`}
-                title={!hasPermission('maintenance:update') ? t('maintenance.noPermissionEditHours') : undefined}
+                data-hint={!hasPermission('maintenance:update') ? t('maintenance.noPermissionEditHours') : undefined}
               >
                 <div className={`text-sm font-medium text-white ${hasPermission('maintenance:update') ? 'group-hover:text-bambu-green' : ''} transition-colors flex items-center gap-1`}>
                   {Math.round(overview.total_print_hours)} {t('common.hours')}
@@ -490,7 +490,7 @@ function PrinterSection({
                 {/* The name is the long one and the only one that can be
                     recovered — its status sits right under it, and the full
                     text is one click away in the expanded list. */}
-                <div className={`text-sm font-medium truncate ${nextTask.is_due ? 'text-red-700 dark:text-red-400' : 'text-amber-700 dark:text-amber-400'}`} title={nextTask.maintenance_type_name}>
+                <div className={`text-sm font-medium truncate ${nextTask.is_due ? 'text-red-700 dark:text-red-400' : 'text-amber-700 dark:text-amber-400'}`} data-hint={nextTask.maintenance_type_name}>
                   {nextTask.maintenance_type_name}
                 </div>
                 <div className={`text-xs ${nextTask.is_due ? 'text-red-700/80 dark:text-red-400/70' : 'text-amber-700/80 dark:text-amber-400/70'}`}>
@@ -699,7 +699,7 @@ function SettingsSection({
             <p className="text-sm font-medium text-white">{t('maintenance.confirmReset.label')}</p>
             <p className="text-xs text-bambu-gray mt-1">{t('maintenance.confirmReset.description')}</p>
           </div>
-          <span title={canChangeSettings ? undefined : t('settings.toast.noPermissionUpdate')}>
+          <span data-hint={canChangeSettings ? undefined : t('settings.toast.noPermissionUpdate')}>
             <Toggle
               checked={confirmReset}
               onChange={onConfirmResetChange}
@@ -722,14 +722,14 @@ function SettingsSection({
               variant="secondary"
               onClick={onRestoreDefaults}
               disabled={!hasPermission('maintenance:delete') || isRestoringDefaults}
-              title={!hasPermission('maintenance:delete') ? t('maintenance.noPermissionDeleteTypes') : undefined}
+              data-hint={!hasPermission('maintenance:delete') ? t('maintenance.noPermissionDeleteTypes') : undefined}
             >
               {t('maintenance.restoreDefaults')}
             </Button>
             <Button
               onClick={() => setShowAddType(!showAddType)}
               disabled={!hasPermission('maintenance:create')}
-              title={!hasPermission('maintenance:create') ? t('maintenance.noPermissionEditTypes') : undefined}
+              data-hint={!hasPermission('maintenance:create') ? t('maintenance.noPermissionEditTypes') : undefined}
             >
               <Plus className="w-4 h-4" />
               {t('maintenance.addCustomType')}
@@ -930,7 +930,7 @@ function SettingsSection({
                       setPendingSystemDelete(type);
                     }}
                     disabled={!hasPermission('maintenance:delete')}
-                    title={!hasPermission('maintenance:delete') ? t('maintenance.noPermissionDeleteTypes') : undefined}
+                    aria-label={!hasPermission('maintenance:delete') ? t('maintenance.noPermissionDeleteTypes') : undefined} data-hint={!hasPermission('maintenance:delete') ? t('maintenance.noPermissionDeleteTypes') : undefined}
                     className={`p-2 rounded-lg hover:bg-bambu-dark text-bambu-gray hover:text-red-600 dark:hover:text-red-400 transition-colors ${!hasPermission('maintenance:delete') ? 'opacity-50 cursor-not-allowed' : ''}`}
                   >
                     <Trash2 className="w-4 h-4" />
@@ -1090,7 +1090,7 @@ function SettingsSection({
                         ? 'border-bambu-green/50 bg-bambu-green/10 text-bambu-green hover:bg-bambu-green/20'
                         : 'border-orange-300 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-400/50 dark:bg-orange-400/10 dark:text-orange-400 dark:hover:bg-orange-400/20'
                     }`}
-                    title={t('maintenance.printersAssignedClick', { count: assignedPrinters.length })}
+                    data-hint={t('maintenance.printersAssignedClick', { count: assignedPrinters.length })}
                   >
                     <Printer className="w-3 h-3" />
                     <span className="text-xs font-medium">{assignedPrinters.length}</span>
@@ -1099,7 +1099,7 @@ function SettingsSection({
                   <button
                     onClick={() => startEditType(type)}
                     disabled={!hasPermission('maintenance:update')}
-                    title={!hasPermission('maintenance:update') ? t('maintenance.noPermissionEditTypes') : undefined}
+                    aria-label={!hasPermission('maintenance:update') ? t('maintenance.noPermissionEditTypes') : undefined} data-hint={!hasPermission('maintenance:update') ? t('maintenance.noPermissionEditTypes') : undefined}
                     className={`p-2 rounded-lg hover:bg-bambu-dark text-bambu-gray hover:text-white transition-colors ${!hasPermission('maintenance:update') ? 'opacity-50 cursor-not-allowed' : ''}`}
                   >
                     <Edit3 className="w-4 h-4" />
@@ -1111,7 +1111,7 @@ function SettingsSection({
                       }
                     }}
                     disabled={!hasPermission('maintenance:delete')}
-                    title={!hasPermission('maintenance:delete') ? t('maintenance.noPermissionDeleteTypes') : undefined}
+                    aria-label={!hasPermission('maintenance:delete') ? t('maintenance.noPermissionDeleteTypes') : undefined} data-hint={!hasPermission('maintenance:delete') ? t('maintenance.noPermissionDeleteTypes') : undefined}
                     className={`p-2 rounded-lg hover:bg-bambu-dark text-bambu-gray hover:text-red-600 dark:hover:text-red-400 transition-colors ${!hasPermission('maintenance:delete') ? 'opacity-50 cursor-not-allowed' : ''}`}
                   >
                     <Trash2 className="w-4 h-4" />
@@ -1135,7 +1135,7 @@ function SettingsSection({
                             <button
                               onClick={() => p.itemId && onRemoveItem(p.itemId)}
                               disabled={!hasPermission('maintenance:delete')}
-                              title={!hasPermission('maintenance:delete') ? t('maintenance.noPermissionRemovePrinter') : t('maintenance.removeFromPrinter')}
+                              data-hint={!hasPermission('maintenance:delete') ? t('maintenance.noPermissionRemovePrinter') : t('maintenance.removeFromPrinter')}
                               className={`ml-1 ${hasPermission('maintenance:delete') ? 'hover:text-red-600 dark:hover:text-red-400' : 'opacity-50 cursor-not-allowed'}`}
                             >
                               ×
@@ -1152,7 +1152,7 @@ function SettingsSection({
                             key={p.id}
                             onClick={() => onAssignType(p.id, type.id)}
                             disabled={!hasPermission('maintenance:create')}
-                            title={!hasPermission('maintenance:create') ? t('maintenance.noPermissionAssignPrinter') : undefined}
+                            data-hint={!hasPermission('maintenance:create') ? t('maintenance.noPermissionAssignPrinter') : undefined}
                             className={`px-2 py-1 bg-bambu-dark rounded text-xs transition-colors ${hasPermission('maintenance:create') ? 'hover:bg-bambu-green/20 text-bambu-gray hover:text-bambu-green' : 'opacity-50 cursor-not-allowed text-bambu-gray'}`}
                           >
                             + {p.name}
@@ -1232,7 +1232,7 @@ function SettingsSection({
                                 setIntervalTypeInput(intervalType);
                               }}
                               disabled={!hasPermission('maintenance:update')}
-                              title={!hasPermission('maintenance:update') ? t('maintenance.noPermissionEditIntervals') : undefined}
+                              data-hint={!hasPermission('maintenance:update') ? t('maintenance.noPermissionEditIntervals') : undefined}
                               className={`px-2 py-1 bg-bambu-dark-tertiary border border-bambu-dark-tertiary rounded text-xs font-medium text-white transition-colors flex items-center gap-1 ${hasPermission('maintenance:update') ? 'hover:bg-bambu-dark-secondary hover:border-bambu-green' : 'opacity-50 cursor-not-allowed'}`}
                             >
                               {intervalType === 'days' ? <Calendar className="w-3 h-3" /> : <Timer className="w-3 h-3" />}
@@ -1415,7 +1415,8 @@ function HistorySection({ t, printerId }: { t: (key: string, opts?: Record<strin
             size="sm"
             value={filterPrinterId ?? ''}
             onChange={(e) => { setFilterPrinterId(e.target.value ? Number(e.target.value) : undefined); setPage(1); }}
-            title={t('maintenance.filterByPrinter')}
+            aria-label={t('maintenance.filterByPrinter')}
+            data-hint={t('maintenance.filterByPrinter')}
           >
             <option value="">{t('maintenance.allPrinters')}</option>
             {[...(printers || [])]
@@ -1439,7 +1440,7 @@ function HistorySection({ t, printerId }: { t: (key: string, opts?: Record<strin
           <button
             onClick={() => void downloadExport('xlsx')}
             className="p-1.5 rounded text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-colors"
-            title={t('maintenance.historyExport')}
+            data-hint={t('maintenance.historyExport')}
             aria-label={t('maintenance.historyExport')}
           >
             <Download className="w-4 h-4" />
@@ -1447,7 +1448,7 @@ function HistorySection({ t, printerId }: { t: (key: string, opts?: Record<strin
           <button
             onClick={() => void downloadExport('csv')}
             className="px-1.5 py-1 rounded text-xs font-medium text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-colors"
-            title={t('maintenance.historyExportCsv')}
+            data-hint={t('maintenance.historyExportCsv')}
           >
             CSV
           </button>
@@ -1455,7 +1456,7 @@ function HistorySection({ t, printerId }: { t: (key: string, opts?: Record<strin
             <button
               onClick={() => setClearing(true)}
               className="flex items-center gap-1 px-1.5 py-1 rounded text-xs text-bambu-gray hover:text-red-400 hover:bg-bambu-dark-tertiary transition-colors"
-              title={t('maintenance.clearHistory.title')}
+              data-hint={t('maintenance.clearHistory.title')}
             >
               <Trash2 className="w-4 h-4" />
               {t('maintenance.clearHistory.button')}
@@ -1512,14 +1513,14 @@ function HistorySection({ t, printerId }: { t: (key: string, opts?: Record<strin
                     <td className="px-4 py-3 text-bambu-gray">{entry.hours_at_maintenance.toFixed(1)}h</td>
                     <td className="px-4 py-3 text-bambu-gray">{getPerformedBy(entry)}</td>
                     <td className="px-4 py-3 text-bambu-gray max-w-[200px]">
-                      {entry.notes ? <span className="truncate block" title={entry.notes}>{entry.notes}</span> : '-'}
+                      {entry.notes ? <span className="truncate block" data-hint={entry.notes}>{entry.notes}</span> : '-'}
                     </td>
                     {canDelete && (
                       <td className="px-2 py-3 text-right">
                         <button
                           onClick={() => setDeleting(entry)}
                           className="p-1.5 rounded text-bambu-gray hover:text-red-400 hover:bg-bambu-dark-tertiary transition-colors"
-                          title={t('maintenance.deleteHistoryEntry')}
+                          data-hint={t('maintenance.deleteHistoryEntry')}
                           aria-label={t('maintenance.deleteHistoryEntry')}
                         >
                           <Trash2 className="w-4 h-4" />

@@ -81,7 +81,7 @@ export function FeedDirectionModal({
                 onClick={() => setSelected(extruderId)}
                 disabled={taken || isLoading}
                 aria-pressed={isSelected}
-                title={taken ? t('printers.ams.feedAlreadyLoaded') : undefined}
+                data-hint={taken ? t('printers.ams.feedAlreadyLoaded') : undefined}
                 className={`p-3 rounded-lg border text-sm transition-colors ${
                   taken
                     ? 'border-transparent bg-bambu-dark text-bambu-gray/50 cursor-not-allowed'

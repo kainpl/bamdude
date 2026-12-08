@@ -26,7 +26,7 @@ export function NextPauseLine({ nextPause, className = '' }: {
     <span
       data-testid="next-pause"
       className={`flex min-w-0 items-center gap-1 leading-snug text-status-warning ${className}`}
-      title={t('printers.nextPause.title', { layer })}
+      data-hint={t('printers.nextPause.title', { layer })}
     >
       <Pause className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] shrink-0" />
       <span className="truncate">

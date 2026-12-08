@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { render } from '../utils';
+import { render, getByHint } from '../utils';
 import { TagManagementModal } from '../../components/TagManagementModal';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -149,7 +149,7 @@ describe('TagManagementModal', () => {
 
       // Find the tag row and click its edit button
       const tagRow = screen.getByText('functional').closest('div');
-      const editButton = within(tagRow!).getByTitle('Rename tag');
+      const editButton = getByHint('Rename tag', tagRow!);
       await user.click(editButton);
 
       // Should show input with current value
@@ -167,7 +167,7 @@ describe('TagManagementModal', () => {
       });
 
       const tagRow = screen.getByText('functional').closest('div');
-      const editButton = within(tagRow!).getByTitle('Rename tag');
+      const editButton = getByHint('Rename tag', tagRow!);
       await user.click(editButton);
 
       const input = screen.getByDisplayValue('functional');
@@ -190,7 +190,7 @@ describe('TagManagementModal', () => {
       });
 
       const tagRow = screen.getByText('functional').closest('div');
-      const editButton = within(tagRow!).getByTitle('Rename tag');
+      const editButton = getByHint('Rename tag', tagRow!);
       await user.click(editButton);
 
       const input = screen.getByDisplayValue('functional');
@@ -214,7 +214,7 @@ describe('TagManagementModal', () => {
       });
 
       const tagRow = screen.getByText('functional').closest('div');
-      const deleteButton = within(tagRow!).getByTitle('Delete tag');
+      const deleteButton = getByHint('Delete tag', tagRow!);
       await user.click(deleteButton);
 
       await waitFor(() => {
@@ -231,7 +231,7 @@ describe('TagManagementModal', () => {
       });
 
       const tagRow = screen.getByText('functional').closest('div');
-      const deleteButton = within(tagRow!).getByTitle('Delete tag');
+      const deleteButton = getByHint('Delete tag', tagRow!);
       await user.click(deleteButton);
 
       await waitFor(() => {

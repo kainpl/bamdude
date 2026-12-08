@@ -88,7 +88,7 @@ export function ObicoHistoryPanel({ recent, printers, storage, saving, onRefresh
           {items.map((event, index) => <div key={event.id ?? index} className="border-b border-bambu-dark-tertiary py-2 min-w-0">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 text-sm">
-                <div className="truncate text-white" title={event.task_name}>{event.task_name || printers.find(p => p.id === event.printer_id)?.name || `#${event.printer_id}`}</div>
+                <div className="truncate text-white" data-hint={event.task_name}>{event.task_name || printers.find(p => p.id === event.printer_id)?.name || `#${event.printer_id}`}</div>
                 <div className="text-xs text-bambu-gray">{printers.find(p => p.id === event.printer_id)?.name ?? `#${event.printer_id}`} · {new Date(event.timestamp).toLocaleString()}</div>
               </div>
               <span className={`shrink-0 text-xs ${event.class === 'failure' ? 'text-red-700 dark:text-red-400' : event.class === 'warning' ? 'text-amber-700 dark:text-amber-400' : 'text-bambu-gray'}`}>

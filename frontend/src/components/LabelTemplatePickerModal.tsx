@@ -1040,7 +1040,7 @@ export function LabelTemplatePickerModal({
                     key={device.id}
                     disabled={noSelection || sending !== null || complaint !== null}
                     onClick={() => sendToDevice(device)}
-                    title={complaint ?? undefined}
+                    data-hint={complaint ?? undefined}
                     className="w-full text-left p-2 rounded-lg border border-bambu-dark-tertiary hover:border-bambu-green disabled:opacity-50 disabled:hover:border-bambu-dark-tertiary flex items-center gap-2"
                   >
                     <Printer className="w-4 h-4 text-bambu-gray shrink-0" />

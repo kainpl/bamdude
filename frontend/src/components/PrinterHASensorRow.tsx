@@ -49,7 +49,7 @@ export function PrinterHASensorRow({ printerId }: Props) {
           return (
             <button type="button" onClick={() => setCharting(reading)}
               key={reading.id}
-              title={
+              data-hint={
                 reading.block_print
                   ? t('haSensors.blocksPrints', { entity: reading.entity_id })
                   : reading.entity_id

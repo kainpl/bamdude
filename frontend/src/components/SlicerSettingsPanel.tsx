@@ -491,7 +491,7 @@ function OptionRow({
         : baselineForDisplay(option, presetValue);
 
   return (
-    <div className="flex items-center gap-2 group" title={option.tooltip ? localize(option.tooltip) : undefined}>
+    <div className="flex items-center gap-2 group" data-hint={option.tooltip ? localize(option.tooltip) : undefined}>
       {/* Label takes the slack; the control group is a fixed width anchored to
           the right edge. Fixed widths on the control *and* the unit are what
           keep that column straight — sizing either to content makes each row's
@@ -502,7 +502,7 @@ function OptionRow({
       >
         {/* Own title: a fixed column truncates more than the old flex-1 label
             did, and the row's title carries the tooltip, not the name. */}
-        <span className="truncate" title={localize(option.label || optionKey)}>
+        <span className="truncate" data-hint={localize(option.label || optionKey)}>
           {localize(option.label || optionKey)}
         </span>
         {modified && <span className="shrink-0 text-bambu-green" aria-hidden="true">•</span>}
@@ -513,7 +513,7 @@ function OptionRow({
                 ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400'
                 : 'bg-bambu-green/15 text-bambu-green'
             }`}
-            title={
+            data-hint={
               source.printer_coupled
                 ? t('slicerSettings.fromFilePrinterCoupledHint', "Tuned for the printer this file was designed for -- may be wrong or out of range on yours.")
                 : source.preset_defining
@@ -550,7 +550,7 @@ function OptionRow({
               aria-label={t('slicerSettings.useFromFile', "Use the source file's value for {{option}}", {
                 option: localize(option.label || optionKey),
               })}
-              title={t('slicerSettings.useFromFile', "Use the source file's value for {{option}}", {
+              data-hint={t('slicerSettings.useFromFile', "Use the source file's value for {{option}}", {
                 option: localize(option.label || optionKey),
               })}
               className="accent-bambu-green w-3 h-3 cursor-pointer disabled:opacity-40"
@@ -631,7 +631,7 @@ function OptionControl({ id, option, current, onChange, disabled, filamentChoice
           disabled={disabled}
           className={`${inputClass} w-full cursor-pointer appearance-none pr-5`}
           // The full name rarely fits in the control, so the hover carries it.
-          title={selected?.label}
+          data-hint={selected?.label}
         >
           {/* 0 is the slicer's "no specific filament — use the region's own". */}
           <option value="0">{t('slicerSettings.filamentDefault', 'Default')}</option>

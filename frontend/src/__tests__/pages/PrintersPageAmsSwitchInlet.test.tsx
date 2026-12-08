@@ -14,7 +14,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findByHint, getAllByHint, queryByHint } from '../utils';
 import { PrintersPage } from '../../pages/PrintersPage';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -117,9 +117,9 @@ describe('PrintersPage — AMS card side badge with a Filament Track Switch', ()
     });
 
     await waitFor(() => {
-      expect(screen.getAllByTitle(/Filament Track Switch IN-A/).length).toBe(1);
+      expect(getAllByHint(/Filament Track Switch IN-A/).length).toBe(1);
     }, { timeout: 5000 });
-    expect(screen.getAllByTitle(/Filament Track Switch IN-B/).length).toBe(2);
+    expect(getAllByHint(/Filament Track Switch IN-B/).length).toBe(2);
   });
 
   it('letters each badge with its inlet, A or B, never a nozzle side', async () => {
@@ -131,11 +131,11 @@ describe('PrintersPage — AMS card side badge with a Filament Track Switch', ()
     // An inlet feeds BOTH nozzles; only the outlets are fixed (OUT-A left,
     // OUT-B right). An L or R on an inlet would read as a nozzle, so the badge
     // carries the inlet's own letter, as the switch and BambuStudio name it.
-    const inA = await screen.findByTitle(/IN-A/);
+    const inA = await findByHint(/IN-A/);
     expect(inA.textContent).toBe('A');
-    expect(inA.title).toMatch(/both nozzles/i);
-    expect(inA.title).not.toMatch(/\([LR]\)/);
-    for (const inB of screen.getAllByTitle(/IN-B/)) {
+    expect(inA.dataset.hint).toMatch(/both nozzles/i);
+    expect(inA.dataset.hint).not.toMatch(/\([LR]\)/);
+    for (const inB of getAllByHint(/IN-B/)) {
       expect(inB.textContent).toBe('B');
     }
   });
@@ -149,10 +149,10 @@ describe('PrintersPage — AMS card side badge with a Filament Track Switch', ()
     });
 
     await waitFor(() => {
-      expect(screen.getAllByTitle(/IN-A/).length).toBeGreaterThan(0);
+      expect(getAllByHint(/IN-A/).length).toBeGreaterThan(0);
     });
-    expect(screen.queryByTitle('Left')).toBeNull();
-    expect(screen.queryByTitle('Right')).toBeNull();
+    expect(queryByHint('Left')).toBeNull();
+    expect(queryByHint('Right')).toBeNull();
   });
 
   it('shows nothing rather than guessing when the switch is not set up yet', async () => {
@@ -165,9 +165,9 @@ describe('PrintersPage — AMS card side badge with a Filament Track Switch', ()
     await waitFor(() => {
       expect(screen.getAllByText('AMS-C').length).toBeGreaterThan(0);
     });
-    expect(screen.queryByTitle('Left')).toBeNull();
-    expect(screen.queryByTitle('Right')).toBeNull();
-    expect(screen.queryByTitle(/IN-[AB]/)).toBeNull();
+    expect(queryByHint('Left')).toBeNull();
+    expect(queryByHint('Right')).toBeNull();
+    expect(queryByHint(/IN-[AB]/)).toBeNull();
   });
 
   it('still shows L/R on a dual-nozzle printer without a switch', async () => {
@@ -176,10 +176,10 @@ describe('PrintersPage — AMS card side badge with a Filament Track Switch', ()
     renderWith({ fila_switch: null, ams_extruder_map: { '0': 1, '1': 0, '2': 0 } });
 
     await waitFor(() => {
-      expect(screen.getAllByTitle('Left').length).toBe(1);
+      expect(getAllByHint('Left').length).toBe(1);
     });
-    expect(screen.getAllByTitle('Right').length).toBe(2);
-    expect(screen.queryByTitle(/IN-[AB]/)).toBeNull();
+    expect(getAllByHint('Right').length).toBe(2);
+    expect(queryByHint(/IN-[AB]/)).toBeNull();
   });
 
   it('prefers a real extruder id over the unit-id guess even with a switch fitted', async () => {
@@ -192,9 +192,9 @@ describe('PrintersPage — AMS card side badge with a Filament Track Switch', ()
     });
 
     await waitFor(() => {
-      expect(screen.getAllByTitle(/IN-A/).length).toBe(1);
+      expect(getAllByHint(/IN-A/).length).toBe(1);
     });
-    expect(screen.getAllByTitle('Left').length).toBe(1);
-    expect(screen.queryByTitle('Right')).toBeNull();
+    expect(getAllByHint('Left').length).toBe(1);
+    expect(queryByHint('Right')).toBeNull();
   });
 });

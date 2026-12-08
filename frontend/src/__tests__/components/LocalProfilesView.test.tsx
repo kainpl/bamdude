@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor, fireEvent } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
-import { render } from '../utils';
+import { render, getAllByHint } from '../utils';
 import { LocalProfilesView } from '../../components/LocalProfilesView';
 
 const mockLocalPresets = {
@@ -192,7 +192,7 @@ describe('LocalProfilesView', () => {
     });
 
     // Click first delete button
-    const deleteButtons = screen.getAllByTitle(/delete/i);
+    const deleteButtons = getAllByHint(/delete/i);
     fireEvent.click(deleteButtons[0]);
 
     await waitFor(() => {

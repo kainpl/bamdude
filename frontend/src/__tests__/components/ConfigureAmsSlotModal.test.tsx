@@ -3,8 +3,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { render } from '../utils';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, getByHint, queryByHint } from '../utils';
 import { ConfigureAmsSlotModal } from '../../components/ConfigureAmsSlotModal';
 import { api } from '../../api/client';
 
@@ -127,7 +127,7 @@ describe('ConfigureAmsSlotModal', () => {
     const catalog = await screen.findByRole('group', { name: 'Manufacturer colors' });
     expect(screen.queryByRole('group', { name: 'Colors from your spools' })).not.toBeInTheDocument();
     expect(api.configureAmsSlot).not.toHaveBeenCalled();
-    fireEvent.click(within(catalog).getByTitle('Cream'));
+    fireEvent.click(getByHint('Cream', catalog));
     fireEvent.click(screen.getByRole('button', { name: 'Configure Slot' }));
     await waitFor(() => expect(api.configureAmsSlot).toHaveBeenCalledWith(1, 0, 0,
       expect.objectContaining({ tray_info_idx: 'GFA00', tray_color: 'F9DFB9FF' })));
@@ -141,7 +141,7 @@ describe('ConfigureAmsSlotModal', () => {
     render(<ConfigureAmsSlotModal {...defaultProps} slotInfo={{ ...defaultProps.slotInfo, trayInfoIdx: 'GFA00' }} />);
     await screen.findByRole('group', { name: 'Manufacturer colors' });
     const own = await screen.findByRole('group', { name: 'Colors from your spools' });
-    expect(within(own).getByTitle('My shade')).toBeInTheDocument();
+    expect(getByHint('My shade', own)).toBeInTheDocument();
     fireEvent.click(screen.getByText('Generic PETG'));
     await waitFor(() => expect(api.getFilamentFamilyCatalogColors).toHaveBeenCalledWith('GFG99'));
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Manufacturer colors' })).not.toBeInTheDocument());
@@ -171,81 +171,81 @@ describe('ConfigureAmsSlotModal', () => {
     render(<ConfigureAmsSlotModal {...defaultProps} />);
     await waitFor(() => {
       // Check for basic color buttons by their title attribute
-      expect(screen.getByTitle('White')).toBeInTheDocument();
-      expect(screen.getByTitle('Black')).toBeInTheDocument();
-      expect(screen.getByTitle('Red')).toBeInTheDocument();
-      expect(screen.getByTitle('Blue')).toBeInTheDocument();
-      expect(screen.getByTitle('Green')).toBeInTheDocument();
-      expect(screen.getByTitle('Yellow')).toBeInTheDocument();
-      expect(screen.getByTitle('Orange')).toBeInTheDocument();
-      expect(screen.getByTitle('Gray')).toBeInTheDocument();
+      expect(getByHint('White')).toBeInTheDocument();
+      expect(getByHint('Black')).toBeInTheDocument();
+      expect(getByHint('Red')).toBeInTheDocument();
+      expect(getByHint('Blue')).toBeInTheDocument();
+      expect(getByHint('Green')).toBeInTheDocument();
+      expect(getByHint('Yellow')).toBeInTheDocument();
+      expect(getByHint('Orange')).toBeInTheDocument();
+      expect(getByHint('Gray')).toBeInTheDocument();
     });
   });
 
   it('does not show extended colors by default', async () => {
     render(<ConfigureAmsSlotModal {...defaultProps} />);
     await waitFor(() => {
-      expect(screen.getByTitle('White')).toBeInTheDocument();
+      expect(getByHint('White')).toBeInTheDocument();
     });
     // Extended colors should not be visible initially
-    expect(screen.queryByTitle('Cyan')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Purple')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Coral')).not.toBeInTheDocument();
+    expect(queryByHint('Cyan')).not.toBeInTheDocument();
+    expect(queryByHint('Purple')).not.toBeInTheDocument();
+    expect(queryByHint('Coral')).not.toBeInTheDocument();
   });
 
   it('shows extended colors when expand button is clicked', async () => {
     render(<ConfigureAmsSlotModal {...defaultProps} />);
     await waitFor(() => {
-      expect(screen.getByTitle('White')).toBeInTheDocument();
+      expect(getByHint('White')).toBeInTheDocument();
     });
 
     // Click the expand button (+ button)
-    const expandButton = screen.getByTitle('Show more colors');
+    const expandButton = getByHint('Show more colors');
     fireEvent.click(expandButton);
 
     // Extended colors should now be visible
     await waitFor(() => {
-      expect(screen.getByTitle('Cyan')).toBeInTheDocument();
-      expect(screen.getByTitle('Purple')).toBeInTheDocument();
-      expect(screen.getByTitle('Pink')).toBeInTheDocument();
-      expect(screen.getByTitle('Brown')).toBeInTheDocument();
-      expect(screen.getByTitle('Coral')).toBeInTheDocument();
+      expect(getByHint('Cyan')).toBeInTheDocument();
+      expect(getByHint('Purple')).toBeInTheDocument();
+      expect(getByHint('Pink')).toBeInTheDocument();
+      expect(getByHint('Brown')).toBeInTheDocument();
+      expect(getByHint('Coral')).toBeInTheDocument();
     });
   });
 
   it('hides extended colors when collapse button is clicked', async () => {
     render(<ConfigureAmsSlotModal {...defaultProps} />);
     await waitFor(() => {
-      expect(screen.getByTitle('White')).toBeInTheDocument();
+      expect(getByHint('White')).toBeInTheDocument();
     });
 
     // Click the expand button
-    const expandButton = screen.getByTitle('Show more colors');
+    const expandButton = getByHint('Show more colors');
     fireEvent.click(expandButton);
 
     // Wait for extended colors to appear
     await waitFor(() => {
-      expect(screen.getByTitle('Cyan')).toBeInTheDocument();
+      expect(getByHint('Cyan')).toBeInTheDocument();
     });
 
     // Click the collapse button
-    const collapseButton = screen.getByTitle('Show less colors');
+    const collapseButton = getByHint('Show less colors');
     fireEvent.click(collapseButton);
 
     // Extended colors should be hidden again
     await waitFor(() => {
-      expect(screen.queryByTitle('Cyan')).not.toBeInTheDocument();
+      expect(queryByHint('Cyan')).not.toBeInTheDocument();
     });
   });
 
   it('selects a color when color button is clicked', async () => {
     render(<ConfigureAmsSlotModal {...defaultProps} />);
     await waitFor(() => {
-      expect(screen.getByTitle('Red')).toBeInTheDocument();
+      expect(getByHint('Red')).toBeInTheDocument();
     });
 
     // Click the red color button
-    const redButton = screen.getByTitle('Red');
+    const redButton = getByHint('Red');
     fireEvent.click(redButton);
 
     // The color input should now show "Red"
@@ -304,7 +304,7 @@ describe('ConfigureAmsSlotModal', () => {
     };
     render(<ConfigureAmsSlotModal {...defaultProps} slotInfo={slotInfo} />);
     await waitFor(() => {
-      expect(screen.getByTitle('White')).toBeInTheDocument();
+      expect(getByHint('White')).toBeInTheDocument();
     });
     // The hex display should show the pre-populated color
     expect(screen.getByText('Hex: #FF0000', { exact: false })).toBeInTheDocument();
@@ -339,7 +339,7 @@ describe('ConfigureAmsSlotModal', () => {
     const reset = await screen.findByRole('button', { name: /Reset Slot/i });
 
     expect(reset).toBeDisabled();
-    expect(reset).toHaveAttribute('title', 'A job is on the printer. Reset the slot after it ends.');
+    expect(reset).toHaveAttribute('data-hint', 'A job is on the printer. Reset the slot after it ends.');
   });
 
   it('search narrows the family list', async () => {

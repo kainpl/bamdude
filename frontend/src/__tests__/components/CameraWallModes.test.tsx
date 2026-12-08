@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { render } from '../utils';
+import { render, getAllByHint } from '../utils';
 import { CameraWall, type CameraWallStatus } from '../../components/CameraWall';
 
 const printers = [
@@ -173,7 +173,7 @@ describe('CameraWall with cameras that belong to no printer', () => {
     renderWallWithCameras();
 
     await waitFor(() => expect(screen.getByText('0 live, 4 snapshots, 4 total')).toBeInTheDocument());
-    const labels = screen.getAllByTitle(/X1C-A|P1S-B|Shelf|Lobby/).map((el) => el.getAttribute('title'));
+    const labels = getAllByHint(/X1C-A|P1S-B|Shelf|Lobby/).map((el) => el.getAttribute('data-hint'));
     expect(labels).toEqual(['X1C-A', 'P1S-B', 'Lobby', 'Shelf']);
   });
 

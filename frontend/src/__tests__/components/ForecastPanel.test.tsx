@@ -23,7 +23,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { screen, waitFor, fireEvent, within } from '@testing-library/react';
-import { render } from '../utils';
+import { render, findByHint, getByHint, queryByHint } from '../utils';
 import { ForecastPanel } from '../../components/ForecastPanel';
 import { http, HttpResponse, delay } from 'msw';
 import { server } from '../mocks/server';
@@ -506,7 +506,7 @@ describe('ForecastPanel — a renderer of server-computed rows', () => {
     await waitFor(() => expect(screen.getByText('Polymaker ABS Red')).toBeInTheDocument());
 
     // Snooze from the table row's bell — the review's exact scenario.
-    fireEvent.click(screen.getByTitle('Mute alerts for this SKU'));
+    fireEvent.click(getByHint('Mute alerts for this SKU'));
 
     // The toggle unmounts at alert_count 0. The banner must go with it, or
     // the panel keeps asserting an alert with no button left to dismiss it.
@@ -554,7 +554,7 @@ describe('ForecastPanel — a renderer of server-computed rows', () => {
     await waitFor(() => expect(screen.getByText('Shopping List')).toBeInTheDocument());
     fireEvent.click(screen.getByText('Shopping List'));
 
-    const received = await screen.findByTitle('Mark as received - adds spools to Stock inventory');
+    const received = await findByHint('Mark as received - adds spools to Stock inventory');
     expect(received).toBeDisabled();
 
     // A click inside the window must write nothing at all — permanently
@@ -611,7 +611,7 @@ describe('ForecastPanel — a renderer of server-computed rows', () => {
     });
     render(<ForecastPanel />);
 
-    fireEvent.click(await screen.findByTitle('Add to shopping list'));
+    fireEvent.click(await findByHint('Add to shopping list'));
     fireEvent.click(await screen.findByText('By Duration'));
 
     expect(await screen.findByText('4 spools')).toBeInTheDocument();
@@ -671,7 +671,7 @@ describe('ForecastPanel — a renderer of server-computed rows', () => {
     setupHandlers({ rows: [row({ avg_spool_label_g: null, rate_g_day: 100 })] });
     render(<ForecastPanel />);
 
-    fireEvent.click(await screen.findByTitle('Add to shopping list'));
+    fireEvent.click(await findByHint('Add to shopping list'));
     fireEvent.click(await screen.findByText('By Duration'));
 
     expect(await screen.findByText('3 spools')).toBeInTheDocument();
@@ -714,7 +714,7 @@ describe('ForecastPanel — failures are loud and the served mean is the only sp
 
     render(<ForecastPanel />);
     fireEvent.click(await screen.findByText('Shopping List'));
-    const received = await screen.findByTitle('Mark as received - adds spools to Stock inventory');
+    const received = await findByHint('Mark as received - adds spools to Stock inventory');
     await waitFor(() => expect(received).toBeEnabled());
     fireEvent.click(received);
 
@@ -762,8 +762,8 @@ describe('ForecastPanel — failures are loud and the served mean is the only sp
     render(<ForecastPanel />);
     fireEvent.click(await screen.findByText('Shopping List'));
     const title = 'Mark as received - adds spools to Stock inventory';
-    await waitFor(() => expect(screen.getByTitle(title)).toBeEnabled());
-    fireEvent.click(screen.getByTitle(title));
+    await waitFor(() => expect(getByHint(title)).toBeEnabled());
+    fireEvent.click(getByHint(title));
 
     // First attempt: the spools landed, the status flip did not.
     await waitFor(() => expect(patchAttempts).toBe(1));
@@ -771,14 +771,14 @@ describe('ForecastPanel — failures are loud and the served mean is the only sp
     expect(deletes).toBe(0);
 
     // The retry the toast advises RESUMES at the PATCH…
-    await waitFor(() => expect(screen.getByTitle(title)).toBeEnabled());
-    fireEvent.click(screen.getByTitle(title));
+    await waitFor(() => expect(getByHint(title)).toBeEnabled());
+    fireEvent.click(getByHint(title));
     await waitFor(() => expect(deletes).toBe(1));
 
     // …creating nothing a second time, and the order completes.
     expect(bulkCreates).toBe(1);
     expect(patchAttempts).toBe(2);
-    await waitFor(() => expect(screen.queryByTitle(title)).toBeNull());
+    await waitFor(() => expect(queryByHint(title)).toBeNull());
   });
 
   it('Mark received writes the SERVED spool size as label_weight, not a live-only mean (F2)', async () => {
@@ -803,7 +803,7 @@ describe('ForecastPanel — failures are loud and the served mean is the only sp
 
     render(<ForecastPanel />);
     fireEvent.click(await screen.findByText('Shopping List'));
-    const received = await screen.findByTitle('Mark as received - adds spools to Stock inventory');
+    const received = await findByHint('Mark as received - adds spools to Stock inventory');
     await waitFor(() => expect(received).toBeEnabled());
     fireEvent.click(received);
 

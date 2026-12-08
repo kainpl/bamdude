@@ -322,7 +322,7 @@ export function CreateFilamentFamilyModal({ open, onClose, onCreated, variant = 
         {variant === 'local' && orcaConnected && (
           <label
             className={`accent-bambu-green flex items-center gap-2 text-sm ${orcaWritable ? 'text-white' : 'text-bambu-gray'}`}
-            title={orcaWritable ? undefined : t('authoring.orcaNeedsWrite')}
+            data-hint={orcaWritable ? undefined : t('authoring.orcaNeedsWrite')}
           >
             <input
               type="checkbox"

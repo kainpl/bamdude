@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor, fireEvent, within } from '@testing-library/react';
-import { render } from '../utils';
+import { render, getAllByHint } from '../utils';
 import InventoryPageRouter from '../../pages/InventoryPage';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -122,7 +122,7 @@ describe('InventoryPage — Restore inside a group row', () => {
     fireEvent.click(await screen.findByText('#2, #3'));
 
     const rows = await waitFor(() => {
-      const found = screen.getAllByTitle('Restore');
+      const found = getAllByHint('Restore');
       expect(found).toHaveLength(2);
       return found;
     });

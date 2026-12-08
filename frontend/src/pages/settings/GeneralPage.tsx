@@ -995,7 +995,7 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
                             target="_blank"
                             rel="noopener noreferrer"
                             className="text-bambu-gray hover:text-white transition-colors"
-                            title={t('settings.viewReleaseOnGitHub')}
+                            aria-label={t('settings.viewReleaseOnGitHub')} data-hint={t('settings.viewReleaseOnGitHub')}
                           >
                             <ExternalLink className="w-4 h-4" />
                           </a>
@@ -1335,7 +1335,7 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
                               key={category.key}
                               className={`${getStorageColor(category.key, index)} h-full`}
                               style={{ width: `${category.percent_of_total}%` }}
-                              title={`${category.label}: ${category.formatted}`}
+                              data-hint={`${category.label}: ${category.formatted}`}
                             />
                           ))}
                       </div>

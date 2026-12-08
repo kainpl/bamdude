@@ -495,7 +495,7 @@ export function ManyfoldTab() {
                       size="sm"
                       variant="secondary"
                       disabled={busy || picked.length === 0}
-                      title={busyTitle}
+                      data-hint={busyTitle}
                       onClick={() => importFiles(data.id, data.name, picked)}
                     >
                       {t('manyfold.importSelected', { count: picked.length })}
@@ -503,7 +503,7 @@ export function ManyfoldTab() {
                     <Button
                       size="sm"
                       disabled={busy}
-                      title={busyTitle}
+                      data-hint={busyTitle}
                       onClick={() => importFiles(data.id, data.name, importable)}
                     >
                       {t('manyfold.importAll')}
@@ -553,7 +553,7 @@ export function ManyfoldTab() {
                         ) : (
                           canImport &&
                           file.importable && (
-                            <Button size="sm" variant="secondary" disabled={busy} title={busyTitle} onClick={() => importFiles(data.id, data.name, [file], true)}>
+                            <Button size="sm" variant="secondary" disabled={busy} data-hint={busyTitle} onClick={() => importFiles(data.id, data.name, [file], true)}>
                               <Download className="w-3.5 h-3.5 mr-1" />
                               {t('manyfold.import')}
                             </Button>
@@ -667,7 +667,7 @@ export function ManyfoldTab() {
                   disabled={busy}
                 />
               </div>
-              <Button size="sm" disabled={busy} title={busyTitle} onClick={importModels}>{t('manyfold.importModels')}</Button>
+              <Button size="sm" disabled={busy} data-hint={busyTitle} onClick={importModels}>{t('manyfold.importModels')}</Button>
               <button type="button" disabled={busy} onClick={() => setPickedModels(new Map())} className="text-bambu-gray hover:text-white">
                 {t('manyfold.clearSelection')}
               </button>

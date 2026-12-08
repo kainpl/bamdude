@@ -60,7 +60,7 @@ export function FileTagBadges({ tags, compact = false, direction = 'rtl' }: File
           <span
             key={tag}
             className={`${sizing} ${bg} ${text} rounded font-medium tracking-tight`}
-            title={tooltip}
+            data-hint={tooltip}
           >
             {label}
           </span>

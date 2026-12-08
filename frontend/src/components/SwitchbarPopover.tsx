@@ -123,7 +123,7 @@ function SwitchItem({ plug, onPinnedChange }: { plug: SmartPlug; onPinnedChange?
                   ? 'bg-bambu-green text-white'
                   : 'bg-bambu-dark text-bambu-gray hover:text-white'
               } disabled:opacity-50 disabled:cursor-not-allowed`}
-              title="Turn On"
+              aria-label="Turn On" data-hint="Turn On"
             >
               {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Power className="w-4 h-4" />}
             </button>
@@ -135,7 +135,7 @@ function SwitchItem({ plug, onPinnedChange }: { plug: SmartPlug; onPinnedChange?
                   ? 'bg-bambu-dark-tertiary text-white'
                   : 'bg-bambu-dark text-bambu-gray hover:text-white'
               } disabled:opacity-50 disabled:cursor-not-allowed`}
-              title="Turn Off"
+              aria-label="Turn Off" data-hint="Turn Off"
             >
               {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <PowerOff className="w-4 h-4" />}
             </button>

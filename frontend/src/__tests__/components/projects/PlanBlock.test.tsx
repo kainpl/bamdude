@@ -17,7 +17,7 @@ import { screen, fireEvent, waitFor, within, cleanup, act } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { QueryClientProvider, QueryClient, onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
-import { render } from '../../utils';
+import { render, getByHint } from '../../utils';
 import { strayZeroTextNodes } from '../../domHelpers';
 import { api, ApiError } from '../../../api/client';
 import type {
@@ -1590,9 +1590,9 @@ describe('PlanBlock', () => {
     // operator typed on purpose, and silently turning it into 999 would queue
     // work nobody asked for.
     expect(screen.getByTestId('plan-row-10-100-queue')).toBeDisabled();
-    expect(screen.getByTestId('plan-row-10-100-queue')).toHaveAttribute('title', 'At most 999 per plate');
+    expect(screen.getByTestId('plan-row-10-100-queue')).toHaveAttribute('data-hint', 'At most 999 per plate');
     expect(screen.getByTestId('plan-enqueue-all')).toBeDisabled();
-    expect(screen.getByTestId('plan-enqueue-all')).toHaveAttribute('title', 'At most 999 per plate');
+    expect(screen.getByTestId('plan-enqueue-all')).toHaveAttribute('data-hint', 'At most 999 per plate');
 
     fireEvent.change(screen.getByTestId('plan-row-10-100-count'), { target: { value: '999' } });
 
@@ -1677,9 +1677,9 @@ describe('PlanBlock', () => {
     fireEvent.click(screen.getByTestId('plan-row-10-100-dec'));
 
     expect(screen.getByTestId('plan-row-10-100-dec')).toBeDisabled();
-    expect(screen.getByTestId('plan-row-10-100-dec')).toHaveAttribute('title', 'Nothing to send at 0');
+    expect(screen.getByTestId('plan-row-10-100-dec')).toHaveAttribute('data-hint', 'Nothing to send at 0');
     expect(screen.getByTestId('plan-row-10-100-queue')).toBeDisabled();
-    expect(screen.getByTestId('plan-row-10-100-queue')).toHaveAttribute('title', 'Nothing to send at 0');
+    expect(screen.getByTestId('plan-row-10-100-queue')).toHaveAttribute('data-hint', 'Nothing to send at 0');
   });
 
   it('heads the plate table with five named columns, the actions one for a screen reader', async () => {
@@ -2234,7 +2234,7 @@ describe('PlanBlock', () => {
     // rows down is otherwise a dead end — the row's own error is on screen, but
     // nothing connects the two.
     expect(screen.getByTestId('plan-enqueue-all')).toHaveAttribute(
-      'title',
+      'data-hint',
       'A split does not add up to its row',
     );
 
@@ -2532,7 +2532,7 @@ describe('PlanBlock', () => {
     render(<PlanBlock order={order} canEdit variant="dialog" />);
     const row = await screen.findByTestId('filament-need-PETG');
     expect(row).toHaveTextContent('500g');
-    expect(screen.getByTitle('The shelf could not be read')).toBeInTheDocument();
+    expect(getByHint('The shelf could not be read')).toBeInTheDocument();
   });
   describe('order and line auto-queue review', () => {
     const request = { requestedAt: 0 };

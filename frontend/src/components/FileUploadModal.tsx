@@ -619,7 +619,7 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
                   <CheckCircle className="w-4 h-4 text-green-500" />
                 )}
                 {uploadFile.status === 'error' && (
-                  <span title={uploadFile.error}>
+                  <span data-hint={uploadFile.error}>
                     <XCircle className="w-4 h-4 text-red-500" />
                   </span>
                 )}

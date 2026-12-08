@@ -238,7 +238,7 @@ export function HeaterHistoryModal({
               {liveValue != null && (
                 <span
                   className="flex shrink-0"
-                  title={
+                  data-hint={
                     liveHeating
                       ? t('printers.heaterHistory.heating', 'Heating')
                       : t('printers.heaterHistory.idle', 'Idle')
