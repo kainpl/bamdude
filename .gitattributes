@@ -32,3 +32,8 @@ backend/app/data/step_runtime_notices/** -text
 # Vitest writes a snapshot file with LF; a CRLF working copy made every run rewrite it, a
 # modified file with no change in it.
 *.snap text eol=lf
+
+# npm writes package-lock.json with LF on every platform. Under core.autocrlf=true
+# a Windows checkout expects CRLF, so after any `npm install` git reports the
+# lock file modified with no change in it. LF in the working copy, as npm writes it.
+**/package-lock.json text eol=lf
