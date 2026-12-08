@@ -102,7 +102,7 @@ async def ensure_printer_queue(
     """
     visited = _visited if _visited is not None else set()
     if printer_id in visited:
-        raise RuntimeError(f"printer_queues form a re-keying cycle — printer {printer_id} was reached twice")
+        raise RuntimeError(f"printer_queues form a re-keying cycle – printer {printer_id} was reached twice")
     visited.add(printer_id)
 
     orphan: PrinterQueue | None = None

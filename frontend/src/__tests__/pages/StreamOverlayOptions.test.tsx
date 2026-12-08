@@ -67,7 +67,7 @@ function renderOverlay(query = '') {
   );
 }
 
-describe('StreamOverlayPage — optional parameters', () => {
+describe('StreamOverlayPage – optional parameters', () => {
   const originalTitle = document.title;
 
   beforeEach(() => {

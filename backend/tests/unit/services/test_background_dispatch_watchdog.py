@@ -364,7 +364,7 @@ class TestActiveJobFailurePropagation:
             patch.object(
                 service,
                 "_process_job",
-                AsyncMock(side_effect=RuntimeError("Printer did not acknowledge print command — state still FINISH.")),
+                AsyncMock(side_effect=RuntimeError("Printer did not acknowledge print command – state still FINISH.")),
             ),
             patch.object(service, "_mark_job_finished", AsyncMock()) as mark_finished,
         ):

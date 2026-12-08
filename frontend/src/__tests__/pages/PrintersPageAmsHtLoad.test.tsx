@@ -76,7 +76,7 @@ async function openFirstSlotMenu() {
   fireEvent.click(buttons[0]);
 }
 
-describe('PrintersPage — Load / Unload on an AMS-HT slot', () => {
+describe('PrintersPage – Load / Unload on an AMS-HT slot', () => {
   it('loads the tray by its unit id', async () => {
     const posted = renderWith();
     await openFirstSlotMenu();
@@ -110,7 +110,7 @@ describe('PrintersPage — Load / Unload on an AMS-HT slot', () => {
   });
 });
 
-describe('PrintersPage — a unit is an AMS-HT by its id', () => {
+describe('PrintersPage – a unit is an AMS-HT by its id', () => {
   it('draws a regular AMS that listed one tray as a regular AMS', async () => {
     renderWith({
       ams: [{ id: 1, humidity: 30, temp: 33, is_ams_ht: false, serial_number: 'AMS01', sw_ver: '03.00.21.29',

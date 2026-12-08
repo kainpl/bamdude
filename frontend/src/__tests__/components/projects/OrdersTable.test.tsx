@@ -115,9 +115,9 @@ describe('OrdersTable (WS-13 E7 D)', () => {
     expect(cell(1, 2)).toHaveTextContent('60%');
     expect(cell(1, 2)).toHaveTextContent('printed 4 · from stock 2');
     expect(within(cell(1, 3)).getByLabelText('printing 2, queued 3')).toBeInTheDocument();
-    expect(cell(2, 3)).toHaveTextContent('—');
+    expect(cell(2, 3)).toHaveTextContent('–');
     expect(cell(1, 6)).toHaveTextContent('PLA, PETG');
-    expect(cell(2, 6)).toHaveTextContent('—');
+    expect(cell(2, 6)).toHaveTextContent('–');
     expect(cell(1, 7)).toHaveTextContent('olena.koval');
     expect(cell(2, 7)).toHaveTextContent('unassigned');
   });
@@ -148,10 +148,10 @@ describe('OrdersTable (WS-13 E7 D)', () => {
     expect(within(screen.getByTestId('order-3-ready')).getByRole('img', { name: /Parts on no plate: 6/ })).toBeInTheDocument();
     expect(screen.getByTestId('order-4-ready')).toHaveTextContent('no estimate');
     expect(screen.getByTestId('order-5-ready')).toHaveTextContent('all covered');
-    expect(screen.getByTestId('order-6-ready')).toHaveTextContent('—');
+    expect(screen.getByTestId('order-6-ready')).toHaveTextContent('–');
     unmount();
     render(<OrdersTable orders={[row({ id: 1 })]} {...noSort} forecast={forecastOf({}, 'error')} />);
-    expect(screen.getByTestId('order-1-ready')).toHaveTextContent('—');
+    expect(screen.getByTestId('order-1-ready')).toHaveTextContent('–');
     expect(screen.getByTestId('order-1-ready')).not.toHaveTextContent('no estimate');
   });
 

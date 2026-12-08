@@ -185,7 +185,7 @@ export function ProcurementChecklist({ order, canEdit }: ProcurementChecklistPro
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') e.currentTarget.blur();
                     }}
-                    aria-label={`${row.name} — ${t('orders.procurement.acquired')}`}
+                    aria-label={`${row.name} – ${t('orders.procurement.acquired')}`}
                     className="w-[88px] px-3 py-2 tabular-nums bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none disabled:opacity-60"
                   />
                 </td>
@@ -200,7 +200,7 @@ export function ProcurementChecklist({ order, canEdit }: ProcurementChecklistPro
                     formatMoney(row.planned_cost, settings?.currency)
                   ) : (
                     <>
-                      <span aria-hidden>—</span>
+                      <span aria-hidden>–</span>
                       <span className="sr-only">{t('orders.procurement.priceUnknown')}</span>
                     </>
                   )}

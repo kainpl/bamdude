@@ -29,7 +29,7 @@ describe('desktopSlicerAccepts', () => {
     expect(desktopSlicerAccepts('obj', 'orcaslicer')).toBe(false);
   });
 
-  it('an unknown slicer value answers as Bambu Studio — what openInSlicer sends it to', () => {
+  it('an unknown slicer value answers as Bambu Studio – what openInSlicer sends it to', () => {
     expect(desktopSlicerAccepts('stl', 'something' as never)).toBe(false);
     expect(desktopSlicerAccepts('3mf', 'something' as never)).toBe(true);
   });

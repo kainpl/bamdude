@@ -75,7 +75,7 @@ async def send_macro_and_await_ack(
     if seq_id is None:
         client.state.macro_executing = None
         logger.warning("[MACRO-EXEC] Failed to send macro '%s' — MQTT not connected", macro_name)
-        return False, "Failed to send gcode — MQTT not connected"
+        return False, "Failed to send gcode – MQTT not connected"
 
     try:
         await asyncio.to_thread(ack_event.wait, 5.0)

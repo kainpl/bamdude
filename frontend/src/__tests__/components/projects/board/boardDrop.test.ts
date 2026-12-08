@@ -15,7 +15,7 @@ describe('resolveDrop', () => {
     expect(resolveDrop('qc', 'qc')).toBeNull();
     expect(resolveDrop('done', 'done')).toBeNull();
   });
-  it('a completed card never moves — reopening is the menu’s job', () => {
+  it('a completed card never moves – reopening is the menu’s job', () => {
     expect(resolveDrop('done', 'prep')).toBeNull();
     expect(resolveDrop('done', 'qc')).toBeNull();
   });

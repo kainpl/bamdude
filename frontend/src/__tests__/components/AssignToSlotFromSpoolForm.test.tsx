@@ -122,7 +122,7 @@ describe('AssignSpoolModal with the spool already decided', () => {
   });
 });
 
-describe('AssignToSlotModal — printer → AMS unit → slot', () => {
+describe('AssignToSlotModal – printer → AMS unit → slot', () => {
   const STATUS = {
     connected: true,
     ams: [

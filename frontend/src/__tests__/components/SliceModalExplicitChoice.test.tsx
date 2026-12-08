@@ -135,7 +135,7 @@ const startFromAllSources = () => {
 };
 beforeEach(startFromAllSources);
 
-describe('SliceModal — a process chosen by hand', () => {
+describe('SliceModal – a process chosen by hand', () => {
   // A P1S whose process presets are all named for the X1C, from a sidecar that
   // reports no `compatible_printers`: the matcher calls every one a mismatch.
   const p1s: Listing = {
@@ -257,7 +257,7 @@ describe('SliceModal — a process chosen by hand', () => {
   });
 });
 
-describe('SliceModal — a filament chosen by hand from "Other printers"', () => {
+describe('SliceModal – a filament chosen by hand from "Other printers"', () => {
   const base: Listing = {
     standard: {
       printer: [{ name: H2D }],

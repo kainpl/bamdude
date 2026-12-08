@@ -144,7 +144,7 @@ describe('the issue dialog’s parts line', () => {
     auth.granted = granted;
     const user = userEvent.setup();
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
-    await screen.findByLabelText('Receive printed — shade');
+    await screen.findByLabelText('Receive printed – shade');
     expect((await tabTo(user, 'Show shade larger'))?.getAttribute('aria-label')).toBe('Show shade larger');
     await user.keyboard('{Enter}');
     expect(screen.getByTestId('part-thumb-zoom')).toBeInTheDocument();
@@ -153,10 +153,10 @@ describe('the issue dialog’s parts line', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
-  it('read-only, every number and «all parts» box of the table is disabled — the picture’s button is not (plan E6, D6)', async () => {
+  it('read-only, every number and «all parts» box of the table is disabled – the picture’s button is not (plan E6, D6)', async () => {
     auth.granted = READ_ONLY;
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
-    const table = (await screen.findByLabelText('Receive printed — shade')).closest('table') as HTMLTableElement;
+    const table = (await screen.findByLabelText('Receive printed – shade')).closest('table') as HTMLTableElement;
     const controls = [...table.querySelectorAll('input, button, select, textarea')];
     const doors = controls.filter((el) => el.closest('[data-testid="part-thumb"]'));
     const editing = controls.filter((el) => !el.closest('[data-testid="part-thumb"]'));
@@ -170,8 +170,8 @@ describe('the issue dialog’s parts line', () => {
 
   it('with the right, the first focus is still the first number of the table (plan E6, D6)', async () => {
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
-    await screen.findByLabelText('Assemble from kits — Pipe');
-    await waitFor(() => expect(document.activeElement).toHaveAttribute('aria-label', 'Assemble from kits — Pipe'));
+    await screen.findByLabelText('Assemble from kits – Pipe');
+    await waitFor(() => expect(document.activeElement).toHaveAttribute('aria-label', 'Assemble from kits – Pipe'));
   });
 });
 

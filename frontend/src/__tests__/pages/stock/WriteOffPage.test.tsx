@@ -107,7 +107,7 @@ describe('WriteOffPage', () => {
       new ApiError('Missing required permissions: stock:read', 403, 'workshop_read_required'),
     );
     renderAt();
-    expect(await screen.findByText('This act is the stock’s — it opens for a stock reader')).toBeInTheDocument();
+    expect(await screen.findByText('This act is the stock’s – it opens for a stock reader')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 

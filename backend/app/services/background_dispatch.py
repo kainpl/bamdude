@@ -475,11 +475,11 @@ class _FileGate:
             return
         if self.refused == printer_file_guard.STATE_UNKNOWN:
             raise UploadFailed(
-                "The printer's current state is not known, so nothing on it was deleted or replaced — "
+                "The printer's current state is not known, so nothing on it was deleted or replaced – "
                 "the upload was not started"
             )
         raise UploadFailed(
-            "The printer already holds a file with this name that belongs to another print — the upload was not started"
+            "The printer already holds a file with this name that belongs to another print – the upload was not started"
         )
 
     def unless_refused(self, upload):
@@ -2507,7 +2507,7 @@ class BackgroundDispatchService:
         # two old in-runner blocks did).
         if not job.awaited_by_scheduler and await self._strict_stagger_refuses(job.printer_id):
             await self._refuse_dispatch(
-                job, "Stagger cap reached — wait for a free slot or disable stagger_strict_for_direct_dispatch"
+                job, "Stagger cap reached – wait for a free slot or disable stagger_strict_for_direct_dispatch"
             )
             return
 
@@ -3766,7 +3766,7 @@ class BackgroundDispatchService:
             if answer == RESPONSE_FILE_RECEIVED:
                 raise DispatchNotStarted(
                     DISPATCH_ACCEPTED_NOT_STARTED,
-                    "The printer received the file but had not started printing when the wait ended — it may "
+                    "The printer received the file but had not started printing when the wait ended – it may "
                     "still be reading it. Check the printer before you retry.",
                 )
             if answer == RESPONSE_NO_ACKNOWLEDGEMENT:
@@ -3783,7 +3783,7 @@ class BackgroundDispatchService:
                     )
                 raise DispatchNotStarted(
                     DISPATCH_NO_ACKNOWLEDGEMENT,
-                    f"Printer did not acknowledge print command — state still {pre_state}. Check the printer for a "
+                    f"Printer did not acknowledge print command – state still {pre_state}. Check the printer for a "
                     "pending error (HMS code, plate-clear prompt, SD card) and try again.",
                 )
             why = (

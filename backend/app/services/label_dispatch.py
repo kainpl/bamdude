@@ -120,7 +120,7 @@ async def resolve_template(
         raise HTTPException(
             422,
             "This printer has not reported what stock is loaded, so there is nothing to pick a design "
-            "against — name a template_id, or teach the cassette barcode its size",
+            "against – name a template_id, or teach the cassette barcode its size",
         )
 
     width, height = cassette
@@ -133,7 +133,7 @@ async def resolve_template(
     if not fitting:
         raise HTTPException(
             422,
-            f"No label design is {width:g} x {height:g} mm, which is what this printer has loaded — "
+            f"No label design is {width:g} x {height:g} mm, which is what this printer has loaded – "
             "make one that size, or name a template_id that fits",
         )
     # A design somebody made beats a built-in of the same size: if they went to

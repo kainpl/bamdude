@@ -28,7 +28,7 @@ const entry = (name: RegExp) => within(screen.getByRole('navigation', { name: 'C
 
 // WS-13 E8 C06 / C11: the server's numbers, its states, and the directory's own.
 describe('CategoryPanel', () => {
-  it('C06 the label, «All products» with the server figure, the uncategorized and every category — a missing row is a real 0', () => {
+  it('C06 the label, «All products» with the server figure, the uncategorized and every category – a missing row is a real 0', () => {
     panel();
     const nav = screen.getByRole('navigation', { name: 'Categories' });
     expect(within(nav).getByText('Categories')).toHaveClass('uppercase');
@@ -39,7 +39,7 @@ describe('CategoryPanel', () => {
     expect(nav).toHaveTextContent('Words are searched together, in any order. For example: PLA black or bracket 20.');
   });
 
-  it('C06 sticks below the app header on wide screens and lists everything when narrow — no select', () => {
+  it('C06 sticks below the app header on wide screens and lists everything when narrow – no select', () => {
     panel();
     const nav = screen.getByRole('navigation', { name: 'Categories' });
     expect(nav.className).toContain('min-[761px]:sticky');
@@ -62,7 +62,7 @@ describe('CategoryPanel', () => {
     expect(onManage).toHaveBeenCalled();
   });
 
-  it('C11 while the list reads — first time or another key — the counts are «…», never 0 or the old key', () => {
+  it('C11 while the list reads – first time or another key – the counts are «…», never 0 or the old key', () => {
     const { unmount } = panel({ state: 'loading', figures: undefined });
     expect(entry(/^All products\s*…$/)).toBeInTheDocument();
     expect(entry(/^Vases\s*…$/)).toBeInTheDocument();
@@ -72,10 +72,10 @@ describe('CategoryPanel', () => {
     expect(entry(/^Hooks\s*…$/)).toBeInTheDocument();
   });
 
-  it('C11 a failed list is «—»; a failed re-read keeps the same key’s figures', () => {
+  it('C11 a failed list is «–»; a failed re-read keeps the same key’s figures', () => {
     const { unmount } = panel({ state: 'failed', figures: undefined });
-    expect(entry(/^All products\s*—$/)).toBeInTheDocument();
-    expect(entry(/^Uncategorized\s*—$/)).toBeInTheDocument();
+    expect(entry(/^All products\s*–$/)).toBeInTheDocument();
+    expect(entry(/^Uncategorized\s*–$/)).toBeInTheDocument();
     unmount();
     panel({ state: 'refresh-failed' });
     expect(entry(/^All products\s*7$/)).toBeInTheDocument();

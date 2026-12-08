@@ -150,7 +150,7 @@ function BackupRing({
           fontWeight="700"
           fill={textPrimary}
         >
-          {group.displayName || '—'}
+          {group.displayName || '–'}
         </text>
         {/* Centre: rotation count */}
         <text

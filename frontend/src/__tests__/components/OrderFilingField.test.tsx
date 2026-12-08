@@ -49,8 +49,8 @@ describe('OrderFilingField', () => {
     const options = screen.getAllByRole('option').map((o) => o.textContent);
     expect(options).toEqual([
       'Without an order',
-      'OR-0004 · Kickstarter batch — Desk Lamp · still needs 5 prints',
-      'OR-0006 · Spare stock — Desk Lamp · already covered',
+      'OR-0004 · Kickstarter batch – Desk Lamp · still needs 5 prints',
+      'OR-0006 · Spare stock – Desk Lamp · already covered',
     ]);
   });
 
@@ -73,10 +73,10 @@ describe('OrderFilingField', () => {
     const options = screen.getAllByRole('option').map((o) => o.textContent);
     expect(options).toEqual([
       'Without an order',
-      'OR-0004 · Kickstarter batch — Desk Lamp · PETG · still needs 5 prints',
+      'OR-0004 · Kickstarter batch – Desk Lamp · PETG · still needs 5 prints',
       // A line with no material takes any plate; the label says nothing extra
       // rather than the word "none".
-      'OR-0004 · Kickstarter batch — Desk Lamp · still needs 5 prints',
+      'OR-0004 · Kickstarter batch – Desk Lamp · still needs 5 prints',
     ]);
   });
 
@@ -102,10 +102,10 @@ describe('OrderFilingField', () => {
     const options = screen.getAllByRole('option').map((o) => o.textContent);
     expect(options).toEqual([
       'Without an order',
-      'OR-0004 · Kickstarter batch — Desk Lamp · Base: square · PETG · still needs 5 prints',
+      'OR-0004 · Kickstarter batch – Desk Lamp · Base: square · PETG · still needs 5 prints',
       // A caption names every chosen variant, the standard one too (one «Edit line» dialog, 2026-12-05).
-      'OR-0004 · Kickstarter batch — Desk Lamp · Base: round · PETG · still needs 5 prints',
-      'OR-0004 · Kickstarter batch — Desk Lamp · parts only · PETG · still needs 5 prints',
+      'OR-0004 · Kickstarter batch – Desk Lamp · Base: round · PETG · still needs 5 prints',
+      'OR-0004 · Kickstarter batch – Desk Lamp · parts only · PETG · still needs 5 prints',
     ]);
   });
 
@@ -119,7 +119,7 @@ describe('OrderFilingField', () => {
     );
 
     expect(
-      screen.getByRole('option', { name: 'OR-0004 · Kickstarter batch — Desk Lamp · still needs 1 print' }),
+      screen.getByRole('option', { name: 'OR-0004 · Kickstarter batch – Desk Lamp · still needs 1 print' }),
     ).toBeInTheDocument();
   });
 

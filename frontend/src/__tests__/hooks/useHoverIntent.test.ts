@@ -29,7 +29,7 @@ describe('useHoverIntent', () => {
     expect(setOpen).toHaveBeenCalledWith(true);
   });
 
-  it('closes on the way out — which is the whole bug', () => {
+  it('closes on the way out – which is the whole bug', () => {
     const setOpen = vi.fn();
     const { result } = renderHook(() => useHoverIntent(setOpen));
 
@@ -65,7 +65,7 @@ describe('useHoverIntent', () => {
   });
 
   describe('while the popover owns something outside itself', () => {
-    it('stays open — closing would unmount the chart or dialog with it', () => {
+    it('stays open – closing would unmount the chart or dialog with it', () => {
       const setOpen = vi.fn();
       const { result } = renderHook(() => useHoverIntent(setOpen));
 

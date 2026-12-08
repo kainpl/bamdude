@@ -522,7 +522,7 @@ async def test_a_redirect_is_never_followed_so_it_cannot_become_an_egress_primit
     )
 
     assert len(portal.requests) == 1, "the pinned portal was POSTed to exactly once"
-    assert elsewhere.requests == [], "and the redirect target saw nothing — the frame did not follow"
+    assert elsewhere.requests == [], "and the redirect target saw nothing – the frame did not follow"
     rows = await camera_rows(session_factory)
     assert [row.ok for row in rows] == [False]
     assert "307" in rows[0].summary, "the 3xx is audited as an ordinary upload failure with its number"

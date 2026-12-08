@@ -82,7 +82,7 @@ export function ElementInspector({
                 onClick={() => insertPlaceholder(placeholder.key)}
                 data-hint={`${t(`labelEditor.placeholders.${placeholder.key}.description`, {
                   defaultValue: placeholder.description,
-                })} — ${t('labelEditor.example')}: ${placeholder.example}`}
+                })} – ${t('labelEditor.example')}: ${placeholder.example}`}
                 className="px-1.5 py-0.5 text-xs bg-bambu-dark border border-bambu-dark-tertiary rounded hover:border-bambu-green disabled:opacity-50"
               >
                 {/* The vocabulary is the server's; its WORDING is the reader's.

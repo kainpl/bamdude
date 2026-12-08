@@ -89,7 +89,7 @@ export function StockProductsTable({ products, canEdit, onAdjust, onAssemble, so
                         type="button"
                         onClick={() => toggle(p.id)}
                         aria-expanded={expanded}
-                        aria-label={`${t(expanded ? 'stock.page.collapse' : 'stock.page.expand')} — ${p.name}`}
+                        aria-label={`${t(expanded ? 'stock.page.collapse' : 'stock.page.expand')} – ${p.name}`}
                         className="p-1 rounded hover:bg-bambu-dark-tertiary text-bambu-gray"
                       >
                         {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
@@ -119,7 +119,7 @@ export function StockProductsTable({ products, canEdit, onAdjust, onAssemble, so
                     </td>
                     <td className="p-2 tabular-nums" data-testid={`stock-reserved-${p.id}`}>
                       {p.reservations.length === 0 ? (
-                        <small className="text-bambu-gray">—</small>
+                        <small className="text-bambu-gray">–</small>
                       ) : (
                         p.reservations.map((r) => (
                           <span key={r.line_id} className="block whitespace-nowrap">

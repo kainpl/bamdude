@@ -42,7 +42,7 @@ describe('QueueNewPage', () => {
   it('lists printer work, a batch as one group, and the AutoQueue', async () => {
     render(<QueueNewPage />);
     expect(await screen.findByText('hook.3mf')).toBeInTheDocument();
-    expect(screen.getByText('bracket — copies: 2')).toBeInTheDocument();
+    expect(screen.getByText('bracket – copies: 2')).toBeInTheDocument();
     expect(screen.getByText('clip.3mf')).toBeInTheDocument();
   });
 
@@ -166,7 +166,7 @@ describe('QueueNewPage', () => {
     render(<QueueNewPage />);
     await screen.findByText('hook.3mf');
     await user.type(screen.getByRole('textbox', { name: 'Search queues…' }), 'beta');
-    await vi.waitFor(() => expect(screen.queryByText('bracket — copies: 2')).not.toBeInTheDocument());
+    await vi.waitFor(() => expect(screen.queryByText('bracket – copies: 2')).not.toBeInTheDocument());
     expect(screen.getByText('hook.3mf')).toBeInTheDocument();
     expect(screen.getByText('clip.3mf')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /by printer/i }));
@@ -183,7 +183,7 @@ describe('QueueNewPage', () => {
     await user.click(screen.getByTestId('queue-search-mode-jobs'));
     await user.type(screen.getByRole('textbox', { name: 'Search jobs…' }), 'brack');
     await vi.waitFor(() => expect(screen.queryByText('hook.3mf')).not.toBeInTheDocument());
-    expect(screen.getByText('bracket — copies: 2')).toBeInTheDocument();
+    expect(screen.getByText('bracket – copies: 2')).toBeInTheDocument();
     expect(screen.queryByText('clip.3mf')).not.toBeInTheDocument();
     // While rows are hidden a drop could land anywhere: nothing is dragged.
     expect(queryAllByHint('Drag to reorder')).toHaveLength(0);
@@ -233,7 +233,7 @@ describe('QueueNewPage', () => {
     // Printer by printer, by name from Z: Beta's job before Alpha's batch, though the batch starts first.
     await user.selectOptions(screen.getByDisplayValue('Expected start'), 'name');
     await user.click(getByHint('Sort descending'));
-    const [hook, batch, clip] = ['hook.3mf', 'bracket — copies: 2', 'clip.3mf'].map((name) => screen.getByText(name));
+    const [hook, batch, clip] = ['hook.3mf', 'bracket – copies: 2', 'clip.3mf'].map((name) => screen.getByText(name));
     expect(hook.compareDocumentPosition(batch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(batch.compareDocumentPosition(clip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /by printer/i }));
@@ -295,7 +295,7 @@ describe('QueueNewPage', () => {
     await user.click(within(beta).getByRole('button', { name: 'Collapse' }));
     expect(screen.queryByText('hook.3mf')).not.toBeInTheDocument();
     // The other printer's work is still there.
-    expect(screen.getByText('bracket — copies: 2')).toBeInTheDocument();
+    expect(screen.getByText('bracket – copies: 2')).toBeInTheDocument();
     first.unmount();
     render(<QueueNewPage />);
     const again = (await screen.findByText('Beta')).closest('section')!;
@@ -308,9 +308,9 @@ describe('QueueNewPage', () => {
   it('expands a group into its copies, each tagged with the group', async () => {
     const user = userEvent.setup();
     render(<QueueNewPage />);
-    await user.click(await screen.findByText('bracket — copies: 2'));
+    await user.click(await screen.findByText('bracket – copies: 2'));
     // The group's title, then the same tag on each of its two copies.
-    expect(screen.getAllByText('bracket — copies: 2')).toHaveLength(3);
+    expect(screen.getAllByText('bracket – copies: 2')).toHaveLength(3);
   });
 
   it('counts the jobs standing below the queues as needing attention, never the queue’s print history', async () => {

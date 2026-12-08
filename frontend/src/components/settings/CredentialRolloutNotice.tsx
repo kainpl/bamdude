@@ -36,7 +36,7 @@ export function CredentialRolloutNotice() {
 export function RetiredCredentialNotice({ reason }: { reason: string }) {
   const { t } = useTranslation();
   return <div className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-    <span className="font-semibold">{t('credentialRollout.needsReissue')}</span>{' — '}
+    <span className="font-semibold">{t('credentialRollout.needsReissue')}</span>{' – '}
     {t(reason === 'legacy_ownerless_reissue_required' ? 'credentialRollout.ownerless' : 'credentialRollout.legacy')}
   </div>;
 }

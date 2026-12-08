@@ -64,7 +64,7 @@ async function addToOrderItem(id: number): Promise<HTMLElement> {
   return screen.getByRole('button', { name: 'Add to order' });
 }
 
-describe('ArchivesPage — who may file a print under an order (E13 B06)', () => {
+describe('ArchivesPage – who may file a print under an order (E13 B06)', () => {
   beforeEach(() => {
     localStorage.clear();
     auth.granted = new Set(['archives:read_all', 'orders:read', 'products:read', 'customers:read', 'stock:read']);
@@ -159,7 +159,7 @@ describe('ArchivesPage — who may file a print under an order (E13 B06)', () =>
 
 // WS-13 E13 T17 (ARC-01): a print's order is a label — its colour comes with the archive, no
 // order list is asked for it — and a link to the order only for whoever may read orders.
-describe('ArchivesPage — the order a print belongs to', () => {
+describe('ArchivesPage – the order a print belongs to', () => {
   let ordersAsked: number;
   const filed = { ...archive(7, 'Filed', 5), project_id: 4, project_name: 'Kickstarter batch', project_color: '#ff0000' };
 
@@ -243,7 +243,7 @@ describe('a filed print leaves or comes back only with the filing right', () => 
     await waitFor(() => expect(cardOf(9)).not.toBeNull());
     const item = within(await menuOf(9)).getByRole('button', { name: 'Delete' });
     expect(item).toBeDisabled();
-    expect(item).toHaveAttribute('data-hint', 'This print is filed under an order — deleting it needs the right to change orders or to file prints');
+    expect(item).toHaveAttribute('data-hint', 'This print is filed under an order – deleting it needs the right to change orders or to file prints');
   });
 
   it('the archive menu offers it with the filing right', async () => {
@@ -258,10 +258,10 @@ describe('a filed print leaves or comes back only with the filing right', () => 
     render(<ArchiveTrashPage />);
     const restore = await screen.findByRole('button', { name: 'Restore' });
     expect(restore).toBeDisabled();
-    expect(restore).toHaveAttribute('data-hint', 'This print is filed under an order — restoring it needs the right to change orders or to file prints');
+    expect(restore).toHaveAttribute('data-hint', 'This print is filed under an order – restoring it needs the right to change orders or to file prints');
     fireEvent.click(screen.getAllByRole('checkbox').at(-1) as HTMLElement);
     const bulk = await screen.findByRole('button', { name: 'Restore selected' });
     expect(bulk).toBeDisabled();
-    expect(bulk).toHaveAttribute('data-hint', 'This print is filed under an order — restoring it needs the right to change orders or to file prints');
+    expect(bulk).toHaveAttribute('data-hint', 'This print is filed under an order – restoring it needs the right to change orders or to file prints');
   });
 });

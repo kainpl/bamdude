@@ -174,7 +174,7 @@ class TestTheRowComesFirst:
             recorder=rec,
         )
 
-        assert "download" in rec.seq, "the download never ran — the test proved nothing"
+        assert "download" in rec.seq, "the download never ran – the test proved nothing"
         download_at = rec.seq.index("download")
         for event in ("archive_created", "notification", "energy_start"):
             assert event in rec.seq, f"{event} never happened"
@@ -337,7 +337,7 @@ class TestIdentityPrecedesTheDownload:
         # path and would leave this one untested.
         assert "download" not in rec.seq, "the durable identity should resolve before any FTP"
         assert [r.id for r in rows] == [existing_id], (
-            "the print-start row survived alongside the adopted one — one physical print, two archives"
+            "the print-start row survived alongside the adopted one – one physical print, two archives"
         )
 
     async def test_aliases_keep_the_proven_existing_archive(

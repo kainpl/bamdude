@@ -161,7 +161,7 @@ beforeEach(() => {
 });
 afterEach(() => localStorage.clear());
 
-describe('SliceModal — the automatic filament pick and "only filaments that are loaded"', () => {
+describe('SliceModal – the automatic filament pick and "only filaments that are loaded"', () => {
   it('prefers the loaded preset while the switch is on, and returns to the ordinary pick when it is turned off', async () => {
     const user = userEvent.setup();
     serve();
@@ -308,7 +308,7 @@ describe('SliceModal — the automatic filament pick and "only filaments that ar
 
 // The family's filter hook in the dialog's place (plan r6 Task 16): the
 // loaded filter steers a pick only while its answer is good.
-describe('usePresetFilters — what may steer a pick', () => {
+describe('usePresetFilters – what may steer a pick', () => {
   const presets = PRESETS as unknown as UnifiedPresetsResponse;
   const matte = presets.standard.filament.find((p) => p.name === MATTE)!;
   const ctx = {

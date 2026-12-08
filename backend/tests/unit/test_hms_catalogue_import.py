@@ -75,7 +75,7 @@ class TestTheGeneratedFiles:
     def test_every_model_has_a_file_with_a_plausible_number_of_entries(self) -> None:
         for prefix in known_device_types():
             path = _DATA_DIR / f"{prefix}.json"
-            assert path.exists(), f"{prefix}.json missing — run scripts/import_hms_catalogue.py"
+            assert path.exists(), f"{prefix}.json missing – run scripts/import_hms_catalogue.py"
             entries = json.loads(path.read_text(encoding="utf-8"))
             # ⚠️ One floor for two populations. The seven BambuStudio packages
             # carry ~5 000 codes each; the ones fetched from Bambu for the
@@ -96,7 +96,7 @@ class TestTheGeneratedFiles:
         only the 8-character half is exactly what BamDude did for years."""
         entries = json.loads((_DATA_DIR / "20P.json").read_text(encoding="utf-8"))
 
-        assert any(len(code) == 16 for code in entries), "no device_hms rows — the half printers report"
+        assert any(len(code) == 16 for code in entries), "no device_hms rows – the half printers report"
         assert any(len(code) == 8 for code in entries), "no device_error rows"
 
     def test_the_code_that_started_this_is_present(self) -> None:

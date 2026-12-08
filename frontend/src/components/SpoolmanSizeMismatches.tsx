@@ -9,7 +9,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { DEFAULT_SPOOL_DISPLAY_TEMPLATE, formatSpoolDisplayName } from '../utils/spoolName';
 
-const grams = (value: number | null) => (value === null ? '—' : String(Math.round(value)));
+const grams = (value: number | null) => (value === null ? '–' : String(Math.round(value)));
 
 /**
  * Spoolman spools whose own size differs from their filament's.

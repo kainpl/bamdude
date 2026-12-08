@@ -743,7 +743,7 @@ async def set_power_on_behavior(
 
     ok = await zigbee_smart_plug_service.write_power_on_behavior(plug, data.mode)
     if not ok:
-        raise HTTPException(502, "The plug did not acknowledge the setting — is it powered and in range?")
+        raise HTTPException(502, "The plug did not acknowledge the setting – is it powered and in range?")
     return {"mode": data.mode, "supported": True}
 
 

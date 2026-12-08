@@ -51,7 +51,7 @@ def _assert_required_ciphers(ctx: ssl.SSLContext, where: str) -> None:
     assert not missing, (
         f"{where}: missing plain-RSA AES-GCM cipher(s) {missing}. "
         f"Real Bambu printers / slicers require these on the slicer-facing "
-        f"TLS surface — see #1610. Offered ciphers: {sorted(offered)}"
+        f"TLS surface – see #1610. Offered ciphers: {sorted(offered)}"
     )
 
 

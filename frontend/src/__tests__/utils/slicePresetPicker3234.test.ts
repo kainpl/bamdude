@@ -36,7 +36,7 @@ function tiers(perTier: Partial<Record<'local' | 'orca_cloud' | 'cloud' | 'stand
 const pick = (by: UnifiedPresetsResponse, type: string, printer = X1C, color = '') =>
   pickFilamentForSlot(by, { type, color }, printer, index)?.id;
 
-describe('pickFilamentForSlot — no preset of the plate material (#3234)', () => {
+describe('pickFilamentForSlot – no preset of the plate material (#3234)', () => {
   it('falls back to a preset the selected printer can take', () => {
     // Alphabetically first and scored the same, but for another printer: the
     // slicer would refuse the slice outright.

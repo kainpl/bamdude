@@ -21,7 +21,7 @@ const mockPrinters = [
   { id: 1, name: 'X1 Carbon', model: 'X1C', ip_address: '192.168.1.100', enabled: true, is_active: true },
 ];
 
-describe('PrintModal — order line', () => {
+describe('PrintModal – order line', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     server.use(

@@ -52,7 +52,7 @@ describe('ActionConfirm', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it('cannot be closed while its request runs — Escape, Cancel and the X', async () => {
+  it('cannot be closed while its request runs – Escape, Cancel and the X', async () => {
     const pending = deferred();
     const onClose = mount(() => pending.promise);
     fireEvent.click(screen.getByRole('button', { name: 'Unlink' }));
@@ -62,7 +62,7 @@ describe('ActionConfirm', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
-  it('nothing closes it in the frame that sent it — Escape, Cancel and the X before the next render (J; Codex V01)', async () => {
+  it('nothing closes it in the frame that sent it – Escape, Cancel and the X before the next render (J; Codex V01)', async () => {
     const pending = deferred();
     const send = vi.fn(() => pending.promise);
     const onClose = mount(send);

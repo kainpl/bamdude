@@ -88,7 +88,7 @@ async function openMoveFor(name: string) {
 const target = (dialog: HTMLElement, name: string) =>
   within(dialog).getByText(name).closest('button') as HTMLButtonElement;
 
-describe('FileManagerPage — links to products ask the right to change orders (E13 B06)', () => {
+describe('FileManagerPage – links to products ask the right to change orders (E13 B06)', () => {
   beforeEach(() => {
     localStorage.clear();
     window.history.replaceState({}, '', '/files');
@@ -135,7 +135,7 @@ describe('FileManagerPage — links to products ask the right to change orders (
     expect(target(dialog, 'Vase folder')).toBeDisabled();
     expect(target(dialog, 'Loose folder')).toBeDisabled();
     expect(dialog).toHaveTextContent(
-      'A folder marked «changes products» would change which products these files belong to — that needs the right to change orders.',
+      'A folder marked «changes products» would change which products these files belong to – that needs the right to change orders.',
     );
   });
 
@@ -179,7 +179,7 @@ describe('FileManagerPage — links to products ask the right to change orders (
 
 // G11: mounting a directory of the host is an administrator's act — the server asks
 // `settings:update`, so the button follows that right and says why it is off.
-describe('FileManagerPage — linking an external folder asks the right to change settings', () => {
+describe('FileManagerPage – linking an external folder asks the right to change settings', () => {
   beforeEach(() => {
     localStorage.clear();
     window.history.replaceState({}, '', '/files');

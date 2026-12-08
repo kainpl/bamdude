@@ -37,7 +37,7 @@ class TestTheGateArmsFirst:
         release = source.index("set_queue_idle(db, queue_item.queue_id, expected_item_id=queue_item.id)")
         assert arm < release, (
             "awaiting_plate_clear must be armed BEFORE set_queue_idle releases "
-            "the printer's queue claim — a scheduler tick in the gap dispatches "
+            "the printer's queue claim – a scheduler tick in the gap dispatches "
             "over an uncleared plate"
         )
 

@@ -903,7 +903,7 @@ class TestCspNonceAndPwaRoutes:
         # static/ is present and the icon is not, that is the regression this
         # test exists for and it must fail.
         if not (settings.static_dir / "index.html").exists():
-            pytest.skip("no frontend bundle in this image — nothing to serve it from")
+            pytest.skip("no frontend bundle in this image – nothing to serve it from")
         resp = await async_client.get("/favicon.ico")
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("image/")

@@ -166,7 +166,7 @@ function ContactSearch({ customerId, onPick }: { customerId: number; onPick: (ch
                   }}
                   className="w-full px-3 py-2 text-left hover:bg-bambu-dark-tertiary"
                 >
-                  <span className="text-white">{choice.name ?? '—'}</span>
+                  <span className="text-white">{choice.name ?? '–'}</span>
                   {choice.phone && <span className="ml-2 text-bambu-gray">{choice.phone}</span>}
                   {(choice.delivery_method || choice.delivery_details) && (
                     <span className="ml-2 text-xs text-bambu-gray">

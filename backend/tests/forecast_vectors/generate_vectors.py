@@ -107,7 +107,7 @@ _HISTORY_CASES: list[tuple[str, str, list[tuple[float, float, int]]]] = [
     ),
     (
         "two_days_with_a_five_day_gap",
-        "One observation across a 5-day gap — the gap divides the newer day's grams.",
+        "One observation across a 5-day gap – the gap divides the newer day's grams.",
         [(7.0, 100.0, 1), (2.0, 100.0, 1)],
     ),
     (
@@ -117,7 +117,7 @@ _HISTORY_CASES: list[tuple[str, str, list[tuple[float, float, int]]]] = [
     ),
     (
         "decay_curve_0_15_30_60_90_days_old",
-        "Same grams at 0/15/30/60/90 days old — the frozen mean and spread encode the decay curve.",
+        "Same grams at 0/15/30/60/90 days old – the frozen mean and spread encode the decay curve.",
         [(90.0, 60.0, 1), (60.0, 60.0, 1), (30.0, 60.0, 1), (15.0, 60.0, 1), (0.0, 60.0, 1)],
     ),
     (
@@ -132,18 +132,18 @@ _HISTORY_CASES: list[tuple[str, str, list[tuple[float, float, int]]]] = [
     ),
     (
         "interleaved_spools_one_sku",
-        "Two spools of one SKU interleaved — same-day events sum across spools before bucketing.",
+        "Two spools of one SKU interleaved – same-day events sum across spools before bucketing.",
         [(4.0, 20.0, 1), (3.9, 30.0, 2), (3.0, 10.0, 2), (1.0, 45.0, 1)],
     ),
     (
         "half_life_pair_weight_at_thirty_days",
-        "One observation exactly 30.0 days old (weight 1/2) against one 0 days old (weight 1) — "
+        "One observation exactly 30.0 days old (weight 1/2) against one 0 days old (weight 1) – "
         "the frozen mean pins the 30-day half-life without reaching into internals.",
         [(31.0, 999.0, 1), (30.0, 10.0, 1), (0.0, 600.0, 1)],
     ),
     (
         "zero_gram_events_give_a_zero_rate",
-        "Zero-weight events on two days: a measured rate of 0.0 with 0.0 spread — NOT a refusal.",
+        "Zero-weight events on two days: a measured rate of 0.0 with 0.0 spread – NOT a refusal.",
         [(3.0, 0.0, 1), (1.0, 0.0, 1)],
     ),
 ]
@@ -157,7 +157,7 @@ _HISTORY_CASES: list[tuple[str, str, list[tuple[float, float, int]]]] = [
 _DELTA_CASES: list[tuple[str, str, list[tuple]]] = [
     (
         "one_spool_ten_days",
-        "100 g over 10 days — the plain fallback.",
+        "100 g over 10 days – the plain fallback.",
         [(100.0, 0.0, 10.0)],
     ),
     (
@@ -172,7 +172,7 @@ _DELTA_CASES: list[tuple[str, str, list[tuple]]] = [
     ),
     (
         "zero_consumption_refuses",
-        "Nothing consumed — no rate.",
+        "Nothing consumed – no rate.",
         [(0.0, 0.0, 10.0)],
     ),
     (
@@ -187,7 +187,7 @@ _DELTA_CASES: list[tuple[str, str, list[tuple]]] = [
     ),
     (
         "over_reset_spool_does_not_poison_the_group",
-        "An over-reset spool contributes 0, not a negative — the healthy spool's grams survive intact.",
+        "An over-reset spool contributes 0, not a negative – the healthy spool's grams survive intact.",
         [(100.0, 0.0, 10.0), (50.0, 100.0, 5.0)],
     ),
     # ── Added with the span formula (upstream 1d86cff5a, #3407) ──
@@ -214,7 +214,7 @@ _DELTA_CASES: list[tuple[str, str, list[tuple]]] = [
     (
         "a_spool_used_up_before_the_window_keeps_the_window_whole",
         "One spool emptied 200 days ago, another opened 10 days ago: the SKU was in use all along, "
-        "so the new spool's 100 g is 100 g per 90 days — not per 10.",
+        "so the new spool's 100 g is 100 g per 90 days – not per 10.",
         [(1000.0, 0.0, 300.0, None, 200.0, 200.0), (100.0, 0.0, 30.0, 10.0, None, None)],
     ),
     (
@@ -354,7 +354,7 @@ def main(argv: list[str] | None = None) -> int:
             "OVERWRITE rate_vectors.json with the engine's output. The committed JSON's provenance is the "
             "SHIPPED pre-refactor implementation (Task 1, frozen by execution); regenerating from the engine "
             "replaces that truth with the thing under test. Legitimate ONLY when the engine's math has "
-            "deliberately changed and the old vectors' authority is being retired — never to make a red "
+            "deliberately changed and the old vectors' authority is being retired – never to make a red "
             "verification green."
         ),
     )
@@ -384,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"MISMATCH in {', '.join(mismatched)}: the engine no longer reproduces the frozen vectors.\n"
             f"{VECTORS_PATH.name} is the truth (frozen from the SHIPPED pre-refactor implementation) and the\n"
-            "engine is wrong — fix the engine, never the vector. --write exists only for a deliberate math\n"
+            "engine is wrong – fix the engine, never the vector. --write exists only for a deliberate math\n"
             "change that retires the old vectors' authority.",
             file=sys.stderr,
         )

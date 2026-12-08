@@ -377,7 +377,7 @@ export function StreamOverlayBuilder({ onTokenCreated }: StreamOverlayBuilderPro
       }
       showToast(t('cameraTokens.toast.copied', 'Copied to clipboard'));
     } catch {
-      showToast(t('cameraTokens.toast.copyFailed', 'Copy failed — select and copy manually'), 'error');
+      showToast(t('cameraTokens.toast.copyFailed', 'Copy failed – select and copy manually'), 'error');
     }
   };
 
@@ -386,7 +386,7 @@ export function StreamOverlayBuilder({ onTokenCreated }: StreamOverlayBuilderPro
       <p className="text-sm text-bambu-gray mb-4">
         {t(
           'streamOverlay.builder.description',
-          'Build the URL for a streaming overlay — a full-screen camera view with live print data drawn over it, for OBS, a wall display, or any browser source. Pick the fields you want and copy the URL.',
+          'Build the URL for a streaming overlay – a full-screen camera view with live print data drawn over it, for OBS, a wall display, or any browser source. Pick the fields you want and copy the URL.',
         )}
       </p>
 
@@ -635,7 +635,7 @@ export function StreamOverlayBuilder({ onTokenCreated }: StreamOverlayBuilderPro
           <p className="text-xs text-bambu-gray mt-1">
             {t(
               'streamOverlay.builder.tokenHint',
-              'Only needed when login is enabled: OBS has no session of its own. Paste a Streaming Overlay token or create one here. It is kept in this page only — never saved in the browser — and it opens the overlay of every printer its owner may view, not only the one chosen here.',
+              'Only needed when login is enabled: OBS has no session of its own. Paste a Streaming Overlay token or create one here. It is kept in this page only – never saved in the browser – and it opens the overlay of every printer its owner may view, not only the one chosen here.',
             )}
           </p>
         </div>
@@ -670,7 +670,7 @@ export function StreamOverlayBuilder({ onTokenCreated }: StreamOverlayBuilderPro
         <p className="text-xs text-bambu-gray mt-2">
           {t(
             'streamOverlay.builder.chamberHint',
-            'Chamber temperature only appears on models with a real chamber sensor — P1 and A1 printers report a meaningless value, so it is left out there.',
+            'Chamber temperature only appears on models with a real chamber sensor – P1 and A1 printers report a meaningless value, so it is left out there.',
           )}
         </p>
       </fieldset>
@@ -781,7 +781,7 @@ export function StreamOverlayBuilder({ onTokenCreated }: StreamOverlayBuilderPro
           <p className="text-xs text-bambu-gray mt-2">
             {t(
               'streamOverlay.builder.tokenWarning',
-              'This URL contains a token — anyone who can read it can watch the stream and see the file name. Revoke the token to cut it off.',
+              'This URL contains a token – anyone who can read it can watch the stream and see the file name. Revoke the token to cut it off.',
             )}
           </p>
         )}
@@ -831,7 +831,7 @@ export function StreamOverlayBuilder({ onTokenCreated }: StreamOverlayBuilderPro
         <p className="text-xs text-bambu-gray mt-1">
           {t(
             'streamOverlay.builder.importHint',
-            'Paste an address from an existing scene to edit it. Only its settings are read: the address built here always points at this server, and a token in it is used as it is — it is not checked, saved or sent anywhere.',
+            'Paste an address from an existing scene to edit it. Only its settings are read: the address built here always points at this server, and a token in it is used as it is – it is not checked, saved or sent anywhere.',
           )}
         </p>
       </div>
@@ -869,7 +869,7 @@ export function StreamOverlayBuilder({ onTokenCreated }: StreamOverlayBuilderPro
                 key={`${output.url}#${logoRevision ?? ''}`}
                 src={output.url}
                 title={output.layout
-                  ? `${t('streamOverlay.builder.previewTitle', 'Overlay preview')} — ${layoutName(output.layout)}`
+                  ? `${t('streamOverlay.builder.previewTitle', 'Overlay preview')} – ${layoutName(output.layout)}`
                   : t('streamOverlay.builder.previewTitle', 'Overlay preview')}
                 className={`rounded-md border border-bambu-dark-tertiary bg-black ${
                   output.layout === 'portrait' ? 'w-56 aspect-[9/16]' : 'min-w-64 flex-1 aspect-video'

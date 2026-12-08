@@ -44,7 +44,7 @@ const archived = (id: number) => ({
 
 const MEMBERS = [archived(2), archived(3)];
 
-describe('InventoryPage — Restore inside a group row', () => {
+describe('InventoryPage – Restore inside a group row', () => {
   const restored: number[] = [];
 
   beforeEach(() => {

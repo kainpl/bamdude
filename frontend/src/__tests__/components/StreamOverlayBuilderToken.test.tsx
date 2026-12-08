@@ -65,7 +65,7 @@ async function importAddress(text: string) {
   fireEvent.click(screen.getByRole('button', { name: 'Import' }));
 }
 
-describe('StreamOverlayBuilder — token', () => {
+describe('StreamOverlayBuilder – token', () => {
   beforeEach(() => {
     window.localStorage.removeItem(STORAGE_KEY);
     server.use(http.get('/api/v1/printers', () => HttpResponse.json(printers)));

@@ -42,7 +42,7 @@ PLACEHOLDERS: tuple[Placeholder, ...] = (
     Placeholder(
         key="id",
         label="DB ID",
-        description="Internal database row ID — stable across renames, useful as a search anchor",
+        description="Internal database row ID – stable across renames, useful as a search anchor",
         example="42",
     ),
     Placeholder(key="brand", label="Brand", description="Manufacturer name", example="Polymaker"),
@@ -127,7 +127,7 @@ PLACEHOLDERS: tuple[Placeholder, ...] = (
     Placeholder(
         key="deeplink",
         label="Deep link",
-        description="URL a phone scan should open — this spool's row in BamDude",
+        description="URL a phone scan should open – this spool's row in BamDude",
         example="https://bamdude.example/inventory?spool=42",
     ),
     Placeholder(
@@ -139,7 +139,7 @@ PLACEHOLDERS: tuple[Placeholder, ...] = (
     Placeholder(
         key="storage_location",
         label="Storage location",
-        description="Where the spool is kept — the shelf, box or dry cabinet entered for it",
+        description="Where the spool is kept – the shelf, box or dry cabinet entered for it",
         example="Shelf B",
     ),
     Placeholder(
@@ -454,10 +454,10 @@ LABEL_GEOMETRY_MESSAGES = {
     ),
     "sheet_paper": "'{}' is not a paper size BamDude knows.",
     "grid_wide": (
-        "The grid is {}mm wide but {} is {}mm — reduce the columns, the cell width, the gap or the left margin."
+        "The grid is {}mm wide but {} is {}mm – reduce the columns, the cell width, the gap or the left margin."
     ),
     "grid_high": (
-        "The grid is {}mm in height but {} is {}mm — reduce the rows, the cell height, the gap or the top margin."
+        "The grid is {}mm in height but {} is {}mm – reduce the rows, the cell height, the gap or the top margin."
     ),
     "elements": "A design takes at most {} elements.",
     "element_not_finite": "Element {} has a measurement that is not an ordinary number.",
@@ -465,11 +465,11 @@ LABEL_GEOMETRY_MESSAGES = {
     "element_offset": "Element {} sits more than {} mm away from the label.",
     "element_font": "Element {} has type larger than {} mm.",
     "type_total": "The type sizes of one design may add up to at most {} mm.",
-    "picture": "At {} dots per millimetre this design is more than {} dots on a side — lower the resolution.",
-    "picture_dpi": "At {} dpi this design is more than {} dots on a side — choose a lower resolution.",
-    "picture_count": "One export takes at most {} labels as pictures — select fewer.",
+    "picture": "At {} dots per millimetre this design is more than {} dots on a side – lower the resolution.",
+    "picture_dpi": "At {} dpi this design is more than {} dots on a side – choose a lower resolution.",
+    "picture_count": "One export takes at most {} labels as pictures – select fewer.",
     "picture_budget": (
-        "At {} dpi these {} labels come to more than {} megapixels — select fewer or choose a lower resolution."
+        "At {} dpi these {} labels come to more than {} megapixels – select fewer or choose a lower resolution."
     ),
 }
 

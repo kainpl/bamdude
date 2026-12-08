@@ -80,7 +80,7 @@ async def test_bulk_delete_moves_files_to_trash(async_client: AsyncClient, file_
             select(LibraryFile.id, LibraryFile.deleted_at).where(LibraryFile.id.in_([one.id, two.id]))
         )
     ).all()
-    assert len(rows) == 2, "the rows must survive — the trash is what makes restore possible"
+    assert len(rows) == 2, "the rows must survive – the trash is what makes restore possible"
     assert all(row.deleted_at is not None for row in rows)
 
 

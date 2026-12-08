@@ -114,5 +114,5 @@ def test_the_carriers_of_allowed_work_read_no_rights():
         for name in CARRIERS
         if (services / name).exists()
     }
-    assert len(readers) == len(CARRIERS), "a carrier moved — point this test at its new home"
+    assert len(readers) == len(CARRIERS), "a carrier moved – point this test at its new home"
     assert {name: words for name, words in readers.items() if words} == {}

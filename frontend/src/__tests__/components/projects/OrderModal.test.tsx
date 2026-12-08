@@ -158,7 +158,7 @@ describe('OrderModal · completing', () => {
     vi.spyOn(api, 'getCustomerOptions').mockResolvedValue([{ id: 2, name: 'ACME', figures: {} }] as never);
   });
 
-  it('offers «Completed» on an active order whatever is issued — the door is «Stock & issue» (WS-13 E6 C06, R01)', () => {
+  it('offers «Completed» on an active order whatever is issued – the door is «Stock & issue» (WS-13 E6 C06, R01)', () => {
     // The old gate on `can_complete` closed the option; now the form opens the issue
     // dialog, whose own rule decides — a batch there may receive and issue what is left.
     const getState = vi.spyOn(api, 'getFulfilment');

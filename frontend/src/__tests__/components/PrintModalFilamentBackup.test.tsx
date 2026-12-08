@@ -124,7 +124,7 @@ describe('the filament warning and AMS Filament Backup', () => {
     expect(screen.queryByText(/not enough filament/i)).not.toBeInTheDocument();
   });
 
-  it('⚠️ still warns per tray when backup is off — the printer would not swap', async () => {
+  it('⚠️ still warns per tray when backup is off – the printer would not swap', async () => {
     server.use(http.get('/api/v1/printers/:id/status', () => HttpResponse.json(twinTrays({ backup: false }))));
 
     await mountAndSubmit();
@@ -156,7 +156,7 @@ describe('the filament warning and AMS Filament Backup', () => {
     expect(reprints).toBe(0);
   });
 
-  it('⚠️ with backup OFF an unregistered tray is still silent — not warned as empty', async () => {
+  it('⚠️ with backup OFF an unregistered tray is still silent – not warned as empty', async () => {
     // A group whose trays inventory does not know is skipped, never weighed as
     // zero: unknown is not empty. This is the long-standing silence and it must
     // survive the grouping rewrite — a tray at 45 % with no spool registered
@@ -196,7 +196,7 @@ describe('the filament warning and AMS Filament Backup', () => {
     expect(screen.queryByText(/not enough filament/i)).not.toBeInTheDocument();
   });
 
-  it('⚠️ sums two plates that both draw on the group — one pool, two demands', async () => {
+  it('⚠️ sums two plates that both draw on the group – one pool, two demands', async () => {
     // 200 g per plate against a 350 g pool: either plate fits, the pair does
     // not, and a per-plate check would have passed both.
     server.use(

@@ -174,7 +174,7 @@ describe('ProductPage', () => {
       expect(layout.firstElementChild).toBe(within(layout).getByTestId('product-side'));
     });
 
-    it('shows the description and, muted under it, the notes — only when there are any', async () => {
+    it('shows the description and, muted under it, the notes – only when there are any', async () => {
       withProduct({ description: 'Tall flask\nwith a lid', notes: 'Keep dry' });
       mountAt();
       expect(await screen.findByTestId('product-description')).toHaveTextContent('Tall flask with a lid');
@@ -325,7 +325,7 @@ describe('ProductPage', () => {
       expect(within(side()).getByText(/CC-BY/)).toBeInTheDocument();
     });
 
-    it('the model ID and the source when there are any — the source a link of its own, in a new tab', async () => {
+    it('the model ID and the source when there are any – the source a link of its own, in a new tab', async () => {
       withProduct({ design_id: 'MW-123', source_url: 'https://makerworld.com/models/1/', designer: null, license: null });
       mountAt();
       await screen.findByRole('heading', { level: 1, name: /^Flask/ });
@@ -351,7 +351,7 @@ describe('ProductPage', () => {
       expect(api.getProductEstimate).toHaveBeenCalledWith(1);
     });
 
-    it('R11: a part without a plate is not a 0 g — both figures unknown, the reason under them', async () => {
+    it('R11: a part without a plate is not a 0 g – both figures unknown, the reason under them', async () => {
       vi.spyOn(api, 'getProductEstimate').mockResolvedValue({
         ...estimate,
         prints: 0,
@@ -362,7 +362,7 @@ describe('ProductPage', () => {
       });
       mountAt();
       const fact = await screen.findByTestId('product-estimate');
-      await within(fact).findByText('— · —');
+      await within(fact).findByText('– · –');
       expect(within(fact).getByText('Parts on no plate: 1')).toBeInTheDocument();
     });
 
@@ -378,7 +378,7 @@ describe('ProductPage', () => {
       expect(await screen.findByText('no printing')).toBeInTheDocument();
     });
 
-    it('the estimate’s first read is «…»; a failure is «—» and a retry', async () => {
+    it('the estimate’s first read is «…»; a failure is «–» and a retry', async () => {
       let fail: (e: Error) => void = () => {};
       vi.spyOn(api, 'getProductEstimate').mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
       mountAt();
@@ -386,7 +386,7 @@ describe('ProductPage', () => {
       expect(fact).toHaveTextContent('…');
       await act(async () => fail(new Error('boom')));
       expect(await screen.findByText('Could not load the estimate')).toBeInTheDocument();
-      expect(screen.getByTestId('product-estimate')).toHaveTextContent('—');
+      expect(screen.getByTestId('product-estimate')).toHaveTextContent('–');
       fireEvent.click(within(screen.getByTestId('product-estimate')).getByRole('button', { name: 'Retry' }));
       expect(await screen.findByText('1h 20m · 85g')).toBeInTheDocument();
     });
@@ -411,7 +411,7 @@ describe('ProductPage', () => {
       expect(api.getStockItems).toHaveBeenCalledWith({ product_id: 1, mode: 'all', all: true });
     });
 
-    it('the breakdown’s own states — «…», then its sentence and a retry; the figures stay', async () => {
+    it('the breakdown’s own states – «…», then its sentence and a retry; the figures stay', async () => {
       withProduct({ finished_positions: 2 });
       let fail: (e: Error) => void = () => {};
       vi.spyOn(api, 'getStockItems').mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
@@ -431,7 +431,7 @@ describe('ProductPage', () => {
       await waitFor(() => expect(update).toHaveBeenCalledWith(1, { is_active: false }));
     });
 
-    it('is held while its request runs — one click, one request', async () => {
+    it('is held while its request runs – one click, one request', async () => {
       const update = vi.spyOn(api, 'updateProduct').mockReturnValue(new Promise(() => {}));
       mountAt();
       const box = await screen.findByRole('checkbox', { name: /in the catalog/i });
@@ -468,7 +468,7 @@ describe('ProductPage', () => {
       expect(within(visual).getByTestId('product-cover-placeholder')).toHaveTextContent('PR-0001 · v2');
     });
 
-    it('«Pictures…» opens the gallery in a dialog of its own — the page’s body has none', async () => {
+    it('«Pictures…» opens the gallery in a dialog of its own – the page’s body has none', async () => {
       mountAt();
       await screen.findByRole('heading', { level: 1, name: /^Flask/ });
       expect(screen.queryByTestId('product-gallery')).not.toBeInTheDocument();
@@ -656,7 +656,7 @@ describe('ProductPage', () => {
       expect(await screen.findByTestId('composition-variants')).toBeVisible();
     });
 
-    it('another product starts from nothing — its own composition tab, nothing visited', async () => {
+    it('another product starts from nothing – its own composition tab, nothing visited', async () => {
       vi.spyOn(api, 'getProduct').mockImplementation(async (id: number) =>
         id === 2 ? { ...product, id: 2, code: 'PR-0002', name: 'Jar' } : product,
       );
@@ -715,7 +715,7 @@ describe('ProductPage', () => {
       expect(screen.getByRole('button', { name: 'Add lines (1)' })).toBeDisabled();
     });
 
-    it('offers no «Add to order» for a hidden product — the dialog lists active products only (WS-13 E5 G01)', async () => {
+    it('offers no «Add to order» for a hidden product – the dialog lists active products only (WS-13 E5 G01)', async () => {
       withProduct({ id: 8, is_active: false });
       mountAt(8);
       await screen.findByRole('heading', { level: 1, name: /^Flask/ });

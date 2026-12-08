@@ -759,7 +759,7 @@ describe('the picture of the label before it is printed', () => {
     expect(window.URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock');
   });
 
-  it('shows what a desk printer will print — its own one-bit picture', async () => {
+  it('shows what a desk printer will print – its own one-bit picture', async () => {
     vi.mocked(api.getSettings).mockResolvedValue({ device_labels_enabled: true } as never);
     vi.mocked(api.getLabelDevices).mockResolvedValue([DEVICE] as never);
     vi.mocked(api.getLabelTemplates).mockResolvedValue([

@@ -87,7 +87,7 @@ async function openCardMenu(name: string) {
   fireEvent.click(within(cardOf(name)).getByRole('button', { name: 'File actions' }));
 }
 
-describe('FileManagerPage — «Add to order…» (E13 C)', () => {
+describe('FileManagerPage – «Add to order…» (E13 C)', () => {
   let filesQueries: URLSearchParams[];
 
   beforeEach(() => {

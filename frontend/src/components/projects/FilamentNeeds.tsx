@@ -70,7 +70,7 @@ function NeedRowItem({ row }: { row: NeedRow }) {
       <span>
         {t('orders.filament.shelf')}{' '}
         {row.have_g == null ? (
-          <span data-hint={t('orders.filament.stockUnavailable')}>—</span>
+          <span data-hint={t('orders.filament.stockUnavailable')}>–</span>
         ) : (
           <span className="tabular-nums">
             {formatWeight(row.have_g)}

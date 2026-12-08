@@ -715,7 +715,7 @@ async def _mark_no_defects(
 
 
 def _who(user) -> str:
-    return (getattr(user, "full_name", None) or getattr(user, "username", None) or "").strip() or "—"
+    return (getattr(user, "full_name", None) or getattr(user, "username", None) or "").strip() or "–"
 
 
 def _without_outcome_buttons(markup: InlineKeyboardMarkup | None) -> InlineKeyboardMarkup | None:

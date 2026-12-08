@@ -450,7 +450,7 @@ def test_every_capture_refusal_is_reported_as_a_decided_bucket():
     operator to do about it.
     """
     assert set(_taxonomy()) == set(_EXPECTED_BUCKETS), (
-        "the capture taxonomy changed — decide which bucket the new refusal belongs in"
+        "the capture taxonomy changed – decide which bucket the new refusal belongs in"
     )
     for reason, bucket in _EXPECTED_BUCKETS.items():
         detail = {"code": reason, "params": {}, "message": ""}

@@ -81,7 +81,7 @@ const startFromAllSources = () => {
 };
 beforeEach(startFromAllSources);
 
-describe('SliceModal — a printer preset saved under a name of its own', () => {
+describe('SliceModal – a printer preset saved under a name of its own', () => {
   const listing: Listing = {
     local: { printer: [{ name: 'Garage H2D', inherits: H2D }] },
     standard: {
@@ -113,7 +113,7 @@ const groupsOf = (select: HTMLElement) =>
     Array.from(g.querySelectorAll('option')).map((o) => o.textContent),
   ]);
 
-describe('SliceModal — how a preset list is ordered', () => {
+describe('SliceModal – how a preset list is ordered', () => {
   const X1C = 'Bambu Lab X1 Carbon 0.4 nozzle';
   const listing: Listing = {
     local: {
@@ -149,7 +149,7 @@ describe('SliceModal — how a preset list is ordered', () => {
     await waitFor(() => expect(process.querySelectorAll('optgroup').length).toBeGreaterThan(0));
     expect(groupsOf(process)).toEqual([
       ['Imported', ['0.08mm Mine', '0.20mm Mine', 'Zebra draft']],
-      ['Bambu Cloud — my presets', ['My cloud process']],
+      ['Bambu Cloud – my presets', ['My cloud process']],
       // The same stock preset, once per source: a name is not an identity,
       // and the two copies are different content.
       ['Bambu Cloud', ['0.20mm Standard @BBL X1C']],
@@ -171,7 +171,7 @@ describe('SliceModal — how a preset list is ordered', () => {
   });
 });
 
-describe('SliceModal — searching a preset list', () => {
+describe('SliceModal – searching a preset list', () => {
   const X1C = 'Bambu Lab X1 Carbon 0.4 nozzle';
   const listing: Listing = {
     local: { printer: [{ name: X1C }] },
@@ -213,7 +213,7 @@ describe('SliceModal — searching a preset list', () => {
   });
 });
 
-describe('SliceModal — how wide it gets', () => {
+describe('SliceModal – how wide it gets', () => {
   const listing: Listing = {
     local: { printer: [{ name: H2D }], process: [{ name: '0.20mm Mine' }] },
     standard: { filament: [{ name: 'Generic PLA', filament_type: 'PLA' }] },
@@ -249,7 +249,7 @@ describe('SliceModal — how wide it gets', () => {
   });
 });
 
-describe('SliceModal — a project that names its filament presets', () => {
+describe('SliceModal – a project that names its filament presets', () => {
   // What "Assemble project" writes: the printer, process and filament the
   // operator chose, by name. The dialog opened from its summary starts on them.
   const listing: Listing = {
@@ -296,7 +296,7 @@ describe('SliceModal — a project that names its filament presets', () => {
   });
 });
 
-describe('SliceModal — a project from "Assemble project" whose preset names exist in two sources', () => {
+describe('SliceModal – a project from "Assemble project" whose preset names exist in two sources', () => {
   // Bambu Cloud lists the stock presets under the bundle's names. The project
   // names its presets by name only; the assembly's own record says which
   // source each was taken from.
@@ -393,7 +393,7 @@ describe('SliceModal — a project from "Assemble project" whose preset names ex
   });
 });
 
-describe('SliceModal — two printer presets of one name, saved from different printers', () => {
+describe('SliceModal – two printer presets of one name, saved from different printers', () => {
   // An imported "My printer" saved from an H2D, and a Bambu Cloud "My printer"
   // saved from an A1. Each is matched through ITS OWN parent.
   const listing: Listing = {

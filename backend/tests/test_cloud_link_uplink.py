@@ -306,7 +306,7 @@ def test_a_published_printers_status_becomes_a_batch_frame():
         "nozzle": 219.5,
         "nozzle_target": 220.0,
         "chamber": 38.0,
-    }, "exactly the five the contract names — the heating flags and the internal set-time stay home"
+    }, "exactly the five the contract names – the heating flags and the internal set-time stay home"
 
 
 def test_a_published_printers_status_frame_round_trips_the_contract():
@@ -427,7 +427,7 @@ def test_an_hms_error_crosses_as_a_code_and_a_message():
     error = one_status(uplink).error
     assert error is not None
     assert error.code == "0300_8004"
-    assert error.message, "a code with no message is half an error — the contract says so"
+    assert error.message, "a code with no message is half an error – the contract says so"
 
 
 def test_an_hms_error_does_not_by_itself_make_the_state_error():
@@ -610,7 +610,7 @@ def test_throttled_printer_stays_dirty_for_the_next_tick():
 
     clock.advance(1.0)
     uplink.feed(status_message(1, progress=50.0))
-    assert uplink.flush() == [], "still inside the window — nothing sent, nothing lost"
+    assert uplink.flush() == [], "still inside the window – nothing sent, nothing lost"
 
     clock.advance(1.0)
     uplink.feed(status_message(1, progress=75.0))  # coalesces over the 50.0 push
@@ -618,7 +618,7 @@ def test_throttled_printer_stays_dirty_for_the_next_tick():
 
     clock.advance(3.0)  # 5.0s since the window opened — it has now reopened
     printer = one_status(uplink)
-    assert printer.progress == 75.0, "the newest coalesced reading — the stale 50.0 never had to be sent"
+    assert printer.progress == 75.0, "the newest coalesced reading – the stale 50.0 never had to be sent"
 
 
 def test_the_throttle_is_kept_per_printer():
@@ -631,7 +631,7 @@ def test_the_throttle_is_kept_per_printer():
     uplink.feed(status_message(2))
 
     frames = uplink.flush()
-    assert len(frames) == 1, "both are dirty and unthrottled in the same tick — one batch carries both"
+    assert len(frames) == 1, "both are dirty and unthrottled in the same tick – one batch carries both"
     assert {p.id for p in frames[0].data.printers} == {"1", "2"}
 
 
@@ -764,7 +764,7 @@ def test_flush_caps_events_per_tick_spreading_a_backlog_across_ticks():
         uplink.feed(print_complete_message(1, status=f"job-{i}"))
     uplink.feed(status_message(1))
 
-    assert uplink.dropped == 0, "well under EVENTS_MAXSIZE — nothing here should overflow"
+    assert uplink.dropped == 0, "well under EVENTS_MAXSIZE – nothing here should overflow"
 
     first = uplink.flush()
     first_events = [f for f in first if f.type == "event"]
@@ -840,7 +840,7 @@ def test_reset_transient_clears_dirty_resets_seq_keeps_events():
     frames = uplink.flush()
 
     assert [f.type for f in frames] == ["event", "status_batch"]
-    assert frames[1].data.seq == 1, "seq restarted — this reads as a brand new connection's first batch"
+    assert frames[1].data.seq == 1, "seq restarted – this reads as a brand new connection's first batch"
     assert frames[1].data.printers[0].progress == 88.0, "the pre-reset 77.0 reading was dropped, not sent stale"
 
 
@@ -1153,7 +1153,7 @@ async def test_a_mid_connection_resync_carries_the_running_seq_not_zero(db_sessi
 
     uplink.feed(status_message(1, progress=75.0))
     third = [f for f in uplink.flush() if f.type == "status_batch"]
-    assert [f.data.seq for f in third] == [3], "seq keeps counting past the resync — it is not reset mid-connection"
+    assert [f.data.seq for f in third] == [3], "seq keeps counting past the resync – it is not reset mid-connection"
 
 
 async def test_a_small_farm_snapshot_is_one_chunk_of_one(db_session: AsyncSession):

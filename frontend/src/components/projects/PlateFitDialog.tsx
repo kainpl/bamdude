@@ -126,7 +126,7 @@ export function PlateFitDialog({ door, onClose }: { door: PlateFitDoor; onClose:
     footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose} disabled={busy}>{t('common.cancel')}</Button>
       {needsRecalculation ? <Button onClick={onClose} disabled={busy}>{t('plateFit.closeToRecalculate')}</Button> :
       <Button onClick={() => void apply()} disabled={busy || !current || (large && !ack) || (removedCount > 0 && !queueAck) || cannotTakeStock}>
-        {saved ? t('plateFit.retryPlan') : t(removedCount > 0 ? 'plateFit.applyQueue' : 'plateFit.apply', { quantity: selected?.toLocaleString() ?? '—', count: removedCount })}
+        {saved ? t('plateFit.retryPlan') : t(removedCount > 0 ? 'plateFit.applyQueue' : 'plateFit.apply', { quantity: selected?.toLocaleString() ?? '–', count: removedCount })}
       </Button>}</div>}>
     <div className="p-4 space-y-4">
       <p className="text-sm text-bambu-gray">{t('plateFit.explanation')}</p>
@@ -195,7 +195,7 @@ export function PlateFitDialog({ door, onClose }: { door: PlateFitDoor; onClose:
         <div className={`rounded-xl border p-4 ${large ? 'border-amber-600 dark:border-amber-500 bg-amber-500/10' : 'border-bambu-dark-tertiary'}`}>
           <p className="text-xl font-semibold tabular-nums">{data.current_quantity.toLocaleString()} → {current.quantity.toLocaleString()}</p>
           <p className="font-semibold tabular-nums">{delta(change)} · {delta(Math.round(change / data.current_quantity * 1000) / 10)}%</p>
-          <p className="mt-2 text-sm">{t('plateFit.summary', { runs: current.runs.reduce((n, r) => n + r.count, 0), time: current.print_time_seconds == null ? '—' : formatDuration(current.print_time_seconds), grams: current.filament_used_grams?.toFixed(1) ?? '—' })}</p>
+          <p className="mt-2 text-sm">{t('plateFit.summary', { runs: current.runs.reduce((n, r) => n + r.count, 0), time: current.print_time_seconds == null ? '–' : formatDuration(current.print_time_seconds), grams: current.filament_used_grams?.toFixed(1) ?? '–' })}</p>
           {large && <>
             <p role="alert" className="mt-3 font-semibold text-amber-800 dark:text-amber-200">{t('plateFit.warning')}</p>
             <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={ack} disabled={busy || !!saved} onChange={e => setAck(e.target.checked)} className="mt-1 accent-bambu-green" />
@@ -209,7 +209,7 @@ export function PlateFitDialog({ door, onClose }: { door: PlateFitDoor; onClose:
         </tr>)}</tbody></table></div>
         <details className="text-sm"><summary className="cursor-pointer text-bambu-green">{t('plateFit.files')}</summary><ul className="mt-2 space-y-1">{current.runs.map(r => {
           const plate = data.plates.find(p => p.plate_id === r.plate_id);
-          return <li key={r.plate_id} className="break-words">{plate?.filename ?? t('plateFit.hidden')} · {plate?.printer_model ?? '—'} · ×{r.count.toLocaleString()}</li>;
+          return <li key={r.plate_id} className="break-words">{plate?.filename ?? t('plateFit.hidden')} · {plate?.printer_model ?? '–'} · ×{r.count.toLocaleString()}</li>;
         })}</ul></details>
         {current.runs.some(r => r.count > 999) && <p className="text-amber-700 dark:text-amber-300">{t('plateFit.batchLimit')}</p>}
         <p className="text-xs text-bambu-gray">{t('plateFit.draft')}</p>

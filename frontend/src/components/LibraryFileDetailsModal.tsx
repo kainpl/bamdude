@@ -107,7 +107,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
     };
     const unchanged = draft.trim() === (savedLink ?? '');
     const hash = data?.file_hash ?? null;
-    const dash = '—';
+    const dash = '–';
 
     const shownName = data?.filename ?? file.filename;
 

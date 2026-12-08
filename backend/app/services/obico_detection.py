@@ -530,7 +530,7 @@ class ObicoDetectionService:
         if not snapshot_base_url:
             self._no_verdict(
                 printer_id,
-                "No address for the ML API to fetch the snapshot from — set Settings → Failure detection → "
+                "No address for the ML API to fetch the snapshot from – set Settings → Failure detection → "
                 "BamDude address for the ML API, or Settings → Network → External URL.",
             )
             return
@@ -558,7 +558,7 @@ class ObicoDetectionService:
                 # place this can be seen (upstream #2952).
                 self._no_verdict(
                     printer_id,
-                    "Obico ML API rejected the token. The server runs with ML_API_TOKEN set — "
+                    "Obico ML API rejected the token. The server runs with ML_API_TOKEN set – "
                     "enter that value in Settings → Failure detection → ML API token, "
                     "or clear ML_API_TOKEN on the server.",
                 )
@@ -800,7 +800,7 @@ class ObicoDetectionService:
                 "status_code": 401,
                 "body": body,
                 "error": (
-                    "The ML API is reachable but rejected the token. It runs with ML_API_TOKEN set — "
+                    "The ML API is reachable but rejected the token. It runs with ML_API_TOKEN set – "
                     "enter that value as the ML API token, or clear ML_API_TOKEN on the server."
                 ),
                 "auth_ok": False,

@@ -53,7 +53,7 @@ beforeEach(() => {
   auth.granted = new Set(MANAGER);
 });
 
-describe('an order manager — orders:*, products:read, customers:read + create, no stock', () => {
+describe('an order manager – orders:*, products:read, customers:read + create, no stock', () => {
   it('the rights helpers: no taking, no issuing, no write-off', () => {
     expect(canTakeStock(has)).toBe(false);
     expect(canIssue(has)).toBe(false);
@@ -103,7 +103,7 @@ describe('an order manager — orders:*, products:read, customers:read + create,
     render(<AddToOrderDialog order={{ id: 5, code: 'OR-0005', name: 'Flasks', active: true }} onClose={() => {}} />);
     const row = await screen.findByTestId('add-product-1');
     fireEvent.click(within(row).getByRole('checkbox'));
-    expect(await within(row).findByRole('option', { name: 'angled — not with this choice' })).toBeEnabled();
+    expect(await within(row).findByRole('option', { name: 'angled – not with this choice' })).toBeEnabled();
     expect(describeCombination).toHaveBeenCalledWith(1, {});
     fireEvent.click(screen.getByRole('tab', { name: 'One-off from a file' }));
     fireEvent.click(await screen.findByRole('button', { name: /^flask\.gcode\.3mf/ }));
@@ -214,8 +214,8 @@ describe('an order manager — orders:*, products:read, customers:read + create,
     await new Promise((r) => setTimeout(r, 30));
     expect(stock).not.toHaveBeenCalled();
     expect(suggest).not.toHaveBeenCalled();
-    expect(screen.queryByLabelText('From stock — ready')).toBeNull();
-    expect(screen.queryByLabelText('From stock — part kits')).toBeNull();
+    expect(screen.queryByLabelText('From stock – ready')).toBeNull();
+    expect(screen.queryByLabelText('From stock – part kits')).toBeNull();
   });
 
   it('reads the order’s dispatch notes without a waybill pencil', async () => {

@@ -529,7 +529,7 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
           data-hint={t('inventory.usageView.dateFrom')}
           className={chipClass(dateFrom !== '')}
         />
-        <span className="text-bambu-gray text-xs">—</span>
+        <span className="text-bambu-gray text-xs">–</span>
         <input
           type="date"
           value={dateTo}
@@ -626,18 +626,18 @@ export function SpoolUsageHistoryPanel({ search = '', onClearSearch, onOpenSpool
                       {row.is_calibration ? (
                         <span className="block truncate">{t('inventory.usageView.calibrationPrint')}</span>
                       ) : (
-                        <span className="block truncate" data-hint={row.print_name ?? undefined}>{row.print_name || '—'}</span>
+                        <span className="block truncate" data-hint={row.print_name ?? undefined}>{row.print_name || '–'}</span>
                       )}
                     </td>
                     <td className="py-3 px-4 text-bambu-gray whitespace-nowrap">
                       {row.printer_id !== null
                         ? labelForPrinter(row.printer_id, row.printer_name, row.printer_archived)
-                        : '—'}
+                        : '–'}
                     </td>
                     <td className="py-3 px-4 text-right text-white font-medium whitespace-nowrap">{row.weight_used.toFixed(1)}g</td>
                     <td className="py-3 px-4 text-right text-bambu-gray whitespace-nowrap">{row.percent_used}%</td>
                     <td className="py-3 px-4 text-right text-bambu-gray whitespace-nowrap">
-                      {row.cost !== null ? `${currency}${row.cost.toFixed(2)}` : '—'}
+                      {row.cost !== null ? `${currency}${row.cost.toFixed(2)}` : '–'}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span

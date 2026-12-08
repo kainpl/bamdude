@@ -539,7 +539,7 @@ export function CloudLinkSettings() {
                         className="accent-bambu-green"
                       />
                       <span className="text-sm text-white truncate">{p.name}</span>
-                      <span className="text-xs text-bambu-gray truncate">{p.model || '—'}</span>
+                      <span className="text-xs text-bambu-gray truncate">{p.model || '–'}</span>
                     </label>
                   ))}
                 </div>

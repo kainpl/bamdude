@@ -86,7 +86,7 @@ const open = (spool: InventorySpool, props: Partial<Parameters<typeof SpoolFormM
 
 const tareInput = async () => (await screen.findByLabelText('Empty Spool Weight')) as HTMLInputElement;
 
-describe('SpoolFormModal — the spool\'s own empty weight', () => {
+describe('SpoolFormModal – the spool\'s own empty weight', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('a 0 g tare loads as 0 and is saved as 0', async () => {
@@ -105,7 +105,7 @@ describe('SpoolFormModal — the spool\'s own empty weight', () => {
     expect(vi.mocked(api.updateSpoolmanInventorySpool).mock.calls[0][1]).not.toHaveProperty('core_weight');
   });
 
-  it('Spoolman mode sends a tare the operator changed — 0 included', async () => {
+  it('Spoolman mode sends a tare the operator changed – 0 included', async () => {
     open(spoolWith({ core_weight: 180, core_weight_is_inherited: true }), { spoolmanMode: true });
     fireEvent.change(await tareInput(), { target: { value: '0' } });
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
@@ -133,7 +133,7 @@ describe('SpoolFormModal — the spool\'s own empty weight', () => {
   });
 });
 
-describe('SpoolFormModal — «Assign to slot»', () => {
+describe('SpoolFormModal – «Assign to slot»', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.getAssignments).mockResolvedValue([] as never);

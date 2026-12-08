@@ -424,7 +424,7 @@ describe('formatRelativeTime', () => {
   });
 });
 
-describe('localDateKey (#1446 — Print Activity heatmap bucketing)', () => {
+describe('localDateKey (#1446 – Print Activity heatmap bucketing)', () => {
   // We can't change Node's process.env.TZ at runtime (it's resolved once),
   // but localDateKey's whole point is to use the *local* tz getters on the
   // Date. So we feed it a Date object whose local components we control via

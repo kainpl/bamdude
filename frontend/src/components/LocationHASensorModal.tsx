@@ -481,7 +481,7 @@ export function LocationHASensorModal({ sensor, locations, onClose, initialEntit
                     <div className="font-medium">{entity.friendly_name}</div>
                     <div className="text-xs text-bambu-gray">
                       {entity.entity_id}
-                      {entity.state !== null && ` — ${entity.state}`}
+                      {entity.state !== null && ` – ${entity.state}`}
                       {entity.unit_of_measurement ? ` ${entity.unit_of_measurement}` : ''}
                     </div>
                   </button>
@@ -661,7 +661,7 @@ export function LocationHASensorModal({ sensor, locations, onClose, initialEntit
               />
               <span className="text-sm text-white">
                 {entity.friendly_name}
-                <span className="text-bambu-gray"> — {entity.entity_id}</span>
+                <span className="text-bambu-gray"> – {entity.entity_id}</span>
               </span>
             </label>
           ))}

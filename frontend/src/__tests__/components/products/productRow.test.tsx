@@ -45,12 +45,12 @@ describe('product row parts', () => {
     expect(screen.queryByText('not in catalog')).not.toBeInTheDocument();
   });
 
-  it('B02 identity: the code first, then SKU, version and category — both shown', () => {
+  it('B02 identity: the code first, then SKU, version and category – both shown', () => {
     const { unmount } = render(<ProductIdentity product={product()} variant="table" />);
     expect(screen.getByTestId('product-identity')).toHaveTextContent('PR-0008 · EDU-08 v1.0 · Models');
     unmount();
     const r2 = render(<ProductIdentity product={product({ sku: null, version: null, category: null })} variant="table" />);
-    expect(screen.getByTestId('product-identity')).toHaveTextContent('PR-0008 · — · no category');
+    expect(screen.getByTestId('product-identity')).toHaveTextContent('PR-0008 · – · no category');
     r2.unmount();
     render(<ProductIdentity product={product()} variant="card" />);
     expect(screen.getByTestId('product-identity')).toHaveTextContent('PR-0008 · EDU-08 · v1.0');
@@ -59,7 +59,7 @@ describe('product row parts', () => {
     expect(screen.getByTestId('product-identity').className).not.toContain('break-words');
   });
 
-  it('B03 composition: printed and bought parts, plates, variants, active orders — only when there are any', () => {
+  it('B03 composition: printed and bought parts, plates, variants, active orders – only when there are any', () => {
     const { unmount } = render(
       <ProductComposition product={product({ variant_group_names: ['Size', 'Colour'], active_orders_count: 2 })} variant="table" />,
     );
@@ -87,7 +87,7 @@ describe('product row parts', () => {
     expect(screen.getByText('not sliced')).toBeInTheDocument();
     r2.unmount();
     render(<ProductModels product={product({ sliced: true, models: [] })} />);
-    expect(screen.getByTestId('product-models')).toHaveTextContent('—');
+    expect(screen.getByTestId('product-models')).toHaveTextContent('–');
   });
 
   it('B05 materials and colours: a hex is its own swatch, named by the colour catalog', () => {
@@ -98,7 +98,7 @@ describe('product row parts', () => {
     expect((cell.querySelector('[data-swatch]') as HTMLElement).style.backgroundColor).toBe('rgb(29, 29, 29)');
     unmount();
     const r2 = render(<ProductMaterials product={product({ materials: [], colors: [] })} variant="table" />);
-    expect(screen.getByTestId('product-materials')).toHaveTextContent('—');
+    expect(screen.getByTestId('product-materials')).toHaveTextContent('–');
     r2.unmount();
     render(<ProductMaterials product={product()} variant="card" />);
     const swatch = screen.getByTestId('product-materials').querySelector('[data-swatch]') as HTMLElement;
@@ -149,7 +149,7 @@ describe('product row parts', () => {
 // Final review M4: the list can answer before the media token; the first request of a
 // picture then has no token and fails — the retrofit stamps the token on the <img> that is
 // still there. Only a picture that failed WITH its token is a failure.
-describe('ProductThumb — the media token', () => {
+describe('ProductThumb – the media token', () => {
   afterEach(() => setMediaToken(null));
 
   it('keeps the picture when it failed before the token arrived', () => {

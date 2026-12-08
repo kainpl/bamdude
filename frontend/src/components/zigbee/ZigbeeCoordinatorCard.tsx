@@ -253,7 +253,7 @@ export function ZigbeeCoordinatorCard({ onAdoptSensor }: Props = {}) {
                 <option value="">{t('settings.zigbee.pickPort')}</option>
                 {ports.map((port) => (
                   <option key={port.device} value={port.device}>
-                    {port.description ? `${port.device} — ${port.description}` : port.device}
+                    {port.description ? `${port.device} – ${port.description}` : port.device}
                   </option>
                 ))}
               </Select>

@@ -318,7 +318,7 @@ describe('the blocks the source queue had', () => {
 });
 
 describe('the order a copy inherits', () => {
-  it('⚠️ each copy files where ITS source row was filed — per member, not per group', async () => {
+  it('⚠️ each copy files where ITS source row was filed – per member, not per group', async () => {
     // Two rows of the same file and plate, filed under two different orders,
     // share one dialog (one answer for printer, schedule, options) — but the
     // order is not part of that answer. Before the fix the silent second copy
@@ -346,7 +346,7 @@ describe('the order a copy inherits', () => {
     ]);
   });
 
-  it('a row filed under NO order stays under no order — "none" is an answer, not a blank', async () => {
+  it('a row filed under NO order stays under no order – "none" is an answer, not a blank', async () => {
     const onDone = vi.fn();
     render(<CopyRun files={[copied(101, 3, undefined, { projectId: null, projectLineId: null })]} onDone={onDone} />);
 

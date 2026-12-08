@@ -76,7 +76,7 @@ function menuButton(name: string): HTMLElement | undefined {
   return screen.queryAllByRole('button', { name }).find((el) => el.closest('.fixed')) as HTMLElement | undefined;
 }
 
-describe('ArchivesPage — result not checked', () => {
+describe('ArchivesPage – result not checked', () => {
   beforeEach(() => {
     localStorage.clear();
     listRequests.length = 0;

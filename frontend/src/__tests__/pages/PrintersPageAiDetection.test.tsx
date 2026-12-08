@@ -37,7 +37,7 @@ function renderWith(entry: Record<string, unknown>) {
   render(<PrintersPage />);
 }
 
-describe('PrintersPage — AI detection badge', () => {
+describe('PrintersPage – AI detection badge', () => {
   it('says "not checking", with the reason, when the last poll produced no verdict', async () => {
     renderWith({ class: 'error', frame_count: 0, score: 0, error: 'Obico ML API rejected the token.' });
     const badge = await screen.findByText('AI not checking');

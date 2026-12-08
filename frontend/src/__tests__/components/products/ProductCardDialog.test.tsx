@@ -302,7 +302,7 @@ describe('ProductCardDialog', () => {
       fireEvent.click(primary());
       expect(await screen.findByText('product page')).toBeInTheDocument();
       expect(onClose).toHaveBeenCalledTimes(1);
-      expect(screen.getByText('Product created — link a file or add parts')).toBeInTheDocument();
+      expect(screen.getByText('Product created – link a file or add parts')).toBeInTheDocument();
     });
 
     it('an edit closes and says «Product updated»', async () => {
@@ -336,7 +336,7 @@ describe('ProductCardDialog', () => {
       expect(client.getQueryState(['products'])?.isInvalidated).toBe(true);
     });
 
-    it('a changed SKU reaches the stock views — a position without a SKU of its own shows the product’s', async () => {
+    it('a changed SKU reaches the stock views – a position without a SKU of its own shows the product’s', async () => {
       vi.spyOn(api, 'updateProduct').mockResolvedValue(product as never);
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       for (const key of [['stock-items', {}], ['stock-item', 3]]) client.setQueryData(key, { seeded: true });
@@ -353,7 +353,7 @@ describe('ProductCardDialog', () => {
   });
 
   describe('under a request (B07)', () => {
-    it('Escape, X and «Cancel» do not close it — decided in the same tick as the press', async () => {
+    it('Escape, X and «Cancel» do not close it – decided in the same tick as the press', async () => {
       const create = vi.spyOn(api, 'createProduct').mockReturnValue(new Promise(() => {}) as never);
       const onClose = vi.fn();
       render(<ProductCardDialog product={null} onClose={onClose} />);
@@ -404,7 +404,7 @@ describe('ProductCardDialog', () => {
     const listRow = { ...product } as unknown as ProductListItem;
     delete (listRow as unknown as Record<string, unknown>).description;
 
-    it('a catalog row reads the full product first — a reading state, never empty fields', async () => {
+    it('a catalog row reads the full product first – a reading state, never empty fields', async () => {
       let resolve: (p: Product) => void = noop;
       vi.spyOn(api, 'getProduct').mockReturnValue(new Promise<Product>((r) => (resolve = r)) as never);
       render(<ProductCardDialog product={listRow} onClose={noop} />);
@@ -441,7 +441,7 @@ describe('ProductCardDialog', () => {
       expect(await screen.findByRole('option', { name: 'Old (no longer exists)' })).toBeInTheDocument();
       expect(screen.getByLabelText('Category')).toHaveValue('9');
       expect(screen.getByLabelText('Category')).toHaveAccessibleDescription(
-        'This category no longer exists — choose another one.',
+        'This category no longer exists – choose another one.',
       );
       expect(primary()).toBeDisabled();
       fireEvent.change(screen.getByLabelText('Category'), { target: { value: '' } });

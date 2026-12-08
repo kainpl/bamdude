@@ -39,7 +39,7 @@ describe('CategoryManagerDialog', () => {
       expect(within(dialog).getByLabelText('New category')).toBeInTheDocument();
     });
 
-    it('a failed read says so with a retry — never «No categories yet»', async () => {
+    it('a failed read says so with a retry – never «No categories yet»', async () => {
       const read = vi
         .spyOn(api, 'getProductCategories')
         .mockRejectedValueOnce(new Error('HTTP 500'))
@@ -61,7 +61,7 @@ describe('CategoryManagerDialog', () => {
   });
 
   describe('the rename (H02)', () => {
-    it('is explicit: the row’s field, Enter saves — the id is kept', async () => {
+    it('is explicit: the row’s field, Enter saves – the id is kept', async () => {
       const rename = vi.spyOn(api, 'renameProductCategory').mockResolvedValue({ ...categories[0], name: 'Hooks 2' });
       render(<CategoryManagerDialog onClose={noop} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Rename Hooks' }));

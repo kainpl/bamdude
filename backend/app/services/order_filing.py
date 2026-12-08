@@ -76,7 +76,7 @@ from backend.app.services.product_composition import (
 CLOSED_STATUSES = ("completed", "cancelled")
 
 #: A new link to a closed order — the machine code the dialogs react to (WS-13 E13 O21).
-ORDER_CLOSED = {"error": "order_closed", "message": "This order is closed — nothing new is filed under it"}
+ORDER_CLOSED = {"error": "order_closed", "message": "This order is closed – nothing new is filed under it"}
 #: New work under an order without the Workshop's filing right (``Fф``, WS-13 E13 O10).
 FILING_FORBIDDEN = {
     "error": "filing_forbidden",
@@ -87,7 +87,7 @@ FILING_FORBIDDEN = {
 #: free shelf. A restore comes first; nothing is restored behind the operator's back.
 PRINT_IN_TRASH = {
     "error": "print_in_trash",
-    "message": "This print is in the trash — restore it before filing it under an order",
+    "message": "This print is in the trash – restore it before filing it under an order",
 }
 
 

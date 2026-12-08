@@ -36,7 +36,7 @@ describe('colorDistance', () => {
     expect(colorDistance('#1E4821', '1E4821')).toBeCloseTo(0, 9);
   });
 
-  it('ignores alpha — a transparent filament must still match itself', () => {
+  it('ignores alpha – a transparent filament must still match itself', () => {
     expect(colorDistance('1E4821FF', '1E482100')).toBeCloseTo(0, 9);
   });
 

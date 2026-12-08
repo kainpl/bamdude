@@ -42,12 +42,12 @@
   "print_usage_not_recorded": {
     "name": "Filament Not Charged",
     "title_template": "Filament not charged",
-    "body_template": "{printer}: the print finished, but this filament reached no spool — the slot had no spool assigned by the end\n{missing_slot_details}"
+    "body_template": "{printer}: the print finished, but this filament reached no spool – the slot had no spool assigned by the end\n{missing_slot_details}"
   },
   "print_usage_spool_changed": {
     "name": "Spool Changed in Spoolman",
     "title_template": "Filament not charged: spool changed",
-    "body_template": "{printer}: the print finished, but this filament was not charged — the Spoolman spool its slot was assigned to is another spool in Spoolman now, or was deleted there. The slot's assignment was removed; assign the slot again.\n{missing_slot_details}"
+    "body_template": "{printer}: the print finished, but this filament was not charged – the Spoolman spool its slot was assigned to is another spool in Spoolman now, or was deleted there. The slot's assignment was removed; assign the slot again.\n{missing_slot_details}"
   },
   "printer_offline": {
     "name": "Printer Offline",
@@ -107,7 +107,7 @@
   "scheduled_drying_started": {
     "name": "Scheduled Drying Started",
     "title_template": "Drying started",
-    "body_template": "{printer} {ams_label}: scheduled drying started — {filament}, {temp}°C for {hours} h. {schedule}"
+    "body_template": "{printer} {ams_label}: scheduled drying started – {filament}, {temp}°C for {hours} h. {schedule}"
   },
   "scheduled_drying_completed": {
     "name": "Scheduled Drying Finished",
@@ -117,7 +117,7 @@
   "scheduled_drying_failed": {
     "name": "Scheduled Drying Failed",
     "title_template": "Drying did not happen",
-    "body_template": "{printer} {ams_label}: scheduled drying did not happen — {reason}. {schedule}"
+    "body_template": "{printer} {ams_label}: scheduled drying did not happen – {reason}. {schedule}"
   },
   "ams_temperature_high": {
     "name": "AMS Temperature High",
@@ -182,7 +182,7 @@
   "printer_queue_completed": {
     "name": "Printer Queue Completed",
     "title_template": "Queue Complete",
-    "body_template": "{printer}: queue finished — all jobs done"
+    "body_template": "{printer}: queue finished – all jobs done"
   },
   "user_created": {
     "name": "Welcome Email",
@@ -197,7 +197,7 @@
   "password_reset_link": {
     "name": "Password Reset Link",
     "title_template": "{app_name} - Reset your password",
-    "body_template": "Hello {username},\n\nSomebody asked to reset the password for your {app_name} account. Use the protected reset link at the end of this email to choose a new password.\n\nThe link works once and stops working after {ttl_hours} hour(s).\n\nIf this was not you, ignore this message — your password has not been changed."
+    "body_template": "Hello {username},\n\nSomebody asked to reset the password for your {app_name} account. Use the protected reset link at the end of this email to choose a new password.\n\nThe link works once and stops working after {ttl_hours} hour(s).\n\nIf this was not you, ignore this message – your password has not been changed."
   },
   "stock_reorder_alert": {
     "name": "Stock Reorder Alert",
@@ -207,7 +207,7 @@
   "stock_break_alert": {
     "name": "Stock Break Alert",
     "title_template": "Stock Break Risk: {filament}",
-    "body_template": "{filament} ({brand}) will run out before replenishment arrives.\nStock: {stock_g}g | Rate: {rate_g_day}g/day | Lead time: {lead_time_days}d\nOnly {days_left}d of stock remaining — order immediately."
+    "body_template": "{filament} ({brand}) will run out before replenishment arrives.\nStock: {stock_g}g | Rate: {rate_g_day}g/day | Lead time: {lead_time_days}d\nOnly {days_left}d of stock remaining – order immediately."
   },
   "stock_depleted_alert": {
     "name": "Stock Ran Out",
@@ -242,27 +242,27 @@
   "sensor_above_max": {
     "name": "Sensor Above Limit",
     "title_template": "Sensor Alert",
-    "body_template": "{location} — {quantity} {value} {unit}, above {limit}"
+    "body_template": "{location} – {quantity} {value} {unit}, above {limit}"
   },
   "sensor_below_min": {
     "name": "Sensor Below Limit",
     "title_template": "Sensor Alert",
-    "body_template": "{location} — {quantity} {value} {unit}, below {limit}"
+    "body_template": "{location} – {quantity} {value} {unit}, below {limit}"
   },
   "sensor_back_in_range": {
     "name": "Sensor Back In Range",
     "title_template": "Sensor Recovered",
-    "body_template": "{location} — {quantity} {value} {unit}, back in range"
+    "body_template": "{location} – {quantity} {value} {unit}, back in range"
   },
   "sensor_silent": {
     "name": "Sensor Silent",
     "title_template": "Sensor Silent",
-    "body_template": "{location} — {sensor} has not reported for {minutes} min"
+    "body_template": "{location} – {sensor} has not reported for {minutes} min"
   },
   "sensor_speaking_again": {
     "name": "Sensor Reporting Again",
     "title_template": "Sensor Recovered",
-    "body_template": "{location} — {sensor} is reporting again"
+    "body_template": "{location} – {sensor} is reporting again"
   },
   "ha_sensor_alert": {
     "name": "Printer HA Sensor Alert",
@@ -277,7 +277,7 @@
   "filament_deficit": {
     "name": "Filament Will Run Out",
     "title_template": "Filament Will Run Out",
-    "body_template": "{printer}: {print_name} needs {needed}g in slot {slot}, which holds {available}g — short by {missing}g. The print has started anyway."
+    "body_template": "{printer}: {print_name} needs {needed}g in slot {slot}, which holds {available}g – short by {missing}g. The print has started anyway."
   },
   "plug_meter_stalled": {
     "name": "Plug Energy Counter Stalled",
@@ -292,7 +292,7 @@
   "octoeverywhere_restore_off": {
     "name": "OctoEverywhere turned off by a restore",
     "title_template": "OctoEverywhere turned off by a restore",
-    "body_template": "The restored backup had OctoEverywhere failure detection on. It is off until you turn it on again in Settings → Failure Detection — do so if this is the same farm. The key and the other settings were kept."
+    "body_template": "The restored backup had OctoEverywhere failure detection on. It is off until you turn it on again in Settings → Failure Detection – do so if this is the same farm. The key and the other settings were kept."
   },
   "git_backup_not_admitted": {
     "name": "Git backup paused",

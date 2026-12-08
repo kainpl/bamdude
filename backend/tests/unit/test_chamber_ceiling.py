@@ -62,7 +62,7 @@ class TestTheCeilingComesFromTheConfigs:
     def test_it_is_the_highest_any_model_allows(self):
         highest = max(value[1] for value in _ranges().values())
         assert highest == MAX_CHAMBER_TEMP_C, (
-            f"the mirrored configs now top out at {highest} °C — raise "
+            f"the mirrored configs now top out at {highest} °C – raise "
             f"MAX_CHAMBER_TEMP_C on both sides (backend/app/utils/temperature_limits.py "
             f"and frontend/src/utils/printer.ts) or explain why not"
         )

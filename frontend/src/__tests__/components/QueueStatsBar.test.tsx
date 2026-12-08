@@ -62,7 +62,7 @@ describe('QueueStatsBar stopped queues and jobs waiting for a person', () => {
 
   it('says nothing is known until the rows below the queues and the AutoQueue are read', async () => {
     render(<QueueStatsBar unassignedCount={0} autoFailedCount={2} belowQueues={undefined} queues={[queue(1, {})]} />);
-    expect(tile('Need attention').textContent).toBe('Need attention—');
+    expect(tile('Need attention').textContent).toBe('Need attention–');
   });
 
   it('says what each tile counts on hovering its icon', async () => {

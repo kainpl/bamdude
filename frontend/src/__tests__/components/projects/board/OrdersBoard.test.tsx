@@ -107,7 +107,7 @@ describe('OrdersBoard', () => {
     render(<OrdersBoard filters={{ customer_id: 2, q: 'lamp' }} onOpenList={onOpenList} actions={NO_ACTIONS} />);
     const printingMore = await screen.findByRole('link', { name: 'and 1 more in the list' });
     expect(printingMore).toHaveAttribute('href', '/projects?customer=2&q=lamp&tab=active&stage=printing');
-    const doneMore = screen.getByRole('link', { name: '…and 8 more completed — in the list' });
+    const doneMore = screen.getByRole('link', { name: '…and 8 more completed – in the list' });
     expect(doneMore).toHaveAttribute('href', '/projects?customer=2&q=lamp&tab=completed');
     expect(within(screen.getByRole('region', { name: 'Preparation' })).queryByRole('link', { name: /more in the list/ })).toBeNull();
     fireEvent.click(printingMore);
@@ -234,11 +234,11 @@ describe('OrdersBoard', () => {
       expect(hint).not.toHaveTextContent(/itself|automatic/i);
     });
 
-    it('changes the stage from the card’s stage menu with the keyboard — one write, none for the current stage', async () => {
+    it('changes the stage from the card’s stage menu with the keyboard – one write, none for the current stage', async () => {
       vi.spyOn(api, 'getOrderBoard').mockResolvedValue(board());
       const stage = vi.spyOn(api, 'setOrderStage').mockResolvedValue({} as never);
       render(<OrdersBoard filters={{}} onOpenList={() => {}} actions={NO_ACTIONS} />);
-      const trigger = await screen.findByRole('button', { name: 'Stage OR-0001: Preparation — change' });
+      const trigger = await screen.findByRole('button', { name: 'Stage OR-0001: Preparation – change' });
       trigger.focus();
       fireEvent.click(trigger);
       const current = await screen.findByRole('menuitemradio', { name: 'Preparation' });
@@ -262,8 +262,8 @@ describe('OrdersBoard', () => {
       });
       vi.spyOn(api, 'getDeliveryMethods').mockResolvedValue([]);
       render(<WithOrderActions>{(actions) => <OrdersBoard filters={{}} onOpenList={() => {}} actions={actions} />}</WithOrderActions>);
-      fireEvent.click(await screen.findByRole('button', { name: 'Stage OR-0002: Printing — change' }));
-      const done = await screen.findByRole('menuitem', { name: 'Done — stock and issue…' });
+      fireEvent.click(await screen.findByRole('button', { name: 'Stage OR-0002: Printing – change' }));
+      const done = await screen.findByRole('menuitem', { name: 'Done – stock and issue…' });
       fireEvent.click(done);
       const dialog = await screen.findByRole('dialog', { name: 'Stock & issue' });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -272,19 +272,19 @@ describe('OrdersBoard', () => {
       expect(stage).not.toHaveBeenCalled();
     });
 
-    it('holds a card while its stage is written — dimmed, no second write — and leaves it when the write is refused', async () => {
+    it('holds a card while its stage is written – dimmed, no second write – and leaves it when the write is refused', async () => {
       vi.spyOn(api, 'getOrderBoard').mockResolvedValue(board());
       let refuse!: (e: Error) => void;
       const stage = vi.spyOn(api, 'setOrderStage').mockImplementation(() => new Promise((_, reject) => { refuse = reject; }));
       render(<OrdersBoard filters={{}} onOpenList={() => {}} actions={NO_ACTIONS} />);
-      fireEvent.click(await screen.findByRole('button', { name: 'Stage OR-0001: Preparation — change' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Stage OR-0001: Preparation – change' }));
       fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Printing' }));
       const card = screen.getByTestId('board-card-1');
       await waitFor(() => expect(card).toHaveAttribute('aria-busy', 'true'));
       expect(card).toHaveTextContent('Moving…');
       // Neither door goes away while the card is held, so the focus stays where it was (F07):
       // the stage menu opens with its stages unavailable, the handle is there but inert.
-      const held = within(card).getByRole('button', { name: 'Stage OR-0001: Preparation — change' });
+      const held = within(card).getByRole('button', { name: 'Stage OR-0001: Preparation – change' });
       expect(held).not.toBeDisabled();
       expect(within(card).getByRole('button', { name: 'Move OR-0001' })).toHaveAttribute('aria-disabled', 'true');
       fireEvent.click(held);
@@ -309,12 +309,12 @@ describe('OrdersBoard', () => {
         return {} as never;
       });
       render(<OrdersBoard filters={{}} onOpenList={() => {}} actions={NO_ACTIONS} />);
-      const trigger = await screen.findByRole('button', { name: 'Stage OR-0001: Preparation — change' });
+      const trigger = await screen.findByRole('button', { name: 'Stage OR-0001: Preparation – change' });
       trigger.focus();
       fireEvent.click(trigger);
       fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Quality check' }));
       const column = screen.getByRole('region', { name: 'Quality check' });
-      const moved = await within(column).findByRole('button', { name: 'Stage OR-0001: Quality check — change' });
+      const moved = await within(column).findByRole('button', { name: 'Stage OR-0001: Quality check – change' });
       await waitFor(() => expect(moved).toHaveFocus());
     });
   });

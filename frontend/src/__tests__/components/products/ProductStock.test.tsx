@@ -118,7 +118,7 @@ describe('ProductStock', () => {
     vi.spyOn(api, 'getSettings').mockResolvedValue({ date_format: 'iso' } as never);
   });
 
-  it('shows the server kits and every counted balance — the movements are the tab’s journal', async () => {
+  it('shows the server kits and every counted balance – the movements are the tab’s journal', async () => {
     vi.spyOn(api, 'getProductStock').mockResolvedValue(stock);
 
     render(<ProductStock productId={5} productName="Flask kit" canEdit />);

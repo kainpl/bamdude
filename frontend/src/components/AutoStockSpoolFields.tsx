@@ -28,7 +28,7 @@ export function AutoStockSpoolFields({ value, onChange }: {
     groups.push({ ...value.group, available_count: 0 });
   }
   const label = (g: StockSpoolGroup & { available_count: number }) =>
-    `${[g.brand, g.material, g.subtype].filter(Boolean).join(' ')} · #${g.rgba.slice(0, 6)} · ${g.filament_family_id || '—'} · ${g.label_weight} g · ${t('printers.autoStock.available', { count: g.available_count })}`;
+    `${[g.brand, g.material, g.subtype].filter(Boolean).join(' ')} · #${g.rgba.slice(0, 6)} · ${g.filament_family_id || '–'} · ${g.label_weight} g · ${t('printers.autoStock.available', { count: g.available_count })}`;
 
   return (
     <div className="border-t border-bambu-dark-tertiary pt-3 space-y-2">

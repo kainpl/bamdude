@@ -15,7 +15,7 @@ export function failureText(
   detail: string | null | undefined,
   archiveId?: number | null,
 ): string {
-  if (isStaleClaim(code)) return String(t('printStateRecovery.staleClaim', { archive: archiveId ?? '—' }));
+  if (isStaleClaim(code)) return String(t('printStateRecovery.staleClaim', { archive: archiveId ?? '–' }));
   const label = code ? String(t(`editArchive.failureReasons.${code}`, { defaultValue: code })) : '';
   const text = (detail ?? '').trim();
   if (label && text && label !== text) return `${label}: ${text}`;

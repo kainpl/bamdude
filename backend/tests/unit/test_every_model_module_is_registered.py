@@ -53,12 +53,12 @@ def test_import_all_models_names_every_model_module():
     stale = sorted(imported - on_disk)
     assert not missing, (
         f"model module(s) {missing} exist under backend/app/models/ but are not imported by "
-        "core/database.py::import_all_models — their tables reach neither create_all nor the "
+        "core/database.py::import_all_models – their tables reach neither create_all nor the "
         "test database. Add each name to that import."
     )
     assert not stale, (
         f"core/database.py::import_all_models imports {stale}, which no longer exist under "
-        "backend/app/models/ — drop the name."
+        "backend/app/models/ – drop the name."
     )
 
 
@@ -78,4 +78,4 @@ def test_calling_import_all_models_puts_the_tables_on_the_metadata():
 @pytest.mark.parametrize("path", [DATABASE_PY, MODELS_DIR])
 def test_the_paths_this_guard_reads_exist(path: Path):
     """A guard that silently reads nothing passes forever. Pin the paths."""
-    assert path.exists(), f"{path} moved — this drift guard is reading the wrong place"
+    assert path.exists(), f"{path} moved – this drift guard is reading the wrong place"

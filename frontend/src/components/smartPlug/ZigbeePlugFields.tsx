@@ -52,7 +52,7 @@ export function ZigbeePlugFields({ value, onChange, excludeIeees }: ZigbeePlugFi
         <option value="">{t('smartPlugs.zigbeePickDevice')}</option>
         {available.map((device) => (
           <option key={device.ieee} value={device.ieee}>
-            {device.model ? `${device.model} — ${device.ieee}` : device.ieee}
+            {device.model ? `${device.model} – ${device.ieee}` : device.ieee}
           </option>
         ))}
       </Select>

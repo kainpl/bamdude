@@ -88,7 +88,7 @@ class TestArchiveReloadPassesThePlate:
 
         assert ok is True
         assert set(client.state.printable_objects) == {201}, (
-            "the plate-3 job got plate 1's object ids — skipping one would cancel the wrong object on the running plate"
+            "the plate-3 job got plate 1's object ids – skipping one would cancel the wrong object on the running plate"
         )
 
 

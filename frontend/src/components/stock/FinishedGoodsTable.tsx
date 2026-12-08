@@ -122,7 +122,7 @@ export function FinishedGoodsTable({ items, sort, onSortChange, canEdit, onActio
                           {item.product.name}
                         </Link>
                         <small className="block text-xs text-bambu-gray">
-                          <span className="font-mono">{item.sku ?? item.product.sku ?? '—'}</span>
+                          <span className="font-mono">{item.sku ?? item.product.sku ?? '–'}</span>
                           {' · '}
                           <span className="whitespace-nowrap">{item.code}</span>
                           {caption && (
@@ -168,7 +168,7 @@ export function FinishedGoodsTable({ items, sort, onSortChange, canEdit, onActio
                     </span>
                   </td>
                   <td className="p-2 text-right tabular-nums">
-                    {item.min_qty > 0 ? item.min_qty : <span className="text-bambu-gray">—</span>}
+                    {item.min_qty > 0 ? item.min_qty : <span className="text-bambu-gray">–</span>}
                     {item.below_min && (
                       <small className="block text-xs text-status-warning">
                         {t('stock.finished.shortBy', { n: item.short_by })}
@@ -179,7 +179,7 @@ export function FinishedGoodsTable({ items, sort, onSortChange, canEdit, onActio
                     {item.can_assemble > 0 ? (
                       <small className="text-xs">{t('stock.finished.fromPartsValue', { n: item.can_assemble })}</small>
                     ) : (
-                      '—'
+                      '–'
                     )}
                   </td>
                   <td className="p-2 text-right">

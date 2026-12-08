@@ -33,7 +33,7 @@ const archive = {
   created_at: '2026-01-01T00:00:00Z',
 };
 
-describe('EditArchiveModal — order and line', () => {
+describe('EditArchiveModal – order and line', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(api, 'getPrinters').mockResolvedValue([] as never);
@@ -77,7 +77,7 @@ describe('EditArchiveModal — order and line', () => {
     );
   });
 
-  it('keeps the bound line when nothing is touched — and sends no binding at all (E13 D02)', async () => {
+  it('keeps the bound line when nothing is touched – and sends no binding at all (E13 D02)', async () => {
     vi.spyOn(api, 'getOrdersPaged').mockResolvedValue({
       items: [{ id: 1, code: 'OR-0001', name: 'A', status: 'active', customer_name: null }],
       meta: { total: 1, current_page: 1, per_page: 20, last_page: 1 },

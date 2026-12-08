@@ -15,7 +15,7 @@ import client from '../../api/client.ts?raw';
 import en from '../../i18n/locales/en';
 import uk from '../../i18n/locales/uk';
 
-describe('Stats — recalculate costs', () => {
+describe('Stats – recalculate costs', () => {
   it('reads the kept count from the response', () => {
     expect(client).toContain("request<{ message: string; updated: number; preserved?: number }>('/statistics/recalculate-costs'");
     expect(page).toContain("t('stats.recalculatedCostsKept', { count: result.updated, kept: result.preserved })");

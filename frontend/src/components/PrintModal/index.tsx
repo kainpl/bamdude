@@ -1741,7 +1741,7 @@ export function PrintModal({
    */
   const feasibilityMessage = useMemo(() => {
     const reason = feasibility.reason;
-    if (feasibility.state === 'no_target') return t('filamentRouting.noPrinters', { model: feasibility.model ?? '—' });
+    if (feasibility.state === 'no_target') return t('filamentRouting.noPrinters', { model: feasibility.model ?? '–' });
     if (feasibility.state === 'unknown') return reason?.message
       ? t('filamentRouting.feasibility.unknownDetail', { detail: reason.message })
       : t('filamentRouting.feasibility.unknown');

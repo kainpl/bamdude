@@ -86,7 +86,7 @@ describe('DispatchNotesTable (J01)', () => {
     expect(headers()).not.toContain('Order');
   });
 
-  it('the code opens the note; under it the waybill — or that there is none', () => {
+  it('the code opens the note; under it the waybill – or that there is none', () => {
     table([row({ id: 3, code: 'DN-0003', waybill: '2045' }), row({ id: 4, code: 'DN-0004' })]);
     const three = screen.getByTestId('note-3');
     expect(within(three).getByRole('link', { name: 'DN-0003' })).toHaveAttribute('href', '/stock/dispatch-notes/3');
@@ -124,7 +124,7 @@ describe('DispatchNotesTable (J01)', () => {
     expect(within(screen.getByTestId('note-4')).getByText('OR-0009 (DA-9)')).toBeInTheDocument();
   });
 
-  it('what was issued: the configuration beside the name in its accent — the standard unwritten; a part for its product; «+N more» from the line count', () => {
+  it('what was issued: the configuration beside the name in its accent – the standard unwritten; a part for its product; «+N more» from the line count', () => {
     table([
       row({
         id: 3,
@@ -154,7 +154,7 @@ describe('DispatchNotesTable (J01)', () => {
     ]);
     const lines = screen.getByTestId('note-3-lines');
     const shown = Array.from(lines.querySelectorAll('[data-line]')).map((l) => l.textContent);
-    expect(shown).toEqual(['Lamp Shade: Large × 4', 'Vase × 1', 'flask — for Pipe × 2']);
+    expect(shown).toEqual(['Lamp Shade: Large × 4', 'Vase × 1', 'flask – for Pipe × 2']);
     expect(within(lines).getByText('Shade: Large')).toHaveAttribute('data-config-accent');
     expect(within(lines).queryByText(/standard/)).toBeNull();
     expect(within(lines).getByText('+2 more')).toBeInTheDocument();
@@ -175,7 +175,7 @@ describe('DispatchNotesTable (J01)', () => {
 });
 
 describe('a restricted note (WS-13 E13 O25)', () => {
-  it('is listed without its recipient and does not open — it says why instead', () => {
+  it('is listed without its recipient and does not open – it says why instead', () => {
     render(
       <DispatchNotesTable
         items={[row({ id: 4, code: 'DN-0004', recipient_name: null, recipient_phone: null, restricted: true })]}
@@ -383,7 +383,7 @@ describe('WaybillEditor (J03, R08)', () => {
     await waitFor(() => expect(pencil()).toHaveFocus());
   });
 
-  it('Escape and «Cancel» close the editor only — the focus goes back to the pencil', async () => {
+  it('Escape and «Cancel» close the editor only – the focus goes back to the pencil', async () => {
     const outer = vi.fn();
     window.addEventListener('keydown', outer);
     render(<WaybillEditor noteId={1} waybill="2045" canEdit />);
@@ -401,7 +401,7 @@ describe('WaybillEditor (J03, R08)', () => {
   });
 });
 
-describe('DispatchNotesList — a row that leaves after its waybill changed (J03)', () => {
+describe('DispatchNotesList – a row that leaves after its waybill changed (J03)', () => {
   function Harness() {
     const heading = useRef<HTMLHeadingElement>(null);
     return (

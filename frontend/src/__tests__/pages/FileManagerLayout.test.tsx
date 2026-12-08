@@ -118,7 +118,7 @@ describe('the File Manager list view', () => {
     expect(chip.className).toContain('truncate');
   });
 
-  it('scrolls the list sideways itself — the page never does', async () => {
+  it('scrolls the list sideways itself – the page never does', async () => {
     render(<FileManagerPage />);
     const grid = await listGrid();
 
@@ -136,7 +136,7 @@ describe('the File Manager header', () => {
     mockLibrary();
   });
 
-  it('is as tall as the window MINUS the compact header — never a bare 100vh', async () => {
+  it('is as tall as the window MINUS the compact header – never a bare 100vh', async () => {
     // Between `lg` (1024 px) and 1144 px the fixed compact header pushes <main>
     // down by `--app-top`; a root of exactly 100vh then made the document 56 px
     // taller than the window: the page scrolled, and so did the list inside it.

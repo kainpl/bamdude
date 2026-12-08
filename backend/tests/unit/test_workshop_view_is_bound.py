@@ -17,7 +17,7 @@ def test_every_router_that_reads_the_view_binds_the_credentials():
     readers = [
         p for p in ROUTES.glob("*.py") if p.name != "_workshop_rights.py" and "workshop_view()" in p.read_text("utf-8")
     ]
-    assert readers, "no route reads the view — the scan is looking in the wrong place"
+    assert readers, "no route reads the view – the scan is looking in the wrong place"
     unbound = [p.name for p in readers if not BOUND.search(p.read_text("utf-8"))]
     assert unbound == []
 

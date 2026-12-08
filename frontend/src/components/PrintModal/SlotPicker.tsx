@@ -271,7 +271,7 @@ export function SlotPicker({
                 <span className="min-w-0 flex-1">
                   <span className="block break-words">
                     {`${option.slot}: ${option.name}${option.detail ?? ''}${
-                      option.disabled && option.disabledReason ? ` — ${option.disabledReason}` : ''
+                      option.disabled && option.disabledReason ? ` – ${option.disabledReason}` : ''
                     }`}
                   </span>
                   {hex && <span className="block font-mono text-[10px] text-bambu-gray">{hex}</span>}

@@ -28,7 +28,7 @@ describe('PartThumb', () => {
     expect(screen.getByTestId('part-thumb')).toHaveAttribute('data-state', 'ready');
   });
 
-  it('keeps the same box in every state — nothing shifts when the picture arrives', () => {
+  it('keeps the same box in every state – nothing shifts when the picture arrives', () => {
     const { rerender } = render(<PartThumb partId={5} image={null} name="Body" size="sm" />);
     const box = () => screen.getByTestId('part-thumb').firstElementChild as HTMLElement;
     expect(box()).toHaveClass('h-8', 'w-8');
@@ -53,7 +53,7 @@ describe('PartThumb', () => {
     expect(screen.getByTestId('part-thumb').querySelector('[data-glyph="purchased"]')).not.toBeNull();
   });
 
-  it('a new v is a new address — the browser never keeps the old picture', () => {
+  it('a new v is a new address – the browser never keeps the old picture', () => {
     const { rerender } = render(<PartThumb partId={5} image={ready} name="Body" />);
     rerender(<PartThumb partId={5} image={{ ...ready, v: 'def456' }} name="Body" />);
     expect(screen.getByTestId('part-thumb-img').getAttribute('src')).toContain('v=def456');
@@ -111,7 +111,7 @@ describe('the larger picture (D4)', () => {
     expect(screen.queryByTestId('part-thumb-zoom')).not.toBeInTheDocument();
   });
 
-  it('zoom="hover" opens on hover and is no button — in the gallery a click chooses', () => {
+  it('zoom="hover" opens on hover and is no button – in the gallery a click chooses', () => {
     render(<PartThumb partId={5} image={ready} name="Body" zoom="hover" />);
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     fireEvent.mouseEnter(screen.getByTestId('part-thumb'));
@@ -195,7 +195,7 @@ describe('InstanceThumb', () => {
 });
 
 describe('after the final review (plan E5)', () => {
-  it('a queued picture has its own mark — not the glyph of «no picture» (review 1)', () => {
+  it('a queued picture has its own mark – not the glyph of «no picture» (review 1)', () => {
     render(<PartThumb partId={5} image={pending} name="Body" />);
     expect(screen.getByTestId('part-thumb').querySelector('[data-glyph="pending"]')).not.toBeNull();
     expect(screen.getByTestId('part-thumb').querySelector('[data-glyph="printed"]')).toBeNull();
@@ -236,7 +236,7 @@ describe('after the final review (plan E5)', () => {
     expect(screen.getByTestId('part-thumb').querySelector('[data-glyph="printed"]')).toBeNull();
   });
 
-  it('a failed picture is never lazy — a hidden lazy image may wait for ever (review 9)', () => {
+  it('a failed picture is never lazy – a hidden lazy image may wait for ever (review 9)', () => {
     setMediaToken('fake-token');
     render(<PartThumb partId={5} image={ready} name="Body" />);
     const img = screen.getByTestId('part-thumb-img');
@@ -256,7 +256,7 @@ describe('the mat a picture sits on (thumbnail backdrop, 2026-10-11)', () => {
   const box = () => screen.getByTestId('part-thumb').firstElementChild as HTMLElement;
   const readyInstance: InstanceImageRef = { library_file_id: 9, plate_index: 1, identify_id: 4, status: 'ready', v: 'v1' };
 
-  it('puts a dark part on the light mat once its picture has loaded — the frame and the larger picture', () => {
+  it('puts a dark part on the light mat once its picture has loaded – the frame and the larger picture', () => {
     canvasReads(0, 0, 0, 255, 0, 0, 0, 0);
     render(<PartThumb partId={5} image={ready} name="Body" />);
     expect(box()).not.toHaveAttribute('data-mat');

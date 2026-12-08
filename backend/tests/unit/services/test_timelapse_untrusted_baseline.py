@@ -148,7 +148,7 @@ async def test_a_baseline_off_a_silent_card_is_marked_untrusted():
     with patch("backend.app.main._list_timelapse_videos", side_effect=silent):
         await main._capture_timelapse_baseline_at_start(_Printer(), _Printer.id, MagicMock())
 
-    assert main._timelapse_baselines[_Printer.id] == set(), "still recorded — one video resolves"
+    assert main._timelapse_baselines[_Printer.id] == set(), "still recorded – one video resolves"
     assert _Printer.id in main._untrusted_timelapse_baselines
 
 

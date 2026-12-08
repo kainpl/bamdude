@@ -177,7 +177,7 @@ class NotificationProviderBase(BaseModel):
         default=None,
         ge=0,
         le=10080,
-        description="Mute 25/50/75% milestones for prints shorter than this (null or 0 = always send; ignored for telegram — chats carry their own)",
+        description="Mute 25/50/75% milestones for prints shorter than this (null or 0 = always send; ignored for telegram – chats carry their own)",
     )
     quiet_hours_enabled: bool = Field(default=False, description="Enable quiet hours")
     quiet_hours_start: str | None = Field(default=None, description="Start time in HH:MM format")
@@ -430,7 +430,7 @@ class ProviderEventInfo(BaseModel):
 
     flag: str = Field(..., description="The provider column, e.g. 'on_print_start'")
     event_types: list[str] = Field(
-        ..., description="Catalog events this flag governs — one, or several for the sensor aggregates"
+        ..., description="Catalog events this flag governs – one, or several for the sensor aggregates"
     )
     group: str = Field(..., description="Catalog group: print / printer / filament / ams / queue / inventory / sensors")
     severity: str = Field(..., description="Catalog severity; for an aggregate, the strictest of its events")

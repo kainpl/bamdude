@@ -52,10 +52,10 @@ function TransferDialog({ itemId, onClose }: { itemId: number; onClose: () => vo
     },
   });
   const optionValue = (value: unknown): string => typeof value === 'boolean' ? t(value ? 'common.enabled' : 'common.disabled')
-    : value == null ? '—' : typeof value === 'string' ? t(`queueTransfer.values.${value}`, { defaultValue: value }) : String(value);
+    : value == null ? '–' : typeof value === 'string' ? t(`queueTransfer.values.${value}`, { defaultValue: value }) : String(value);
   const overrideValue = (value: AutoQueueFilamentOverride | null) => (
     [value?.type, value?.color, value?.tray_info_idx, value?.force_color_match && t('queueTransfer.exactColor')]
-      .filter(Boolean).join(' · ') || '—'
+      .filter(Boolean).join(' · ') || '–'
   );
   const allowed = proposal?.allowed && !!proposal.token;
   const changes = proposal?.option_changes ?? [];

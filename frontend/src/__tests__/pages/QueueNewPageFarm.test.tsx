@@ -240,7 +240,7 @@ describe('the AutoQueue’s rows', () => {
       routerRow({ id: 12, source_storage: 'preparing', library_file_name: 'other.3mf' }),
     ] });
     render(<QueueNewPage />);
-    expect(await findByHint('File saved for the queue — this job prints its own copy and no longer needs the original.'))
+    expect(await findByHint('File saved for the queue – this job prints its own copy and no longer needs the original.'))
       .toBeInTheDocument();
     expect(getByHint('Saving a copy of the file for the queue. The job waits here until the copy is finished.'))
       .toBeInTheDocument();
@@ -313,7 +313,7 @@ describe('adding to the AutoQueue from the library: the order a routed print is 
     const user = userEvent.setup();
     await openTheDialog(user);
     await user.click(screen.getByRole('button', { name: /^add to queue$/i }));
-    expect(await screen.findByText('Nothing was added to the queue. The queue is already saving other files — try again in a moment.'))
+    expect(await screen.findByText('Nothing was added to the queue. The queue is already saving other files – try again in a moment.'))
       .toBeInTheDocument();
   });
 });

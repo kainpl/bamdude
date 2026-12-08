@@ -32,7 +32,7 @@ function Field({ onPick, disabled }: { onPick?: (value: string) => void; disable
         setValue(e.target.value);
       }}
     >
-      <option value="">— Select —</option>
+      <option value="">– Select –</option>
       <optgroup label="Imported">
         <option value="loc:petg">My PETG HF</option>
       </optgroup>
@@ -52,12 +52,12 @@ const groupLabels = () => Array.from(select().querySelectorAll('optgroup')).map(
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('Select — search', () => {
+describe('Select – search', () => {
   it('stays a real select with every option until a search is opened', () => {
     render(<Field />);
 
     expect(select().tagName).toBe('SELECT');
-    expect(optionTexts()).toEqual(['— Select —', 'My PETG HF', 'Bambu PLA Basic', 'Bambu PETG HF', 'Generic ABS']);
+    expect(optionTexts()).toEqual(['– Select –', 'My PETG HF', 'Bambu PLA Basic', 'Bambu PETG HF', 'Generic ABS']);
     expect(screen.queryByRole('searchbox')).toBeNull();
     expect(searchButton()).toHaveAttribute('aria-expanded', 'false');
   });
@@ -83,7 +83,7 @@ describe('Select — search', () => {
 
     // The chosen option and the placeholder always stay: search narrows what
     // is listed, never what is chosen.
-    expect(optionTexts()).toEqual(['— Select —', 'My PETG HF', 'Bambu PLA Basic', 'Bambu PETG HF']);
+    expect(optionTexts()).toEqual(['– Select –', 'My PETG HF', 'Bambu PLA Basic', 'Bambu PETG HF']);
   });
 
   it('drops a group the query emptied', async () => {
@@ -94,7 +94,7 @@ describe('Select — search', () => {
     await user.type(screen.getByRole('searchbox'), 'generic');
 
     expect(groupLabels()).toEqual(['Standard']);
-    expect(optionTexts()).toEqual(['— Select —', 'Bambu PLA Basic', 'Generic ABS']);
+    expect(optionTexts()).toEqual(['– Select –', 'Bambu PLA Basic', 'Generic ABS']);
   });
 
   it('says so when nothing matches, and keeps the current choice listed', async () => {
@@ -106,7 +106,7 @@ describe('Select — search', () => {
     await user.type(screen.getByRole('searchbox'), 'nylon');
 
     expect(screen.getByRole('status')).toHaveTextContent('No matching presets');
-    expect(optionTexts()).toEqual(['— Select —', 'Bambu PLA Basic']);
+    expect(optionTexts()).toEqual(['– Select –', 'Bambu PLA Basic']);
     expect(select().value).toBe('std:pla');
   });
 
@@ -147,7 +147,7 @@ describe('Select — search', () => {
     await user.type(screen.getByRole('searchbox'), 'petg{ArrowDown}');
 
     expect(select()).toHaveFocus();
-    expect(optionTexts()).toEqual(['— Select —', 'My PETG HF', 'Bambu PLA Basic', 'Bambu PETG HF']);
+    expect(optionTexts()).toEqual(['– Select –', 'My PETG HF', 'Bambu PLA Basic', 'Bambu PETG HF']);
   });
 
   it('closes on Escape without the dialog around it hearing the key', async () => {
@@ -236,7 +236,7 @@ describe('Select — search', () => {
   });
 });
 
-describe('Select — search on a field that keeps its own value', () => {
+describe('Select – search on a field that keeps its own value', () => {
   // `defaultValue`, no `value`: the chosen option is the DOM's to know.
   function Uncontrolled({ onPick }: { onPick: (value: string) => void }) {
     return (
@@ -246,7 +246,7 @@ describe('Select — search on a field that keeps its own value', () => {
         search={SEARCH}
         onChange={(e) => onPick(e.target.value)}
       >
-        <option value="">— Select —</option>
+        <option value="">– Select –</option>
         <option value="loc:petg">My PETG HF</option>
         <option value="std:pla">Bambu PLA Basic</option>
         <option value="std:abs">Bambu ABS</option>
@@ -264,7 +264,7 @@ describe('Select — search on a field that keeps its own value', () => {
     await user.type(screen.getByRole('searchbox', { name: SEARCH.label }), 'abs');
 
     expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      '— Select —',
+      '– Select –',
       'Bambu PLA Basic',
       'Bambu ABS',
     ]);
@@ -285,7 +285,7 @@ describe('Select — search on a field that keeps its own value', () => {
     await user.type(box, 'abs');
 
     expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      '— Select —',
+      '– Select –',
       'My PETG HF',
       'Bambu ABS',
     ]);

@@ -217,7 +217,7 @@ G1 X10 Y10 Z0.36 F600
 G1 X20 Y10 E0.5
 `;
 
-describe('parseGcodeToolpath — BambuStudio dialect', () => {
+describe('parseGcodeToolpath – BambuStudio dialect', () => {
   const parsed = parseGcodeToolpath(BAMBU_GCODE);
 
   it('reads features from "; FEATURE:" rather than ";TYPE:"', () => {

@@ -97,7 +97,7 @@ def require_next_number(table: str, noun: str, *highest: int | None, error: type
     numbers = [v for v in highest if v is not None]
     if numbers and max(numbers) >= MAX_ID:
         raise error(
-            f"{table}: the id counter is exhausted — {max(numbers)} is already remembered and no {noun}"
+            f"{table}: the id counter is exhausted – {max(numbers)} is already remembered and no {noun}"
             f" number is left up to {MAX_ID}"
         )
 

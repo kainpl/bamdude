@@ -113,11 +113,11 @@ describe('«Edit line» · the line’s configuration', () => {
     // WS-13 E5 F03: the group is radios, the standard one chosen.
     const group = await screen.findByRole('group', { name: 'Хвіст' });
     expect(within(group).getByRole('radio', { name: /прямий/ })).toBeChecked();
-    expect(screen.getByLabelText('Колба — in the kit')).toBeChecked();
-    expect(screen.getByLabelText('straight tail — in the kit')).toBeChecked();
-    expect(screen.getByLabelText('angled tail — in the kit')).not.toBeChecked();
+    expect(screen.getByLabelText('Колба – in the kit')).toBeChecked();
+    expect(screen.getByLabelText('straight tail – in the kit')).toBeChecked();
+    expect(screen.getByLabelText('angled tail – in the kit')).not.toBeChecked();
     // E5 F04: the field shows the count, with the standard beside it.
-    expect(screen.getByLabelText('Колба — per unit')).toHaveValue(1);
+    expect(screen.getByLabelText('Колба – per unit')).toHaveValue(1);
     expect(screen.getAllByText('standard 1').length).toBeGreaterThan(0);
   });
 
@@ -235,7 +235,7 @@ describe('«Edit line» · the line’s configuration', () => {
     render(<EditLine line={snapshot} onClose={() => {}} />);
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
     await openKit();
-    const field = await screen.findByRole('spinbutton', { name: 'Ring — per unit' });
+    const field = await screen.findByRole('spinbutton', { name: 'Ring – per unit' });
     await screen.findByRole('checkbox', { name: 'Apply the proposed parts for this variant' });
 
     getProduct.mockResolvedValue({ ...product, parts: [...product.parts, { ...ring, composition_identity: 'replacement' }] });
@@ -245,7 +245,7 @@ describe('«Edit line» · the line’s configuration', () => {
       choices: { 3: 12 }, part_counts: {}, expected_revision: 1, catalog_part_edits: { original: 4 },
     }));
     await screen.findByText(/Order and catalog refreshed/);
-    expect(screen.getByRole('spinbutton', { name: 'Ring — per unit' })).toHaveValue(1);
+    expect(screen.getByRole('spinbutton', { name: 'Ring – per unit' })).toHaveValue(1);
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     await waitFor(() => expect(preview).toHaveBeenCalledTimes(3));
     expect(preview).toHaveBeenLastCalledWith(9, 21, { choices: { 3: 12 }, part_counts: {}, expected_revision: 1 });
@@ -267,11 +267,11 @@ describe('«Edit line» · the line’s configuration', () => {
       saved_parts: [{ part_id: 31, identity: 'seal', name: 'Seal', kind: 'purchased' as const, qty: 2, in_catalog: true, manual: true }],
     } };
     render(<EditLine line={snapshot} onClose={() => {}} />);
-    const original = await screen.findByRole('spinbutton', { name: 'Seal — per unit' });
+    const original = await screen.findByRole('spinbutton', { name: 'Seal – per unit' });
     expect(original).toHaveValue(2);
     expect(within(original.closest('tr')!).getByText('standard 1')).toBeInTheDocument();
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
-    const count = await screen.findByRole('spinbutton', { name: 'Seal — per unit' });
+    const count = await screen.findByRole('spinbutton', { name: 'Seal – per unit' });
     expect(count).toHaveValue(2);
     fireEvent.change(count, { target: { value: '1' } });
     await waitFor(() => expect(preview).toHaveBeenLastCalledWith(9, 21, {
@@ -296,7 +296,7 @@ describe('«Edit line» · the line’s configuration', () => {
     } };
     render(<EditLine line={snapshot} onClose={() => {}} />);
     fireEvent.click(within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
-    expect(await screen.findByRole('spinbutton', { name: 'Switch — per unit' })).toHaveValue(3);
+    expect(await screen.findByRole('spinbutton', { name: 'Switch – per unit' })).toHaveValue(3);
     await waitFor(() => expect(preview).toHaveBeenLastCalledWith(9, 21, { choices: { 3: 12 }, part_counts: {}, expected_revision: 2 }));
   });
 
@@ -349,8 +349,8 @@ describe('«Edit line» · the line’s configuration', () => {
     const save = vi.spyOn(api, 'setLineConfiguration').mockResolvedValue({ id: 9, lines: [] } as unknown as Order);
     render(<EditLine line={line} onClose={() => {}} />);
     await openKit();
-    fireEvent.change(await screen.findByLabelText('Колба — per unit'), { target: { value: '2' } });
-    fireEvent.click(screen.getByLabelText('straight tail — in the kit'));
+    fireEvent.change(await screen.findByLabelText('Колба – per unit'), { target: { value: '2' } });
+    fireEvent.click(screen.getByLabelText('straight tail – in the kit'));
     await screen.findByText('The reserve will not change; there will be no extra surplus.');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(9, 21, { choices: { 3: 11 }, part_counts: { 5: 2, 6: 0 } }));
@@ -458,7 +458,7 @@ function refusalOf(reasons: CombinationReason[]): ApiError {
 /** Longer than the dialog's 300 ms debounce: a dry run it would ask has been asked by now. */
 const pastTheDebounce = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 450)));
 
-describe('«Edit line» — which combinations an order can take', () => {
+describe('«Edit line» – which combinations an order can take', () => {
   let describeCombination: ReturnType<typeof vi.spyOn>;
   let preview: ReturnType<typeof vi.spyOn>;
   // What the server would answer: the combinations an order may take, and the line's saved one.
@@ -497,7 +497,7 @@ describe('«Edit line» — which combinations an order can take', () => {
   /** A value's radio, whatever its mark says; a group's standard one is named «<value> (standard)». */
   const radio = async (group: string, name: string) =>
     within(await screen.findByRole('group', { name: group })).getByRole('radio', {
-      name: new RegExp(`^${name}( — (not with this choice|not available))?( \\(standard\\))?$`),
+      name: new RegExp(`^${name}( – (not with this choice|not available))?( \\(standard\\))?$`),
     });
   const saveButton = () => screen.getByRole('button', { name: 'Save' });
 
@@ -507,7 +507,7 @@ describe('«Edit line» — which combinations an order can take', () => {
     // angled + wall is closed; angled is in another available combination.
     await waitFor(() => expect(angled).toHaveAccessibleDescription(CLOSES));
     // Said in words on screen too — the add dialog's short mark, not only a colour or a hover.
-    expect(angled).toHaveAccessibleName('angled — not with this choice');
+    expect(angled).toHaveAccessibleName('angled – not with this choice');
     expect(angled).toBeEnabled();
     expect(await radio('Mount', 'DIN')).not.toHaveAccessibleDescription(CLOSES);
     expect(await radio('Mount', 'DIN')).toHaveAccessibleName('DIN');
@@ -522,13 +522,13 @@ describe('«Edit line» — which combinations an order can take', () => {
     const din = await radio('Mount', 'DIN');
     await waitFor(() => expect(din).toBeDisabled());
     expect(din).toHaveAccessibleDescription(NEVER);
-    expect(din).toHaveAccessibleName('DIN — not available');
+    expect(din).toHaveAccessibleName('DIN – not available');
     expect(await radio('Tail', 'angled')).toBeDisabled();
     // What is chosen is never off.
     expect(await radio('Mount', 'wall')).toBeEnabled();
   });
 
-  it('disables Save on a closed choice and says why — no dry run the server would refuse, nothing to retry', async () => {
+  it('disables Save on a closed choice and says why – no dry run the server would refuse, nothing to retry', async () => {
     renderLine(11, 21);
     fireEvent.click(await radio('Tail', 'angled'));
     expect(
@@ -592,7 +592,7 @@ describe('«Edit line» — which combinations an order can take', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith(9, 21, { choices: { 3: 11, 4: 22 }, part_counts: {} }));
   });
 
-  it('without the stock read the marks still come — the route asks the products’ read', async () => {
+  it('without the stock read the marks still come – the route asks the products’ read', async () => {
     auth.denied = new Set(['stock:read']);
     renderLine(11, 21);
     const angled = await radio('Tail', 'angled');
@@ -625,7 +625,7 @@ describe('«Edit line» — which combinations an order can take', () => {
       ),
     ).toBeInTheDocument();
     await openKit();
-    fireEvent.change(screen.getByLabelText('Shade — per unit'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Shade – per unit'), { target: { value: '2' } });
     await screen.findByText('The reserve will not change; there will be no extra surplus.');
     await waitFor(() => expect(saveButton()).toBeEnabled());
     fireEvent.click(saveButton());
@@ -652,37 +652,37 @@ describe('«Edit line» — which combinations an order can take', () => {
     renderLine(11, 21);
     await openKit();
     // straight + wall: the clip wants angled AND DIN — out; the plate is on either mount — in.
-    expect(await screen.findByLabelText('straight tail — in the kit')).toBeChecked();
-    expect(screen.getByLabelText('angled DIN clip — in the kit')).not.toBeChecked();
-    expect(screen.getByLabelText('mount plate — in the kit')).toBeChecked();
+    expect(await screen.findByLabelText('straight tail – in the kit')).toBeChecked();
+    expect(screen.getByLabelText('angled DIN clip – in the kit')).not.toBeChecked();
+    expect(screen.getByLabelText('mount plate – in the kit')).toBeChecked();
     fireEvent.click(await radio('Tail', 'angled'));
     // angled + wall: still not the clip's — one group of its two.
-    expect(screen.getByLabelText('angled DIN clip — in the kit')).not.toBeChecked();
+    expect(screen.getByLabelText('angled DIN clip – in the kit')).not.toBeChecked();
     fireEvent.click(await radio('Mount', 'DIN'));
-    expect(screen.getByLabelText('angled DIN clip — in the kit')).toBeChecked();
-    expect(screen.getByLabelText('angled DIN clip — per unit')).toHaveValue(2);
-    expect(screen.getByLabelText('mount plate — in the kit')).toBeChecked();
-    expect(screen.getByLabelText('straight tail — in the kit')).not.toBeChecked();
+    expect(screen.getByLabelText('angled DIN clip – in the kit')).toBeChecked();
+    expect(screen.getByLabelText('angled DIN clip – per unit')).toHaveValue(2);
+    expect(screen.getByLabelText('mount plate – in the kit')).toBeChecked();
+    expect(screen.getByLabelText('straight tail – in the kit')).not.toBeChecked();
   });
 
   it('never counts a part bound to an option the product does not hold as always in the kit', async () => {
     renderLine(11, 21);
     await openKit();
-    expect(await screen.findByLabelText('ghost — in the kit')).not.toBeChecked();
-    expect(screen.getByLabelText('ghost — per unit')).toHaveValue(0);
+    expect(await screen.findByLabelText('ghost – in the kit')).not.toBeChecked();
+    expect(screen.getByLabelText('ghost – per unit')).toHaveValue(0);
   });
 
   it('asks nothing for a parts line or a product without groups', async () => {
     const partsLine = { ...lampLine(11, 21), mode: 'parts', configuration: { choices: [], changed_parts: [] } } as ProjectLine;
     const first = render(<EditLine line={partsLine} onClose={() => {}} />);
-    expect(await screen.findByLabelText('Shade — needed')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Shade – needed')).toBeInTheDocument();
     first.unmount();
     vi.spyOn(api, 'getProduct').mockResolvedValue({ ...lamp, variant_groups: [] } as unknown as Product);
     const plain = { ...lampLine(11, 21), configuration: { choices: [], changed_parts: [] } } as ProjectLine;
     render(<EditLine line={plain} onClose={() => {}} />);
     await openKit();
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Shade — per unit'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Shade – per unit'), { target: { value: '2' } });
     await screen.findByText('The reserve will not change; there will be no extra surplus.');
     await waitFor(() => expect(saveButton()).toBeEnabled());
     expect(describeCombination).not.toHaveBeenCalled();

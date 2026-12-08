@@ -66,7 +66,7 @@ const headers = () =>
     .map((th) => (th.getAttribute('aria-label') ?? th.textContent ?? '').replace(/[▲▼]/g, '').trim());
 
 describe('FinishedGoodsTable', () => {
-  it("eight columns in the mockup's order, inside its own scroll — no «Code» column", () => {
+  it("eight columns in the mockup's order, inside its own scroll – no «Code» column", () => {
     renderTable();
     expect(screen.getByRole('region', { name: 'Finished goods' })).toBeInTheDocument();
     expect(headers()).toEqual([
@@ -81,7 +81,7 @@ describe('FinishedGoodsTable', () => {
     ]);
   });
 
-  it('the product cell: the name opens the position; under it SKU · code · configuration — the caption only with a configuration', () => {
+  it('the product cell: the name opens the position; under it SKU · code · configuration – the caption only with a configuration', () => {
     renderTable();
     const row = screen.getByTestId('finished-row-3');
     expect(within(row).getByRole('link', { name: /Lamp/ })).toHaveAttribute('href', '/stock/3');
@@ -105,7 +105,7 @@ describe('FinishedGoodsTable', () => {
     expect(screen.getByTestId('finished-location-4')).toHaveTextContent('not assigned');
   });
 
-  it('«Available» is a badge — low, positive or zero — and a low one also says what is missing in words', () => {
+  it('«Available» is a badge – low, positive or zero – and a low one also says what is missing in words', () => {
     // `short_by` is read, never recomputed: the server decides it.
     renderTable({ items: [{ ...lamp, short_by: 9 }, vase, empty] });
     expect(screen.getByTestId('finished-available-3')).toHaveAttribute('data-tone', 'low');
@@ -114,7 +114,7 @@ describe('FinishedGoodsTable', () => {
     expect(within(screen.getByTestId('finished-row-3')).getByText('short by 9')).toBeInTheDocument();
   });
 
-  it('what the shelf can assemble — «N from parts» or a dash', () => {
+  it('what the shelf can assemble – «N from parts» or a dash', () => {
     renderTable();
     expect(within(screen.getByTestId('finished-row-3')).getByText('2 from parts')).toBeInTheDocument();
     expect(within(screen.getByTestId('finished-row-4')).queryByText(/from parts/)).toBeNull();
@@ -148,7 +148,7 @@ describe('FinishedGoodsTable', () => {
     expect(onAction).toHaveBeenCalledWith('issue', lamp);
   });
 
-  it('a move the position cannot take is greyed with its reason — «Assemble» only when the shelf can make one', () => {
+  it('a move the position cannot take is greyed with its reason – «Assemble» only when the shelf can make one', () => {
     renderTable({ items: [empty] });
     fireEvent.click(screen.getByTestId('finished-5-menu'));
     const panel = screen.getByTestId('finished-5-menu-panel');

@@ -96,7 +96,7 @@ describe('StockItemPage', () => {
       expect(await screen.findByRole('dialog')).toBeInTheDocument();
     });
 
-    it('a reader gets the menu with «Open the product» only — no receipt, no actions', async () => {
+    it('a reader gets the menu with «Open the product» only – no receipt, no actions', async () => {
       asReader();
       renderPage();
       await screen.findByRole('heading', { level: 1, name: 'Pipe' });
@@ -136,7 +136,7 @@ describe('StockItemPage', () => {
       getItem.mockResolvedValue({ ...pipeDetail, below_min: false, short_by: 0, min_qty: 0 });
       renderPage();
       const min = await screen.findByTestId('item-tile-min');
-      expect(min).toHaveTextContent('—');
+      expect(min).toHaveTextContent('–');
       expect(min).toHaveTextContent('not set');
     });
   });
@@ -204,10 +204,10 @@ describe('StockItemPage', () => {
       const panel = await screen.findByTestId('item-actions');
       const release = within(panel).getByRole('button', { name: 'Release reservation' });
       expect(release).toBeDisabled();
-      expect(release).toHaveAccessibleDescription('Nothing is in the manual reservation — an order releases its own');
+      expect(release).toHaveAccessibleDescription('Nothing is in the manual reservation – an order releases its own');
       const issue = within(panel).getByRole('button', { name: 'Issue' });
       expect(issue).toBeDisabled();
-      expect(issue).toHaveAccessibleDescription('Everything on hand is held by orders — issue it from the order');
+      expect(issue).toHaveAccessibleDescription('Everything on hand is held by orders – issue it from the order');
     });
 
     it('«Assemble from parts» opens the assembly of this position', async () => {
@@ -240,8 +240,8 @@ describe('StockItemPage', () => {
       const card = await screen.findByTestId('item-reservations');
       expect(within(card).getByRole('link', { name: 'OR-0042' })).toHaveAttribute('href', '/projects/42');
       // WS-13 E12 F6 D2: the order's name beside its code, as the mockup has it.
-      expect(card).toHaveTextContent('OR-0042 · Hall lights — 1 pcs');
-      expect(card).toHaveTextContent('Without an order — 2 pcs');
+      expect(card).toHaveTextContent('OR-0042 · Hall lights – 1 pcs');
+      expect(card).toHaveTextContent('Without an order – 2 pcs');
     });
 
     it('no reservations says so; the other configurations follow, linked, with what is available of what is on hand', async () => {
@@ -254,7 +254,7 @@ describe('StockItemPage', () => {
       expect(card).toHaveTextContent('available 0 of 2');
     });
 
-    it('no other configuration — no heading for one', async () => {
+    it('no other configuration – no heading for one', async () => {
       getItem.mockResolvedValue({ ...pipeDetail, siblings: [] });
       renderPage();
       const card = await screen.findByTestId('item-reservations');
@@ -314,7 +314,7 @@ describe('StockItemPage', () => {
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
-    it('a failed re-read keeps the position and says so once — no toast', async () => {
+    it('a failed re-read keeps the position and says so once – no toast', async () => {
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       getItem.mockResolvedValueOnce(pipeDetail).mockRejectedValue(new ApiError('HTTP 500', 500));
       render(<QueryClientProvider client={client}>{routes}</QueryClientProvider>);

@@ -178,7 +178,7 @@ async def test_the_loser_does_not_clear_the_winners_cookie(async_client: AsyncCl
 
     assert loser.status_code == 401
     assert REFRESH_TOKEN_COOKIE_NAME not in loser.headers.get("set-cookie", ""), (
-        "a raced refresh must not touch the cookie — clearing it deletes the winner's fresh token"
+        "a raced refresh must not touch the cookie – clearing it deletes the winner's fresh token"
     )
 
 

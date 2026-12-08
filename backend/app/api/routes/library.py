@@ -532,7 +532,7 @@ def validate_print_file_upload(filename: str, content: bytes) -> None:
         raise HTTPException(
             status_code=400,
             detail=(
-                "Raw .gcode files can't be printed on Bambu printers in network mode — "
+                "Raw .gcode files can't be printed on Bambu printers in network mode – "
                 "they need a .gcode.3mf zip container (gcode plus metadata). Re-export from "
                 "your slicer and make sure the file ends in '.gcode.3mf', not just '.gcode'. "
                 "If your OS hides extensions, double-check the file with the extension visible."
@@ -543,7 +543,7 @@ def validate_print_file_upload(filename: str, content: bytes) -> None:
         raise HTTPException(
             status_code=400,
             detail=(
-                "This .3mf file isn't a valid ZIP container. 3MF files are ZIP archives — "
+                "This .3mf file isn't a valid ZIP container. 3MF files are ZIP archives – "
                 "either the file is corrupted or it's raw gcode renamed to .3mf. Re-export "
                 "from your slicer using its 'Export Plate Sliced File' action."
             ),
@@ -2414,7 +2414,7 @@ async def list_files(
         False,
         description=(
             "Only files with zero successful print completions. A file attempted "
-            "and failed still counts as unprinted — same agreed meaning as the "
+            "and failed still counts as unprinted – same agreed meaning as the "
             "print_count field on the response rows."
         ),
     ),
@@ -3125,11 +3125,11 @@ def _slicer_rejection_message(error_text: str) -> str | None:
     # single-field (upstream) shape.
     for cut in (
         ": Slicer process failed",
-        " — Slicer process failed",
+        " – Slicer process failed",
         "\nstderr:",
         "\nstdout:",
-        " — stderr:",
-        " — stdout:",
+        " – stderr:",
+        " – stdout:",
     ):
         idx = reason.find(cut)
         if idx != -1:
@@ -4175,7 +4175,7 @@ async def slice_library_file(
             status_code=400,
             detail=(
                 "STEP files cannot be sliced here. The OrcaSlicer and Bambu Studio command-line "
-                "slicers load only STL and 3MF — open the STEP in your slicer and export it as "
+                "slicers load only STL and 3MF – open the STEP in your slicer and export it as "
                 "one of those first."
             ),
         )

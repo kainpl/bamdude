@@ -26,12 +26,12 @@ const DEFAULT_LIFETIME_DAYS = 90;
 const MAX_LIFETIME_DAYS = 365;
 
 function formatDate(iso: string | null): string {
-  if (!iso) return '—';
+  if (!iso) return '–';
   // parseUTCDate forces UTC interpretation of the backend's timezone-naive
   // timestamps — a bare new Date("...T07:50:00") is parsed as LOCAL time, so a
   // UTC value rendered with the wrong offset (#1602 / #504 class).
   const d = parseUTCDate(iso);
-  return d ? d.toLocaleString() : '—';
+  return d ? d.toLocaleString() : '–';
 }
 
 function isExpired(iso: string | null): boolean {

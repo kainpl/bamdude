@@ -591,7 +591,7 @@ function EditDialog({ mode, existingEntries, users, availableModels, initialEntr
                   step={1}
                   value={data.print_options.preheat_chamber_target_override ?? ''}
                   onChange={(e) => setPreheatTarget(e.target.value)}
-                  placeholder="—"
+                  placeholder="–"
                   className="w-16 px-2 py-1 bg-bambu-dark border border-bambu-dark-tertiary rounded text-white text-xs text-right focus:outline-none focus:border-bambu-green"
                 />
               </div>

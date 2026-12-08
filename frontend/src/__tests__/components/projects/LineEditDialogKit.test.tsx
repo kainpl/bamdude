@@ -60,9 +60,9 @@ const line = makeLine({
 const order: Order = makeOrder({ id: 9, code: 'OR-0009', status: 'active', lines: [line] });
 const noImpact = { reserved_before: 0, reserved_after: 0, finished_before: 0, finished_after: 0, dropping: [] };
 
-const LOCKED_BY_KIT = 'The variants or the kit are changed — save them first: the reserve is recounted for the new kit';
+const LOCKED_BY_KIT = 'The variants or the kit are changed – save them first: the reserve is recounted for the new kit';
 const LOCKED_BY_QUANTITY =
-  'The quantity or the stock is changed — save it first: the impact is counted from the saved line';
+  'The quantity or the stock is changed – save it first: the impact is counted from the saved line';
 
 const radio = async (name: RegExp | string) =>
   within(await screen.findByRole('group', { name: 'Хвіст' })).getByRole('radio', { name });
@@ -96,8 +96,8 @@ describe('«Edit line» · the configuration beside the line’s fields', () => 
     render(<LineEditDialog order={order} line={line} onClose={() => {}} />);
     fireEvent.click(await radio('кутовий'));
     expect(screen.getByLabelText('Quantity, pcs')).toBeDisabled();
-    expect(screen.getByLabelText('From stock — part kits')).toBeDisabled();
-    expect(screen.getByLabelText('From stock — ready')).toBeDisabled();
+    expect(screen.getByLabelText('From stock – part kits')).toBeDisabled();
+    expect(screen.getByLabelText('From stock – ready')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Pick from stock' })).toBeDisabled();
     expect(screen.getByText(LOCKED_BY_KIT)).toBeInTheDocument();
     expect(screen.getByLabelText('Material')).toBeEnabled();
@@ -113,7 +113,7 @@ describe('«Edit line» · the configuration beside the line’s fields', () => 
     expect(await radio('кутовий')).toBeDisabled();
     // The kit can still be looked at, read-only.
     fireEvent.click(screen.getByRole('button', { name: 'Kit composition · parts: 3' }));
-    expect(screen.getByLabelText('Колба — per unit')).toBeDisabled();
+    expect(screen.getByLabelText('Колба – per unit')).toBeDisabled();
     expect(screen.getByLabelText('Note')).toBeEnabled();
   });
 
@@ -149,7 +149,7 @@ describe('«Edit line» · the configuration beside the line’s fields', () => 
     ).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByTestId('line-kit-locked')).toHaveTextContent(
-      'The configuration is saved — close the dialog to change it again',
+      'The configuration is saved – close the dialog to change it again',
     );
 
     await waitFor(() => expect(saveButton()).toBeEnabled());

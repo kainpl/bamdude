@@ -215,7 +215,7 @@ export function FirmwareUpdatePage() {
                     <tr key={`${run.id}-${it.printer_id}`} className="text-bambu-gray">
                       <td className="py-1 pr-3 text-white">{nameOf(it.printer_id)}</td>
                       <td className="py-1 pr-3">
-                        {it.from_version ?? '—'} {'→'} {it.to_version}
+                        {it.from_version ?? '–'} {'→'} {it.to_version}
                       </td>
                       <td className="py-1">
                         {firmwareBatchLabel(it, t)}
@@ -348,7 +348,7 @@ export function FirmwareUpdatePage() {
                     </td>
                     <td className="accent-bambu-green py-2 text-white">{nameOf(id)}</td>
                     <td className="py-2 text-bambu-gray">
-                      {currentVersionOf(id) ?? '—'} {'→'} {versionByModel[activeGroup.model] ?? '—'}
+                      {currentVersionOf(id) ?? '–'} {'→'} {versionByModel[activeGroup.model] ?? '–'}
                     </td>
                     <td className="py-2">
                       {skipped ? (

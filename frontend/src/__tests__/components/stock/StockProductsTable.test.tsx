@@ -121,7 +121,7 @@ describe('StockProductsTable', () => {
     expect(within(bracket).getByText('one-off')).toBeInTheDocument();
   });
 
-  it('kits are one line per option for a product with variants, the whole figure without — and the note says they do not add up', () => {
+  it('kits are one line per option for a product with variants, the whole figure without – and the note says they do not add up', () => {
     renderTable();
     expect(screen.getByTestId('stock-kits-1')).toHaveTextContent('3');
     const kits = screen.getByTestId('stock-kits-2');
@@ -133,18 +133,18 @@ describe('StockProductsTable', () => {
     expect(screen.getByText('Each row is one option with the other groups standard; the numbers do not add up.')).toBeInTheDocument();
   });
 
-  it('no product with variants on the page — no note', () => {
+  it('no product with variants on the page – no note', () => {
     renderTable({ products: [row] });
     expect(screen.queryByText(/the numbers do not add up/)).toBeNull();
   });
 
-  it("parts on the shelf are the server's sum; each reservation is its order's code and kits, linked — or a dash", async () => {
+  it("parts on the shelf are the server's sum; each reservation is its order's code and kits, linked – or a dash", async () => {
     renderTable();
     expect(screen.getByTestId('stock-shelf-1')).toHaveTextContent('9');
     const reserved = screen.getByTestId('stock-reserved-1');
     expect(await within(reserved).findByRole('link', { name: 'OR-0042' })).toHaveAttribute('href', '/projects/42');
     expect(reserved).toHaveTextContent('OR-0042 · 2');
-    expect(screen.getByTestId('stock-reserved-2')).toHaveTextContent('—');
+    expect(screen.getByTestId('stock-reserved-2')).toHaveTextContent('–');
   });
 
   it('«Assemble» opens for the product even when the standard makes nothing (R01)', async () => {

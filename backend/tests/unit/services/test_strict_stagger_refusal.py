@@ -19,7 +19,7 @@ import pytest
 
 from backend.app.services.background_dispatch import BackgroundDispatchService, PrintDispatchJob
 
-REASON = "Stagger cap reached — wait for a free slot or disable stagger_strict_for_direct_dispatch"
+REASON = "Stagger cap reached – wait for a free slot or disable stagger_strict_for_direct_dispatch"
 
 
 @pytest.fixture

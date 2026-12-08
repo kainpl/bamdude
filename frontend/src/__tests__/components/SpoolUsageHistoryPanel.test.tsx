@@ -101,14 +101,14 @@ function setupHandlers(
   );
 }
 
-describe('SpoolUsageHistoryPanel — a renderer of a server-driven ledger', () => {
+describe('SpoolUsageHistoryPanel – a renderer of a server-driven ledger', () => {
   beforeEach(() => {
     localStorage.clear();
     localStorage.setItem('auth_token', 'test-admin-token');
     setupHandlers();
   });
 
-  it('always asks for a PAGE — the unpaged form of this endpoint is the download that was deleted', async () => {
+  it('always asks for a PAGE – the unpaged form of this endpoint is the download that was deleted', async () => {
     render(<SpoolUsageHistoryPanel />);
     await waitFor(() => expect(usageRequests.length).toBeGreaterThan(0));
 

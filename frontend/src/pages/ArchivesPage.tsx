@@ -2347,13 +2347,13 @@ function ArchiveListRow({
             file has no estimate and a running or failed print has no actual. */}
         <div className="text-sm text-bambu-gray whitespace-nowrap" data-hint={printTimeTooltip(archive, t)}>
           <div className={archive.print_time_seconds ? 'opacity-70' : 'opacity-40'}>
-            {archive.print_time_seconds ? formatDuration(archive.print_time_seconds) : '—'}
+            {archive.print_time_seconds ? formatDuration(archive.print_time_seconds) : '–'}
           </div>
           <div className="flex items-center gap-1.5">
             {archive.actual_time_seconds ? (
               formatDuration(archive.actual_time_seconds)
             ) : (
-              <span className="opacity-40">—</span>
+              <span className="opacity-40">–</span>
             )}
             {archive.time_accuracy != null && <TimeAccuracyBadge accuracy={archive.time_accuracy} />}
           </div>

@@ -577,7 +577,7 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
                   {ownKey && (
                     <li className="inline-flex items-center gap-1 rounded bg-bambu-dark-tertiary px-2 py-0.5 text-xs text-bambu-gray-light">
                       <span className="font-mono">{ownKey}</span>
-                      <span className="sr-only"> — {t('products.partDialog.ownKey')}</span>
+                      <span className="sr-only"> – {t('products.partDialog.ownKey')}</span>
                     </li>
                   )}
                   {aliases.map((alias) => (

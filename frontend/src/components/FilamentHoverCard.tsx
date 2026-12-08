@@ -475,7 +475,7 @@ export function FilamentHoverCard({ data, children, disabled, className = '', sp
                     className="inline-block w-2.5 h-2.5 rounded-full border"
                     style={{ backgroundColor: data.advertised.colorHex ? `#${data.advertised.colorHex.replace('#', '').slice(0, 6)}` : 'transparent' }}
                   />
-                  <span>{t('printers.amsCompat.badge', { profile: data.advertised.profile || '—' })}</span>
+                  <span>{t('printers.amsCompat.badge', { profile: data.advertised.profile || '–' })}</span>
                 </div>
               )}
 

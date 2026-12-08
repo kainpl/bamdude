@@ -227,7 +227,7 @@ async def test_open_radio_hands_zigpy_an_unvalidated_config(tmp_path):
         await coord._open_radio("socket://127.0.0.1:1")
 
     assert set(captured["config"]) == {"database_path", "device"}, (
-        "config was pre-validated before zigpy got it — that is the double-validation bug"
+        "config was pre-validated before zigpy got it – that is the double-validation bug"
     )
     captured["app"].startup.assert_awaited_once_with(auto_form=True)
     # Without a resolver zigpy applies NO quirks at all — ``_resolve_device``

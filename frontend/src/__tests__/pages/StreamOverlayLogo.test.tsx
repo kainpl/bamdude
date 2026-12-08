@@ -65,7 +65,7 @@ const logo = () => document.querySelector<HTMLImageElement>('img[data-overlay-lo
 const mark = () => document.querySelector<HTMLImageElement>('img[alt="BamDude"]');
 const drawn = () => waitFor(() => expect(screen.getByText('45%')).toBeInTheDocument());
 
-describe('StreamOverlayPage — the installation logo', () => {
+describe('StreamOverlayPage – the installation logo', () => {
   const originalTitle = document.title;
   let asked: string[];
   let feedLogo: { revision: string } | null;

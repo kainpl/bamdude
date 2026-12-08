@@ -219,7 +219,7 @@ describe('OrderLinesTable · the table (E4 B)', () => {
     expect(set.querySelector('[data-swatch]')).not.toBeNull();
     expect(screen.getByTestId('line-10-color')).toHaveTextContent('White');
     expect(screen.getByTestId('line-11-material')).toHaveTextContent('any');
-    expect(screen.getByTestId('line-11-color')).toHaveTextContent('colour — any');
+    expect(screen.getByTestId('line-11-color')).toHaveTextContent('colour – any');
     expect(screen.getByTestId('line-11-material').querySelector('[data-swatch]')).toBeNull();
   });
 
@@ -359,7 +359,7 @@ describe('OrderLinesTable · the table (E4 B)', () => {
     await waitFor(() => expect(shelf).toHaveBeenCalledTimes(2));
   });
 
-  it('drops the cached pictures of the deleted line’s product — its one-off parts free their ids (spec procurement-stock-images A16)', async () => {
+  it('drops the cached pictures of the deleted line’s product – its one-off parts free their ids (spec procurement-stock-images A16)', async () => {
     vi.spyOn(api, 'deleteOrderLine').mockResolvedValue(order);
     const seen = { client: null as QueryClient | null };
     function Seed() {
@@ -396,10 +396,10 @@ describe('OrderLinesTable · the table (E4 B)', () => {
 
   it('says how to start when there are no lines', () => {
     render(<OrderLinesTable order={withLines()} canEdit />);
-    expect(screen.getByText('No lines yet — add a product or parts from the catalog.')).toBeInTheDocument();
+    expect(screen.getByText('No lines yet – add a product or parts from the catalog.')).toBeInTheDocument();
   });
 
-  it('no longer offers a print of its own — the plan block owns that', async () => {
+  it('no longer offers a print of its own – the plan block owns that', async () => {
     render(<OrderLinesTable order={order} canEdit />);
     expect(await screen.findByTestId('line-10-expand')).toBeInTheDocument();
     expect(screen.queryByTestId('line-10-print')).not.toBeInTheDocument();
@@ -446,7 +446,7 @@ describe('OrderLinesTable · the table (E4 B)', () => {
 
 });
 
-describe('OrderLinesTable — versions (spec library-file-new-version r3, §5)', () => {
+describe('OrderLinesTable – versions (spec library-file-new-version r3, §5)', () => {
   it("shows the product's version notice and the jobs still on the previous version", () => {
     render(
       <OrderLinesTable

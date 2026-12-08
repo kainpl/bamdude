@@ -67,7 +67,7 @@ export function SensorChip({ sensor, onOpen }: { sensor: ZigbeeSensor; onOpen: (
             className={`inline-flex items-center gap-1 ${reading.stale ? 'text-bambu-gray' : 'text-white'}`}
           >
             <Icon className="w-3.5 h-3.5 text-bambu-gray" />
-            {reading.value == null ? '—' : `${formatReading(reading.value)} ${reading.unit}`}
+            {reading.value == null ? '–' : `${formatReading(reading.value)} ${reading.unit}`}
           </span>
         );
       })}

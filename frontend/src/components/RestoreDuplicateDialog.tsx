@@ -52,7 +52,7 @@ export function RestoreDuplicateDialog({
           {conflicts.map((c) => (
             <li key={c.id} className="p-2 rounded bg-bambu-dark/50">
               <span className="text-white break-words">{c.filename}</span>
-              <span className="text-bambu-gray"> — {t('libraryTrash.restoreDuplicate.sameAs')} </span>
+              <span className="text-bambu-gray"> – {t('libraryTrash.restoreDuplicate.sameAs')} </span>
               <span className="text-white break-words">{c.existing_filename}</span>
             </li>
           ))}

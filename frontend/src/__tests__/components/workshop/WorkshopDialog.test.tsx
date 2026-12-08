@@ -82,7 +82,7 @@ describe('WorkshopDialog', () => {
     expect(dialog).toHaveAccessibleDescription('Who it is for and by when');
   });
 
-  it('submits the form in the body from the footer button, once — Cancel and the X never do', async () => {
+  it('submits the form in the body from the footer button, once – Cancel and the X never do', async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     const onClose = vi.fn();
@@ -160,7 +160,7 @@ describe('WorkshopDialog', () => {
     expect(opener).toHaveFocus();
   });
 
-  it('carries the workshop scope class on its panel — the portal is outside every page root', () => {
+  it('carries the workshop scope class on its panel – the portal is outside every page root', () => {
     render(<FormDialog onSubmit={vi.fn()} />);
 
     expect(screen.getByRole('dialog')).toHaveClass('workshop');

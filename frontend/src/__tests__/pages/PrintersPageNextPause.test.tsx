@@ -40,7 +40,7 @@ function renderWith(size: '1' | '3', nextPause: { layer: number; minutes: number
 
 afterEach(() => localStorage.removeItem('printerCardSize'));
 
-describe.each([['expanded', '3'], ['compact', '1']] as const)('PrintersPage — next slicer pause, %s card', (_name, size) => {
+describe.each([['expanded', '3'], ['compact', '1']] as const)('PrintersPage – next slicer pause, %s card', (_name, size) => {
   it('says how long until the pause when the server gave a time', async () => {
     renderWith(size, { layer: 37, minutes: 12 });
     const line = await screen.findByTestId('next-pause', {}, { timeout: 10000 });

@@ -148,7 +148,7 @@ describe('HMSErrorModal', () => {
       render(<HMSErrorModal {...defaultProps} errors={[unknownError]} />);
       expect(screen.queryByText('No errors')).not.toBeInTheDocument();
       expect(
-        await screen.findByText('Unknown HMS code — see the Bambu Lab wiki for details.')
+        await screen.findByText('Unknown HMS code – see the Bambu Lab wiki for details.')
       ).toBeInTheDocument();
     });
 
@@ -304,7 +304,7 @@ describe('HMSErrorModal', () => {
       expect(screen.queryByText('No errors')).not.toBeInTheDocument();
       // Falls back to the unknown-code description once the catalogue arrives.
       expect(
-        await screen.findByText('Unknown HMS code — see the Bambu Lab wiki for details.')
+        await screen.findByText('Unknown HMS code – see the Bambu Lab wiki for details.')
       ).toBeInTheDocument();
       // And still renders the action button so the user can act on it.
       expect(screen.getByText('Ignore this and Resume')).toBeInTheDocument();

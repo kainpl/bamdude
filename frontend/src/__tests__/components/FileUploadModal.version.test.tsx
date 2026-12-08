@@ -40,7 +40,7 @@ async function pickAndUpload(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: /^Upload/ }));
 }
 
-describe('FileUploadModal — new version', () => {
+describe('FileUploadModal – new version', () => {
   beforeEach(() => {
     calls.upload = 0;
     calls.stage = 0;
@@ -87,7 +87,7 @@ describe('FileUploadModal — new version', () => {
     await user.click(screen.getByRole('button', { name: /^Upload/ }));
 
     // The row says it, and so does a toast: the modal closes when nothing failed.
-    expect((await screen.findAllByText('This is the same version — nothing changed')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('This is the same version – nothing changed')).length).toBeGreaterThan(0);
     expect(calls.upload).toBe(0);
   });
 
@@ -132,7 +132,7 @@ describe('FileUploadModal — new version', () => {
     await user.click(screen.getByRole('button', { name: /^Upload/ }));
     await user.click(await screen.findByRole('button', { name: 'Save version' }));
 
-    expect(await screen.findByText('The file changed since it was chosen — review it again.')).toBeInTheDocument();
+    expect(await screen.findByText('The file changed since it was chosen – review it again.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Review again' }));
 
     await waitFor(() => expect(calls.stage).toBe(2));

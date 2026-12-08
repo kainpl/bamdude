@@ -70,7 +70,7 @@ export function QueueIssueActions({ queue, entries }: { queue: PrinterQueue; ent
     onError: (error: Error) => {
       if (mounted.current) setConfirmRetry(null);
       showToast(error instanceof ApiError && error.code === 'stale_execution_claim'
-        ? t('printStateRecovery.staleClaim', { archive: error.archiveId ?? '—' })
+        ? t('printStateRecovery.staleClaim', { archive: error.archiveId ?? '–' })
         : t('queueCard.issues.retryAllUnknown'), 'warning');
     },
     onSettled: () => {

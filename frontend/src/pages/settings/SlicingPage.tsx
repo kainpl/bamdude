@@ -80,7 +80,7 @@ export function SlicingPage() {
                   >
                     {t(
                       'settings.orcaslicerKnownIssuesWarning',
-                      'OrcaSlicer 2.3.2 / 2.4.0-dev have known CLI bugs that block slicing many Bambu-authored 3MFs — see upstream issues #12426 (segfault on painted multi-extruder files) and #13386 (parameter-range strict-validation reject). Bambu Studio is recommended until the upstream fixes land.',
+                      'OrcaSlicer 2.3.2 / 2.4.0-dev have known CLI bugs that block slicing many Bambu-authored 3MFs – see upstream issues #12426 (segfault on painted multi-extruder files) and #13386 (parameter-range strict-validation reject). Bambu Studio is recommended until the upstream fixes land.',
                     )}
                   </div>
                 )}
@@ -198,7 +198,7 @@ export function SlicingPage() {
                       <p className="text-xs text-bambu-gray mt-1">
                         {t(
                           'settings.slicerStallTimeoutDescription',
-                          'How long to keep waiting with no progress from the sidecar. This is not a limit on how long a model may take — a heavy model that keeps reporting runs to completion. On a sidecar that does not report progress it applies to total slicing time instead.',
+                          'How long to keep waiting with no progress from the sidecar. This is not a limit on how long a model may take – a heavy model that keeps reporting runs to completion. On a sidecar that does not report progress it applies to total slicing time instead.',
                         )}
                       </p>
                     </div>

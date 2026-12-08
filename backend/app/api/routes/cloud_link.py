@@ -92,7 +92,7 @@ _PAIRING_FAILURES = {
     "bad_format": (400, "That pairing code is not in the format the portal issues (for example ABCD-EFGH)."),
     "invalid_code": (
         404,
-        "The portal does not know that pairing code. It may have expired or already been used — "
+        "The portal does not know that pairing code. It may have expired or already been used – "
         "generate a new one and try again.",
     ),
     "network": (502, NETWORK_DETAIL),

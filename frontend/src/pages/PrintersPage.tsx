@@ -1893,7 +1893,7 @@ function AiDetectionBadge({ printerId }: { printerId: number }) {
         ? t('printers.ai.unknownTitle')
         : live
           ? 'print_quality' in live
-            ? t('printers.ai.qualityTitle', { quality: live.print_quality ?? '—' })
+            ? t('printers.ai.qualityTitle', { quality: live.print_quality ?? '–' })
             : t('printers.ai.scoreTitle', { score: live.score })
           : t('printers.ai.idleTitle');
 
@@ -1954,7 +1954,7 @@ function FanBadge({
   const { Icon, tint, bg } = FAN_LOOKS[fan.part_id] ?? FAN_LOOK_DEFAULT;
   const reason =
     control === 'off' ? t('printers.fans.forcedOff') : control === 'auto' ? t('printers.fans.autoDriven') : null;
-  const title = reason ? `${label} — ${reason}` : label;
+  const title = reason ? `${label} – ${reason}` : label;
   const body = (
     <>
       <Icon className={`w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)] ${on ? tint : 'text-bambu-gray/50'}`} />
@@ -9625,7 +9625,7 @@ export function EditPrinterModal({
                   max={100000}
                   step="any"
                   inputMode="numeric"
-                  placeholder="—"
+                  placeholder="–"
                   value={form.dispatch_priority}
                   onChange={(v) => setForm({ ...form, dispatch_priority: v })}
                   className="w-32 px-3 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:border-bambu-green focus:ring-1 focus:ring-bambu-green"

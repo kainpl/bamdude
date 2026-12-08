@@ -272,7 +272,7 @@ export function FilamentMapping({
         className="flex items-center gap-2 text-sm text-bambu-gray hover:text-white transition-colors w-full"
       >
         <Circle className="w-4 h-4" fill={statusColor} stroke="none" />
-        <span>{plateLabel ? `${t('printModal.filamentMapping')} — ${plateLabel}` : t('printModal.filamentMapping')}</span>
+        <span>{plateLabel ? `${t('printModal.filamentMapping')} – ${plateLabel}` : t('printModal.filamentMapping')}</span>
         {routingReason || hasTypeMismatch ? (
           <span className="text-xs text-orange-700 dark:text-orange-400">({routingReason || t(profileMismatch ? 'filamentRouting.feasibility.reason.variant_mismatch' : requireExactColor && rawColorMismatch ? 'printModal.filamentColorMismatch' : 'printModal.filamentTypeNotFound')})</span>
         ) : hasColorMismatch ? (

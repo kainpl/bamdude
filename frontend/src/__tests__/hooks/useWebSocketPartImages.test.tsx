@@ -186,7 +186,7 @@ describe('part_images_changed', () => {
     expect(cancel.mock.calls.filter(([f]) => JSON.stringify(f?.queryKey) === JSON.stringify([PART_IMAGE_REFS_KEY]))).toHaveLength(1);
   });
 
-  it('drops the pictures of the products the structural events named — never one a picture-only event named', async () => {
+  it('drops the pictures of the products the structural events named – never one a picture-only event named', async () => {
     const first = picture(1, 1);
     const second = picture(2, 2);
     const third = picture(3, 3);

@@ -33,7 +33,7 @@ export function HASensorHistoryModal({ sensorId, source, name, onClose }: Props)
     time: formatTime(point.observed_at), value: point.value,
   }));
 
-  return <Modal onClose={onClose} title={`${name} — ${t('haSensors.history')}`} size="2xl">
+  return <Modal onClose={onClose} title={`${name} – ${t('haSensors.history')}`} size="2xl">
     <div className="space-y-4 p-5">
       <div className="flex flex-wrap gap-2">
         {[6, 24, 48, 168].map(value => <button key={value} type="button" onClick={() => setHours(value)}

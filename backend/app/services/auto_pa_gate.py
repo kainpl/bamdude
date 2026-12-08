@@ -120,7 +120,7 @@ AUTO_PA_MESSAGES = {
     ),
     "pa_history_full": (
         "This printer already holds 16 Flow Dynamics results for this nozzle. Delete old results first, "
-        "or continue — the calibration runs, but the printer keeps no new history entry."
+        "or continue – the calibration runs, but the printer keeps no new history entry."
     ),
 }
 

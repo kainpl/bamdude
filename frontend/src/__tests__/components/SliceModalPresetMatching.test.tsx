@@ -12,7 +12,7 @@ import { buildPresetField } from '../../components/slicing-setup/presetSets';
 import { EMPTY_COMPATIBILITY_INDEX } from '../../utils/slicerPrinterMatch';
 import type { UnifiedPresetsResponse } from '../../api/client';
 
-describe('SliceModal — keeping a filament pick', () => {
+describe('SliceModal – keeping a filament pick', () => {
   it('re-picks an auto-picked slot whose preset states another material', () => {
     // Compatible with the printer is not on its own a reason to keep it: that
     // is how a PETG profile survived on a PLA plate through every re-pick.
@@ -46,7 +46,7 @@ describe('SliceModal — keeping a filament pick', () => {
   });
 });
 
-describe('SliceModal — a printer filter that would empty the dropdown', () => {
+describe('SliceModal – a printer filter that would empty the dropdown', () => {
   it('shows the list unfiltered instead', () => {
     // A visible preset for the wrong printer can be changed; an empty
     // dropdown cannot.

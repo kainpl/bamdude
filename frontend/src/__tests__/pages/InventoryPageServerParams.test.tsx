@@ -241,13 +241,13 @@ const legacyArrayRequests = () => listRequests.filter((u) => !u.searchParams.has
  *  "Reset all usage") fetch only while their own surface is open. */
 const fullSetRequests = () => listRequests.filter((u) => u.searchParams.get('all') === 'true');
 
-describe('InventoryPage — server-driven params (task 4)', () => {
+describe('InventoryPage – server-driven params (task 4)', () => {
   beforeEach(() => {
     localStorage.clear();
     setupHandlers();
   });
 
-  it('sends page, per_page and an EXPLICIT archived=active on first load — never include_archived', async () => {
+  it('sends page, per_page and an EXPLICIT archived=active on first load – never include_archived', async () => {
     render(<InventoryPageRouter />);
     await waitFor(() => expect(pageRequests().length).toBeGreaterThan(0));
     const u = pageRequests()[0];
@@ -259,7 +259,7 @@ describe('InventoryPage — server-driven params (task 4)', () => {
     expect(u.searchParams.has('include_archived')).toBe(false);
   });
 
-  it('the full-set feed survives ONLY behind bulk edit — slim, both tabs, never on the render path', async () => {
+  it('the full-set feed survives ONLY behind bulk edit – slim, both tabs, never on the render path', async () => {
     // Task 5 replaced the page-load stats feed with GET /inventory/stats. The
     // full spool SET still has two consumers that need every spool OBJECT
     // (bulk edit's cross-page selection + suggestion pool, and "Reset all
@@ -281,7 +281,7 @@ describe('InventoryPage — server-driven params (task 4)', () => {
     await waitFor(() => expect(screen.getByText('Bulk edit spools')).toBeInTheDocument());
   });
 
-  it('a FAILED id fetch leaves the reset dialog dismissable — and refuses to post an empty list', async () => {
+  it('a FAILED id fetch leaves the reset dialog dismissable – and refuses to post an empty list', async () => {
     // Review finding 2. ConfirmModal treats `isLoading` as modal-WIDE: it
     // disables Cancel as well as Confirm, swallows Escape and nulls the
     // backdrop click. A failed fetch settles with `data === undefined`
@@ -429,7 +429,7 @@ describe('InventoryPage — server-driven params (task 4)', () => {
     );
   });
 
-  it('a swatch-column sort is remapped to color_name (operator ruling — no rgba sort key server-side)', async () => {
+  it('a swatch-column sort is remapped to color_name (operator ruling – no rgba sort key server-side)', async () => {
     localStorage.setItem('bamdude-inventory-sort', JSON.stringify({ column: 'rgba', direction: 'asc' }));
     render(<InventoryPageRouter />);
     await waitFor(() => expect(pageRequests().length).toBeGreaterThan(0));
@@ -647,7 +647,7 @@ describe('InventoryPage — server-driven params (task 4)', () => {
     expect(await screen.findByRole('button', { name: 'Print labels for the selected spools' })).toBeInTheDocument();
   });
 
-  it('the cards view opts into include_k_profiles (per-profile chips need the array — T1 projection gap)', async () => {
+  it('the cards view opts into include_k_profiles (per-profile chips need the array – T1 projection gap)', async () => {
     localStorage.setItem(
       'bamdude-inventory-filters',
       JSON.stringify({ viewMode: 'cards' }),
@@ -659,7 +659,7 @@ describe('InventoryPage — server-driven params (task 4)', () => {
   });
 });
 
-describe('InventoryPage — the «Last dried» column', () => {
+describe('InventoryPage – the «Last dried» column', () => {
   const DRIED = {
     ...baseSpool, id: 1, material: 'PLA', brand: 'eSun',
     last_dried_at: '2026-10-06T11:05:01', last_dried_temp: 55, last_dried_hours: 8,
@@ -731,7 +731,7 @@ describe('InventoryPage — the «Last dried» column', () => {
   });
 });
 
-describe('InventoryPage — the Forecast tab renders server-computed rows', () => {
+describe('InventoryPage – the Forecast tab renders server-computed rows', () => {
   beforeEach(() => {
     localStorage.clear();
     setupHandlers();
@@ -746,7 +746,7 @@ describe('InventoryPage — the Forecast tab renders server-computed rows', () =
     );
   });
 
-  it('a plain inventory visit fires ZERO all=true fetches — the cycle\'s whole point', async () => {
+  it('a plain inventory visit fires ZERO all=true fetches – the cycle\'s whole point', async () => {
     render(<InventoryPageRouter />);
     // Settle: rows on screen and the stats bar rendered off the endpoint. A
     // leaked panel query would show up as a GET /inventory/forecast —
@@ -783,7 +783,7 @@ describe('InventoryPage — the Forecast tab renders server-computed rows', () =
     expect(fullSetRequests()).toEqual([]);
   });
 
-  it('opening the Forecast tab fires the server forecast query — never a full-set spool feed (task 4)', async () => {
+  it('opening the Forecast tab fires the server forecast query – never a full-set spool feed (task 4)', async () => {
     render(<InventoryPageRouter />);
     await waitFor(() => expect(screen.getAllByLabelText('Select this spool').length).toBe(2));
     const fullSetBefore = fullSetRequests().length; // the stats feed
@@ -808,7 +808,7 @@ describe('InventoryPage — the Forecast tab renders server-computed rows', () =
     expect(fullSetRequests().length).toBe(fullSetBefore);
   });
 
-  it('Spoolman mode + a persisted forecast viewMode mounts the panel over the Spoolman doors — zero local-inventory traffic (task-6 guard, T5 review Minor 1)', async () => {
+  it('Spoolman mode + a persisted forecast viewMode mounts the panel over the Spoolman doors – zero local-inventory traffic (task-6 guard, T5 review Minor 1)', async () => {
     // Until 2026-11-15 the Forecast tab did not exist in Spoolman mode and this
     // test pinned that a persisted viewMode never mounted the panel — because a
     // mounted panel would have forecast the LOCAL inventory under a Spoolman
@@ -844,7 +844,7 @@ describe('InventoryPage — the Forecast tab renders server-computed rows', () =
   });
 });
 
-describe('InventoryPage — page mutations drop the selection (review round 2, finding 1)', () => {
+describe('InventoryPage – page mutations drop the selection (review round 2, finding 1)', () => {
   beforeEach(() => {
     localStorage.clear();
     setupHandlers();
@@ -888,7 +888,7 @@ describe('InventoryPage — page mutations drop the selection (review round 2, f
     );
   }
 
-  it('a pager click clears the selection — the bulk bar never stays armed over swapped-out rows', async () => {
+  it('a pager click clears the selection – the bulk bar never stays armed over swapped-out rows', async () => {
     useMultiPagePool({ lastPage: 2, total: 30 });
     render(<InventoryPageRouter />);
     await waitFor(() => expect(screen.getAllByLabelText('Select this spool').length).toBe(2));
@@ -905,7 +905,7 @@ describe('InventoryPage — page mutations drop the selection (review round 2, f
     await waitFor(() => expect(screen.queryByText('1 selected')).not.toBeInTheDocument());
   });
 
-  it('an out-of-range clamp drops the selection with the page — the twice-shipped library bug', async () => {
+  it('an out-of-range clamp drops the selection with the page – the twice-shipped library bug', async () => {
     const state = { lastPage: 2, total: 30 };
     useMultiPagePool(state);
     render(<InventoryPageRouter />);
@@ -943,7 +943,7 @@ describe('InventoryPage — page mutations drop the selection (review round 2, f
 
 // ── Final review wave ─────────────────────────────────────────────────────────
 
-describe('InventoryPage — the Forecast tab is not a second list (final review, F3/F4/F9)', () => {
+describe('InventoryPage – the Forecast tab is not a second list (final review, F3/F4/F9)', () => {
   beforeEach(() => {
     localStorage.clear();
     setupHandlers();
@@ -960,7 +960,7 @@ describe('InventoryPage — the Forecast tab is not a second list (final review,
   const onHistoryTab = () =>
     localStorage.setItem('bamdude-inventory-filters', JSON.stringify({ viewMode: 'history' }));
 
-  it('fetches NO page of spool rows under the Forecast tab — and a persisted "All" cannot resurrect a full-table fetch there (F4)', async () => {
+  it('fetches NO page of spool rows under the Forecast tab – and a persisted "All" cannot resurrect a full-table fetch there (F4)', async () => {
     // The sharp half of the finding: `pageSize` persists and accepts -1 →
     // `{all: true}`. Before the viewMode gate, a user who had once picked
     // "All" in the spools pager was firing a FULL-TABLE download every 30
@@ -1055,7 +1055,7 @@ describe('InventoryPage — the Forecast tab is not a second list (final review,
   });
 });
 
-describe('InventoryPage — the material number', () => {
+describe('InventoryPage – the material number', () => {
   const NUMBERED = { ...baseSpool, id: 1, material: 'PLA', brand: 'eSun', material_number: '15' };
   const PLAIN = { ...baseSpool, id: 2, material: 'PETG', brand: 'SUNLU', material_number: null };
 

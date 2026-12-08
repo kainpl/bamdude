@@ -393,7 +393,7 @@ class OrcaCloudService:
         except httpx.HTTPError as e:
             raise OrcaCloudError(f"Network error fetching Orca Cloud introspection: {e}") from e
         if resp.status_code == 401:
-            raise OrcaCloudAuthError("Orca Cloud introspection unauthorized — token expired or revoked")
+            raise OrcaCloudAuthError("Orca Cloud introspection unauthorized – token expired or revoked")
         if resp.status_code >= 400:
             raise OrcaCloudError(f"Orca Cloud introspection failed ({resp.status_code}): {resp.text[:200]}")
         return resp.json()
@@ -415,11 +415,11 @@ class OrcaCloudService:
         except httpx.HTTPError as e:
             raise OrcaCloudError(f"Network error listing Orca Cloud profiles: {e}") from e
         if resp.status_code == 401:
-            raise OrcaCloudAuthError("Orca Cloud profile list unauthorized — token expired or revoked")
+            raise OrcaCloudAuthError("Orca Cloud profile list unauthorized – token expired or revoked")
         if resp.status_code == 410:
             # cursor_too_old on a no-cursor request would be surprising, but
             # surface it clearly rather than as an opaque 502.
-            raise OrcaCloudError("Orca Cloud sync cursor too old — a full resync is required")
+            raise OrcaCloudError("Orca Cloud sync cursor too old – a full resync is required")
         if resp.status_code >= 400:
             raise OrcaCloudError(f"Orca Cloud profile list failed ({resp.status_code}): {resp.text[:200]}")
         data = resp.json()
@@ -470,7 +470,7 @@ class OrcaCloudService:
         except httpx.HTTPError as e:
             raise OrcaCloudError(f"Network error pushing Orca Cloud profile: {e}") from e
         if resp.status_code == 401:
-            raise OrcaCloudAuthError("Orca Cloud push unauthorized — token expired or revoked")
+            raise OrcaCloudAuthError("Orca Cloud push unauthorized – token expired or revoked")
         if resp.status_code == 409:
             try:
                 data = resp.json()
@@ -498,7 +498,7 @@ class OrcaCloudService:
         except httpx.HTTPError as e:
             raise OrcaCloudError(f"Network error deleting Orca Cloud profiles: {e}") from e
         if resp.status_code == 401:
-            raise OrcaCloudAuthError("Orca Cloud delete unauthorized — token expired or revoked")
+            raise OrcaCloudAuthError("Orca Cloud delete unauthorized – token expired or revoked")
         if resp.status_code in (200, 207, 404):
             try:
                 return resp.json()

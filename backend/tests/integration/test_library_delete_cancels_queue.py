@@ -163,7 +163,7 @@ class TestTheSweeperLeavesNoDanglingLink:
         row = (
             await db_session.execute(select(PrintQueueItem).where(PrintQueueItem.id == item_id))
         ).scalar_one_or_none()
-        assert row is not None, "the row must survive its file — that is what SET NULL means"
+        assert row is not None, "the row must survive its file – that is what SET NULL means"
         assert row.library_file_id is None, "it still points at a library file that is gone"
 
     @pytest.mark.asyncio

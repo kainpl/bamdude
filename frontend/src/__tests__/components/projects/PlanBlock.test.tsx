@@ -1175,7 +1175,7 @@ describe('PlanBlock', () => {
     render(<PlanBlock order={order} canEdit />);
     fireEvent.click(await screen.findByTestId('plan-line-10-rebalance'));
 
-    expect(await screen.findByText('Pinned to specific filament slots — not moved')).toBeInTheDocument();
+    expect(await screen.findByText('Pinned to specific filament slots – not moved')).toBeInTheDocument();
     expect(screen.queryByText('Nothing would finish sooner on another model')).toBeNull();
   });
 
@@ -1250,7 +1250,7 @@ describe('PlanBlock', () => {
     render(<PlanBlock order={order} canEdit />);
 
     expect(await screen.findByTestId('plan-empty')).toHaveTextContent(
-      'Everything is printed or already queued — nothing to print.',
+      'Everything is printed or already queued – nothing to print.',
     );
     expect(screen.queryByTestId('plan-enqueue-all')).not.toBeInTheDocument();
   });
@@ -1395,7 +1395,7 @@ describe('PlanBlock', () => {
   /** Choose a printer and press «Next» — the step the inline picker's change used to be. */
   const choosePrinter = (pick: HTMLElement, value: string) => {
     fireEvent.change(pick, { target: { value } });
-    fireEvent.click(screen.getByRole('button', { name: 'Next — print dialog' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next – print dialog' }));
   };
 
   it('labels a hidden server row and offers no printer for it', async () => {
@@ -1663,7 +1663,7 @@ describe('PlanBlock', () => {
     fireEvent.click(screen.getByTestId('plan-row-10-200-dec'));
     fireEvent.click(screen.getByTestId('plan-enqueue-all'));
 
-    expect(await screen.findByText('Nothing to send — every row is at zero.')).toBeInTheDocument();
+    expect(await screen.findByText('Nothing to send – every row is at zero.')).toBeInTheDocument();
     expect(enqueue).not.toHaveBeenCalled();
   });
 
@@ -1831,9 +1831,9 @@ describe('PlanBlock', () => {
     fireEvent.change(await screen.findByTestId('plan-line-10-add'), { target: { value: '300' } });
 
     const row = screen.getByTestId('plan-row-10-300');
-    expect(within(row).getAllByText('—').length).toBeGreaterThan(0);
+    expect(within(row).getAllByText('–').length).toBeGreaterThan(0);
     expect(row).not.toHaveTextContent(/\b0s\b/);
-    expect(screen.getByTestId('plan-totals-time')).toHaveTextContent('—');
+    expect(screen.getByTestId('plan-totals-time')).toHaveTextContent('–');
     // The grams the plate DOES carry are still summed: one missing figure voids
     // its own column, never the row.
     expect(screen.getByTestId('plan-totals-grams')).toHaveTextContent('170.0');
@@ -1930,7 +1930,7 @@ describe('PlanBlock', () => {
     expect(await screen.findByTestId('plan-row-10-100-file')).toHaveClass('select-ellipsis');
   });
 
-  it('keeps a row’s actions on one line on a phone — on the order page, not in the dialog (WS-13 E4 F6)', async () => {
+  it('keeps a row’s actions on one line on a phone – on the order page, not in the dialog (WS-13 E4 F6)', async () => {
     const { unmount } = render(<PlanBlock order={order} canEdit />);
     const onPage = (await screen.findByTestId('plan-row-10-100-queue')).parentElement!;
     expect(onPage).toHaveClass('flex-wrap', 'max-sm:flex-nowrap');
@@ -2077,7 +2077,7 @@ describe('PlanBlock', () => {
     const dialog = await screen.findByRole('dialog', { name: 'To printer' });
     expect(await within(dialog).findByText('No active printer of this model')).toBeInTheDocument();
     expect(within(dialog).queryByLabelText('Printer')).not.toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Next — print dialog' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Next – print dialog' })).toBeDisabled();
   });
 
   it('says it is still reading the printers, and never calls a farm it has not read empty', async () => {
@@ -2090,7 +2090,7 @@ describe('PlanBlock', () => {
     const dialog = await screen.findByRole('dialog', { name: 'To printer' });
     expect(within(dialog).getByText('Loading printers…')).toBeInTheDocument();
     expect(within(dialog).queryByText('No active printer of this model')).not.toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Next — print dialog' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Next – print dialog' })).toBeDisabled();
   });
 
   describe('the model matrix is read too (final review I2, R09)', () => {
@@ -2109,7 +2109,7 @@ describe('PlanBlock', () => {
       await waitFor(() => expect(api.getPrinters).toHaveBeenCalled());
       expect(await within(dialog).findByText('Loading printers…')).toBeInTheDocument();
       expect(within(dialog).queryByText('No active printer of this model')).not.toBeInTheDocument();
-      expect(within(dialog).getByRole('button', { name: 'Next — print dialog' })).toBeDisabled();
+      expect(within(dialog).getByRole('button', { name: 'Next – print dialog' })).toBeDisabled();
     });
 
     it('says the matrix could not be read, offers to try again, and then offers the compatible printer', async () => {
@@ -2123,7 +2123,7 @@ describe('PlanBlock', () => {
       const dialog = await screen.findByRole('dialog', { name: 'To printer' });
       expect(await within(dialog).findByText('Could not read which printer models fit these files')).toBeInTheDocument();
       expect(within(dialog).queryByText('No active printer of this model')).not.toBeInTheDocument();
-      expect(within(dialog).getByRole('button', { name: 'Next — print dialog' })).toBeDisabled();
+      expect(within(dialog).getByRole('button', { name: 'Next – print dialog' })).toBeDisabled();
 
       matrix.mockResolvedValue({ models: { X1E: ['X1C'] } });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }));
@@ -2142,7 +2142,7 @@ describe('PlanBlock', () => {
     const dialog = await screen.findByRole('dialog', { name: 'To printer' });
     expect(await within(dialog).findByText('Could not read the printers')).toBeInTheDocument();
     expect(within(dialog).queryByText('No active printer of this model')).not.toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Next — print dialog' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Next – print dialog' })).toBeDisabled();
 
     get.mockResolvedValue(farm);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }));
@@ -2167,8 +2167,8 @@ describe('PlanBlock', () => {
     get.mockResolvedValue([farm[0]]);
     fireEvent.click(screen.getByTestId('force-printers-refetch'));
 
-    expect(await screen.findByText('This printer is no longer available — choose another.')).toBeInTheDocument();
-    const next = screen.getByRole('button', { name: 'Next — print dialog' });
+    expect(await screen.findByText('This printer is no longer available – choose another.')).toBeInTheDocument();
+    const next = screen.getByRole('button', { name: 'Next – print dialog' });
     expect(next).toBeDisabled();
     fireEvent.click(next);
     expect(printModal.props).toBeNull();
@@ -2190,9 +2190,9 @@ describe('PlanBlock', () => {
     fireEvent.click(screen.getByTestId('force-refetch'));
 
     expect(
-      await screen.findByText('This printer would get a file you cannot open — choose another.'),
+      await screen.findByText('This printer would get a file you cannot open – choose another.'),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Next — print dialog' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next – print dialog' }));
     expect(printModal.props).toBeNull();
   });
 
@@ -2345,8 +2345,8 @@ describe('PlanBlock', () => {
     const panel = screen.getByTestId('plan-row-10-100-split-panel');
     // The numbers stand beside their files; no second list repeats them by model.
     expect(within(panel).queryByTestId('plan-row-10-100-proposal')).not.toBeInTheDocument();
-    expect(panel).toHaveTextContent(/big\.3mf\s*X1C\s*— 0/);
-    expect(panel).toHaveTextContent(/big-p1s\.3mf\s*P1S\s*— 1/);
+    expect(panel).toHaveTextContent(/big\.3mf\s*X1C\s*– 0/);
+    expect(panel).toHaveTextContent(/big-p1s\.3mf\s*P1S\s*– 1/);
     expect(within(panel).queryByRole('spinbutton')).not.toBeInTheDocument();
     expect(screen.queryByTestId('plan-row-10-100-apply-farm')).not.toBeInTheDocument();
     expect(screen.queryByTestId('plan-row-10-100-split-apply')).not.toBeInTheDocument();

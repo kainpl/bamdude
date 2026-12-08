@@ -146,16 +146,16 @@ describe('«Edit line» · the line’s configuration (WS-13 E5 F)', () => {
     expect(within(table).queryByText('test cube')).not.toBeInTheDocument();
 
     const flask = within(screen.getByTestId('config-part-5'));
-    expect(flask.getByLabelText('Колба — in the kit')).toBeChecked();
-    expect(flask.getByLabelText('Колба — per unit')).toHaveValue(1);
+    expect(flask.getByLabelText('Колба – in the kit')).toBeChecked();
+    expect(flask.getByLabelText('Колба – per unit')).toHaveValue(1);
     expect(flask.getByText('standard 1')).toBeInTheDocument();
     expect(flask.getByText('4')).toBeInTheDocument();
 
     const angled = within(screen.getByTestId('config-part-8'));
-    expect(angled.getByLabelText('angled tail — in the kit')).not.toBeChecked();
+    expect(angled.getByLabelText('angled tail – in the kit')).not.toBeChecked();
     expect(angled.getByText('variant: кутовий')).toBeInTheDocument();
     expect(angled.getByText('not in the standard')).toBeInTheDocument();
-    expect(angled.getByText('—')).toBeInTheDocument();
+    expect(angled.getByText('–')).toBeInTheDocument();
 
     const screw = within(screen.getByTestId('config-part-10'));
     expect(screw.getByText('bought')).toBeInTheDocument();
@@ -208,7 +208,7 @@ describe('«Edit line» · the line’s configuration (WS-13 E5 F)', () => {
     // it 0 anyway: nothing is overridden any more, and the dialog must not say otherwise.
     await openWithKit();
     const straight = within(await screen.findByTestId('config-part-6'));
-    fireEvent.click(straight.getByLabelText('straight tail — in the kit'));
+    fireEvent.click(straight.getByLabelText('straight tail – in the kit'));
     expect(await straight.findByText('changed')).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('group', { name: 'Хвіст' })).getByRole('radio', { name: 'кутовий' }));
     await waitFor(() => expect(straight.queryByText('changed')).not.toBeInTheDocument());
@@ -250,14 +250,14 @@ describe('«Edit line» · the line’s configuration (WS-13 E5 F)', () => {
     vi.spyOn(api, 'getProductSources').mockRejectedValue(new ApiError('boom', 500));
     await openWithKit();
     const flask = await screen.findByTestId('config-part-5');
-    expect(await findByHint('Could not read the sources', flask)).toHaveTextContent('—');
+    expect(await findByHint('Could not read the sources', flask)).toHaveTextContent('–');
   });
 
   it('marks a changed count and says what the draft is against the standard (R03)', async () => {
     await openWithKit();
     const group = await screen.findByRole('group', { name: 'Хвіст' });
     expect(
-      screen.getByText('The product’s standard configuration. A tick adds or removes a part in this line only — the product itself does not change.'),
+      screen.getByText('The product’s standard configuration. A tick adds or removes a part in this line only – the product itself does not change.'),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reset to standard' })).not.toBeInTheDocument();
 
@@ -265,13 +265,13 @@ describe('«Edit line» · the line’s configuration (WS-13 E5 F)', () => {
     expect(screen.getByText('The kit follows the chosen variants.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reset to standard' })).toHaveAttribute('data-hint', 'Standard variants and counts');
 
-    fireEvent.change(screen.getByLabelText('Колба — per unit'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Колба – per unit'), { target: { value: '2' } });
     expect(screen.getByText('Counts changed against the chosen variants: 1.')).toBeInTheDocument();
     expect(within(screen.getByTestId('config-part-5')).getByText('changed')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset to standard' }));
     expect(within(group).getByRole('radio', { name: /прямий/ })).toBeChecked();
-    expect(screen.getByLabelText('Колба — per unit')).toHaveValue(1);
+    expect(screen.getByLabelText('Колба – per unit')).toHaveValue(1);
   });
 
   it('a saved non-standard line offers the reset at once, and it sends the standard (R03)', async () => {
@@ -309,7 +309,7 @@ describe('«Edit line» · the line’s configuration (WS-13 E5 F)', () => {
 
   it('a larger count that moves nothing says the reserve will not change (R10)', async () => {
     await openWithKit();
-    fireEvent.change(await screen.findByLabelText('Колба — per unit'), { target: { value: '3' } });
+    fireEvent.change(await screen.findByLabelText('Колба – per unit'), { target: { value: '3' } });
     expect(await screen.findByText('The reserve will not change; there will be no extra surplus.')).toBeInTheDocument();
   });
 
@@ -362,12 +362,12 @@ describe('«Edit line» · the line’s configuration (WS-13 E5 F)', () => {
     const table = await screen.findByRole('table');
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Part', 'Needed, pcs', 'Source']);
     expect(within(table).queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Колба — needed')).toHaveValue(3);
+    expect(screen.getByLabelText('Колба – needed')).toHaveValue(3);
     expect(screen.queryByRole('group', { name: 'Хвіст' })).not.toBeInTheDocument();
   });
 });
 
-describe('«Edit line» — a group without a standard option (WS-13 E5 R11)', () => {
+describe('«Edit line» – a group without a standard option (WS-13 E5 R11)', () => {
   const mounted = {
     id: 8,
     name: 'Case',
@@ -417,7 +417,7 @@ describe('saveAllowed (WS-13 E5 R05)', () => {
     expect(saveAllowed(base)).toBe(true);
   });
 
-  it('allows an unchanged draft — Save only closes', () => {
+  it('allows an unchanged draft – Save only closes', () => {
     expect(saveAllowed({ ...base, dirty: false, status: 'pending' })).toBe(true);
   });
 

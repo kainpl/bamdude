@@ -30,7 +30,7 @@ export function ProductEstimateFact({ productId }: { productId: number }) {
       <div data-testid="product-estimate">
         {estimate.isError ? (
           <>
-            <b className="text-sm font-medium text-white">—</b>
+            <b className="text-sm font-medium text-white">–</b>
             <LoadFailedNote
               role="status"
               className="text-xs"
@@ -47,10 +47,10 @@ export function ProductEstimateFact({ productId }: { productId: number }) {
 
   const shown = estimateDisplay(estimate.data);
   const figure = (f: EstimateFigure, format: (v: number) => string) =>
-    f.kind === 'unknown' ? '—' : f.kind === 'atLeast' ? t('products.detail.estimate.atLeast', { value: format(f.value) }) : format(f.value);
+    f.kind === 'unknown' ? '–' : f.kind === 'atLeast' ? t('products.detail.estimate.atLeast', { value: format(f.value) }) : format(f.value);
   const value =
     shown.kind === 'empty'
-      ? '—'
+      ? '–'
       : shown.kind === 'noPrint'
         ? t('products.detail.estimate.noPrint')
         : `${figure(shown.time, formatDuration)} · ${figure(shown.grams, formatWeight)}`;

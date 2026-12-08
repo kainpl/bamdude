@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { defaultDesignKeys, designOverridesField } from '../../lib/slicerSettings';
 
-describe('defaultDesignKeys — which of the file\'s own settings start ticked', () => {
+describe('defaultDesignKeys – which of the file\'s own settings start ticked', () => {
   it('ticks design intent, never a machine-coupled or preset-defining key (upstream 7e77bf58)', () => {
     const keys = defaultDesignKeys([
       { key: 'wall_loops', value: '5', printer_coupled: false },
@@ -20,7 +20,7 @@ describe('defaultDesignKeys — which of the file\'s own settings start ticked',
   });
 });
 
-describe('designOverridesField — what the slice request says about the file\'s settings (upstream b1f5ec96, #2942)', () => {
+describe('designOverridesField – what the slice request says about the file\'s settings (upstream b1f5ec96, #2942)', () => {
   const offered = [
     { key: 'wall_loops', value: '5', printer_coupled: false },
     { key: 'enable_support', value: '1', printer_coupled: false },

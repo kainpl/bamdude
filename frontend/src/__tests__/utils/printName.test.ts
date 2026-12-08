@@ -34,8 +34,8 @@ describe('formatPrintName', () => {
   it('uses plateLabel verbatim when provided, overriding the gcode_file fallback', () => {
     // plateLabel comes from the archive lookup and is already disambiguated
     // (only set when is_multi_plate === true). It must show even for plate 1.
-    expect(formatPrintName('Benchy', '/Metadata/plate_1.gcode', t, 'Plate 1')).toBe('Benchy — Plate 1');
-    expect(formatPrintName('Benchy', '/Metadata/plate_2.gcode', t, 'Small Parts')).toBe('Benchy — Small Parts');
+    expect(formatPrintName('Benchy', '/Metadata/plate_1.gcode', t, 'Plate 1')).toBe('Benchy – Plate 1');
+    expect(formatPrintName('Benchy', '/Metadata/plate_2.gcode', t, 'Small Parts')).toBe('Benchy – Small Parts');
   });
 
   it('returns empty string when name is missing, regardless of plate info', () => {

@@ -128,7 +128,7 @@ def _function_exists(rel: str, function: str) -> bool:
 
 def test_no_unlisted_writer_of_the_used_weight():
     unlisted = [
-        f"{file}:{lines[0]} {function}() writes Spool.weight_used — compare its guards with the listed writers, then list it"
+        f"{file}:{lines[0]} {function}() writes Spool.weight_used – compare its guards with the listed writers, then list it"
         for (file, function), lines in sorted(_tree_writers().items())
         if (file, function) not in ALLOWED and (file, function) not in DYNAMIC
     ]
@@ -160,6 +160,6 @@ def test_the_scan_sees_each_kind_of_write():
         "def e(): update(Spool).values(weight_used=1)\n"
         "def f(s): setattr(s, 'weight_used', 1)\n"
         "def g(db): db.execute('UPDATE spool SET weight_used = 0')\n"
-        "def h(s): '''UPDATE spool SET weight_used — a docstring, not a write'''\n"
+        "def h(s): '''UPDATE spool SET weight_used – a docstring, not a write'''\n"
     )
     assert sorted(function for _, function in _writers(tree)) == ["a", "b", "c", "d", "e", "f", "g"]

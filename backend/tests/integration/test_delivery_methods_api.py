@@ -41,9 +41,9 @@ async def test_a_method_in_use_counts_its_contacts_keeps_its_rename_and_refuses_
     await db_session.commit()
     listed = next(m for m in (await committing_client.get(URL)).json() if m["id"] == method["id"])
     assert listed["contacts_count"] == 1
-    await committing_client.patch(f"{URL}/{method['id']}", json={"name": "Nova Poshta — branch"})
+    await committing_client.patch(f"{URL}/{method['id']}", json={"name": "Nova Poshta – branch"})
     contact = (await committing_client.get(f"/api/v1/customers/{acme.id}")).json()["contacts"][0]
-    assert contact["delivery_method_name"] == "Nova Poshta — branch"  # read through the join
+    assert contact["delivery_method_name"] == "Nova Poshta – branch"  # read through the join
     r = await committing_client.delete(f"{URL}/{method['id']}")
     assert r.status_code == 409 and "1" in r.text
 

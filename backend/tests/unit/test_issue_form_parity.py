@@ -65,7 +65,7 @@ def _pairs() -> list[tuple[Path, Path]]:
     english = {_slug(n): p for n, p in forms.items() if not n.endswith(".uk.yml")}
     ukrainian = {_slug(n): p for n, p in forms.items() if n.endswith(".uk.yml")}
     assert set(english) == set(ukrainian), (
-        f"every form needs both languages — English only: {sorted(set(english) - set(ukrainian))}, "
+        f"every form needs both languages – English only: {sorted(set(english) - set(ukrainian))}, "
         f"Ukrainian only: {sorted(set(ukrainian) - set(english))}"
     )
     return [(english[slug], ukrainian[slug]) for slug in sorted(english)]
@@ -111,7 +111,7 @@ def test_forms_only_apply_labels_that_exist():
         if isinstance(labels, str):
             labels = [s.strip() for s in labels.split(",")]
         unknown = set(labels) - FORM_LABELS
-        assert not unknown, f"{name}: label(s) {sorted(unknown)} are not in the repository — GitHub drops them silently"
+        assert not unknown, f"{name}: label(s) {sorted(unknown)} are not in the repository – GitHub drops them silently"
 
 
 def test_english_and_ukrainian_forms_have_the_same_shape():

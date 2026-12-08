@@ -353,7 +353,7 @@ export function PrintingPage() {
                     <datalist id="energy-price-entities">
                       {(priceSensorEntities ?? []).filter((entity) => entity.domain === 'sensor').map((entity) => (
                         <option key={entity.entity_id} value={entity.entity_id}>
-                          {`${entity.friendly_name}${entity.state !== null ? ` — ${entity.state}` : ''}${entity.unit_of_measurement ? ` ${entity.unit_of_measurement}` : ''}`}
+                          {`${entity.friendly_name}${entity.state !== null ? ` – ${entity.state}` : ''}${entity.unit_of_measurement ? ` ${entity.unit_of_measurement}` : ''}`}
                         </option>
                       ))}
                     </datalist>

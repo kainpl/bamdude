@@ -130,7 +130,7 @@ PUBLIC_ROUTES: dict[str, tuple[str, str]] = {
         "a plate object's picture -- the editor's gallery, the unassigned chips",
     ),
     "/api/v1/projects/{project_id}/cover-image": ("media-token", "order cover"),
-    "/api/v1/printers/{printer_id}/camera-cover": ("media-token", "current job's cover — a picture, not the camera"),
+    "/api/v1/printers/{printer_id}/camera-cover": ("media-token", "current job's cover – a picture, not the camera"),
     "/api/v1/makerworld/imports/{library_file_id}/cover": ("media-token", "MakerWorld import cover"),
     "/api/v1/makerworld/imports/{library_file_id}/cover-variant": ("media-token", "MakerWorld variant cover"),
     "/api/v1/makerworld/thumbnail": ("media-token", "MakerWorld CDN proxy for <img>, SSRF-allowlisted upstream"),
@@ -328,9 +328,9 @@ def _gate_problem(route: APIRoute, gate: str, label: str) -> str | None:
         factories = _GATE_DEPENDENCY[gate]
         if any(_is_factory_gate(d.call, factories) for d in _reachable_dependencies(route.dependant)):
             return None
-        return f"{label}: tagged {gate}, so it must carry one of {factories} — it carries {deps or 'no gate'}"
+        return f"{label}: tagged {gate}, so it must carry one of {factories} – it carries {deps or 'no gate'}"
     if deps:
-        return f"{label}: tagged {gate}, but {deps} now gates it — retag the entry"
+        return f"{label}: tagged {gate}, but {deps} now gates it – retag the entry"
     return None
 
 

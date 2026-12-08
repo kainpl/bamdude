@@ -52,7 +52,7 @@ def _twin_names(source: str) -> set[str]:
 def test_every_postgres_twin_names_the_fixtures_its_sources_apply_to_all_tests():
     lost = []
     twins = sorted(INTEGRATION.glob("*_on_postgres.py"))
-    assert twins, "no PostgreSQL twins found — the glob is wrong"
+    assert twins, "no PostgreSQL twins found – the glob is wrong"
     for twin in twins:
         text = twin.read_text(encoding="utf-8")
         spelled = _twin_names(text)

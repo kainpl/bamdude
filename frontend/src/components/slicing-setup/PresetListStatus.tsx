@@ -47,11 +47,11 @@ function CloudStatusBanner({ status, cloudName }: { status: SlicerCloudStatus; c
   const messages =
     cloudName === 'orca'
       ? {
-          expired: { key: 'slice.orcaCloud.expired', fallback: 'Orca Cloud session expired — sign in again to refresh your Orca presets.' },
+          expired: { key: 'slice.orcaCloud.expired', fallback: 'Orca Cloud session expired – sign in again to refresh your Orca presets.' },
           unreachable: { key: 'slice.orcaCloud.unreachable', fallback: 'Orca Cloud is unreachable right now. Other presets still work.' },
         }
       : {
-          expired: { key: 'slice.cloud.expired', fallback: 'Bambu Cloud session expired — sign in again to refresh your cloud presets.' },
+          expired: { key: 'slice.cloud.expired', fallback: 'Bambu Cloud session expired – sign in again to refresh your cloud presets.' },
           unreachable: {
             key: 'slice.cloud.unreachable',
             fallback: 'Bambu Cloud is unreachable right now. Local and standard presets still work.',

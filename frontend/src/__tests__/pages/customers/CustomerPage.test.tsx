@@ -201,7 +201,7 @@ describe('CustomerPage', () => {
     vi.spyOn(api, 'getOrdersPaged').mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
     mountAt();
     const completed = await screen.findByRole('tab', { name: /completed/i });
-    expect(completed).toHaveTextContent('(—)');
+    expect(completed).toHaveTextContent('(–)');
     expect(completed).not.toHaveTextContent('(0)');
     answer(ordersPage as never);
     expect(await screen.findByText('Flasks')).toBeInTheDocument();
@@ -251,7 +251,7 @@ describe('CustomerPage', () => {
   });
 
   describe('the page as the mockup draws it (WS-13 E11 E)', () => {
-    it('the header: «code · type», Edit, the primary New order, and a menu with Delete only — no note there', async () => {
+    it('the header: «code · type», Edit, the primary New order, and a menu with Delete only – no note there', async () => {
       vi.spyOn(api, 'getCustomer').mockResolvedValue(customer as never);
       vi.spyOn(api, 'getOrdersPaged').mockResolvedValue(ordersPage as never);
       vi.spyOn(api, 'getCustomerOptions').mockResolvedValue([customer] as never);
@@ -282,7 +282,7 @@ describe('CustomerPage', () => {
       await waitFor(() => expect(within(header).queryByRole('button')).toBeNull());
     });
 
-    it('two columns — the product page\'s grid; the left panel: avatar, contacts, team note', async () => {
+    it('two columns – the product page\'s grid; the left panel: avatar, contacts, team note', async () => {
       vi.spyOn(api, 'getCustomer').mockResolvedValue(customer as never);
       vi.spyOn(api, 'getOrdersPaged').mockResolvedValue(ordersPage as never);
       mountAt();
@@ -322,7 +322,7 @@ describe('CustomerPage', () => {
       vi.spyOn(api, 'getOrdersPaged').mockResolvedValue(ordersPage as never);
       mountAt();
       expect(await screen.findByRole('heading', { level: 2, name: 'Issues from stock' })).toBeInTheDocument();
-      expect(screen.getByText('every dispatch note — with an order or without')).toBeInTheDocument();
+      expect(screen.getByText('every dispatch note – with an order or without')).toBeInTheDocument();
     });
   });
 

@@ -197,7 +197,7 @@ async def claim_printer_for_direct_print(
         # ``HTTPException``: no operator input can produce this, only a new
         # dispatch path that forgot the copy.
         raise ValueError(
-            "a direct print must be captured before it claims the printer — pass staged= "
+            "a direct print must be captured before it claims the printer – pass staged= "
             "(services/queue_source_capture.capture_staged); only origin='external' has no snapshot"
         )
     # Read the evidence BEFORE the publication: a 3MF parse under the

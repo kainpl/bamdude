@@ -349,14 +349,14 @@ export function BulkEditSpoolsModal({ isOpen, spools, allSpools, catalogEntries,
       case 'preset':
         return (
           <Select size="sm" className="w-full" disabled={!on} value={val} onChange={(e) => set(f.key, e.target.value)}>
-            <option value="">{shared.slicer_filament == null ? t('inventory.bulkEdit.varies') : '—'}</option>
+            <option value="">{shared.slicer_filament == null ? t('inventory.bulkEdit.varies') : '–'}</option>
             {presetOptions.map((o) => <option key={o.code} value={o.code}>{o.displayName}</option>)}
           </Select>
         );
       case 'catalog':
         return (
           <Select size="sm" className="w-full" disabled={!on} value={val} onChange={(e) => set(f.key, e.target.value)}>
-            <option value="">{shared.core_weight_catalog_id == null ? t('inventory.bulkEdit.varies') : '—'}</option>
+            <option value="">{shared.core_weight_catalog_id == null ? t('inventory.bulkEdit.varies') : '–'}</option>
             {catalogEntries.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.weight}g)</option>)}
           </Select>
         );

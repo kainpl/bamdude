@@ -61,7 +61,7 @@ function UsageProjectionLine({ data }: { data: UsageProjectionData }) {
       ) && (
         <span
           className="inline-flex items-center text-orange-400/80"
-          data-hint={`${t('printers.usageProjection.split')} — ${t('printers.usageProjection.splitHint')}`}
+          data-hint={`${t('printers.usageProjection.split')} – ${t('printers.usageProjection.splitHint')}`}
           aria-label={t('printers.usageProjection.split')}
         >
           <Split className="w-3 h-3 shrink-0 animate-pulse" />

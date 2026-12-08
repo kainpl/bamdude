@@ -87,7 +87,7 @@ describe('ProductStockTab', () => {
       expect(api.getStockItems).toHaveBeenCalledWith({ product_id: 7, mode: 'all', all: true });
       const first = within(table).getByTestId('stock-position-3');
       expect(within(first).getByRole('link', { name: 'Lid: Cork' })).toHaveAttribute('href', '/stock/3');
-      expect(first).toHaveTextContent('—');
+      expect(first).toHaveTextContent('–');
       const second = within(table).getByTestId('stock-position-4');
       expect(within(second).getByRole('link', { name: 'SK-0004' })).toBeInTheDocument();
       expect(second).toHaveTextContent('A-1');
@@ -147,7 +147,7 @@ describe('ProductStockTab', () => {
       expect(button).toHaveAttribute('data-hint', 'Not one whole kit');
     });
 
-    it('R03 with variants it never closes — the dialog decides, for THIS product', async () => {
+    it('R03 with variants it never closes – the dialog decides, for THIS product', async () => {
       render(<ProductStockTab product={withVariants} />);
       await screen.findByTestId('stock-balance-1');
       const button = screen.getByRole('button', { name: 'Assemble finished units from parts…' });
@@ -157,7 +157,7 @@ describe('ProductStockTab', () => {
       await waitFor(() => expect(api.lookupStockItem).toHaveBeenCalledWith(7, []));
     });
 
-    it('R03 a shelf not yet read, or failed, is not a zero — the door stays open', async () => {
+    it('R03 a shelf not yet read, or failed, is not a zero – the door stays open', async () => {
       let fail: (e: Error) => void = () => {};
       vi.spyOn(api, 'getProductStock').mockReturnValue(new Promise((_, reject) => (fail = reject)));
       render(<ProductStockTab product={plain} />);

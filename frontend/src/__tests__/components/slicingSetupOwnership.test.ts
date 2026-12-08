@@ -115,7 +115,7 @@ describe('slicing-setup ownership', () => {
       if (owned(path)) continue;
       const text = readFileSync(path, 'utf-8');
       for (const marker of MARKERS) {
-        for (const line of marker.find(text)) findings.push(`${rel(path)} — ${marker.name}: ${line.trim()}`);
+        for (const line of marker.find(text)) findings.push(`${rel(path)} – ${marker.name}: ${line.trim()}`);
       }
     }
     expect(findings).toEqual([]);

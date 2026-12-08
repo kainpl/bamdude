@@ -214,7 +214,7 @@ describe('PrinterQueueWidget', () => {
       render(<PrinterQueueWidget printerId={1} />);
 
       expect(await screen.findByText('Staged Head')).toBeInTheDocument();
-      expect(screen.getByText('Staged — starts only by hand')).toBeInTheDocument();
+      expect(screen.getByText('Staged – starts only by hand')).toBeInTheDocument();
       expect(screen.queryByText('Next in queue')).not.toBeInTheDocument();
     });
   });

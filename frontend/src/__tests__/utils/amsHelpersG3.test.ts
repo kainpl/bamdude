@@ -86,7 +86,7 @@ describe('resolveSlotNozzleFlow', () => {
   });
 });
 
-describe('getAmsLabel — A2L AMS Lite', () => {
+describe('getAmsLabel – A2L AMS Lite', () => {
   it('labels normalised unit 6 as "AMS Lite"', () => {
     expect(getAmsLabel(6, 4)).toBe('AMS Lite');
     expect(getAmsLabel('6', 4)).toBe('AMS Lite');

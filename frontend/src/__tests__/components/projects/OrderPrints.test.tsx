@@ -147,9 +147,9 @@ describe('OrderPrints', () => {
     render(<OrderPrints order={order} canEdit />);
 
     const heading = (id: string) => within(screen.getByTestId(id)).getByRole('heading', { level: 3 });
-    expect((await screen.findByTestId('prints-line-10')).querySelector('h3')).toHaveTextContent('Flask — × 2 2');
+    expect((await screen.findByTestId('prints-line-10')).querySelector('h3')).toHaveTextContent('Flask – × 2 2');
     expect(within(heading('prints-line-10')).getByText('2')).toBeInTheDocument();
-    expect(heading('prints-line-11')).toHaveTextContent('Lid — parts 1');
+    expect(heading('prints-line-11')).toHaveTextContent('Lid – parts 1');
     expect(heading('prints-other')).toHaveTextContent('Other prints 1');
   });
 
@@ -256,7 +256,7 @@ describe('OrderPrints', () => {
     expect(screen.queryByText(/could not/i)).not.toBeInTheDocument();
   });
 
-  it('says the prints could not be read and offers to try again — not that there are none', async () => {
+  it('says the prints could not be read and offers to try again – not that there are none', async () => {
     const get = vi.spyOn(api, 'getProjectArchives').mockRejectedValue(new Error('Gateway timeout'));
 
     render(<OrderPrints order={lineOrder([1])} canEdit />);
@@ -436,10 +436,10 @@ describe('OrderPrints', () => {
     const select = within(dialog).getByLabelText('Line');
     expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
       'No line (other prints)',
-      'Flask — × 4',
-      'Lid — parts',
-      'Flask — 1 part changed · × 4',
-      'Flask — Mount: DIN · × 2',
+      'Flask – × 4',
+      'Lid – parts',
+      'Flask – 1 part changed · × 4',
+      'Flask – Mount: DIN · × 2',
     ]);
     const submit = within(dialog).getByRole('button', { name: 'File' });
     expect(submit).toBeDisabled();
@@ -571,7 +571,7 @@ describe('OrderPrints', () => {
   it('keeps a refused removal in its dialog, in the server’s words (E13 E02)', async () => {
     vi.spyOn(api, 'getProjectArchives').mockResolvedValue(rows([1]) as never);
     vi.spyOn(api, 'removeArchivesFromProject').mockRejectedValue(
-      new Error('These prints went onto the shelf for the order — they cannot leave it'),
+      new Error('These prints went onto the shelf for the order – they cannot leave it'),
     );
     render(<OrderPrints order={lineOrder([1])} canEdit />);
     await screen.findByTestId('prints-line-10');
@@ -579,7 +579,7 @@ describe('OrderPrints', () => {
     const ask = await screen.findByRole('dialog', { name: 'Remove the print «p1.3mf» from the order?' });
     fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
     expect(await within(ask).findByRole('alert')).toHaveTextContent(
-      'These prints went onto the shelf for the order — they cannot leave it',
+      'These prints went onto the shelf for the order – they cannot leave it',
     );
   });
 

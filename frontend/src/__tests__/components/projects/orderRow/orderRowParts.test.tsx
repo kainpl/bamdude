@@ -91,10 +91,10 @@ describe('ReadyEstimate', () => {
     rerender(<ReadyEstimate readiness={{ kind: 'loading' }} />);
     expect(screen.getByTestId('ready-estimate')).toHaveAttribute('aria-busy', 'true');
     rerender(<ReadyEstimate readiness={{ kind: 'error' }} />);
-    expect(screen.getByTestId('ready-estimate')).toHaveTextContent('—');
+    expect(screen.getByTestId('ready-estimate')).toHaveTextContent('–');
     expect(getByHint('Forecast not read')).toBeInTheDocument();
     rerender(<ReadyEstimate readiness={{ kind: 'closed' }} />);
-    expect(screen.getByTestId('ready-estimate')).toHaveTextContent('—');
+    expect(screen.getByTestId('ready-estimate')).toHaveTextContent('–');
   });
 });
 
@@ -131,7 +131,7 @@ describe('OrderCoverage', () => {
     const { rerender } = render(<OrderCoverage order={row({ printed: 4 })} variant="row" />);
     expect(screen.getByTestId('order-7-coverage')).not.toHaveTextContent('printed');
     rerender(<OrderCoverage order={row({ ordered: 0, printed: 0, covered_units: 0, remaining: 0, progress: 0 })} variant="table" />);
-    expect(screen.getByTestId('order-7-coverage')).toHaveTextContent('—');
+    expect(screen.getByTestId('order-7-coverage')).toHaveTextContent('–');
   });
 });
 
@@ -149,7 +149,7 @@ describe('OrderDue', () => {
   });
   it('shows a dash without a deadline', () => {
     render(<OrderDue order={row()} variant="cell" />);
-    expect(screen.getByTestId('order-7-due')).toHaveTextContent('—');
+    expect(screen.getByTestId('order-7-due')).toHaveTextContent('–');
   });
 });
 
@@ -183,7 +183,7 @@ describe('LiveCounts', () => {
   });
   it('is a dash when nothing prints or waits', () => {
     render(<LiveCounts order={row()} />);
-    expect(screen.getByTestId('order-7-live')).toHaveTextContent('—');
+    expect(screen.getByTestId('order-7-live')).toHaveTextContent('–');
   });
 });
 

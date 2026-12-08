@@ -100,7 +100,7 @@ describe('orderMenuItems', () => {
     ).toContain('bank');
   });
 
-  it('gives a reader no menu at all — «open» alone is not a menu (R06)', () => {
+  it('gives a reader no menu at all – «open» alone is not a menu (R06)', () => {
     expect(orderMenuItems(toOrderRef(row()), { update: false, create: false, remove: false, issue: false }, 'list')).toEqual([]);
   });
 

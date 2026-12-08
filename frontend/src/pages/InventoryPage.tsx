@@ -519,11 +519,11 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     );
   },
   temperature: ({ spool }) => spool.location_id != null
-    ? <StorageConditionCell locationId={spool.location_id} category="temperature" /> : '—',
+    ? <StorageConditionCell locationId={spool.location_id} category="temperature" /> : '–',
   humidity: ({ spool }) => spool.location_id != null
-    ? <StorageConditionCell locationId={spool.location_id} category="humidity" /> : '—',
+    ? <StorageConditionCell locationId={spool.location_id} category="humidity" /> : '–',
   battery: ({ spool }) => spool.location_id != null
-    ? <StorageConditionCell locationId={spool.location_id} category="battery" /> : '—',
+    ? <StorageConditionCell locationId={spool.location_id} category="battery" /> : '–',
   purchase_location: ({ spool }) => {
     if (!spool.purchase_location) return <span className="text-sm text-bambu-gray">-</span>;
     return (

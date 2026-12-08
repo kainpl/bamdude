@@ -89,7 +89,7 @@ function renderOverlay(query: string) {
   );
 }
 
-describe('StreamOverlayPage — addresses from before the optional parameters', () => {
+describe('StreamOverlayPage – addresses from before the optional parameters', () => {
   const originalTitle = document.title;
 
   beforeEach(() => {

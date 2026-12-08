@@ -65,7 +65,7 @@ describe('OrderView tabs', () => {
     renderPage();
 
     const plan = await screen.findByRole('tab', { name: /^Print plan/ });
-    expect(plan).toHaveTextContent('(—)');
+    expect(plan).toHaveTextContent('(–)');
     answer({ lines: [], totals: { rows: 2, prints: 2, print_time_seconds: 0, filament_used_grams: 0, cost: null } } as never);
     await waitFor(() => expect(plan).toHaveTextContent('(2)'));
   });
@@ -136,7 +136,7 @@ describe('OrderView tabs', () => {
     expect(within(again).getByRole('button', { name: 'Save notes' })).toBeEnabled();
   });
 
-  it('names each section once — by its tab, not by a second heading inside it', async () => {
+  it('names each section once – by its tab, not by a second heading inside it', async () => {
     mockOrderDetailApi(makeOrder());
     renderPage('/projects/1?section=prints');
 
@@ -144,7 +144,7 @@ describe('OrderView tabs', () => {
     expect(within(panel).queryByRole('heading', { name: /^Prints/ })).toBeNull();
   });
 
-  it('never leaves a section blank — an order with no purchases or issues says so', async () => {
+  it('never leaves a section blank – an order with no purchases or issues says so', async () => {
     mockOrderDetailApi(makeOrder({ procurement: [] }));
     renderPage('/projects/1?section=procurement');
 

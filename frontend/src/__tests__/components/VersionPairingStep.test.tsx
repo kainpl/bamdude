@@ -107,7 +107,7 @@ describe('VersionPairingStep', () => {
   });
 });
 
-describe('VersionPairingStep — a one-plate file', () => {
+describe('VersionPairingStep – a one-plate file', () => {
   it('names its plate «Plate 1», never «Plate 0»', () => {
     const one = comparison();
     one.plates = [{ ...one.plates[0], old: 0, new: 0, parts: [] }];

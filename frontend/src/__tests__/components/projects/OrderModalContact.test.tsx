@@ -69,7 +69,7 @@ describe('OrderModal · contact person', () => {
     );
   });
 
-  it('names a nameless contact by its role — once — as the customer pages do', async () => {
+  it('names a nameless contact by its role – once – as the customer pages do', async () => {
     const delta = customer(4, 'Delta', [
       { ...blank, id: 40, code: 'CT-0040', name: null, role: 'Warehouse' },
       { ...blank, id: 41, code: 'CT-0041', name: 'Ira', role: 'Buyer' },
@@ -78,7 +78,7 @@ describe('OrderModal · contact person', () => {
     vi.spyOn(api, 'getContactOptions').mockResolvedValue(delta.contacts as never);
     render(<OrderModal defaultCustomerId={4} onClose={() => {}} />);
     expect(await screen.findByRole('option', { name: 'Warehouse' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Ira — Buyer' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Ira – Buyer' })).toBeInTheDocument();
   });
 
   it('an order opened from a list row is read in full, so its contact can be edited (WS-13 E6 C07)', async () => {

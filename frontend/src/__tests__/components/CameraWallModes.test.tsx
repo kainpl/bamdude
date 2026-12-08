@@ -189,7 +189,7 @@ describe('CameraWall with cameras that belong to no printer', () => {
     expect(screen.getByText('1 live, 3 snapshots, 4 total')).toBeInTheDocument();
   });
 
-  it('offers no printer card for a camera — there is none to open', async () => {
+  it('offers no printer card for a camera – there is none to open', async () => {
     renderWallWithCameras();
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Open printer card' })).toHaveLength(2));
   });

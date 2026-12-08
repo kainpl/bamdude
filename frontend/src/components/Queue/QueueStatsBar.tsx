@@ -137,7 +137,7 @@ export function QueueStatsBar({ queues, unassignedCount, belowQueues, autoFailed
       key: 'attention',
       icon: AlertTriangle,
       label: t('queue.stats.attention'),
-      value: stats.known ? attention : '—',
+      value: stats.known ? attention : '–',
       tone: !stats.known ? 'text-bambu-gray' : stats.failed > 0 ? 'text-red-400' : attention > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-bambu-gray',
       hint: stats.known ? split([['failed', stats.failed], ['cancelled', stats.cancelled], ['skipped', stats.skipped]]) : undefined,
       about: t('queue.stats.about.attention'),

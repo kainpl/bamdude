@@ -69,7 +69,7 @@ describe('OrderQueue', () => {
     expect(strayZeroTextNodes()).toHaveLength(0);
   });
 
-  it('says so when nothing is queued — a closed order too — and keeps a leftover row (WS-13 E3 G04)', async () => {
+  it('says so when nothing is queued – a closed order too – and keeps a leftover row (WS-13 E3 G04)', async () => {
     vi.spyOn(api, 'getOrder').mockResolvedValue({ ...order, status: 'completed' } as never);
     const get = vi.spyOn(api, 'getOrderQueue').mockResolvedValue(EMPTY as never);
     const { unmount } = mountWithClient(newClient());
@@ -115,7 +115,7 @@ describe('OrderQueue', () => {
     expect(document.querySelector('img[src*="c.png"]')).toBeNull(); // not live: no cover from the printer either
   });
 
-  it('an empty queue whose refresh failed says so, with a retry — the empty answer is not confirmed now (E3-V03)', async () => {
+  it('an empty queue whose refresh failed says so, with a retry – the empty answer is not confirmed now (E3-V03)', async () => {
     const get = vi.spyOn(api, 'getOrderQueue').mockResolvedValue(EMPTY as never);
     const client = newClient();
     mountWithClient(client);
@@ -132,7 +132,7 @@ describe('OrderQueue', () => {
     expect(screen.getByText('Nothing queued for this order.')).toBeInTheDocument();
   });
 
-  it('when its rows change, the order\'s tiles are re-read with them — never on the first answer', async () => {
+  it('when its rows change, the order\'s tiles are re-read with them – never on the first answer', async () => {
     // The tiles (`['project', id]`) do not poll and no queue socket event reaches
     // them; the section does both. Moving them together keeps «exactly the jobs
     // the tiles count» true between two order mutations.

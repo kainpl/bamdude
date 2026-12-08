@@ -186,8 +186,8 @@ def _literal_none(value: ast.expr) -> bool:
 
 def test_the_guard_reads_the_place_the_writers_live():
     """A guard that silently reads nothing passes forever."""
-    assert _BACKEND.is_dir(), f"{_BACKEND} moved — this drift guard is reading the wrong place"
-    assert len(_sites()) >= 10, "the construction sites vanished — was a model renamed?"
+    assert _BACKEND.is_dir(), f"{_BACKEND} moved – this drift guard is reading the wrong place"
+    assert len(_sites()) >= 10, "the construction sites vanished – was a model renamed?"
 
 
 @pytest.mark.parametrize(
@@ -205,7 +205,7 @@ def test_every_queue_row_is_built_from_a_captured_source(where, scope, line, cal
     if reason is not None:
         assert missing or blanked, (
             f"{where}:{line} ({scope}) is listed in _EXEMPT_SITES but now passes a captured "
-            "source. Drop the exemption — a stale one silences the guard for a writer that "
+            "source. Drop the exemption – a stale one silences the guard for a writer that "
             "has since learned to capture."
         )
         return
@@ -330,11 +330,11 @@ def test_the_guard_sees_a_writer_shaped_like_this(shape: str):
     """Seen AND reported: a site the walk finds but the rule waves through is no
     better than one it never found."""
     sites = _sites_in(_BLIND_SPOTS[shape], "<probe>")
-    assert sites, f"the guard does not even see {shape!r} — widen _sites_in"
+    assert sites, f"the guard does not even see {shape!r} – widen _sites_in"
 
     for _where, _scope, _line, call in sites:
         names = {kw.arg for kw in call.keywords if kw.arg}
-        assert not set(_REQUIRED) <= names, f"{shape!r} passed a captured source — fix the probe, not the guard"
+        assert not set(_REQUIRED) <= names, f"{shape!r} passed a captured source – fix the probe, not the guard"
 
 
 def test_a_compliant_site_is_accepted():

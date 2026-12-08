@@ -159,7 +159,7 @@ class TestSubtaskIdResumeQuery:
         )
         found = result.scalar_one_or_none()
         assert found is None, (
-            "subtask_id pre-check must only adopt status='printing' rows — "
+            "subtask_id pre-check must only adopt status='printing' rows – "
             "matching cancelled rows would un-cancel user cancellations "
             "(see divergence note in test module docstring and main.py:1777)"
         )
@@ -197,7 +197,7 @@ class TestSubtaskIdResumeQuery:
         )
         found = result.scalar_one_or_none()
         assert found is None, (
-            "Real subtask_id query must not match a NULL-subtask row — "
+            "Real subtask_id query must not match a NULL-subtask row – "
             "that would let an unrelated local print adopt any other "
             "local print's archive."
         )

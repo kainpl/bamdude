@@ -65,7 +65,7 @@ const page = (items: InventorySpool[], miss: unknown = null) => ({
 const search = (text: string) =>
   fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: text } });
 
-describe('spoolMatchesQuery — #id', () => {
+describe('spoolMatchesQuery – #id', () => {
   it('a hash number is that spool exactly; a bare number is a substring', () => {
     expect(spoolMatchesQuery(spool(12), '#12')).toBe(true);
     expect(spoolMatchesQuery(spool(123), '#12')).toBe(false);
@@ -74,7 +74,7 @@ describe('spoolMatchesQuery — #id', () => {
   });
 });
 
-describe('AssignSpoolModal — the spool number', () => {
+describe('AssignSpoolModal – the spool number', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('every tile shows the number', async () => {

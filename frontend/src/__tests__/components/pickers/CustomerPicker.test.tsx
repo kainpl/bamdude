@@ -37,7 +37,7 @@ describe('CustomerPicker', () => {
     expect(container.textContent?.trim()).toBe('CreateAdd contact and delivery…');
   });
 
-  it('a created customer is chosen and shown at once — even when the list cannot be read again', async () => {
+  it('a created customer is chosen and shown at once – even when the list cannot be read again', async () => {
     vi.spyOn(api, 'getCustomerOptions').mockResolvedValueOnce(customers as never).mockRejectedValue(new Error('HTTP 500'));
     vi.spyOn(api, 'createCustomer').mockResolvedValue({ ...customers[0], id: 9, code: 'CU-0009', name: 'Gamma' } as never);
     function Host() {
@@ -75,7 +75,7 @@ describe('CustomerPicker', () => {
   describe('a namesake (WS-13 E11 F12, R01)', () => {
     const beta = { ...customers[0], id: 3, code: 'CU-0003', name: 'Beta' };
 
-    it('says the server\'s sentence with «Choose it» and «Create another» — no toast', async () => {
+    it('says the server\'s sentence with «Choose it» and «Create another» – no toast', async () => {
       vi.spyOn(api, 'getCustomerOptions').mockResolvedValue(customers as never);
       vi.spyOn(api, 'createCustomer').mockRejectedValue(taken());
       render(<CustomerPicker value={null} onChange={() => {}} allowCreate />);
@@ -85,7 +85,7 @@ describe('CustomerPicker', () => {
       expect(screen.getByRole('button', { name: 'Create another' })).toBeInTheDocument();
     });
 
-    it('«Choose it» reads the list afresh — past the app\'s minute of staleTime — and chooses the namesake', async () => {
+    it('«Choose it» reads the list afresh – past the app\'s minute of staleTime – and chooses the namesake', async () => {
       const read = vi
         .spyOn(api, 'getCustomerOptions')
         .mockResolvedValueOnce(customers as never)
@@ -170,7 +170,7 @@ describe('CustomerPicker', () => {
       }
     });
 
-    it('a namesake deleted meanwhile says so — and «Create another» stays', async () => {
+    it('a namesake deleted meanwhile says so – and «Create another» stays', async () => {
       vi.spyOn(api, 'getCustomerOptions').mockResolvedValue(customers as never);
       vi.spyOn(api, 'createCustomer').mockRejectedValue(taken());
       const onChange = vi.fn();
@@ -182,7 +182,7 @@ describe('CustomerPicker', () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
-    it('a list that could not be read says so with a retry — never a select with a hidden choice', async () => {
+    it('a list that could not be read says so with a retry – never a select with a hidden choice', async () => {
       vi.spyOn(api, 'getCustomerOptions').mockResolvedValueOnce(customers as never).mockRejectedValueOnce(new Error('HTTP 500'));
       vi.spyOn(api, 'createCustomer').mockRejectedValue(taken());
       const onChange = vi.fn();
@@ -218,7 +218,7 @@ describe('CustomerPicker', () => {
       await waitFor(() => expect(create).toHaveBeenLastCalledWith({ name: 'Gamma' }));
     });
 
-    it('under its request the field, Create, × and Escape do nothing — decided in the same frame', async () => {
+    it('under its request the field, Create, × and Escape do nothing – decided in the same frame', async () => {
       vi.spyOn(api, 'getCustomerOptions').mockResolvedValue(customers as never);
       const create = vi.spyOn(api, 'createCustomer').mockReturnValue(new Promise(() => {}) as never);
       render(<CustomerPicker value={null} onChange={() => {}} allowCreate />);

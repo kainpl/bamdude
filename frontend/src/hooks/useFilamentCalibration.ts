@@ -301,7 +301,7 @@ export function useFilamentCalibration(printerId: number, enabled: boolean) {
     if (s.status === 'cancelled' || s.status === 'failed') {
       setErrorMsg(
         s.status === 'failed'
-          ? 'Calibration print failed — start a new attempt.'
+          ? 'Calibration print failed – start a new attempt.'
           : 'Calibration print was cancelled.',
       );
       setSessionId(null);

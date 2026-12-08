@@ -377,7 +377,7 @@ class TestFinishRowHandVectors:
         )
         assert at_boundary.days_remaining == 5
         assert at_boundary.stock_break_alert is True
-        assert at_boundary.reorder_alert is False, "break wins outright — never both"
+        assert at_boundary.reorder_alert is False, "break wins outright – never both"
 
         just_outside = _finish(
             engine,
@@ -849,7 +849,7 @@ class TestComputeForecastTiers:
         row = (await _rows_by_key(engine, db_session))[_PLA_BLACK]
         assert row.rate_tier == "delta"
         assert row.rate_g_day == pytest.approx(_delta_vector("one_spool_ten_days")["expected_rate"], rel=1e-9)
-        assert row.std_dev is None, "the delta tier has no spread of its own — σ=rate·0.2 lives in the safety stock"
+        assert row.std_dev is None, "the delta tier has no spread of its own – σ=rate·0.2 lives in the safety stock"
 
     async def test_a_spool_younger_than_a_day_has_no_rate_and_no_dates(self, engine, db_session):
         await _spool(db_session, weight_used=50.0, created_at=_naive(NOW - timedelta(hours=3)))
@@ -969,7 +969,7 @@ class TestComputeForecastTotals:
         rows = await engine.compute_forecast(db_session, now=NOW)
         assert len(rows) == 1, "NULL and '' must merge into one group, exactly as the panel groups them"
         row = rows[0]
-        assert row.brand is None, "the first spool by id holds NULL — the row reports it as stored"
+        assert row.brand is None, "the first spool by id holds NULL – the row reports it as stored"
         assert row.total_spools == 2
         assert row.total_used_g == pytest.approx(150.0)
         assert row.total_remaining_g == pytest.approx(1850.0)
@@ -1043,9 +1043,9 @@ class TestAverageSpoolLabelWeight:
         )
 
         row = (await _rows_by_key(engine, db_session))[_PLA_BLACK]
-        assert row.total_spools == 0, "the live-gated totals are unchanged — this row has no live stock"
+        assert row.total_spools == 0, "the live-gated totals are unchanged – this row has no live stock"
         assert row.total_label_g == pytest.approx(0.0)
-        assert row.avg_spool_label_g == pytest.approx(1000.0), "(750 + 1250) / 2 — archived spools ARE spools"
+        assert row.avg_spool_label_g == pytest.approx(1000.0), "(750 + 1250) / 2 – archived spools ARE spools"
 
     async def test_a_mixed_sku_averages_over_live_and_archived_together(self, engine, db_session):
         await _spool(db_session, label_weight=1000)
@@ -1053,7 +1053,7 @@ class TestAverageSpoolLabelWeight:
 
         row = (await _rows_by_key(engine, db_session))[_PLA_BLACK]
         assert row.total_label_g == pytest.approx(1000.0), "the live-only total stays live-only"
-        assert row.avg_spool_label_g == pytest.approx(750.0), "(1000 + 500) / 2 — the client's allSpools mean"
+        assert row.avg_spool_label_g == pytest.approx(750.0), "(1000 + 500) / 2 – the client's allSpools mean"
 
     async def test_a_sku_with_no_label_weights_serves_none_never_zero(self, engine, db_session):
         """A fabricated size is the bug being killed: 0 g would make the
@@ -1108,7 +1108,7 @@ class TestComputeForecastSettings:
 
         row = (await _rows_by_key(engine, db_session))[_PLA_BLACK]
         assert row.alerts_snoozed is True
-        assert row.stock_break_alert is True, "snooze must not blank the computation — consumers filter on it"
+        assert row.stock_break_alert is True, "snooze must not blank the computation – consumers filter on it"
         assert row.rate_g_day is not None
 
 

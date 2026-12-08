@@ -138,7 +138,7 @@ class TestS3TrustStore:
             await mw._download_s3_urllib(S3_URL, "benchy.3mf")
 
         handler = capture.https_handler()
-        assert handler is not None, "opener was built without an HTTPSHandler — falls back to the OS trust store"
+        assert handler is not None, "opener was built without an HTTPSHandler – falls back to the OS trust store"
         assert isinstance(handler._context, ssl.SSLContext)
 
     @pytest.mark.asyncio

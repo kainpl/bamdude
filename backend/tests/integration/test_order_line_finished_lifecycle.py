@@ -98,7 +98,7 @@ async def test_an_order_without_a_customer_issues_nothing(committing_client, db_
     body = {"lines": [{"line_id": line["id"], "assemble": 2, "issue": 4}], "complete": True}
     r = await committing_client.post(f"/api/v1/projects/{order.id}/fulfilment", json=body)
     assert r.status_code == 409
-    assert r.json()["detail"] == "An issue names its customer — set the order's customer first"
+    assert r.json()["detail"] == "An issue names its customer – set the order's customer first"
     assert (await db_session.execute(select(StockItemMovement).where(StockItemMovement.kind == "issue"))).all() == []
 
 

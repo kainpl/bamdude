@@ -21,7 +21,7 @@ import { AddPrinterModal } from '../../pages/PrintersPage';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 
-describe('AddPrinterModal — custom subnet (#1564)', () => {
+describe('AddPrinterModal – custom subnet (#1564)', () => {
   let scanCalls: { subnet: string; timeout: number }[];
   let ssdpStarted: boolean;
   let setItemSpy: ReturnType<typeof vi.spyOn>;

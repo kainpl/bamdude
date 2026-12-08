@@ -52,7 +52,7 @@ def _json_columns() -> set[str]:
 def test_the_model_layer_actually_has_json_columns():
     """A guard that finds nothing to guard is not passing, it is broken."""
     columns = _json_columns()
-    assert len(columns) > 10, f"only found {columns} — the model scan has drifted"
+    assert len(columns) > 10, f"only found {columns} – the model scan has drifted"
     assert {"subscribed_events", "file_metadata", "extra_data"} <= columns
 
 

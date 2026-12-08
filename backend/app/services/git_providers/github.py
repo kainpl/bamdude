@@ -137,7 +137,7 @@ class GitHubBackend(GitProviderBackend):
                     return {
                         "status": "failed",
                         "message": (
-                            f"Branch '{branch}' not found after creation — possible replication lag. "
+                            f"Branch '{branch}' not found after creation – possible replication lag. "
                             "The next scheduled backup will retry."
                         ),
                     }
@@ -217,7 +217,7 @@ class GitHubBackend(GitProviderBackend):
                     json={"content": base64.b64encode(content_bytes).decode(), "encoding": "base64"},
                 )
                 if blob_response.status_code == 404:
-                    msg = "GitHub API returned 404 for POST /git/blobs — check repository visibility and token scope"
+                    msg = "GitHub API returned 404 for POST /git/blobs – check repository visibility and token scope"
                     logger.warning("push_files %s/%s: %s", owner, repo, msg)
                     return {"status": "failed", "message": msg}
                 if blob_response.status_code != 201:

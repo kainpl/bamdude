@@ -20,7 +20,7 @@ const state: FulfilmentState = {
 };
 
 describe('CloseSuggestionBanner', () => {
-  it('offers to receive, to issue and to close — each through the issue dialog', async () => {
+  it('offers to receive, to issue and to close – each through the issue dialog', async () => {
     const onFulfil = vi.fn();
     render(<CloseSuggestionBanner order={order} state={state} onFulfil={onFulfil} />);
     expect(screen.getByText('Issued 4 of 10 · on the shelf for the order 6')).toBeInTheDocument();
@@ -62,7 +62,7 @@ describe('CloseSuggestionBanner · an order without a customer', () => {
   it('explains what closing to stock does, and says nothing about issuing (WS-13 E3 D04, E04)', () => {
     render(<CloseSuggestionBanner order={order} state={{ ...state, closes_to_stock: true }} onFulfil={() => {}} />);
     const banner = screen.getByTestId('close-suggestion');
-    expect(banner).toHaveTextContent(/No customer — nothing is issued/);
+    expect(banner).toHaveTextContent(/No customer – nothing is issued/);
     expect(banner).toHaveTextContent(/no dispatch note/);
   });
 });

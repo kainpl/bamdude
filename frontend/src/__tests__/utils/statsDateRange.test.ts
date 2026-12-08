@@ -11,7 +11,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { computeDateRange, localToday } from '../../utils/statsDateRange';
 
-describe('computeDateRange — 01:30 local, east of UTC', () => {
+describe('computeDateRange – 01:30 local, east of UTC', () => {
   const saved = process.env.TZ;
   beforeAll(() => {
     // UTC+2 in winter, UTC+3 in summer.

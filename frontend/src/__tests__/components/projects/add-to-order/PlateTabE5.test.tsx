@@ -98,7 +98,7 @@ describe('the one-off tab of «Add to order» (WS-13 E5 E)', () => {
     expect(within(fileRow(/clip\.gcode\.3mf/)).getByText('X1C')).toBeInTheDocument();
     expect(within(fileRow(/box\.3mf/)).getByText('not sliced')).toBeInTheDocument();
     expect(within(fileRow(/box\.3mf/)).getByText('Library')).toBeInTheDocument();
-    expect(within(fileRow(/model\.stl/)).getByText('STL — cannot be added')).toBeInTheDocument();
+    expect(within(fileRow(/model\.stl/)).getByText('STL – cannot be added')).toBeInTheDocument();
     // Sliced without a model: the model is unknown, the file is NOT «not sliced».
     expect(within(fileRow(/^part\.gcode /)).queryByText('not sliced')).not.toBeInTheDocument();
   });
@@ -188,7 +188,7 @@ describe('the one-off tab of «Add to order» (WS-13 E5 E)', () => {
     expect(screen.queryByText(/One-off from plate/)).not.toBeInTheDocument();
   });
 
-  it('V01: plate 2 gone from an answer that keeps plate 1 — nothing chosen, and its return chooses nothing', async () => {
+  it('V01: plate 2 gone from an answer that keeps plate 1 – nothing chosen, and its return chooses nothing', async () => {
     const client = cachedClient();
     client.setQueryData(['library-file-plates', 31], platesOf(31, [plate(1), plate(2)]));
     renderWith(client);
@@ -234,7 +234,7 @@ describe('the one-off tab of «Add to order» (WS-13 E5 E)', () => {
     expect(lines.map((l) => l.kind)).toEqual(['product']);
   });
 
-  it('V01: a failed re-read of the plates keeps the chosen plate — an error is not an empty answer', async () => {
+  it('V01: a failed re-read of the plates keeps the chosen plate – an error is not an empty answer', async () => {
     const client = cachedClient();
     client.setQueryData(['library-file-plates', 31], platesOf(31, [plate(1)]));
     renderWith(client);
@@ -261,7 +261,7 @@ describe('the one-off tab of «Add to order» (WS-13 E5 E)', () => {
     await openFiles();
     fireEvent.click(fileRow(/model\.stl/));
     expect(
-      await screen.findByText('This type of file cannot be added — slice the model and save it as a 3MF.'),
+      await screen.findByText('This type of file cannot be added – slice the model and save it as a 3MF.'),
     ).toBeInTheDocument();
     expect(getPlates).not.toHaveBeenCalled();
   });
@@ -269,7 +269,7 @@ describe('the one-off tab of «Add to order» (WS-13 E5 E)', () => {
   it('an unsliced 3MF is told to be sliced even when its metadata lists plates (R01)', async () => {
     await openFiles();
     fireEvent.click(fileRow(/box\.3mf/));
-    expect(await screen.findByText('The file is not sliced — slice it first.')).toBeInTheDocument();
+    expect(await screen.findByText('The file is not sliced – slice it first.')).toBeInTheDocument();
     expect(getPlates).not.toHaveBeenCalled();
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
   });

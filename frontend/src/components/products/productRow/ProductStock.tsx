@@ -18,7 +18,7 @@ export function ProductStock({
   if (available == null || product.kits_available == null) {
     return (
       <div data-testid="product-stock" className="text-sm text-bambu-gray">
-        —
+        –
       </div>
     );
   }

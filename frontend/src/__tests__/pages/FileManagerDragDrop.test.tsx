@@ -333,7 +333,7 @@ describe.each(['grid', 'list'] as const)('dragging files in the %s view', (viewM
     expect(fileMoves).toEqual([]);
   });
 
-  it('offers that folder to someone who may change products — the server decides', async () => {
+  it('offers that folder to someone who may change products – the server decides', async () => {
     render(<FileManagerPage />);
     const target = await treeRow('Lamp files');
     const dataTransfer = dragOver(await fileItem('a.stl'), target);

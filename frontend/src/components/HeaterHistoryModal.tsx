@@ -248,7 +248,7 @@ export function HeaterHistoryModal({
                 </span>
               )}
               <p className="text-2xl font-bold" style={{ color: KIND_COLORS[kind] }}>
-                {currentValue != null ? `${Math.round(currentValue)}°C` : '—'}
+                {currentValue != null ? `${Math.round(currentValue)}°C` : '–'}
               </p>
               <TrendIcon trend={trend} />
             </div>
@@ -261,19 +261,19 @@ export function HeaterHistoryModal({
           <div className="rounded-lg p-4" style={{ backgroundColor: cardBg }}>
             <p className="text-xs" style={{ color: textSecondary }}>{t('common.average', 'Average')}</p>
             <p className="text-2xl font-bold" style={{ color: textPrimary }}>
-              {series?.avg_value != null ? `${series.avg_value}°C` : '—'}
+              {series?.avg_value != null ? `${series.avg_value}°C` : '–'}
             </p>
           </div>
           <div className="rounded-lg p-4" style={{ backgroundColor: cardBg }}>
             <p className="text-xs" style={{ color: textSecondary }}>{t('common.min', 'Min')}</p>
             <p className="text-2xl font-bold" style={{ color: textPrimary }}>
-              {series?.min_value != null ? `${Math.round(series.min_value)}°C` : '—'}
+              {series?.min_value != null ? `${Math.round(series.min_value)}°C` : '–'}
             </p>
           </div>
           <div className="rounded-lg p-4" style={{ backgroundColor: cardBg }}>
             <p className="text-xs" style={{ color: textSecondary }}>{t('common.max', 'Max')}</p>
             <p className="text-2xl font-bold" style={{ color: textPrimary }}>
-              {series?.max_value != null ? `${Math.round(series.max_value)}°C` : '—'}
+              {series?.max_value != null ? `${Math.round(series.max_value)}°C` : '–'}
             </p>
           </div>
         </div>
@@ -330,7 +330,7 @@ export function HeaterHistoryModal({
                       ),
                     )
                   }
-                  formatter={(value) => (value != null ? `${Math.round(Number(value))}°C` : '—')}
+                  formatter={(value) => (value != null ? `${Math.round(Number(value))}°C` : '–')}
                 />
                 <Legend />
                 <Line

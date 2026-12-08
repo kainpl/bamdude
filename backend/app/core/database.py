@@ -594,7 +594,7 @@ async def _verify_calibration_mode_columns(engine) -> None:
         raise RuntimeError(
             "Startup aborted: print_queue is missing calibration-mode column(s) "
             f"{missing}. Migration m106 (print_queue_calibration_modes) did not apply. "
-            "Refusing to serve with a drifted schema — inspect the _migrations table "
+            "Refusing to serve with a drifted schema – inspect the _migrations table "
             "and re-run migrations before starting."
         )
 

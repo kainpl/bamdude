@@ -34,7 +34,7 @@ def _keys(payload, prefix: str = "") -> set[str]:
 
 def _load(namespace: str, lang: str) -> dict:
     path = DATA_DIR / f"{namespace}_{lang}.json"
-    assert path.exists(), f"{path.name} is missing — en+uk only, and both are required"
+    assert path.exists(), f"{path.name} is missing – en+uk only, and both are required"
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -47,7 +47,7 @@ def test_there_is_at_least_one_namespace_to_check():
 def test_ukrainian_carries_every_english_key(namespace: str):
     en, uk = _keys(_load(namespace, "en")), _keys(_load(namespace, "uk"))
 
-    assert not (en - uk), f"{namespace}: missing from uk — {sorted(en - uk)[:10]}"
+    assert not (en - uk), f"{namespace}: missing from uk – {sorted(en - uk)[:10]}"
 
 
 @pytest.mark.parametrize("namespace", NAMESPACES)
@@ -56,4 +56,4 @@ def test_ukrainian_carries_no_key_english_lacks(namespace: str):
     knows, and the code is written against the English file."""
     en, uk = _keys(_load(namespace, "en")), _keys(_load(namespace, "uk"))
 
-    assert not (uk - en), f"{namespace}: only in uk — {sorted(uk - en)[:10]}"
+    assert not (uk - en), f"{namespace}: only in uk – {sorted(uk - en)[:10]}"

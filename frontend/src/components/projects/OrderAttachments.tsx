@@ -27,7 +27,7 @@ const PICTURE = /\.(png|jpe?g|webp|gif)$/i;
 function extension(attachment: ProjectAttachment): string {
   const name = attachment.original_name || attachment.filename;
   const dot = name.lastIndexOf('.');
-  return dot > 0 ? name.slice(dot + 1).toUpperCase() : '—';
+  return dot > 0 ? name.slice(dot + 1).toUpperCase() : '–';
 }
 
 /**

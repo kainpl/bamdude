@@ -280,7 +280,7 @@ describe('my reports', () => {
     await openPanel(user);
     await user.click(screen.getByText('My reports'));
 
-    await waitFor(() => expect(screen.getByText(/Support pack: not sent — the connection broke/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Support pack: not sent – the connection broke/)).toBeInTheDocument());
     expect(screen.getByText(/Support pack: received \(2(\.0)? KB\)/)).toBeInTheDocument();
     expect(screen.getByText(/Support pack: the relay does not take packs/)).toBeInTheDocument();
 

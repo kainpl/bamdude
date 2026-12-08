@@ -70,7 +70,7 @@ class TestAnIncreaseIsConsumption:
         assert row.weight_used == 180.0
         assert row.percent_used == 18
         assert row.status == AMS_SYNC_STATUS
-        assert row.archive_id is None, "not a print — it must not adopt an archive"
+        assert row.archive_id is None, "not a print – it must not adopt an archive"
         assert row.print_name is None, "there is no print to name; the status carries the meaning"
 
     @pytest.mark.asyncio

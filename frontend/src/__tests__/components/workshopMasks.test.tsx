@@ -9,20 +9,20 @@ import { ProductStock } from '../../components/products/productRow/ProductStock'
 import { ProductStockFact } from '../../components/products/detail/ProductStockFact';
 
 describe('masked figures', () => {
-  it('a product row without the stock read says «—», not 0 finished', () => {
+  it('a product row without the stock read says «–», not 0 finished', () => {
     render(
       <ProductStock product={{ finished_available: null, finished_positions: null, finished_below_min: null, kits_available: null }} />,
     );
-    expect(screen.getByTestId('product-stock')).toHaveTextContent(/^—$/);
+    expect(screen.getByTestId('product-stock')).toHaveTextContent(/^–$/);
   });
 
-  it('a product page without the stock read says «—» for its shelf', () => {
+  it('a product page without the stock read says «–» for its shelf', () => {
     render(
       <ProductStockFact
         product={{ id: 1, finished_available: null, finished_positions: null, finished_below_min: null, kits_available: null }}
       />,
     );
-    expect(screen.getByTestId('product-stock-fact')).toHaveTextContent(/^—$/);
+    expect(screen.getByTestId('product-stock-fact')).toHaveTextContent(/^–$/);
   });
 
   it('with the stock read the figures are the server’s, a zero included', () => {

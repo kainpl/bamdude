@@ -706,7 +706,7 @@ describe('FileManagerModal', () => {
       expect(askedForPerPlateImage).toEqual([]);
     });
 
-    it('speaks the interface language — nothing in the viewer is hard-coded English', async () => {
+    it('speaks the interface language – nothing in the viewer is hard-coded English', async () => {
       // Opened in English (the helper finds the button by its English title),
       // then the language changes under the open viewer.
       await openViewer(['data:image/png;base64,AAAA', null]);

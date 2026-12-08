@@ -438,7 +438,7 @@ export function JournalTable({
                 <td className="p-2">
                   <JournalContext row={row} />
                 </td>
-                <td className="p-2 text-bambu-gray">{row.user?.username ?? '—'}</td>
+                <td className="p-2 text-bambu-gray">{row.user?.username ?? '–'}</td>
               </tr>
             ))}
           </tbody>
@@ -450,7 +450,7 @@ export function JournalTable({
 
 /** The product: a finished row opens its position, a part row its product — by the answer's ids only. */
 function JournalProduct({ row }: { row: StockJournalRow }) {
-  const name = row.product_name ?? '—';
+  const name = row.product_name ?? '–';
   const link = 'hover:underline';
   if (row.book === 'finished' && row.item) {
     return (
@@ -555,7 +555,7 @@ function JournalContext({ row }: { row: StockJournalRow }) {
       </span>
     ) : null,
   ].filter(Boolean);
-  if (bits.length === 0) return <span className="text-bambu-gray">—</span>;
+  if (bits.length === 0) return <span className="text-bambu-gray">–</span>;
   return (
     <span className="flex flex-wrap gap-x-1">
       {bits.map((bit, i) => (

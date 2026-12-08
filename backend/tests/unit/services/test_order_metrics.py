@@ -845,7 +845,7 @@ def test_what_a_line_has_already_banked_is_not_bankable_again():
 
     part = figs[100].parts[0]
     assert (part.surplus, part.already_banked, part.bankable) == (3, 2, 1)
-    assert pf.bankable_surplus == 1, "Σ over the lines and parts — what the button would still move"
+    assert pf.bankable_surplus == 1, "Σ over the lines and parts – what the button would still move"
 
 
 def test_a_surplus_banked_in_full_leaves_nothing_to_bank():

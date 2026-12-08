@@ -223,14 +223,14 @@ describe('CompositionTab', () => {
 
     it('no groups: every order takes every part, and no combinations table', () => {
       render(<Host product={{ ...product, variant_groups: [] }} />);
-      expect(screen.getByText('No variants — every order takes all parts.')).toBeInTheDocument();
+      expect(screen.getByText('No variants – every order takes all parts.')).toBeInTheDocument();
       expect(screen.queryByTestId('product-combinations')).not.toBeInTheDocument();
       expect(api.getProductCombinations).not.toHaveBeenCalled();
     });
   });
 
   describe('D02 printed parts', () => {
-    it('reads the table — no fields', async () => {
+    it('reads the table – no fields', async () => {
       render(<Host />);
       expect(within(row(1)).queryByRole('textbox')).not.toBeInTheDocument();
       expect(within(row(1)).getByText('Body')).toBeInTheDocument();
@@ -279,7 +279,7 @@ describe('CompositionTab', () => {
       expect(within(cells[1]).getByText('in a file you cannot see')).toBeInTheDocument();
     });
 
-    it('sources that read alike — same model, plate and yield from several files — are one chip with the count and the files named', async () => {
+    it('sources that read alike – same model, plate and yield from several files – are one chip with the count and the files named', async () => {
       // Measured on the stand (WS-13 E9 runner): 39 sliced files gave a part 27 identical chips.
       const same = (plate_id: number, filename: string) => ({
         ...sources.parts[0].sources[0],
@@ -307,7 +307,7 @@ describe('CompositionTab', () => {
 
     it('a part no plate gives: the amber hint', async () => {
       render(<Host />);
-      expect(await within(row(3)).findByText('no plate — link or slice a file')).toBeInTheDocument();
+      expect(await within(row(3)).findByText('no plate – link or slice a file')).toBeInTheDocument();
     });
 
     it('sources reading: «…» in the cells; failed: a note with a retry above, the table stays', async () => {
@@ -329,15 +329,15 @@ describe('CompositionTab', () => {
   });
 
   describe('D03 purchased parts', () => {
-    it('price in the farm’s currency, a link to buy in a new tab, remarks; «—» for what is missing', async () => {
+    it('price in the farm’s currency, a link to buy in a new tab, remarks; «–» for what is missing', async () => {
       render(<Host />);
       await waitFor(() => expect(within(row(4)).getByTestId('part-price')).toHaveTextContent('€0.50'));
       const link = within(row(4)).getByRole('link', { name: /link/ });
       expect(link).toHaveAttribute('href', 'https://shop.example/m');
       expect(link).toHaveAttribute('target', '_blank');
       expect(within(row(4)).getByText('N52')).toBeInTheDocument();
-      expect(within(row(5)).getByTestId('part-price')).toHaveTextContent('—');
-      expect(within(row(5)).getByTestId('part-url')).toHaveTextContent('—');
+      expect(within(row(5)).getByTestId('part-price')).toHaveTextContent('–');
+      expect(within(row(5)).getByTestId('part-url')).toHaveTextContent('–');
     });
 
     it('none: says so', () => {
@@ -420,7 +420,7 @@ describe('CompositionTab', () => {
       expect(dialog).toHaveTextContent(
         '“Body” leaves the product’s composition with the history of its movements on the shelf; saved order and stock lines will no longer contain this part. The next file sync creates it again if the object is on a plate.',
       );
-      expect(dialog).toHaveTextContent('On the shelf now: 3 pcs — they go with the history; no write-off movement is recorded.');
+      expect(dialog).toHaveTextContent('On the shelf now: 3 pcs – they go with the history; no write-off movement is recorded.');
     });
 
     it('«Delete» of a printed part with nothing on the shelf still says its history goes', async () => {

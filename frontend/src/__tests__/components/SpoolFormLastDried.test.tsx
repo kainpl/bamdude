@@ -85,7 +85,7 @@ const save = async () => {
   return vi.mocked(api.updateSpool).mock.calls[0][1] as Record<string, unknown>;
 };
 
-describe('SpoolFormModal — last dried', () => {
+describe('SpoolFormModal – last dried', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('shows the stored moment in the browser\'s own time and explains where it comes from', async () => {

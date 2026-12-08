@@ -136,7 +136,7 @@ async def _reset_password(username: str, generate: bool, clear_2fa: bool) -> int
             return 2
         if getattr(user, "auth_source", "local") == "ldap":
             print(
-                f"{user.username} authenticates against LDAP — its password lives on the "
+                f"{user.username} authenticates against LDAP – its password lives on the "
                 "directory server, and setting one here would change nothing.",
                 file=sys.stderr,
             )
@@ -207,7 +207,7 @@ async def _init_embedded_pg() -> int:
     from backend.app.services import embedded_postgres as ep
 
     if not settings.embedded_postgres:
-        print("DATABASE_URL is not 'embedded' — nothing to initialise.", file=sys.stderr)
+        print("DATABASE_URL is not 'embedded' – nothing to initialise.", file=sys.stderr)
         return 2
 
     ep._refuse_other_major()
@@ -241,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     reset_pw.add_argument(
         "--clear-2fa",
         action="store_true",
-        help="Also remove TOTP, e-mail OTP and backup codes — for when the second factor is lost too.",
+        help="Also remove TOTP, e-mail OTP and backup codes – for when the second factor is lost too.",
     )
     sub.add_parser(
         "init_embedded_pg",

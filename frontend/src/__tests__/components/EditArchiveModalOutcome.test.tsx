@@ -46,7 +46,7 @@ function open(overrides: Partial<Archive> = {}) {
   return render(<EditArchiveModal archive={{ ...base, ...overrides } as Archive} onClose={vi.fn()} existingTags={['x']} />);
 }
 
-describe('EditArchiveModal — result not checked', () => {
+describe('EditArchiveModal – result not checked', () => {
   beforeEach(() => {
     patched.length = 0;
     marked.length = 0;

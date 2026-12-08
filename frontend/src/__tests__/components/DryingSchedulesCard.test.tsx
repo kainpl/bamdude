@@ -43,7 +43,7 @@ describe('DryingSchedulesCard', () => {
   });
 });
 
-describe('DryingSchedulesCard — permissions and the farm clock', () => {
+describe('DryingSchedulesCard – permissions and the farm clock', () => {
   it('a viewer sees the table without controls', async () => {
     server.use(
       http.get('/api/v1/auth/me', () =>

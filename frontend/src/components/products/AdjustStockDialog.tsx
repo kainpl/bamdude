@@ -136,7 +136,7 @@ export function AdjustStockDialog({ productId, productName, initialPartId, onClo
       ? '…'
       : next != null && balance
         ? below
-          ? `${t('stock.adjust.projection', { now: balance.balance, next })} — ${t('stock.adjust.belowZero')}`
+          ? `${t('stock.adjust.projection', { now: balance.balance, next })} – ${t('stock.adjust.belowZero')}`
           : t('stock.adjust.projection', { now: balance.balance, next })
         : '';
     projection = (

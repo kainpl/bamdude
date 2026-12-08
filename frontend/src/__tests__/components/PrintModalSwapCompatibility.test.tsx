@@ -417,7 +417,7 @@ describe('one active read, never another source’s cache', () => {
 });
 
 describe('a silent member of a grouped run', () => {
-  it('does not send itself over an unknown source with swap macros requested — it asks', async () => {
+  it('does not send itself over an unknown source with swap macros requested – it asks', async () => {
     sources({ archive: UNKNOWN });
     const onAutoSubmitRefused = vi.fn();
     addToQueue({ archiveId: 1, autoSubmitWhenUnambiguous: true, onAutoSubmitRefused });

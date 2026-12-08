@@ -95,7 +95,7 @@ describe('ImagePreviewModal', () => {
     expect(screen.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
   });
 
-  it('zooms with + and −, resets with 0 — and leaves the browser its own Ctrl shortcuts', () => {
+  it('zooms with + and −, resets with 0 – and leaves the browser its own Ctrl shortcuts', () => {
     show();
 
     fireEvent.keyDown(window, { key: '+' });
@@ -168,7 +168,7 @@ describe('ImagePreviewModal', () => {
     pointer('pointerup', 2, 550, 300);
   });
 
-  it('closes on Escape, on its X and on a click on the ground — not on a click on the picture or after a drag', () => {
+  it('closes on Escape, on its X and on a click on the ground – not on a click on the picture or after a drag', () => {
     const { onClose } = show();
 
     fireEvent.click(picture());

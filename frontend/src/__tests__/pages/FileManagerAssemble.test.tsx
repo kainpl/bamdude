@@ -49,7 +49,7 @@ const FILES = [
   file(1, 'jar.stl', 'stl'),
   file(2, 'lid.obj', 'obj'),
   file(3, 'old.3mf', '3mf'),
-  file(4, 'jars — X1C.3mf', '3mf', { can_relayout: true, source_type: 'assembled' }),
+  file(4, 'jars – X1C.3mf', '3mf', { can_relayout: true, source_type: 'assembled' }),
   file(5, 'bracket.step', 'step'),
   file(6, 'clamp.stp', 'stp'),
 ];
@@ -69,7 +69,7 @@ function cardOf(name: string): HTMLElement {
   return screen.getByText(name).closest('.group') as HTMLElement;
 }
 
-describe('FileManagerPage — "Assemble project"', () => {
+describe('FileManagerPage – "Assemble project"', () => {
   beforeEach(() => {
     localStorage.clear();
     auth.granted = new Set([...BASE, 'library:upload']);
@@ -177,7 +177,7 @@ describe('FileManagerPage — "Assemble project"', () => {
     expect(screen.queryByRole('button', { name: 'Assemble project' })).not.toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
 
-    fireEvent.click(within(cardOf('jars — X1C.3mf')).getByRole('button', { name: 'File actions' }));
+    fireEvent.click(within(cardOf('jars – X1C.3mf')).getByRole('button', { name: 'File actions' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Re-layout' }));
     expect(await screen.findByRole('dialog', { name: 'Re-layout project' })).toBeInTheDocument();
   });
@@ -185,8 +185,8 @@ describe('FileManagerPage — "Assemble project"', () => {
   it('does not offer "Re-layout" without the right to upload', async () => {
     auth.granted = new Set(BASE);
     show('');
-    await screen.findByText('jars — X1C.3mf');
-    fireEvent.click(within(cardOf('jars — X1C.3mf')).getByRole('button', { name: 'File actions' }));
+    await screen.findByText('jars – X1C.3mf');
+    fireEvent.click(within(cardOf('jars – X1C.3mf')).getByRole('button', { name: 'File actions' }));
     await screen.findByRole('button', { name: /Download/ });
     expect(screen.queryByRole('button', { name: 'Re-layout' })).not.toBeInTheDocument();
   });
@@ -194,7 +194,7 @@ describe('FileManagerPage — "Assemble project"', () => {
   it('offers "Re-layout" from the list row’s menu too', async () => {
     localStorage.setItem('library-view-mode', 'list');
     show('');
-    const row = (await screen.findByText('jars — X1C.3mf')).closest('[data-file-row]') as HTMLElement;
+    const row = (await screen.findByText('jars – X1C.3mf')).closest('[data-file-row]') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: 'File actions' }));
     expect(await screen.findByRole('button', { name: 'Re-layout' })).toBeInTheDocument();
   });

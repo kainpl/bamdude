@@ -67,7 +67,7 @@ describe('SlotPicker', () => {
     expect(within(button).queryByTestId('filament-swatch')).toBeNull();
   });
 
-  it('the open list gives every slot a swatch, its hex and its text — and marks the exact match', () => {
+  it('the open list gives every slot a swatch, its hex and its text – and marks the exact match', () => {
     const { button } = setup(0);
     fireEvent.click(button);
     const list = screen.getByRole('listbox', { name: 'Slot for PLA' });
@@ -127,7 +127,7 @@ describe('SlotPicker', () => {
     expect(button).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('Escape closes the list only — the dialog under it never sees the key', () => {
+  it('Escape closes the list only – the dialog under it never sees the key', () => {
     const { button, onChange } = setup(0);
     const dialogEscape = vi.fn(); // modalStack listens on window
     window.addEventListener('keydown', dialogEscape);

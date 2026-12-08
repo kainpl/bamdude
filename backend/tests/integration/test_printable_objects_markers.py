@@ -101,4 +101,4 @@ async def test_skipped_state_survives_alongside_the_marker(monkeypatch, db_sessi
     by_id = {o["id"]: o for o in payload["objects"]}
     assert by_id[1]["skipped"] is True
     assert by_id[2]["skipped"] is False
-    assert by_id[1]["marker"], "a skipped object still needs a position — it stays on the plate picture"
+    assert by_id[1]["marker"], "a skipped object still needs a position – it stays on the plate picture"

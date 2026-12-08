@@ -170,7 +170,7 @@ def _write_conf() -> None:
     (pgdata / _CONF_NAME).write_text(
         "\n".join(
             [
-                "# Written by BamDude on every start — do not edit, it is overwritten.",
+                "# Written by BamDude on every start – do not edit, it is overwritten.",
                 f"listen_addresses = '{PG_HOST}'",
                 f"port = {settings.embedded_pg_port}",
                 # TCP only, on every platform: the URL in core/config.py is the

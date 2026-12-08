@@ -224,7 +224,7 @@ async def _screen(printer_id: int, offset: int, lang: str) -> tuple[str, InlineK
     lines.append("")
     for obj in page:
         mark = "\U0001f6ab" if obj["skipped"] else "•"
-        lines.append(f"{mark} *{obj['id']}* — {escape_md(_label(obj))}")
+        lines.append(f"{mark} *{obj['id']}* – {escape_md(_label(obj))}")
 
     rows: list[list[InlineKeyboardButton]] = []
     for start in range(0, len(page), BUTTONS_PER_ROW):
@@ -365,7 +365,7 @@ async def cb_pick(callback: CallbackQuery, tg_chat: TelegramChat | None = None) 
         [
             f"✂️ *{escape_md(t(lang, NS, 'skip_objects.confirm_title'))}*",
             "",
-            f"*{object_id}* — {escape_md(name)}",
+            f"*{object_id}* – {escape_md(name)}",
             "",
             escape_md(t(lang, NS, "skip_objects.confirm_irreversible")),
         ]

@@ -65,7 +65,7 @@ describe('ProductsPage', () => {
     expect(within(header).getByRole('heading', { level: 1 })).toBeInTheDocument();
   });
 
-  it('draws no section tabs — the sidebar carries them', async () => {
+  it('draws no section tabs – the sidebar carries them', async () => {
     vi.spyOn(api, 'getProductsPaged').mockResolvedValue(pageOf(rows));
     render(<ProductsPage />);
     await screen.findByTestId('list-page-header');
@@ -180,7 +180,7 @@ describe('ProductsPage', () => {
     expect(screen.getByText('Flask')).toBeInTheDocument();
   });
 
-  it('sorts from the toolbar too — every key the server knows, both ways', async () => {
+  it('sorts from the toolbar too – every key the server knows, both ways', async () => {
     localStorage.setItem('bamdude-products-view', 'cards'); // a test about the cards (WS-13 E2 B05)
     const get = vi.spyOn(api, 'getProductsPaged').mockResolvedValue(pageOf(rows));
     render(<ProductsPage />);
@@ -218,7 +218,7 @@ describe('ProductsPage', () => {
     await waitFor(() => expect(screen.getByTestId('list-body')).toHaveAttribute('aria-busy', 'false'));
   });
 
-  it('with the catalog toggle off and nothing at all, it says the catalog is empty — not «nothing matches»', async () => {
+  it('with the catalog toggle off and nothing at all, it says the catalog is empty – not «nothing matches»', async () => {
     window.history.pushState({}, '', '/products?catalog=0');
     vi.spyOn(api, 'getProductsPaged').mockResolvedValue(pageOf([]));
     render(<ProductsPage />);
@@ -250,7 +250,7 @@ describe('ProductsPage', () => {
   });
 });
 
-describe('ProductsPage — the catalog (spec workshop-product-catalog)', () => {
+describe('ProductsPage – the catalog (spec workshop-product-catalog)', () => {
   const envelope = (items: unknown[]) => ({
     ...pageOf(items),
     categories: [{ id: 3, name: 'Hooks', count: 2 }],
@@ -330,7 +330,7 @@ describe('ProductsPage — the catalog (spec workshop-product-catalog)', () => {
     const table = await screen.findByRole('table');
     const identities = within(table).getAllByTestId('product-identity');
     expect(identities[0]).toHaveTextContent('PR-0001 · LMP-1 2 · Hooks');
-    expect(identities[1]).toHaveTextContent('PR-0002 · — · no category');
+    expect(identities[1]).toHaveTextContent('PR-0002 · – · no category');
     expect(within(table).getByText('Draft')).toBeInTheDocument();
     // Ready, but it lost its plates since: said, not silently demoted.
     expect(within(table).getByText('Incomplete')).toBeInTheDocument();
@@ -351,7 +351,7 @@ describe('ProductsPage — the catalog (spec workshop-product-catalog)', () => {
 
 // WS-13 E8 C: the page of the mockup — heading, the wide search, the row of filters,
 // the categories and the results line, and every state of the read.
-describe('ProductsPage — the mockup page (WS-13 E8 C)', () => {
+describe('ProductsPage – the mockup page (WS-13 E8 C)', () => {
   const FOLLOWING = Node.DOCUMENT_POSITION_FOLLOWING;
 
   beforeEach(() => {
@@ -378,11 +378,11 @@ describe('ProductsPage — the mockup page (WS-13 E8 C)', () => {
     expect(header).toHaveTextContent('104 products in the catalog · search by name, SKU, part, file or parameters');
   });
 
-  it('C01 a failed first read puts «—» where the figure goes', async () => {
+  it('C01 a failed first read puts «–» where the figure goes', async () => {
     vi.spyOn(api, 'getProductsPaged').mockRejectedValue(new Error('down'));
     render(<ProductsPage />);
     expect(await screen.findByRole('alert')).toBeInTheDocument();
-    expect(screen.getByTestId('list-page-header')).toHaveTextContent('— products in the catalog · search by name');
+    expect(screen.getByTestId('list-page-header')).toHaveTextContent('– products in the catalog · search by name');
   });
 
   it('C02 the search is its own wide row, above the filters, the categories and the results', async () => {
@@ -496,7 +496,7 @@ describe('ProductsPage — the mockup page (WS-13 E8 C)', () => {
     expect(within(heading).getByTestId('results-count')).toHaveTextContent('0');
   });
 
-  it('C08 the first read draws the skeleton of the view — never «No products yet»', async () => {
+  it('C08 the first read draws the skeleton of the view – never «No products yet»', async () => {
     vi.spyOn(api, 'getProductsPaged').mockImplementation(() => new Promise(() => {}));
     render(<ProductsPage />);
     const skeleton = await screen.findByTestId('products-skeleton');
@@ -505,14 +505,14 @@ describe('ProductsPage — the mockup page (WS-13 E8 C)', () => {
     expect(within(screen.getByRole('heading', { level: 3 })).getByTestId('results-count')).toHaveTextContent('…');
   });
 
-  it('C08 a failed key is an alert with a retry of the same key — the URL does not move', async () => {
+  it('C08 a failed key is an alert with a retry of the same key – the URL does not move', async () => {
     window.history.pushState({}, '', '/products?q=lid');
     const get = vi.spyOn(api, 'getProductsPaged').mockRejectedValue(new Error('down'));
     render(<ProductsPage />);
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Could not load the products');
     expect(screen.queryByText('Nothing found')).not.toBeInTheDocument();
-    expect(within(screen.getByRole('heading', { level: 3 })).getByTestId('results-count')).toHaveTextContent('—');
+    expect(within(screen.getByRole('heading', { level: 3 })).getByTestId('results-count')).toHaveTextContent('–');
     get.mockResolvedValue(pageOf(rows));
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Flask')).toBeInTheDocument();
@@ -554,7 +554,7 @@ describe('ProductsPage — the mockup page (WS-13 E8 C)', () => {
 
 
 // WS-13 E8 D03 (R05): every sort key stays; a key no header carries is named above the table.
-describe('ProductsPage — sorting beyond the headers (WS-13 E8 D03)', () => {
+describe('ProductsPage – sorting beyond the headers (WS-13 E8 D03)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
@@ -619,7 +619,7 @@ describe('ProductsPage — sorting beyond the headers (WS-13 E8 D03)', () => {
 });
 
 // Final review M8: an unknown key in the URL sorts by name on the server — the page says so.
-describe('ProductsPage — an unknown sort key', () => {
+describe('ProductsPage – an unknown sort key', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
@@ -645,7 +645,7 @@ describe('ProductsPage — an unknown sort key', () => {
 
 // Codex E8-V03: a readiness or stock the closed sets do not know filters nothing and is never sent
 // (C04) — but it is in the address, so Reset can take it away, alone or together, in one write.
-describe('ProductsPage — unknown readiness and stock', () => {
+describe('ProductsPage – unknown readiness and stock', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();

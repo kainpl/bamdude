@@ -330,7 +330,7 @@ class TestProbe:
         assert (case_folding.pg_native_folds, case_folding.pg_fold_collation) == (False, "pg_c_utf8")
         assert "could not finish cleanly" in caplog.text and "pg_c_utf8" in caplog.text
         assert "folds ASCII only" not in caplog.text
-        assert not [r for r in caplog.records if r.levelno >= logging.WARNING], "folding is engaged — not a warning"
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING], "folding is engaged – not a warning"
 
     @pytest.mark.asyncio
     async def test_a_failure_after_the_answer_never_claims_the_database_folds(self, caplog):
@@ -678,7 +678,7 @@ async def test_an_index_query_whose_savepoint_fails_on_release_also_falls_back(m
     with caplog.at_level(logging.WARNING, logger="backend.app.api.routes.archives"):
         assert await archives_route.search_archives(q="лампа", db=db, auth_result=(None, True)) == []
 
-    assert db.nested_exits == [None], "the SELECT itself did not raise — leaving the block did"
+    assert db.nested_exits == [None], "the SELECT itself did not raise – leaving the block did"
     assert "falling back to LIKE search" in caplog.text
     assert len(db.statements) == 2, db.statements
     assert "archive_fts" in db.statements[0]

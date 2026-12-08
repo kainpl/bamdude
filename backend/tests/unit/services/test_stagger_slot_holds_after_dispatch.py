@@ -118,7 +118,7 @@ class TestTheSlotStillEndsWhenItShould:
 
         _cleanup(scheduler, {1: "RUNNING"})
 
-        assert len(scheduler._stagger_slots) == 1, "temp_reached_at is still None — still heating"
+        assert len(scheduler._stagger_slots) == 1, "temp_reached_at is still None – still heating"
 
     def test_an_idle_printer_keeps_its_slot(self, scheduler):
         """IDLE was already on the keep list and stays there: a printer that has

@@ -183,7 +183,7 @@ function setupHandlers(spools: unknown[] = [MOCK_SPOOL]) {
   );
 }
 
-describe('InventoryPage — copy button', () => {
+describe('InventoryPage – copy button', () => {
   beforeEach(() => {
     setupHandlers();
   });

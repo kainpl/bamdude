@@ -77,7 +77,7 @@ describe('OrderFigures · eight tiles', () => {
     unmount();
 
     mount(makeFigures({ total_cost: 0, procurement_known_cost: 0, procurement_partial: true, procurement_cost: null, cost_with_procurement: null }));
-    expect(tile('cost')).toHaveTextContent('—');
+    expect(tile('cost')).toHaveTextContent('–');
   });
 });
 
@@ -86,10 +86,10 @@ describe('OrderFigures · «Ready ≈»', () => {
 
   it('has no date for a closed order', () => {
     mount(makeFigures(), { kind: 'closed' });
-    expect(ready()).toHaveTextContent('Ready ≈—');
+    expect(ready()).toHaveTextContent('Ready ≈–');
   });
 
-  it('says «all covered» by COVERAGE, whatever the stage — a manual QC with work left shows a date (E01)', () => {
+  it('says «all covered» by COVERAGE, whatever the stage – a manual QC with work left shows a date (E01)', () => {
     const { unmount } = mount(makeFigures({ remaining: 0 }), withData());
     expect(within(ready()).getByText('all covered')).toBeInTheDocument();
     unmount();
@@ -111,7 +111,7 @@ describe('OrderFigures · «Ready ≈»', () => {
     expect(ready()).toHaveTextContent('…');
     unmount();
     mount(makeFigures(), { kind: 'error' });
-    expect(ready()).toHaveTextContent('Ready ≈—');
+    expect(ready()).toHaveTextContent('Ready ≈–');
   });
 
   it('reds a date past the deadline and marks an incomplete estimate by more than colour', () => {
@@ -126,7 +126,7 @@ describe('OrderFigures · «Ready ≈»', () => {
 
   it('writes a dash when the forecast has no date', () => {
     mount(makeFigures(), withData({ now_eta: null }));
-    expect(ready()).toHaveTextContent('Ready ≈—');
+    expect(ready()).toHaveTextContent('Ready ≈–');
   });
 });
 

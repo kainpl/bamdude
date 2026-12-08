@@ -1258,7 +1258,7 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
                   <p className="text-sm text-bambu-gray">
                     {t(
                       'settings.slowQueryMsDescription',
-                      'Log a warning for any database statement slower than this. 0 turns it off. The log records the statement text only — never the values bound to it.',
+                      'Log a warning for any database statement slower than this. 0 turns it off. The log records the statement text only – never the values bound to it.',
                     )}
                   </p>
                 </div>

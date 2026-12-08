@@ -58,7 +58,7 @@ describe('formatSpoolDisplayName', () => {
     expect(formatSpoolDisplayName(makeSpool(), DEFAULT_SPOOL_DISPLAY_TEMPLATE)).toBe('SUNLU PETG Black');
   });
 
-  it('names the subtype by default — PLA and PLA Matte are different filaments (audit D3)', () => {
+  it('names the subtype by default – PLA and PLA Matte are different filaments (audit D3)', () => {
     expect(DEFAULT_SPOOL_DISPLAY_TEMPLATE).toBe('{brand} {material} {subtype} {color_name}');
     expect(formatSpoolDisplayName(makeSpool({ subtype: 'Matte' }), null)).toBe('SUNLU PETG Matte Black');
   });

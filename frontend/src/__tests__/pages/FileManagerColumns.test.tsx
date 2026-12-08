@@ -330,7 +330,7 @@ describe('a column’s files', () => {
 
     const toggle = await screen.findByRole('button', { name: 'This folder and subfolders' });
     expect(toggle).toBeDisabled();
-    expect(toggle).toHaveAttribute('data-hint', 'Columns show one folder each — a search here does not reach into subfolders.');
+    expect(toggle).toHaveAttribute('data-hint', 'Columns show one folder each – a search here does not reach into subfolders.');
   });
 
   it('say when a folder is empty, and while they load', async () => {
@@ -599,7 +599,7 @@ describe('on a phone', () => {
     window.matchMedia = original;
   });
 
-  it('shows one column — the open folder — with a way back up', async () => {
+  it('shows one column – the open folder – with a way back up', async () => {
     open('/files?folder=2');
 
     await option('Beta', 'beta.stl');

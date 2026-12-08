@@ -23,7 +23,7 @@ export function OrderDue({
   if (!order.due_date) {
     return (
       <span data-testid={testId} className="text-bambu-gray">
-        —
+        –
       </span>
     );
   }

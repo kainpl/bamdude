@@ -126,7 +126,7 @@ describe('autoFeasibility reads the preview three-valued', () => {
     expect(verdict.state).toBe('unknown');
   });
 
-  it('⚠️ does not block when something is merely unknown — zero compatible is not proof', () => {
+  it('⚠️ does not block when something is merely unknown – zero compatible is not proof', () => {
     const verdict = autoFeasibility(
       preview([group({ incompatible: 1, unknown: 1, total: 2, reasons: refused })]),
     );

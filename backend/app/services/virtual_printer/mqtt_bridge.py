@@ -439,7 +439,7 @@ class MQTTBridge:
             if not vp_ip or vp_ip in ("0.0.0.0", "", None):  # nosec B104
                 _log_not_armed(
                     f"no host interface shares a subnet with printer IP {target_ip} "
-                    f"(and VP bind_address is 0.0.0.0/empty) — set {ADVERTISE_ADDRESS_ENV} "
+                    f"(and VP bind_address is 0.0.0.0/empty) – set {ADVERTISE_ADDRESS_ENV} "
                     "to the address slicers reach BamDude on if this host is NAT'd"
                 )
             else:

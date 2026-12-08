@@ -1189,7 +1189,7 @@ async def _twin_plate(db, product, *, filename, model, seconds):
 
 async def _name_the_catalog_file_a_model(db, file, model):
     write_routing_3mf(Path(file.file_path), {1: [{"id": 1, "type": "PETG", "used_g": "1"}]}, model=model)
-    """``file_metadata`` is a JSON column — mutating the dict in place is not a
+    """``file_metadata`` is a JSON column – mutating the dict in place is not a
     change SQLAlchemy sees, so the whole value is replaced."""
     meta = dict(file.file_metadata or {})
     meta["sliced_for_model"] = model
@@ -2010,7 +2010,7 @@ async def test_the_plan_loads_every_products_recipes_in_one_batch(
 
     monkeypatch.setattr(plan_engine, "recipes_for_products", counting)
     assert not hasattr(plan_engine, "recipes_for_product"), (
-        "the engine holds the batch only — a per-product name here is the N+1 growing back"
+        "the engine holds the batch only – a per-product name here is the N+1 growing back"
     )
 
     with counting_statements(test_engine, match="library_files") as seen:
@@ -2048,7 +2048,7 @@ async def test_enqueue_loads_the_products_and_their_recipes_once_for_the_whole_c
 
     monkeypatch.setattr(projects_routes, "recipes_for_products", counting)
     assert not hasattr(projects_routes, "recipes_for_product"), (
-        "the handler holds the batch only — a per-product name here is the N+1 growing back"
+        "the handler holds the batch only – a per-product name here is the N+1 growing back"
     )
 
     with counting_statements(test_engine, match="FROM products") as products_seen:

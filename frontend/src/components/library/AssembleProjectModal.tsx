@@ -220,7 +220,7 @@ function TargetEditor({
       <div className="flex items-center justify-between">
         <span className="text-sm text-white">
           {t('fileManager.assemble.targetTitle', { number: index + 1 })}
-          {info.data?.model ? <span className="text-bambu-gray"> — {info.data.model}</span> : null}
+          {info.data?.model ? <span className="text-bambu-gray"> – {info.data.model}</span> : null}
         </span>
         {removable && (
           <button
@@ -447,7 +447,7 @@ function PrinterSummary({
         ) : (
           <XCircle className="w-4 h-4 text-red-400 shrink-0" />
         )}
-        <span>{row.model ? `${row.model} — ${row.label}` : row.label}</span>
+        <span>{row.model ? `${row.model} – ${row.label}` : row.label}</span>
       </div>
       {!good && (
         <div className="text-sm text-red-300">
@@ -459,7 +459,7 @@ function PrinterSummary({
             <ul className="list-disc ml-5 mt-1">
               {row.parts.map((part) => (
                 <li key={part.index}>
-                  {part.name} — {reasonText(t, part.reason)}
+                  {part.name} – {reasonText(t, part.reason)}
                 </li>
               ))}
             </ul>
@@ -521,7 +521,7 @@ function PrinterSummary({
                 {Object.entries(plate.counts).map(([part, copies]) => (
                   <span key={part} className="block">
                     {plate.fill
-                      ? `${partNames[Number(part)] ?? part} — ${t('fileManager.assemble.perPlate', { count: copies })}`
+                      ? `${partNames[Number(part)] ?? part} – ${t('fileManager.assemble.perPlate', { count: copies })}`
                       : `${partNames[Number(part)] ?? part} × ${copies}`}
                   </span>
                 ))}
@@ -817,7 +817,7 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
               <ul className="list-disc ml-5 mt-1">
                 {result.parts.map((part) => (
                   <li key={part.index}>
-                    {part.name} — {reasonText(t, part.reason)}
+                    {part.name} – {reasonText(t, part.reason)}
                   </li>
                 ))}
               </ul>

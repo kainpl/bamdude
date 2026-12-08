@@ -111,11 +111,11 @@ pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 _JWT_SECRET_MIN_LEN = 32
 """Minimum length (characters) for an HS256 signing secret.
 
-HS256 is HMAC-SHA256 — RFC 7518 §3.2 mandates a key at least as long as
+HS256 is HMAC-SHA256 – RFC 7518 §3.2 mandates a key at least as long as
 the hash output (256 bits = 32 bytes). Below that the JWT signature
 collapses to brute-force territory, which is what PYSEC-2025-183 /
 CVE-2025-45768 flags pyjwt for (the CVE is disputed and the supplier
-correctly places the responsibility on the application — that's here).
+correctly places the responsibility on the application – that's here).
 
 Applied to both code paths:
 

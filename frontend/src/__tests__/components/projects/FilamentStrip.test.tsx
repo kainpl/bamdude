@@ -62,9 +62,9 @@ describe('FilamentStrip', () => {
     );
     render(<FilamentStrip />);
     const chips = within(await loaded()).getAllByTestId(/^filament-chip-/);
-    expect(chips[0]).toHaveTextContent('need — / have —');
+    expect(chips[0]).toHaveTextContent('need – / have –');
     expect(chips[1]).toHaveTextContent('need ≥ 300g');
-    expect(screen.getByText('The shelf could not be read — showing the need only')).toBeInTheDocument();
+    expect(screen.getByText('The shelf could not be read – showing the need only')).toBeInTheDocument();
     expect(screen.getByText('3 more prints without an estimate')).toBeInTheDocument();
   });
 
@@ -81,7 +81,7 @@ describe('FilamentStrip', () => {
     expect(within(panel).getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('draws a swatch only for a colour it can name as a hex — never an invented one', async () => {
+  it('draws a swatch only for a colour it can name as a hex – never an invented one', async () => {
     setColorCatalog({ '00ae42': 'Bambu Green' });
     vi.spyOn(api, 'getOrdersFilament').mockResolvedValue(
       farm({ rows: [r({ colour: '#ff0000' }), r({ material: 'PETG', colour: 'bambu green' }), r({ material: 'ABS', colour: 'чорний' })] }),

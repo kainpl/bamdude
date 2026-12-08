@@ -67,7 +67,7 @@ describe('OrderCoverDialog', () => {
     await waitFor(() => expect(upload).toHaveBeenCalledWith(1, file));
   });
 
-  it('asks before removing a cover, naming the order and what goes (E13 E01); none to remove — no offer', async () => {
+  it('asks before removing a cover, naming the order and what goes (E13 E01); none to remove – no offer', async () => {
     const remove = vi.spyOn(api, 'deleteProjectCoverImage').mockResolvedValue({} as never);
     const { unmount } = render(<OrderCoverDialog order={withCover} onClose={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));

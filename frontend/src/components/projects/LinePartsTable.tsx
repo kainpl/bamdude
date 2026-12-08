@@ -70,7 +70,7 @@ export function LinePartsTable({
             </td>
             <td className={`${CELL} tabular-nums`}>
               {!perUnit ? (
-                <span className="text-bambu-gray">—</span>
+                <span className="text-bambu-gray">–</span>
               ) : part.qty_per_unit === 0 ? (
                 <span className="text-xs text-bambu-gray">{t('orders.parts.outOfKit')}</span>
               ) : (

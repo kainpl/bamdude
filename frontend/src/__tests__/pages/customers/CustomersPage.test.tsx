@@ -166,7 +166,7 @@ describe('CustomersPage', () => {
       expect(screen.queryByText('No customers yet')).not.toBeInTheDocument();
     });
 
-    it('a failed read is an alert with a retry — never «No customers yet»', async () => {
+    it('a failed read is an alert with a retry – never «No customers yet»', async () => {
       const get = vi
         .spyOn(api, 'getCustomersPaged')
         .mockRejectedValueOnce(new Error('HTTP 500'))
@@ -354,7 +354,7 @@ describe('CustomersPage', () => {
     expect(within(header).getByRole('heading', { level: 1 })).toBeInTheDocument();
   });
 
-  it('draws no section tabs — the sidebar carries them', async () => {
+  it('draws no section tabs – the sidebar carries them', async () => {
     vi.spyOn(api, 'getCustomersPaged').mockResolvedValue(pageOf(customers));
     window.history.pushState({}, '', '/customers');
     render(<CustomersPage />);
@@ -426,7 +426,7 @@ describe('CustomersPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save customer' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith({ name: 'Bob', kind: 'company', notes: null, contacts: [] }));
   });
-  it('in cards, sorts from the toolbar — the key and both directions', async () => {
+  it('in cards, sorts from the toolbar – the key and both directions', async () => {
     localStorage.setItem('bamdude-customers-view', 'cards');
     const get = vi.spyOn(api, 'getCustomersPaged').mockResolvedValue(pageOf(customers));
     window.history.pushState({}, '', '/customers');

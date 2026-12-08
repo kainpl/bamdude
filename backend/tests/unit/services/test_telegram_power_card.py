@@ -164,7 +164,7 @@ async def test_stale_reading_reads_dash_and_offers_power_on(printer, smart_plug_
 
     text, rows = await _card(p["id"], Chat())
 
-    assert "🔌 Power: —" in text
+    assert "🔌 Power: –" in text
     assert rows[0] == [f"power:on:{p['id']}:{mains.id}"]
 
 
@@ -307,5 +307,5 @@ async def test_power_on_from_the_card_ends_on_the_screen(printer, smart_plug_fac
     assert door.await_args.args[2] == "on"
     callback.answer.assert_awaited_once_with("Turned on")
     text = callback.message.edit_text.await_args.args[0]
-    assert text.startswith("🔌 *X1C\\-03* — plugs & sensors")
+    assert text.startswith("🔌 *X1C\\-03* – plugs & sensors")
     assert "⚡ Mains · ON · 9 W" in text

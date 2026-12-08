@@ -32,7 +32,7 @@ describe('the Safari 16.0 baseline', () => {
     expect(offenders.map((path) => relative(SRC, path))).toEqual([]);
   });
 
-  it('nothing imports remark-gfm — its autolink extension carries a lookbehind', () => {
+  it('nothing imports remark-gfm – its autolink extension carries a lookbehind', () => {
     const offenders = sources(SRC).filter((path) => /from ['"]remark-gfm['"]/.test(readFileSync(path, 'utf8')));
     expect(offenders.map((path) => relative(SRC, path))).toEqual([]);
   });

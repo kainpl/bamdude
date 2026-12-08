@@ -351,7 +351,7 @@ export function ArchiveTrashPage() {
                       {item.filename}
                     </td>
                     <td className="px-3 py-2 text-bambu-gray truncate max-w-md" data-hint={item.print_name ?? ''}>
-                      {item.print_name ?? '—'}
+                      {item.print_name ?? '–'}
                     </td>
                     <td className="px-3 py-2 text-right text-bambu-gray tabular-nums whitespace-nowrap">
                       {formatFileSize(item.file_size ?? 0)}
@@ -365,7 +365,7 @@ export function ArchiveTrashPage() {
                       </span>
                     </td>
                     {isAdmin && (
-                      <td className="px-3 py-2 text-bambu-gray">{item.created_by_username ?? '—'}</td>
+                      <td className="px-3 py-2 text-bambu-gray">{item.created_by_username ?? '–'}</td>
                     )}
                     <td className="px-3 py-2 text-right whitespace-nowrap">
                       <button

@@ -265,7 +265,7 @@ async def test_the_bots_library_add_refuses_a_file_id_that_names_an_archive(
     assert staging_litter() == []
     assert callback.answer.await_args.kwargs.get("show_alert") is True
     assert answered(callback) == routing_detail("source_unreadable")["message"], "say what was wrong, not 'failed'"
-    assert menu.await_count == 1, "a refusal ends the scene where every other outcome does — at the menu"
+    assert menu.await_count == 1, "a refusal ends the scene where every other outcome does – at the menu"
 
 
 async def test_the_bot_tells_the_operator_which_refusal_it_was(
@@ -539,7 +539,7 @@ async def test_a_slicer_upload_naming_a_plate_the_file_lacks_leaves_nothing(
 
     await vp._add_to_print_queue(Path(source.file_path), "127.0.0.1")
 
-    assert len(reads) == 1, "the file is copied first — that is what makes the plate check real"
+    assert len(reads) == 1, "the file is copied first – that is what makes the plate check real"
     assert await blobs(db_session) == [], "a refused add publishes nothing"
     assert await count_of(db_session, PrintQueueItem) == 0
     assert staging_litter() == [], "the staged copy must be discarded, not left for the grace window"
@@ -603,7 +603,7 @@ async def test_a_failure_between_the_copy_and_the_publish_still_gives_the_bytes_
 
     await vp._add_to_auto_queue(Path(source.file_path), "127.0.0.1")
 
-    assert len(reads) == 1, "the copy did happen — this is about what follows it"
+    assert len(reads) == 1, "the copy did happen – this is about what follows it"
     assert await count_of(db_session, AutoQueueItem) == 0
     assert await blobs(db_session) == []
     assert staging_litter() == []

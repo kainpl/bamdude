@@ -122,7 +122,7 @@ describe('LibraryFileDetailsModal', () => {
     const dialog = await show();
 
     const term = await within(dialog).findByText('Current version from');
-    expect(term.nextElementSibling).not.toHaveTextContent('—');
+    expect(term.nextElementSibling).not.toHaveTextContent('–');
     expect(within(dialog).getByText('Added')).toBeInTheDocument();
   });
 
@@ -312,7 +312,7 @@ describe('LibraryFileDetailsModal', () => {
   });
 });
 
-describe('LibraryFileDetailsModal — versions (spec library-file-new-version r3, §1, §5)', () => {
+describe('LibraryFileDetailsModal – versions (spec library-file-new-version r3, §1, §5)', () => {
   beforeEach(() => {
     saved = [];
     photos = [];

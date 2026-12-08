@@ -113,7 +113,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('FilamentMapping — nozzle rack position picker', () => {
+describe('FilamentMapping – nozzle rack position picker', () => {
   beforeEach(() => {
     server.use(http.get('/api/v1/printers/:id/spool-assignments', () => HttpResponse.json([])));
   });

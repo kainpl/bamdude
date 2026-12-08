@@ -70,7 +70,7 @@ describe('refreshPartImageRefs', () => {
     part.stop();
   });
 
-  it('starts a new read for a picture still on its first read — the old one may predate the change', async () => {
+  it('starts a new read for a picture still on its first read – the old one may predate the change', async () => {
     const qc = make();
     const part = watch(qc, 1);
     refreshPartImageRefs(qc);
@@ -172,7 +172,7 @@ describe('refreshPartImageRefs', () => {
     expect(qc.getQueryState([PART_IMAGE_REFS_KEY, 2])?.isInvalidated).toBe(true);
   });
 
-  it('an order delete drops every cached picture — its one-off products went with it, and nobody said which', () => {
+  it('an order delete drops every cached picture – its one-off products went with it, and nobody said which', () => {
     const qc = make();
     qc.setQueryData([PART_IMAGE_REFS_KEY, 1], ref(1, 10, 'a'));
     qc.setQueryData([PART_IMAGE_REFS_KEY, 2], ref(2, 20, 'b'));
@@ -184,7 +184,7 @@ describe('refreshPartImageRefs', () => {
   it.each([
     ['a stock write', invalidateStock],
     ['an order write', invalidateOrderViews],
-  ] as const)('lets a picture read already on its way finish after %s — it moved no picture', async (_name, write) => {
+  ] as const)('lets a picture read already on its way finish after %s – it moved no picture', async (_name, write) => {
     const qc = make();
     const part = watch(qc, 1);
     part.reads[0].resolve(ref(1, 10, 'a'));

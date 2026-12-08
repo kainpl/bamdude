@@ -76,7 +76,7 @@ describe('ApiError.refs', () => {
     expect(e.refs).toBeUndefined();
   });
 
-  it('a closed combination keeps its reasons — the well-formed ones only (spec product-part-variant-combinations п. 25)', async () => {
+  it('a closed combination keeps its reasons – the well-formed ones only (spec product-part-variant-combinations п. 25)', async () => {
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
       refusal(409, {
         error: 'combination_unavailable',

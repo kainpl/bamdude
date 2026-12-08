@@ -112,7 +112,7 @@ def test_a_seed_does_not_touch_a_mapped_class_whole(path: Path):
     versions. Seeds name their columns.
     """
     if path.stem in GRANDFATHERED:
-        pytest.skip("shipped before the rule and frozen — see GRANDFATHERED")
+        pytest.skip("shipped before the rule and frozen – see GRANDFATHERED")
 
     tree = ast.parse(path.read_text(encoding="utf-8"))
     seed = next(
@@ -133,5 +133,5 @@ def test_a_seed_does_not_touch_a_mapped_class_whole(path: Path):
             if isinstance(argument, ast.Name) and argument.id[:1].isupper():
                 pytest.fail(
                     f"{path.name}:{node.lineno} passes the whole mapped class {argument.id} to "
-                    f"{node.func.id}(). Name the columns instead — see this test's docstring."
+                    f"{node.func.id}(). Name the columns instead – see this test's docstring."
                 )

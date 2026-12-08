@@ -21,7 +21,7 @@ function stored(): unknown {
   return JSON.parse(localStorage.getItem(KEY) ?? 'null');
 }
 
-describe('printerCardPrefs — external spool visibility', () => {
+describe('printerCardPrefs – external spool visibility', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
 

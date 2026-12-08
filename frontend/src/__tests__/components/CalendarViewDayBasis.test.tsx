@@ -27,7 +27,7 @@ const metrics = (prints: number, completed: number, failed: number) => ({
   seconds: 0,
 });
 
-describe('CalendarView — the day of a print', () => {
+describe('CalendarView – the day of a print', () => {
   const asked: URL[] = [];
   const today = localDateKey(new Date());
 

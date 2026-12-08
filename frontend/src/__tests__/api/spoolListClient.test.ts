@@ -150,7 +150,7 @@ describe('getSpoolFacets', () => {
   });
 });
 
-describe('getSpools — the legacy pin', () => {
+describe('getSpools – the legacy pin', () => {
   it('stays the bare include_archived call: no page, no envelope params', async () => {
     capture('/api/v1/inventory/spools', []);
     await api.getSpools(true);

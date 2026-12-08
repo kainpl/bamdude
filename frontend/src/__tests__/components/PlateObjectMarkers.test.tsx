@@ -16,7 +16,7 @@ describe('PlateMarkers', () => {
     expect(screen.getByText('942')).toBeInTheDocument();
   });
 
-  it('is inert with no onSkip — the read-only preview must never skip', () => {
+  it('is inert with no onSkip – the read-only preview must never skip', () => {
     const onSkip = vi.fn();
     render(<PlateMarkers objects={objects} t={t} />);
     fireEvent.click(screen.getByText('941'));

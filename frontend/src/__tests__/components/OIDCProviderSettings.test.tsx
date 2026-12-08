@@ -37,7 +37,7 @@ function serveProviders(providers: unknown[]) {
   );
 }
 
-describe('OIDCProviderSettings — env-managed lock', () => {
+describe('OIDCProviderSettings – env-managed lock', () => {
   it('marks the env-managed provider and withholds its controls', async () => {
     serveProviders([{ ...BASE, id: 1, name: 'Authentik', is_env_managed: true }]);
     render(<OIDCProviderSettings />);

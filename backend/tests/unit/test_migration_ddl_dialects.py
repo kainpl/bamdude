@@ -270,7 +270,7 @@ def modelled_tables() -> set[str]:
         importlib.import_module(f"backend.app.models.{module.name}")
     from backend.app.core.database import Base
 
-    assert Base.metadata.tables, "no models registered — the walk above found nothing"
+    assert Base.metadata.tables, "no models registered – the walk above found nothing"
     return set(Base.metadata.tables)
 
 
@@ -381,7 +381,7 @@ def test_a_postgresql_twin_of_an_autoincrement_table_numbers_its_key_itself(mode
             offenders.append(f"{name}: CREATE TABLE {table} reaches PostgreSQL with a bare INTEGER PRIMARY KEY")
         elif not any(token in upper for token in POSTGRES_AUTOINCREMENT_TOKENS):
             offenders.append(f"{name}: CREATE TABLE {table} reaches PostgreSQL with a key that numbers nothing")
-    assert checked, "no AUTOINCREMENT table with a PostgreSQL twin was found — the scan is asserting nothing"
+    assert checked, "no AUTOINCREMENT table with a PostgreSQL twin was found – the scan is asserting nothing"
     assert not offenders, "a PostgreSQL primary key with no sequence behind it:\n  " + "\n  ".join(offenders)
 
 

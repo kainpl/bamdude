@@ -103,12 +103,12 @@ def build_retraction_3mf(asset: CalibAsset, spec_dict: dict) -> bytes:
     if target_height > native_z:
         raise ValueError(
             f"retraction: sweep needs a {target_height:.1f} mm tower but the scaffold is "
-            f"only {native_z:.1f} mm — narrow the range or increase the step."
+            f"only {native_z:.1f} mm – narrow the range or increase the step."
         )
     try:
         stl_cut = z_cut(stl_raw, target_height)
     except GeometryError as exc:
-        raise ValueError(f"retraction: failed to trim scaffold to {target_height:.1f} mm — {exc}") from exc
+        raise ValueError(f"retraction: failed to trim scaffold to {target_height:.1f} mm – {exc}") from exc
 
     # Per-object overrides — the PrintObjectConfig / PrintRegionConfig
     # subset of BS ``Plater::calib_retraction`` (Plater.cpp:17723-17728).

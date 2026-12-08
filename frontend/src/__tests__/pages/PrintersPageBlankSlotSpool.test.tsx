@@ -75,7 +75,7 @@ async function hoverBlankSlot(index: number) {
   return within(await screen.findByTestId('empty-slot-hover-card'));
 }
 
-describe('PrintersPage — a blank slot and the spool held for it', () => {
+describe('PrintersPage – a blank slot and the spool held for it', () => {
   it('names the spool, says the printer has not taken it, and offers Replace and Unassign', async () => {
     const deleted = renderCard();
     // The slot is drawn in the spool's colour, marked as not taken yet.

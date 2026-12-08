@@ -59,7 +59,7 @@ _pdfium = threading.Lock()
 logger = logging.getLogger(__name__)
 
 RENDERER_MISSING_DETAIL = (
-    "The picture renderer (pypdfium2) is not installed on this server — reinstall the requirements, then try again"
+    "The picture renderer (pypdfium2) is not installed on this server – reinstall the requirements, then try again"
 )
 
 

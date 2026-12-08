@@ -64,7 +64,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('FilamentMapping — explaining a colour mismatch', () => {
+describe('FilamentMapping – explaining a colour mismatch', () => {
   it('names both colours by hex when they share a name', async () => {
     server.use(
       http.get('/api/v1/printers/:id/spool-assignments', () => HttpResponse.json([])),

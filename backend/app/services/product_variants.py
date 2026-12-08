@@ -362,7 +362,7 @@ async def copy_groups(db: AsyncSession, source_id: int, target_id: int) -> tuple
 
 # ---------- the atomic draft (spec VR4–VR8) ----------
 
-VARIANTS_CHANGED = "The variants changed since they were opened — reload and try again"
+VARIANTS_CHANGED = "The variants changed since they were opened – reload and try again"
 OPTION_MOVED = "An existing option cannot move to another group"
 DRAFT_REF = "Every group and option of the draft names either its id or a temp_id"
 DRAFT_TWICE = "An id or temp_id appears twice in the draft"

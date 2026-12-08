@@ -42,7 +42,7 @@ describe('getProductAttachment', () => {
     expect((error as ApiError).status).toBe(403);
   });
 
-  it('is the one authorised blob fetch — an order attachment goes the same way', async () => {
+  it('is the one authorised blob fetch – an order attachment goes the same way', async () => {
     const seen: string[] = [];
     vi.stubGlobal(
       'fetch',

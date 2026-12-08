@@ -225,7 +225,7 @@ export function CustomerPage() {
             <StatTile
               testId="customer-tile-orders"
               label={t('customers.page.tiles.orders')}
-              value={figures ? figures.projects : '—'}
+              value={figures ? figures.projects : '–'}
               sub={
                 figures
                   ? t('customers.page.tiles.ordersSub', {
@@ -239,7 +239,7 @@ export function CustomerPage() {
             <StatTile
               testId="customer-tile-money"
               label={t('customers.page.tiles.money')}
-              value={figures ? formatMoney(figures.total_price, settings?.currency) : '—'}
+              value={figures ? formatMoney(figures.total_price, settings?.currency) : '–'}
               sub={
                 detailed
                   ? t('customers.page.tiles.moneySub', { cost: formatMoney(detailed.total_cost, settings?.currency) })

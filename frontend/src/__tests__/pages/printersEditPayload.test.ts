@@ -36,7 +36,7 @@ describe('backupCompatibilityPatch', () => {
   // a hand-edited row. Pinning the padding, not an expansion: `#abc` is NOT
   // `AABBCC` here, and the backend's lenient reader corrects anything it cannot
   // use anyway.
-  it('does not expand a 3-char shorthand — it right-pads it like any short value', () => {
+  it('does not expand a 3-char shorthand – it right-pads it like any short value', () => {
     expect(backupCompatibilityPatch({ normalize_color: true, canonical_color_rgba: '#abc', generic_base_material: false }).backup_compatibility.canonical_color_rgba).toBe('ABC000FF');
   });
 });

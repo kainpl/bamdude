@@ -102,7 +102,7 @@ function jobsAnswer(sequence: Array<Record<string, unknown>>) {
   );
 }
 
-describe('File Manager — STEP thumbnails', () => {
+describe('File Manager – STEP thumbnails', () => {
   beforeEach(() => {
     localStorage.clear();
     filesRequests = 0;
@@ -199,7 +199,7 @@ describe('File Manager — STEP thumbnails', () => {
     render(<FileManagerPage />);
     const button = await screen.findByRole('button', { name: /Generate Thumbnails/i });
     await userEvent.click(button);
-    expect(await screen.findByText('3 thumbnail jobs are no longer available. The files were refreshed — you can try again.')).toBeInTheDocument();
+    expect(await screen.findByText('3 thumbnail jobs are no longer available. The files were refreshed – you can try again.')).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 100));
     expect(screen.getAllByText(/no longer available/i)).toHaveLength(1);
 
@@ -327,7 +327,7 @@ describe('File Manager — STEP thumbnails', () => {
     const button = await screen.findByRole('button', { name: /Generate Thumbnails/i });
     await userEvent.click(button);
     expect(await screen.findByText('1 STEP thumbnail queued in the background')).toBeInTheDocument();
-    expect(await screen.findByText('2 STEP thumbnails could not be queued: the background queue is full — try again later')).toBeInTheDocument();
+    expect(await screen.findByText('2 STEP thumbnails could not be queued: the background queue is full – try again later')).toBeInTheDocument();
     expect(await screen.findByText('STEP thumbnail not queued: the permission needed is gone')).toBeInTheDocument();
     expect(await screen.findByText(/press again to queue the next batch/i)).toBeInTheDocument();
     expect(screen.queryByText(/No STL, OBJ or STEP files missing thumbnails/i)).not.toBeInTheDocument();

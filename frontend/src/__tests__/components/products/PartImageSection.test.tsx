@@ -101,7 +101,7 @@ describe('a new part', () => {
     expect(candidates).not.toHaveBeenCalled();
   });
 
-  it('a chosen photo becomes the draft with a local preview — nothing is sent', () => {
+  it('a chosen photo becomes the draft with a local preview – nothing is sent', () => {
     const upload = vi.spyOn(api, 'uploadPartPhoto');
     const onDraft = vi.fn();
     render(<Host part={null} onDraft={onDraft} />);
@@ -138,7 +138,7 @@ describe('the gallery of a saved printed part (D8, D9)', () => {
     // skipped and missing: no button to choose them, and why
     const skipped = screen.getByTestId('part-image-candidate-12');
     expect(within(skipped).queryByRole('radio')).not.toBeInTheDocument();
-    expect(within(skipped).getByText('Skipped — too many objects on the plate')).toBeInTheDocument();
+    expect(within(skipped).getByText('Skipped – too many objects on the plate')).toBeInTheDocument();
     expect(within(screen.getByTestId('part-image-candidate-13')).getByText('No picture')).toBeInTheDocument();
     // a file the reader may not open: named so — its object's picture is still shown
     const hidden = screen.getByTestId('part-image-plate-10:2');
@@ -200,7 +200,7 @@ describe('the saved state, apart from the draft', () => {
     );
     expect(screen.getByText('Saved: plate object #11')).toBeInTheDocument();
     expect(screen.getByTestId('part-image-pin-invalid')).toHaveTextContent(
-      'The pinned object no longer holds (the object is gone from the plate) — automatic is in effect.',
+      'The pinned object no longer holds (the object is gone from the plate) – automatic is in effect.',
     );
   });
 
@@ -211,7 +211,7 @@ describe('the saved state, apart from the draft', () => {
         initial={{ source: 'photo', file: null }}
       />,
     );
-    expect(screen.getByText('The photo is gone from the disk — automatic is in effect.')).toBeInTheDocument();
+    expect(screen.getByText('The photo is gone from the disk – automatic is in effect.')).toBeInTheDocument();
     expect(screen.getByText('The saved photo stays')).toBeInTheDocument();
   });
 });
@@ -256,7 +256,7 @@ describe('the local preview (Review Focus 5)', () => {
 });
 
 describe('after the browser check (plan E5, Task 41)', () => {
-  it('the native file field hides behind its own button — it never says «no file chosen» beside the chosen one', () => {
+  it('the native file field hides behind its own button – it never says «no file chosen» beside the chosen one', () => {
     render(<Host part={null} />);
     expect(screen.getByLabelText('Choose a photo')).toHaveClass('sr-only');
     expect(screen.getByText('Choose a photo', { selector: 'label' })).toHaveAttribute('for', 'photo-input');
@@ -287,7 +287,7 @@ describe('after the final review (plan E5)', () => {
     expect(screen.getByText('Chosen: a.png')).toBeInTheDocument();
   });
 
-  it('the photo button shows any focus of its field — the dialog moves it there on a refusal (review 6)', () => {
+  it('the photo button shows any focus of its field – the dialog moves it there on a refusal (review 6)', () => {
     render(<Host part={null} />);
     expect(screen.getByText('Choose a photo', { selector: 'label' })).toHaveClass('peer-focus:ring-2');
   });

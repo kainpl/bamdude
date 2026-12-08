@@ -31,7 +31,7 @@ from backend.tests.integration.test_orders_api import _completed_print, catalog 
 
 pytestmark = pytest.mark.integration
 
-LEAVE = "These prints went onto the shelf for the order — they cannot leave it"
+LEAVE = "These prints went onto the shelf for the order – they cannot leave it"
 
 
 async def _lamp_order(client, catalog, quantities):  # noqa: F811 — the fixture's value

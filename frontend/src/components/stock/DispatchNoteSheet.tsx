@@ -32,7 +32,7 @@ export function DispatchNoteSheet({ note }: { note: DispatchNote }) {
       <div data-print-keep className="grid grid-cols-3 gap-4 mb-4">
         <div data-testid="dispatch-note-supplier">
           <div className="text-xs text-gray-600">{t('stock.dispatchNote.supplier')}</div>
-          <div className="font-semibold">{s.name || '—'}</div>
+          <div className="font-semibold">{s.name || '–'}</div>
           {supplierBits.map((bit, i) => (
             <div key={i} className="text-gray-600">
               {bit}
@@ -41,7 +41,7 @@ export function DispatchNoteSheet({ note }: { note: DispatchNote }) {
         </div>
         <div>
           <div className="text-xs text-gray-600">{t('stock.dispatchNote.recipient')}</div>
-          <div className="font-semibold">{note.customer_name || '—'}</div>
+          <div className="font-semibold">{note.customer_name || '–'}</div>
           {recipientBits && <div className="text-gray-600">{recipientBits}</div>}
           {deliveryBits && <div className="text-gray-600">{deliveryBits}</div>}
           {note.waybill && (

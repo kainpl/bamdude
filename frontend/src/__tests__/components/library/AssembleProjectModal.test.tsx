@@ -56,7 +56,7 @@ const okResult = (over: Partial<AssemblyJobResult> = {}): AssemblyJobResult => (
       reason: '',
       detail: '',
       parts: [],
-      files: [{ library_file_id: 77, name: 'jar +1 — X1C.3mf', plate: null, fallback_reason: null }],
+      files: [{ library_file_id: 77, name: 'jar +1 – X1C.3mf', plate: null, fallback_reason: null }],
       plates: [
         { plate: 0, picture: PICTURE, counts: { '0': 1 }, fill: false },
         { plate: 1, picture: PICTURE, counts: { '1': 14 }, fill: true },
@@ -116,7 +116,7 @@ describe('long layout search', () => {
     );
     open();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Assemble' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Search for a denser layout — up to 5 minutes' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Search for a denser layout – up to 5 minutes' }));
     for (const id of [31, 32]) {
       fireEvent.click(screen.getByRole('button', { name: 'Assemble' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Stop searching and use the best layout' }));
@@ -136,7 +136,7 @@ describe('long layout search', () => {
   it('offers the visible opt-in and sends any-angle search explicitly', async () => {
     open();
     const dialog = await screen.findByRole('dialog', { name: 'Assemble project' });
-    const checkbox = await within(dialog).findByRole('checkbox', { name: 'Search for a denser layout — up to 5 minutes' });
+    const checkbox = await within(dialog).findByRole('checkbox', { name: 'Search for a denser layout – up to 5 minutes' });
     expect(checkbox).not.toBeChecked();
     fireEvent.change(within(dialog).getByRole('combobox', { name: 'Rotation of parts on the plate' }), { target: { value: '-1' } });
     fireEvent.click(checkbox);
@@ -163,7 +163,7 @@ describe('long layout search', () => {
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Assemble' })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole('button', { name: 'Assemble' }));
     const finish = await screen.findByRole('button', { name: 'Stop searching and use the best layout' });
-    expect(screen.getByText(/best layout — 8 copies/)).toBeInTheDocument();
+    expect(screen.getByText(/best layout – 8 copies/)).toBeInTheDocument();
     fireEvent.click(finish);
     await waitFor(() => expect(finishes).toBe(1));
     expect(cancelled).toBe(0);
@@ -272,8 +272,8 @@ describe('AssembleProjectModal', () => {
     });
     expect(within(summary).getByText('The project is assembled.')).toBeInTheDocument();
     expect(within(summary).getAllByRole('img')).toHaveLength(2);
-    expect(within(summary).getByText('lid.stl — 14 per plate')).toBeInTheDocument();
-    fireEvent.click(within(summary).getByRole('button', { name: 'jar +1 — X1C.3mf' }));
+    expect(within(summary).getByText('lid.stl – 14 per plate')).toBeInTheDocument();
+    fireEvent.click(within(summary).getByRole('button', { name: 'jar +1 – X1C.3mf' }));
     expect(onOpenFile).toHaveBeenCalledWith(77);
   });
 
@@ -287,10 +287,10 @@ describe('AssembleProjectModal', () => {
     const summary = await screen.findByTestId('assemble-summary');
     const files = okResult().printers.flatMap((row) => row.files);
     expect(within(summary).getAllByRole('button', { name: /^Slice / })).toHaveLength(files.length);
-    fireEvent.click(within(summary).getByRole('button', { name: 'Slice jar +1 — X1C.3mf' }));
+    fireEvent.click(within(summary).getByRole('button', { name: 'Slice jar +1 – X1C.3mf' }));
 
     expect(onSliceFile).toHaveBeenCalledTimes(1);
-    expect(onSliceFile).toHaveBeenCalledWith(77, 'jar +1 — X1C.3mf');
+    expect(onSliceFile).toHaveBeenCalledWith(77, 'jar +1 – X1C.3mf');
     // slicing a file is not opening it
     expect(onOpenFile).not.toHaveBeenCalled();
   });
@@ -327,7 +327,7 @@ describe('AssembleProjectModal', () => {
     const rows = await screen.findAllByTestId('assemble-summary-row');
     expect(rows).toHaveLength(2);
     expect(within(rows[1]).getByText('Some parts do not fit this printer')).toBeInTheDocument();
-    expect(within(rows[1]).getByText('jar.stl — larger than the print area')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('jar.stl – larger than the print area')).toBeInTheDocument();
     expect(screen.getByText(/assembled, but not for every printer/)).toBeInTheDocument();
     expect(screen.queryByText('The project is assembled.')).not.toBeInTheDocument();
   });
@@ -353,7 +353,7 @@ describe('AssembleProjectModal', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Assemble project' });
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Assemble' })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole('button', { name: 'Assemble' }));
-    expect(await screen.findByText('Printer 1 of 2 — placed 5 of 9')).toBeInTheDocument();
+    expect(await screen.findByText('Printer 1 of 2 – placed 5 of 9')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(cancelled).toBe(1));
     fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' })[0]);
@@ -384,7 +384,7 @@ describe('AssembleProjectModal', () => {
     open({ kind: 'relayout', fileId: 57, filename: 'jars.3mf' });
     const dialog = await screen.findByRole('dialog', { name: 'Re-layout project' });
     expect(
-      await within(dialog).findByText('A chosen preset is no longer available — choose another one'),
+      await within(dialog).findByText('A chosen preset is no longer available – choose another one'),
     ).toBeInTheDocument();
     const start = within(dialog).getByRole('button', { name: 'Re-layout' });
     expect(start).toBeDisabled();
@@ -430,7 +430,7 @@ describe('AssembleProjectModal', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Assemble project' });
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Assemble' })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole('button', { name: 'Assemble' }));
-    expect(await screen.findByText('Printer 2 of 2 — filling a plate, 41 placed')).toBeInTheDocument();
+    expect(await screen.findByText('Printer 2 of 2 – filling a plate, 41 placed')).toBeInTheDocument();
     expect(screen.queryByText(/1000/)).not.toBeInTheDocument();
   });
 
@@ -496,11 +496,11 @@ describe('AssembleProjectModal', () => {
           },
           layout: { spacing: 4, rotation_step: 45, centre: false, split_plates: false },
           plates: [],
-          set_files: [{ id: 55, filename: 'jars — H2D.3mf' }],
+          set_files: [{ id: 55, filename: 'jars – H2D.3mf' }],
         }),
       ),
     );
-    open({ kind: 'relayout', fileId: 55, filename: 'jars — H2D.3mf' });
+    open({ kind: 'relayout', fileId: 55, filename: 'jars – H2D.3mf' });
     const dialog = await screen.findByRole('dialog', { name: 'Re-layout project' });
     expect(await within(dialog).findByRole('spinbutton', { name: 'Copies of jar.stl' })).toHaveValue(6);
     expect(within(part(1)).getByRole('checkbox', { name: 'Fill a plate with lid.stl' })).toBeChecked();
@@ -631,7 +631,7 @@ const deferred = () => {
   return { gate, release };
 };
 
-describe('AssembleProjectModal — rows on the slicing-setup family', () => {
+describe('AssembleProjectModal – rows on the slicing-setup family', () => {
   beforeEach(() => {
     localStorage.clear();
     __resetSharedMemoryForTests();

@@ -83,7 +83,7 @@ describe('what it is allowed to offer', () => {
     expect(offerableFiles([file(), unsliced])).toHaveLength(1);
   });
 
-  it('drops a file with no recorded model — nothing about it can be verified', () => {
+  it('drops a file with no recorded model – nothing about it can be verified', () => {
     expect(offerableFiles([file({ sliced_for_model: null })])).toHaveLength(0);
   });
 
@@ -112,7 +112,7 @@ describe('what it is allowed to offer', () => {
     expect(offerableFiles(files, '')).toHaveLength(2);
   });
 
-  it('offers every model when there is no printer to match — the auto-queue', () => {
+  it('offers every model when there is no printer to match – the auto-queue', () => {
     const files = [file({ id: 1, sliced_for_model: 'P1S' }), file({ id: 2, sliced_for_model: 'A1' })];
 
     expect(offerableFiles(files)).toHaveLength(2);

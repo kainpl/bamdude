@@ -91,7 +91,7 @@ describe('ProductRereadDialog', () => {
     vi.restoreAllMocks();
   });
 
-  it('offers the 3MF containers the reader may see — sliced or not — and nothing is chosen of several', async () => {
+  it('offers the 3MF containers the reader may see – sliced or not – and nothing is chosen of several', async () => {
     vi.spyOn(api, 'getProductFileGroups').mockResolvedValue(MANY);
     mount();
     const radios = await screen.findAllByRole('radio');
@@ -150,7 +150,7 @@ describe('ProductRereadDialog', () => {
       await probe.client!.invalidateQueries({ queryKey: ['product-file-groups', 7] });
     });
     await waitFor(() => expect(spy.mock.calls.length).toBeGreaterThan(1));
-    await waitFor(() => expect(screen.getByText('This file is no longer linked — pick another.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('This file is no longer linked – pick another.')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: 'Re-read' })).toBeDisabled();
   });
 
@@ -167,13 +167,13 @@ describe('ProductRereadDialog', () => {
     await act(async () => {
       await probe.client!.invalidateQueries({ queryKey: ['product-file-groups', 7] });
     });
-    await waitFor(() => expect(screen.getByText('This file is no longer linked — pick another.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('This file is no longer linked – pick another.')).toBeInTheDocument());
     // The operator saw one file; the dialog does not switch to another behind the hint.
     expect(screen.getByRole('radio', { name: /other\.3mf/ })).not.toBeChecked();
     expect(screen.getByRole('button', { name: 'Re-read' })).toBeDisabled();
   });
 
-  it('says before the request which empty fields the file may fill — a filled one is not named', async () => {
+  it('says before the request which empty fields the file may fill – a filled one is not named', async () => {
     vi.spyOn(api, 'getProductFileGroups').mockResolvedValue(MANY);
     mount();
     const dialog = screen.getByRole('dialog');
@@ -186,7 +186,7 @@ describe('ProductRereadDialog', () => {
     render(
       <ProductRereadDialog product={{ ...product, designer: 'Ada', license: 'CC-BY' }} onClose={() => {}} />,
     );
-    expect(screen.getByRole('dialog')).toHaveTextContent('Every field is filled — they stay as they are.');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Every field is filled – they stay as they are.');
   });
 
   it('sends one request on «Re-read» and shows its result in the dialog; «Done» closes', async () => {
@@ -216,7 +216,7 @@ describe('ProductRereadDialog', () => {
     expect(within(result).getByText('Filled in: Designer, Licence')).toBeInTheDocument();
     expect(within(result).getByText('Attachments replaced: 2')).toBeInTheDocument();
     expect(within(result).getByText(/^Added: 1 to /)).toBeInTheDocument();
-    expect(within(result).getByText('Skipped notes.pdf — it could not be read.')).toBeInTheDocument();
+    expect(within(result).getByText('Skipped notes.pdf – it could not be read.')).toBeInTheDocument();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['product'] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['projects'] });
     expect(onClose).not.toHaveBeenCalled();
@@ -236,7 +236,7 @@ describe('ProductRereadDialog', () => {
     fireEvent.click((await screen.findAllByRole('radio'))[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Re-read' }));
     const result = await screen.findByRole('dialog', { name: 'Card re-read' });
-    expect(within(result).getByText('Nothing to fill — every field already has a value.')).toBeInTheDocument();
+    expect(within(result).getByText('Nothing to fill – every field already has a value.')).toBeInTheDocument();
   });
 
   it('a note that nothing could be read keeps the dialog, with the note as its error', async () => {
@@ -263,7 +263,7 @@ describe('ProductRereadDialog', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('nothing closes it in the frame that sent it — Escape, Cancel and the X before the next render (J; Codex V01)', async () => {
+  it('nothing closes it in the frame that sent it – Escape, Cancel and the X before the next render (J; Codex V01)', async () => {
     vi.spyOn(api, 'getProductFileGroups').mockResolvedValue(MANY);
     let refuse: (e: Error) => void = () => {};
     const reread = vi
@@ -329,7 +329,7 @@ describe('ProductRereadDialog', () => {
       await act(async () => {
         await client.invalidateQueries({ queryKey: ['product-file-groups', 7] });
       });
-      expect(await screen.findByText('This file is no longer linked — pick another.')).toBeInTheDocument();
+      expect(await screen.findByText('This file is no longer linked – pick another.')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Re-read' })).toBeDisabled();
     });
   });

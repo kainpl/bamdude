@@ -123,5 +123,5 @@ async def test_show_printer_list_no_unescaped_reserved_dots(fake_running_printer
         if ch == ".":
             preceding = text[i - 1] if i > 0 else ""
             assert preceding == "\\", (
-                f"Unescaped '.' at offset {i} in rendered list text — would crash MarkdownV2 parser.\nText: {text!r}"
+                f"Unescaped '.' at offset {i} in rendered list text – would crash MarkdownV2 parser.\nText: {text!r}"
             )

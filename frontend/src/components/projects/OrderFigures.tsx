@@ -125,7 +125,7 @@ function ReadyValue({
   dateFormat: Parameters<typeof formatDateOnly>[2];
 }) {
   const { t } = useTranslation();
-  if (forecast.kind === 'closed') return <Value className="text-base leading-7">—</Value>;
+  if (forecast.kind === 'closed') return <Value className="text-base leading-7">–</Value>;
   if (figures.remaining === 0) {
     return (
       <Value tone="ok" className="text-base leading-7">
@@ -142,11 +142,11 @@ function ReadyValue({
       </Value>
     );
   }
-  if (forecast.kind === 'error') return <Value className="text-base leading-7">—</Value>;
+  if (forecast.kind === 'error') return <Value className="text-base leading-7">–</Value>;
   const { now_eta: eta, late, incomplete_reasons: reasons } = forecast.forecast;
   return (
     <Value tone={eta && late ? 'late' : undefined} className="text-base leading-7">
-      {eta ? formatDateOnly(eta, { day: 'numeric', month: 'short' }, dateFormat) : '—'}
+      {eta ? formatDateOnly(eta, { day: 'numeric', month: 'short' }, dateFormat) : '–'}
       {eta && late && <span className="sr-only"> ({t('orders.forecast.late')})</span>}
       {reasons.length > 0 && (
         <AlertTriangle
@@ -168,7 +168,7 @@ function CostValue({ figures, money }: { figures: ProjectFigures; money: (value:
   const why = t('orders.header.marginUnknown');
   return (
     <Value>
-      <span data-hint={why}>{known > 0 ? `≥ ${money(known)}` : '—'}</span>
+      <span data-hint={why}>{known > 0 ? `≥ ${money(known)}` : '–'}</span>
       <span className="sr-only"> ({why})</span>
     </Value>
   );

@@ -14,7 +14,7 @@ export function ProductModels({ product }: { product: Pick<ProductListItem, 'mod
       {!product.sliced ? (
         <small className="text-xs text-amber-700 dark:text-amber-400">{t('products.row.unsliced')}</small>
       ) : product.models.length === 0 ? (
-        <span className="text-bambu-gray">—</span>
+        <span className="text-bambu-gray">–</span>
       ) : (
         product.models.map((model) => (
           <span

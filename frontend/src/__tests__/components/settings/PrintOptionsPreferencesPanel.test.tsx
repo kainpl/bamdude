@@ -57,7 +57,7 @@ async function openEditor() {
   await screen.findByRole('dialog');
 }
 
-describe('PrintOptionsPreferencesPanel — swap macros follow the swap-profile catalog', () => {
+describe('PrintOptionsPreferencesPanel – swap macros follow the swap-profile catalog', () => {
   it('offers and keeps swap macros for a model a profile lists', async () => {
     const saved: PrintOptionsPreferenceData[] = [];
     stub('A2L', saved);

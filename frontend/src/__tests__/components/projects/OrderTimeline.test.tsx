@@ -17,7 +17,7 @@ const ev = (event_type: string, metadata: Record<string, unknown>, title = 'x'):
 });
 
 describe('OrderTimeline · a failed read (WS-13 E3, review 7)', () => {
-  it('says the activity could not be read and offers a retry — not «no activity»', async () => {
+  it('says the activity could not be read and offers a retry – not «no activity»', async () => {
     const get = vi.spyOn(api, 'getProjectTimeline').mockRejectedValue(new Error('boom'));
     vi.spyOn(api, 'getSettings').mockResolvedValue({} as never);
     render(<OrderTimeline orderId={1} />);
@@ -30,7 +30,7 @@ describe('OrderTimeline · a failed read (WS-13 E3, review 7)', () => {
 });
 
 describe('OrderTimeline · a failed refresh (WS-13 E3, the V03 class)', () => {
-  it('says the last answer could not be refreshed, with a retry — an empty journal too', async () => {
+  it('says the last answer could not be refreshed, with a retry – an empty journal too', async () => {
     const get = vi.spyOn(api, 'getProjectTimeline').mockResolvedValue([]);
     vi.spyOn(api, 'getSettings').mockResolvedValue({} as never);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
@@ -48,7 +48,7 @@ describe('OrderTimeline · a failed refresh (WS-13 E3, the V03 class)', () => {
 });
 
 describe('JOURNAL_ICONS (WS-13 E3 G05)', () => {
-  it('has an icon for every kind the journal writes — none is an empty dot', () => {
+  it('has an icon for every kind the journal writes – none is an empty dot', () => {
     for (const kind of ORDER_JOURNAL_KINDS) expect(JOURNAL_ICONS[kind], kind).toBeDefined();
   });
 });
@@ -76,7 +76,7 @@ describe('OrderTimeline · the order journal', () => {
   it('a line whose product is gone still reads as a sentence', async () => {
     vi.spyOn(api, 'getProjectTimeline').mockResolvedValue([ev('line_removed', { product: null, quantity: 5 })]);
     render(<OrderTimeline orderId={5} />);
-    expect(await screen.findByText('Line removed: — × 5')).toBeInTheDocument();
+    expect(await screen.findByText('Line removed: – × 5')).toBeInTheDocument();
   });
 });
 

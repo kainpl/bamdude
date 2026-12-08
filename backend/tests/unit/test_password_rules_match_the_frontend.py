@@ -60,7 +60,7 @@ def _positions(source: str, checks: list[str], where: str) -> list[int]:
     found = []
     for check in checks:
         index = source.find(check)
-        assert index != -1, f"{where} no longer contains the check {check!r} — see this module's docstring"
+        assert index != -1, f"{where} no longer contains the check {check!r} – see this module's docstring"
         found.append(index)
     return found
 

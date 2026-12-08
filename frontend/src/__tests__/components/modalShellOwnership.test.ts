@@ -96,10 +96,10 @@ function offenders(file: string, src: string): string[] {
     const dimming = /\bbg-black\b|\bbackdrop-blur/.test(t.text);
     const handler = /\bon(Click|MouseDown|PointerDown|TouchStart)=/.test(t.text);
     if (fullScreen && ground) {
-      out.push(`${file}:${t.line} — hand-rolled modal overlay; render <Modal> from components/Modal.tsx`);
+      out.push(`${file}:${t.line} – hand-rolled modal overlay; render <Modal> from components/Modal.tsx`);
     } else if (handler && (fullScreen || (dimming && /\babsolute\b/.test(t.text)))) {
       out.push(
-        `${file}:${t.line} — click-outside on an overlay; put "// not-a-modal: menu|popover|drawer|loading|viewer" on the line above, or use <Modal variant="lightbox">`,
+        `${file}:${t.line} – click-outside on an overlay; put "// not-a-modal: menu|popover|drawer|loading|viewer" on the line above, or use <Modal variant="lightbox">`,
       );
     }
   }
@@ -150,7 +150,7 @@ function overlaysAtModalLayer(file: string, src: string): string[] {
     const cls = classNameOf(t.text);
     if (!/\bfixed\b/.test(cls) || !AT_MODAL_LAYER.test(cls)) continue;
     out.push(
-      `${file}:${t.line} — fixed overlay inside #root at or above the modal layer (z = 50 + stack position): lower it below 50 or portal it into body`,
+      `${file}:${t.line} – fixed overlay inside #root at or above the modal layer (z = 50 + stack position): lower it below 50 or portal it into body`,
     );
   }
   return out;

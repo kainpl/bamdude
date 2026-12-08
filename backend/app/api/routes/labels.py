@@ -133,7 +133,7 @@ class LabelRequest(BaseModel):
         # request that answers "which paper" twice — and the quiet outcome is
         # a batch printed on the wrong one. Ask by id if you want to choose.
         if self.template and self.sheet_id is not None:
-            raise ValueError("name either 'template' or 'sheet_id', not both — a name already says which paper")
+            raise ValueError("name either 'template' or 'sheet_id', not both – a name already says which paper")
         if not self.template and self.template_id is None and self.sheet_id is None:
             raise ValueError("one of 'template', 'template_id' or 'sheet_id' is required")
         return self
@@ -255,7 +255,7 @@ def _cell_design(source: Any, sheet: LabelSheetSpec) -> LabelTemplateSpec:
     except HTTPException as refusal:
         raise HTTPException(
             422,
-            f"The cells of '{sheet.name}' are too small for the built-in layout — choose a design that fits them",
+            f"The cells of '{sheet.name}' are too small for the built-in layout – choose a design that fits them",
         ) from refusal
 
 
@@ -459,7 +459,7 @@ async def _save_as_pictures(
     except label_picture.BundleTooLarge:
         raise HTTPException(
             413,
-            f"These labels come to more than {label_picture.MAX_BUNDLE_BYTES // (1024 * 1024)} MB as pictures — "
+            f"These labels come to more than {label_picture.MAX_BUNDLE_BYTES // (1024 * 1024)} MB as pictures – "
             "save fewer at a time or choose a lower resolution",
         ) from None
 

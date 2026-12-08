@@ -262,10 +262,10 @@ export function LineKitSection({
                           )}
                         </td>
                         {!isParts && (
-                          <td className={`${CELL} tabular-nums`}>{shown > 0 ? shown * line.quantity : '—'}</td>
+                          <td className={`${CELL} tabular-nums`}>{shown > 0 ? shown * line.quantity : '–'}</td>
                         )}
                         <td className={CELL}>
-                          {part.archived && part.kind === 'printed' ? '—' : (
+                          {part.archived && part.kind === 'printed' ? '–' : (
                             <SourceCell part={part} sources={sourcesOf.get(part.id)}
                               loading={sources.isPending} failed={sources.isError} />
                           )}
@@ -319,7 +319,7 @@ function SourceCell({
   if (failed) {
     return (
       <span className="text-bambu-gray" data-hint={t('orders.lineConfig.source.failed')}>
-        —
+        –
       </span>
     );
   }

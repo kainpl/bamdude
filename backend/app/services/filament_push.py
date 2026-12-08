@@ -271,7 +271,7 @@ async def resolve_push_conflict(db: AsyncSession, *, row_id: int, action: str, u
             profiles = {str(p.get("id")): p for p in await svc.list_profiles() if p.get("id")}
             profile = profiles.get(row.orca_pushed_profile_id)
             if profile is None:
-                raise AuthoringError("the cloud profile is gone — push the family again instead")
+                raise AuthoringError("the cloud profile is gone – push the family again instead")
             content = profile.get("content")
             if not isinstance(content, dict):
                 raise AuthoringError("the cloud profile carries no usable content")

@@ -89,7 +89,7 @@ export function DryingSchedulesCard() {
                           {rule.temp}°C × {rule.duration_hours} {t('printers.drying.hours')}
                         </div>
                         <div className="text-bambu-gray">
-                          {rule.filament || '—'}
+                          {rule.filament || '–'}
                           {rule.enabled ? '' : ` · ${t('settings.dryingSchedules.paused')}`}
                         </div>
                       </td>

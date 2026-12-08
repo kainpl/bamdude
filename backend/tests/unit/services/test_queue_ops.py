@@ -787,7 +787,7 @@ class TestACloneCarriesEveryPrintOption:
             if column.key not in self.NOT_COPIED and getattr(clone, column.key) != getattr(src, column.key)
         ]
         assert dropped == [], (
-            "these columns are lost when a queue item is cloned or retried — "
+            "these columns are lost when a queue item is cloned or retried – "
             "add them to _copy_item_fields, or to NOT_COPIED with the reason"
         )
 
@@ -827,5 +827,5 @@ class TestACloneCarriesEveryPrintOption:
         assert clone.queue_source_id == 77
         assert clone.source_snapshot == {"version": 1, "format": "3mf"}
         assert not {"queue_source_id", "source_snapshot"} & self.NOT_COPIED, (
-            "a clone must print the same bytes under the same name — neither column may be dropped"
+            "a clone must print the same bytes under the same name – neither column may be dropped"
         )

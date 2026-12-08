@@ -73,8 +73,8 @@ def reset_upload_state(printer_id: int):
 
 _RUNNING = (FirmwareUploadStatus.PREPARING, FirmwareUploadStatus.DOWNLOADING, FirmwareUploadStatus.UPLOADING)
 
-BUSY_ERROR = "Printer is busy — finish or cancel the job first"
-UNKNOWN_ERROR = "The printer has not reported its state yet — wait for it to come online and try again"
+BUSY_ERROR = "Printer is busy – finish or cancel the job first"
+UNKNOWN_ERROR = "The printer has not reported its state yet – wait for it to come online and try again"
 
 
 def upload_refusal(printer_id: int) -> str | None:

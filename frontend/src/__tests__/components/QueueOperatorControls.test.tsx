@@ -38,7 +38,7 @@ describe('queue operator controls', () => {
 
   it.each([null, undefined, 0, -1, NaN, Infinity])('does not invent duration for %s', value => {
     render(<QueueDuration seconds={value} />);
-    expect(screen.getByText('—')).toHaveAttribute('data-hint', 'Slicer estimate unavailable');
+    expect(screen.getByText('–')).toHaveAttribute('data-hint', 'Slicer estimate unavailable');
   });
 
   it('formats positive subminute and hour estimates without a countdown', () => {
@@ -95,6 +95,6 @@ describe('queue operator controls', () => {
     render(<MoveToAutoButton item={item} />);
     fireEvent.click(screen.getByRole('button', { name: 'Move to auto queue' }));
     expect(await screen.findByText(/Feed: Automatic → External only/)).toBeInTheDocument();
-    expect(screen.getByText(/Filament slot 1: — → PETG · #112233 · Exact colour/)).toBeInTheDocument();
+    expect(screen.getByText(/Filament slot 1: – → PETG · #112233 · Exact colour/)).toBeInTheDocument();
   });
 });

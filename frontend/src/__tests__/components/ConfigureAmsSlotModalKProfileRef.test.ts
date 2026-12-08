@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 
 import source from '../../components/ConfigureAmsSlotModal.tsx?raw';
 
-describe('ConfigureAmsSlotModal — the selected K-profile at execute time', () => {
+describe('ConfigureAmsSlotModal – the selected K-profile at execute time', () => {
   it('keeps the selection in a ref written during render, not in an effect', () => {
     expect(source).toContain('const selectedKProfileRef = useRef<KProfile | null>(null);');
     expect(source).toContain('selectedKProfileRef.current = selectedKProfile;');

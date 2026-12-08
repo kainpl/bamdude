@@ -162,9 +162,9 @@ describe('formatReading', () => {
 
   it('says nothing rather than zero when there is no reading', () => {
     // A fabricated 0 is worse than a missing one — the rule plug power follows.
-    expect(formatReading(null)).toBe('—');
-    expect(formatReading(undefined)).toBe('—');
-    expect(formatReading(Number.NaN)).toBe('—');
+    expect(formatReading(null)).toBe('–');
+    expect(formatReading(undefined)).toBe('–');
+    expect(formatReading(Number.NaN)).toBe('–');
   });
 });
 

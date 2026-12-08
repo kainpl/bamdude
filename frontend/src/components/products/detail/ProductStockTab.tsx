@@ -63,7 +63,7 @@ function FinishedPositions({ productId, canEdit }: { productId: number; canEdit:
                         {lineConfigLabel(item.configuration, 'product', t) || item.code}
                       </SectionLink>
                     </td>
-                    <td className="p-2 text-bambu-gray-light">{item.location || '—'}</td>
+                    <td className="p-2 text-bambu-gray-light">{item.location || '–'}</td>
                     <td className="p-2 tabular-nums">{item.on_hand}</td>
                     <td className="p-2 tabular-nums">{item.reserved}</td>
                     <td

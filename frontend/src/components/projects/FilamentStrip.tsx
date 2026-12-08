@@ -115,11 +115,11 @@ function FilamentChip({ row }: { row: Row }) {
   // A need with no grams at all is unknown, not zero; with SOME grams missing it is a lower bound.
   const need =
     row.unknown_prints > 0 && row.need_g === 0
-      ? '—'
+      ? '–'
       : row.unknown_prints > 0
         ? `≥ ${formatWeight(row.need_g)}`
         : formatWeight(row.need_g);
-  const have = row.have_g == null ? '—' : formatWeight(row.have_g);
+  const have = row.have_g == null ? '–' : formatWeight(row.have_g);
   const name = row.colour ? `${row.material} ${row.colour.toLowerCase()}` : row.material;
   const tooltip = [
     t('orders.filament.ordersCount', { count: row.orders_count }),

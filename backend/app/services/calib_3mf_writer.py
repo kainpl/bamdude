@@ -883,7 +883,7 @@ def _read_pa_pattern_project_settings() -> str:
     ships without its own project_settings.config (Flow Rate)."""
     if not _SCAFFOLD_PATH.exists():
         raise FileNotFoundError(
-            f"calib_3mf_writer: pa_pattern.3mf not found at {_SCAFFOLD_PATH} — "
+            f"calib_3mf_writer: pa_pattern.3mf not found at {_SCAFFOLD_PATH} – "
             "needed as the default project_settings.config base for bare 3MF scaffolds."
         )
     with zipfile.ZipFile(_SCAFFOLD_PATH) as z:

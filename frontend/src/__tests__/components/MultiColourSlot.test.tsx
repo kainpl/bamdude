@@ -20,7 +20,7 @@ function circleOf(container: HTMLElement): HTMLElement {
   return container.firstElementChild as HTMLElement;
 }
 
-describe('FilamentSlotCircle — several colours', () => {
+describe('FilamentSlotCircle – several colours', () => {
   it('bands a two-colour spool into equal sectors', () => {
     const { container } = render(
       <FilamentSlotCircle trayColor="FF0000" trayColors={['FF0000', '00FF00']} ctype={2} isEmpty={false} slotNumber={1} />,

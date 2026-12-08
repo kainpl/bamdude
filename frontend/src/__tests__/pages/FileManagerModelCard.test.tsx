@@ -54,7 +54,7 @@ const mockFiles = [
   file({ id: 4, filename: 'raw.gcode', file_type: 'gcode', file_tags: ['gcode'], print_name: 'Raw' }),
 ];
 
-describe('File Manager — model card entry', () => {
+describe('File Manager – model card entry', () => {
   beforeEach(() => {
     localStorage.clear();
     server.use(
@@ -125,7 +125,7 @@ describe('File Manager — model card entry', () => {
     expect(await screen.findByRole('button', { name: /^Model card$/i })).toBeInTheDocument();
   });
 
-  it('offers it ENABLED — being able to list the files is being able to read them', async () => {
+  it('offers it ENABLED – being able to list the files is being able to read them', async () => {
     // ⚠️ The entry used to carry a `library:read` branch that greyed it out,
     // and that branch was a LIVE BUG, not dead code — the component's own
     // comment says so. Both the listing and `GET /files/{id}/card` enforce
@@ -142,7 +142,7 @@ describe('File Manager — model card entry', () => {
     expect(await screen.findByRole('button', { name: /^Model card$/i })).toBeEnabled();
   });
 
-  it('offers it on a SLICED 3MF too — the container is the same file', async () => {
+  it('offers it on a SLICED 3MF too – the container is the same file', async () => {
     render(<FileManagerPage />);
     await screen.findByText('Benchy');
 
@@ -150,7 +150,7 @@ describe('File Manager — model card entry', () => {
     expect(await screen.findByRole('button', { name: /^Model card$/i })).toBeInTheDocument();
   });
 
-  it('does not offer it on a raw .gcode — there is no 3MF container to read', async () => {
+  it('does not offer it on a raw .gcode – there is no 3MF container to read', async () => {
     render(<FileManagerPage />);
     await screen.findByText('Raw');
 

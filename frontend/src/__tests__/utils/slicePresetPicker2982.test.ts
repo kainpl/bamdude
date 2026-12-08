@@ -78,7 +78,7 @@ describe('statesDifferentMaterial', () => {
   });
 });
 
-describe('pickFilamentForSlot — material is a hard partition (#2982)', () => {
+describe('pickFilamentForSlot – material is a hard partition (#2982)', () => {
   it('never picks a stated PETG for a PLA plate, however well the colour fits', () => {
     // The reported symptom, in the state the fixed sidecar produces: with a
     // material on both presets the +10 type bonus decides it. What made the
@@ -161,7 +161,7 @@ describe('pickFilamentForSlot — material is a hard partition (#2982)', () => {
   });
 });
 
-describe('pickProcessDefault — compatible_printers reaches the standard tier (#2982)', () => {
+describe('pickProcessDefault – compatible_printers reaches the standard tier (#2982)', () => {
   // Verbatim from the shipped bundle: every P1S process is named for an X1C
   // and names the P1S only here.
   const x1cStandard = {
@@ -202,7 +202,7 @@ describe('pickProcessDefault — compatible_printers reaches the standard tier (
   });
 });
 
-describe('pickProcessDefault — layer height within equally-valid candidates (#2982)', () => {
+describe('pickProcessDefault – layer height within equally-valid candidates (#2982)', () => {
   const heights = (names: string[]) =>
     standard('process', names.map((name) => ({ name, compatible_printers: [X1C] })));
 
@@ -305,7 +305,7 @@ describe('the base-material group dispatch routing uses (BamDude)', () => {
     expect(pick).toEqual({ source: 'standard', id: 'Generic PA-CF @BBL A1' });
   });
 
-  it('keeps any profile of the right base type eligible — never a family match', () => {
+  it('keeps any profile of the right base type eligible – never a family match', () => {
     // A Generic PETG and a Bambu PETG HF both state PETG: the partition is by
     // base type, so either can serve a PETG slot and colour decides.
     const presets = standard('filament', [

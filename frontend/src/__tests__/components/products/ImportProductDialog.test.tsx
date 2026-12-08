@@ -103,7 +103,7 @@ describe('ImportProductDialog', () => {
     expect(importButton()).toBeDisabled();
   });
 
-  it('under a request says «Importing…», and nothing closes it — decided in the same frame', async () => {
+  it('under a request says «Importing…», and nothing closes it – decided in the same frame', async () => {
     const send = vi.spyOn(api, 'importProduct').mockReturnValue(new Promise(() => {}) as never);
     const onClose = mount();
     fireEvent.change(await screen.findByTestId('import-file-input'), { target: { files: [zip()] } });
@@ -165,7 +165,7 @@ describe('ImportProductDialog', () => {
     fireEvent.change(await screen.findByTestId('import-file-input'), { target: { files: [zip()] } });
     fireEvent.click(screen.getByRole('button', { name: /^import$/i }));
 
-    expect(await screen.findByText(/skipped foo\.exe — “exe” is not a category here/i)).toBeInTheDocument();
+    expect(await screen.findByText(/skipped foo\.exe – “exe” is not a category here/i)).toBeInTheDocument();
     expect(screen.queryByText(/products\.attachments\.category/)).not.toBeInTheDocument();
   });
 

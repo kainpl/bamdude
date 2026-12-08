@@ -70,7 +70,7 @@ async def test_archive_print_with_dispatched_file_records_patched_hash_as_conten
     dispatched = tmp_path / "tmp_patched_for_upload.3mf"
     dispatched_hash = _write_zip(dispatched, b"<config name='patched-mesh-mode-off'/>")
 
-    assert src_hash != dispatched_hash, "test setup invalid — payloads must differ"
+    assert src_hash != dispatched_hash, "test setup invalid – payloads must differ"
 
     printer = await printer_factory()
 

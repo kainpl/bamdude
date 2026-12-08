@@ -33,7 +33,7 @@ from backend.app.services.product_gate import product_gate
 from backend.app.services.stock_issues import Recipient
 
 # WS-13 E1 BL2: the set of products changed between the read and the gates.
-ORDER_CHANGED = "The order changed while this was being saved — try again"
+ORDER_CHANGED = "The order changed while this was being saved – try again"
 
 
 async def lock_order(db: AsyncSession, project_id: int) -> None:
@@ -435,7 +435,7 @@ async def ensure_prints_can_leave(db: AsyncSession, project_id: int, archive_ids
     ctx.archives = [archive for archive in ctx.archives if archive.id not in leaving]
     usable_after, _received = _order_parts(ctx, attribute(ctx)[0], counters)
     if any(usable_after.get(part_id, 0) < n for part_id, n in received.items() if n > 0):
-        raise FulfilmentError("These prints went onto the shelf for the order — they cannot leave it")
+        raise FulfilmentError("These prints went onto the shelf for the order – they cannot leave it")
 
 
 def _check(row: LineState, request: LineRequest) -> None:
@@ -651,7 +651,7 @@ async def apply(
             )
     issuing = sum(request.issue + sum(i for _r, i in request.parts.values()) for request in asked.values())
     if issuing and project.customer_id is None:
-        raise FulfilmentError("An issue names its customer — set the order's customer first")
+        raise FulfilmentError("An issue names its customer – set the order's customer first")
 
     created_by = actor.id if actor is not None else None
     # One act for the batch's write-offs, its basis the order (spec

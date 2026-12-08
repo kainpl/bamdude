@@ -91,7 +91,7 @@ describe('LinkToProductsModal', () => {
     );
   });
 
-  it('names the file the way the row does — print name over filename', async () => {
+  it('names the file the way the row does – print name over filename', async () => {
     vi.spyOn(api, 'getProducts').mockResolvedValue([] as never);
 
     render(

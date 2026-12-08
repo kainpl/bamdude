@@ -48,7 +48,7 @@ describe('DispatchNotesSection', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps its heading and wrapper on the customer page — the tab mode is opt-in (WS-13 E3 R04)', async () => {
+  it('keeps its heading and wrapper on the customer page – the tab mode is opt-in (WS-13 E3 R04)', async () => {
     vi.spyOn(api, 'getDispatchNotes').mockResolvedValue(page([row({})]));
     render(<DispatchNotesSection customerId={2} canEdit={false} />);
     expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
@@ -69,7 +69,7 @@ describe('DispatchNotesSection', () => {
     expect(screen.getByText(/Could not refresh/)).toBeInTheDocument();
   });
 
-  it('in the order’s tab a failed read says so, with a retry — not «no issues»', async () => {
+  it('in the order’s tab a failed read says so, with a retry – not «no issues»', async () => {
     const get = vi.spyOn(api, 'getDispatchNotes').mockRejectedValue(new Error('boom'));
     render(<DispatchNotesSection projectId={5} canEdit={false} inTab />);
     const retry = await screen.findByRole('button', { name: 'Retry' });
@@ -101,7 +101,7 @@ describe('DispatchNotesSection', () => {
   });
 
   describe("the customer page's states, by the key on screen (WS-13 E11 E08 / E09, R02)", () => {
-    it('the first read says it is reading — never nothing', async () => {
+    it('the first read says it is reading – never nothing', async () => {
       vi.spyOn(api, 'getDispatchNotes').mockReturnValue(new Promise(() => {}) as never);
       render(<DispatchNotesSection customerId={2} canEdit={false} />);
       expect(await screen.findByText('Loading...')).toBeInTheDocument();
@@ -165,7 +165,7 @@ describe('DispatchNotesSection', () => {
       expect(screen.getByText('No issues yet.')).toBeInTheDocument();
     });
 
-    it('an answer with fewer pages brings the page back to the last one — only by its own key', async () => {
+    it('an answer with fewer pages brings the page back to the last one – only by its own key', async () => {
       const get = vi.spyOn(api, 'getDispatchNotes').mockImplementation(((params: { page: number }) =>
         Promise.resolve(
           params.page === 1
@@ -224,7 +224,7 @@ describe('DispatchNotesSection', () => {
       page([row({ id: 5, lines_count: 5, summary: [{ product_name: 'Pipe', part_name: 'flask', quantity: 2, configuration: null }] })]),
     );
     render(<DispatchNotesSection customerId={2} canEdit={false} />);
-    expect(await screen.findByText('flask — for Pipe × 2')).toBeInTheDocument();
+    expect(await screen.findByText('flask – for Pipe × 2')).toBeInTheDocument();
     expect(screen.getByText('+4 more')).toBeInTheDocument();
   });
 

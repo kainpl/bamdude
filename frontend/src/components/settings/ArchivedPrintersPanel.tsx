@@ -63,7 +63,7 @@ export function ArchivedPrintersPanel() {
           <div className="min-w-0">
             <p className="text-sm text-white truncate">{p.name}</p>
             <p className="text-xs text-bambu-gray">
-              {p.model || '—'}
+              {p.model || '–'}
               {p.archived_at ? ` · ${new Date(p.archived_at).toLocaleString()}` : ''}
             </p>
           </div>

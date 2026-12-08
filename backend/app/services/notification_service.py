@@ -496,7 +496,7 @@ class NotificationService:
             return True, "Message sent successfully"
         if _looks_like_cloudflare_challenge(response):
             return False, (
-                f"HTTP {response.status_code} — ntfy server is behind a Cloudflare "
+                f"HTTP {response.status_code} – ntfy server is behind a Cloudflare "
                 "challenge. BamDude was served the JS challenge page instead of "
                 "reaching ntfy. Cloudflare cannot be solved from a backend; add a "
                 "Cloudflare security-skip rule for this hostname, disable Bot "
@@ -645,7 +645,7 @@ class NotificationService:
             # A self-hosted bark-server behind a Cloudflare Tunnel hits exactly
             # the same wall ntfy did (#1534) — say so instead of dumping HTML.
             return False, (
-                f"HTTP {response.status_code} — the Bark server is behind a Cloudflare "
+                f"HTTP {response.status_code} – the Bark server is behind a Cloudflare "
                 "challenge, which cannot be solved from a backend. Add a security-skip "
                 "rule for this hostname or front it with Cloudflare Access."
             )
@@ -4026,7 +4026,7 @@ class NotificationService:
             await self._send_to_providers(
                 external,
                 rendered_title,
-                f"{rendered_message}\n\n— {sender.label}",
+                f"{rendered_message}\n\n– {sender.label}",
                 db,
                 event,
                 variables=variables,

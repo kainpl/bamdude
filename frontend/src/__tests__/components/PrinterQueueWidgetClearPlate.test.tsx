@@ -671,7 +671,7 @@ describe('PrinterQueueWidget - Clear Plate', () => {
       await waitFor(() =>
         expect(
           screen.getByText(
-            'The shelf could not be corrected for 2 parts — they were already spent; fix them by hand on the product page',
+            'The shelf could not be corrected for 2 parts – they were already spent; fix them by hand on the product page',
           ),
         ).toBeInTheDocument(),
       );

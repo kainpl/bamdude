@@ -43,7 +43,7 @@ function repairResult(t: (key: string) => string, outcome: { outcome?: string | 
 
 function RuntimeDetails({ issue }: { issue: PrintStateIssue }) {
   const { t } = useTranslation();
-  const archive = issue.archive_id ?? issue.context?.archive_id ?? '—';
+  const archive = issue.archive_id ?? issue.context?.archive_id ?? '–';
   const free = !issue.blocked_reasons.some(reason => LIVE_REASONS.includes(reason));
   const repair = issue.last_repair;
   return <div className="space-y-1">
@@ -56,7 +56,7 @@ function RuntimeDetails({ issue }: { issue: PrintStateIssue }) {
     {issue.code === 'runtime_context_unresolved' && <p className="text-xs text-amber-700 dark:text-amber-400 break-words">{t('printStateRecovery.runtime.noSafeRepair')}</p>}
     {issue.queue_paused && <p className="text-xs text-bambu-gray">{t('printStateRecovery.runtime.paused')}</p>}
     {repair && <p className="text-xs text-bambu-gray break-words">{t('printStateRecovery.runtime.lastRepair', {
-      archive: repair.archive_id ?? '—', when: repair.at ? formatDateTime(repair.at) : '—',
+      archive: repair.archive_id ?? '–', when: repair.at ? formatDateTime(repair.at) : '–',
       result: repairResult(t, repair, repair.process_ended),
     })}{repair.queue_was_paused ? ` ${t('printStateRecovery.runtime.lastRepairWasPaused')}` : ''}</p>}
     {issue.plate_gate && <p className="text-xs text-bambu-gray">{t('printStateRecovery.runtime.plateGate')}</p>}
@@ -70,7 +70,7 @@ function RepairDetails({ issue }: { issue: PrintStateIssue }) {
   const repair = issue.last_repair;
   return <div className="space-y-1">
     {repair && <p className="text-sm break-words">{t('printStateRecovery.runtime.lastRepair', {
-      archive: repair.archive_id ?? '—', when: repair.at ? formatDateTime(repair.at) : '—',
+      archive: repair.archive_id ?? '–', when: repair.at ? formatDateTime(repair.at) : '–',
       result: repairResult(t, repair, repair.process_ended),
     })}{repair.queue_was_paused ? ` ${t('printStateRecovery.runtime.lastRepairWasPaused')}` : ''}</p>}
     <p className="text-xs text-bambu-gray">{t('printStateRecovery.runtime.pausedNow')}</p>
@@ -82,7 +82,7 @@ function EpisodeDetails({ issue }: { issue: PrintStateIssue }) {
   return <div className="space-y-1">
     <p className="text-sm">{t('printStateRecovery.episode.attempts', { count: issue.attempts ?? 0, seconds: issue.span_seconds ?? 0 })}</p>
     {issue.active === false && <p className="text-xs text-bambu-gray">{t('printStateRecovery.episode.inactive', { seconds: issue.quiet_seconds ?? 0 })}</p>}
-    <p className="text-xs text-bambu-gray">{t('printStateRecovery.episode.job', { item: issue.item_id ?? '—' })}</p>
+    <p className="text-xs text-bambu-gray">{t('printStateRecovery.episode.job', { item: issue.item_id ?? '–' })}</p>
     {issue.related && <a className="text-xs text-bambu-green hover:underline"
       href={`#${rowAnchor(issue.printer_id, issue.related.kind, issue.related.target_id)}`}>{t('printStateRecovery.episode.related')}</a>}
   </div>;
@@ -167,7 +167,7 @@ export function PrintStateIssuesPanel({ search = window.location.search }: { sea
             : issue.kind === 'episode' ? <EpisodeDetails issue={issue} />
             : issue.kind === 'repair' ? <RepairDetails issue={issue} />
               : <>
-                <p className="text-sm">{t('printStateRecovery.target', { item: issue.item_id ?? '—', archive: issue.archive_id ?? '—' })}</p>
+                <p className="text-sm">{t('printStateRecovery.target', { item: issue.item_id ?? '–', archive: issue.archive_id ?? '–' })}</p>
                 <p className="text-xs text-bambu-gray">{t(`printStateRecovery.live.${issue.live_mode}`)}</p>
               </>}
           {issue.blocked_reasons.map(reason => <p key={reason} className="text-xs text-bambu-gray">{t(`printStateRecovery.reasons.${reason}`)}</p>)}
@@ -193,8 +193,8 @@ export function PrintStateIssuesPanel({ search = window.location.search }: { sea
           {' · '}{row.actor_label}{' · '}{t(`printStateRecovery.actions.${row.action}`)}{' · '}
           {row.members && row.members.length > 1 && <>{t('printStateRecovery.memberCount', { count: row.members.length })}: {row.members.map(m => `#${m.id}`).join(', ')}{' · '}</>}
           {row.action === RUNTIME_ACTION
-            ? t('printStateRecovery.targetArchive', { archive: row.archive_id ?? '—' })
-            : t('printStateRecovery.target', { item: row.item_id ?? '—', archive: row.archive_id ?? '—' })}
+            ? t('printStateRecovery.targetArchive', { archive: row.archive_id ?? '–' })
+            : t('printStateRecovery.target', { item: row.item_id ?? '–', archive: row.archive_id ?? '–' })}
           {historyOutcome(row, t) ? ` · ${historyOutcome(row, t)}` : ''}
           {row.operator_outcome ? ` · ${t(`printStateRecovery.recordedPrintOutcome.${row.operator_outcome}`)}` : ''}
           {row.note ? ` · ${row.note}` : ''}</p>)}

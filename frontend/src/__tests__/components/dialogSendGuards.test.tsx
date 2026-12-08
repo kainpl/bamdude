@@ -147,7 +147,7 @@ describe('EditArchiveModal', () => {
   it.each([
     ['Cancel', () => screen.getByRole('button', { name: 'Cancel' }).click()],
     ['Escape', escape],
-  ])('«Save» and %s in one frame — and while the PATCH is held — close nothing', async (_name, leave) => {
+  ])('«Save» and %s in one frame – and while the PATCH is held – close nothing', async (_name, leave) => {
     const held = deferred<never>();
     vi.spyOn(api, 'updateArchive').mockReturnValue(held.promise);
     const onClose = vi.fn();
@@ -181,7 +181,7 @@ describe('EditArchiveModal', () => {
   });
 });
 
-describe('OrderPrints — «File under a line»', () => {
+describe('OrderPrints – «File under a line»', () => {
   it('two presses of «File» in one frame send one request, and the dialog stays while it is held', async () => {
     vi.spyOn(api, 'getProjectArchives').mockResolvedValue([
       { id: 1, filename: 'a.3mf', status: 'completed', project_line_id: null, created_by_id: 5 },

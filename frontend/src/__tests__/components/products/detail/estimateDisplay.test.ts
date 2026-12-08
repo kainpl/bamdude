@@ -35,7 +35,7 @@ describe('estimateDisplay', () => {
     });
   });
 
-  it('R11 (1) only no_plate: 0 g, time null, no prints, no unknown_weight — both unknown', () => {
+  it('R11 (1) only no_plate: 0 g, time null, no prints, no unknown_weight – both unknown', () => {
     const shown = estimateDisplay(
       estimate({ prints: 0, print_time_seconds: null, filament_grams: 0, complete: false, reasons: [{ code: 'no_plate', count: 1 }] }),
     );
@@ -54,7 +54,7 @@ describe('estimateDisplay', () => {
     expect(shown.kind === 'figures' && shown.grams).toEqual({ kind: 'unknown' });
   });
 
-  it('R11 (3) a coverage gap with a positive mass is a lower bound — time and mass', () => {
+  it('R11 (3) a coverage gap with a positive mass is a lower bound – time and mass', () => {
     const shown = estimateDisplay(estimate({ complete: false, reasons: [{ code: 'no_plate', count: 1 }] }));
     expect(shown).toMatchObject({ time: { kind: 'atLeast', value: 3600 }, grams: { kind: 'atLeast', value: 90 } });
   });
@@ -68,14 +68,14 @@ describe('estimateDisplay', () => {
     ).toMatchObject({ grams: { kind: 'atLeast', value: 90 } });
   });
 
-  it('R11 (5) only purchased parts — no printing, a real zero', () => {
+  it('R11 (5) only purchased parts – no printing, a real zero', () => {
     expect(estimateDisplay(estimate({ prints: 0, print_time_seconds: 0, filament_grams: 0 }))).toEqual({
       kind: 'noPrint',
       reasons: [],
     });
   });
 
-  it('a zero beside a coverage gap is not «no printing» — the plan did not cover the kit', () => {
+  it('a zero beside a coverage gap is not «no printing» – the plan did not cover the kit', () => {
     expect(
       estimateDisplay(
         estimate({ prints: 0, print_time_seconds: 0, filament_grams: 0, complete: false, reasons: [{ code: 'truncated', count: null }] }),
@@ -83,7 +83,7 @@ describe('estimateDisplay', () => {
     ).toMatchObject({ kind: 'figures', grams: { kind: 'unknown' } });
   });
 
-  it('R11 (6) an unknown purchase price hides nothing and is not listed — there is no cost here', () => {
+  it('R11 (6) an unknown purchase price hides nothing and is not listed – there is no cost here', () => {
     expect(
       estimateDisplay(estimate({ complete: false, reasons: [{ code: 'unknown_purchase_price', count: 1 }] })),
     ).toEqual({ kind: 'figures', time: { kind: 'value', value: 3600 }, grams: { kind: 'value', value: 90 }, reasons: [] });
@@ -100,7 +100,7 @@ describe('estimateDisplay', () => {
     expect(shown).toMatchObject({ time: { kind: 'atLeast' }, reasons: [{ code: 'truncated', count: null }] });
   });
 
-  it('an empty composition is nothing to estimate — before every other rule', () => {
+  it('an empty composition is nothing to estimate – before every other rule', () => {
     expect(
       estimateDisplay(
         estimate({ prints: 0, print_time_seconds: 0, filament_grams: 0, complete: false, reasons: [{ code: 'empty_composition', count: null }] }),

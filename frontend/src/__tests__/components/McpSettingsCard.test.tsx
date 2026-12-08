@@ -169,12 +169,12 @@ describe('McpSettingsCard', () => {
     expect(toggle).not.toBeChecked();
     expect(payload).toBeUndefined();
     await user.click(toggle);
-    await user.click(screen.getByRole('button', { name: 'I understand — continue' }));
+    await user.click(screen.getByRole('button', { name: 'I understand – continue' }));
     expect(screen.getByRole('button', { name: 'Allow HTTP at my own risk' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
-    await user.click(screen.getByRole('button', { name: 'I understand — continue' }));
+    await user.click(screen.getByRole('button', { name: 'I understand – continue' }));
     await user.click(screen.getByLabelText(/I control this private network/));
     await user.click(screen.getByRole('button', { name: 'Allow HTTP at my own risk' }));
     expect(toggle).toBeChecked();

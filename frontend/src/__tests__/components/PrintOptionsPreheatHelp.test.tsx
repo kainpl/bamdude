@@ -10,7 +10,7 @@ import { render } from '../utils';
 import { PrintOptionsPanel } from '../../components/PrintModal/PrintOptions';
 import { DEFAULT_PRINT_OPTIONS } from '../../components/PrintModal/types';
 
-describe('PrintOptionsPanel — the chamber target override explains 0 against blank', () => {
+describe('PrintOptionsPanel – the chamber target override explains 0 against blank', () => {
   it('says what a typed 0 does and what leaving it blank does', () => {
     render(<PrintOptionsPanel options={{ ...DEFAULT_PRINT_OPTIONS, preheat_override: 'on' }} onChange={vi.fn()} defaultExpanded />);
 

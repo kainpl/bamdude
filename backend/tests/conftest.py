@@ -384,7 +384,7 @@ def _no_dialect_check_leaks():
             if bound is not real:
                 leaked.append(f"{modname}.{name} -> {bound!r}")
     assert not leaked, (
-        "this test left a patched dialect check bound in other modules — patch "
+        "this test left a patched dialect check bound in other modules – patch "
         "`settings.database_url`, or import those modules before patching: " + "; ".join(leaked)
     )
 

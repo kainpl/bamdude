@@ -42,7 +42,7 @@ const defaultProps = {
   hasPermission: vi.fn().mockReturnValue(true) as unknown as (permission: Permission) => boolean,
 };
 
-describe('HMSErrorModal — hiding a stack entry', () => {
+describe('HMSErrorModal – hiding a stack entry', () => {
   beforeEach(() => {
     server.use(
       http.get('/api/v1/hms/descriptions', () => HttpResponse.json({ device: '22E', lang: 'en', descriptions: {} })),
@@ -73,7 +73,7 @@ describe('HMSErrorModal — hiding a stack entry', () => {
     });
   });
 
-  it('offers no Hide for an 8-char print_error fault — Clear already answers it', async () => {
+  it('offers no Hide for an 8-char print_error fault – Clear already answers it', async () => {
     render(<HMSErrorModal {...defaultProps} errors={[registerFault]} />);
 
     await screen.findByText('Clear Errors');

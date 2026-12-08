@@ -200,7 +200,7 @@ function DueCard({ due }: { due: DeadlineOrder }) {
         (order.ordered <= 0 ? (
           // Nothing ordered — a draft: no readiness at all, as in the lists (B03).
           <span data-testid={`deadline-eta-${order.id}`} className="block text-[11px] text-bambu-gray">
-            —
+            –
           </span>
         ) : order.remaining <= 0 && !eta ? (
           // Nothing left to cover: the lists' word (B03), not «no estimate».
@@ -258,7 +258,7 @@ function ReasonBadge({ item }: { item: AttentionOrder }) {
   const due = dueLabel(item.order.due_date, dateFormat);
   const text =
     item.reason === 'late_eta'
-      ? t('orders.deadlines.badge.late_eta', { eta: item.eta ? etaLabel(item.eta, dateFormat) : '—', due })
+      ? t('orders.deadlines.badge.late_eta', { eta: item.eta ? etaLabel(item.eta, dateFormat) : '–', due })
       : item.reason === 'partial'
         ? t('orders.deadlines.badge.partial', { due })
         : t(`orders.deadlines.badge.${item.reason}`);

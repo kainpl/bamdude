@@ -11,7 +11,7 @@ import { render } from '../utils';
 import { SettingsPage } from '../../pages/SettingsPage';
 import { server } from '../mocks/server';
 
-describe('Settings — narrow API key opt-ins', () => {
+describe('Settings – narrow API key opt-ins', () => {
   let created: Record<string, unknown> | null;
 
   beforeEach(() => {

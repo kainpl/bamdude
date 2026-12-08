@@ -80,7 +80,7 @@ write(
         "abs_volume_mm3": plate_vol,
         "area_mm2": plate_area,
         "solids": 1,
-        "construction": "plate.Moved(mirror z) — negative location",
+        "construction": "plate.Moved(mirror z) – negative location",
     },
 )
 

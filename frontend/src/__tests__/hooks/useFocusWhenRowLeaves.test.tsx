@@ -40,7 +40,7 @@ function Page() {
 }
 
 describe('useFocusWhenRowLeaves', () => {
-  it('gives the heading the focus when the trigger leaves with the focus on BODY — however late', async () => {
+  it('gives the heading the focus when the trigger leaves with the focus on BODY – however late', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
     render(<Page />);
     const trigger = screen.getByRole('button', { name: 'Row menu' });

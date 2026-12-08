@@ -11,7 +11,7 @@ import type { DateFormat, TimeFormat } from './date';
  * hidden remainder.
  */
 export function hoursMinutes(seconds: number | null | undefined): string {
-  if (seconds == null) return '—';
+  if (seconds == null) return '–';
   const minutes = Math.max(0, Math.round(seconds / 60));
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
 }

@@ -118,7 +118,7 @@ def test_shutil_copy_loses_to_stale_wal(tmp_path):
         "Expected the shutil.copy2 path to lose data to WAL leftover, "
         "but the restore was clean. If this assertion starts failing, "
         "either the test setup no longer reproduces the bug condition "
-        "or SQLite's behaviour changed — re-investigate before relaxing."
+        "or SQLite's behaviour changed – re-investigate before relaxing."
     )
 
 
@@ -155,7 +155,7 @@ def test_sqlite_backup_api_replaces_live_db_safely(tmp_path):
     assert settings == {"energy_cost_per_kwh": "0.12", "currency": "USD"}, (
         f"Restore lost or corrupted user data. Got {settings!r}. If "
         "energy_cost_per_kwh is back to 0.15 or currency is back to EUR "
-        "the WAL leftover bug has regressed — see #1211."
+        "the WAL leftover bug has regressed – see #1211."
     )
 
 

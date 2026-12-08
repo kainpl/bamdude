@@ -122,7 +122,7 @@ function PositionView({ item, refreshFailed, onRetry }: { item: StockItemDetail;
             {item.product.name}
           </h1>
           <p data-testid="item-facts" className="text-sm text-bambu-gray">
-            <span className="font-mono">{item.sku ?? item.product.sku ?? '—'}</span>
+            <span className="font-mono">{item.sku ?? item.product.sku ?? '–'}</span>
             {' · '}
             {item.code}
             {caption && (
@@ -203,7 +203,7 @@ function PositionView({ item, refreshFailed, onRetry }: { item: StockItemDetail;
         <StatTile
           testId="item-tile-min"
           label={t('stock.item.tiles.min')}
-          value={item.min_qty > 0 ? item.min_qty : '—'}
+          value={item.min_qty > 0 ? item.min_qty : '–'}
           sub={minSub}
         />
       </StatTiles>
@@ -225,7 +225,7 @@ function PositionView({ item, refreshFailed, onRetry }: { item: StockItemDetail;
                       </SectionLink>
                       {/* The order's name beside its code, as the mockup has it (F6 D2). */}
                       {r.project_name && <span>{` · ${r.project_name}`}</span>}
-                      <span className="tabular-nums">{` — ${t('stock.item.qty', { n: r.qty })}`}</span>
+                      <span className="tabular-nums">{` – ${t('stock.item.qty', { n: r.qty })}`}</span>
                     </>
                   ) : (
                     t('stock.item.withoutOrder', { n: r.qty })
@@ -245,7 +245,7 @@ function PositionView({ item, refreshFailed, onRetry }: { item: StockItemDetail;
                       <Link to={`/stock/${s.id}`} className="text-bambu-green hover:underline">
                         {siblingCaption ? `${s.code} · ${siblingCaption}` : s.code}
                       </Link>
-                      {` — ${t('stock.item.siblingAvailable', { available: s.available, onHand: s.on_hand })}`}
+                      {` – ${t('stock.item.siblingAvailable', { available: s.available, onHand: s.on_hand })}`}
                     </li>
                   );
                 })}

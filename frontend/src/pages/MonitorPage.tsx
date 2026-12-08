@@ -185,7 +185,7 @@ export default function MonitorPage() {
       </div>
     </header>
     <div className="sm-summary">
-      <h1>{t(config.view === 'printers' ? 'monitor.printers' : 'monitor.queue')} <span>{data.data ? printers.length : '—'}</span></h1>
+      <h1>{t(config.view === 'printers' ? 'monitor.printers' : 'monitor.queue')} <span>{data.data ? printers.length : '–'}</span></h1>
       <div className="sm-counters"><span><i className="sm-dot-ok" /><b>{printingCount}</b> {t('monitor.states.printing')}</span><span><i className="sm-dot-neutral" /><b>{offlineCount}</b> {t('monitor.states.offline')}</span>
         <Button size="sm" variant={config.attention ? 'primary' : 'outline'} aria-pressed={config.attention} onClick={toggleAttention}><AlertTriangle size={14} /><b>{attentionCount}</b> {t('monitor.attention')}</Button>
       </div>

@@ -129,6 +129,6 @@ describe('kits offered from the shelf', () => {
     fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Edit line…' }));
     await waitFor(() => expect(kits).toHaveBeenCalledWith(7, { options: [12], counts: {} }));
     // Two free kits of the angled configuration plus the one this line holds.
-    await waitFor(() => expect(screen.getByLabelText('From stock — part kits')).toHaveAttribute('max', '3'));
+    await waitFor(() => expect(screen.getByLabelText('From stock – part kits')).toHaveAttribute('max', '3'));
   });
 });

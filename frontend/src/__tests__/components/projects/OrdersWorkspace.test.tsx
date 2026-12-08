@@ -132,7 +132,7 @@ describe('OrdersWorkspace', () => {
     // The list has not been read again yet — the deleted row is still in it — and the pane is already on the next.
     expect(await screen.findByRole('heading', { name: 'Lamp' })).toBeInTheDocument();
   });
-  it('the next answer of the list ends the skip — an order that reuses the id shows', async () => {
+  it('the next answer of the list ends the skip – an order that reuses the id shows', async () => {
     vi.spyOn(api, 'deleteOrder').mockResolvedValue(undefined as never);
     const hosted = (data: ReturnType<typeof page>, picked: number | null) => (
       <WithOrderActions>{(actions) => <OrdersWorkspace data={data} {...props} actions={actions} picked={picked} onPick={() => {}} />}</WithOrderActions>
@@ -170,7 +170,7 @@ describe('OrdersWorkspace', () => {
     expect(state).toHaveBeenCalledWith(1);
     expect(state).not.toHaveBeenCalledWith(2);
   });
-  it('the pane is the order without the page chrome — no breadcrumb, not the page heading', async () => {
+  it('the pane is the order without the page chrome – no breadcrumb, not the page heading', async () => {
     render(<OrdersWorkspace data={page(ROWS)} {...props} picked={null} onPick={() => {}} />);
     const heading = await screen.findByRole('heading', { name: 'Ten flasks' });
     expect(heading.tagName).toBe('H2');
@@ -178,7 +178,7 @@ describe('OrdersWorkspace', () => {
     expect(screen.queryByRole('link', { name: 'Orders' })).not.toBeInTheDocument();
   });
   describe('WS-13 E7 G', () => {
-    it('marks an overdue row by the red date alone — «code · date», as the mockup', async () => {
+    it('marks an overdue row by the red date alone – «code · date», as the mockup', async () => {
       render(<OrdersWorkspace data={page([row({ id: 1, due_date: '2020-01-02T00:00:00' })])} {...props} picked={null} onPick={() => {}} />);
       const button = within(await screen.findByRole('list', { name: 'Orders' })).getByRole('button', { name: /Ten flasks/ });
       expect(button).not.toHaveTextContent('overdue');
@@ -189,7 +189,7 @@ describe('OrdersWorkspace', () => {
       render(<OrdersWorkspace data={page(ROWS)} {...props} picked={99} onPick={() => {}} />);
       const note = await screen.findByTestId('workspace-fallback');
       expect(note).toHaveAttribute('role', 'status');
-      expect(note).toHaveTextContent('The chosen order is not on this page — showing OR-0001');
+      expect(note).toHaveTextContent('The chosen order is not on this page – showing OR-0001');
       expect(within(note).getByRole('link', { name: 'Open the chosen order' })).toHaveAttribute('href', '/projects/99');
     });
 
@@ -207,7 +207,7 @@ describe('OrdersWorkspace', () => {
       expect(screen.queryByTestId('workspace-fallback')).not.toBeInTheDocument();
     });
 
-    it('a failed page is an alert with a retry — no rows, no pane', async () => {
+    it('a failed page is an alert with a retry – no rows, no pane', async () => {
       const retry = vi.fn();
       render(<OrdersWorkspace data={undefined} {...props} isError onRetry={retry} picked={1} onPick={() => {}} />);
       const alert = screen.getByRole('alert');
@@ -280,7 +280,7 @@ describe('OrdersWorkspace', () => {
       expect(await screen.findByRole('heading', { name: 'Ten flasks' })).toBeInTheDocument();
     });
 
-    it('says the first read is under way — a skeleton of the list, never an empty area (C05, G07)', () => {
+    it('says the first read is under way – a skeleton of the list, never an empty area (C05, G07)', () => {
       render(<OrdersWorkspace data={undefined} {...props} picked={null} onPick={() => {}} />);
       const busy = screen.getByRole('status');
       expect(busy).toHaveAttribute('aria-busy', 'true');

@@ -37,6 +37,6 @@ def test_the_retirement_notice_sends_tokens_to_the_camera_tab(language, tab):
     text = (APP / "data" / f"notification_templates_{language}.json").read_text(encoding="utf-8")
     bodies = [line for line in text.splitlines() if "long_lived_token_count" in line and "body_template" in line]
 
-    assert bodies, "the credential retirement notice is gone — repoint this test"
+    assert bodies, "the credential retirement notice is gone – repoint this test"
     for body in bodies:
         assert tab in body

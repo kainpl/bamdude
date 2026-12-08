@@ -25,6 +25,6 @@ describe('ResponsibleName', () => {
     expect(screen.getByText('OK')).toBeInTheDocument();
     expect(screen.getByText('olena.koval')).toBeInTheDocument();
     rerender(<ResponsibleName name={null} />);
-    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.getByText('–')).toBeInTheDocument();
   });
 });

@@ -67,7 +67,7 @@ describe('bindingByGroup', () => {
     ]);
   });
 
-  it('an option the product does not have is left out; none — an empty map', () => {
+  it('an option the product does not have is left out; none – an empty map', () => {
     expect([...bindingByGroup(groups, [99, 21]).entries()]).toEqual([[2, [21]]]);
     expect(bindingByGroup(groups, []).size).toBe(0);
   });
@@ -82,7 +82,7 @@ describe('bindingLabel', () => {
     expect(bindingLabel(groups, [22, 11, 21])).toBe('закрутка · 400, 600');
   });
 
-  it('no binding: null — the part is always in the kit', () => {
+  it('no binding: null – the part is always in the kit', () => {
     expect(bindingLabel(groups, [])).toBeNull();
   });
 
@@ -94,7 +94,7 @@ describe('bindingLabel', () => {
   });
 });
 
-describe('variantsLabel / variantsTitle — the server’s name snapshots', () => {
+describe('variantsLabel / variantsTitle – the server’s name snapshots', () => {
   const variants = [
     { group: 'Кришка', options: ['закрутка'] },
     { group: 'Вага', options: ['400', '600'] },

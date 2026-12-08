@@ -82,13 +82,13 @@ function titledTags(src: string): { name: string; line: number }[] {
 }
 
 describe('hover hint ownership', () => {
-  it('no DOM element carries a native title — its hint is a data-hint', () => {
+  it('no DOM element carries a native title – its hint is a data-hint', () => {
     const bad: string[] = [];
     for (const path of walk(SRC)) {
       const file = relative(SRC, path).split(sep).join('/');
       for (const tag of titledTags(readFileSync(path, 'utf8'))) {
         const dom = /^[a-z]/.test(tag.name) || DOM_FORWARDING.has(tag.name);
-        if (dom && !KEEPS_TITLE.has(tag.name)) bad.push(`${file}:${tag.line} <${tag.name} title=…> — use data-hint`);
+        if (dom && !KEEPS_TITLE.has(tag.name)) bad.push(`${file}:${tag.line} <${tag.name} title=…> – use data-hint`);
       }
     }
     expect(bad).toEqual([]);

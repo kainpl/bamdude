@@ -1114,7 +1114,7 @@ def assert_group_sort_supported(sort_by: str | None) -> None:
     key, _, direction = sort_by.rpartition("_")
     if direction not in ("asc", "desc") or key not in GROUP_SORT_KEYS:
         raise ValueError(
-            f"sort_by {sort_by!r} is not available in grouped mode — "
+            f"sort_by {sort_by!r} is not available in grouped mode – "
             f"use one of {sorted(GROUP_SORT_KEYS)} with _asc/_desc, or omit it"
         )
 

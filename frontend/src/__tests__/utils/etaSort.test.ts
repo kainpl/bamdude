@@ -43,7 +43,7 @@ describe('compareCurrentJobEta', () => {
 });
 
 describe('compareFreeAt', () => {
-  it('puts the printer free soonest first — running print plus its queue — then unknown, free now, offline', () => {
+  it('puts the printer free soonest first – running print plus its queue – then unknown, free now, offline', () => {
     const named = [
       { name: 'free-now', row: row(0), status: idle },
       { name: 'busy-3h', row: row(3 * 3600), status: printing(600) },

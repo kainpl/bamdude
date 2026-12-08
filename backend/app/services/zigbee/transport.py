@@ -42,8 +42,8 @@ def resolve_transport(mode: str, path: str) -> str:
         # cannot make a portless host look like it has one.
         if ":" not in path.rsplit("/", 1)[-1]:
             raise TransportConfigError(
-                f"Zigbee address {path!r} has no port — expected host:port, e.g. 192.168.1.50:6638."
+                f"Zigbee address {path!r} has no port – expected host:port, e.g. 192.168.1.50:6638."
             )
         return f"socket://{path}"
 
-    raise TransportConfigError(f"Unknown Zigbee transport {mode!r} — expected 'ethernet' or 'usb'.")
+    raise TransportConfigError(f"Unknown Zigbee transport {mode!r} – expected 'ethernet' or 'usb'.")

@@ -41,7 +41,7 @@ async function openEventSettings() {
   await userEvent.click(await screen.findByRole('button', { name: /Event Settings/i }));
 }
 
-describe('NotificationProviderCard — events from the API', () => {
+describe('NotificationProviderCard – events from the API', () => {
   beforeEach(() => vi.restoreAllMocks());
 
   it('offers every flag the API knows, not the subset the card used to list', async () => {

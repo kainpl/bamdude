@@ -70,7 +70,7 @@ describe('SensorCard', () => {
     // shape gets believed.
     renderCard({ measurements: { temperature: measurement({ value: null, last_report_at: null }) } });
 
-    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.getByText('–')).toBeInTheDocument();
     expect(screen.queryByText(/\b0\b/)).not.toBeInTheDocument();
   });
 

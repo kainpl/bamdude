@@ -790,7 +790,7 @@ describe('SpoolFormModal preset identity', () => {
       expect(clearButton).not.toBeInTheDocument();
     }
     fireEvent.click(await screen.findByRole('button', { name: /spoolman filament catalog/i }));
-    fireEvent.click(await screen.findByText('Bambu Lab — PLA Basic'));
+    fireEvent.click(await screen.findByText('Bambu Lab – PLA Basic'));
     if (quantity > 1) {
       const toggle = screen.getByText('Quick Add (Stock)').parentElement!.parentElement!.querySelector('button')!;
       fireEvent.click(toggle);

@@ -69,16 +69,16 @@ describe('the order journal · stock and issue', () => {
       'Pipe: 3 kits assembled for the order',
     );
     expect(journalText(event('goods_received', { line_id: 1, product: 'Pipe', units: 5 }), t)).toBe(
-      'Pipe: received into stock — 5',
+      'Pipe: received into stock – 5',
     );
     expect(
       journalText(event('goods_received', { line_id: 2, product: 'Lamp', parts: [['shade', 2], ['base', 1]] }), t),
-    ).toBe('Lamp: received into stock — shade × 2, base × 1');
+    ).toBe('Lamp: received into stock – shade × 2, base × 1');
     expect(journalText(event('goods_issued', { issue_id: 7, units: 4, waybill: '2045' }), t)).toBe(
-      'Issued to the customer — 4, waybill 2045',
+      'Issued to the customer – 4, waybill 2045',
     );
     expect(journalText(event('goods_issued', { issue_id: 7, units: 4, waybill: null }), t)).toBe(
-      'Issued to the customer — 4',
+      'Issued to the customer – 4',
     );
     expect(journalText(event('stock_taken', { line_id: 1, product: 'Pipe', from_finished: 2, kits: 3 }), t)).toBe(
       'Taken from stock for Pipe, 2 ready from stock, 3 kits from stock',
@@ -89,13 +89,13 @@ describe('the order journal · stock and issue', () => {
 describe('the order journal · write-offs and closing to stock', () => {
   it('says what was written off and what went to free stock', () => {
     expect(journalText(event('goods_written_off', { line_id: 1, product: 'Pipe', units: 1, note: 'dropped' }), t)).toBe(
-      'Pipe: written off — 1 (dropped)',
+      'Pipe: written off – 1 (dropped)',
     );
     expect(
       journalText(event('goods_written_off', { line_id: 2, product: 'Lamp', parts: [['shade', 1]], note: 'warped' }), t),
-    ).toBe('Lamp: written off — shade × 1 (warped)');
+    ).toBe('Lamp: written off – shade × 1 (warped)');
     expect(journalText(event('goods_stocked', { line_id: 1, product: 'Pipe', units: 3 }), t)).toBe(
-      'Pipe: moved to free stock — 3',
+      'Pipe: moved to free stock – 3',
     );
   });
 });

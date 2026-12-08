@@ -129,7 +129,7 @@ export function ArchiveCleanupSettingsBlock({ enabled, days, onChangeEnabled, on
                     groups: preview.data.groups,
                     bytes: formatBytes(preview.data.bytes),
                   }) ||
-                    `${preview.data.archives} archive(s) in ${preview.data.groups} group(s) — ${formatBytes(preview.data.bytes)} ready to free`}
+                    `${preview.data.archives} archive(s) in ${preview.data.groups} group(s) – ${formatBytes(preview.data.bytes)} ready to free`}
                 </div>
               )}
             </div>

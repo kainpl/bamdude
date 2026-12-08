@@ -794,7 +794,7 @@ async def regenerate_backup_codes(
     row.backup_code_hashes = hashed
     await db.commit()
     return BackupCodesResponse(
-        backup_codes=plain, message="Backup codes regenerated. Store them safely — they will not be shown again."
+        backup_codes=plain, message="Backup codes regenerated. Store them safely – they will not be shown again."
     )
 
 

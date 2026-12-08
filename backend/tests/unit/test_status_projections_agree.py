@@ -92,7 +92,7 @@ class TestTheWebsocketCarriesWhatTheCardDraws:
     @pytest.mark.parametrize("field", LIVE_FIELDS)
     def test_it_is_in_the_payload(self, field: str) -> None:
         assert f'"{field}"' in _WS_PAYLOAD, (
-            f"{field} is rendered by the card but absent from the WebSocket payload — "
+            f"{field} is rendered by the card but absent from the WebSocket payload – "
             "it would update only on the next poll"
         )
 
@@ -111,7 +111,7 @@ class TestAChangeCanTriggerABroadcast:
             "fila_switch": "fts_key",
         }
         needle = key_aliases.get(field, field)
-        assert needle in _STATUS_KEY, f"{field} does not appear in status_key — changing it alone broadcasts nothing"
+        assert needle in _STATUS_KEY, f"{field} does not appear in status_key – changing it alone broadcasts nothing"
 
 
 class TestAnExemptionIsDeliberate:

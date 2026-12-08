@@ -56,7 +56,7 @@ describe('BatchAssignOrderModal', () => {
 
   // WS-13 E13 final review #6 (D01): a print filed under a CLOSED order is shown there, but
   // nothing new is filed into that order — no other line, no «Assign»; it can only leave.
-  it('files nothing new into the closed order a print sits in — it can only leave', async () => {
+  it('files nothing new into the closed order a print sits in – it can only leave', async () => {
     vi.spyOn(api, 'getOrder').mockResolvedValue({
       id: 9,
       code: 'OR-0009',
@@ -132,7 +132,7 @@ describe('BatchAssignOrderModal', () => {
 
   it('keeps a refusal in the dialog, in the server’s words', async () => {
     vi.spyOn(api, 'addArchivesToOrder').mockRejectedValue(
-      new ApiError('These prints went onto the shelf for the order — they cannot leave it', 409),
+      new ApiError('These prints went onto the shelf for the order – they cannot leave it', 409),
     );
     const onClose = vi.fn();
     render(<BatchAssignOrderModal archiveIds={[3]} onClose={onClose} />);
@@ -142,7 +142,7 @@ describe('BatchAssignOrderModal', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Assign' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'These prints went onto the shelf for the order — they cannot leave it',
+      'These prints went onto the shelf for the order – they cannot leave it',
     );
     expect(onClose).not.toHaveBeenCalled();
   });

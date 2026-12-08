@@ -310,7 +310,7 @@ describe('AssignSpoolModal', () => {
     );
   });
 
-  it('drops archived spools always — even with the toggle on', async () => {
+  it('drops archived spools always – even with the toggle on', async () => {
     const archivedSpool = { ...manualSpool, id: 99, archived_at: '2026-01-01T00:00:00Z', brand: 'Archived' };
     (api.getSpoolPicker as ReturnType<typeof vi.fn>).mockResolvedValue({
       items: [archivedSpool], meta: { total: 1, current_page: 1, per_page: 60, last_page: 1 },
@@ -367,7 +367,7 @@ describe('AssignSpoolModal', () => {
       expect(screen.queryByRole('button', { name: /Assign Spool/ })).not.toBeInTheDocument();
     });
 
-    it('hides the spool it would replace — re-picking it is a no-op', async () => {
+    it('hides the spool it would replace – re-picking it is a no-op', async () => {
       // The slot's own spool is normally KEPT in the list (a re-assign of the
       // same spool is idempotent), so this exclusion is replace-mode only.
       render(<AssignSpoolModal {...defaultProps} currentSpool={currentSpool} />);

@@ -138,7 +138,7 @@ describe('OrderModal · colour (C03)', () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith(5, { name: 'Ten flasks!' }));
   });
 
-  it('gives every swatch a name of its own — two colours named alike carry their hex', () => {
+  it('gives every swatch a name of its own – two colours named alike carry their hex', () => {
     render(<OrderModal order={{ ...ORDER, color: '#6c6c6c' }} onClose={() => {}} />);
     const names = within(screen.getByRole('radiogroup', { name: 'Card colour' }))
       .getAllByRole('radio')

@@ -41,7 +41,7 @@ function nameOf(attachment: ProductAttachment): string {
 function extension(attachment: ProductAttachment): string {
   const name = nameOf(attachment);
   const dot = name.lastIndexOf('.');
-  return dot > 0 ? name.slice(dot + 1).toUpperCase() : '—';
+  return dot > 0 ? name.slice(dot + 1).toUpperCase() : '–';
 }
 
 /**

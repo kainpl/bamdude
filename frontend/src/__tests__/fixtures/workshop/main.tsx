@@ -85,7 +85,7 @@ function Tabs() {
 
 const FIELD = 'w-full rounded-lg border border-bambu-dark-tertiary bg-bambu-dark px-3 py-2 text-sm text-white';
 const LONG_ERROR = Array.from({ length: 14 }, (_, i) =>
-  `Рядок ${i + 1}: сервер відмовив — позиція змінилась, поки форма була відкрита (409). `,
+  `Рядок ${i + 1}: сервер відмовив – позиція змінилась, поки форма була відкрита (409). `,
 ).join('');
 
 /**
@@ -117,7 +117,7 @@ function Dialogs() {
         <WorkshopDialog
           size={size}
           title={`Нове замовлення · ${size} · дуже довгий заголовок, що має переноситись, а не штовхати хрестик`}
-          subtitle={params.get('subtitle') === '0' ? undefined : 'Для кого, що й до якого терміну — <b>текст, не HTML</b>'}
+          subtitle={params.get('subtitle') === '0' ? undefined : 'Для кого, що й до якого терміну – <b>текст, не HTML</b>'}
           pending={pending}
           error={error}
           onClose={() => setSize(null)}

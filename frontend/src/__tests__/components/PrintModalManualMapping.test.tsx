@@ -255,7 +255,7 @@ describe('who chose the trays', () => {
   it.each([
     ['no mapping at all', null],
     ['a mapping that pins nothing', [-1, -1]],
-  ] as const)('a row from before the routing column keeps its pin — %s', async (_label, amsMapping) => {
+  ] as const)('a row from before the routing column keeps its pin – %s', async (_label, amsMapping) => {
     const user = userEvent.setup();
     openEdit(legacyQueueItem(amsMapping as number[] | null));
 

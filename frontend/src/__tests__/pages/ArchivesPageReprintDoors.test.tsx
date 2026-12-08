@@ -81,7 +81,7 @@ async function menuItem(id: number, name: string): Promise<HTMLElement> {
   return found.find((el) => el.closest('.fixed')) as HTMLElement;
 }
 
-describe('ArchivesPage — print work from an archive', () => {
+describe('ArchivesPage – print work from an archive', () => {
   beforeEach(() => {
     localStorage.clear();
     auth.granted = new Set(['archives:read_all', 'archives:read', 'queue:create']);

@@ -136,7 +136,7 @@ describe('PlatesFilesTab', () => {
   });
 
   describe('E02–E03 the file cards and their plates', () => {
-    it('one card per file in the server’s order — the files you cannot open after the named ones', async () => {
+    it('one card per file in the server’s order – the files you cannot open after the named ones', async () => {
       render(<Host />);
       await screen.findByTestId('product-file-30');
       const cards = screen.getAllByTestId(/^product-file-\d+$/);
@@ -192,7 +192,7 @@ describe('PlatesFilesTab', () => {
   });
 
   describe('E02 unlinking a file by the link that holds it', () => {
-    it('a file in a linked folder has no unlink of its own — it goes with the folder', async () => {
+    it('a file in a linked folder has no unlink of its own – it goes with the folder', async () => {
       render(<Host />);
       const linked = await screen.findByTestId('product-file-30');
       expect(within(linked).queryByRole('button', { name: 'Unlink file' })).not.toBeInTheDocument();
@@ -254,7 +254,7 @@ describe('PlatesFilesTab', () => {
   });
 
   describe('E04 the linked folders', () => {
-    it('a chip per folder — a link into the File Manager — and «a folder you cannot open» without a name', async () => {
+    it('a chip per folder – a link into the File Manager – and «a folder you cannot open» without a name', async () => {
       render(<Host />);
       const folders = await screen.findByTestId('product-folders');
       expect(within(folders).getByRole('link', { name: /Flask/ })).toHaveAttribute('href', '/files?folder=16');
@@ -283,7 +283,7 @@ describe('PlatesFilesTab', () => {
       expect(screen.getByRole('link', { name: 'Link a file…' })).toHaveAttribute('href', '/files');
     });
 
-    it('an editor without the library: no «Link a file…», no links into it — unlinking stays', async () => {
+    it('an editor without the library: no «Link a file…», no links into it – unlinking stays', async () => {
       auth.granted = new Set(['orders:read', 'products:read', 'customers:read', 'stock:read', 'orders:update', 'products:update', 'customers:update', 'stock:move', 'stock:adjust']);
       render(<Host />);
       await screen.findByTestId('product-file-30');
@@ -319,7 +319,7 @@ describe('PlatesFilesTab', () => {
       expect(screen.getByRole('link', { name: 'Link a file or a folder in the File Manager.' })).toHaveAttribute('href', '/files');
     });
 
-    it('a failure with nothing to show is a sentence and a retry — never «no files»', async () => {
+    it('a failure with nothing to show is a sentence and a retry – never «no files»', async () => {
       const get = vi.spyOn(api, 'getProductFileGroups').mockRejectedValueOnce(new Error('boom'));
       render(<Host />);
       expect(await screen.findByText('Could not load the product’s files')).toBeInTheDocument();
@@ -371,7 +371,7 @@ describe('PlatesFilesTab', () => {
   });
 });
 
-describe('PlatesFilesTab — versions (spec library-file-new-version r3, §5)', () => {
+describe('PlatesFilesTab – versions (spec library-file-new-version r3, §5)', () => {
   function VersionHost({ shown }: { shown: Product }) {
     const heading = useRef<HTMLHeadingElement>(null);
     return <PlatesFilesTab product={shown} headingRef={heading} onReread={onReread} />;

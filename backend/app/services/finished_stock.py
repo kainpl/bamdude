@@ -46,7 +46,7 @@ from backend.app.services.line_composition import (
 from backend.app.services.product_gate import product_gate
 
 # spec WS-13 E1 BL6: a line's positions changed between reading them and locking the line.
-STOCK_CHANGED = "The order's stock changed while this was being saved — try again"
+STOCK_CHANGED = "The order's stock changed while this was being saved – try again"
 
 
 class FinishedStockError(Exception):

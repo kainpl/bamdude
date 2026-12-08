@@ -143,7 +143,7 @@ describe('LineEditDialog · moved from the table cells', () => {
 
   it('offers the free kits PLUS the line own, because an edit releases its reservation first', async () => {
     open(flask);
-    const box = (await screen.findByLabelText('From stock — part kits')) as HTMLInputElement;
+    const box = (await screen.findByLabelText('From stock – part kits')) as HTMLInputElement;
     expect(box.value).toBe('2');
     // One free + two held = three, capped by the quantity of two.
     await waitFor(() => expect(box.max).toBe('2'));
@@ -152,7 +152,7 @@ describe('LineEditDialog · moved from the table cells', () => {
   it('sends the rewritten reservation, and nothing else', async () => {
     const patch = vi.spyOn(api, 'updateOrderLine').mockResolvedValue(order);
     open(flask);
-    const box = await screen.findByLabelText('From stock — part kits');
+    const box = await screen.findByLabelText('From stock – part kits');
     await waitFor(() => expect(box).toHaveAttribute('max', '2'));
     fireEvent.change(box, { target: { value: '1' } });
     save();
@@ -162,7 +162,7 @@ describe('LineEditDialog · moved from the table cells', () => {
   it('leaves the reservation alone on a save that did not touch it', async () => {
     const patch = vi.spyOn(api, 'updateOrderLine').mockResolvedValue(order);
     open(flask);
-    await screen.findByLabelText('From stock — part kits');
+    await screen.findByLabelText('From stock – part kits');
     fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'urgent' } });
     save();
     await waitFor(() => expect(patch).toHaveBeenCalledWith(1, 10, { note: 'urgent' }));
@@ -171,13 +171,13 @@ describe('LineEditDialog · moved from the table cells', () => {
   it('lowers the reservation with the quantity, in the same edit', async () => {
     const patch = vi.spyOn(api, 'updateOrderLine').mockResolvedValue(order);
     open(flask);
-    const box = (await screen.findByLabelText('From stock — part kits')) as HTMLInputElement;
+    const box = (await screen.findByLabelText('From stock – part kits')) as HTMLInputElement;
     expect(box.value).toBe('2');
     const quantity = screen.getByLabelText('Quantity, pcs');
     fireEvent.change(quantity, { target: { value: '1' } });
     // The rule is applied when the box is left, not per keystroke (final review I1).
     fireEvent.blur(quantity);
-    expect((screen.getByLabelText('From stock — part kits') as HTMLInputElement).value).toBe('1');
+    expect((screen.getByLabelText('From stock – part kits') as HTMLInputElement).value).toBe('1');
     save();
     await waitFor(() => expect(patch).toHaveBeenCalledWith(1, 10, { quantity: 1, from_stock_units: 1 }));
   });
@@ -195,7 +195,7 @@ describe('LineEditDialog · moved from the table cells', () => {
     );
     await waitFor(() => expect(mine).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(other).toHaveBeenCalledTimes(1));
-    const box = await screen.findByLabelText('From stock — part kits');
+    const box = await screen.findByLabelText('From stock – part kits');
     await waitFor(() => expect(box).toHaveAttribute('max', '2'));
     fireEvent.change(box, { target: { value: '1' } });
     save();
@@ -208,7 +208,7 @@ describe('LineEditDialog · moved from the table cells', () => {
       lines: order.lines.map((l) => (l.id === 11 ? { ...l, from_stock_units: 1, from_kit_units: 1 } : l)),
     });
     open(lid);
-    const box = (await screen.findByLabelText('From stock — part kits')) as HTMLInputElement;
+    const box = (await screen.findByLabelText('From stock – part kits')) as HTMLInputElement;
     await waitFor(() => expect(box).toHaveAttribute('max', '1'));
     // The field settles on its ceiling when it is left — before Save can read the draft.
     fireEvent.change(box, { target: { value: '9' } });
@@ -223,7 +223,7 @@ describe('LineEditDialog · moved from the table cells', () => {
     const patch = vi.spyOn(api, 'updateOrderLine').mockResolvedValue(order);
     const onClose = vi.fn();
     open(flask, {}, { onClose });
-    const box = (await screen.findByLabelText('From stock — part kits')) as HTMLInputElement;
+    const box = (await screen.findByLabelText('From stock – part kits')) as HTMLInputElement;
     await waitFor(() => expect(box).toHaveAttribute('max', '2'));
     fireEvent.change(box, { target: { value: '7' } });
     fireEvent.blur(box);
@@ -240,7 +240,7 @@ describe('LineEditDialog · moved from the table cells', () => {
       lines: order.lines.map((l) => (l.id === 11 ? { ...l, from_stock_units: 1, from_kit_units: 1 } : l)),
     });
     open(lid);
-    const box = await screen.findByLabelText('From stock — part kits');
+    const box = await screen.findByLabelText('From stock – part kits');
     await waitFor(() => expect(box).toHaveAttribute('max', '3'));
     fireEvent.change(box, { target: { value: '2' } });
     save();
@@ -260,7 +260,7 @@ describe('LineEditDialog · ready units', () => {
   it('edits ready units beside kits, within what is free plus what the line holds', async () => {
     vi.spyOn(api, 'suggestStock').mockResolvedValue({ items: [suggestion] });
     open(ready);
-    const box = (await screen.findByLabelText('From stock — ready')) as HTMLInputElement;
+    const box = (await screen.findByLabelText('From stock – ready')) as HTMLInputElement;
     expect(box.value).toBe('2');
     await waitFor(() => expect(box.max).toBe('2'));
     expect(await screen.findByText('available 3 in the position «standard»')).toBeInTheDocument();
@@ -274,8 +274,8 @@ describe('LineEditDialog · ready units', () => {
     await waitFor(() =>
       expect(suggest).toHaveBeenLastCalledWith([{ product_id: 1, options: [], quantity: 2, line_id: 10 }]),
     );
-    await waitFor(() => expect(screen.getByLabelText('From stock — ready')).toHaveValue(1));
-    expect(screen.getByLabelText('From stock — part kits')).toHaveValue(1);
+    await waitFor(() => expect(screen.getByLabelText('From stock – ready')).toHaveValue(1));
+    expect(screen.getByLabelText('From stock – part kits')).toHaveValue(1);
     save();
     await waitFor(() => expect(patch).toHaveBeenCalledWith(1, 10, { from_stock_units: 1, from_finished: 1 }));
   });
@@ -284,7 +284,7 @@ describe('LineEditDialog · ready units', () => {
     vi.spyOn(api, 'suggestStock').mockResolvedValue({ items: [suggestion] });
     const patch = vi.spyOn(api, 'updateOrderLine').mockResolvedValue(order);
     open(ready);
-    await screen.findByLabelText('From stock — ready');
+    await screen.findByLabelText('From stock – ready');
     fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'urgent' } });
     save();
     await waitFor(() => expect(patch).toHaveBeenCalledWith(1, 10, { note: 'urgent' }));
@@ -292,7 +292,7 @@ describe('LineEditDialog · ready units', () => {
 
   it('an order that is not active keeps its ready units and says why', async () => {
     open(ready, { status: 'completed' });
-    expect(await screen.findByLabelText('From stock — ready')).toBeDisabled();
+    expect(await screen.findByLabelText('From stock – ready')).toBeDisabled();
     // A hint under a field, lower-case like every other hint of the dialog (final review M8).
     expect(screen.getByText('only an active order takes ready units from stock')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Pick from stock' })).not.toBeInTheDocument();
@@ -313,11 +313,11 @@ describe('LineEditDialog · ready units', () => {
       lines: order.lines.map((l) => (l.id === 10 ? { ...l, from_finished: 1, from_stock_units: 1 } : l)),
     });
     open({ ...ready, from_finished: 0, from_stock_units: 0 });
-    const box = await screen.findByLabelText('From stock — ready');
+    const box = await screen.findByLabelText('From stock – ready');
     await waitFor(() => expect(box).toHaveAttribute('max', '2'));
     fireEvent.change(box, { target: { value: '2' } });
     save();
-    expect(await screen.findByText('Only 1 ready unit could be reserved — the shelf had no more.')).toBeInTheDocument();
+    expect(await screen.findByText('Only 1 ready unit could be reserved – the shelf had no more.')).toBeInTheDocument();
   });
 });
 
@@ -336,9 +336,9 @@ describe('LineEditDialog · a line whose stock has moved', () => {
     const patch = vi.spyOn(api, 'updateOrderLine').mockResolvedValue(order);
     open(moved);
     const quantity = await screen.findByLabelText('Quantity, pcs');
-    expect(screen.queryByLabelText('From stock — ready')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('From stock – ready')).not.toBeInTheDocument();
     // One live kit (2 from kits, 1 of them assembled) — it may only come down.
-    expect(screen.getByLabelText('From stock — part kits')).toHaveAttribute('max', '1');
+    expect(screen.getByLabelText('From stock – part kits')).toHaveAttribute('max', '1');
     // A hint under a field, lower-case like every other hint of the dialog.
     expect(screen.getByText('kits can only be lowered once the line’s stock has moved')).toBeInTheDocument();
     expect(quantity).toHaveAttribute('min', '4');
@@ -350,7 +350,7 @@ describe('LineEditDialog · a line whose stock has moved', () => {
   it('lowers a moved line’s kits and never raises them', async () => {
     const patch = vi.spyOn(api, 'updateOrderLine').mockResolvedValue(order);
     open(moved);
-    const box = await screen.findByLabelText('From stock — part kits');
+    const box = await screen.findByLabelText('From stock – part kits');
     fireEvent.change(box, { target: { value: '5' } });
     fireEvent.blur(box);
     expect(box).toHaveValue(1);
@@ -362,9 +362,9 @@ describe('LineEditDialog · a line whose stock has moved', () => {
   it('a moved line with no live kits says why its stock numbers are closed', async () => {
     open({ ...moved, from_kit_units: 1 });
     await screen.findByLabelText('Quantity, pcs');
-    expect(screen.queryByLabelText('From stock — part kits')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('From stock – part kits')).not.toBeInTheDocument();
     expect(
-      screen.getByText('The line’s stock has already moved — to take more, press «Take from stock» on the order card'),
+      screen.getByText('The line’s stock has already moved – to take more, press «Take from stock» on the order card'),
     ).toBeInTheDocument();
   });
 });
@@ -405,7 +405,7 @@ describe('LineEditDialog · its own rules (E4 D02, D03, D05)', () => {
     expect(screen.getAllByText('the product’s options are still being read').length).toBeGreaterThan(0);
   });
 
-  it('when the product cannot be read, offers the same two and says it failed — not an empty list', async () => {
+  it('when the product cannot be read, offers the same two and says it failed – not an empty list', async () => {
     vi.spyOn(api, 'getProduct').mockRejectedValue(new Error('boom'));
     open(flask);
     expect((await screen.findAllByText('could not read the product’s materials')).length).toBeGreaterThan(0);
@@ -504,7 +504,7 @@ describe('LineEditDialog · its own rules (E4 D02, D03, D05)', () => {
       expect(within(dialog).queryByRole('button', { name: /Kit composition/ })).not.toBeInTheDocument();
       expect(within(dialog).queryByRole('button', { name: 'Change part quantities…' })).not.toBeInTheDocument();
       expect(screen.queryByLabelText('Quantity, pcs')).not.toBeInTheDocument();
-      expect(screen.queryByLabelText('From stock — part kits')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('From stock – part kits')).not.toBeInTheDocument();
       expect(screen.getByLabelText('Material')).toBeInTheDocument();
       expect(screen.getByLabelText('Colour')).toBeInTheDocument();
       expect(screen.getByLabelText('Note')).toBeInTheDocument();
@@ -515,7 +515,7 @@ describe('LineEditDialog · its own rules (E4 D02, D03, D05)', () => {
       const put = vi.spyOn(api, 'setLineConfiguration');
       const { unmount } = open(partsLine, { status: 'completed' });
       expect(await screen.findByTestId('line-kit-locked')).toHaveTextContent(
-        'The order is completed — reopen it to change a line’s configuration',
+        'The order is completed – reopen it to change a line’s configuration',
       );
       expect(await screen.findByRole('spinbutton', { name: /flask/ })).toBeDisabled();
       fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'spares' } });
@@ -526,7 +526,7 @@ describe('LineEditDialog · its own rules (E4 D02, D03, D05)', () => {
 
       open({ ...partsLine, issued: 1 });
       expect(await screen.findByTestId('line-kit-locked')).toHaveTextContent(
-        "This line's stock has moved — take more from stock instead",
+        "This line's stock has moved – take more from stock instead",
       );
     });
   });
@@ -546,7 +546,7 @@ describe('LineEditDialog · final review (I1, M3, M4, M9)', () => {
   it('retyping a quantity through a smaller number keeps the reservation (I1)', async () => {
     const patch = vi.spyOn(api, 'updateOrderLine').mockResolvedValue(order);
     open(big);
-    const kits = (await screen.findByLabelText('From stock — part kits')) as HTMLInputElement;
+    const kits = (await screen.findByLabelText('From stock – part kits')) as HTMLInputElement;
     await waitFor(() => expect(kits).toHaveAttribute('max', '9'));
     const quantity = screen.getByLabelText('Quantity, pcs');
     // 10 → 12 typed the usual way passes through «1».
@@ -562,7 +562,7 @@ describe('LineEditDialog · final review (I1, M3, M4, M9)', () => {
   it('applies the quantity rule on Save even when the box was never left (I1)', async () => {
     const patch = vi.spyOn(api, 'updateOrderLine').mockResolvedValue(order);
     open(big);
-    await screen.findByLabelText('From stock — part kits');
+    await screen.findByLabelText('From stock – part kits');
     fireEvent.change(screen.getByLabelText('Quantity, pcs'), { target: { value: '5' } });
     save();
     await waitFor(() => expect(patch).toHaveBeenCalledWith(1, 12, { quantity: 5, from_stock_units: 5 }));
@@ -584,13 +584,13 @@ describe('LineEditDialog · final review (I1, M3, M4, M9)', () => {
   it('says why a moved line’s quantity cannot go lower (M9)', async () => {
     open({ ...flask, quantity: 6, assembled: 1, received: 1, issued: 2, held: 2, from_finished: 2, from_kit_units: 2 });
     await screen.findByLabelText('Quantity, pcs');
-    expect(screen.getByText('at least 4 — issued and held on the shelf for the order')).toBeInTheDocument();
+    expect(screen.getByText('at least 4 – issued and held on the shelf for the order')).toBeInTheDocument();
   });
 
   it('writes back only what the operator changed, not what changed elsewhere meanwhile (M3)', async () => {
     const patch = vi.spyOn(api, 'updateOrderLine').mockResolvedValue(order);
     const view = open(big);
-    await screen.findByLabelText('From stock — part kits');
+    await screen.findByLabelText('From stock – part kits');
     // Another session: a note, another material, and a kit assembled off the reservation.
     const fresh = { ...big, note: 'from elsewhere', material: 'PLA', from_kit_units: 7 };
     view.rerender(

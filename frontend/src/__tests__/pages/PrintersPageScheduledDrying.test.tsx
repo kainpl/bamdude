@@ -53,7 +53,7 @@ function mount(unit: Record<string, unknown> = {}) {
   return posted;
 }
 
-describe('PrintersPage — scheduling a drying', () => {
+describe('PrintersPage – scheduling a drying', () => {
   it('After delay creates a one-shot run', async () => {
     const posted = mount();
     fireEvent.click(await findByHint('Start Drying'));
@@ -85,7 +85,7 @@ describe('PrintersPage — scheduling a drying', () => {
   });
 });
 
-describe('PrintersPage — scheduling while the unit cannot dry now', () => {
+describe('PrintersPage – scheduling while the unit cannot dry now', () => {
   it('a blocked unit still opens the popover; only "Now" is off', async () => {
     const posted = mount({ dry_sf_reason: [3] });
     fireEvent.click(await findByHint(/Retract the filament at the AMS outlet/));

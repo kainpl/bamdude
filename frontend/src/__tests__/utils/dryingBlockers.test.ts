@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { dryingBlockedKey } from '../../utils/dryingBlockers';
 
-describe('dryingBlockedKey — one priority with the backend', () => {
+describe('dryingBlockedKey – one priority with the backend', () => {
   it('power outranks the rest', () => {
     expect(dryingBlockedKey([3, 8])).toBe('printers.drying.blockedPower');
     expect(dryingBlockedKey([1])).toBe('printers.drying.blockedPower');

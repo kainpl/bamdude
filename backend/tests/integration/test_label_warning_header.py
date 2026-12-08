@@ -79,7 +79,7 @@ class TestTheHeaderValue:
         assert label_gate.warning_headers([]) == {}
 
     def test_what_a_header_cannot_carry_is_percent_encoded_utf8(self):
-        warning = f"element 1 (barcode, code39): cannot encode '{NAME}' — 100%"
+        warning = f"element 1 (barcode, code39): cannot encode '{NAME}' – 100%"
         value = label_gate.warning_headers([warning, "two"])["X-Label-Warnings"]
         value.encode("ascii")  # nothing a header would refuse
         assert all(0x20 <= ord(ch) < 0x7F for ch in value)

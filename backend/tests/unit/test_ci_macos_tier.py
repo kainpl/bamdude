@@ -86,7 +86,7 @@ def test_every_pin_and_runtime_file_that_exists_makes_a_pr_full():
         ".github/workflows/part-render-smoke.yml",
     ]
     for path in must:
-        assert (ROOT / path).exists(), f"{path} is gone — update the list and FULL_PATHS"
+        assert (ROOT / path).exists(), f"{path} is gone – update the list and FULL_PATHS"
         assert pattern.search(path), path
     for path in ("backend/app/main.py", "frontend/src/pages/SettingsPage.tsx", "docs/requirements.txt"):
         assert not pattern.search(path), path

@@ -203,7 +203,7 @@ describe('getSwatchStyle (#1545, upstream 73912d4f #2912)', () => {
 // Upstream e4a9ef45 (#3090) — Spoolman has no colour-name field, so every
 // Spoolman-backed spool arrives with its subtype sitting in color_name. It reads
 // like a name and is not one.
-describe('resolveSpoolColorName — a name the backend synthesised from the subtype', () => {
+describe('resolveSpoolColorName – a name the backend synthesised from the subtype', () => {
   beforeEach(() => {
     setColorCatalog({ '5f6367': 'Titan Gray' });
   });

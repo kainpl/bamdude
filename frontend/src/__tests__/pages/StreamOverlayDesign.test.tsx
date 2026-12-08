@@ -65,7 +65,7 @@ function renderOverlay(query = '') {
 
 const v2 = () => document.querySelector<HTMLElement>('[data-overlay-design="2"]');
 
-describe('StreamOverlayPage — design', () => {
+describe('StreamOverlayPage – design', () => {
   const originalTitle = document.title;
 
   beforeEach(() => {

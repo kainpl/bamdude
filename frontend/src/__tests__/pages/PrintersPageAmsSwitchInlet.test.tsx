@@ -105,7 +105,7 @@ function renderWith(over: Record<string, unknown>) {
 
 const FTS_INSTALLED = { installed: true, in_slots: [-1, -1], out_extruders: [1, 0], stat: 0, info: 0 };
 
-describe('PrintersPage — AMS card side badge with a Filament Track Switch', () => {
+describe('PrintersPage – AMS card side badge with a Filament Track Switch', () => {
   beforeEach(() => {
     server.use(http.get('/api/v1/queue/', () => HttpResponse.json([])));
   });

@@ -44,7 +44,7 @@ def _findings():
 
 def test_no_hand_written_tray_arithmetic_outside_the_helper():
     unexpected = sorted(
-        f"{f.file}:{f.line} {f.function} — {f.form}" for f in _findings() if (f.file, f.function) not in EXEMPT
+        f"{f.file}:{f.line} {f.function} – {f.form}" for f in _findings() if (f.file, f.function) not in EXEMPT
     )
     assert unexpected == []
 

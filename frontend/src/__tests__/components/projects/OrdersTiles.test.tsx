@@ -27,7 +27,7 @@ describe('OrdersTiles', () => {
     const get = vi.spyOn(api, 'getOrdersSummary').mockRejectedValue(new Error('down'));
     render(<OrdersTiles />);
     const retry = await screen.findByRole('button', { name: 'Retry' }, { timeout: 4000 });
-    expect(screen.getByTestId('orders-tile-qc')).toHaveTextContent('—');
+    expect(screen.getByTestId('orders-tile-qc')).toHaveTextContent('–');
     get.mockResolvedValue(summary);
     await userEvent.click(retry);
     await waitFor(() => expect(screen.getByTestId('orders-tile-qc')).toHaveTextContent('2'));

@@ -197,7 +197,7 @@ describe('the group toggle', () => {
     expect(await screen.findByRole('checkbox', { name: /apply to the rest/i })).toBeChecked();
   });
 
-  it('⚠️ does not offer it on a one-member group — there is no rest to apply to', async () => {
+  it('⚠️ does not offer it on a one-member group – there is no rest to apply to', async () => {
     mountWithBadge(1);
 
     await screen.findByText('Bracket');

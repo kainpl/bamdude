@@ -72,7 +72,7 @@ describe('read-only external mounts', () => {
     folder(9, 'NAS archive', [], { is_external: true, external_readonly: true }),
   ];
 
-  it('leaves them out — the backend answers 403 for writing into one', () => {
+  it('leaves them out – the backend answers 403 for writing into one', () => {
     render(<FolderTreePicker folders={WITH_READONLY} value={null} onChange={vi.fn()} rootLabel="Root" />);
 
     expect(screen.queryByText('NAS archive')).not.toBeInTheDocument();
@@ -134,7 +134,7 @@ describe('the folder you are already in', () => {
     expect(screen.getByText('Prints').closest('button')).toHaveTextContent('current');
   });
 
-  it('can be the root — a file sitting in the root has nowhere to move to there either', () => {
+  it('can be the root – a file sitting in the root has nowhere to move to there either', () => {
     render(
       <FolderTreePicker folders={TREE} value={null} onChange={vi.fn()} rootLabel="Root" disabledId={null} disabledLabel="current" />,
     );

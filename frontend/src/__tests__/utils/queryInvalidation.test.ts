@@ -183,7 +183,7 @@ describe('invalidateOrderViews', () => {
     expect(keys).toEqual(expect.arrayContaining(['["products"]', '["projects","nav-badges"]', '["stock-journal-page"]']));
   });
 
-  it('pins the stock keys — a new view of the shelves is added here, on purpose (E13 F04)', () => {
+  it('pins the stock keys – a new view of the shelves is added here, on purpose (E13 F04)', () => {
     expect(STOCK_KEYS.map((key) => key.join(' '))).toEqual([
       'stock-items',
       'stock-item',
@@ -245,7 +245,7 @@ describe('invalidateQueueViews', () => {
     // Not an order mutation — the order views are none of its business.
     expect(stale(qc, ['projects'])).toBe(false);
   });
-  it('moves an order\'s queue section too — cancelling its job on the queue page is its business', () => {
+  it('moves an order\'s queue section too – cancelling its job on the queue page is its business', () => {
     // spec workshop-order-queue: the section lists the rows this very mutation
     // changed; with a 60 s staleTime a Back to the order would draw the old row.
     const qc = new QueryClient();
@@ -421,7 +421,7 @@ describe('invalidateAfterDelete', () => {
 });
 
 describe('invalidateProductFiles (WS-13 E1 CL3 / CL4)', () => {
-  it('marks what a product prints from stale — not the linked-files list, another DTO under its own key', () => {
+  it('marks what a product prints from stale – not the linked-files list, another DTO under its own key', () => {
     const qc = new QueryClient();
     seed(qc, [
       ['product-plates', 7],
@@ -439,7 +439,7 @@ describe('invalidateProductFiles (WS-13 E1 CL3 / CL4)', () => {
     expect(stale(qc, ['product-plates', 8])).toBe(false);
   });
 
-  it('without a product touches every product — the trash hides a file from all of them', () => {
+  it('without a product touches every product – the trash hides a file from all of them', () => {
     const qc = new QueryClient();
     seed(qc, [['product-plates', 7], ['product-estimate', 8]]);
     invalidateProductFiles(qc);
@@ -447,7 +447,7 @@ describe('invalidateProductFiles (WS-13 E1 CL3 / CL4)', () => {
     expect(stale(qc, ['product-estimate', 8])).toBe(true);
   });
 
-  it('takes the combinations table with it — a part, a link or a slice opens or closes one', () => {
+  it('takes the combinations table with it – a part, a link or a slice opens or closes one', () => {
     const qc = new QueryClient();
     seed(qc, [
       [PRODUCT_COMBINATIONS_KEY, 7, 1],

@@ -465,7 +465,7 @@ describe('the print button and what the trays actually hold', () => {
     expect(screen.queryByTestId('feasibility-notice')).not.toBeInTheDocument();
   });
 
-  it('⚠️ refuses the form’s own submit too — the disabled button is not the gate', async () => {
+  it('⚠️ refuses the form’s own submit too – the disabled button is not the gate', async () => {
     backendRefusal();
     // Enter in a field submits the FORM; `runSubmit` is reached by that event
     // without passing through the button at all, and a grouped run's silent

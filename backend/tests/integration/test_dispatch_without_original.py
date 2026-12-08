@@ -736,7 +736,7 @@ async def test_the_trap_catches_a_legacy_job_reading_its_original(
         await scheduler.check_queue()
         await drain(spawned)
 
-    assert touched, "a legacy row must still read its original — otherwise the trap proves nothing"
+    assert touched, "a legacy row must still read its original – otherwise the trap proves nothing"
     mqtt._client.publish.assert_not_called()
 
 

@@ -68,7 +68,7 @@ describe('per-plate copies', () => {
     expect(onQuantityChange).toHaveBeenCalledWith(2, 2);
   });
 
-  it('stops at one — zero copies of a plate is not a request, it is a deselection', async () => {
+  it('stops at one – zero copies of a plate is not a request, it is a deselection', async () => {
     const { onQuantityChange } = renderSelector();
 
     expect(screen.getByLabelText('Fewer')).toBeDisabled();

@@ -14,7 +14,7 @@ function mount() {
   return render(<QueryClientProvider client={queryClient}><AutoStockSpoolFields value={{ enabled: false, group: null }} onChange={vi.fn()} /></QueryClientProvider>);
 }
 
-describe('Automatic stock fields — fallback and permissions', () => {
+describe('Automatic stock fields – fallback and permissions', () => {
   beforeEach(() => { permissions.write = true; });
 
   it('explains partial return preservation and the runout replacement contract', async () => {

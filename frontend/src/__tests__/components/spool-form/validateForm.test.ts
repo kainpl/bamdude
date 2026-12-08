@@ -24,7 +24,7 @@ import type { SpoolFormData } from '../../../components/spool-form/types';
 // else the form used to insist on.
 const stockSpool: SpoolFormData = { ...defaultFormData, material: 'PLA' };
 
-describe('validateForm — details are required only when creating', () => {
+describe('validateForm – details are required only when creating', () => {
   it('blocks a plain create until preset, brand and subtype are filled', () => {
     const { isValid, errors } = validateForm(stockSpool, false, false, 'create');
 
@@ -65,7 +65,7 @@ describe('validateForm — details are required only when creating', () => {
   });
 });
 
-describe('spoolDetailsRequired — the markers and the check share one rule', () => {
+describe('spoolDetailsRequired – the markers and the check share one rule', () => {
   it('is true only for a plain create', () => {
     expect(spoolDetailsRequired(false, false, 'create')).toBe(true);
   });

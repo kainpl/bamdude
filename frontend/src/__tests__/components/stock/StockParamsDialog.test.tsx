@@ -29,7 +29,7 @@ describe('StockParamsDialog', () => {
     expect(location).toHaveValue('A-1');
     expect(location).toHaveAttribute('placeholder', 'A-01');
     expect(location).toHaveAttribute('maxLength', '64');
-    expect(screen.getByText('Empty — not assigned')).toBeInTheDocument();
+    expect(screen.getByText('Empty – not assigned')).toBeInTheDocument();
     expect(screen.getByLabelText('Minimum stock, pcs')).toHaveValue(0);
     expect(submit()).toHaveTextContent('Save');
   });

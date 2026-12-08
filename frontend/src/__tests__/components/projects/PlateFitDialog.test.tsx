@@ -48,7 +48,7 @@ describe.each(['en-US', 'uk-UA'])('whole-plate quantity review (%s)', locale => 
     expect(api.getPlateFit).toHaveBeenLastCalledWith(41, 17, { around: 1000, plate_ids: [7], steps: 1 });
     fireEvent.click(extended);
     expect(screen.queryByRole('button', { name: 'Show more options' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Set quantity to —' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Set quantity to –' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Calculate' }));
     await screen.findByRole('button', { name: 'Show more options' });
     expect(api.getPlateFit).toHaveBeenLastCalledWith(41, 17, { around: 1000, plate_ids: [7], steps: 1, extended_search: true });
@@ -81,7 +81,7 @@ describe.each(['en-US', 'uk-UA'])('whole-plate quantity review (%s)', locale => 
     fireEvent.click(screen.getByRole('button', { name: numberText(`Set quantity to ${(3000).toLocaleString()}`) }));
     await screen.findByText(/could not be re-checked in time\. Calculate again/);
     expect(screen.queryByText(/Another quantity calculation is running/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Set quantity to —' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Set quantity to –' })).toBeDisabled();
     expect(door.onApplied).not.toHaveBeenCalled();
   });
   it.each(['plate_fit_busy', 'plate_fit_invalid_plan', 'plate_fit_stale'])(
@@ -95,7 +95,7 @@ describe.each(['en-US', 'uk-UA'])('whole-plate quantity review (%s)', locale => 
       expect(screen.queryByRole('button', { name: numberText(`${(3000).toLocaleString()} ·`) })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: numberText(`${(900).toLocaleString()} ·`) })).not.toBeInTheDocument();
       expect(screen.queryByRole('checkbox', { name: /I understand that the quantity/ })).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Set quantity to —' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Set quantity to –' })).toBeDisabled();
       expect(api.updateOrderLine).toHaveBeenCalledTimes(1);
       fireEvent.click(screen.getByRole('button', { name: 'Calculate' }));  // a new calculation is the way on
       await screen.findByText(numberText(`${(1000).toLocaleString()} → ${(3000).toLocaleString()}`));
@@ -189,7 +189,7 @@ describe.each(['en-US', 'uk-UA'])('whole-plate quantity review (%s)', locale => 
     vi.mocked(api.getPlateFit).mockRejectedValueOnce(new Error('preview unavailable'));
     fireEvent.click(screen.getByRole('button', { name: 'Show more options' }));
     await screen.findByText('preview unavailable');
-    expect(screen.getByRole('button', { name: 'Set quantity to —' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Set quantity to –' })).toBeDisabled();
     vi.mocked(api.getPlateFit).mockResolvedValue(result([19992, 20004, 20016]));
     fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '20000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Calculate' }));
@@ -202,7 +202,7 @@ describe.each(['en-US', 'uk-UA'])('whole-plate quantity review (%s)', locale => 
     fireEvent.click(screen.getByRole('checkbox', { name: /I understand that the quantity/ }));
     fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '20000' } });
     expect(screen.queryByRole('checkbox', { name: /I understand that the quantity/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Set quantity to —' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Set quantity to –' })).toBeDisabled();
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '18' } });
     expect(screen.getByRole('spinbutton')).toHaveValue(20);
   });
@@ -213,7 +213,7 @@ describe.each(['en-US', 'uk-UA'])('whole-plate quantity review (%s)', locale => 
     fireEvent.click(screen.getByRole('button', { name: numberText(`Set quantity to ${(3000).toLocaleString()}`) }));
     await screen.findByText(/print results, queue or plate yields changed/);
     expect(door.onApplied).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Set quantity to —' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Set quantity to –' })).toBeDisabled();
   });
   it('does not replay a saved quantity patch after the following plan read fails', async () => {
     vi.mocked(api.getOrderPlan).mockRejectedValueOnce(new Error('read failed')).mockResolvedValue(readyPlan());

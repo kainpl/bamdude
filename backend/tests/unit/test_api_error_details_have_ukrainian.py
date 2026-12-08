@@ -50,7 +50,7 @@ def test_every_required_sentence_has_ukrainian(found, catalog):
     required = catalog_tool.required_sentences(found, MACHINE_READ)
     missing = sorted(s for s in required if not catalog.get(s))
     assert not missing, (
-        f"{len(missing)} API sentences have no Ukrainian — run scripts/api_error_catalog.py sync:\n"
+        f"{len(missing)} API sentences have no Ukrainian – run scripts/api_error_catalog.py sync:\n"
         + "\n".join(f"  {s!r}" for s in missing[:20])
     )
 

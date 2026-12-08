@@ -88,7 +88,7 @@ export function SpoolmanFilamentPicker({
               aria-label={t('inventory.spoolmanFilamentColorSwatch')}
             />
             <span className="text-white text-sm truncate flex-1">
-              {selected.vendor?.name ? `${selected.vendor.name} — ` : ''}
+              {selected.vendor?.name ? `${selected.vendor.name} – ` : ''}
               {selected.name}
             </span>
           </>
@@ -146,7 +146,7 @@ export function SpoolmanFilamentPicker({
                     />
                     <span className="flex-1 min-w-0">
                       <span className="block text-white text-sm truncate">
-                        {f.vendor?.name ? `${f.vendor.name} — ` : ''}
+                        {f.vendor?.name ? `${f.vendor.name} – ` : ''}
                         {f.name}
                       </span>
                       <span className="block text-bambu-gray text-xs truncate">

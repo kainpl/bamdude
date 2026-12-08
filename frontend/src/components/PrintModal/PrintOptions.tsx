@@ -158,7 +158,7 @@ export function PrintOptionsPanel({
                      ones cannot record is the whole of the useful information. */
                   <p className="text-[11px] text-amber-400 mt-1 leading-snug">
                     {timelapseBlockers
-                      .map((b) => `${b.name} — ${t(`printModal.timelapseBlocked.${b.reason}`)}`)
+                      .map((b) => `${b.name} – ${t(`printModal.timelapseBlocked.${b.reason}`)}`)
                       .join('; ')}
                   </p>
                 )}
@@ -260,7 +260,7 @@ export function PrintOptionsPanel({
                     step={1}
                     value={options.preheat_chamber_target_override ?? ''}
                     onChange={(e) => handlePreheatTarget(e.target.value)}
-                    placeholder="—"
+                    placeholder="–"
                     className="w-16 px-2 py-1 bg-bambu-dark-tertiary border border-bambu-dark-tertiary rounded text-white text-xs text-right focus:outline-none focus:border-bambu-green"
                   />
                 </div>

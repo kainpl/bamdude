@@ -49,7 +49,7 @@ export function StaggerBanner({ className = 'mb-3' }: { className?: string }) {
             const wild = s.wildcard ? ` (${t('queue.stagger.wildcard')})` : '';
             return `  ${s.printer_name}${wild}: ${stateLabel}, ${formatDuration(s.seconds_to_free)}`;
           });
-          return g.label ? [`${g.label} — ${g.occupied}/${g.cap}`, ...rows].join('\n') : rows.join('\n');
+          return g.label ? [`${g.label} – ${g.occupied}/${g.cap}`, ...rows].join('\n') : rows.join('\n');
         })
         .join('\n');
 
@@ -76,7 +76,7 @@ export function StaggerBanner({ className = 'mb-3' }: { className?: string }) {
                     aria-hidden
                   />
                 )}
-                {t('queue.stagger.group', { label: g.label ?? '—', occupied: g.occupied, capacity: g.cap })}
+                {t('queue.stagger.group', { label: g.label ?? '–', occupied: g.occupied, capacity: g.cap })}
               </Fragment>
             ))}
       </span>

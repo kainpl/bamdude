@@ -39,7 +39,7 @@ async function saveWith(typed: string | null, start: Printer = printer) {
   return patches[0].dispatch_priority;
 }
 
-describe('Edit Printer — priority for AutoQueue jobs', () => {
+describe('Edit Printer – priority for AutoQueue jobs', () => {
   it('shows a saved priority', async () => {
     capturePatches();
     render(<EditPrinterModal printer={{ ...printer, dispatch_priority: 4 } as Printer} onClose={() => {}} />);

@@ -159,10 +159,10 @@ def test_a_busy_farm_stays_orders_of_magnitude_under_the_portals_cap():
     events = [f for f in all_frames if f.type == "event"]
 
     assert len(events) == 2, "sanity check: both fabricated events made it out, somewhere in the run"
-    assert len(batches) == ticks, "300 printers fit in one batch every tick — the split path never engages here"
+    assert len(batches) == ticks, "300 printers fit in one batch every tick – the split path never engages here"
     assert len(all_frames) <= 2 * ticks + len(events), (
         f"expected roughly one status_batch per tick plus the two events, got {len(all_frames)} frames "
-        f"across {ticks} ticks and {total_printers * ticks * pushes_per_printer_per_tick} broadcasts — "
+        f"across {ticks} ticks and {total_printers * ticks * pushes_per_printer_per_tick} broadcasts – "
         f"nowhere near the portal's 120-frame cap"
     )
 
@@ -213,7 +213,7 @@ def test_reconnecting_after_a_long_outage_does_not_flush_the_backlog_as_a_batch(
     batches = [f for f in frames if f.type == "status_batch"]
     events = [f for f in frames if f.type == "event"]
     assert batches == [], (
-        "no status_batch may emerge here — the backlog that built up while the link was down was dirty "
+        "no status_batch may emerge here – the backlog that built up while the link was down was dirty "
         "state the reset just discarded, not a queued frame waiting for its turn on the wire"
     )
     assert [e.data.kind for e in events] == ["print_started", "print_finished"], (

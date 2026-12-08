@@ -28,7 +28,7 @@ vi.mock('react-router', async () => {
   return { ...actual, useNavigate: () => navigateSpy };
 });
 
-describe('LoginPage — already-authenticated visitor (#1889)', () => {
+describe('LoginPage – already-authenticated visitor (#1889)', () => {
   it('navigates away instead of rendering the credentials form', async () => {
     server.use(
       http.get('/api/v1/auth/status', () =>

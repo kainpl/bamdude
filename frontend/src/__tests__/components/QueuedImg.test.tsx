@@ -162,7 +162,7 @@ describe('QueuedImg', () => {
     expect(first.getAttribute('src')).toBe('/api/v1/archives/1/thumbnail?v=2&token=t');
   });
 
-  it('keeps its turn through StrictMode’s rehearsal of an unmount — the element never left the page', () => {
+  it('keeps its turn through StrictMode’s rehearsal of an unmount – the element never left the page', () => {
     FakeIntersectionObserver.reportAtOnce = true;
     render(
       <StrictMode>

@@ -116,7 +116,7 @@ class TestBounds:
             label_picture.checked(_spec(width_mm=200.0, height_mm=50.0), 600, labels=1)
         assert refused.value.status_code == 422
         assert refused.value.detail == (
-            "At 600 dpi this design is more than 4000 dots on a side — choose a lower resolution."
+            "At 600 dpi this design is more than 4000 dots on a side – choose a lower resolution."
         )
 
     def test_the_same_design_is_fine_at_a_lower_resolution(self):
@@ -239,7 +239,7 @@ class TestWithoutThePdfRenderer:
 
         assert refused.value.status_code == 503
         assert refused.value.detail == (
-            "The picture renderer (pypdfium2) is not installed on this server — "
+            "The picture renderer (pypdfium2) is not installed on this server – "
             "reinstall the requirements, then try again"
         )
 

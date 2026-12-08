@@ -152,7 +152,7 @@ export function PipelineSelect({ onApply, filterSets, save, disabled, applied, u
               })
             : t('slice.pipelines.appliedUnchanged', {
                 name: applied.name,
-                defaultValue: 'Applied "{{name}}". Nothing changed — these were already the selection.',
+                defaultValue: 'Applied "{{name}}". Nothing changed – these were already the selection.',
               })}
         </p>
       )}

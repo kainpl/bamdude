@@ -47,7 +47,7 @@ const printer = {
   updated_at: '2024-01-01T00:00:00Z',
 } as unknown as Printer;
 
-describe('Edit Printer — AMS backup compatibility', () => {
+describe('Edit Printer – AMS backup compatibility', () => {
   it('sends the whole namespace with an opaque RRGGBBFF colour', async () => {
     type PatchBody = { ams_policies: { backup_compatibility: Record<string, unknown> } };
     const patches: PatchBody[] = [];

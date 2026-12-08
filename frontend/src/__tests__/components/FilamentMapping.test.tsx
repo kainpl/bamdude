@@ -97,7 +97,7 @@ it('uses the checked Ext-R material when raw telemetry says ABS, and shows a ref
   expect(screen.getByRole('button', { name: /slot for/i })).toHaveClass('text-orange-700');
 });
 
-describe('FilamentMapping — FTS routing', () => {
+describe('FilamentMapping – FTS routing', () => {
   beforeEach(() => {
     server.use(
       http.get('/api/v1/printers/:id/spool-assignments', () => HttpResponse.json([])),
@@ -450,7 +450,7 @@ describe('FilamentMapping — FTS routing', () => {
   });
 });
 
-describe('FilamentMapping — Filament Track Switch arrangement advice', () => {
+describe('FilamentMapping – Filament Track Switch arrangement advice', () => {
   // BambuStudio's print dialog, ported: the slicer's optimal_assignment says
   // which filaments belong behind which inlet, and a simulator of the shared
   // inlet channel says what the current arrangement costs. Advice appears only
@@ -540,7 +540,7 @@ describe('FilamentMapping — Filament Track Switch arrangement advice', () => {
   });
 });
 
-describe('FilamentMapping — the slot picker', () => {
+describe('FilamentMapping – the slot picker', () => {
   beforeEach(() => {
     server.use(
       http.get('/api/v1/printers/:id/spool-assignments', () => HttpResponse.json([])),

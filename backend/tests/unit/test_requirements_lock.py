@@ -169,7 +169,7 @@ def test_every_requirement_is_pinned_on_every_platform_and_python_we_ship():
             if not candidates:
                 problems.append(f"{label}: {req.name} is not in requirements.lock")
             elif not any(req.specifier.contains(v, prereleases=True) for v in candidates):
-                problems.append(f"{label}: {req} — the lock pins {', '.join(map(str, candidates))}")
+                problems.append(f"{label}: {req} – the lock pins {', '.join(map(str, candidates))}")
     assert not problems, (
         "requirements.lock does not cover requirements.txt; regenerate it (CONTRIBUTING.md):\n  "
         + "\n  ".join(problems)

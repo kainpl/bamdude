@@ -233,6 +233,6 @@ def mfa_decrypt(value: str) -> str:
     except InvalidToken as exc:
         raise RuntimeError(
             "MFA secret was encrypted under a different MFA_ENCRYPTION_KEY. "
-            "Key rotation is not currently supported — restore the previous key "
+            "Key rotation is not currently supported – restore the previous key "
             "or have users re-enroll."
         ) from exc

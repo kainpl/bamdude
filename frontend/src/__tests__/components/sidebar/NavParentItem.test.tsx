@@ -84,7 +84,7 @@ describe('NavParentItem · rail flyout', () => {
     await waitFor(() => expect(flyout()).not.toBeInTheDocument());
   });
 
-  it('a click toggles it — for a touch screen', () => {
+  it('a click toggles it – for a touch screen', () => {
     mountParent({ expanded: false });
     fireEvent.click(icon());
     expect(flyout()).toBeInTheDocument();
@@ -231,7 +231,7 @@ describe('NavParentItem · rail flyout, how people actually reach it', () => {
     expect(icon()).toHaveFocus();
   });
 
-  it('closes when the focus moves elsewhere, on a resize and on a scroll outside it — not on its own scroll', () => {
+  it('closes when the focus moves elsewhere, on a resize and on a scroll outside it – not on its own scroll', () => {
     mountParent({ expanded: false });
     icon().focus();
     fireEvent.keyDown(icon(), { key: 'Enter' });

@@ -131,7 +131,7 @@ describe('FileManagerPage pagination', () => {
     await waitFor(() => expect(requests.at(-1)?.get('page')).toBe('2'));
   });
 
-  it('never combines a new filter with the stale page — a filter change on page 2 fires exactly once, already on page 1', async () => {
+  it('never combines a new filter with the stale page – a filter change on page 2 fires exactly once, already on page 1', async () => {
     render(<FileManagerPage />);
     await waitFor(() => expect(bar()).toBeTruthy());
 
@@ -159,7 +159,7 @@ describe('FileManagerPage pagination', () => {
     expect(within(bar()).getByRole('combobox', { name: /show/i })).toHaveValue('50');
   });
 
-  it('drops the selection on page change — a bulk action must never point at a row that is no longer on screen', async () => {
+  it('drops the selection on page change – a bulk action must never point at a row that is no longer on screen', async () => {
     render(<FileManagerPage />);
     await screen.findByText('Benchy');
 
@@ -226,7 +226,7 @@ describe('FileManagerPage pagination', () => {
     expect(requests.some((params) => params.get('page') === '3')).toBe(true);
   });
 
-  it('drops the selection too when the clamp fires — the residual IMP2 case the clamp effect itself reopened', async () => {
+  it('drops the selection too when the clamp fires – the residual IMP2 case the clamp effect itself reopened', async () => {
     // Trigger: on page 2, tick a row, then something invalidates the list
     // (here: Generate Thumbnails' own onSuccess, standing in for the
     // review's "a delete/move invalidation") and the refetch of that SAME

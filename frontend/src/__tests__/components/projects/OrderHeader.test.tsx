@@ -112,7 +112,7 @@ describe('OrderHeader · facts', () => {
     ]);
   });
 
-  it('shows the lifecycle status, not the stage — the stage row says that', () => {
+  it('shows the lifecycle status, not the stage – the stage row says that', () => {
     mount(makeOrder({ stage: 'qc' }));
     const facts = screen.getByTestId('order-facts');
     expect(within(facts).getByText('Active')).toBeInTheDocument();
@@ -129,7 +129,7 @@ describe('OrderHeader · facts', () => {
   it('writes a dash for a missing deadline and «not assigned» for nobody responsible', () => {
     mount(makeOrder({ due_date: null, responsible_id: null, responsible_name: null }));
     const facts = screen.getByTestId('order-facts');
-    expect(facts.querySelector('[data-fact="due"]')).toHaveTextContent('Deadline —');
+    expect(facts.querySelector('[data-fact="due"]')).toHaveTextContent('Deadline –');
     expect(facts.querySelector('[data-fact="responsible"]')).toHaveTextContent('not assigned');
   });
 
@@ -149,7 +149,7 @@ describe('OrderHeader · facts', () => {
       }),
     );
     const margin = screen.getByTestId('order-margin');
-    expect(margin).toHaveTextContent('—');
+    expect(margin).toHaveTextContent('–');
     expect(margin).toHaveAttribute('data-hint', expect.stringMatching(/purchased parts/i));
   });
 
@@ -279,7 +279,7 @@ describe('OrderHeader · actions', () => {
     expect(run).toHaveBeenCalledWith('cover', expect.objectContaining({ id: 1 }), expect.objectContaining({ order: expect.anything() }));
   });
 
-  it('gives a reader no actions at all — no buttons and no menu', () => {
+  it('gives a reader no actions at all – no buttons and no menu', () => {
     auth.granted = new Set(['orders:read', 'products:read', 'customers:read', 'stock:read']);
     mount(makeOrder());
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();

@@ -69,7 +69,7 @@ describe('NewVersionDialog', () => {
 
     await user.upload(screen.getByLabelText('Choose the new version'), new File(['x'], 'lid.gcode.3mf'));
 
-    expect((await screen.findAllByText('This is the same version — nothing changed')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('This is the same version – nothing changed')).length).toBeGreaterThan(0);
     expect(staged).toBe(1);
   });
 });

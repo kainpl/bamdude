@@ -230,7 +230,7 @@ describe('the line’s configuration in «Edit line»', () => {
     expect(preview).toHaveBeenCalledTimes(1);
   });
 
-  it('two dropped parts of one name are two lines, each its own part — keyed by the part, not the sentence (final review)', async () => {
+  it('two dropped parts of one name are two lines, each its own part – keyed by the part, not the sentence (final review)', async () => {
     const twins = {
       ...product,
       parts: [...product.parts, { id: 11, kind: 'printed', name: 'straight tail', qty_per_unit: 1, sort_order: 5, variant_option_ids: [11], image: ready('s11') }],

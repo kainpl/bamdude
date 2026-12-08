@@ -432,11 +432,11 @@ _PLATE_WORD = {"uk": "стіл"}
 
 
 def _file_name(plan: Plan, row: Row, plate: int | None) -> str:
-    base = f"{plan.name} — {row.model or row.label}"
+    base = f"{plan.name} – {row.model or row.label}"
     if plate is not None:
         from backend.app.i18n import current_language
 
-        base += f" — {_PLATE_WORD.get(current_language(), 'plate')} {plate + 1}"
+        base += f" – {_PLATE_WORD.get(current_language(), 'plate')} {plate + 1}"
     return safe_path_component(base, fallback="assembly", max_bytes=200) + ".3mf"
 
 

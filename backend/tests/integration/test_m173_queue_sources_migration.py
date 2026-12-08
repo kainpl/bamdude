@@ -119,7 +119,7 @@ async def test_the_table_and_its_index_appear(pre_m173):
             "created_at",
             "unreferenced_at",
         }
-        assert cols["sha256"][1] == 1, "the hash is the identity — it may not be NULL"
+        assert cols["sha256"][1] == 1, "the hash is the identity – it may not be NULL"
         assert cols["size_bytes"][1] == 1
         assert cols["relative_path"][1] == 1
         assert cols["unreferenced_at"][1] == 0, "only the GC's hint; NULL means nobody let go yet"
@@ -314,7 +314,7 @@ async def test_postgresql_gets_ddl_it_can_parse_and_a_key_that_numbers_itself(mo
     assert "TIMESTAMP" in ddl
     added = [sql for sql in conn.statements if "ADD COLUMN" in sql.upper()]
     assert len(added) == 4, conn.statements
-    assert any("JSON" in sql.upper() for sql in added), "the dialect has a json type — use it"
+    assert any("JSON" in sql.upper() for sql in added), "the dialect has a json type – use it"
 
 
 async def test_postgresql_rewrites_the_archive_rule_on_both_queues(monkeypatch):

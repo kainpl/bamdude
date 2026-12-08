@@ -75,7 +75,7 @@ describe('OrdersPage', () => {
     vi.spyOn(api, 'getOrderAssignees').mockResolvedValue([]);
     vi.spyOn(api, 'getOrderBoard').mockResolvedValue(boardOf());
   });
-  it('filters by responsible — «Mine» asks for the signed-in user, and the choice lands in the URL', async () => {
+  it('filters by responsible – «Mine» asks for the signed-in user, and the choice lands in the URL', async () => {
     const get = vi.spyOn(api, 'getOrdersPaged').mockResolvedValue(pageOf([rowA]));
     vi.spyOn(api, 'getOrderAssignees').mockResolvedValue([{ id: 1, username: 'admin' }, { id: 7, username: 'ira' }]);
     window.history.pushState({}, '', '/projects');
@@ -118,7 +118,7 @@ describe('OrdersPage', () => {
     expect(within(header).getByRole('heading', { level: 1 })).toBeInTheDocument();
   });
 
-  it('draws no section tabs — the sidebar carries them', async () => {
+  it('draws no section tabs – the sidebar carries them', async () => {
     vi.spyOn(api, 'getOrdersPaged').mockResolvedValue(pageOf([rowA]));
     window.history.pushState({}, '', '/projects');
     render(<OrdersPage />);
@@ -180,7 +180,7 @@ describe('OrdersPage', () => {
     window.history.pushState({}, '', '/projects');
     render(<OrdersPage />);
     const all = await screen.findByRole('tab', { name: /^All/ });
-    expect(all).toHaveTextContent('(—)');
+    expect(all).toHaveTextContent('(–)');
     expect(all).not.toHaveTextContent('(0)');
     await act(async () => answer(pageOf([rowA], { totals: { active: 1, completed: 0, cancelled: 0, all: 1 } })));
     // A real zero is a zero.
@@ -260,7 +260,7 @@ describe('OrdersPage', () => {
     await waitFor(() => expect(get).toHaveBeenLastCalledWith(expect.objectContaining({ customer_id: 1, page: 1 })));
     expect(window.location.search).toContain('customer=1');
   });
-  it('the table sorts the whole list on the server — the forecast columns too', async () => {
+  it('the table sorts the whole list on the server – the forecast columns too', async () => {
     const get = vi.spyOn(api, 'getOrdersPaged').mockResolvedValue(pageOf([rowA]));
     vi.spyOn(api, 'getOrdersForecast').mockResolvedValue({ orders: [] } as never);
     window.history.pushState({}, '', '/projects');
@@ -281,7 +281,7 @@ describe('OrdersPage', () => {
     await waitFor(() => expect(get).toHaveBeenLastCalledWith({ status: 'completed', sort_by: 'updated-desc', page: 1, per_page: 24 }));
     expect(window.location.search).toBe('?tab=completed');
   });
-  it('«Mine» with nothing of mine is a filter that matched nothing, with Reset — not an empty farm', async () => {
+  it('«Mine» with nothing of mine is a filter that matched nothing, with Reset – not an empty farm', async () => {
     const get = vi.spyOn(api, 'getOrdersPaged').mockResolvedValue(pageOf([], { totals: { active: 0, completed: 0, cancelled: 0, all: 0 } }));
     window.history.pushState({}, '', '/projects?tab=all&responsible=me');
     render(<OrdersPage />);
@@ -498,7 +498,7 @@ describe('OrdersPage', () => {
       expect(window.history.length).toBe(depth);
       expect(await screen.findByRole('tab', { name: /^Print plan/ })).toHaveAttribute('aria-selected', 'true');
     });
-    it('picking the order already shown keeps its tab — nothing is written', async () => {
+    it('picking the order already shown keeps its tab – nothing is written', async () => {
       window.history.pushState({}, '', '/projects?order=3&section=notes');
       render(<OrdersPage />);
       await screen.findByRole('heading', { name: 'C' });
@@ -604,7 +604,7 @@ describe('OrdersPage', () => {
     render(<OrdersPage />);
     expect(await screen.findByText('Showing 1-24 of 30 orders')).toBeInTheDocument();
   });
-  it('the table defaults to the due date, the cards to the last change — an explicit sort holds in both', async () => {
+  it('the table defaults to the due date, the cards to the last change – an explicit sort holds in both', async () => {
     localStorage.setItem('projects.view', 'cards'); // a test about the cards (WS-13 E2 B05)
     const get = vi.spyOn(api, 'getOrdersPaged').mockResolvedValue(pageOf([rowA], { meta: { total: 60, last_page: 3, current_page: 2 } }));
     vi.spyOn(api, 'getOrdersForecast').mockResolvedValue({ orders: [] } as never);
@@ -622,7 +622,7 @@ describe('OrdersPage', () => {
     await waitFor(() => expect(localStorage.getItem('projects.view')).toBe('cards'));
     expect(get).toHaveBeenLastCalledWith(expect.objectContaining({ sort_by: 'name-asc' }));
   });
-  it('in cards, sorts from the toolbar — every server key, both ways', async () => {
+  it('in cards, sorts from the toolbar – every server key, both ways', async () => {
     localStorage.setItem('projects.view', 'cards'); // a test about the cards (WS-13 E2 B05)
     const get = vi.spyOn(api, 'getOrdersPaged').mockResolvedValue(pageOf([rowA]));
     window.history.pushState({}, '', '/projects');
@@ -836,7 +836,7 @@ describe('OrdersPage', () => {
       for (const kept of ['tab=completed', 'order=31', 'section=prints', 'week=2']) expect(window.location.search).toContain(kept);
     });
 
-    it('says the list could not be read — never «no orders» — and retries the same page', async () => {
+    it('says the list could not be read – never «no orders» – and retries the same page', async () => {
       const get = vi.spyOn(api, 'getOrdersPaged').mockRejectedValue(new Error('down'));
       window.history.pushState({}, '', '/projects?page=4');
       render(<OrdersPage />);

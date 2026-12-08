@@ -101,7 +101,7 @@ function mockStock() {
   } as never);
 }
 
-describe('StockPage — a reader moves nothing', () => {
+describe('StockPage – a reader moves nothing', () => {
   beforeEach(() => {
     window.history.pushState({}, '', '/stock');
     mockStock();
@@ -170,7 +170,7 @@ function renderNote() {
   );
 }
 
-describe('DispatchNotePage — a reader reads and prints the note, and edits no waybill', () => {
+describe('DispatchNotePage – a reader reads and prints the note, and edits no waybill', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getDispatchNote').mockResolvedValue(note);
   });
@@ -191,7 +191,7 @@ describe('DispatchNotePage — a reader reads and prints the note, and edits no 
   });
 });
 
-describe('WaybillEditor — read-only is a sentence, not a disabled field', () => {
+describe('WaybillEditor – read-only is a sentence, not a disabled field', () => {
   it('without the right it says the waybill and offers nothing to press', () => {
     render(<WaybillEditor noteId={42} waybill="2045" canEdit={false} />);
     expect(screen.getByText('Waybill 2045')).toBeInTheDocument();
@@ -251,7 +251,7 @@ function mockProducts() {
   } as never);
 }
 
-describe('ProductsPage — a reader exports, and creates or changes nothing', () => {
+describe('ProductsPage – a reader exports, and creates or changes nothing', () => {
   beforeEach(() => {
     window.history.pushState({}, '', '/products');
     mockProducts();
@@ -333,7 +333,7 @@ function mockOrders() {
   } as never);
 }
 
-describe('OrdersPage — a reader opens orders, and creates or changes none', () => {
+describe('OrdersPage – a reader opens orders, and creates or changes none', () => {
   beforeEach(() => {
     window.history.pushState({}, '', '/projects');
     mockOrders();
@@ -381,7 +381,7 @@ function CustomersHost() {
   );
 }
 
-describe('CustomersTable — a reader gets no actions column', () => {
+describe('CustomersTable – a reader gets no actions column', () => {
   it('no «Actions» header and no row menu', async () => {
     render(<CustomersHost />);
     const region = await screen.findByRole('region', { name: 'Customers' });
@@ -404,7 +404,7 @@ describe('CustomersTable — a reader gets no actions column', () => {
   });
 });
 
-describe('useCustomerActions — the menu offers exactly what the rights allow', () => {
+describe('useCustomerActions – the menu offers exactly what the rights allow', () => {
   const menuOf = () => {
     fireEvent.click(screen.getByTestId('customer-1-menu'));
     return within(screen.getByTestId('customer-1-menu-panel'))

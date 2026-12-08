@@ -10,7 +10,7 @@ import { canFileArchive, canFileFuturePrint, keepsOrderOnCopy } from '../../util
 const holding = (...granted: string[]) => (p: Permission) => granted.includes(p);
 const own = (_r: string, _a: string, createdById: number | null | undefined) => createdById === 5;
 
-describe('canFileFuturePrint — Fф: work this request creates under an order', () => {
+describe('canFileFuturePrint – Fф: work this request creates under an order', () => {
   it.each([
     [['orders:file_prints'], true],
     [['orders:update'], true],
@@ -20,7 +20,7 @@ describe('canFileFuturePrint — Fф: work this request creates under an order',
   });
 });
 
-describe('canFileArchive — F(print): a past print', () => {
+describe('canFileArchive – F(print): a past print', () => {
   it('the filing right alone reaches anybody’s print, an ownerless one too', () => {
     expect(canFileArchive(holding('orders:file_prints'), () => false, 9)).toBe(true);
     expect(canFileArchive(holding('orders:file_prints'), () => false, null)).toBe(true);
@@ -36,12 +36,12 @@ describe('canFileArchive — F(print): a past print', () => {
   });
 });
 
-describe('keepsOrderOnCopy — a reprint, a clone or a repeat inherits the order only with Fф', () => {
+describe('keepsOrderOnCopy – a reprint, a clone or a repeat inherits the order only with Fф', () => {
   it('nothing to inherit keeps nothing', () => {
     expect(keepsOrderOnCopy(null, holding())).toBe(true);
   });
 
-  it('an order is kept by whoever may file work under it, and dropped — explicitly — otherwise', () => {
+  it('an order is kept by whoever may file work under it, and dropped – explicitly – otherwise', () => {
     expect(keepsOrderOnCopy(4, holding('orders:file_prints'))).toBe(true);
     expect(keepsOrderOnCopy(4, holding('queue:create'))).toBe(false);
   });

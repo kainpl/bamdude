@@ -352,7 +352,7 @@ class CloudLinkClient:
             # be one connection per backoff window for as long as the farm
             # stays unpaired, and pairing restarts this loop anyway.
             logger.info("Cloud Link: no credential stored — the client loop has nothing to connect with")
-            await self._audit("disconnect", "not paired — nothing to connect with", ok=False)
+            await self._audit("disconnect", "not paired – nothing to connect with", ok=False)
             return False
 
         url = ws_url(portal_url)
@@ -524,14 +524,14 @@ class CloudLinkClient:
                         return False
                     reason = "the portal closed the link"
                 else:
-                    reason = f"the reader failed — {type(failure).__name__}: {failure}"
+                    reason = f"the reader failed – {type(failure).__name__}: {failure}"
             else:
                 failure = next(
                     (t.exception() for t in (heartbeat, pump) if t.done() and not t.cancelled() and t.exception()),
                     None,
                 )
                 if failure is not None:
-                    reason = f"the link failed while sending — {type(failure).__name__}: {failure}"
+                    reason = f"the link failed while sending – {type(failure).__name__}: {failure}"
 
             logger.warning("Cloud Link: %s", reason)
             await self._record_error(reason)
@@ -723,7 +723,7 @@ class CloudLinkClient:
         except Exception as e:
             logger.exception("Cloud Link: the camera snapshot upload failed")
             await self._ctx.camera_audit.write(
-                f"the camera snapshot could not be delivered — {type(e).__name__}",
+                f"the camera snapshot could not be delivered – {type(e).__name__}",
                 ok=False,
             )
 

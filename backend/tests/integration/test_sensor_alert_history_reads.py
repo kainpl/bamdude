@@ -118,7 +118,7 @@ def test_every_quantity_the_writer_can_produce_is_in_the_registry():
     producers = [
         line for line in inspect.getsource(sensors).splitlines() if "measurement_buffer.record_sensor(" in line
     ]
-    assert producers, "the sensor reading producer moved — re-check the registry premise"
+    assert producers, "the sensor reading producer moved – re-check the registry premise"
     for line in producers:
         # The kind argument is the registry key the loop is iterating.
         assert "key" in line

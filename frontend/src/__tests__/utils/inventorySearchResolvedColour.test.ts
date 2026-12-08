@@ -29,7 +29,7 @@ function makeSpool(overrides: Partial<InventorySpool>): InventorySpool {
   } as InventorySpool;
 }
 
-describe('filterSpoolsByQuery — the resolved colour name', () => {
+describe('filterSpoolsByQuery – the resolved colour name', () => {
   beforeEach(() => {
     __resetColorCatalogForTests();
     setColorCatalog({ d02727: 'Candy Red' });

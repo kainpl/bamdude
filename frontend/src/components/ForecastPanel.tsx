@@ -683,15 +683,15 @@ function AlertBanner({ row: r, onCart }: { row: SkuForecastRow; onCart: () => vo
         <span className="font-medium">{label}</span>
         {isBreak ? (
           <span className="ml-2 text-xs opacity-80">
-            {t('forecast.stockBreakRisk')} — {t('forecast.stockBreakDetail', { days: r.days_remaining, lt: r.eff_lead_time_days })}
+            {t('forecast.stockBreakRisk')} – {t('forecast.stockBreakDetail', { days: r.days_remaining, lt: r.eff_lead_time_days })}
           </span>
         ) : isOver ? (
           <span className="ml-2 text-xs opacity-80">
-            {t('forecast.overCommitted')} — {t('forecast.overCommittedDetail', { grams: Math.round(r.reserved_g - r.total_remaining_g) })}
+            {t('forecast.overCommitted')} – {t('forecast.overCommittedDetail', { grams: Math.round(r.reserved_g - r.total_remaining_g) })}
           </span>
         ) : (
           <span className="ml-2 text-xs opacity-80">
-            {t('forecast.reorderNow')} — {t('forecast.reorderTriggerPassed', { date: r.reorder_trigger_date ? formatDate(servedDate(r.reorder_trigger_date)) : '—' })}
+            {t('forecast.reorderNow')} – {t('forecast.reorderTriggerPassed', { date: r.reorder_trigger_date ? formatDate(servedDate(r.reorder_trigger_date)) : '–' })}
           </span>
         )}
       </div>
@@ -1114,7 +1114,7 @@ function ForecastRow({
         {/* Rate */}
         <td className="px-4 py-3">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-sm text-white">{row.rate_g_day !== null ? `${row.rate_g_day.toFixed(1)}g/d` : '—'}</span>
+            <span className="text-sm text-white">{row.rate_g_day !== null ? `${row.rate_g_day.toFixed(1)}g/d` : '–'}</span>
             {tierBadge}
           </div>
         </td>
@@ -1122,21 +1122,21 @@ function ForecastRow({
         {/* Days left */}
         <td className="px-4 py-3">
           <span className={`text-sm font-semibold ${daysColor}`}>
-            {row.days_remaining !== null ? `${row.days_remaining}d` : <span className="text-bambu-gray font-normal">—</span>}
+            {row.days_remaining !== null ? `${row.days_remaining}d` : <span className="text-bambu-gray font-normal">–</span>}
           </span>
         </td>
 
         {/* Empty by */}
         <td className="px-4 py-3">
           <span className="text-sm text-bambu-gray">
-            {row.projected_empty_date ? formatDate(servedDate(row.projected_empty_date)) : '—'}
+            {row.projected_empty_date ? formatDate(servedDate(row.projected_empty_date)) : '–'}
           </span>
         </td>
 
         {/* Reorder by */}
         <td className="px-4 py-3">
           <span className={`text-sm ${!snoozed && row.reorder_alert ? 'text-yellow-700 dark:text-yellow-400' : 'text-bambu-gray'}`}>
-            {row.reorder_trigger_date ? formatDate(servedDate(row.reorder_trigger_date)) : '—'}
+            {row.reorder_trigger_date ? formatDate(servedDate(row.reorder_trigger_date)) : '–'}
           </span>
         </td>
 
@@ -1711,12 +1711,12 @@ function ShoppingListPanel({
                     </td>
                     {/* Lead time */}
                     <td className="px-4 py-2.5">
-                      <span className="text-sm text-bambu-gray">{lt > 0 ? `${lt}d` : '—'}</span>
+                      <span className="text-sm text-bambu-gray">{lt > 0 ? `${lt}d` : '–'}</span>
                     </td>
                     {/* Expected restock */}
                     <td className="px-4 py-2.5">
                       <span className="text-sm text-bambu-gray">
-                        {restockDate ? formatDate(restockDate) : '—'}
+                        {restockDate ? formatDate(restockDate) : '–'}
                       </span>
                     </td>
                     {/* Status badge — read-only */}
@@ -1731,7 +1731,7 @@ function ShoppingListPanel({
                     </td>
                     {/* Note */}
                     <td className="px-4 py-2.5">
-                      <span className="text-xs text-bambu-gray">{item.note || '—'}</span>
+                      <span className="text-xs text-bambu-gray">{item.note || '–'}</span>
                     </td>
                     {/* Actions */}
                     <td className="px-4 py-2.5">
@@ -1903,7 +1903,7 @@ function CartLogisticsRow({
           <div className="grid grid-cols-5 gap-2 mb-3">
             <div className="bg-bambu-dark-tertiary/40 rounded-lg px-2.5 py-2 text-center">
               <div className="text-xs text-bambu-gray mb-0.5">{t('forecast.stock')}</div>
-              <div className="text-sm font-semibold text-white">{row !== null ? `${Math.round(row.total_remaining_g)}g` : '—'}</div>
+              <div className="text-sm font-semibold text-white">{row !== null ? `${Math.round(row.total_remaining_g)}g` : '–'}</div>
             </div>
             <div className="bg-bambu-dark-tertiary/40 rounded-lg px-2.5 py-2 text-center">
               <div className="text-xs text-bambu-gray mb-0.5">{t('forecast.leadTime')}</div>
@@ -1912,12 +1912,12 @@ function CartLogisticsRow({
             </div>
             <div className="bg-bambu-dark-tertiary/40 rounded-lg px-2.5 py-2 text-center">
               <div className="text-xs text-bambu-gray mb-0.5">{t('forecast.safetyMarginLabel')}</div>
-              <div className="text-sm font-semibold text-white">{safetyG !== null ? `${Math.round(safetyG)}g` : '—'}</div>
+              <div className="text-sm font-semibold text-white">{safetyG !== null ? `${Math.round(safetyG)}g` : '–'}</div>
             </div>
             <div className={`rounded-lg px-2.5 py-2 text-center ${hasBreak ? 'bg-red-100 dark:bg-red-500/15' : 'bg-bambu-dark-tertiary/40'}`}>
               <div className="text-xs text-bambu-gray mb-0.5">{t('forecast.daysLeft')}</div>
               <div className={`text-sm font-semibold ${hasBreak ? 'text-red-700 dark:text-red-400' : 'text-green-700 dark:text-green-400'}`}>
-                {row?.days_remaining ?? '—'}d
+                {row?.days_remaining ?? '–'}d
               </div>
             </div>
             {arrivalG !== null && (
@@ -1959,7 +1959,7 @@ function CartLogisticsRow({
                 labelStyle={{ color: '#9CA3AF' }}
                 formatter={(value, name) => {
                   if (typeof value !== 'number') return '';
-                  if (name === 'stock') return `${value}g — ${t('forecast.stock')}`;
+                  if (name === 'stock') return `${value}g – ${t('forecast.stock')}`;
                   return `${value}`;
                 }}
               />

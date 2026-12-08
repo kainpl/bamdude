@@ -797,7 +797,7 @@ class TestPrinterManager:
             # disconnect ran on a different thread than asyncio's
             assert disconnect_thread_ids, "disconnect was never called"
             assert disconnect_thread_ids[0] != asyncio_thread_id, (
-                "disconnect ran on the asyncio thread — this blocks the event loop (#1445)"
+                "disconnect ran on the asyncio thread – this blocks the event loop (#1445)"
             )
             # Heartbeat made progress while the 0.4s disconnect was blocking
             # the worker thread (proves the loop wasn't stalled).
@@ -1779,7 +1779,7 @@ class TestIsBedSlinger:
             expected = base.get("printer_arch") == "i3"
             assert is_bed_slinger(name) is expected, f"{name}: printer_arch says {base.get('printer_arch')}"
             checked += 1
-        assert checked >= 14, f"only {checked} configs checked — did the folder move?"
+        assert checked >= 14, f"only {checked} configs checked – did the folder move?"
 
     def test_none_and_empty_safe(self):
         assert is_bed_slinger(None) is False

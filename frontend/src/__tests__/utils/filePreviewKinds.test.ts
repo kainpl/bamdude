@@ -45,7 +45,7 @@ describe('thumbnail types', () => {
     expect(offersThumbnail(null)).toBe(false);
   });
 
-  it('leaves a PDF out of the mesh and CAD groups — its picture is not theirs', () => {
+  it('leaves a PDF out of the mesh and CAD groups – its picture is not theirs', () => {
     expect(isLegacyThumbnailType('pdf')).toBe(false);
     expect(isCadThumbnailType('pdf')).toBe(false);
   });

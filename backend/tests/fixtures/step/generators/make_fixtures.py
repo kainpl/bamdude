@@ -220,7 +220,7 @@ save("empty_0bytes.step", b"", {"kind": "reject", "why": "empty file"})
 save(
     "empty_data.step",
     p21.Writer().text("empty").replace("\n".join(p21.Writer().lines), ""),
-    {"kind": "reject", "why": "header + empty DATA (only contexts) — no product"},
+    {"kind": "reject", "why": "header + empty DATA (only contexts) – no product"},
 )
 w = p21.Writer()
 w.product("nogeo", "no geometry", None)

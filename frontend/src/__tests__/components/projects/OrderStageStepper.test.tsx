@@ -11,7 +11,7 @@ const order = (over: Partial<Order>) => ({ id: 5, status: 'active', stage: 'prin
 describe('OrderStageStepper', () => {
   beforeEach(() => vi.restoreAllMocks());
 
-  it('marks the current stage and sets another by hand — never «Done»', async () => {
+  it('marks the current stage and sets another by hand – never «Done»', async () => {
     const set = vi.spyOn(api, 'setOrderStage').mockResolvedValue(order({ stage: 'qc' }));
     render(<OrderStageStepper order={order({})} canEdit />);
     const steps = screen.getByRole('list');
@@ -37,7 +37,7 @@ describe('OrderStageStepper', () => {
     ]);
   });
 
-  it('never offers an «auto» stage — the stage is the operator’s alone (E01)', () => {
+  it('never offers an «auto» stage – the stage is the operator’s alone (E01)', () => {
     render(<OrderStageStepper order={order({})} canEdit />);
     const select = screen.getByLabelText('Stage');
     expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([

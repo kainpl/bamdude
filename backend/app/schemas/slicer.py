@@ -127,7 +127,7 @@ class SliceRequest(BaseModel):
         ge=0,
         description=(
             "Plate number to slice. ``None`` defaults to plate 1 on the sidecar "
-            "(pre-multi-plate behaviour). ``0`` is the 'all plates' sentinel — "
+            "(pre-multi-plate behaviour). ``0`` is the 'all plates' sentinel – "
             "produces a single multi-plate 3MF covering every plate. ``>= 1`` "
             "slices that one plate."
         ),
@@ -140,7 +140,7 @@ class SliceRequest(BaseModel):
         default=None,
         description=(
             "The user's own process-setting edits from the slice dialog's settings panel, as a "
-            "sparse ``{option_key: value}`` map (layer height, wall count, supports, speeds — "
+            "sparse ``{option_key: value}`` map (layer height, wall count, supports, speeds – "
             "OrcaSlicer's process parameter set). Written into the process JSON AFTER the "
             "source's support settings and the designer's carried tweaks, so an explicit choice "
             "here wins over both. Values are normalised to the string forms a process preset "
@@ -161,7 +161,7 @@ class SliceRequest(BaseModel):
         description=(
             "Run the slicer's auto-orientation pass: score candidate rotations (overhang area, "
             "contour, unprintability) and rotate each object onto the best one. Off by default and "
-            "user-driven only — rotating a deliberately laid-out model is not a change to make "
+            "user-driven only – rotating a deliberately laid-out model is not a change to make "
             "silently."
         ),
     )
@@ -170,13 +170,13 @@ class SliceRequest(BaseModel):
         default=False,
         description=(
             "3MF only. Slice using the file's embedded "
-            "``Metadata/project_settings.config`` (the designer's own tweaks — wall "
+            "``Metadata/project_settings.config`` (the designer's own tweaks – wall "
             "count, infill, etc.) instead of the picked printer/process/filament "
             "triplet. This is the 'slice as designed' path: no ``--load-settings`` "
             "override, so a MakerWorld author's settings survive. Ignored for STL / "
             "plain-model 3MF (no embedded profile to honour). The preset refs are "
             "still required by the validator but go unused on this path. Only makes "
-            "sense when the picked printer matches the design's target model — the "
+            "sense when the picked printer matches the design's target model – the "
             "UI gates the toggle on that; there is no cross-printer re-targeting "
             "here (that is exactly what the profile path is for)."
         ),
@@ -190,14 +190,14 @@ class SliceRequest(BaseModel):
             "applied, and a key listed here is applied only if the source really "
             "records it as changed. Distinct from ``use_embedded_settings``, which "
             "is all-or-nothing and only works when the picked printer already "
-            "matches the design's target — this is the cross-printer path, where "
+            "matches the design's target – this is the cross-printer path, where "
             "some of the designer's values are intent (walls, infill) and some are "
             "tuned for their machine (speeds, accelerations, temperatures). "
             "An empty list is not the same answer as ``None``: it says the caller "
             "was shown the file's settings and chose none of them, which also "
             "holds back the support carry-over (#1881) for the support keys the "
-            "file offered (#2942), while ``None`` — a caller that predates the "
-            "per-key choice — leaves that carry-over unconditional."
+            "file offered (#2942), while ``None`` – a caller that predates the "
+            "per-key choice – leaves that carry-over unconditional."
         ),
     )
     # five enum values BambuStudio's ``curr_bed_type`` accepts (see

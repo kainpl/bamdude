@@ -21,7 +21,7 @@ const covered = (key: readonly unknown[]) =>
   PART_IMAGE_VIEW_KEYS.some((prefix) => prefix.every((part, index) => key[index] === part));
 
 describe('invalidatePartImageViews', () => {
-  it('refreshes the pictures and the product views — and no stock or order figure', () => {
+  it('refreshes the pictures and the product views – and no stock or order figure', () => {
     const qc = new QueryClient();
     const spy = vi.spyOn(qc, 'invalidateQueries');
     invalidatePartImageViews(qc);
@@ -38,7 +38,7 @@ describe('invalidatePartImageViews', () => {
 
 describe('the event reaches every E5 surface', () => {
   it.each([
-    ['the product page — composition, merge, editor', ['product', 7]],
+    ['the product page – composition, merge, editor', ['product', 7]],
     ['the plates and files tab', ['product-file-groups', 7]],
     ['the free parts on the stock tab', ['product-stock', 7]],
     ['the product journal', ['stock-journal-page', { product_id: 7, book: 'both', page: 1 }]],
@@ -54,8 +54,8 @@ const coveredByEvent = (key: readonly unknown[]) => covered(key) || (ORDER_VIEW_
 
 describe('the event reaches every E6 surface', () => {
   it.each([
-    ['an order — its lines, the line editor, «Surplus to free stock»', ['project', 5]],
-    ['the line’s configuration — the product it reads its pictures from (D5)', ['product', 7]],
+    ['an order – its lines, the line editor, «Surplus to free stock»', ['project', 5]],
+    ['the line’s configuration – the product it reads its pictures from (D5)', ['product', 7]],
     ['the plan', ['project-plan', 5]],
     ['the plates the plan projects its surplus from', ['product-plates', 7]],
     ['the issue dialog', ['project-fulfilment', 5]],

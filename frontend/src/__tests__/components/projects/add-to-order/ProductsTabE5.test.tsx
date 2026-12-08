@@ -79,7 +79,7 @@ describe('the products tab of «Add to order» (WS-13 E5 C)', () => {
     expect(within(screen.getByTestId('add-product-2')).getByText('no variants')).toBeInTheDocument();
   });
 
-  it('a ticked row takes its groups from the catalog row — no product is read (H01)', async () => {
+  it('a ticked row takes its groups from the catalog row – no product is read (H01)', async () => {
     open();
     const row = await tick(1);
     const tail = within(row).getByLabelText('Tail');
@@ -88,12 +88,12 @@ describe('the products tab of «Add to order» (WS-13 E5 C)', () => {
     expect(api.getProduct).not.toHaveBeenCalled();
   });
 
-  it('leaves a group without a standard option unchosen — in the field, the proposal and the batch (R11)', async () => {
+  it('leaves a group without a standard option unchosen – in the field, the proposal and the batch (R11)', async () => {
     open();
     const row = await tick(3);
     const mount = within(row).getByLabelText('Mount');
     expect(mount).toHaveValue('');
-    expect(within(mount).getByRole('option', { name: 'No choice — no standard option' })).toBeInTheDocument();
+    expect(within(mount).getByRole('option', { name: 'No choice – no standard option' })).toBeInTheDocument();
     await waitFor(() => expect(suggest.mock.calls.at(-1)?.[0]).toEqual([{ product_id: 3, options: [], quantity: 1 }]));
 
     fireEvent.change(mount, { target: { value: '22' } });
@@ -164,7 +164,7 @@ describe('the products tab of «Add to order» (WS-13 E5 C)', () => {
       focusManager.setFocused(false);
       focusManager.setFocused(true);
     });
-    expect(await within(row).findByText('The stock may have changed — it could not be re-read')).toBeInTheDocument();
+    expect(await within(row).findByText('The stock may have changed – it could not be re-read')).toBeInTheDocument();
     expect(within(row).getByText('of 2')).toBeInTheDocument();
     focusManager.setFocused(undefined);
   });

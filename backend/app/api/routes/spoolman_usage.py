@@ -153,7 +153,7 @@ async def get_spoolman_usage_history(
         description="Printer id, or '__none__' for rows recorded against no printer",
     ),
     spool_id: int | None = Query(None, description="A Spoolman spool id"),
-    status: list[str] = Query(default_factory=list, description="Repeatable — any of them matches"),
+    status: list[str] = Query(default_factory=list, description="Repeatable – any of them matches"),
     material: str | None = Query(None),
     brand: str | None = Query(None),
     assigned: str | None = Query(

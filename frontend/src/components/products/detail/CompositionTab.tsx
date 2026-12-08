@@ -58,7 +58,7 @@ function groupSources(sources: PartSource[]): { source: PartSource; files: (stri
 function SourcesCell({ state, partId }: { state: SourcesState; partId: number }) {
   const { t } = useTranslation();
   if (state.kind !== 'data') {
-    return <span className="text-bambu-gray">{state.kind === 'loading' ? '…' : '—'}</span>;
+    return <span className="text-bambu-gray">{state.kind === 'loading' ? '…' : '–'}</span>;
   }
   const sources = state.byPart.get(partId)?.sources ?? [];
   if (sources.length === 0) return <span className={`text-xs ${AMBER}`}>{t('products.detail.composition.noSource')}</span>;
@@ -366,7 +366,7 @@ export function CompositionTab({
                     <td className={`${CELL} whitespace-nowrap tabular-nums`}>{perUnit(part)}</td>
                     <td className={CELL}>{variantOf(part)}</td>
                     <td className={`${CELL} whitespace-nowrap tabular-nums`} data-testid="part-price">
-                      {part.unit_price != null ? formatMoney(part.unit_price, settings?.currency) : '—'}
+                      {part.unit_price != null ? formatMoney(part.unit_price, settings?.currency) : '–'}
                     </td>
                     <td className={CELL} data-testid="part-url">
                       {part.sourcing_url ? (
@@ -381,7 +381,7 @@ export function CompositionTab({
                           <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                         </a>
                       ) : (
-                        '—'
+                        '–'
                       )}
                     </td>
                     <td className={CELL}>

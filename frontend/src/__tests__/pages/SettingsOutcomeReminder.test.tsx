@@ -40,7 +40,7 @@ async function openPrintingTab(overrides: Record<string, unknown> = {}) {
   return await screen.findByLabelText('Unchecked result reminder', {}, { timeout: 5000 });
 }
 
-describe('Settings — unchecked result reminder', () => {
+describe('Settings – unchecked result reminder', () => {
   beforeEach(() => {
     server.use(
       http.get('/api/v1/printers/', () => HttpResponse.json([])),

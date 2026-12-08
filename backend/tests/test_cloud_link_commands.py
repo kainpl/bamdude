@@ -130,8 +130,8 @@ async def test_resync_asks_the_loop_for_a_fresh_snapshot(ctx, session_factory):
     assert result.data.ok is True
     assert result.data.payload is None
     assert post == PostAction("send_snapshot")
-    assert post.data == {}, "a snapshot is built from live state — there is nothing to carry"
-    assert await audit_rows(session_factory) == [], "a resync is routine — the snapshot that follows is the record"
+    assert post.data == {}, "a snapshot is built from live state – there is nothing to carry"
+    assert await audit_rows(session_factory) == [], "a resync is routine – the snapshot that follows is the record"
 
 
 async def test_revoke_is_acknowledged_then_torn_down(ctx, session_factory):
@@ -172,7 +172,7 @@ async def test_camera_snapshot_hands_the_upload_to_the_client_loop(ctx, session_
     assert result.data.error is None
     assert post == PostAction("upload_snapshot", {"printer_id": "7", "upload_url": "https://portal.test/put/abc"})
     assert await audit_rows(session_factory) == [], (
-        "the upload audits its own outcome — a row here would claim success before anything was captured"
+        "the upload audits its own outcome – a row here would claim success before anything was captured"
     )
 
 

@@ -200,7 +200,7 @@ beforeEach(() => {
   );
 });
 
-describe('PrintModal — the order this print is filed under', () => {
+describe('PrintModal – the order this print is filed under', () => {
   it('proposes the order that still needs the plate and files the print under it', async () => {
     serveCandidates({ 0: [candidate(), spareStock({ outstanding_prints: 0 })] });
     const add = vi.spyOn(api, 'addToQueue').mockResolvedValue({ id: 1 } as never);
@@ -385,7 +385,7 @@ describe('PrintModal — the order this print is filed under', () => {
     expect(print).not.toHaveBeenCalledWith(5, 1, expect.objectContaining({ project_id: 4 }));
   });
 
-  it('does not drop the field to its loading state during that same switch — it keeps showing the OLD plate\'s list', async () => {
+  it('does not drop the field to its loading state during that same switch – it keeps showing the OLD plate\'s list', async () => {
     // Pinned apart from the submit gate on purpose: the fix must not fold the
     // two concerns together. `OrderFilingField`'s `loading` prop stays
     // `orderCandidatesLoading`, never the placeholder flag — that was F4's
@@ -803,7 +803,7 @@ describe('PrintModal — the order this print is filed under', () => {
     );
   });
 
-  it('still asks — about the whole file — when the plate list itself fails', async () => {
+  it('still asks – about the whole file – when the plate list itself fails', async () => {
     // ⚠️ The question waits for the plates query to SETTLE, not to produce data.
     // A plates endpoint that fails permanently never produces any, and waiting
     // on data alone left the Order field missing for ever on such a file —
@@ -893,7 +893,7 @@ describe('PrintModal — the order this print is filed under', () => {
 });
 
 describe('an answer given by the caller', () => {
-  it('does not ask when the caller already answered "no order" — a copied queue item', async () => {
+  it('does not ask when the caller already answered "no order" – a copied queue item', async () => {
     const seen: number[] = [];
     serveCandidates({ 0: [candidate()] }, seen);
     const add = vi.spyOn(api, 'addToQueue').mockResolvedValue({ id: 1 } as never);

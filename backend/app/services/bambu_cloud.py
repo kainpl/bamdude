@@ -154,7 +154,7 @@ CAPTCHA_USER_MESSAGE = (
     "Bambu Cloud is challenging this network with a CAPTCHA before it will accept a sign-in, "
     "and there is no way to answer it from BamDude. Your email and password are not the "
     "problem. The block is tied to your public IP address and normally clears by itself within "
-    "a few hours — retrying repeatedly extends it. To sign in now, use 'Use access token "
+    "a few hours – retrying repeatedly extends it. To sign in now, use 'Use access token "
     "instead' and paste a token taken from a browser session."
 )
 

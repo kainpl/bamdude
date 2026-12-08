@@ -297,7 +297,7 @@ export function useWebSocket() {
       if (pongTimeout) clearTimeout(pongTimeout);
       pongTimeout = window.setTimeout(() => {
         if (import.meta.env.MODE !== 'test') {
-          console.warn('[WebSocket] No pong within 10s — closing dead socket');
+          console.warn('[WebSocket] No pong within 10s – closing dead socket');
         }
         try {
           ws.close();

@@ -8468,7 +8468,7 @@ async def _completion_belongs_to_item(db, queue_item, data: dict) -> bool:
         if archive.subtask_id == subtask_id:
             return True
         logging.getLogger(__name__).warning(
-            "Completion subtask_id %r does not match queue item %s archive id %r — leaving the row alone",
+            "Completion subtask_id %r does not match queue item %s archive id %r – leaving the row alone",
             subtask_id,
             queue_item.id,
             archive.subtask_id,
@@ -8479,7 +8479,7 @@ async def _completion_belongs_to_item(db, queue_item, data: dict) -> bool:
     if _name_matches_subtask(archive, subtask):
         return True
     logging.getLogger(__name__).warning(
-        "Completion for %r does not match queue item %s (dispatched as %r) — leaving the row alone",
+        "Completion for %r does not match queue item %s (dispatched as %r) – leaving the row alone",
         subtask,
         queue_item.id,
         archive.print_name or archive.filename,

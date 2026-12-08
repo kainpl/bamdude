@@ -86,7 +86,7 @@ export function OrderForecastPanel({
               {t('orders.forecast.ifNow')}
               {f.late && (
                 <>
-                  {' — '}
+                  {' – '}
                   <b className="font-semibold text-red-600 dark:text-red-500">{t('orders.forecast.late')}</b>
                 </>
               )}

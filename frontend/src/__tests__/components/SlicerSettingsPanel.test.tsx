@@ -233,7 +233,7 @@ describe('SlicerSettingsPanel', () => {
   });
 });
 
-describe('SlicerSettingsPanel — search', () => {
+describe('SlicerSettingsPanel – search', () => {
   it('treats underscores and spaces alike so a key can be typed naturally', async () => {
     // outer_wall_speed's label is only "Outer wall" — the Speed page supplies
     // the rest — so the key is the only place the full phrase appears.
@@ -253,7 +253,7 @@ describe('SlicerSettingsPanel — search', () => {
   });
 });
 
-describe("SlicerSettingsPanel — the source file's own settings", () => {
+describe("SlicerSettingsPanel – the source file's own settings", () => {
   const sourceOverrides: DesignOverride[] = [
     { key: 'wall_loops', value: '5', printer_coupled: false },
     { key: 'outer_wall_speed', value: '200', printer_coupled: true },
@@ -324,7 +324,7 @@ describe("SlicerSettingsPanel — the source file's own settings", () => {
   });
 });
 
-describe('SlicerSettingsPanel — filament-slot options', () => {
+describe('SlicerSettingsPanel – filament-slot options', () => {
   const filamentChoices: FilamentChoice[] = [
     { index: 1, label: 'Bambu PLA Basic', color: '#FF0000' },
     { index: 2, label: 'Bambu Support for PLA', color: '#FFFFFF' },
@@ -393,7 +393,7 @@ describe('SlicerSettingsPanel — filament-slot options', () => {
   });
 });
 
-describe('SlicerSettingsPanel — the picked preset\'s values', () => {
+describe('SlicerSettingsPanel – the picked preset\'s values', () => {
   it('shows the preset value rather than the compiled-in default', async () => {
     // The reported bug: line_width defaults to 0 in OrcaSlicer's C++ (meaning
     // "derive from the nozzle"), so every Line width field read 0 regardless
@@ -487,7 +487,7 @@ describe('SlicerSettingsPanel — the picked preset\'s values', () => {
   });
 });
 
-describe('SlicerSettingsPanel — a file value that would override the picked preset', () => {
+describe('SlicerSettingsPanel – a file value that would override the picked preset', () => {
   const sourceOverrides: DesignOverride[] = [
     { key: 'layer_height', value: '0.2', printer_coupled: false, preset_defining: true },
   ];
@@ -501,7 +501,7 @@ describe('SlicerSettingsPanel — a file value that would override the picked pr
   });
 });
 
-describe("SlicerSettingsPanel — what the slicer's rules are read against (upstream b1f5ec96, #2942)", () => {
+describe("SlicerSettingsPanel – what the slicer's rules are read against (upstream b1f5ec96, #2942)", () => {
   /** The designer's own support configuration, as a real file records it. */
   const supportSource: DesignOverride[] = [
     { key: 'support_type', value: 'normal(auto)', printer_coupled: false, preset_defining: false },

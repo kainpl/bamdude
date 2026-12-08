@@ -413,7 +413,7 @@ class TestHtRemovalIsNoticed:
 
         tray = client.state.raw_data["ams"][0]["tray"][0]
         assert tray["tray_type"] == ""
-        assert seen, "on_ams_change must fire — otherwise the spool stays bound to an empty slot"
+        assert seen, "on_ams_change must fire – otherwise the spool stays bound to an empty slot"
 
     def test_loaded_ht_is_not_cleared(self, client):
         client.state.raw_data["ams"] = [{"id": 128, "tray": [_loaded_tray(0, state=9)]}]

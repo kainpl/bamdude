@@ -41,7 +41,7 @@ function renderTracker() {
   return (id: number) => track!(id);
 }
 
-describe('SliceJobTracker — a finished slice is reported once', () => {
+describe('SliceJobTracker – a finished slice is reported once', () => {
   it('survives a stalled backend without repeating the completion', async () => {
     vi.useFakeTimers();
     // Every poll hangs until released — the saturated-backend shape.

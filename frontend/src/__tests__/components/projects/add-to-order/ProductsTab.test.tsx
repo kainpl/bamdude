@@ -54,7 +54,7 @@ describe('the products tab of «Add to order»', () => {
     expect(within(row).getByRole('option', { name: 'PETG' })).toBeInTheDocument();
   });
 
-  it('the stock is the server proposal — ready units first, then kits, the rest to print', async () => {
+  it('the stock is the server proposal – ready units first, then kits, the rest to print', async () => {
     render(<AddToOrderDialog order={ORDER} onClose={() => {}} />);
     const row = await screen.findByTestId('add-product-1');
     fireEvent.click(within(row).getByRole('checkbox'));
@@ -158,7 +158,7 @@ function jarAnswer(open: string[], choices: Record<number, number>): Combination
   };
 }
 
-describe('the products tab of «Add to order» — which combinations an order can take', () => {
+describe('the products tab of «Add to order» – which combinations an order can take', () => {
   let describeCombination: ReturnType<typeof vi.spyOn>;
   let add: ReturnType<typeof vi.spyOn>;
   const openOnly = (...open: string[]) =>
@@ -193,7 +193,7 @@ describe('the products tab of «Add to order» — which combinations an order c
     render(<AddToOrderDialog order={ORDER} onClose={() => {}} />);
     const row = await tickJar();
     // 600 + screw is closed; 600 + snap is open.
-    const marked = await within(row).findByRole('option', { name: '600 — not with this choice' });
+    const marked = await within(row).findByRole('option', { name: '600 – not with this choice' });
     expect(marked).toBeEnabled();
     expect(within(row).getByRole('option', { name: '400' })).toBeEnabled();
     await waitFor(() => expect(addButton()).toBeEnabled());
@@ -206,8 +206,8 @@ describe('the products tab of «Add to order» — which combinations an order c
     openOnly('200,210');
     render(<AddToOrderDialog order={ORDER} onClose={() => {}} />);
     const row = await tickJar();
-    expect(await within(row).findByRole('option', { name: '600 — not available' })).toBeDisabled();
-    expect(within(row).getByRole('option', { name: 'snap — not available' })).toBeDisabled();
+    expect(await within(row).findByRole('option', { name: '600 – not available' })).toBeDisabled();
+    expect(within(row).getByRole('option', { name: 'snap – not available' })).toBeDisabled();
     // What is chosen is never off.
     expect(within(row).getByRole('option', { name: 'screw' })).toBeEnabled();
   });

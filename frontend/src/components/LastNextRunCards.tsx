@@ -31,9 +31,9 @@ function formatRelativeFromNow(iso: string | null, t: (k: string) => string): st
 }
 
 function formatRelativeUntil(iso: string | null, t: (k: string) => string): string {
-  if (!iso) return '—';
+  if (!iso) return '–';
   const ts = new Date(iso).getTime();
-  if (!Number.isFinite(ts)) return '—';
+  if (!Number.isFinite(ts)) return '–';
   const diffMin = Math.max(0, Math.round((ts - Date.now()) / 60000));
   if (diffMin < 60) return `${t('settings.archiveCleanup.in')} ${diffMin} ${t('settings.archiveCleanup.minutes')}`;
   const diffH = Math.round(diffMin / 60);

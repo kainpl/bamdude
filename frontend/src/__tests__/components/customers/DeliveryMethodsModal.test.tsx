@@ -55,7 +55,7 @@ describe('DeliveryMethodsModal', () => {
   });
 
   describe('the rename (G02)', () => {
-    it('is explicit: the row\'s field, Enter saves — never on losing focus', async () => {
+    it('is explicit: the row\'s field, Enter saves – never on losing focus', async () => {
       const rename = vi.spyOn(api, 'renameDeliveryMethod').mockResolvedValue({ ...methods[0], name: 'Self pickup' });
       render(<DeliveryMethodsModal onClose={() => {}} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Rename Pickup' }));
@@ -123,7 +123,7 @@ describe('DeliveryMethodsModal', () => {
     await waitFor(() => expect(reorder).toHaveBeenCalledWith([2, 1]));
   });
 
-  it('a move holds every move until the list has the new order — and «Done» does not close under it (G06)', async () => {
+  it('a move holds every move until the list has the new order – and «Done» does not close under it (G06)', async () => {
     vi.spyOn(api, 'getDeliveryMethods').mockResolvedValueOnce(methods).mockReturnValue(new Promise(() => {}) as never);
     const reorder = vi.spyOn(api, 'reorderDeliveryMethods').mockResolvedValue(undefined as never);
     const onClose = vi.fn();
@@ -139,7 +139,7 @@ describe('DeliveryMethodsModal', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('a refused move says so in the reference — never silently — and the move can be tried again', async () => {
+  it('a refused move says so in the reference – never silently – and the move can be tried again', async () => {
     const reorder = vi
       .spyOn(api, 'reorderDeliveryMethods')
       .mockRejectedValue(new ApiError('The order must name every delivery method exactly once', 422));
@@ -208,19 +208,19 @@ describe('DeliveryMethodsModal', () => {
   });
 
   describe('the delete (G03)', () => {
-    it('a method contacts use cannot go — the reason is on screen and describes the button', async () => {
+    it('a method contacts use cannot go – the reason is on screen and describes the button', async () => {
       render(<DeliveryMethodsModal onClose={() => {}} />);
       const blocked = await screen.findByRole('button', { name: 'Delete Nova Poshta' });
       expect(blocked).toBeDisabled();
-      expect(within(rowOf('Nova Poshta')).getByText('Used by 3 contacts — replace it there first')).toBeVisible();
-      expect(blocked).toHaveAccessibleDescription('Used by 3 contacts — replace it there first');
+      expect(within(rowOf('Nova Poshta')).getByText('Used by 3 contacts – replace it there first')).toBeVisible();
+      expect(blocked).toHaveAccessibleDescription('Used by 3 contacts – replace it there first');
     });
 
     it('says «contact» for one', async () => {
       vi.spyOn(api, 'getDeliveryMethods').mockResolvedValue([{ id: 4, name: 'Meest', position: 0, contacts_count: 1 }]);
       render(<DeliveryMethodsModal onClose={() => {}} />);
       expect(await screen.findByRole('button', { name: 'Delete Meest' })).toHaveAccessibleDescription(
-        'Used by 1 contact — replace it there first',
+        'Used by 1 contact – replace it there first',
       );
     });
 
@@ -242,7 +242,7 @@ describe('DeliveryMethodsModal', () => {
     });
   });
 
-  it('after a delete the cursor is in «New delivery method» — not lost with the row', async () => {
+  it('after a delete the cursor is in «New delivery method» – not lost with the row', async () => {
     vi.spyOn(api, 'getDeliveryMethods').mockResolvedValueOnce(methods).mockResolvedValue([methods[1]]);
     vi.spyOn(api, 'deleteDeliveryMethod').mockResolvedValue(undefined as never);
     render(<DeliveryMethodsModal onClose={() => {}} />);
@@ -271,7 +271,7 @@ describe('DeliveryMethodsModal', () => {
   });
 
   describe('its reads (G05)', () => {
-    it('a failed read says so with a retry — never «no methods»', async () => {
+    it('a failed read says so with a retry – never «no methods»', async () => {
       const read = vi
         .spyOn(api, 'getDeliveryMethods')
         .mockRejectedValueOnce(new Error('HTTP 500'))

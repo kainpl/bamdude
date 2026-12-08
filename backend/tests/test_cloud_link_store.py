@@ -356,7 +356,7 @@ async def test_a_caller_that_looked_too_early_reads_what_the_winner_wrote(db_ses
     finally:
         db_session.get = real_get
 
-    assert looked_early, "the race branch was never entered — this test proves nothing"
+    assert looked_early, "the race branch was never entered – this test proves nothing"
     assert row.id == 1
     assert list((await db_session.execute(select(CloudLink.id))).scalars()) == [1]
 
@@ -483,7 +483,7 @@ async def test_an_audit_row_is_written_stamped_and_readable(db_session: AsyncSes
     entry = await write_audit(db_session, "up", "status", "printer 3 is RUNNING")
 
     assert entry.id is not None
-    assert entry.ts is not None, "the returned row carries its stamp — callers log it without a second query"
+    assert entry.ts is not None, "the returned row carries its stamp – callers log it without a second query"
     assert entry.ok is True
 
     row = (await db_session.execute(select(CloudLinkAudit))).scalar_one()

@@ -73,7 +73,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('DispatchNotePage — its ways out follow the reader', () => {
+describe('DispatchNotePage – its ways out follow the reader', () => {
   it('a customers reader opens the note: no way into the stock or the order, the customer is a link', async () => {
     auth.granted = new Set(['customers:read']);
     vi.spyOn(api, 'getDispatchNote').mockResolvedValue(note);

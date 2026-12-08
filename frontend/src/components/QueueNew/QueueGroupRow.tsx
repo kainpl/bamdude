@@ -111,7 +111,7 @@ export function QueueGroupRow({
             )}
             <span className="inline-flex items-center gap-1" data-hint={t(seconds != null ? 'queueNew.sumHint' : 'queueNew.sumUnknown')}>
               <Timer className="h-3 w-3" />
-              {seconds != null ? formatDuration(seconds, t) : '—'}
+              {seconds != null ? formatDuration(seconds, t) : '–'}
             </span>
             {grams != null && (
               <span className="inline-flex items-center gap-1">

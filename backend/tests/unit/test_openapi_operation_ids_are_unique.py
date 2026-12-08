@@ -58,5 +58,5 @@ def test_every_route_carries_exactly_one_method() -> None:
     ]
     assert not offenders, (
         "these routes answer several methods from one declaration, so FastAPI gives "
-        "their operations one shared id — declare a decorator per method:\n" + "\n".join(offenders)
+        "their operations one shared id – declare a decorator per method:\n" + "\n".join(offenders)
     )

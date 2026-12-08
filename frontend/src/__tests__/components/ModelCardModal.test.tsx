@@ -112,7 +112,7 @@ function Openable({ source }: { source: ModelCardSource }) {
   );
 }
 
-describe('ModelCardModal — an archive (pinned behaviour)', () => {
+describe('ModelCardModal – an archive (pinned behaviour)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     navigate.mockReset();
@@ -128,7 +128,7 @@ describe('ModelCardModal — an archive (pinned behaviour)', () => {
     expect(screen.getByText('CC-BY')).toBeInTheDocument();
   });
 
-  it('edits the card and PATCHes it back — the archive is the one writable card', async () => {
+  it('edits the card and PATCHes it back – the archive is the one writable card', async () => {
     vi.spyOn(api, 'getArchiveProjectPage').mockResolvedValue(archiveCard as never);
     const save = vi.spyOn(api, 'updateArchiveProjectPage').mockResolvedValue({} as never);
     render(<ModelCardModal source={{ kind: 'archive', id: 12 }} onClose={() => {}} />);
@@ -205,7 +205,7 @@ describe('ModelCardModal — an archive (pinned behaviour)', () => {
   });
 });
 
-describe('ModelCardModal — a library file', () => {
+describe('ModelCardModal – a library file', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     navigate.mockReset();
@@ -255,7 +255,7 @@ describe('ModelCardModal — a library file', () => {
     await waitFor(() => expect(create).toHaveBeenCalledWith(3));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/products/55'));
     // WS-13 E10 E03: what the file gave — or, with no notes, the mockup's sentence.
-    expect(await screen.findByText('Product created from the file — parts seeded from its plates')).toBeInTheDocument();
+    expect(await screen.findByText('Product created from the file – parts seeded from its plates')).toBeInTheDocument();
   });
 
   it('makes a product and tells the notes of what its file gave', async () => {
@@ -293,7 +293,7 @@ describe('ModelCardModal — a library file', () => {
     expect(await screen.findByText(/filled in designer/i)).toBeInTheDocument();
   });
 
-  it('refreshes the order cards too — a re-read can give the product its first cover', async () => {
+  it('refreshes the order cards too – a re-read can give the product its first cover', async () => {
     // Same reason as the product page's re-read (`ProductRereadDialog`): the 3MF's Model Pictures land as
     // attachments and the first picture is the implicit cover, which an order
     // card renders off the `projects` query.

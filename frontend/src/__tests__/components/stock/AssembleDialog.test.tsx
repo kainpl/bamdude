@@ -151,7 +151,7 @@ describe('AssembleDialog', () => {
       expect(submit()).toBeDisabled();
     });
 
-    it('the kit against the shelf, what each part writes off, and the position it grows — from the current read', async () => {
+    it('the kit against the shelf, what each part writes off, and the position it grows – from the current read', async () => {
       render(<AssembleDialog item={pipeItem} onClose={() => {}} />);
       await waitFor(() => expect(screen.getByTestId('assemble-position')).toHaveTextContent('Stock position: SK-0005 · Tail: straight · now 5 pcs'));
       expect(screen.queryByRole('combobox')).toBeNull();
@@ -231,7 +231,7 @@ describe('AssembleDialog', () => {
       expect(tail).toBeEnabled();
       fireEvent.change(tail, { target: { value: '101' } });
       await waitFor(() => expect(screen.getByText('up to 3')).toBeInTheDocument());
-      expect(screen.getByTestId('assemble-position')).toHaveTextContent('Stock position: new — it appears after the assembly');
+      expect(screen.getByTestId('assemble-position')).toHaveTextContent('Stock position: new – it appears after the assembly');
       expect(submit()).toBeEnabled();
       fireEvent.click(submit());
       await waitFor(() => expect(assemble).toHaveBeenCalledWith({ product_id: 1, options: [101], qty: 1 }));
@@ -271,7 +271,7 @@ describe('AssembleDialog', () => {
       expect(assemble.mock.calls[0][0]).toMatchObject({ product_id: 1, options: [] });
     });
 
-    it('a one-off product is not kept in finished stock — the primary says so', async () => {
+    it('a one-off product is not kept in finished stock – the primary says so', async () => {
       vi.spyOn(api, 'getStockProduct').mockResolvedValue({ ...pipeProduct, origin: 'order' } as never);
       vi.spyOn(api, 'lookupStockItem').mockResolvedValue(lookupOf(2));
       render(<AssembleDialog productId={1} onClose={() => {}} />);
@@ -291,7 +291,7 @@ describe('AssembleDialog', () => {
   it("the hint about bought parts is the mockup's", async () => {
     render(<AssembleDialog item={pipeItem} onClose={() => {}} />);
     expect(
-      await screen.findByText("Bought parts (screws, LEDs) are not written off here — in BamDude they live in an order's procurement, not on a shelf."),
+      await screen.findByText("Bought parts (screws, LEDs) are not written off here – in BamDude they live in an order's procurement, not on a shelf."),
     ).toBeInTheDocument();
   });
 

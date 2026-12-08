@@ -74,7 +74,7 @@ describe('SpoolCsvImportModal', () => {
     const rows = screen.getAllByRole('row');
     // Header, then one row per CSV row; the number's cell follows the row number.
     expect(rows[1].querySelectorAll('td')[1].textContent).toBe('417');
-    expect(rows[2].querySelectorAll('td')[1].textContent).toBe('—');
+    expect(rows[2].querySelectorAll('td')[1].textContent).toBe('–');
   });
 
   it('imports only when there are valid rows and reports the created count', async () => {

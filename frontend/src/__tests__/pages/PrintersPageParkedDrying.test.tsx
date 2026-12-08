@@ -60,7 +60,7 @@ function mount(ams: Record<string, unknown>[]) {
   return posted;
 }
 
-describe('PrintersPage — a parked drying timer', () => {
+describe('PrintersPage – a parked drying timer', () => {
   it('a standard AMS shows "Drying not running", with the reason and no countdown', async () => {
     mount([standard(PARKED)]);
     const bar = await screen.findByTestId('ams-drying-parked-0');

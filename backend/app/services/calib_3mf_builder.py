@@ -34,7 +34,7 @@ ModeBuilder = Callable[[CalibAsset, dict], bytes]
 
 def _not_implemented(_asset: CalibAsset, _spec: dict) -> bytes:
     raise NotImplementedError(
-        "Calibration builder not registered for this mode yet — register it "
+        "Calibration builder not registered for this mode yet – register it "
         "in calib_3mf_builder._BUILDERS in the commit that flips "
         "MODE_STATE[<mode>] to PRODUCTION."
     )

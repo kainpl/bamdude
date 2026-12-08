@@ -257,7 +257,7 @@ export function HASensorModal({ sensor, printers, onClose, initialEntity, config
                     <div className="font-medium">{entity.friendly_name}</div>
                     <div className="text-xs text-bambu-gray">
                       {entity.entity_id}
-                      {entity.state !== null && ` — ${entity.state}`}
+                      {entity.state !== null && ` – ${entity.state}`}
                       {entity.unit_of_measurement ? ` ${entity.unit_of_measurement}` : ''}
                     </div>
                   </button>

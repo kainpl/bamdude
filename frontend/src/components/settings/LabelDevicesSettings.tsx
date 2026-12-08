@@ -306,7 +306,7 @@ function CassetteCatalogue({ devices }: { devices: LabelDevice[] }) {
       {(cassettes ?? []).map((cassette: LabelCassette) => (
         <div key={cassette.id} className="flex items-center justify-between text-xs bg-bambu-dark rounded px-2 py-1.5">
           <span className="text-bambu-gray">
-            <code>{cassette.barcode}</code> — {cassette.width_mm} × {cassette.height_mm} mm
+            <code>{cassette.barcode}</code> – {cassette.width_mm} × {cassette.height_mm} mm
             {cassette.name && ` · ${cassette.name}`}
           </span>
           <button
@@ -379,7 +379,7 @@ function RecentJobs() {
             {job.spool_id !== null && ` · ${t('labelDevices.forSpool', { id: job.spool_id })}`}
             {/* The device's own words, not a paraphrase — it is the only
                 diagnosis there is. */}
-            {job.error && ` — ${job.error}`}
+            {job.error && ` – ${job.error}`}
           </span>
           {job.status === 'queued' && (
             <button type="button" className="text-bambu-gray" onClick={() => cancel.mutate(job.id)}>

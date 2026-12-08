@@ -142,7 +142,7 @@ describe('an open editor and the server’s picture', () => {
     expect(set).not.toHaveBeenCalled();
   });
 
-  it('an untouched draft follows the saved choice — Save never reverts another client’s photo (D16)', async () => {
+  it('an untouched draft follows the saved choice – Save never reverts another client’s photo (D16)', async () => {
     answer = productOf([piece({ id: 1, name: 'Body' })]);
     const update = vi.spyOn(api, 'updateProductPart').mockImplementation(async () => answer.parts[0] as never);
     const set = vi.spyOn(api, 'setPartImage');

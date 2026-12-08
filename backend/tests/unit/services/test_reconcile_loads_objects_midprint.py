@@ -62,7 +62,7 @@ async def test_a_running_printer_gets_its_objects_loaded():
 
     loader.assert_called_once()
     assert loader.call_args.kwargs["is_retrigger"] is True, (
-        "an unreadable file must leave the live state alone — this IS the print already in progress"
+        "an unreadable file must leave the live state alone – this IS the print already in progress"
     )
 
 

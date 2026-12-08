@@ -217,7 +217,7 @@ class TestTheHookAdoptsThePrintItFound:
         assert row.status == "printing"
         assert row.file_path == "", "empty file_path is the marker the four retry triggers select on"
         assert row.started_at is None, (
-            "the start is UNKNOWN, not now — attach_3mf_to_archive reconstructs it from the slicer estimate"
+            "the start is UNKNOWN, not now – attach_3mf_to_archive reconstructs it from the slicer estimate"
         )
         assert row.print_name == "Кронштейн"
         assert row.filename == "/data/Metadata/plate_1.gcode"
@@ -238,7 +238,7 @@ class TestTheHookAdoptsThePrintItFound:
         assert extra.get("_print_data", {}).get("subtask_name") == "Кронштейн", (
             "the download retry service reads its subtask/filename back out of here"
         )
-        assert extra.get("no_3mf_available") is None, "nothing has been tried yet — the banner must stay dark"
+        assert extra.get("no_3mf_available") is None, "nothing has been tried yet – the banner must stay dark"
 
         assert _active_prints.get((printer_id, "Кронштейн")) == row.id
         assert _active_prints.get((printer_id, "Кронштейн.3mf")) == row.id
@@ -263,7 +263,7 @@ class TestTheHookAdoptsThePrintItFound:
         assert spawned.locals[0].get("printer_id") == printer_id
 
         for name in SILENT:
-            assert not spies[name].called, f"{name} fired for an adoption — spec §3.5 says it must not"
+            assert not spies[name].called, f"{name} fired for an adoption – spec §3.5 says it must not"
 
     async def test_a_live_archive_means_no_new_row(self, db_session, printer_factory, main_db):
         """Dispatched before the restart, or adopted in an earlier session: the
@@ -275,7 +275,7 @@ class TestTheHookAdoptsThePrintItFound:
         assert [row.id for row in rows] == [42], "a live archive must not get a second execution row"
         spies["queue_claim"].assert_awaited_once()
         assert spies["queue_claim"].await_args.kwargs["archive_id"] == 42
-        assert spawned.names == [], "nothing to download — the live archive owns its own file"
+        assert spawned.names == [], "nothing to download – the live archive owns its own file"
 
     async def test_adoption_failure_never_breaks_the_hook(self, db_session, printer_factory, main_db):
         """The hook runs on the connect path. An adoption that cannot finish is
@@ -543,7 +543,7 @@ class TestDownloadPreservesTheStartExecution:
         spies = await _run_download(printer_id=printer_id, archive_id=provisional_id, download_result=None)
 
         assert not spies["attach"].called
-        assert not spies["colors"].called, "nothing was attached — there are no slicer colours to outrank"
+        assert not spies["colors"].called, "nothing was attached – there are no slicer colours to outrank"
         # ⚠️ The tracking row follows the download's OUTCOME, not the attach's
         # success. ``on_print_start`` calls ``store_print_data`` whatever its own
         # 3MF did, and the print here is running just the same: with the row's
@@ -585,10 +585,10 @@ class TestDownloadPreservesTheStartExecution:
         )
 
         spies["attach"].assert_awaited_once()
-        assert not spies["colors"].called, "nothing was attached — there are no slicer colours to outrank"
+        assert not spies["colors"].called, "nothing was attached – there are no slicer colours to outrank"
         assert not spies["objects"].called, "and no objects to put into state"
         spies["spoolman"].assert_awaited_once()
-        assert spies["spoolman"].await_args.args[2] == "", "the row never got a file — the degraded path again"
+        assert spies["spoolman"].await_args.args[2] == "", "the row never got a file – the degraded path again"
         db_session.expire_all()
         row = await db_session.get(PrintArchive, provisional_id)
         assert row is not None
@@ -627,7 +627,7 @@ class TestDownloadPreservesTheStartExecution:
         assert row is not None
         assert row.file_path == "", "the row still waits for its file"
         assert (row.extra_data or {}).get("no_3mf_available") is None, (
-            "the banner says 'the printer has no 3MF for this print' — an error of ours must not raise it"
+            "the banner says 'the printer has no 3MF for this print' – an error of ours must not raise it"
         )
         assert row.status == "printing"
 

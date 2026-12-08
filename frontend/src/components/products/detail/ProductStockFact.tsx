@@ -59,7 +59,7 @@ export function ProductStockFact({
   const { t } = useTranslation();
   // The stock's figures are the stock's — «—» without its read (WS-13 E13 O12).
   if (product.finished_available == null || product.kits_available == null) {
-    return <div data-testid="product-stock-fact">—</div>;
+    return <div data-testid="product-stock-fact">–</div>;
   }
   return (
     <div data-testid="product-stock-fact">

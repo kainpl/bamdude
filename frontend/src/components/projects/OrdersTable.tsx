@@ -124,7 +124,7 @@ export function OrdersTable({
                       {o.materials.join(', ')}
                     </span>
                   ) : (
-                    <span className="text-bambu-gray">—</span>
+                    <span className="text-bambu-gray">–</span>
                   )}
                 </td>
                 <td className="whitespace-nowrap">

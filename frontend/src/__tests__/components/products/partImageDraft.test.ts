@@ -35,7 +35,7 @@ describe('the draft a dialog opens with', () => {
 });
 
 describe('the one request «Save part» sends', () => {
-  it('none when the draft says what is saved — an invalid pin kept as it is included', () => {
+  it('none when the draft says what is saved – an invalid pin kept as it is included', () => {
     expect(pendingImageRequest({ source: 'auto' }, auto)).toBeNull();
     expect(pendingImageRequest({ source: 'auto' }, undefined)).toBeNull();
     expect(pendingImageRequest({ source: 'instance', instance: { ...key } }, pinned)).toBeNull();
@@ -45,7 +45,7 @@ describe('the one request «Save part» sends', () => {
     expect(pendingImageRequest({ source: 'photo', file: null }, photo)).toBeNull();
   });
 
-  it('automatic from a pin or a photo is one PUT — the writer drops the photo itself (D6)', () => {
+  it('automatic from a pin or a photo is one PUT – the writer drops the photo itself (D6)', () => {
     expect(pendingImageRequest({ source: 'auto' }, pinned)).toEqual({ kind: 'auto' });
     expect(pendingImageRequest({ source: 'auto' }, photo)).toEqual({ kind: 'auto' });
   });
@@ -56,7 +56,7 @@ describe('the one request «Save part» sends', () => {
     expect(pendingImageRequest({ source: 'instance', instance: key }, auto)).toEqual({ kind: 'instance', instance: key });
   });
 
-  it('a chosen file is always sent — a new photo replaces a saved one', () => {
+  it('a chosen file is always sent – a new photo replaces a saved one', () => {
     expect(pendingImageRequest({ source: 'photo', file }, auto)).toEqual({ kind: 'photo', file });
     expect(pendingImageRequest({ source: 'photo', file }, photo)).toEqual({ kind: 'photo', file });
   });
@@ -100,7 +100,7 @@ describe('a candidate’s picture (D8, D9)', () => {
     ...over,
   });
 
-  it('ready only with a version — the rule the server pins by', () => {
+  it('ready only with a version – the rule the server pins by', () => {
     expect(candidateImage(candidate({}))).toEqual({ ...key, status: 'ready', v: 'v11' });
     expect(candidateImage(candidate({ method: 'skipped', reason: 'over_cap', v: null })).status).toBe('skipped');
     expect(candidateImage(candidate({ method: 'missing', reason: 'empty_render', v: null })).status).toBe('missing');

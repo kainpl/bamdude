@@ -1193,7 +1193,7 @@ async def _reserve(db: AsyncSession, line: ProjectLine, units: int, user: User |
 _PARTS_LINE_NO_STOCK = "A parts line takes nothing from the shelf"
 _LINE_MOVED = "This line's stock has moved; take more from stock instead"
 # WS-13 E1 BL6: the order row is held by another door right now — the delete does not wait.
-_ORDER_BUSY = "This order is being changed right now — try again"
+_ORDER_BUSY = "This order is being changed right now – try again"
 
 
 def _product_busy() -> HTTPException:

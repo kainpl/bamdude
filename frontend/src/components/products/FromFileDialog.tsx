@@ -51,7 +51,7 @@ function fileKind(filename: string): string {
   if (name.endsWith('.step') || name.endsWith('.stp')) return 'STEP';
   if (name.endsWith('.gcode')) return 'GCODE';
   const dot = name.lastIndexOf('.');
-  return dot > 0 ? name.slice(dot + 1).toUpperCase() : '—';
+  return dot > 0 ? name.slice(dot + 1).toUpperCase() : '–';
 }
 
 /**

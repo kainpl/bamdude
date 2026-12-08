@@ -125,7 +125,7 @@ describe('ProductCard anatomy (WS-13 E8 E01–E04)', () => {
     expect((within(card).getByTestId('product-materials').querySelector('[data-swatch]') as HTMLElement).className).toContain('z-10');
   });
 
-  it('E03 says nothing about orders or a kits pill — the table and the footer carry them', () => {
+  it('E03 says nothing about orders or a kits pill – the table and the footer carry them', () => {
     mount(full);
     const card = screen.getByTestId('product-4-card');
     expect(card).not.toHaveTextContent(/in 3 (active )?orders/);
@@ -139,7 +139,7 @@ describe('ProductCard anatomy (WS-13 E8 E01–E04)', () => {
     expect(screen.getByTestId('product-identity').className).toContain('wrap-anywhere');
   });
 
-  it('E02 the badges — the «Incomplete» reason in their title — sit above the overlay link', () => {
+  it('E02 the badges – the «Incomplete» reason in their title – sit above the overlay link', () => {
     mount({ status: 'ready', parts_count: 0 });
     const badge = screen.getByText('Incomplete');
     expect(badge).toHaveAttribute('data-hint');

@@ -35,7 +35,7 @@ async function openSettings() {
   await userEvent.click(await screen.findByRole('button', { name: /Event Settings/i }));
 }
 
-describe('NotificationProviderCard — Notify! photo switch', () => {
+describe('NotificationProviderCard – Notify! photo switch', () => {
   beforeEach(() => vi.restoreAllMocks());
 
   it('explains why the photo switch is locked for a browser recipient', async () => {

@@ -16,7 +16,7 @@ import modalSource from '../../components/SliceModal.tsx?raw';
 import en from '../../i18n/locales/en';
 import uk from '../../i18n/locales/uk';
 
-describe('SliceModal — filament colour per slot', () => {
+describe('SliceModal – filament colour per slot', () => {
   it('sends one colour per slot through the helper', () => {
     expect(modalSource).toContain('filament_colours: filamentColoursPayload(filamentSlots, filamentColours)');
   });

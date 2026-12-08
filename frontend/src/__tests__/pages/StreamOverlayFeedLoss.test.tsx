@@ -51,7 +51,7 @@ afterEach(() => {
 describe.each([
   ['Classic', '?token=kiosk-token&show=printer,filename,status,progress,layers,eta,nozzle'],
   ['Version 2', '?token=kiosk-token&design=2&show=printer,filename,status,progress,layers,eta,nozzle'],
-])('the stream overlay whose feed is lost — %s', (_design, search) => {
+])('the stream overlay whose feed is lost – %s', (_design, search) => {
   it('takes its figures down when its token is refused, and says so in one line', async () => {
     const feed = vi.spyOn(api, 'getOverlayStatus').mockResolvedValue(printing);
     mount(search);

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 export function QueueDuration({ seconds, group = false }: { seconds?: number | null; group?: boolean }) {
   const { t } = useTranslation();
   const valid = typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0;
-  let text = '—';
+  let text = '–';
   if (valid) {
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.floor(seconds % 3600 / 60);

@@ -39,7 +39,7 @@ export function UnknownSpoolModal({ prompt, isPending, onConfirm, onCancel }: Un
         )}
         <div className="min-w-0 flex-1">
           <p className="text-white text-sm font-medium truncate">
-            {prompt.brand ? `${prompt.brand} ${prompt.material ?? ''}`.trim() : prompt.material ?? '—'}
+            {prompt.brand ? `${prompt.brand} ${prompt.material ?? ''}`.trim() : prompt.material ?? '–'}
           </p>
           {prompt.color_hex && (
             <p className="text-xs text-bambu-gray font-mono uppercase">#{prompt.color_hex.replace(/^#/, '').slice(0, 6)}</p>

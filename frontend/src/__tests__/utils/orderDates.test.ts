@@ -21,7 +21,7 @@ describe('isOverdue', () => {
 
 describe('isPastDueDate (WS-13 E6 R07)', () => {
   const now = new Date(2026, 8, 25, 15, 30);
-  it('asks the calendar day alone — the order’s status is not its question', () => {
+  it('asks the calendar day alone – the order’s status is not its question', () => {
     expect(isPastDueDate(localMidnight(new Date(2026, 8, 24)), now)).toBe(true);
     expect(isPastDueDate(localMidnight(now), now)).toBe(false);
     expect(isPastDueDate(null, now)).toBe(false);

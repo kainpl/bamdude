@@ -111,10 +111,10 @@ describe('the parts tab of «Add to order» (WS-13 E5 D)', () => {
     await openParts();
     const row = within(screen.getByTestId('add-part-14'));
     expect(row.getByText('no sliced plate')).toBeInTheDocument();
-    expect(row.getByText('—')).toBeInTheDocument();
+    expect(row.getByText('–')).toBeInTheDocument();
   });
 
-  it('previews the plates over the server’s yields — one number, a range, or unknown (PS8)', async () => {
+  it('previews the plates over the server’s yields – one number, a range, or unknown (PS8)', async () => {
     const row = await openParts();
     fireEvent.click(row.getByRole('checkbox'));
     fireEvent.change(row.getByLabelText('Order, pcs'), { target: { value: '30' } });

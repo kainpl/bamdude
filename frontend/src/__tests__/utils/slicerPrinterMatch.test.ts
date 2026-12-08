@@ -103,7 +103,7 @@ describe('presetCompatibility', () => {
 
 // ─── #1325 follow-up: @BBL name fallback ──────────────────────────────────
 
-describe('presetCompatibility — @BBL name fallback', () => {
+describe('presetCompatibility – @BBL name fallback', () => {
   const idx = buildCompatibilityIndex(PRINTER_MODELS);
 
   // Bambu's short codes vs the long forms in printer-preset names: the
@@ -226,7 +226,7 @@ describe('presetCompatibility — @BBL name fallback', () => {
 // naming convention: 0.4 is the default and DROPS the suffix; 0.2 / 0.6
 // / 0.8 carry an explicit "<size> nozzle" segment. So an empty suffix
 // means 0.4, not "any nozzle".
-describe('presetCompatibility — nozzle filtering on @BBL name fallback', () => {
+describe('presetCompatibility – nozzle filtering on @BBL name fallback', () => {
   const X1C_04 = 'Bambu Lab X1 Carbon 0.4 nozzle';
   const X1C_06 = 'Bambu Lab X1 Carbon 0.6 nozzle';
   const X1C_08 = 'Bambu Lab X1 Carbon 0.8 nozzle';
@@ -405,7 +405,7 @@ describe('H2D Pro spelled H2DP in preset names (upstream e9daa212, #2982)', () =
   });
 });
 
-describe('presetCompatibility — the GUI clone prefix on a printer preset', () => {
+describe('presetCompatibility – the GUI clone prefix on a printer preset', () => {
   // Editing a system printer preset saves a copy the GUI names
   // "# Bambu Lab X1 Carbon 0.4 nozzle". Compared raw, it is in nobody's
   // compatible_printers and does not start with "Bambu Lab".
@@ -437,7 +437,7 @@ describe('presetCompatibility — the GUI clone prefix on a printer preset', () 
 });
 
 
-describe('presetCompatibility — printer preset saved under a name of its own (upstream 3acc52d93)', () => {
+describe('presetCompatibility – printer preset saved under a name of its own (upstream 3acc52d93)', () => {
   const RENAMED = 'Bambu Lab H2D 0.4 nozzle - Apply Skew Calibration - Only use once';
   const H2D = 'Bambu Lab H2D 0.4 nozzle';
   const index = buildCompatibilityIndex(PRINTER_MODELS, { [RENAMED]: H2D });
@@ -497,7 +497,7 @@ describe('presetCompatibility — printer preset saved under a name of its own (
   });
 });
 
-describe('printerPresetIdentity — the model and nozzle of a printer preset', () => {
+describe('printerPresetIdentity – the model and nozzle of a printer preset', () => {
   const RENAMED = 'Bambu Lab H2D 0.6 nozzle - Skew';
   const parents = { [RENAMED]: 'Bambu Lab H2D 0.6 nozzle', 'My mini': 'Bambu Lab A1 mini 0.4 nozzle' };
 

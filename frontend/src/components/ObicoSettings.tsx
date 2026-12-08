@@ -159,7 +159,7 @@ export function ObicoSettings() {
       } else {
         setTestResult({
           ok: false,
-          message: res.error || `HTTP ${res.status_code ?? '?'} — ${res.body ?? t('failureDetection.testFailed')}`,
+          message: res.error || `HTTP ${res.status_code ?? '?'} – ${res.body ?? t('failureDetection.testFailed')}`,
         });
       }
     } catch (e: unknown) {

@@ -35,7 +35,7 @@ export function CustomerContactsSection({ contacts }: { contacts: CustomerContac
               </div>
               {c.role && <div className="text-xs text-bambu-gray">{c.role}</div>}
               <div className="text-xs text-bambu-gray break-words">
-                {c.phone || c.email ? <ContactReach contact={c} /> : '—'}
+                {c.phone || c.email ? <ContactReach contact={c} /> : '–'}
               </div>
               {deliveryLine(c) && (
                 <div className="flex items-start gap-1 text-xs text-bambu-gray">

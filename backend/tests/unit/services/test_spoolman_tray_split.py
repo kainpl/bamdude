@@ -236,7 +236,7 @@ class TestReportUsageTraySplit:
 
         # EXACTLY 2 — one per segment; Path 2 must not add a third.
         assert client.use_spool.await_count == 2, (
-            f"Path 2 leaked past the split — expected 2 use_spool calls, got "
+            f"Path 2 leaked past the split – expected 2 use_spool calls, got "
             f"{client.use_spool.await_count}: {client.use_spool.await_args_list}"
         )
 

@@ -134,7 +134,7 @@ export function OrderPrints({ order, canEdit }: OrderPrintsProps) {
 
 /** The title of a line's group — «<product> — × <quantity>», or «— parts» for a parts line. */
 function lineTitle(line: ProjectLine, parts: string): string {
-  return `${line.product_name} — ${line.mode === 'parts' ? parts : `× ${line.quantity}`}`;
+  return `${line.product_name} – ${line.mode === 'parts' ? parts : `× ${line.quantity}`}`;
 }
 
 function OrderPrintsOf({ order, canEdit }: OrderPrintsProps) {
@@ -375,9 +375,9 @@ function AssignLineDialog({ archive, order, onClose }: { archive: Archive; order
   // The line's configuration as every other view names it (`lineConfigLabel`), with
   // its quantity — so two lines of one product are told apart (final review M7).
   const label = (line: ProjectLine) => {
-    if (line.mode === 'parts') return `${line.product_name} — ${t('orders.prints.partsGroup')}`;
+    if (line.mode === 'parts') return `${line.product_name} – ${t('orders.prints.partsGroup')}`;
     const config = lineConfigLabel(line.configuration, line.mode, t);
-    return `${line.product_name} — ${config ? `${config} · ` : ''}× ${line.quantity}`;
+    return `${line.product_name} – ${config ? `${config} · ` : ''}× ${line.quantity}`;
   };
 
   return (

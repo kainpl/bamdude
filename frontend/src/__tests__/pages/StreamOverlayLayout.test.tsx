@@ -80,7 +80,7 @@ function viewportIs(orientation: 'portrait' | 'landscape') {
   }));
 }
 
-describe('StreamOverlayPage — layout', () => {
+describe('StreamOverlayPage – layout', () => {
   const originalTitle = document.title;
 
   beforeEach(() => {

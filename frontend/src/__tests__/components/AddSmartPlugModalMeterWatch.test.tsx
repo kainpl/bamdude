@@ -25,7 +25,7 @@ const plug = {
   phantom_watts_risk: null,
 } as unknown as SmartPlug;
 
-describe('AddSmartPlugModal — meter watch', () => {
+describe('AddSmartPlugModal – meter watch', () => {
   it('refuses a missed-energy threshold below 100 Wh', async () => {
     const user = userEvent.setup();
     const sent = vi.fn();

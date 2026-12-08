@@ -70,7 +70,7 @@ class MakerWorldImportRequest(BaseModel):
         default=None,
         description=(
             "The profileId of the selected instance (plate configuration). Each "
-            "instance in `/design/{id}/instances` carries a `profileId` field — "
+            "instance in `/design/{id}/instances` carries a `profileId` field – "
             "the frontend forwards the picked one here. If omitted, the backend "
             "falls back to the first available instance of the model."
         ),
@@ -97,7 +97,7 @@ class MakerWorldRecentImport(BaseModel):
     folder_id: int | None
     thumbnail_path: str | None = Field(
         default=None,
-        description="Relative path under /api/v1/library/files/{id}/thumbnail — "
+        description="Relative path under /api/v1/library/files/{id}/thumbnail – "
         "the frontend wraps it with a stream token to render.",
     )
     source_url: str | None = Field(
@@ -141,7 +141,7 @@ class MakerWorldImportResponse(BaseModel):
     folder_id: int | None = Field(
         default=None,
         description=(
-            "Folder the file was saved to — the auto-created 'MakerWorld' folder "
+            "Folder the file was saved to – the auto-created 'MakerWorld' folder "
             "by default, or whichever folder the caller specified. Surfaced so the "
             "frontend can deep-link to File Manager → that folder after import."
         ),
@@ -166,5 +166,5 @@ class MakerWorldStatus(BaseModel):
     can_download: bool = Field(description="Shortcut: has_cloud_token AND it looks valid. Downloads require it.")
     sign_in_expired: bool = Field(
         default=False,
-        description="The stored Bambu Cloud token exists but Bambu has rejected it — sign in again.",
+        description="The stored Bambu Cloud token exists but Bambu has rejected it – sign in again.",
     )

@@ -524,7 +524,7 @@ class TestSlicerRejectionMessage:
         # rejection, so the caller's embedded-settings fallback still fires.
         assert self._reject("") is None
         assert self._reject("Slicer sidecar unreachable: connection reset") is None
-        assert self._reject("Slicer CLI failed (500): Failed to slice — bad config") is None
+        assert self._reject("Slicer CLI failed (500): Failed to slice – bad config") is None
 
     def test_replaces_input_preset_invalid_placeholder_with_cli_error_line(self):
         # The CLI emits its catch-all "input preset file is invalid" placeholder
@@ -551,7 +551,7 @@ class TestSlicerRejectionMessage:
         # to the mined CLI diagnostic through the " — " separator.
         text = (
             "Slicer CLI failed (500): Slicing failed with error from slicer: "
-            "The input preset file is invalid and can not be parsed. — "
+            "The input preset file is invalid and can not be parsed. – "
             "Slicer process failed (exit code 251)\n"
             "stdout: [2026-06-29 04:12:12.175810] [error] run 3008: filament preset "
             "Generic PLA @BBL H2C (slot 1) is not compatible with printer "

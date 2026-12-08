@@ -267,7 +267,7 @@ async def create_printer(
     ).scalar_one_or_none()
     if existing is not None:
         if existing.archived:
-            raise HTTPException(409, "This serial belongs to an archived printer — unarchive it instead of re-adding")
+            raise HTTPException(409, "This serial belongs to an archived printer – unarchive it instead of re-adding")
         raise HTTPException(400, "Printer with this serial number already exists")
 
     await _require_known_location(db, printer_data.location_id)
@@ -313,7 +313,7 @@ async def create_printer(
     if not probe.get("success"):
         raise HTTPException(
             400,
-            "Could not connect to the printer — check the IP address, serial number, and access "
+            "Could not connect to the printer – check the IP address, serial number, and access "
             "code, and confirm the printer is powered on with LAN-Only Mode enabled.",
         )
 
@@ -745,7 +745,7 @@ async def update_printer(
         update_data["ams_policies"] = merged
 
     if update_data.get("is_active") is False and printer.is_active and is_printer_busy(printer_id):
-        raise HTTPException(409, "Printer is busy — cannot enter maintenance mode during a print")
+        raise HTTPException(409, "Printer is busy – cannot enter maintenance mode during a print")
 
     connection_changed = any(
         key in update_data and update_data[key] != getattr(printer, key)
@@ -3372,7 +3372,7 @@ async def start_calibration(
         # BS marks a printing machine BUSY in its calibration picker and will
         # not let you select it (CalibrationPanel.cpp). Every one of these
         # routines moves the toolhead across the plate.
-        raise HTTPException(409, "Printer is busy — cannot calibrate while a job is on it")
+        raise HTTPException(409, "Printer is busy – cannot calibrate while a job is on it")
 
     if not client.status_received_at or client.is_stale() or client.state.state not in ("IDLE", "FINISH", "FAILED"):
         raise HTTPException(409, "Fresh idle printer status is required for calibration")
@@ -3883,7 +3883,7 @@ async def reset_ams_slot(
         # The slot's filament setting is what the job on the printer feeds from.
         # The dialog disables the button, but this route is reachable by an API
         # key and by a tab left open since before the print started.
-        raise HTTPException(409, "Printer is busy — cannot reset a slot while a job is on it")
+        raise HTTPException(409, "Printer is busy – cannot reset a slot while a job is on it")
 
     # Reset the slot
     success = client.reset_ams_slot(ams_id=ams_id, tray_id=tray_id)
@@ -4465,7 +4465,7 @@ async def bed_jog(
         # Moving the bed under a running or paused print destroys it. The
         # frontend already hides the control, but this route is reachable by
         # API key and by a tab opened before the print started.
-        raise HTTPException(409, "Printer is busy — cannot jog while a job is on it")
+        raise HTTPException(409, "Printer is busy – cannot jog while a job is on it")
 
     # One implementation for every axis — ``move_axis`` mirrors
     # ``DevAxis::Ctrl_Axis`` (the endstop sequence, the i3 flip, the choice
@@ -4486,7 +4486,7 @@ async def jog_axis(
         description=(
             "Signed millimetres in BambuStudio's arrow convention. On Z, negative moves the part that "
             "travels on Z up: the bed on CoreXY (closes the gap), the toolhead on A1 / A1 Mini / A2L "
-            "(opens it) — the backend applies that flip, as BambuStudio does. For a model-independent "
+            "(opens it) – the backend applies that flip, as BambuStudio does. For a model-independent "
             "nozzle-bed gap use /bed-jog. On E, negative retracts."
         ),
     ),
@@ -4527,10 +4527,10 @@ async def jog_axis(
         # Moving anything under a running or paused print destroys it. The
         # frontend hides the controls, but this route is reachable by API key
         # and by a tab opened before the print started.
-        raise HTTPException(409, "Printer is busy — cannot move an axis while a job is on it")
+        raise HTTPException(409, "Printer is busy – cannot move an axis while a job is on it")
 
     if axis in ("x", "y") and not client.state.axis_at_home.get(axis, True):
-        raise HTTPException(409, f"{axis.upper()} axis is not homed — run Auto Home first")
+        raise HTTPException(409, f"{axis.upper()} axis is not homed – run Auto Home first")
 
     if axis == "e":
         if extruder_index == 1 and not client._is_dual_nozzle:
@@ -4540,7 +4540,7 @@ async def jog_axis(
         if current is None or current < EXTRUDER_MIN_TEMP_C:
             raise HTTPException(
                 409,
-                f"Nozzle is below {EXTRUDER_MIN_TEMP_C:.0f} °C — heat it before moving filament",
+                f"Nozzle is below {EXTRUDER_MIN_TEMP_C:.0f} °C – heat it before moving filament",
             )
         if not client.extruder_control(distance, extruder_index):
             raise HTTPException(500, "Failed to send extruder command")
@@ -4670,7 +4670,7 @@ async def disable_steppers(
         raise HTTPException(400, "Printer not connected")
 
     if is_printer_busy(printer_id):
-        raise HTTPException(409, "Printer is busy — cannot release the motors while a job is on it")
+        raise HTTPException(409, "Printer is busy – cannot release the motors while a job is on it")
 
     if not client.disable_steppers():
         raise HTTPException(500, "Failed to release the motors")
@@ -4685,7 +4685,7 @@ async def home_axes(
         "all",
         description=(
             "Legacy; accepted values are 'z' | 'xy' | 'all'. Always runs the "
-            "printer's full auto-home sequence — see below."
+            "printer's full auto-home sequence – see below."
         ),
     ),
     _=RequirePermission(Permission.PRINTERS_CONTROL),
@@ -4736,7 +4736,7 @@ async def home_axes(
         # So the honest answer is a refusal, not a degraded command we do not
         # implement. An X-only mid-print home would be a new capability, not a
         # guard, and belongs with the rest of the motion work.
-        raise HTTPException(409, "Printer is busy — cannot home while a job is on it")
+        raise HTTPException(409, "Printer is busy – cannot home while a job is on it")
 
     if not client.status_received_at or client.is_stale() or client.state.state not in ("IDLE", "FINISH", "FAILED"):
         raise HTTPException(409, "Fresh idle printer status is required for homing")
@@ -5558,7 +5558,7 @@ async def ams_load_filament(
         le=1,
         description=(
             "Hotend to feed: 0 = right/main, 1 = left/deputy. Required for an AMS slot on a printer "
-            "with a Filament Track Switch, refused on every other printer — as in BambuStudio, "
+            "with a Filament Track Switch, refused on every other printer – as in BambuStudio, "
             "which sends the field only with a switch fitted."
         ),
     ),
@@ -5566,7 +5566,7 @@ async def ams_load_filament(
         False,
         description=(
             "A direct rack (H3C, P3C): load although the chamber is near the filament's softening "
-            'temperature — Bambu Studio\'s "Continue loading", sent with temper_check false.'
+            'temperature – Bambu Studio\'s "Continue loading", sent with temper_check false.'
         ),
     ),
     _=RequirePermission(Permission.PRINTERS_CONTROL),
@@ -5710,7 +5710,7 @@ async def ams_unload_filament(
         None,
         description=(
             "Slot to unload, same encoding as the load route. On a dual-nozzle printer it says which "
-            "hotend to unload — the printer's single tray_now names only one of two loaded hotends. "
+            "hotend to unload – the printer's single tray_now names only one of two loaded hotends. "
             "Omit to unload whatever tray_now names."
         ),
     ),

@@ -61,7 +61,7 @@ function slotOf(material: string): HTMLElement {
   return screen.getByText(material).parentElement as HTMLElement;
 }
 
-describe('PrintersPage — K value on the AMS slot card', () => {
+describe('PrintersPage – K value on the AMS slot card', () => {
   it('shows the value on a loaded AMS slot without hovering, full name on the title', async () => {
     renderWith({
       ams: [{ id: 0, tray: [{ id: 0, tray_type: 'PETG', tray_color: 'FF0000FF', k: 0.024 }, { id: 1, ...EMPTY }, { id: 2, ...EMPTY }, { id: 3, ...EMPTY }] }],
@@ -70,7 +70,7 @@ describe('PrintersPage — K value on the AMS slot card', () => {
     expect(screen.getByText('K 0.024')).toHaveAttribute('data-hint', 'K Factor');
   });
 
-  it('shows nothing on a card whose slots are all empty — no default 0.020 leaks out', async () => {
+  it('shows nothing on a card whose slots are all empty – no default 0.020 leaks out', async () => {
     renderWith({
       ams: [{ id: 0, tray: [0, 1, 2, 3].map((id) => ({ id, ...EMPTY })) }],
     });
@@ -87,7 +87,7 @@ describe('PrintersPage — K value on the AMS slot card', () => {
     expect(slotOf('PETG').children.length).toBe(3);
   });
 
-  it('shows no value — and no stray "0" — when the printer reports exactly 0', async () => {
+  it('shows no value – and no stray "0" – when the printer reports exactly 0', async () => {
     renderWith({
       ams: [
         { id: 0, tray: [{ id: 0, tray_type: 'PETG', tray_color: 'FF0000FF', k: 0 }, { id: 1, ...EMPTY }, { id: 2, ...EMPTY }, { id: 3, ...EMPTY }] },

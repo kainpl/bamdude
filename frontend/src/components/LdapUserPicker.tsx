@@ -160,7 +160,7 @@ function LdapUserPickerContent({ onSuccess }: LdapUserPickerProps) {
             <span className="text-bambu-gray">{t('users.modal.ldapSelectedLabel')}: </span>
             <span className="font-medium">{selectedResult.username}</span>
             {selectedResult.display_name && (
-              <span className="text-bambu-gray"> — {selectedResult.display_name}</span>
+              <span className="text-bambu-gray"> – {selectedResult.display_name}</span>
             )}
           </p>
           {selectedResult.email && (
@@ -230,7 +230,7 @@ function LdapResultRow({ result, selected, onSelect }: LdapResultRowProps) {
           <p className="text-sm text-white truncate">
             <span className="font-medium">{result.username}</span>
             {result.display_name && (
-              <span className="text-bambu-gray"> — {result.display_name}</span>
+              <span className="text-bambu-gray"> – {result.display_name}</span>
             )}
           </p>
           {result.email && (

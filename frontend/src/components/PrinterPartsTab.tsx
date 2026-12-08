@@ -71,13 +71,13 @@ function NozzleCard({ label, type, diameter, flowType }: {
   flowType: string | null;
 }) {
   const { t } = useTranslation();
-  const typeLabel = type ? (NOZZLE_TYPE_LABELS[type] ? t(NOZZLE_TYPE_LABELS[type]) : type) : '—';
-  const flowLabel = flowType ? (NOZZLE_FLOW_LABELS[flowType] ? t(NOZZLE_FLOW_LABELS[flowType]) : flowType) : '—';
+  const typeLabel = type ? (NOZZLE_TYPE_LABELS[type] ? t(NOZZLE_TYPE_LABELS[type]) : type) : '–';
+  const flowLabel = flowType ? (NOZZLE_FLOW_LABELS[flowType] ? t(NOZZLE_FLOW_LABELS[flowType]) : flowType) : '–';
   return (
     <div className="space-y-2">
       {label && <div className="text-white font-medium">{label}</div>}
       <ReadOnlyRow label={t('printerSettings.parts.type')} value={typeLabel} />
-      <ReadOnlyRow label={t('printerSettings.parts.diameter')} value={diameter != null ? String(diameter) : '—'} />
+      <ReadOnlyRow label={t('printerSettings.parts.diameter')} value={diameter != null ? String(diameter) : '–'} />
       <ReadOnlyRow label={t('printerSettings.parts.flow')} value={flowLabel} />
     </div>
   );

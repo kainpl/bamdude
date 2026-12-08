@@ -13,7 +13,7 @@ export function formatPrintName(
   plateLabel?: string | null,
 ): string {
   if (!printName) return '';
-  if (plateLabel) return `${printName} — ${plateLabel}`;
+  if (plateLabel) return `${printName} – ${plateLabel}`;
   if (!gcodeFile) return printName;
   const match = gcodeFile.match(/plate_(\d+)\.gcode/i);
   if (match && match[1] !== '1') {

@@ -36,7 +36,7 @@ def test_no_source_file_reads_the_is_dir_key():
                 offenders.append(f"{source.relative_to(_BACKEND.parent.parent)}:{number}")
 
     assert not offenders, (
-        "FTP listing entries carry 'is_directory', never 'is_dir' — these read a key "
+        "FTP listing entries carry 'is_directory', never 'is_dir' – these read a key "
         "that is never present, so their guard never fires: " + ", ".join(offenders)
     )
 

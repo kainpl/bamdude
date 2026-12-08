@@ -337,7 +337,7 @@ class TestStlThumbnailConstants:
         sides = [n for n in ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]) if float(np.array(n) @ camera) > 0]
         assert len(sides) == 2, "the camera is expected to look at a box corner"
         assert abs(shade(sides[0]) - shade(sides[1])) > 0.05, (
-            "both visible faces are lit the same — the front edge disappears"
+            "both visible faces are lit the same – the front edge disappears"
         )
 
     def test_light_is_above_the_horizon(self):

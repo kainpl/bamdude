@@ -290,7 +290,7 @@ async def answer_by_repeating(
                 await _rearm(db, row, link_plan, commit=commit)
         except QueueSourceError as exc:
             raise RepeatNotPossible(
-                "This print has no file to send again — the queue's saved copy of it is no longer readable."
+                "This print has no file to send again – the queue's saved copy of it is no longer readable."
             ) from exc
     else:
         await _refuse_a_legacy_row_with_no_file(db, row)
@@ -371,7 +371,7 @@ async def _refuse_a_legacy_row_with_no_file(db: AsyncSession, row: PrintQueueIte
     path = (settings.base_dir / archive.file_path) if archive and archive.file_path else None
     if path is None or not path.is_file():
         raise RepeatNotPossible(
-            "This print has no file to send again — it was picked up from the printer and its 3MF was never retrieved."
+            "This print has no file to send again – it was picked up from the printer and its 3MF was never retrieved."
         )
 
 

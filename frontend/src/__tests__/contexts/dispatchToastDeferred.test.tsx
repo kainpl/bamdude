@@ -26,7 +26,7 @@ const uploading = (jobId: number, printerName: string) => ({
 const REASON =
   'The printer did not report its filament state in time after a reconnect, so the print was not started.';
 
-describe('dispatch toast — a refused job', () => {
+describe('dispatch toast – a refused job', () => {
   it('shows it as «Not started» with its reason while another job still runs', async () => {
     render(<ToastProvider><div /></ToastProvider>);
     fire({

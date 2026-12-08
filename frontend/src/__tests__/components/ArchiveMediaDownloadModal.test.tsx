@@ -96,7 +96,7 @@ describe('ArchiveMediaDownloadModal', () => {
     await open();
     expect(screen.getByText('0 files selected')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download selected' })).toBeDisabled();
-    expect(screen.getAllByText('Printer time — its time zone is not confirmed')).toHaveLength(3);
+    expect(screen.getAllByText('Printer time – its time zone is not confirmed')).toHaveLength(3);
     // The printer's wall clock is shown as the printer wrote it, not shifted into the viewer's zone.
     expect(screen.getAllByText(/2026-11-10 14:00/)).toHaveLength(3);
   });

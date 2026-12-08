@@ -95,7 +95,7 @@ describe('SlicerOutdatedNote', () => {
   });
 });
 
-describe('SliceModal — the slicer picker says when the picked container is older', () => {
+describe('SliceModal – the slicer picker says when the picked container is older', () => {
   const none = { printer: [], process: [], filament: [] };
 
   it('under the cards, for the picked slicer, and not once the other one is picked', async () => {

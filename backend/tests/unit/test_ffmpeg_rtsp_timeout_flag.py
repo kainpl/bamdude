@@ -130,12 +130,12 @@ class TestRtspArgvUsesProbe:
         # name the encoding.
         src = (self._REPO_ROOT / rel).read_text(encoding="utf-8")
         assert '"-timeout"' not in src, (
-            f"{rel} hard-codes `-timeout` — this is the listen-mode option on "
+            f"{rel} hard-codes `-timeout` – this is the listen-mode option on "
             f"transitional ffmpeg (EADDRINUSE, #1504). Use rtsp_socket_timeout_flag()."
         )
         assert '"-stimeout"' not in src, (
-            f"{rel} hard-codes `-stimeout` — this option was removed in ffmpeg 7. Use rtsp_socket_timeout_flag()."
+            f"{rel} hard-codes `-stimeout` – this option was removed in ffmpeg 7. Use rtsp_socket_timeout_flag()."
         )
         assert "rtsp_socket_timeout_flag()" in src, (
-            f"{rel} should derive its RTSP socket timeout flag from rtsp_socket_timeout_flag() — see #1504."
+            f"{rel} should derive its RTSP socket timeout flag from rtsp_socket_timeout_flag() – see #1504."
         )

@@ -46,7 +46,7 @@ describe('the plate defects row records the result on its own', () => {
     );
   });
 
-  it('with nothing typed, confirms «no defects» — the mark only, the plate untouched', async () => {
+  it('with nothing typed, confirms «no defects» – the mark only, the plate untouched', async () => {
     const user = userEvent.setup();
     render(<Harness />);
     await user.click(await screen.findByRole('button', { name: 'No defects' }));
@@ -69,7 +69,7 @@ describe('the plate defects row records the result on its own', () => {
     ]);
   });
 
-  it('drawn compact in a list row, takes smaller type and fields — and the full name still on hover', async () => {
+  it('drawn compact in a list row, takes smaller type and fields – and the full name still on hover', async () => {
     const user = userEvent.setup();
     render(<Harness compact />);
     await user.click(await screen.findByTestId('plate-defects-toggle'));

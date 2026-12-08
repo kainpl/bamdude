@@ -200,7 +200,7 @@ async def test_an_issue_needs_the_orders_customer(db_session, shop):
         await _apply(db_session, shop, [LineRequest(line.id, issue=1)])
     assert (refused.value.status, str(refused.value)) == (
         409,
-        "An issue names its customer — set the order's customer first",
+        "An issue names its customer – set the order's customer first",
     )
     assert await _written(db_session) == before
 

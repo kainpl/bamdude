@@ -13,7 +13,7 @@ export function clockTime(timestamp: number, lang: string): string {
 }
 
 export function duration(seconds: number | null | undefined, lang: string, compact = false): string {
-  if (seconds == null || !Number.isFinite(seconds)) return '—';
+  if (seconds == null || !Number.isFinite(seconds)) return '–';
   const minutes = Math.max(0, Math.ceil(seconds / 60));
   if (minutes < 60) return unit(minutes, 'minute', lang);
   if (compact) return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;

@@ -19,7 +19,7 @@ function handlers(groups = [{ ...group, available_count: 3 }]) {
   );
 }
 
-describe('Edit Printer — automatic stock assignment', () => {
+describe('Edit Printer – automatic stock assignment', () => {
   it('defaults off, selects a strict group and saves alongside backup policy', async () => {
     handlers();
     const patches: { ams_policies: { auto_stock_spool: AutoStockSpoolPolicy; backup_compatibility: { normalize_color: boolean } } }[] = [];

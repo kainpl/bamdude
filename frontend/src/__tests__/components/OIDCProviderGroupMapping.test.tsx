@@ -150,7 +150,7 @@ describe('rowsToMapping', () => {
   });
 });
 
-describe('OIDC group mapping — form guards', () => {
+describe('OIDC group mapping – form guards', () => {
   it('refuses to save rows that collide after trimming', async () => {
     const puts = serve([{ ...BASE, id: 5, name: 'Mapped', group_mapping: { Team: 3 }, group_mapping_invalid: false }]);
     render(<OIDCProviderSettings />);

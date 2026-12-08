@@ -63,7 +63,7 @@ async def _info(printer_factory, test_engine, monkeypatch, process_collector=Non
 async def test_the_queue_gates_are_reported(printer_factory, test_engine, monkeypatch):
     info = await _info(printer_factory, test_engine, monkeypatch)
 
-    assert info["printers"], "no printers collected — the assertion below would be vacuous"
+    assert info["printers"], "no printers collected – the assertion below would be vacuous"
     for entry in info["printers"]:
         assert set(entry) >= ADDED_PRINTER_FIELDS, f"missing: {ADDED_PRINTER_FIELDS - set(entry)}"
 

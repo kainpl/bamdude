@@ -130,7 +130,7 @@ function SensorRow({ sensor, onChart }: { sensor: ZigbeeSensor; onChart: () => v
                   )}`}
                 >
                   <Icon className="w-3 h-3 text-bambu-gray" />
-                  {reading.value == null ? '—' : `${formatReading(reading.value)} ${reading.unit}`}
+                  {reading.value == null ? '–' : `${formatReading(reading.value)} ${reading.unit}`}
                 </span>
               );
             })}

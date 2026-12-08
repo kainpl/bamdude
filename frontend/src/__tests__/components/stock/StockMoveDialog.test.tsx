@@ -74,7 +74,7 @@ describe('StockMoveDialog', () => {
     it('from the header the subtitle says how finished goods are counted', async () => {
       render(<StockMoveDialog kind="receipt" onClose={() => {}} />);
       expect(await screen.findByRole('dialog', { name: 'Receipt' })).toHaveAccessibleDescription(
-        'Finished goods are counted in pieces — separately for each configuration',
+        'Finished goods are counted in pieces – separately for each configuration',
       );
     });
   });
@@ -193,7 +193,7 @@ describe('StockMoveDialog', () => {
       expect(submit()).toHaveAccessibleDescription('No more than 6');
     });
 
-    it('a release: the manual reservation only — an order’s never counts', async () => {
+    it('a release: the manual reservation only – an order’s never counts', async () => {
       render(<StockMoveDialog kind="release" item={pipeItem} onClose={() => {}} />);
       await waitFor(() => expect(limit()).toHaveTextContent('You can release 4 (in the manual reservation)'));
       fireEvent.change(qty(), { target: { value: '5' } });
@@ -267,7 +267,7 @@ describe('StockMoveDialog', () => {
       await screen.findByText('Now: on hand 5, reserved 2');
       fireEvent.change(screen.getByLabelText('Counted on the shelf'), { target: { value: '1' } });
       fireEvent.change(screen.getByLabelText('Basis / note'), { target: { value: 'lost' } });
-      expect(screen.getByText('Not below the reservation of 2 — release the reservation first')).toBeInTheDocument();
+      expect(screen.getByText('Not below the reservation of 2 – release the reservation first')).toBeInTheDocument();
       expect(submit()).toBeDisabled();
     });
 
@@ -278,10 +278,10 @@ describe('StockMoveDialog', () => {
       fireEvent.change(screen.getByLabelText('Counted on the shelf'), { target: { value: '5' } });
       expect(screen.getByText('no change')).toBeInTheDocument();
       fireEvent.click(submit());
-      expect(await screen.findByText('Nothing changed — the count matches the shelf.')).toBeInTheDocument();
+      expect(await screen.findByText('Nothing changed – the count matches the shelf.')).toBeInTheDocument();
     });
 
-    it('a zero count of a configuration with no position is not offered — it would move nothing', async () => {
+    it('a zero count of a configuration with no position is not offered – it would move nothing', async () => {
       vi.spyOn(api, 'lookupStockItem').mockResolvedValue(none);
       render(<StockMoveDialog kind="stocktake" onClose={() => {}} />);
       fireEvent.click(await screen.findByRole('button', { name: 'PR-0001 · Pipe' }));
@@ -433,7 +433,7 @@ describe('StockMoveDialog', () => {
   });
 
   describe('freshness (G08, R04)', () => {
-    it('a cached position is not the answer: 10 in the cache, 6 from the read — the limit is 6', async () => {
+    it('a cached position is not the answer: 10 in the cache, 6 from the read – the limit is 6', async () => {
       const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
       client.setQueryData(['stock-item', 5], { ...r03, available: 10 });
       getItem.mockResolvedValue(r03);
@@ -557,7 +557,7 @@ describe('StockMoveDialog', () => {
       expect(screen.queryByText(/987/)).toBeNull();
     });
 
-    it('another configuration on its way: «reading…», and the primary waits — the old answer proves nothing', async () => {
+    it('another configuration on its way: «reading…», and the primary waits – the old answer proves nothing', async () => {
       const angled = deferred<StockLookup>();
       vi.spyOn(api, 'lookupStockItem').mockImplementation(async (_id: number, options: number[] = []) =>
         options.includes(101) ? angled.promise : found(),

@@ -24,7 +24,7 @@ it('accepts the existing page modes and legacy compact without accepting garbage
 });
 
 describe('listViewParser', () => {
-  it('accepts only the given modes — an old or future value reads as absent', () => {
+  it('accepts only the given modes – an old or future value reads as absent', () => {
     const parse = listViewParser(['cards', 'table', 'kanban'] as const);
     expect(parse('kanban')).toBe('kanban');
     expect(parse('calendar')).toBeUndefined();

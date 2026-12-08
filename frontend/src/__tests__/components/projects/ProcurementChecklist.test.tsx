@@ -114,7 +114,7 @@ describe('ProcurementChecklist', () => {
     ]);
   });
 
-  it('links a part to its supplier, and prices it — or says the price is unknown', () => {
+  it('links a part to its supplier, and prices it – or says the price is unknown', () => {
     render(
       <ProcurementChecklist
         order={withRows(
@@ -130,7 +130,7 @@ describe('ProcurementChecklist', () => {
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     expect(screen.getByTestId('procurement-4-price')).toHaveTextContent(/20/);
     const unknown = screen.getByTestId('procurement-5-price');
-    expect(unknown).toHaveTextContent('—');
+    expect(unknown).toHaveTextContent('–');
     expect(unknown).toHaveTextContent('price unknown');
     expect(screen.queryAllByRole('link')).toHaveLength(1);
   });
@@ -209,7 +209,7 @@ describe('ProcurementChecklist', () => {
   });
 });
 
-describe('ProcurementChecklist — the part photo (spec procurement-stock-images R1, R2, A09)', () => {
+describe('ProcurementChecklist – the part photo (spec procurement-stock-images R1, R2, A09)', () => {
   const photo = (v: string): PartImageRef => ({ kind: 'photo', status: 'ready', v });
   const screw = (image: PartImageRef | null) => ({
     part_id: 4,
@@ -239,7 +239,7 @@ describe('ProcurementChecklist — the part photo (spec procurement-stock-images
 
   afterEach(() => server.resetHandlers());
 
-  it('keeps its cells inside the box that scrolls them — the screen-reader text too', () => {
+  it('keeps its cells inside the box that scrolls them – the screen-reader text too', () => {
     // An absolutely positioned `sr-only` escapes a scroll box that positions nothing, and on a phone the
     // unknown price's text pushed the whole order page sideways (measured on a 390 px stand, 2026-10-27).
     render(<ProcurementChecklist order={order(nut)} canEdit />);

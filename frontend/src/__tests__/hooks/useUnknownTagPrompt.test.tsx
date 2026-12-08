@@ -44,7 +44,7 @@ async function promptAndConfirm(result: { current: ReturnType<typeof useUnknownT
   act(() => result.current.confirm());
 }
 
-describe('useUnknownTagPrompt — which inventory the spool is added to', () => {
+describe('useUnknownTagPrompt – which inventory the spool is added to', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });

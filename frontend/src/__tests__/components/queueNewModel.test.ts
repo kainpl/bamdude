@@ -160,7 +160,7 @@ describe('new queue page model', () => {
     ]);
   });
 
-  it('puts the skipped jobs below the queue first, then the cancelled, then the failed — a batch folded within its state', () => {
+  it('puts the skipped jobs below the queue first, then the cancelled, then the failed – a batch folded within its state', () => {
     const below = (id: number, position: number, status: PrintQueueItem['status'], batch: string | null = null) =>
       item(id, 1, position, { status, batch_id: batch });
     const model = build({

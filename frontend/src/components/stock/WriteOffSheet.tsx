@@ -30,7 +30,7 @@ export function WriteOffSheet({ act }: { act: WriteOff }) {
       <div data-print-keep className="grid grid-cols-3 gap-4 mb-4">
         <div data-testid="write-off-organisation">
           <div className="text-xs text-gray-600">{t('stock.writeOffAct.organisation')}</div>
-          <div className="font-semibold">{s.name || '—'}</div>
+          <div className="font-semibold">{s.name || '–'}</div>
           {organisationBits.map((bit, i) => (
             <div key={i} className="text-gray-600">
               {bit}

@@ -19,7 +19,7 @@ const SRC = join(process.cwd(), 'src');
 /** Files that may use the plain `PartThumb`, and why. */
 const PASSIVE: Record<string, string> = {
   'components/PartThumb.tsx': 'the component itself, and LivePartThumb renders it',
-  'components/products/PartImageSection.tsx': "the editor's unsaved draft (a new part has id 0) — never the saved picture",
+  'components/products/PartImageSection.tsx': "the editor's unsaved draft (a new part has id 0) – never the saved picture",
   'components/products/MergePartDialog.tsx': 'the product page: its parts are re-read by every picture change',
   'components/products/detail/CompositionTab.tsx': 'the product page: its parts are re-read by every picture change',
   'components/products/detail/PlatesFilesTab.tsx': 'the product page: its plates are re-read by every picture change',

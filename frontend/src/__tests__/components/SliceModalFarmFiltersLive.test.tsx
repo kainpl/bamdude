@@ -142,7 +142,7 @@ beforeEach(() => {
 });
 afterEach(() => localStorage.clear());
 
-describe('SliceModal — the farm answer goes stale while the dialog is open', () => {
+describe('SliceModal – the farm answer goes stale while the dialog is open', () => {
   it('keeps filtering on the last answer and says it may be out of date, with a way to read again', async () => {
     const user = userEvent.setup();
     serve();
@@ -191,7 +191,7 @@ describe('SliceModal — the farm answer goes stale while the dialog is open', (
   });
 });
 
-describe('SliceModal — why "only loaded filaments" leaves nothing', () => {
+describe('SliceModal – why "only loaded filaments" leaves nothing', () => {
   const emptied = async (chosenPrinter: string) => {
     const user = userEvent.setup();
     open();
@@ -220,7 +220,7 @@ describe('SliceModal — why "only loaded filaments" leaves nothing', () => {
   });
 });
 
-describe('SliceModal — the farm filters and the right to see printers', () => {
+describe('SliceModal – the farm filters and the right to see printers', () => {
   const ONLINE_KEY = 'bamdude:presets:only-farm-models';
   const LOADED_KEY = 'bamdude:slice-modal:only-loaded-filaments';
   const signedInWith = (permissions: string[]) =>
@@ -297,7 +297,7 @@ describe('SliceModal — the farm filters and the right to see printers', () => 
   });
 });
 
-describe('SliceModal — "only online printers" and two printer presets of one name', () => {
+describe('SliceModal – "only online printers" and two printer presets of one name', () => {
   it('judges each by the printer its own source says it was saved from', async () => {
     const user = userEvent.setup();
     serve();

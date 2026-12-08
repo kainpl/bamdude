@@ -148,7 +148,7 @@ class AppSettings(BaseModel):
     runout_archive_spool_enabled: bool = Field(
         default=False,
         description=(
-            "After the runout zero-point closes a spool at empty, also archive it — only when the "
+            "After the runout zero-point closes a spool at empty, also archive it – only when the "
             "runout episode was closed by an AMS auto-switch or a replacement loaded into the slot"
         ),
     )

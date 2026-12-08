@@ -97,4 +97,4 @@ def test_known_offenders_stay_fixed(module):
         if isinstance(status, ast.Constant) and status.value == 204:
             found += 1
             assert _kwarg(dec, "response_model") is not None, f"{module}:{func.lineno} {func.name}"
-    assert found, f"{module} has no 204 route any more — update or drop this test"
+    assert found, f"{module} has no 204 route any more – update or drop this test"

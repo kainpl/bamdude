@@ -148,7 +148,7 @@ export function PlugPowerHistoryModal({ isOpen, onClose, plugId, plugName }: Pro
                 }
                 formatter={(value) =>
                   value == null
-                    ? '—'
+                    ? '–'
                     : t(bucketLabelKey(data?.bucket_seconds ?? 300), {
                         value: Math.round(Number(value)),
                         minutes,
@@ -178,7 +178,7 @@ export function PlugPowerHistoryModal({ isOpen, onClose, plugId, plugName }: Pro
 function Stat({ label, value, color }: { label: string; value: number | null | undefined; color: string }) {
   return (
     <span style={{ color }}>
-      {label} <span className="text-white">{value == null ? '—' : `${Math.round(value)} W`}</span>
+      {label} <span className="text-white">{value == null ? '–' : `${Math.round(value)} W`}</span>
     </span>
   );
 }

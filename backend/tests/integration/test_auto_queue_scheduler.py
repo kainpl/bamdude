@@ -513,7 +513,7 @@ class TestRoutingIsNotDispatching:
         assert item.status == "assigned", "the gate belongs to dispatch, not to routing"
         placed = (await db_session.execute(select(PrintQueueItem))).scalars().one()
         assert placed.queue_id == pq.id
-        assert placed.status == "pending", "placed, not started — check_queue still holds it at the gate"
+        assert placed.status == "pending", "placed, not started – check_queue still holds it at the gate"
 
     @pytest.mark.asyncio
     @pytest.mark.integration

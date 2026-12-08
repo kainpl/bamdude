@@ -47,7 +47,7 @@ describe('OrderForecastPanel', () => {
 
   it('says there is nothing to print when everything is covered', () => {
     forecast(withData(), { remaining: 0 });
-    expect(panel()).toHaveTextContent('Everything is covered — nothing to print.');
+    expect(panel()).toHaveTextContent('Everything is covered – nothing to print.');
     expect(panel()).not.toHaveTextContent('Machine hours');
   });
 
@@ -84,7 +84,7 @@ describe('OrderForecastPanel', () => {
     expect(rows[0]).toHaveTextContent('P1S (6 printers) · 12 prints2:00');
     expect(rows[1]).toHaveTextContent('X1C · 2 prints');
     expect(rows[1]).toHaveTextContent('no printers taking work');
-    expect(rows[1]).toHaveTextContent('—');
+    expect(rows[1]).toHaveTextContent('–');
   });
 
   it('groups every key with its value, so the list is a valid <dl> (review 10)', () => {
@@ -185,7 +185,7 @@ describe('OrderFilamentPanel', () => {
   it('draws no verdict when the shelf could not be read', async () => {
     filament(makeNeeds({ rows: [need({ have_g: null, short_g: null })], stock_unavailable: true }));
     const r = await screen.findByTestId('filament-need-PETG');
-    expect(r).toHaveTextContent('on the shelf —');
+    expect(r).toHaveTextContent('on the shelf –');
     expect(r).not.toHaveTextContent(/enough|short/);
     expect(panel()).toHaveTextContent('The shelf could not be read');
   });
@@ -208,7 +208,7 @@ describe('OrderFilamentPanel', () => {
     expect(panel()).not.toHaveTextContent('No calculated need');
   });
 
-  it('says a successful empty answer is no CALCULATED need — not «no plan»', async () => {
+  it('says a successful empty answer is no CALCULATED need – not «no plan»', async () => {
     filament(makeNeeds());
     expect(await screen.findByText('No calculated need.')).toBeInTheDocument();
   });

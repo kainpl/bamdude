@@ -106,7 +106,7 @@ describe('CustomersTable', () => {
     expect(screen.queryByTestId('customer-1-contacts')).not.toBeInTheDocument();
   });
 
-  it('«+ N» is described by its customer — the same words stand in every row', async () => {
+  it('«+ N» is described by its customer – the same words stand in every row', async () => {
     mount();
     const row = await screen.findByTestId('customer-1-row');
     expect(within(row).getByRole('button', { name: '+ 1 contact' })).toHaveAccessibleDescription('Світло Про');
@@ -129,10 +129,10 @@ describe('CustomersTable', () => {
     expect(within(screen.getByTestId('customer-2-orders')).queryByText(/active/)).not.toBeInTheDocument();
   });
 
-  it('nothing to say is a dash — contact, city, delivery — and no «+ N» or expander', async () => {
+  it('nothing to say is a dash – contact, city, delivery – and no «+ N» or expander', async () => {
     mount([bare]);
     const row = await screen.findByTestId('customer-2-row');
-    expect(within(row).getAllByText('—').length).toBeGreaterThanOrEqual(2);
+    expect(within(row).getAllByText('–').length).toBeGreaterThanOrEqual(2);
     expect(within(row).queryByRole('button', { name: /All contacts|\+ \d/ })).not.toBeInTheDocument();
   });
 

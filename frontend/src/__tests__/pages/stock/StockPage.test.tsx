@@ -92,7 +92,7 @@ describe('StockPage', () => {
       expect(read).toHaveBeenCalledWith({ page: 1, per_page: 1 });
     });
 
-    it('a count that could not be read is no count at all — never «(0)»', async () => {
+    it('a count that could not be read is no count at all – never «(0)»', async () => {
       vi.spyOn(api, 'getDispatchNotes').mockRejectedValue(new Error('HTTP 500'));
       render(<StockPage />);
       await screen.findByTestId('stock-row-1');
@@ -107,7 +107,7 @@ describe('StockPage', () => {
       expect(heading).toHaveAttribute('tabindex', '-1');
       expect(
         screen.getByText(
-          'Finished goods — a position for every configuration; free printed parts; the two ledgers are linked by assembly and by making for an order',
+          'Finished goods – a position for every configuration; free printed parts; the two ledgers are linked by assembly and by making for an order',
         ),
       ).toBeInTheDocument();
     });
@@ -186,7 +186,7 @@ describe('StockPage', () => {
       expect(await screen.findByTestId('stock-skeleton')).toHaveAttribute('data-tab', 'finished');
     });
 
-    it('a read that failed is said with a retry — never «nothing on record»', async () => {
+    it('a read that failed is said with a retry – never «nothing on record»', async () => {
       getItems.mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue(itemsOf([position]));
       render(<StockPage />);
       const alert = await screen.findByRole('alert');
@@ -196,7 +196,7 @@ describe('StockPage', () => {
       expect(await screen.findByTestId('finished-row-3')).toBeInTheDocument();
     });
 
-    it('a failed re-read keeps the rows and says so, once — no toast beside it', async () => {
+    it('a failed re-read keeps the rows and says so, once – no toast beside it', async () => {
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       getItems.mockResolvedValueOnce(itemsOf([position])).mockRejectedValue(new Error('HTTP 500'));
       render(
@@ -242,7 +242,7 @@ describe('StockPage', () => {
     expect(screen.queryByTestId('stock-row-1')).not.toBeInTheDocument();
   });
 
-  it('a tab switch starts the new tab clean — no page, search or sort carried over', async () => {
+  it('a tab switch starts the new tab clean – no page, search or sort carried over', async () => {
     window.history.pushState({}, '', '/stock?q=lamp&page=2&sort=code-desc');
     render(<StockPage />);
     await screen.findByTestId('finished-row-3');
@@ -275,7 +275,7 @@ describe('StockPage', () => {
     expect(window.history.length).toBe(before);
   });
 
-  it('draws no section tabs — the sidebar carries them', async () => {
+  it('draws no section tabs – the sidebar carries them', async () => {
     render(<StockPage />);
     await screen.findByTestId('list-page-header');
     expect(screen.queryByRole('navigation', { name: 'Projects' })).not.toBeInTheDocument();
@@ -369,7 +369,7 @@ describe('StockPage', () => {
       expect(await screen.findByTestId('stock-skeleton')).toHaveAttribute('data-tab', 'parts');
     });
 
-    it('a read that failed is said with a retry — never «no free parts»', async () => {
+    it('a read that failed is said with a retry – never «no free parts»', async () => {
       getPage.mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue(pageOf([lamp, vase]));
       render(<StockPage />);
       const alert = await screen.findByRole('alert');
@@ -379,7 +379,7 @@ describe('StockPage', () => {
       expect(await screen.findByTestId('stock-row-1')).toBeInTheDocument();
     });
 
-    it('a failed re-read keeps the rows and says so, once — no toast beside it', async () => {
+    it('a failed re-read keeps the rows and says so, once – no toast beside it', async () => {
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       getPage.mockResolvedValueOnce(pageOf([lamp, vase])).mockRejectedValue(new Error('HTTP 500'));
       render(
@@ -402,7 +402,7 @@ describe('StockPage', () => {
       expect(meta.every((value) => !value)).toBe(true);
     });
 
-    it('nothing at all says «No free parts.» — never «finished»', async () => {
+    it('nothing at all says «No free parts.» – never «finished»', async () => {
       getPage.mockResolvedValue(pageOf([]));
       render(<StockPage />);
       expect(await screen.findByText('No free parts.')).toBeInTheDocument();
@@ -481,7 +481,7 @@ describe('StockPage', () => {
       vi.spyOn(api, 'getDispatchNotes').mockResolvedValue(empty);
       render(<StockPage />);
       expect(await screen.findByPlaceholderText('Note, order, customer, product, SKU, waybill…')).toBeInTheDocument();
-      expect(screen.getByText('Every issue — with an order or without — gets its own dispatch note.')).toBeInTheDocument();
+      expect(screen.getByText('Every issue – with an order or without – gets its own dispatch note.')).toBeInTheDocument();
     });
 
     it('nothing at all says where notes come from; nothing under a search offers the reset', async () => {

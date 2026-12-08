@@ -40,7 +40,7 @@ const plan = (p: Partial<ContactPlan>): ContactPlan => ({
   ...p,
 });
 
-describe('RecipientFields — the customer contacts', () => {
+describe('RecipientFields – the customer contacts', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     perms.granted = new Set(['customers:read', 'customers:update']);

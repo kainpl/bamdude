@@ -114,7 +114,7 @@ describe('printer card Z jog', () => {
     await waitFor(() => expect(posted).toEqual(['/api/v1/printers/7/jog?axis=z&distance=-10&extruder_index=0']));
   });
 
-  it('sends the same number on a bed-slinger — the flip is the backend\'s', async () => {
+  it('sends the same number on a bed-slinger – the flip is the backend\'s', async () => {
     serve('A1', true);
     render(<PrintersPage />);
 

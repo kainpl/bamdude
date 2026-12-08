@@ -141,7 +141,7 @@ describe('usage history in Spoolman mode', () => {
     expect(await screen.findByText('Bambu Lab PETG HF Orange')).toBeInTheDocument();
   });
 
-  it('offers no archived-spool filter — that is Spoolman\'s to say', async () => {
+  it('offers no archived-spool filter – that is Spoolman\'s to say', async () => {
     render(<SpoolUsageHistoryPanel spoolmanMode />);
     await screen.findByText('bracket.3mf');
     expect(screen.queryByRole('button', { name: 'Archived' })).not.toBeInTheDocument();
@@ -161,7 +161,7 @@ describe('usage history in Spoolman mode', () => {
     render(<SpoolUsageHistoryPanel spoolmanMode />);
 
     expect(await screen.findByText(/4 usage records made for http:\/\/old-host:7912/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Same database — keep the history' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Same database – keep the history' }));
     await waitFor(() => expect(screen.queryByText(/usage records made for/)).not.toBeInTheDocument());
   });
 

@@ -29,7 +29,7 @@ describe('sidebar queue summary', () => {
     );
   });
 
-  it('mounts no full farm-wide pending reader — the badge reads counts, the order panel its own order', async () => {
+  it('mounts no full farm-wide pending reader – the badge reads counts, the order panel its own order', async () => {
     // spec workshop-order-queue: the order panel used to be the one owner of
     // the farm-wide pending rows; it now reads only its order's queue.
     const getQueue = vi.spyOn(api, 'getQueue').mockResolvedValue([] as never);

@@ -36,7 +36,7 @@ function headerOf(heading: HTMLElement): HTMLElement {
   for (let node = heading.parentElement; node; node = node.parentElement) {
     if (node.className.includes('sm:flex-row')) return node;
   }
-  throw new Error(`no header row above "${heading.textContent}" — nothing had sm:flex-row`);
+  throw new Error(`no header row above "${heading.textContent}" – nothing had sm:flex-row`);
 }
 
 describe('page headers do not widen past the viewport', () => {

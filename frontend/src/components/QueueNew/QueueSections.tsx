@@ -91,7 +91,7 @@ function SectionFigures({ section, now }: { section: Section; now: number }) {
       <span className="text-bambu-gray">{t('queueNew.items', { count })}</span>
       <span className="text-bambu-gray"
         data-hint={t(seconds == null ? 'queueNew.sumUnknown' : section.active.length ? 'queueNew.freeInHint' : 'queueNew.sumHint')}>
-        {seconds != null ? formatDuration(seconds, t) : '—'}
+        {seconds != null ? formatDuration(seconds, t) : '–'}
       </span>
       {grams != null && <span className="text-bambu-gray">{t('queueNew.grams', { grams: Math.round(grams) })}</span>}
       {failedPill}

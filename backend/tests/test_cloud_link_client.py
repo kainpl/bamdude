@@ -179,12 +179,12 @@ class Portal:
             seen = len(source)
             remaining = deadline - loop.time()
             if remaining <= 0:
-                raise AssertionError(f"no matching frame within {timeout}s — got {[f['type'] for f in self.frames]}")
+                raise AssertionError(f"no matching frame within {timeout}s – got {[f['type'] for f in self.frames]}")
             try:
                 await asyncio.wait_for(self._bell.wait(), remaining)
             except TimeoutError:
                 raise AssertionError(
-                    f"no matching frame within {timeout}s — got {[f['type'] for f in self.frames]}"
+                    f"no matching frame within {timeout}s – got {[f['type'] for f in self.frames]}"
                 ) from None
 
     async def accept(self, ws, index: int, **hello_ok_kwargs) -> dict:
@@ -515,7 +515,7 @@ async def test_a_resync_produces_a_second_snapshot_act_after_its_result(session_
     assert types[:3] == ["snapshot_chunk", "cmd_result", "snapshot_chunk"]
 
     chunks = [f for f in instance.frames if f["type"] == "snapshot_chunk"]
-    assert len(chunks) == 2, "one chunk per act — nothing is published, so each act is trivially one chunk"
+    assert len(chunks) == 2, "one chunk per act – nothing is published, so each act is trivially one chunk"
     assert chunks[0]["data"]["sync_id"] != chunks[1]["data"]["sync_id"], "two acts, not one repeated"
 
 
@@ -651,11 +651,11 @@ async def test_no_status_batch_interleaves_the_chunks_of_one_snapshot_act(sessio
         ]
         span = instance.frames[positions[0] : positions[-1] + 1]
         assert all(f["type"] == "snapshot_chunk" for f in span), (
-            f"act {sid} was split by {[f['type'] for f in span]} — a status_batch mid-act applies, then gets "
+            f"act {sid} was split by {[f['type'] for f in span]} – a status_batch mid-act applies, then gets "
             f"rolled back by this act's own completion, turning the farm's next batch into an apparent gap"
         )
         assert len({f["data"]["sync_id"] for f in span}) == 1, (
-            f"act {sid}'s span contains a chunk from another sync_id — two acts' chunks "
+            f"act {sid}'s span contains a chunk from another sync_id – two acts' chunks "
             f"alternating within these positions would pass the type-only check above"
         )
 
@@ -854,7 +854,7 @@ async def test_a_failing_upload_costs_the_snapshot_and_never_the_link(session_fa
     assert survivor["data"] == {"ok": True, "payload": {"pong": True}}
     snapped = next(f for f in instance.frames if f.get("re") == "cmd-snap-boom")
     assert snapped["data"] == {"ok": True}, (
-        "the command was accepted before the upload was attempted — the audit carries the outcome"
+        "the command was accepted before the upload was attempted – the audit carries the outcome"
     )
 
     async with session_factory() as session:
@@ -1023,7 +1023,7 @@ async def test_more_than_five_remote_ops_on_one_connection_all_reach_dispatch(se
     results = {f["re"]: f["data"] for f in instance.frames if f["type"] == "cmd_result"}
     assert set(results) == set(names), "every request is still answered"
     assert all(data.get("ok") is True and "payload" in data for data in results.values()), (
-        "all eight reached dispatch_remote_op and came back ok — none was refuse_unknown'd "
+        "all eight reached dispatch_remote_op and came back ok – none was refuse_unknown'd "
         "by the unknown-command cap, which is exactly what the bug did to the sixth onward"
     )
 
@@ -1112,7 +1112,7 @@ async def test_a_revoke_command_persists_the_revocation_and_ends_the_run(session
             await asyncio.wait_for(task, 5)
 
     assert result["re"] == "cmd-revoke-1"
-    assert result["data"]["ok"] is True, "the instruction was accepted — not a claim that the link survived"
+    assert result["data"]["ok"] is True, "the instruction was accepted – not a claim that the link survived"
 
     config = await read_config(session_factory)
     assert config.revoked is True
@@ -1148,7 +1148,7 @@ async def test_a_hello_err_revoked_stops_before_the_live_phase_ever_starts(sessi
     assert config.revoked is True
     assert config.last_error
     assert instance.connections == 1
-    assert [f["type"] for f in instance.frames] == ["hello"], "no snapshot — the live phase never started"
+    assert [f["type"] for f in instance.frames] == ["hello"], "no snapshot – the live phase never started"
     assert "revoked" in await audit_kinds(session_factory)
 
 

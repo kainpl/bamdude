@@ -35,7 +35,7 @@ from backend.app.core.database import LOCK_NOT_AVAILABLE, sqlstate, take_write_l
 from backend.app.core.lock_ledger import ORDER, PRODUCT, GateOrderError, ledger
 from backend.app.models.product import Product
 
-PRODUCT_BUSY = "Orders or stock of this product are being changed right now — try again"
+PRODUCT_BUSY = "Orders or stock of this product are being changed right now – try again"
 
 _CHUNK = 500
 
@@ -57,11 +57,11 @@ async def product_gate(db: AsyncSession, product_ids: Iterable[int]) -> None:
     if not new:
         return
     if db.new or db.dirty or db.deleted:
-        raise GateOrderError("product gate: the session has unflushed changes — take the gate before writing")
+        raise GateOrderError("product gate: the session has unflushed changes – take the gate before writing")
     if held.lock_class >= ORDER:
-        raise GateOrderError(f"product gate: a class-{held.lock_class} lock is already held — the gate comes first")
+        raise GateOrderError(f"product gate: a class-{held.lock_class} lock is already held – the gate comes first")
     if held.gates and new[0] < max(held.gates):
-        raise GateOrderError(f"product gate: product {new[0]} is below a gate already held — gates go ascending")
+        raise GateOrderError(f"product gate: product {new[0]} is below a gate already held – gates go ascending")
     for pid in new:
         await take_write_lock(db, Product.__table__, pid)
         await db.execute(select(Product.id).where(Product.id == pid).with_for_update(key_share=True))

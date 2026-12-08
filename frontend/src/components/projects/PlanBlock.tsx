@@ -765,7 +765,7 @@ export function PlanBlock({
               .map((line, index) => ({ line, position: index + 1 }))
               .filter(({ line }) => selectedItems.some((item) => item.line_id === line.id))
               .map(({ line, position }) => <li key={line.id}>
-                {t('orders.plan.queueConfirm.position', { position })} · {line.product_name} — {t('orders.plan.queueConfirm.runs', {
+                {t('orders.plan.queueConfirm.position', { position })} · {line.product_name} – {t('orders.plan.queueConfirm.runs', {
                   count: selectedItems.filter((item) => item.line_id === line.id).reduce((sum, item) => sum + item.count, 0),
                 })}
                 <small className="block text-bambu-gray">{lineConfigLabel(line.configuration, line.mode, t) || t('orders.lines.standardConfig')}</small>
@@ -933,7 +933,7 @@ export function PlanBlock({
         {working.baselineChanged && <p role="alert" className="text-sm text-amber-700 dark:text-amber-400">{t('workingPlan.baselineChanged')}</p>}
         {working.state?.saved_entries && <details className="text-xs text-bambu-gray-light">
           <summary>{t('workingPlan.viewBaseline')}</summary>
-          <p>{t('orderDraft.machineHours')}: {working.state.saved_machine_seconds == null ? '—' : formatDuration(working.state.saved_machine_seconds)}</p>
+          <p>{t('orderDraft.machineHours')}: {working.state.saved_machine_seconds == null ? '–' : formatDuration(working.state.saved_machine_seconds)}</p>
           <ul>{working.state.saved_entries.map(e => <li key={e.entry_id}>{entryCaption(e)}: {e.count}</li>)}</ul>
         </details>}
         {working.state?.saved_epoch != null && working.state.saved_epoch !== working.state.epoch &&
@@ -943,7 +943,7 @@ export function PlanBlock({
           {working.error && planErrorText(working.error, t)} <Button size="sm" disabled={planAction || working.recovering} onClick={() => setConfirmPlanAction('reload')}>{t('workingPlan.reload')}</Button>
         </div>}
         {proposal && <div className="text-sm space-y-2" data-testid="working-plan-proposal">
-          <p>{t('workingPlan.proposal', { before: proposal.value.previous_count ?? '—', after: proposal.value.count ?? '—' })}</p>
+          <p>{t('workingPlan.proposal', { before: proposal.value.previous_count ?? '–', after: proposal.value.count ?? '–' })}</p>
           {proposal.value.removed_issue_entry_count != null && <p>{t('workingPlan.removedIssues', { count: proposal.value.removed_issue_entry_count })}</p>}
           <Button size="sm" disabled={frozen} onClick={() => proposal.kind === 'rebuild' ? setConfirmPlanAction('rebuild') : void runPlanAction(applyReplan)}>{t('workingPlan.apply')}</Button>
           <Button size="sm" variant="secondary" disabled={planAction} onClick={() => setProposal(undefined)}>{t('common.cancel')}</Button>
@@ -1064,7 +1064,7 @@ export function PlanBlock({
                 {t('orders.plan.totals.prints', { count: totals.prints })}
               </b>
               {' · '}
-              <span data-testid="plan-totals-time">{totals.seconds == null ? '—' : formatDuration(totals.seconds)}</span>
+              <span data-testid="plan-totals-time">{totals.seconds == null ? '–' : formatDuration(totals.seconds)}</span>
               {' · '}
               <span data-testid="plan-totals-grams">{t('orders.plan.row.grams', { grams: totals.grams.toFixed(1) })}</span>
               {totals.cost != null && (

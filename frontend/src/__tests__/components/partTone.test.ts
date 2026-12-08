@@ -15,7 +15,7 @@ const clear: Pixel = [0, 0, 0, 0];
 const sample = (...pixels: Pixel[]) => new Uint8ClampedArray(pixels.flat());
 
 describe('a part picture’s mat', () => {
-  it('puts a dark part on the light mat — the tones of the measured black, navy, red and grey renders', () => {
+  it('puts a dark part on the light mat – the tones of the measured black, navy, red and grey renders', () => {
     expect(matForSample(sample([0, 0, 0, 255], clear))).toBe('light'); // black: flat 0
     expect(matForSample(sample([31, 42, 68, 255], clear))).toBe('light'); // navy
     expect(matForSample(sample([200, 16, 46, 255], clear))).toBe('light'); // red

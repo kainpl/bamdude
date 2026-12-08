@@ -84,7 +84,7 @@ async def test_a_draw_that_cannot_finish_within_the_ceiling_is_told_the_drawing_
     with pytest.raises(HTTPException) as refused:
         await label_gate.draw(late)
     assert refused.value.status_code == 503
-    assert refused.value.detail == "Label drawing is busy — try again in a moment"
+    assert refused.value.detail == "Label drawing is busy – try again in a moment"
 
     release.set()
     await asyncio.gather(*holders, return_exceptions=True)
@@ -121,7 +121,7 @@ class TestThePixelBudgetOfOneExport:
             label_picture.checked(_spec(169.0, 169.0), 600, labels=200)
         assert refused.value.status_code == 422
         assert refused.value.detail == (
-            "At 600 dpi these 200 labels come to more than 500 megapixels — select fewer or choose a lower resolution."
+            "At 600 dpi these 200 labels come to more than 500 megapixels – select fewer or choose a lower resolution."
         )
 
     def test_fifty_shipping_labels_at_600_dpi_are_an_export(self):

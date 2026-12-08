@@ -78,7 +78,7 @@ describe('OrdersListView states', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
-  it('draws nothing for an empty answer — the page owns its empty state', () => {
+  it('draws nothing for an empty answer – the page owns its empty state', () => {
     const empty = { ...page, items: [], meta: { ...page.meta, total: 0 } } as OrderListPage;
     const { container } = render(<OrdersListView {...base} data={empty} isError={false} onRetry={() => {}} view="table" />);
     expect(container.querySelector('[data-testid="list-body"]')).toBeNull();

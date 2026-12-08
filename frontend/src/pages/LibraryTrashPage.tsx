@@ -397,7 +397,7 @@ export function LibraryTrashPage() {
                     >
                       {item.filename}
                     </td>
-                    <td className="px-3 py-2 text-bambu-gray">{item.folder_name ?? '—'}</td>
+                    <td className="px-3 py-2 text-bambu-gray">{item.folder_name ?? '–'}</td>
                     <td className="px-3 py-2 text-right text-bambu-gray tabular-nums whitespace-nowrap">
                       {formatFileSize(item.file_size)}
                     </td>
@@ -411,7 +411,7 @@ export function LibraryTrashPage() {
                     </td>
                     {isAdmin && (
                       <td className="px-3 py-2 text-bambu-gray">
-                        {item.created_by_username ?? '—'}
+                        {item.created_by_username ?? '–'}
                       </td>
                     )}
                     <td className="px-3 py-2 text-right whitespace-nowrap">

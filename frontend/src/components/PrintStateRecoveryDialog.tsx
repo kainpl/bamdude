@@ -58,7 +58,7 @@ export function PrintStateRecoveryDialog({ issue, action, onClose, onApplied }: 
   const group = action === 'cancel_terminal_claims';
   const settlement = action === 'settle_swap_by_operator';
   const shown = (key: string, value: unknown): string => {
-    if (value === null || value === undefined) return '—';
+    if (value === null || value === undefined) return '–';
     if ((key === 'error_code' || key === 'failure_reason') && typeof value === 'string') return failureText(t, value, null, issue.archive_id);
     if (key === 'waiting_reason' && value === true) return t('printStateRecovery.recordedReason');
     if (typeof value === 'boolean') return t(value ? 'common.yes' : 'common.no');
@@ -120,7 +120,7 @@ export function PrintStateRecoveryDialog({ issue, action, onClose, onApplied }: 
     </>}>
     <div className="p-4 space-y-4 text-sm">
       <p className="break-words">{issue.printer_name} · {t('printStateRecovery.target', {
-        item: issue.item_id ?? issue.context?.queue_item_id ?? '—', archive: issue.archive_id ?? '—',
+        item: issue.item_id ?? issue.context?.queue_item_id ?? '–', archive: issue.archive_id ?? '–',
       })}</p>
       <p>{t('printStateRecovery.preserved')}</p>
       {estimate && <p className="text-amber-600 dark:text-amber-300">{t('printStateRecovery.estimate')}</p>}

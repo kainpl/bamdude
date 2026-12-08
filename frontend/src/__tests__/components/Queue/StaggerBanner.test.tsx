@@ -54,7 +54,7 @@ describe('StaggerBanner', () => {
     render(<StaggerBanner />);
     expect(await screen.findByText('Phase 1: 1/1 · Phase 2: 0/2')).toBeInTheDocument();
     const banner = screen.getByText(/Phase 1: 1\/1/).closest('div')!;
-    expect(banner.getAttribute('data-hint')).toContain('Phase 1 — 1/1');
+    expect(banner.getAttribute('data-hint')).toContain('Phase 1 – 1/1');
   });
 
   /**

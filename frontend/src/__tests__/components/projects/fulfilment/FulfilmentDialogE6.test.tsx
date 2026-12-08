@@ -115,7 +115,7 @@ describe('FulfilmentDialog · frame and reading (E01–E02)', () => {
     expect(screen.getByRole('dialog', { name: 'Stock & issue' })).toHaveTextContent('OR-0005 · Diffusers · without customer');
   });
 
-  it('says when the state could not be read, and reads it again — never «loading» for ever', async () => {
+  it('says when the state could not be read, and reads it again – never «loading» for ever', async () => {
     const get = vi.spyOn(api, 'getFulfilment').mockRejectedValueOnce(new Error('Gateway timeout')).mockResolvedValue(STATE);
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
     expect(submitButton()).toBeDisabled();
@@ -139,7 +139,7 @@ describe('FulfilmentDialog · rows (E04–E06)', () => {
     expect(amber).toHaveTextContent('Colour: amber');
     expect(amber).toHaveTextContent('cell A-3');
     // Nothing to assemble on line 7: a dash, not a dead field.
-    expect(within(white).queryByLabelText('Assemble from kits — Diffuser')).not.toBeInTheDocument();
+    expect(within(white).queryByLabelText('Assemble from kits – Diffuser')).not.toBeInTheDocument();
     expect(within(white).getByText('of 4')).toBeInTheDocument();
     expect(within(white).getByText('0 / 10')).toBeInTheDocument();
   });
@@ -151,14 +151,14 @@ describe('FulfilmentDialog · rows (E04–E06)', () => {
       Array.from(row.querySelectorAll('[data-config-accent]')).map((el) => el.textContent);
     expect(accented(white)).toEqual([]);
     expect(accented(screen.getByTestId('fulfil-line-8'))).toEqual(['Colour: amber']);
-    expect(accented(screen.getByTestId('fulfil-line-9'))).toEqual(['parts only — through the parts book']);
+    expect(accented(screen.getByTestId('fulfil-line-9'))).toEqual(['parts only – through the parts book']);
   });
 
   it('names the fields of two lines of one product apart by their configuration (E05)', async () => {
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
     const white = await screen.findByTestId('fulfil-line-7');
-    expect(within(white).getByLabelText('Receive printed — Diffuser (Colour: white)')).toBeInTheDocument();
-    expect(within(screen.getByTestId('fulfil-line-8')).getByLabelText('Assemble from kits — Diffuser (Colour: amber)')).toBeInTheDocument();
+    expect(within(white).getByLabelText('Receive printed – Diffuser (Colour: white)')).toBeInTheDocument();
+    expect(within(screen.getByTestId('fulfil-line-8')).getByLabelText('Assemble from kits – Diffuser (Colour: amber)')).toBeInTheDocument();
   });
 
   it('heads the columns as the mockup does', async () => {
@@ -168,17 +168,17 @@ describe('FulfilmentDialog · rows (E04–E06)', () => {
     expect(heads).toEqual(['Line / configuration', 'Ordered', 'Assemble from kits', 'Receive printed', 'On the shelf for the order', 'Issue now', 'Issued']);
   });
 
-  it('gives a parts line «all N parts» — ticked, cleared and mixed (E06)', async () => {
+  it('gives a parts line «all N parts» – ticked, cleared and mixed (E06)', async () => {
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
     const line = await screen.findByTestId('fulfil-line-9');
-    expect(line).toHaveTextContent('parts only — through the parts book');
-    const receiveAll = within(line).getByRole('checkbox', { name: 'Receive printed — all parts of Diffuser' });
+    expect(line).toHaveTextContent('parts only – through the parts book');
+    const receiveAll = within(line).getByRole('checkbox', { name: 'Receive printed – all parts of Diffuser' });
     expect(receiveAll).toBeChecked();
     expect(line).toHaveTextContent('all 5 parts');
     fireEvent.click(receiveAll);
     expect(receiveAll).not.toBeChecked();
-    expect(screen.getByLabelText('Receive printed — shade')).toHaveValue(0);
-    fireEvent.change(screen.getByLabelText('Receive printed — shade'), { target: { value: '3' } });
+    expect(screen.getByLabelText('Receive printed – shade')).toHaveValue(0);
+    fireEvent.change(screen.getByLabelText('Receive printed – shade'), { target: { value: '3' } });
     expect((receiveAll as HTMLInputElement).indeterminate).toBe(true);
   });
 
@@ -205,7 +205,7 @@ describe('FulfilmentDialog · rows (E04–E06)', () => {
     });
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
     const line = await screen.findByTestId('fulfil-line-9');
-    expect(within(line).queryByRole('checkbox', { name: /Receive printed — all parts/ })).not.toBeInTheDocument();
+    expect(within(line).queryByRole('checkbox', { name: /Receive printed – all parts/ })).not.toBeInTheDocument();
   });
 
   it('names the write-off toggle’s state and what it controls', async () => {
@@ -217,7 +217,7 @@ describe('FulfilmentDialog · rows (E04–E06)', () => {
     // E03: the toggle controls the column (the table) and the reason.
     const controlled = (toggle.getAttribute('aria-controls') ?? '').split(' ').map((id) => document.getElementById(id));
     expect(controlled.some((el) => el?.contains(screen.getByLabelText('Write-off reason')))).toBe(true);
-    expect(controlled.some((el) => el?.tagName === 'TABLE' && el.contains(screen.getAllByLabelText(/^Write off — /)[0]))).toBe(true);
+    expect(controlled.some((el) => el?.tagName === 'TABLE' && el.contains(screen.getAllByLabelText(/^Write off – /)[0]))).toBe(true);
   });
 });
 
@@ -234,7 +234,7 @@ describe('FulfilmentDialog · recipient, performer, close mark (E08–E09)', () 
     unmount();
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
     expect(await screen.findByLabelText('Recipient name')).toHaveValue('Ivan');
-    expect(screen.getByRole('dialog')).toHaveTextContent('Changes only this issue — the customer’s contacts change only by the box below.');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Changes only this issue – the customer’s contacts change only by the box below.');
   });
 
   it('says how far this issue goes while it cannot close the order', async () => {
@@ -242,7 +242,7 @@ describe('FulfilmentDialog · recipient, performer, close mark (E08–E09)', () 
     const close = await screen.findByRole('checkbox', { name: 'Mark the order completed' });
     expect(close).toBeDisabled();
     // The suffix is the checkbox's description, not a sentence beside it a screen reader skips.
-    expect(close).toHaveAccessibleDescription('— after this issue it will be 13 of 25');
+    expect(close).toHaveAccessibleDescription('– after this issue it will be 13 of 25');
     // Issue now: 2 held + 4 received on line 7, 2 assembled on line 8, 5 parts — 13 of 25.
     expect(screen.getByRole('dialog')).toHaveTextContent('after this issue it will be 13 of 25');
   });
@@ -294,7 +294,7 @@ describe('FulfilmentDialog · summary and footer (E10–E12)', () => {
     vi.spyOn(api, 'getFulfilment').mockResolvedValue({ ...STATE, closes_to_stock: true });
     render(<FulfilmentDialog order={{ ...REF, customer_name: null }} onClose={() => {}} />);
     await screen.findByTestId('fulfil-line-7');
-    expect(screen.getByRole('dialog')).toHaveTextContent('No customer — nothing is issued');
+    expect(screen.getByRole('dialog')).toHaveTextContent('No customer – nothing is issued');
     expect(screen.queryByRole('columnheader', { name: 'Issue now' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Recipient name')).not.toBeInTheDocument();
   });
@@ -325,8 +325,8 @@ describe('FulfilmentDialog · refusal and retry (E13, R04)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Read again' })).toHaveFocus());
     fireEvent.click(await screen.findByRole('button', { name: 'Read again' }));
     await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
-    expect(await screen.findByText('Stock changed — the numbers are limited to the new bounds.')).toBeInTheDocument();
-    expect(screen.getByLabelText('Receive printed — Diffuser')).toHaveValue(1);
+    expect(await screen.findByText('Stock changed – the numbers are limited to the new bounds.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Receive printed – Diffuser')).toHaveValue(1);
     expect(submitButton()).toBeEnabled();
     // …and a state read afresh puts it back on the button that can send again.
     await waitFor(() => expect(submitButton()).toHaveFocus());
@@ -361,7 +361,7 @@ describe('FulfilmentDialog · refusal and retry (E13, R04)', () => {
     await act(async () => finishStale(wide));
     // The re-read is a request of its own, started after the refusal.
     await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
-    await waitFor(() => expect(screen.getByLabelText('Receive printed — Diffuser')).toHaveValue(1));
+    await waitFor(() => expect(screen.getByLabelText('Receive printed – Diffuser')).toHaveValue(1));
     expect(submitButton()).toBeEnabled();
   });
 
@@ -370,7 +370,7 @@ describe('FulfilmentDialog · refusal and retry (E13, R04)', () => {
     // The state read after the refusal has a line it did not have before.
     const after: FulfilmentState = { ...STATE, lines: [STATE.lines[0], product({ line_id: 11, can_receive: 3, held: 0 })] };
     vi.spyOn(api, 'getFulfilment').mockResolvedValueOnce(first).mockResolvedValue(after);
-    vi.spyOn(api, 'fulfilOrder').mockRejectedValue(new ApiError('The order changed while this was being saved — try again', 409));
+    vi.spyOn(api, 'fulfilOrder').mockRejectedValue(new ApiError('The order changed while this was being saved – try again', 409));
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
     await screen.findByTestId('fulfil-line-7');
     fireEvent.change(screen.getByLabelText('Recipient name'), { target: { value: 'Olena' } });
@@ -400,7 +400,7 @@ describe('FulfilmentDialog · refusal and retry (E13, R04)', () => {
         <FulfilmentDialog order={REF} onClose={() => {}} />
       </>,
     );
-    const receive = await screen.findByLabelText('Receive printed — Diffuser');
+    const receive = await screen.findByLabelText('Receive printed – Diffuser');
     expect(receive).toHaveValue(10);
     await act(async () => {
       await grabbed.client?.invalidateQueries({ queryKey: ['project-fulfilment', 5] });
@@ -420,7 +420,7 @@ describe('FulfilmentDialog · first focus and success (E14–E16)', () => {
     render(<FulfilmentDialog order={REF} onClose={() => {}} />);
     const line = await screen.findByTestId('fulfil-line-7');
     // Line 7 has nothing to assemble — its first number is «Receive printed».
-    await waitFor(() => expect(document.activeElement).toBe(within(line).getByLabelText('Receive printed — Diffuser (Colour: white)')));
+    await waitFor(() => expect(document.activeElement).toBe(within(line).getByLabelText('Receive printed – Diffuser (Colour: white)')));
   });
 
   it('puts the first focus on «Cancel» when the table has no number to type (E16)', async () => {

@@ -15,7 +15,7 @@ describe('listState', () => {
   it('keeps its own rows when a background re-read of the same key fails', () => {
     expect(listState({ data: page(3), isError: true, isPlaceholderData: false })).toBe('refresh-failed');
   });
-  it('fails without rows when a new key fails — keepPreviousData drops the old page', () => {
+  it('fails without rows when a new key fails – keepPreviousData drops the old page', () => {
     expect(listState({ data: undefined, isError: true, isPlaceholderData: false })).toBe('failed');
   });
   it('is empty only for an answer with no rows', () => {
@@ -26,10 +26,10 @@ describe('listState', () => {
 
 // WS-13 E8 C11: a figure of the answer is a number only from THIS key's answer.
 describe('listFigure', () => {
-  it('waits with «…», fails with «—», and says 0 only from an answer', () => {
+  it('waits with «…», fails with «–», and says 0 only from an answer', () => {
     expect(listFigure('loading', 0)).toBe('…');
     expect(listFigure('transition', 12)).toBe('…');
-    expect(listFigure('failed', 0)).toBe('—');
+    expect(listFigure('failed', 0)).toBe('–');
     expect(listFigure('refresh-failed', 12)).toBe('12');
     expect(listFigure('empty', 0)).toBe('0');
     expect(listFigure('data', 7)).toBe('7');

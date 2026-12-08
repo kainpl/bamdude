@@ -80,7 +80,7 @@ describe('what splits a group', () => {
     expect(groupSelection([file(1), other], [1, 2])).toHaveLength(2);
   });
 
-  it('⚠️ a different COLOUR does not — that is half the benefit', () => {
+  it('⚠️ a different COLOUR does not – that is half the benefit', () => {
     // Colour never reaches this function; two plates differing only by colour
     // arrive with identical filament_types and must not split.
     const red = file(1, { plates: [{ index: 1, filament_types: ['PETG'], bed_type: null }] });
@@ -96,7 +96,7 @@ describe('what splits a group', () => {
 });
 
 describe('a file that cannot be grouped', () => {
-  it('⚠️ never joins a neighbour — an unknown answer is not a matching one', () => {
+  it('⚠️ never joins a neighbour – an unknown answer is not a matching one', () => {
     const unsliced = file(2, {
       sliced_for_model: null,
       nozzle_diameter: null,
@@ -114,7 +114,7 @@ describe('a file that cannot be grouped', () => {
   // [null, null, [], null] and merge — one dialog answering for two files
   // nothing is known about. The case above cannot catch it: its groupable
   // neighbour has a different key either way.
-  it('⚠️ nor another ungroupable file — two unknowns are not one answer', () => {
+  it('⚠️ nor another ungroupable file – two unknowns are not one answer', () => {
     const blank = {
       sliced_for_model: null,
       nozzle_diameter: null,

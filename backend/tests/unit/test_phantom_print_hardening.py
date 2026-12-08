@@ -293,7 +293,7 @@ class TestBusyPrinterSeedingFromPrintingItems:
         busy = {pid for (pid,) in result.all() if pid is not None}
 
         assert busy == {printer1.id, printer3.id}, (
-            f"Expected printer1 (batch) + printer3 (external, no item); got {busy}. Printer2 is idle — must not appear."
+            f"Expected printer1 (batch) + printer3 (external, no item); got {busy}. Printer2 is idle – must not appear."
         )
 
     @pytest.mark.asyncio

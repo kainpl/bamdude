@@ -207,7 +207,7 @@ async def test_assemble_two_files_for_one_printer(async_client, db_session, farm
 
     (made,) = await _assembled_files(db_session)
     assert made.id == printer["files"][0]["library_file_id"] and made.folder_id == farm["folder_id"]
-    assert made.filename.startswith("jar — ") and made.filename.endswith(".3mf")
+    assert made.filename.startswith("jar – ") and made.filename.endswith(".3mf")
     assert made.file_metadata["assembled"] is True
     detail = (await async_client.get(f"{API}/library/files/{made.id}")).json()
     assert detail["can_relayout"] is True and detail["source_type"] == "assembled"

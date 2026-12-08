@@ -136,7 +136,7 @@ beforeEach(() => {
 });
 afterEach(() => localStorage.clear());
 
-describe('SliceModal — the farm filters start off', () => {
+describe('SliceModal – the farm filters start off', () => {
   it('lists every preset and asks nothing about the farm', async () => {
     serve();
     open();
@@ -149,7 +149,7 @@ describe('SliceModal — the farm filters start off', () => {
   });
 });
 
-describe('SliceModal — only printers that are online', () => {
+describe('SliceModal – only printers that are online', () => {
   it.each([
     { source: 'mine', personal: A1, builtin: H2D, visible: [A1, H2D] },
     { source: 'builtin', personal: H2D, builtin: A1, visible: [H2D] },
@@ -243,7 +243,7 @@ describe('SliceModal — only printers that are online', () => {
   });
 });
 
-describe('SliceModal — only filaments that are loaded', () => {
+describe('SliceModal – only filaments that are loaded', () => {
   it('keeps the presets of the loaded family and the chosen one', async () => {
     serve();
     open();

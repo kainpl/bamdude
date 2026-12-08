@@ -121,14 +121,14 @@ def _plug_line(lang: str, name: str, kind: str, is_main: bool, reading: PlugRead
     watts = _watts(reading)
     if watts is not None:
         parts.append(f"{_number(watts)} {t(lang, NS, 'power.unit_w')}")
-    return f"{icon} {escape_md(name)} · {escape_md(' · '.join(parts) or '—')}"
+    return f"{icon} {escape_md(name)} · {escape_md(' · '.join(parts) or '–')}"
 
 
 def _sensor_line(lang: str, line: SensorLine) -> str:
     if line.value is not None:
         shown = f"{_number(line.value)} {line.unit}" if line.unit else _number(line.value)
     else:
-        shown = line.text or "—"
+        shown = line.text or "–"
     text = f"{_SENSOR_ICONS.get(line.kind, _SENSOR_ICON)} {line.name}: {shown}"
     if line.alarm:
         text += " ⚠️"
@@ -178,7 +178,7 @@ async def render_power_screen(
         *(_read(plug_id) if kind in ("switch", "monitor") else _no_read() for plug_id, _n, kind, _m in rows)
     )
 
-    lines = [f"\U0001f50c *{escape_md(printer['name'])}* — {escape_md(t(lang, NS, 'power.title'))}"]
+    lines = [f"\U0001f50c *{escape_md(printer['name'])}* – {escape_md(t(lang, NS, 'power.title'))}"]
     buttons: list[list[InlineKeyboardButton]] = []
     for (plug_id, name, kind, is_main), reading in zip(rows, readings, strict=True):
         lines.append(_plug_line(lang, name, kind, is_main, reading))
@@ -205,11 +205,11 @@ async def render_power_screen(
 
 def _summary_text(lang: str, summary: PowerSummary) -> str:
     if not summary.fresh:
-        return "—"
+        return "–"
     parts = [summary.state] if summary.state in ("ON", "OFF") else []
     if summary.watts is not None:
         parts.append(f"{_number(summary.watts)} {t(lang, NS, 'power.unit_w')}")
-    return " · ".join(parts) or "—"
+    return " · ".join(parts) or "–"
 
 
 async def card_power_parts(

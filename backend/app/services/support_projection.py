@@ -128,7 +128,7 @@ def project_for_issue(info: dict, budget_chars: int = ISSUE_PACK_BUDGET) -> tupl
                 notes.append(note)
                 continue
 
-        marker = f"omitted: {_size(value):,} chars, over the issue budget — see the support bundle ZIP"
+        marker = f"omitted: {_size(value):,} chars, over the issue budget – see the support bundle ZIP"
         out[key] = marker
         spent += len(marker) + len(key) + _KEY_OVERHEAD
         notes.append(f"{key}: omitted ({_size(value):,} chars over budget)")
@@ -146,7 +146,7 @@ def project_for_issue(info: dict, budget_chars: int = ISSUE_PACK_BUDGET) -> tupl
             default=None,
         )
         if largest is None:
-            return {"_truncated": "the whole pack was over the issue budget — see the support bundle ZIP"}, [
+            return {"_truncated": "the whole pack was over the issue budget – see the support bundle ZIP"}, [
                 *notes,
                 "everything: omitted, the budget was too small for any section",
             ]
@@ -165,7 +165,7 @@ def project_for_issue(info: dict, budget_chars: int = ISSUE_PACK_BUDGET) -> tupl
             continue
 
         notes.append(f"{largest}: omitted ({_size(value):,} chars over budget)")
-        out[largest] = "omitted: over the issue budget — see the support bundle ZIP"
+        out[largest] = "omitted: over the issue budget – see the support bundle ZIP"
 
     for key in sorted(trimmed_further):
         notes.append(f"{key}: shortened further to fit the measured size of the pack")

@@ -713,7 +713,7 @@ async def test_reread_keeps_the_operators_values_and_replaces_only_this_files_im
     pid = (await committing_client.post("/api/v1/products/", json={"name": "Lamp", "designer": "Me"})).json()["id"]
     assert (
         await committing_client.put(f"/api/v1/products/{pid}/files", json={"library_file_ids": [file_id]})
-    ).status_code == 200, "linking a file does NOT auto-fill — the page offers a re-read"
+    ).status_code == 200, "linking a file does NOT auto-fill – the page offers a re-read"
     linked = (await committing_client.get(f"/api/v1/products/{pid}")).json()
     assert linked["license"] is None and linked["attachments"] == []
 

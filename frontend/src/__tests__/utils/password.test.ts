@@ -25,7 +25,7 @@ describe('checkPasswordComplexity', () => {
     expect(checkPasswordComplexity('Ab1')).toBe('settings.toast.passwordTooShort');
   });
 
-  it('reports the reporter exact case — 8-digit all-numeric — as missing uppercase', () => {
+  it('reports the reporter exact case – 8-digit all-numeric – as missing uppercase', () => {
     // Upstream #1303 reporter typed "12345678" — long enough but no letters.
     expect(checkPasswordComplexity('12345678')).toBe('settings.toast.passwordNeedsUppercase');
   });

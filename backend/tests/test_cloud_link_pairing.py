@@ -106,7 +106,7 @@ async def test_a_code_the_portal_accepts_becomes_a_stored_credential(db_session:
             "instance_name": socket.gethostname(),
             "bamdude_version": APP_VERSION,
         }
-    ], "the portal is told who we are and what we run — version from the constant, never a literal"
+    ], "the portal is told who we are and what we run – version from the constant, never a literal"
 
 
 async def test_pairing_is_recorded_in_the_audit_without_the_secret(db_session: AsyncSession, portal):
@@ -353,4 +353,4 @@ async def test_a_malformed_code_is_refused_without_touching_the_network(db_sessi
     with pytest.raises(PairingError) as ei:
         await pair(db_session, typed)
     assert ei.value.code == "bad_format"
-    assert hits == [], f"{typed!r} reached the portal — the format gate is not first"
+    assert hits == [], f"{typed!r} reached the portal – the format gate is not first"

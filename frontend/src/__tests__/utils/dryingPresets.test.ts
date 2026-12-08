@@ -61,7 +61,7 @@ describe('resolving a tray material', () => {
     expect(resolveDryingPresetKey('pla basic', PRESETS)).toBe('PLA');
   });
 
-  it('falls back to PLA — deliberately the coolest row', () => {
+  it('falls back to PLA – deliberately the coolest row', () => {
     // ⚠️ Under-drying an exotic filament wastes a cycle. Defaulting to PA's
     // 85 °C would deform a PLA spool.
     expect(resolveDryingPresetKey('SOMETHING-NEW', PRESETS)).toBe('PLA');

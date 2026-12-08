@@ -49,8 +49,8 @@ export function QueueLeftoversPanel() {
   const describe = (item: QueueLeftover) => item.kind === 'orphan_assignment'
     ? t('queueLeftovers.orphan', { id: item.auto_item_id })
     : t('queueLeftovers.finishedRow', {
-      printer: item.printer_name ?? '—', name: item.name ?? `#${item.item_id}`,
-      when: item.completed_at ? formatDateTime(item.completed_at) : '—',
+      printer: item.printer_name ?? '–', name: item.name ?? `#${item.item_id}`,
+      when: item.completed_at ? formatDateTime(item.completed_at) : '–',
     });
   return <section id="queue-leftovers" aria-label={t('queueLeftovers.title')}>
     <Card className="p-4 space-y-4">

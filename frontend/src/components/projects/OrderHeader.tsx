@@ -132,7 +132,7 @@ export function OrderHeader({
               {t('orders.header.due', {
                 date: order.due_date
                   ? formatCalendarDate(order.due_date, { day: 'numeric', month: 'short' }, settings?.date_format)
-                  : '—',
+                  : '–',
               })}
               {overdue && ` · ${t('orders.header.overdue')}`}
             </span>
@@ -156,7 +156,7 @@ export function OrderHeader({
                   </b>
                 ) : (
                   <span data-testid="order-margin" data-hint={t('orders.header.marginUnknown')}>
-                    —<span className="sr-only"> ({t('orders.header.marginUnknown')})</span>
+                    –<span className="sr-only"> ({t('orders.header.marginUnknown')})</span>
                   </span>
                 )}
               </span>

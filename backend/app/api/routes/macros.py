@@ -26,7 +26,7 @@ MACRO_EVENTS = {
     "swap_mode_start": "Swap Mode - Start Sequence",
     "swap_mode_change_table": "Swap Mode - Change Table",
     "print_started": "Print Started (gcode_state → RUNNING)",
-    "print_finished": "Print Finished (terminal status — completed/failed/cancelled)",
+    "print_finished": "Print Finished (terminal status – completed/failed/cancelled)",
     "layer_reached": "Layer Reached (print crosses a chosen layer)",
 }
 
@@ -154,7 +154,7 @@ def _validate_macro_action(
         raise HTTPException(
             400,
             f"mqtt_action '{action.id}' needs a parameter, one of "
-            f"{[c.value for c in action.param.choices]} — got {param!r}",
+            f"{[c.value for c in action.param.choices]} – got {param!r}",
         )
     return action.id, param
 

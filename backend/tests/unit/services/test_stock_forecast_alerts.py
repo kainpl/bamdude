@@ -376,7 +376,7 @@ class TestTheDeliberateBehaviorChanges:
         ):
             await StockForecastAlerts().tick()
 
-        assert asked.await_count == 1, "the forecast was made — over Spoolman's spools"
+        assert asked.await_count == 1, "the forecast was made – over Spoolman's spools"
         assert breakage.await_count == 0
         assert reorder.await_count == 0
 

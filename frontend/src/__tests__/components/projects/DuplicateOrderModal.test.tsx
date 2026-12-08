@@ -91,7 +91,7 @@ describe('DuplicateOrderModal', () => {
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
     render(<DuplicateOrderModal order={{ ...REF, status: 'completed', due_date: localMidnight(yesterday) }} onClose={() => {}} />);
-    expect(screen.getByRole('dialog')).toHaveTextContent('has passed — change it in the copy');
+    expect(screen.getByRole('dialog')).toHaveTextContent('has passed – change it in the copy');
   });
 
   it('says nothing of a deadline of today', () => {

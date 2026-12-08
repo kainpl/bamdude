@@ -163,7 +163,7 @@ class UnknownPlugTypeError(ValueError):
     """
 
     def __init__(self, plug_type: str | None):
-        super().__init__(f"No smart-plug driver for plug_type {plug_type!r} — add it to get_service_for_plug()")
+        super().__init__(f"No smart-plug driver for plug_type {plug_type!r} – add it to get_service_for_plug()")
         self.plug_type = plug_type
 
 

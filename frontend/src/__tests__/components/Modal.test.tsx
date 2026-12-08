@@ -74,7 +74,7 @@ describe('Modal', () => {
     expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
   });
 
-  it('without a title the X still renders — nothing is Esc-only', () => {
+  it('without a title the X still renders – nothing is Esc-only', () => {
     render(<Modal onClose={vi.fn()}>x</Modal>);
     expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
   });
@@ -431,7 +431,7 @@ describe('Modal', () => {
 
   // ---- the two optional slots (WS-13 E2 R01) ----
 
-  it('without the slots the panel is exactly header, body and footer — no new node for anyone', () => {
+  it('without the slots the panel is exactly header, body and footer – no new node for anyone', () => {
     render(
       <Modal onClose={vi.fn()} title="T" footer={<button>Save</button>}>
         <p>body</p>

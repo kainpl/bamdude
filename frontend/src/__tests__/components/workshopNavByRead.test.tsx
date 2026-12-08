@@ -69,7 +69,7 @@ describe('the Workshop by its four reads', () => {
     }
   });
 
-  it('a customers reader asks no badges — none of them is about customers', async () => {
+  it('a customers reader asks no badges – none of them is about customers', async () => {
     asUser(['customers:read']);
     render(<Layout />);
     await waitFor(() => expect(screen.getByRole('link', { name: /^Customers/ })).toBeInTheDocument());

@@ -17,7 +17,7 @@ export function ProductIdentity({
   variant: 'table' | 'card';
 }) {
   const { t } = useTranslation();
-  const sku = product.sku || '—';
+  const sku = product.sku || '–';
   const text =
     variant === 'card'
       ? [product.code, sku, product.version].filter(Boolean).join(' · ')

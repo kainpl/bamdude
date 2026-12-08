@@ -228,7 +228,7 @@ def _format_sidecar_error(response: httpx.Response) -> str:
         message = (payload.get("message") or "").strip()
         details = (payload.get("details") or "").strip()
         if message and details:
-            return f"{message} — {details}"[:500]
+            return f"{message} – {details}"[:500]
         if message or details:
             return (message or details)[:500]
         for key in ("error", "detail"):
@@ -390,7 +390,7 @@ def _upload_size_rejection(response: httpx.Response, model_size_bytes: int | Non
     # those are the ones that look like they should apply.
     common = (
         f"The slicer sidecar refused the {size}model file as too large. The limit lives inside "
-        "the sidecar container, so it is neither a BamDude setting nor a reverse-proxy one — "
+        "the sidecar container, so it is neither a BamDude setting nor a reverse-proxy one – "
         "raising 'client_max_body_size' or a proxy body limit will not change it."
     )
 
@@ -400,7 +400,7 @@ def _upload_size_rejection(response: httpx.Response, model_size_bytes: int | Non
             f"the service. Sidecar said: {detail}"
         )
     return (
-        f"{common} This sidecar image predates the reachable cap — rebuild it with "
+        f"{common} This sidecar image predates the reachable cap – rebuild it with "
         "'cd slicer-api/ && docker compose --profile all build && docker compose --profile all "
         f"up -d', which adds MAX_MODEL_UPLOAD_MB for going higher. Sidecar said: {detail}"
     )
@@ -475,7 +475,7 @@ def _handle_slice_response(
         # that actually has the setting, or the user tunes the wrong one.
         raise SlicerInputError(
             "The slice request was rejected as too large (HTTP 413). A reverse proxy "
-            "in front of the slicer sidecar is capping the request body — raise "
+            "in front of the slicer sidecar is capping the request body – raise "
             "'client_max_body_size' (nginx/SWAG) or the equivalent on the proxy that "
             "sits directly in front of the sidecar, then reload it. If the sidecar is "
             "behind Cloudflare, note its request-size cap."
@@ -494,7 +494,7 @@ def _handle_slice_response(
             f"Slicer sidecar returned HTTP {response.status_code} but the body is not a valid "
             f"3MF ({len(content)} bytes). This usually means a misconfigured sidecar, an "
             f"OrcaSlicer/BambuStudio CLI crash producing no output, or a reverse proxy returning "
-            f"an error page or truncating the response — verify the sidecar URL and any proxy in "
+            f"an error page or truncating the response – verify the sidecar URL and any proxy in "
             f"front of it." + (f" Body: {detail}" if detail else "")
         )
 

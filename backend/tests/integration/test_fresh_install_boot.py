@@ -91,7 +91,7 @@ def test_fresh_sqlite_install_boots(tmp_path):
     )
 
     assert proc.returncode == 0, (
-        f"a fresh install failed to boot — this is what a new user gets\n"
+        f"a fresh install failed to boot – this is what a new user gets\n"
         f"stdout:\n{proc.stdout}\n\nstderr:\n{proc.stderr}"
     )
 

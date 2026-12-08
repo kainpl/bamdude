@@ -93,7 +93,7 @@ def classify_backup_dir_error(exc: OSError, backup_dir: Path) -> dict:
                 "message": (
                     f"{backup_dir} is read-only for the BamDude service. Its systemd unit runs with "
                     "ProtectSystem=strict, which makes every path outside the install, data and log "
-                    f"directories read-only — add ReadWritePaths={backup_dir} to a drop-in "
+                    f"directories read-only – add ReadWritePaths={backup_dir} to a drop-in "
                     f"(sudo systemctl edit {unit}) and restart. If the path is on a network share, also "
                     "confirm the share itself is not mounted read-only."
                 ),

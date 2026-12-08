@@ -1424,13 +1424,13 @@ class SpoolGroupPage(BaseModel):
 async def list_spools(
     request: Request,
     include_archived: bool = False,
-    archived: str | None = Query(None, description="'active' or 'archived' — paged mode only"),
+    archived: str | None = Query(None, description="'active' or 'archived' – paged mode only"),
     usage: str | None = Query(None, description="'used', 'new', or 'lowstock'"),
     material: str | None = Query(None),
     brand: str | None = Query(None),
     colors: list[str] = Query(
         default_factory=list,
-        description="Raw color_name values (resolved-name matching stays client-side — see facets, task 2)",
+        description="Raw color_name values (resolved-name matching stays client-side – see facets, task 2)",
     ),
     color_rgbas: list[str] = Query(default_factory=list, description="Raw rgba values, paired with a NULL color_name"),
     category: str | None = Query(None, description="Exact match, or '__none__' for uncategorised"),
@@ -1452,7 +1452,7 @@ async def list_spools(
     sort_by: str | None = Query(
         None,
         description=(
-            "<column>_asc|_desc — see inventory_service._spool_sort_columns plus "
+            "<column>_asc|_desc – see inventory_service._spool_sort_columns plus "
             "the special-cased 'display_name', 'location', 'temperature', "
             "'humidity' and 'battery' keys. Condition sorts require "
             "smart_sensors:read. Omitted keeps "
@@ -1466,7 +1466,7 @@ async def list_spools(
         False,
         description=(
             "Paged mode only: rows become GROUPS of similar spools "
-            "(material|subtype|brand|color_name|rgba|label_weight) — "
+            "(material|subtype|brand|color_name|rgba|label_weight) – "
             "see SpoolGroupItem. Requires page; restricts sort_by to the "
             "supported group identity, representative and weight sorts (400 otherwise)."
         ),
@@ -1475,7 +1475,7 @@ async def list_spools(
         False,
         description=(
             "Paged mode only: serialize the full k_profiles array on each "
-            "row (and on grouped representatives) instead of null — the "
+            "row (and on grouped representatives) instead of null – the "
             "cards-view opt-in (task 4). Serialization-only: the rows are "
             "eager-loaded either way."
         ),
@@ -1522,7 +1522,7 @@ async def list_spools(
         if group_similar:
             raise HTTPException(
                 status_code=400,
-                detail="group_similar requires the paged mode — send page (grouped rows only exist in the envelope)",
+                detail="group_similar requires the paged mode – send page (grouped rows only exist in the envelope)",
             )
         spools = await inventory_service.list_spools(db, include_archived=include_archived)
         return [SpoolResponse.model_validate(s) for s in spools]
@@ -1717,14 +1717,14 @@ async def list_spool_ids(
     if len(ids) > _SPOOL_IDS_CAP:
         raise HTTPException(
             status_code=400,
-            detail=f"More than {_SPOOL_IDS_CAP} spools match — narrow the filter before selecting all",
+            detail=f"More than {_SPOOL_IDS_CAP} spools match – narrow the filter before selecting all",
         )
     return SpoolIdsResponse(ids=ids)
 
 
 @router.get("/spools/facets", response_model=SpoolFacetsResponse)
 async def spool_facets(
-    archived: str | None = Query(None, description="'active' or 'archived' — scope the facets to one tab"),
+    archived: str | None = Query(None, description="'active' or 'archived' – scope the facets to one tab"),
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_READ),
 ) -> SpoolFacetsResponse:
@@ -3663,13 +3663,13 @@ async def get_all_usage_history(
         description="Printer id, or '__none__' for rows recorded against no printer",
     ),
     spool_id: int | None = Query(None, description="Paged mode only"),
-    status: list[str] = Query(default_factory=list, description="Paged mode only; repeatable — any of them matches"),
+    status: list[str] = Query(default_factory=list, description="Paged mode only; repeatable – any of them matches"),
     material: str | None = Query(None, description="Paged mode only"),
     brand: str | None = Query(None, description="Paged mode only"),
     archived: str | None = Query(
         None,
         pattern="^(active|archived)$",
-        description="Paged mode only; the SPOOL's state. Omitted means BOTH — the default here, unlike /spools",
+        description="Paged mode only; the SPOOL's state. Omitted means BOTH – the default here, unlike /spools",
     ),
     assigned: str | None = Query(
         None,
@@ -3682,7 +3682,7 @@ async def get_all_usage_history(
     sort_by: str | None = Query(
         None,
         description=(
-            "<column>_asc|_desc — see spool_usage_service._usage_sort_columns "
+            "<column>_asc|_desc – see spool_usage_service._usage_sort_columns "
             "plus the composite 'spool' key. Omitted keeps newest-first."
         ),
     ),
@@ -4408,7 +4408,7 @@ def _forecast_sort_rows(
         raise HTTPException(
             status_code=400,
             detail=(
-                "Unsupported sort_by — expected <key>_asc|_desc with key one of: "
+                "Unsupported sort_by – expected <key>_asc|_desc with key one of: "
                 + ", ".join(sorted(_FORECAST_SORT_KEYS))
             ),
         )
@@ -4498,7 +4498,7 @@ async def get_inventory_forecast(
 
 @router.get("/forecast/chart", response_model=ForecastChartResponse)
 async def get_inventory_forecast_chart(
-    days: int = Query(30, description="7, 30 or 180 — the client's chart timeframes"),
+    days: int = Query(30, description="7, 30 or 180 – the client's chart timeframes"),
     db: AsyncSession = Depends(get_db),
     _: User | None = RequireAnyPermission(Permission.INVENTORY_READ, Permission.INVENTORY_FORECAST_READ),
 ) -> ForecastChartResponse:

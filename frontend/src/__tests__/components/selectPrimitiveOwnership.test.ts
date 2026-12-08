@@ -70,14 +70,14 @@ describe('one Select primitive', () => {
     const offenders: string[] = [];
     for (const [rel, lines] of found) {
       const allowed = ALLOWLIST[rel];
-      if (!allowed) offenders.push(`${rel}:${lines.join(',')} — use <Select> (components/Select.tsx)`);
+      if (!allowed) offenders.push(`${rel}:${lines.join(',')} – use <Select> (components/Select.tsx)`);
       else if (lines.length !== allowed.count)
         offenders.push(`${rel} has ${lines.length} native <select> (lines ${lines.join(',')}), allowlist says ${allowed.count}`);
     }
     expect(offenders).toEqual([]);
   });
 
-  it('keeps no stale allowlist entry — a migrated file leaves the list', () => {
+  it('keeps no stale allowlist entry – a migrated file leaves the list', () => {
     const stale = Object.keys(ALLOWLIST).filter((rel) => !found.has(rel));
     expect(stale).toEqual([]);
   });

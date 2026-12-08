@@ -244,12 +244,12 @@ def validate_portal_url(url: str) -> str:
 
     parsed = urlparse(candidate)
     if not parsed.scheme or not parsed.netloc:
-        raise ValueError(f"Portal URL must be absolute, with a scheme and a host — got {candidate!r}")
+        raise ValueError(f"Portal URL must be absolute, with a scheme and a host – got {candidate!r}")
 
     host = (parsed.hostname or "").lower()
     if host not in LOOPBACK_HOSTS and parsed.scheme not in PUBLIC_SCHEMES:
         raise ValueError(
-            f"Portal URL must use https:// or wss:// — got {parsed.scheme!r}. "
+            f"Portal URL must use https:// or wss:// – got {parsed.scheme!r}. "
             "Plain http is accepted only for a portal on this machine "
             f"({', '.join(sorted(LOOPBACK_HOSTS))})."
         )

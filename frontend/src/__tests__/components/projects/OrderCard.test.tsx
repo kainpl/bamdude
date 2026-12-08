@@ -124,7 +124,7 @@ describe('OrderCard (WS-13 E7 E)', () => {
   it('a closed card carries its own status and no estimate', () => {
     card({ ...base, status: 'completed', stage: 'done' }, { kind: 'closed' });
     expect(screen.getByText('Done')).toBeInTheDocument();
-    expect(screen.getByTestId('order-1-ready-value')).toHaveTextContent('—');
+    expect(screen.getByTestId('order-1-ready-value')).toHaveTextContent('–');
   });
 
   describe('actions menu', () => {

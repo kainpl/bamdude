@@ -194,7 +194,7 @@ export function PlanRow({
           {row.useful.length > 0 ? (
             <PartCounts parts={row.useful} format={(u) => `${u.name} × ${u.count}`} separator=", " />
           ) : (
-            '—'
+            '–'
           )}
         </td>
 
@@ -246,9 +246,9 @@ export function PlanRow({
           className={`${CELL} text-xs text-bambu-gray tabular-nums whitespace-nowrap`}
           data-testid={`plan-row-${lineId}-${row.plate_id}-figures`}
         >
-          <span className="block">{figures.seconds == null ? '—' : formatDuration(figures.seconds)}</span>
+          <span className="block">{figures.seconds == null ? '–' : formatDuration(figures.seconds)}</span>
           <span className="block">
-            {figures.hasGrams ? t('orders.plan.row.grams', { grams: figures.grams.toFixed(1) }) : '—'}
+            {figures.hasGrams ? t('orders.plan.row.grams', { grams: figures.grams.toFixed(1) }) : '–'}
           </span>
           {showCost && figures.cost != null && <span className="block">{formatMoney(figures.cost, currency)}</span>}
         </td>
@@ -405,7 +405,7 @@ export function PlanRow({
                           <span className={MODEL_CHIP}>{option.printer_model}</span>
                         </>
                       )}
-                      {` — ${proposal[option.plate_id] ?? 0}`}
+                      {` – ${proposal[option.plate_id] ?? 0}`}
                     </span>
                   ))}
               {canQueue && proposal != null && (

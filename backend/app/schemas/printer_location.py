@@ -77,5 +77,5 @@ def reject_legacy_key(values, legacy: str, replacement: str):
     at the last step. Refusing it says which field to use instead.
     """
     if isinstance(values, dict) and legacy in values:
-        raise ValueError(f"'{legacy}' is no longer accepted — send '{replacement}' instead.")
+        raise ValueError(f"'{legacy}' is no longer accepted – send '{replacement}' instead.")
     return values

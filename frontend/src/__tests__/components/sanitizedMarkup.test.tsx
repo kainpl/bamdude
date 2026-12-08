@@ -111,7 +111,7 @@ describe('sanitized markup', () => {
   it.each([
     ['description', { description: HOSTILE }],
     ['profile description', { description: null, profile_title: '0.20 Standard', profile_description: HOSTILE }],
-  ])("an archive's model card keeps its markup and drops what runs — %s", async (_field, fields) => {
+  ])("an archive's model card keeps its markup and drops what runs – %s", async (_field, fields) => {
     vi.spyOn(api, 'getArchiveProjectPage').mockResolvedValue({
       ...card,
       ...fields,
@@ -127,7 +127,7 @@ describe('sanitized markup', () => {
   it.each([
     ['description', { description: HOSTILE }],
     ['profile description', { description: null, profile_title: '0.20 Standard', profile_description: HOSTILE }],
-  ])("a library file's model card keeps its markup and drops what runs — %s", async (_field, fields) => {
+  ])("a library file's model card keeps its markup and drops what runs – %s", async (_field, fields) => {
     vi.spyOn(api, 'getLibraryFileCard').mockResolvedValue({
       ...card,
       ...fields,

@@ -32,8 +32,8 @@ _PLATE_GCODE = """; HEADER_BLOCK_START
 ; machine_start_gcode = G28\\nM970.3 Q1\\n; do not patch this
 M104 S220
 G28
-M970.3 P1 ; vibration check — should get commented
-M970 P0 ; older variant — should get commented
+M970.3 P1 ; vibration check – should get commented
+M970 P0 ; older variant – should get commented
 ; MACHINE_START_GCODE_END
 G1 X10 Y10 F3000
 """

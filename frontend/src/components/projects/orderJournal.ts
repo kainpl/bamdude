@@ -36,7 +36,7 @@ const isJournalKind = (kind: string): kind is JournalKind => (ORDER_JOURNAL_KIND
 const text = (value: unknown): string => (value == null ? '' : String(value));
 
 /** A name snapshot for a sentence — «—» when the thing named is gone (e.g. a deleted product). */
-const named = (value: unknown): string => text(value) || '—';
+const named = (value: unknown): string => text(value) || '–';
 
 /** Field codes («name», «due_date») in the reader's language, joined. */
 function fieldList(fields: unknown, t: TFunction): string {

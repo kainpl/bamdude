@@ -197,7 +197,7 @@ def test_parser_extrusion_cali_get_populates_history(mqtt_client):
             "filaments": [
                 {
                     "cali_idx": 0,
-                    "name": "PLA — PA 0.04",
+                    "name": "PLA – PA 0.04",
                     "filament_id": "GFG00",
                     "setting_id": "GFG00_60@BBL",
                     "nozzle_diameter": "0.4",

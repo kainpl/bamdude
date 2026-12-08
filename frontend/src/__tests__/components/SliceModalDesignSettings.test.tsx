@@ -14,7 +14,7 @@ import { describe, it, expect } from 'vitest';
 
 import modalSource from '../../components/SliceModal.tsx?raw';
 
-describe('SliceModal — the file\'s own settings', () => {
+describe('SliceModal – the file\'s own settings', () => {
   it('hands the panel the offered settings and which of them are on', () => {
     const panel = modalSource.slice(modalSource.indexOf('<SlicerSettingsPanel'));
     const props = panel.slice(0, panel.indexOf('/>'));

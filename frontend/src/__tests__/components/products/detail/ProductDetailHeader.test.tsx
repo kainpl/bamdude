@@ -127,7 +127,7 @@ describe('ProductDetailHeader', () => {
     expect(onReread).toHaveBeenCalledTimes(1);
   });
 
-  it('B02 a reader: no «Edit», no «Add to order», no «Re-read…» — «Export ZIP» stays', async () => {
+  it('B02 a reader: no «Edit», no «Add to order», no «Re-read…» – «Export ZIP» stays', async () => {
     asReader();
     const me = vi.spyOn(api, 'getCurrentUser');
     mount();

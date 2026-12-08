@@ -32,7 +32,7 @@ function layout(name: string): TrayLayout {
   };
 }
 
-describe('trayIds — the shared table', () => {
+describe('trayIds – the shared table', () => {
   it.each(cases.global)('global id of ($ams, $slot, type $type) is $global', ({ ams, slot, type, global }) => {
     expect(globalTrayId(ams, slot, type)).toBe(global);
   });
@@ -80,7 +80,7 @@ describe('amsHelpers delegate to trayIds', () => {
   });
 });
 
-describe('trayIds — tray_now 255 on a direct rack (N01 stage B)', () => {
+describe('trayIds – tray_now 255 on a direct rack (N01 stage B)', () => {
   const h3c = { ams: [{ id: 32, ams_type: 6 }], direct_rack: true, rack_size: 9 };
 
   it('255 is the PrintTool 1 input only when the snow said so', () => {

@@ -67,7 +67,7 @@ async function card(): Promise<HTMLElement> {
 
 const file = () => new File(['PK'], 'part.gcode.3mf', { type: 'application/octet-stream' });
 
-describe('PrintersPage — a file dropped on a busy printer is queued', () => {
+describe('PrintersPage – a file dropped on a busy printer is queued', () => {
   beforeEach(() => {
     uploads.length = 0;
   });

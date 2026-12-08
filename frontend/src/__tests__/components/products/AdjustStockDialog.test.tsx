@@ -82,7 +82,7 @@ describe('AdjustStockDialog', () => {
     expect(save()).toBeEnabled();
     fireEvent.change(screen.getByLabelText(/^Change/), { target: { value: '-6' } });
     expect(screen.getByTestId('stock-adjust-projection')).toHaveTextContent(
-      'Now 5 → will be -1 — below zero — the stock cannot be negative',
+      'Now 5 → will be -1 – below zero – the stock cannot be negative',
     );
     expect(save()).toBeDisabled();
   });
@@ -123,7 +123,7 @@ describe('AdjustStockDialog', () => {
       expect(screen.getByLabelText('Part')).toHaveValue('1');
     });
 
-    it('a shelf the page read a moment ago — fresh by the app’s minute of staleTime — is still read on opening', async () => {
+    it('a shelf the page read a moment ago – fresh by the app’s minute of staleTime – is still read on opening', async () => {
       // utils/appQueryClient keeps every query fresh for a minute: mounting alone would not read it.
       const read = vi.spyOn(api, 'getProductStock').mockResolvedValue(shelf(5));
       mountOverCache(shelf(0), 1, 60_000);
@@ -143,7 +143,7 @@ describe('AdjustStockDialog', () => {
       expect(screen.queryByText(/Now 10/)).not.toBeInTheDocument();
       await act(async () => read.answer(shelf(4)));
       expect(
-        await screen.findByText('Now 4 → will be -4 — below zero — the stock cannot be negative'),
+        await screen.findByText('Now 4 → will be -4 – below zero – the stock cannot be negative'),
       ).toBeInTheDocument();
       expect(save()).toBeDisabled();
     });
@@ -193,7 +193,7 @@ describe('AdjustStockDialog', () => {
     vi.spyOn(api, 'getProductStock').mockResolvedValue(shelf(5));
     render(<AdjustStockDialog productId={5} productName="Flask kit" onClose={noop} />);
     await screen.findByRole('option', { name: 'Lid (on the shelf 5)' });
-    expect(screen.getByLabelText('Why')).toHaveAccessibleDescription('Give the reason — it goes into the journal.');
+    expect(screen.getByLabelText('Why')).toHaveAccessibleDescription('Give the reason – it goes into the journal.');
     expect(save()).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Why'), { target: { value: 'counted' } });
     fireEvent.change(screen.getByLabelText(/^Change/), { target: { value: '0' } });
@@ -214,14 +214,14 @@ describe('AdjustStockDialog', () => {
     fireEvent.click(save());
     expect(await screen.findByRole('alert')).toHaveTextContent('Lid holds 4; stock never goes below 0');
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText('Now 4 → will be -4 — below zero — the stock cannot be negative')).toBeInTheDocument();
+    expect(await screen.findByText('Now 4 → will be -4 – below zero – the stock cannot be negative')).toBeInTheDocument();
     expect(screen.getByLabelText(/^Change/)).toHaveValue(-8);
     expect(screen.getByLabelText('Why')).toHaveValue('counted the shelf');
     expect(screen.getByLabelText('Part')).toHaveValue('1');
     expect(adjust).toHaveBeenCalledTimes(1);
   });
 
-  it('a chosen part the new read no longer holds is said so — never swapped for another', async () => {
+  it('a chosen part the new read no longer holds is said so – never swapped for another', async () => {
     vi.spyOn(api, 'getProductStock')
       .mockResolvedValueOnce(shelf(10))
       .mockResolvedValueOnce({ ...shelf(0), balances: [shelf(0).balances[1]] } as ProductStock);

@@ -63,7 +63,7 @@ const order = {
   other_archive_ids: [],
 } as never;
 
-describe('orders — OrderModal (409)', () => {
+describe('orders – OrderModal (409)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(api, 'getCustomers').mockResolvedValue([{ id: 2, name: 'ACME', figures: {} }] as never);
@@ -143,7 +143,7 @@ const product = {
   updated_at: '2026-09-01T00:00:00Z',
 } as unknown as Product;
 
-describe('products — ProductCardDialog (422)', () => {
+describe('products – ProductCardDialog (422)', () => {
   const primary = () => screen.getByRole('button', { name: /^save product$/i });
 
   beforeEach(() => {
@@ -206,7 +206,7 @@ const acme: Customer = {
   figures: { projects: 0, active: 0, completed: 0, cancelled: 0, total_price: 0 },
 };
 
-describe('customers — CustomerModal (404)', () => {
+describe('customers – CustomerModal (404)', () => {
   const primary = () => screen.getByRole('button', { name: /^(Save customer|Save anyway|Saving…)$/ });
 
   beforeEach(() => {
@@ -246,7 +246,7 @@ describe('customers — CustomerModal (404)', () => {
 
 // ---------------------------------------------------------------------------- stock
 
-describe('stock — StockMoveDialog, a receipt (409)', () => {
+describe('stock – StockMoveDialog, a receipt (409)', () => {
   const submit = () => screen.getByTestId('stock-move-submit');
   const qty = () => screen.getByLabelText('Quantity, pcs');
 
@@ -262,7 +262,7 @@ describe('stock — StockMoveDialog, a receipt (409)', () => {
   it('says the refusal in its slot, keeps the dialog and the draft, and sends again', async () => {
     const move = vi
       .spyOn(api, 'moveStock')
-      .mockRejectedValueOnce(new ApiError('The position changed — read it again', 409))
+      .mockRejectedValueOnce(new ApiError('The position changed – read it again', 409))
       .mockResolvedValueOnce({ ...pipeItem, moved: true } as never);
     const onClose = vi.fn();
     render(<StockMoveDialog kind="receipt" item={pipeItem} onClose={onClose} />);
@@ -271,7 +271,7 @@ describe('stock — StockMoveDialog, a receipt (409)', () => {
     fireEvent.change(screen.getByLabelText('Basis / note'), { target: { value: 'from the night shift' } });
     fireEvent.click(submit());
 
-    expect(await slot()).toHaveTextContent('The position changed — read it again');
+    expect(await slot()).toHaveTextContent('The position changed – read it again');
     expect(onClose).not.toHaveBeenCalled();
     expect(qty()).toHaveValue(3);
     expect(screen.getByLabelText('Basis / note')).toHaveValue('from the night shift');
@@ -295,7 +295,7 @@ describe('stock — StockMoveDialog, a receipt (409)', () => {
 
 // ---------------------------------------------------------------------------- archives → order
 
-describe('archives → order — BatchAssignOrderModal (403)', () => {
+describe('archives → order – BatchAssignOrderModal (403)', () => {
   const flasks = { id: 5, code: 'OR-0005', name: 'Flasks', status: 'active', customer_name: null, lines: [] };
   const assign = () => screen.getByRole('button', { name: 'Assign' });
 
@@ -349,7 +349,7 @@ describe('archives → order — BatchAssignOrderModal (403)', () => {
 
 // ---------------------------------------------------------------------------- library
 
-describe('library — LinkToProductsModal (404)', () => {
+describe('library – LinkToProductsModal (404)', () => {
   const item = { id: 1, filename: 'clip.gcode.3mf', product_ids: [7] };
   const save = () => screen.getByRole('button', { name: /^save$/i });
 

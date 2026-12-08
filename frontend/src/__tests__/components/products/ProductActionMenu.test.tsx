@@ -69,7 +69,7 @@ function open(over: Partial<ProductListItem> = {}) {
   fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
 }
 
-describe('ProductActionMenu — To order…', () => {
+describe('ProductActionMenu – To order…', () => {
   beforeEach(() => {
     auth.granted = new Set(['orders:update', 'products:update', 'customers:update', 'stock:move', 'stock:adjust']);
   });

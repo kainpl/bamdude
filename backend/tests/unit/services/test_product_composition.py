@@ -302,7 +302,7 @@ async def test_recipes_for_products_reads_every_products_files_in_one_query(db_s
                 (plate.id, file.id, recipe.yield_by_part)
                 for plate, file, recipe in await recipes_for_product(db_session, product)
             ]
-    assert len(singly) == 3, "one per product — that is the shape the batch replaces"
+    assert len(singly) == 3, "one per product – that is the shape the batch replaces"
 
 
 async def test_recipes_for_products_answers_a_plateless_product_without_a_query(db_session, test_engine):

@@ -62,7 +62,7 @@ describe('sortQueues', () => {
     expect(sorted.map((q) => q.printer_name)).toEqual(['Bravo', 'Alpha', 'Charlie']);
   });
 
-  it('orders by the first tag the printer wears, untagged last — the printers page rule', () => {
+  it('orders by the first tag the printer wears, untagged last – the printers page rule', () => {
     const tagged = [
       queue(1, 'Alpha', { printer_tags: [{ id: 2, name: 'Phase 2', color: null }] }),
       queue(2, 'Bravo'),

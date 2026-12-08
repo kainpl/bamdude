@@ -196,7 +196,7 @@ export function PlanPrinterDialog({ row, plate, onClose, onNext }: PlanPrinterDi
                 const name = printer.model ? `${printer.name} (${printer.model})` : printer.name;
                 return (
                   <option key={printer.id} value={printer.id} disabled={closed}>
-                    {closed ? `${name} — ${hiddenLabel}` : name}
+                    {closed ? `${name} – ${hiddenLabel}` : name}
                   </option>
                 );
               })}
@@ -204,7 +204,7 @@ export function PlanPrinterDialog({ row, plate, onClose, onNext }: PlanPrinterDi
           </div>
         )}
         <p className="text-xs leading-[18px] text-bambu-gray">
-          {t('orders.plan.printer.hint', { models: modelNames.join(' / ') || '—' })}
+          {t('orders.plan.printer.hint', { models: modelNames.join(' / ') || '–' })}
         </p>
       </div>
     </WorkshopDialog>

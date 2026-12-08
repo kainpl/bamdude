@@ -44,7 +44,7 @@ describe('readiness', () => {
     expect(readiness(order(), undefined, 'error')).toEqual({ kind: 'error' });
   });
 
-  it('shows no date while the simulation is incomplete — the ready sort does not take one', () => {
+  it('shows no date while the simulation is incomplete – the ready sort does not take one', () => {
     const reasons = [{ code: 'unknown_time', count: 2 }];
     expect(readiness(order(), fc({ eta_complete: false, incomplete_reasons: reasons }), 'data')).toEqual({
       kind: 'partial',

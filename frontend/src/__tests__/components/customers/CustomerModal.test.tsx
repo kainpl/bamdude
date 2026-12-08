@@ -88,7 +88,7 @@ describe('CustomerModal', () => {
       expect(screen.getByRole('dialog', { name: 'Edit customer' })).toHaveAccessibleDescription('CU-0001');
     });
 
-    it('a contact row: name, role, phone · email, city, method · details, × — the inputs capped at their columns', () => {
+    it('a contact row: name, role, phone · email, city, method · details, × – the inputs capped at their columns', () => {
       render(<CustomerModal customer={acme} onClose={() => {}} />);
       const row = screen.getAllByTestId('contact-row')[0];
       for (const label of ['Contact name', 'Role', 'Phone', 'Email', 'City', 'Delivery details']) {
@@ -120,7 +120,7 @@ describe('CustomerModal', () => {
       expect(within(screen.getAllByTestId('contact-row')[2]).queryByText(/^CT-/)).toBeNull();
     });
 
-    it('«Make main» is offered on a filled row below the main one — never on the main row or a blank one (F04)', () => {
+    it('«Make main» is offered on a filled row below the main one – never on the main row or a blank one (F04)', () => {
       render(<CustomerModal onClose={() => {}} />);
       fireEvent.click(screen.getByRole('button', { name: 'Add contact' }));
       fireEvent.click(screen.getByRole('button', { name: 'Add contact' }));
@@ -199,7 +199,7 @@ describe('CustomerModal', () => {
       expect(screen.getByText('Customer created')).toBeInTheDocument();
     });
 
-    it('an empty name is said in the dialog with the cursor back in it — nothing is sent', async () => {
+    it('an empty name is said in the dialog with the cursor back in it – nothing is sent', async () => {
       const create = vi.spyOn(api, 'createCustomer');
       render(<CustomerModal onClose={() => {}} />);
       fireEvent.click(save());
@@ -208,7 +208,7 @@ describe('CustomerModal', () => {
       expect(create).not.toHaveBeenCalled();
     });
 
-    it('a refusal stays in the dialog — never a toast — with the focus on the button that sent it', async () => {
+    it('a refusal stays in the dialog – never a toast – with the focus on the button that sent it', async () => {
       vi.spyOn(api, 'updateCustomer').mockRejectedValue(new ApiError('Delivery method 7 not found', 422));
       const onClose = vi.fn();
       render(<CustomerModal customer={acme} onClose={onClose} />);
@@ -219,7 +219,7 @@ describe('CustomerModal', () => {
       expect(onClose).not.toHaveBeenCalled();
     });
 
-    it('an edit sends only what changed since it opened — a name alone carries no contacts', async () => {
+    it('an edit sends only what changed since it opened – a name alone carries no contacts', async () => {
       const update = vi.spyOn(api, 'updateCustomer').mockResolvedValue(acme);
       const onClose = vi.fn();
       render(<CustomerModal customer={acme} onClose={onClose} />);
@@ -230,7 +230,7 @@ describe('CustomerModal', () => {
       expect(screen.getByText('Customer saved')).toBeInTheDocument();
     });
 
-    it('a changed contact list names the contacts the dialog opened with — a contact added meanwhile stays', async () => {
+    it('a changed contact list names the contacts the dialog opened with – a contact added meanwhile stays', async () => {
       const update = vi.spyOn(api, 'updateCustomer').mockResolvedValue(acme);
       render(<CustomerModal customer={acme} onClose={() => {}} />);
       // Olena has no orders: removing her asks nothing.
@@ -243,7 +243,7 @@ describe('CustomerModal', () => {
       expect(sent.known_contact_ids).toEqual([10, 11]);
     });
 
-    it('nothing changed — nothing is sent, the dialog closes', async () => {
+    it('nothing changed – nothing is sent, the dialog closes', async () => {
       const update = vi.spyOn(api, 'updateCustomer');
       const onClose = vi.fn();
       render(<CustomerModal customer={acme} onClose={onClose} />);
@@ -261,7 +261,7 @@ describe('CustomerModal', () => {
       expect(update).not.toHaveBeenCalled();
     });
 
-    it('under a request nothing closes it and nothing sends twice — decided in the same frame (F10)', async () => {
+    it('under a request nothing closes it and nothing sends twice – decided in the same frame (F10)', async () => {
       const update = vi.spyOn(api, 'updateCustomer').mockReturnValue(new Promise(() => {}) as never);
       const onClose = vi.fn();
       render(<CustomerModal customer={acme} onClose={onClose} />);
@@ -301,7 +301,7 @@ describe('CustomerModal', () => {
       expect(second.contacts?.[0].city).toBe('Lviv');
     });
 
-    it('after «Save anyway» a refusal of another kind is said alone — no namesake question under it', async () => {
+    it('after «Save anyway» a refusal of another kind is said alone – no namesake question under it', async () => {
       vi.spyOn(api, 'updateCustomer')
         .mockRejectedValueOnce(nameTaken())
         .mockRejectedValueOnce(new ApiError('Delivery method 7 not found', 422));
@@ -344,7 +344,7 @@ describe('CustomerModal', () => {
   });
 
   describe('the delivery method (F07, F13, R03, R04)', () => {
-    it('while the reference is read the chosen method keeps its own name — never «none», never «gone»', () => {
+    it('while the reference is read the chosen method keeps its own name – never «none», never «gone»', () => {
       vi.spyOn(api, 'getDeliveryMethods').mockReturnValue(new Promise(() => {}) as never);
       render(<CustomerModal customer={withMethod} onClose={() => {}} />);
       const select = within(screen.getAllByTestId('contact-row')[0]).getByLabelText('Delivery method') as HTMLSelectElement;
@@ -470,7 +470,7 @@ describe('CustomerModal', () => {
       expect(within(row).getByText('Could not read the delivery methods')).toBeInTheDocument();
     });
 
-    it('a failed re-read keeps the methods it had in the select — no «could not read» in every row', async () => {
+    it('a failed re-read keeps the methods it had in the select – no «could not read» in every row', async () => {
       vi.spyOn(api, 'getDeliveryMethods')
         .mockResolvedValueOnce([{ id: 7, name: 'Nova Poshta', position: 0, contacts_count: 1 }])
         .mockRejectedValue(new Error('HTTP 500'));
@@ -534,7 +534,7 @@ describe('CustomerModal', () => {
     render(<CustomerModal customer={acme} onClose={() => {}} />);
     const linked = screen.getAllByTestId('contact-row')[1];
     fireEvent.click(within(linked).getByRole('button', { name: 'Remove contact' }));
-    expect(within(linked).getByText('Linked to 2 orders — they will lose their contact')).toBeInTheDocument();
+    expect(within(linked).getByText('Linked to 2 orders – they will lose their contact')).toBeInTheDocument();
     fireEvent.click(within(linked).getByRole('button', { name: 'Remove anyway' }));
     expect(screen.getAllByTestId('contact-row')).toHaveLength(1);
     const free = screen.getAllByTestId('contact-row')[0];
@@ -556,7 +556,7 @@ describe('CustomerModal', () => {
     const one = { ...acme, contacts: [{ ...acme.contacts[1], orders_count: 1 }] };
     render(<CustomerModal customer={one} onClose={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Remove contact' }));
-    expect(screen.getByText('Linked to 1 order — it will lose its contact')).toBeInTheDocument();
+    expect(screen.getByText('Linked to 1 order – it will lose its contact')).toBeInTheDocument();
   });
 
   it('a contact note keeps its line breaks', async () => {
@@ -578,7 +578,7 @@ describe('CustomerModal', () => {
     const linked = screen.getAllByTestId('contact-row')[1];
     // Serhii has only a name: clearing it would drop the row — and, silently, the contact of his 2 orders.
     fireEvent.change(within(linked).getByLabelText('Contact name'), { target: { value: '' } });
-    expect(within(linked).getByText('Linked to 2 orders — fill it in or remove it')).toBeInTheDocument();
+    expect(within(linked).getByText('Linked to 2 orders – fill it in or remove it')).toBeInTheDocument();
     expect(save()).toBeDisabled();
     fireEvent.submit(save().closest('form') ?? document.getElementById(save().getAttribute('form') ?? '')!);
     expect(update).not.toHaveBeenCalled();

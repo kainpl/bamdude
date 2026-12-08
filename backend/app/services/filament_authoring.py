@@ -273,7 +273,7 @@ async def _clone_targets(
         model, nozzle = _printer_context(printer)
         base_preset, printer_name = _base_for_printer(filament_type, model, nozzle)
         if printer_name is None:
-            warnings.append(f"{printer.name}: unknown printer model — preset skipped")
+            warnings.append(f"{printer.name}: unknown printer model – preset skipped")
         targets.append((pid, printer_name, base_preset))
     return targets, warnings
 
@@ -314,7 +314,7 @@ async def _clone_roots(
             failure = "source preset content unavailable"
         else:
             content = await _resolve_bundled_content(db, base_preset.name) if base_preset else None
-            failure = "slicer sidecar unavailable — created without content"
+            failure = "slicer sidecar unavailable – created without content"
         if content is None:
             roots.append(ClonedRoot(pid, printer_name, None, None, failure))
             warnings.append(f"{printer_name}: {failure}")

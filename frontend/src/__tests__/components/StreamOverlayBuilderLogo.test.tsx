@@ -40,7 +40,7 @@ function user(permissions: string[]) {
   );
 }
 
-describe('StreamOverlayBuilder — logo', () => {
+describe('StreamOverlayBuilder – logo', () => {
   let saved: { exists: boolean; revision: string | null };
   let calls: string[];
   let uploadedAs: string | null;

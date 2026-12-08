@@ -150,7 +150,7 @@ describe('OrderView composition', () => {
     expect(screen.getAllByRole('heading', { name: 'Forecast' })).toHaveLength(1);
   });
 
-  it('has no forecast for a closed order — three panels', async () => {
+  it('has no forecast for a closed order – three panels', async () => {
     mockOrderDetailApi(makeOrder({ status: 'completed', stage: 'done' }));
     renderPage();
 

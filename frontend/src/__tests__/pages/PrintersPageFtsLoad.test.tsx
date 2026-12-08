@@ -78,7 +78,7 @@ async function openFirstSlotMenu() {
   fireEvent.click(buttons[0]);
 }
 
-describe('PrintersPage — AMS slot Load / Unload with a Filament Track Switch', () => {
+describe('PrintersPage – AMS slot Load / Unload with a Filament Track Switch', () => {
   it('asks which hotend to feed when the switch is set up', async () => {
     const posted = renderWith({ fila_switch: { ...FTS, ready: true }, ams_switch_inlet: { '0': 'A' } });
     await openFirstSlotMenu();

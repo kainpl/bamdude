@@ -24,7 +24,7 @@ describe('automatic failed return facts', () => {
 
   it('links the unsent receipt to its Auto Queue job', () => {
     render(<AutoQueueReturnInfo returned kind="unsent" ordinal={1} autoItemId={27} />);
-    const link = screen.getByRole('link', { name: 'Returned to Auto Queue — nothing was sent to this printer' });
+    const link = screen.getByRole('link', { name: 'Returned to Auto Queue – nothing was sent to this printer' });
     expect(link).toHaveAttribute('href', '/queue#auto-job-27');
     expect(link).toHaveClass('min-h-11');
   });

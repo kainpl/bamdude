@@ -39,7 +39,7 @@ async function openPrintingTab(overrides: Record<string, unknown> = {}) {
   return await screen.findByLabelText('Pause heads-up lead time', {}, { timeout: 5000 });
 }
 
-describe('Settings — pause heads-up lead time', () => {
+describe('Settings – pause heads-up lead time', () => {
   beforeEach(() => {
     server.use(
       http.get('/api/v1/printers/', () => HttpResponse.json([])),

@@ -108,7 +108,7 @@ class TestTheTreeCount:
             encoding="utf-8"
         )
         counts = [m.start() for m in re.finditer(r"func\.count\(LibraryFile\.id\)", source)]
-        assert counts, "no file count found — has the query moved?"
+        assert counts, "no file count found – has the query moved?"
 
         undecided = []
         for at in counts:

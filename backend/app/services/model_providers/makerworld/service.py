@@ -411,7 +411,7 @@ class MakerWorldService(ProviderService):
             upstream = _extract_upstream_error(response)
             raise MakerWorldForbiddenError(
                 upstream
-                or f"MakerWorld refused access to {path} — the model may require purchase, points redemption, or be region-restricted"
+                or f"MakerWorld refused access to {path} – the model may require purchase, points redemption, or be region-restricted"
             )
         if response.status_code == 404:
             raise MakerWorldNotFoundError(f"MakerWorld resource not found: {path}")

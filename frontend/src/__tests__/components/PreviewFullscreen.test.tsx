@@ -180,7 +180,7 @@ describe('the image viewer in fullscreen', () => {
     return { onClose };
   };
 
-  it('has no fullscreen button on a browser without the API — absent, not broken', () => {
+  it('has no fullscreen button on a browser without the API – absent, not broken', () => {
     show();
 
     expect(screen.getByRole('button', { name: 'Zoom in' })).toBeInTheDocument();
@@ -297,7 +297,7 @@ describe('the 3D / G-code viewer in fullscreen', () => {
     expect(screen.queryByRole('button', { name: 'Fullscreen' })).not.toBeInTheDocument();
   });
 
-  it('shows the viewer — its tabs, the model and the way out — in fullscreen, and nothing of the header', async () => {
+  it('shows the viewer – its tabs, the model and the way out – in fullscreen, and nothing of the header', async () => {
     const fs = stubFullscreen();
     show();
     await screen.findByTestId('model-viewer');

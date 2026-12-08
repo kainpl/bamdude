@@ -186,7 +186,7 @@ describe('OrderView · sending the plan', () => {
     fail(new Error('boom'));
     const panel = screen.getByTestId('order-forecast-panel');
     expect(await within(panel).findByRole('button', { name: 'Retry' })).toBeInTheDocument();
-    expect(screen.getByTestId('order-tile-ready')).toHaveTextContent('—');
+    expect(screen.getByTestId('order-tile-ready')).toHaveTextContent('–');
   });
 
   it('ends a failed re-read after the send in the panel’s retry', async () => {
@@ -197,6 +197,6 @@ describe('OrderView · sending the plan', () => {
     await waitFor(() => expect(screen.getByTestId('order-tile-ready')).toHaveTextContent('…'));
     fail(new Error('boom'));
     expect(await within(panel).findByRole('button', { name: 'Retry' })).toBeInTheDocument();
-    expect(screen.getByTestId('order-tile-ready')).toHaveTextContent('—');
+    expect(screen.getByTestId('order-tile-ready')).toHaveTextContent('–');
   });
 });

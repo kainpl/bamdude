@@ -543,7 +543,7 @@ async def test_print(
     if not device.enabled:
         raise HTTPException(
             409,
-            f"'{device.name or device.installation_id}' has not been adopted — enable it before printing to it",
+            f"'{device.name or device.installation_id}' has not been adopted – enable it before printing to it",
         )
 
     spec = _as_spec(body.template)

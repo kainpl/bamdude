@@ -68,7 +68,7 @@ function asViewer() {
   );
 }
 
-describe('ScheduledDryingStrip — who may change what', () => {
+describe('ScheduledDryingStrip – who may change what', () => {
   it('a viewer sees what is planned but no controls', async () => {
     asViewer();
     mock([run({ reason: 'printer_busy' })], [rule]);

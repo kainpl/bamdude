@@ -65,7 +65,7 @@ const alpha = {
   lines: [{ id: 10, product_name: 'Flask', quantity: 2, mode: 'product', configuration: { choices: [], changed_parts: [] } }],
 };
 
-describe('EditArchiveModal — the print’s order', () => {
+describe('EditArchiveModal – the print’s order', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     inval.catalog.mockClear();

@@ -351,7 +351,7 @@ export function SwapDeclarationModal({ kind, id, name, canDeclare, onClose }: Sw
                       </li>
                     ) : (
                       <li key={jobKey(job)} className="text-bambu-gray">
-                        {jobLabel(job)} — {t(`swapDeclaration.jobs.reason.${job.reason ?? 'job_gone'}`)}
+                        {jobLabel(job)} – {t(`swapDeclaration.jobs.reason.${job.reason ?? 'job_gone'}`)}
                       </li>
                     ),
                   )}

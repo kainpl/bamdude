@@ -57,7 +57,7 @@ describe('FromFileDialog', () => {
       await screen.findByText('flask.gcode.3mf');
     });
 
-    it('the kind by the file’s name, the folder and the model — or «not sliced»', async () => {
+    it('the kind by the file’s name, the folder and the model – or «not sliced»', async () => {
       vi.spyOn(api, 'getLibraryFilesPaged').mockResolvedValue(page as never);
       render(<FromFileDialog onClose={noop} onCreated={noop} />);
       await screen.findByText('flask.gcode.3mf');
@@ -71,7 +71,7 @@ describe('FromFileDialog', () => {
   });
 
   describe('the whole visible library, its reading states (E02)', () => {
-    it('lists and searches the whole library, not the root alone — debounced, on the server', async () => {
+    it('lists and searches the whole library, not the root alone – debounced, on the server', async () => {
       const list = vi.spyOn(api, 'getLibraryFilesPaged').mockResolvedValue(page as never);
       render(<FromFileDialog onClose={noop} onCreated={noop} />);
       await screen.findByText('flask.gcode.3mf');
@@ -80,7 +80,7 @@ describe('FromFileDialog', () => {
       await waitFor(() => expect(list).toHaveBeenLastCalledWith({ q: 'lid', include_root: false, page: 1, per_page: 20 }));
     });
 
-    it('a failed read says so and retries — never «no files»', async () => {
+    it('a failed read says so and retries – never «no files»', async () => {
       const list = vi
         .spyOn(api, 'getLibraryFilesPaged')
         .mockRejectedValueOnce(new Error('HTTP 500'))
@@ -97,7 +97,7 @@ describe('FromFileDialog', () => {
     it('a page shorter than the library says how much is shown and asks to narrow it', async () => {
       vi.spyOn(api, 'getLibraryFilesPaged').mockResolvedValue({ ...page, meta: { ...page.meta, total: 226 } } as never);
       render(<FromFileDialog onClose={noop} onCreated={noop} />);
-      expect(await screen.findByText('Showing the first 3 of 226 — type to narrow')).toBeInTheDocument();
+      expect(await screen.findByText('Showing the first 3 of 226 – type to narrow')).toBeInTheDocument();
     });
 
     it('a page that holds the whole answer says nothing more', async () => {
@@ -150,7 +150,7 @@ describe('FromFileDialog', () => {
       render(<FromFileDialog onClose={noop} onCreated={noop} />);
       await screen.findByText('flask.gcode.3mf');
       fireEvent.click(within(rowOf('flask.gcode.3mf')).getByRole('button', { name: 'Create product' }));
-      expect(await screen.findByText('Product created from the file — parts seeded from its plates')).toBeInTheDocument();
+      expect(await screen.findByText('Product created from the file – parts seeded from its plates')).toBeInTheDocument();
     });
 
     it('one at a time: the pressed row says «…», the others wait; nothing closes it, nothing sends twice', async () => {

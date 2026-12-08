@@ -113,7 +113,7 @@ describe('VersionMigrationModal', () => {
     await user.click(screen.getByRole('button', { name: 'Apply' }));
 
     expect(
-      await screen.findByText('The queue or the file changed since the preview. Nothing was moved — here is the new preview.'),
+      await screen.findByText('The queue or the file changed since the preview. Nothing was moved – here is the new preview.'),
     ).toBeInTheDocument();
     await waitFor(() => expect(seen.previews).toBeGreaterThan(before));
   });

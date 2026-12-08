@@ -76,7 +76,7 @@ describe('CustomerCard', () => {
     expect(within(footer).getByRole('button', { name: 'Actions for Світло Про' })).toBeInTheDocument();
   });
 
-  it('no phone — the e-mail; neither — nothing on the left', () => {
+  it('no phone – the e-mail; neither – nothing on the left', () => {
     const noPhone = mount(customer({ id: 2, contacts: [contact({ name: 'Olena', email: 'olena@acme.ua' })] }));
     expect(within(within(noPhone).getByTestId('customer-2-footer')).getByRole('link', { name: 'olena@acme.ua' })).toHaveAttribute(
       'href',

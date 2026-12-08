@@ -121,7 +121,7 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
       if (phase === 'running' && hasUseful) {
         showPersistentToast(
           toastIdFor(job.id),
-          t('slice.runningWithProgress', '{{name}} — {{stage}} ({{percent}}%) — {{elapsed}}', {
+          t('slice.runningWithProgress', '{{name}} – {{stage}} ({{percent}}%) – {{elapsed}}', {
             name: prettifyFilename(job.sourceName),
             stage: progress.stage,
             percent: Math.min(100, Math.max(0, Math.round(progress.total_percent))),
@@ -134,8 +134,8 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
       const messageKey = phase === 'pending' ? 'slice.queuedToast' : 'slice.runningToast';
       const fallback =
         phase === 'pending'
-          ? 'Queued: {{name}} — {{elapsed}}'
-          : 'Slicing {{name}} — {{elapsed}}';
+          ? 'Queued: {{name}} – {{elapsed}}'
+          : 'Slicing {{name}} – {{elapsed}}';
       showPersistentToast(
         toastIdFor(job.id),
         t(messageKey, fallback, { name: prettifyFilename(job.sourceName), elapsed: elapsedStr }),
@@ -192,7 +192,7 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
           // summary is closed, so this is acknowledged — never a green toast over a missing project.
           const lines = missed.map(
             (row) =>
-              `${row.model ? `${row.model} — ${row.label}` : row.label}: ${t(
+              `${row.model ? `${row.model} – ${row.label}` : row.label}: ${t(
                 `fileManager.assemble.reason.${row.reason}`,
                 { defaultValue: t('fileManager.assemble.reason.unknown', { reason: row.reason }) },
               )}`,

@@ -67,7 +67,7 @@ describe('the one-off tab of «Add to order»', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^model\.stl/ }));
     // WS-13 E5 R01: a type that cannot be planned is said as such, and reads no plates.
     expect(
-      await screen.findByText('This type of file cannot be added — slice the model and save it as a 3MF.'),
+      await screen.findByText('This type of file cannot be added – slice the model and save it as a 3MF.'),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create and add' })).toBeDisabled();
   });

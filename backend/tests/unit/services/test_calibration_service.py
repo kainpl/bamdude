@@ -926,7 +926,7 @@ async def test_submit_auto_result_saves_picked_rows(
         rows = await service.submit_auto_result(
             db=db_session,
             session_id=s.id,
-            edits=[{"tray_id": 0, "k_value": 0.05, "name": "PLA — PA 0.05", "save": True}],
+            edits=[{"tray_id": 0, "k_value": 0.05, "name": "PLA – PA 0.05", "save": True}],
         )
     assert len(rows) == 1
     assert abs(rows[0].pa_k_value - 0.05) < 1e-9

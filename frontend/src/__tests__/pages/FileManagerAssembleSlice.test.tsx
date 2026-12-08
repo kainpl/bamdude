@@ -52,8 +52,8 @@ const FILES = [file(1, 'jar.stl'), file(2, 'lid.stl')];
 const EMPTY = { printer: [], process: [], filament: [] };
 const local = (id: string, name: string, over: Record<string, unknown> = {}) => ({ id, name, source: 'local', ...over });
 const WRITTEN = [
-  { library_file_id: 77, name: 'jar +1 — X1C.3mf', plate: 1, fallback_reason: null },
-  { library_file_id: 78, name: 'jar +1 — X1C (2).3mf', plate: 2, fallback_reason: null },
+  { library_file_id: 77, name: 'jar +1 – X1C.3mf', plate: 1, fallback_reason: null },
+  { library_file_id: 78, name: 'jar +1 – X1C (2).3mf', plate: 2, fallback_reason: null },
 ];
 let recordAsked: string[];
 
@@ -160,7 +160,7 @@ async function assembled(user: ReturnType<typeof userEvent.setup>): Promise<HTML
   return screen.findByTestId('assemble-summary');
 }
 
-describe('FileManagerPage — slicing a file "Assemble project" wrote', () => {
+describe('FileManagerPage – slicing a file "Assemble project" wrote', () => {
   beforeEach(() => {
     localStorage.clear();
     auth.granted = new Set(['library:read_all', 'library:update_all', 'library:upload']);

@@ -90,7 +90,7 @@ async def test_start_failure_detaches_routers_so_next_start_succeeds(monkeypatch
             # THE BUG: the router singletons are still attached to the orphaned
             # dispatcher. Without the fix, _parent_router is non-None here.
             assert start_router._parent_router is None, (
-                "start_router._parent_router must be None after a failed start — "
+                "start_router._parent_router must be None after a failed start – "
                 "otherwise the next include_router() in start_telegram_bot crashes "
                 'with "Router is already attached".'
             )
@@ -324,7 +324,7 @@ async def test_concurrent_restarts_leave_exactly_one_poller(tg):
 
     alive = tg.alive_pollers
     assert len(alive) == 1, (
-        f"{len(alive)} pollers still running after three concurrent restarts — "
+        f"{len(alive)} pollers still running after three concurrent restarts – "
         "each orphan keeps long-polling getUpdates and nothing can cancel it"
     )
     assert tb._polling_task is alive[0], "the module must reference the poller that is actually running"
@@ -354,7 +354,7 @@ async def test_concurrent_starts_build_one_bot_and_one_poller(tg):
     await asyncio.gather(tb.start_telegram_bot(), tb.start_telegram_bot())
     await _settle()
 
-    assert len(tg.bots) == 1, f"two concurrent starts built {len(tg.bots)} Bot instances — start must be idempotent"
+    assert len(tg.bots) == 1, f"two concurrent starts built {len(tg.bots)} Bot instances – start must be idempotent"
     alive = tg.alive_pollers
     assert len(alive) == 1, f"expected one live poller, found {len(alive)}"
     assert tb._polling_task is alive[0]

@@ -43,7 +43,7 @@ describe('LinePartsTable', () => {
     render(<LinePartsTable parts={[part({ qty_per_unit: 3 })]} purchased={[]} mode="parts" />);
     expect(screen.getAllByRole('columnheader').map((th) => th.textContent)).toEqual(headers);
     // A parts line has no «per unit»: the cell says so rather than disappearing.
-    expect(within(rowOf('shade')).getAllByRole('cell')[1]).toHaveTextContent('—');
+    expect(within(rowOf('shade')).getAllByRole('cell')[1]).toHaveTextContent('–');
   });
 
   it('shows the per-unit count, the in-progress and queued pair, and the server figures', () => {
@@ -101,7 +101,7 @@ describe('LinePartsTable', () => {
 
   it('says there are no parts when the line counts none, printed or bought', () => {
     const { unmount } = render(<LinePartsTable parts={[]} purchased={[]} mode="product" />);
-    expect(screen.getByText('No printed parts counted — set quantities on the product.')).toBeInTheDocument();
+    expect(screen.getByText('No printed parts counted – set quantities on the product.')).toBeInTheDocument();
     unmount();
     // Bought parts alone are still parts of the line: the table shows them.
     render(<LinePartsTable parts={[]} purchased={[SCREW]} mode="product" />);

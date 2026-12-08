@@ -1045,7 +1045,7 @@ class GitRestoreService:
                 # "0 credential-like key(s) will be skipped" would read as noise.
                 detail = _Detail(
                     "settingsCompanionOnlyWillSkip",
-                    f"{len(plan.companion)} integration setting(s) will be skipped — retained local credentials "
+                    f"{len(plan.companion)} integration setting(s) will be skipped – retained local credentials "
                     "do not satisfy current Settings checks",
                     {"companion": len(plan.companion)},
                 )
@@ -1094,7 +1094,7 @@ class GitRestoreService:
                 return 0, _Detail(exc.code, "Archive metadata must contain an archives list")
             count = len(archives) if isinstance(archives, list) else 0
             return count, _Detail(
-                "archivesMetadataOnly", "Metadata only — 3MF files and thumbnails are not in a Git backup"
+                "archivesMetadataOnly", "Metadata only – 3MF files and thumbnails are not in a Git backup"
             )
 
         if category == RestoreCategory.KPROFILES:
@@ -1297,7 +1297,7 @@ class GitRestoreService:
                     log.completed_at = datetime.now(timezone.utc)
                     log.files_changed = total_restored
                     if any_failed:
-                        log.error_message = "Some items could not be restored — see the restore result for detail"
+                        log.error_message = "Some items could not be restored – see the restore result for detail"
                     await db.commit()
 
                     from backend.app.i18n.api_errors import current_language, translate_sentence
@@ -1651,7 +1651,7 @@ class GitRestoreService:
             ):
                 tally.note(
                     "archivesIdentityKept",
-                    "Some UUID-matched archives had different start or printer metadata — the local execution identity was kept",
+                    "Some UUID-matched archives had different start or printer metadata – the local execution identity was kept",
                 )
             if record.unknown:
                 tally.note(
@@ -1697,9 +1697,9 @@ class GitRestoreService:
                 if insert and owner in (MISSING, None):
                     code = owner_note or "archivesOwnerUnknown"
                     messages = {
-                        "archivesOwnerUnknown": "Some archives were restored without an owner — they are visible only to users with archives:read_all until an admin reassigns them",
-                        "archivesOwnerCleared": "Some archives referenced an unresolved owner — owner cleared; visible only to users with archives:read_all until an admin reassigns them",
-                        "archivesOwnerUnmatched": "Some archives name an owner this instance does not have — owner cleared rather than guessed from the backup user id; visible only to users with archives:read_all until an admin reassigns them",
+                        "archivesOwnerUnknown": "Some archives were restored without an owner – they are visible only to users with archives:read_all until an admin reassigns them",
+                        "archivesOwnerCleared": "Some archives referenced an unresolved owner – owner cleared; visible only to users with archives:read_all until an admin reassigns them",
+                        "archivesOwnerUnmatched": "Some archives name an owner this instance does not have – owner cleared rather than guessed from the backup user id; visible only to users with archives:read_all until an admin reassigns them",
                     }
                     tally.note(code, messages[code])
                 if owner_invalid:
@@ -1710,7 +1710,7 @@ class GitRestoreService:
                 if entry.get("printer_id") is not None and fields["printer_id"] is None:
                     tally.note(
                         "archivesPrinterUnproven",
-                        "Some archive printer references could not be proven by ID and serial — left unlinked",
+                        "Some archive printer references could not be proven by ID and serial – left unlinked",
                     )
                 if record.identity is not None:
                     fields["recovery_identity"] = record.identity
@@ -1722,7 +1722,7 @@ class GitRestoreService:
                 if entry.get("project_id") is not None or entry.get("project_line_id") is not None:
                     tally.note(
                         "archivesOrderLinksIgnored",
-                        "Order links in metadata backups are not portable — restored archives remain outside orders",
+                        "Order links in metadata backups are not portable – restored archives remain outside orders",
                     )
                 if record.unknown:
                     fields.update(
@@ -1736,13 +1736,13 @@ class GitRestoreService:
                 row = PrintArchive(**fields)
                 tally.note(
                     "archivesMetadataOnly",
-                    "Restored archives carry metadata only — the 3MF and thumbnail files are not in a Git backup",
+                    "Restored archives carry metadata only – the 3MF and thumbnail files are not in a Git backup",
                 )
             else:
                 row = existing
                 if existing.deleted_at is not None and fields.get("deleted_at", MISSING) is None:
                     tally.note(
-                        "archivesUndeleted", "Archive(s) deleted since the backup are visible again — overwrite was on"
+                        "archivesUndeleted", "Archive(s) deleted since the backup are visible again – overwrite was on"
                     )
                 for key, value in fields.items():
                     setattr(row, key, value)
@@ -1833,7 +1833,7 @@ class GitRestoreService:
         if record == swap_compatibility.INVALID_DECLARATION:
             tally.note(
                 "archivesSwapDeclarationUnreadable",
-                "Some archives' swap declarations in the backup could not be read — those sources are unknown "
+                "Some archives' swap declarations in the backup could not be read – those sources are unknown "
                 "until declared again",
             )
             return
@@ -2051,7 +2051,7 @@ class GitRestoreService:
         if tags_kept:
             tally.note(
                 "spoolTagKept",
-                f"{tags_kept} spool tag(s) left as they are — the backup would have cleared a tag that "
+                f"{tags_kept} spool tag(s) left as they are – the backup would have cleared a tag that "
                 "has since been scanned, or moved one onto a second spool.",
                 count=tags_kept,
             )
@@ -2238,31 +2238,31 @@ class GitRestoreService:
         if unresolved:
             tally.note(
                 "spoolUsageUnresolved",
-                f"{unresolved} usage record(s) skipped — no accepted spool identity map was available.",
+                f"{unresolved} usage record(s) skipped – no accepted spool identity map was available.",
                 count=unresolved,
             )
         if unlinked:
             tally.note(
                 "spoolUsageUnlinked",
-                f"{unlinked} usage record(s) restored without a proven print-history link — select both categories and retain the same execution identity.",
+                f"{unlinked} usage record(s) restored without a proven print-history link – select both categories and retain the same execution identity.",
                 count=unlinked,
             )
         if no_time:
             tally.note(
                 "spoolUsageTimeUnknown",
-                f"{no_time} usage record(s) skipped — their event time was missing or invalid.",
+                f"{no_time} usage record(s) skipped – their event time was missing or invalid.",
                 count=no_time,
             )
         if unproven_printer:
             tally.note(
                 "spoolUsagePrinterUnproven",
-                f"{unproven_printer} usage printer reference(s) were not proven by ID and serial — left unlinked.",
+                f"{unproven_printer} usage printer reference(s) were not proven by ID and serial – left unlinked.",
                 count=unproven_printer,
             )
         if unknown_status:
             tally.note(
                 "spoolUsageOutcomeUnknown",
-                f"{unknown_status} usage record(s) have an unknown outcome — no successful print was inferred.",
+                f"{unknown_status} usage record(s) have an unknown outcome – no successful print was inferred.",
                 count=unknown_status,
             )
         return invalid_fields, bool(
@@ -2326,21 +2326,21 @@ class GitRestoreService:
         if outcome.no_source:
             tally.note(
                 "spoolmanUsageNoSource",
-                f"{outcome.no_source} Spoolman usage record(s) skipped — no Spoolman address is set on this "
+                f"{outcome.no_source} Spoolman usage record(s) skipped – no Spoolman address is set on this "
                 "installation, so there is no Spoolman to attach them to.",
                 count=outcome.no_source,
             )
         if outcome.other_source:
             tally.note(
                 "spoolmanUsageOtherSource",
-                f"{outcome.other_source} Spoolman usage record(s) skipped — they belong to a Spoolman the backed-up "
+                f"{outcome.other_source} Spoolman usage record(s) skipped – they belong to a Spoolman the backed-up "
                 "installation had already stopped using.",
                 count=outcome.other_source,
             )
         if outcome.unlinked:
             tally.note(
                 "spoolUsageUnlinked",
-                f"{outcome.unlinked} usage record(s) restored without a proven print-history link — "
+                f"{outcome.unlinked} usage record(s) restored without a proven print-history link – "
                 "select both categories and retain the same execution identity.",
                 count=outcome.unlinked,
             )
@@ -2423,13 +2423,13 @@ class GitRestoreService:
         if plan.blocked:
             tally.note(
                 "settingsCredentialsSkipped",
-                f"{len(plan.blocked)} credential-like key(s) skipped — re-enter secrets manually",
+                f"{len(plan.blocked)} credential-like key(s) skipped – re-enter secrets manually",
                 count=len(plan.blocked),
             )
         if plan.protected:
             tally.note(
                 "settingsAuthSkipped",
-                f"{len(plan.protected)} authentication/integration setting(s) skipped — use the owning Settings "
+                f"{len(plan.protected)} authentication/integration setting(s) skipped – use the owning Settings "
                 "editor so lockout and credential checks still run",
                 count=len(plan.protected),
             )
@@ -2437,21 +2437,21 @@ class GitRestoreService:
             keys = ", ".join(sorted(plan.companion))
             tally.note(
                 "settingsCompanionSkipped",
-                f"{keys} not restored — retained local credentials do not satisfy current Settings checks; "
+                f"{keys} not restored – retained local credentials do not satisfy current Settings checks; "
                 "review the owning Settings editor",
                 keys=keys,
                 count=len(plan.companion),
             )
 
         for name, label in (
-            ("unknown", "unknown setting(s) skipped — use the current Settings editor"),
-            ("invalid", "malformed setting(s) skipped — current validation failed"),
+            ("unknown", "unknown setting(s) skipped – use the current Settings editor"),
+            ("invalid", "malformed setting(s) skipped – current validation failed"),
             ("runtime", "runtime or per-user setting(s) skipped"),
             (
                 "destination",
-                "local destination setting(s) skipped — retained local connections and paths are preserved",
+                "local destination setting(s) skipped – retained local connections and paths are preserved",
             ),
-            ("masked", "masked setting value(s) skipped — masks cannot restore credentials"),
+            ("masked", "masked setting value(s) skipped – masks cannot restore credentials"),
         ):
             count = len(getattr(plan, name))
             if count:
@@ -2489,7 +2489,7 @@ class GitRestoreService:
             logger.warning("Could not reconfigure the MQTT relay after a settings restore")
             tally.note(
                 "settingsMqttRelayFailed",
-                "MQTT settings restored, but the relay could not be reconnected — restart BamDude",
+                "MQTT settings restored, but the relay could not be reconnected – restart BamDude",
             )
 
     async def _restore_kprofiles(
@@ -2521,7 +2521,7 @@ class GitRestoreService:
         # narrowed to what is actually left uncertain.
         tally.note(
             "kprofilesAckUnreliable",
-            "A printer that does not answer still counts as restored — verify the profiles on the printer",
+            "A printer that does not answer still counts as restored – verify the profiles on the printer",
         )
 
         for serial, entries in sorted(by_serial.items()):
@@ -2530,7 +2530,7 @@ class GitRestoreService:
             printer = printers.get(serial)
             if printer is None:
                 tally.skipped += profile_total
-                tally.note("kprofilesPrinterMissing", f"No printer with serial {serial} — skipped", serial=serial)
+                tally.note("kprofilesPrinterMissing", f"No printer with serial {serial} – skipped", serial=serial)
                 continue
 
             client = printer_manager.get_client(printer.id)
@@ -2538,7 +2538,7 @@ class GitRestoreService:
                 tally.skipped += profile_total
                 tally.note(
                     "kprofilesPrinterOffline",
-                    f"{printer.name} ({serial}) is not connected — skipped",
+                    f"{printer.name} ({serial}) is not connected – skipped",
                     printer=printer.name,
                     serial=serial,
                 )
@@ -2551,7 +2551,7 @@ class GitRestoreService:
                 if nozzle not in _KNOWN_NOZZLES:
                     tally.note(
                         "kprofilesUnknownNozzle",
-                        f"Unexpected nozzle diameter {nozzle} for {serial} — sent as-is",
+                        f"Unexpected nozzle diameter {nozzle} for {serial} – sent as-is",
                         nozzle=nozzle,
                         serial=serial,
                     )
@@ -2574,7 +2574,7 @@ class GitRestoreService:
                     tally.failed += len(profiles)
                     tally.note(
                         "kprofilesUnread",
-                        f"{printer.name} ({serial}) did not answer for nozzle {nozzle} — its profiles were not restored",
+                        f"{printer.name} ({serial}) did not answer for nozzle {nozzle} – its profiles were not restored",
                         nozzle=nozzle,
                         printer=printer.name,
                         serial=serial,
@@ -2650,7 +2650,7 @@ class GitRestoreService:
                     tally.note(
                         "kprofilesUnmatched",
                         f"{unmatched} profile(s) for {nozzle} had no counterpart on {printer.name} "
-                        "— added as new profiles",
+                        "– added as new profiles",
                         count=unmatched,
                         nozzle=nozzle,
                         printer=printer.name,

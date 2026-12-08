@@ -20,7 +20,7 @@ export function OrderCoverage({
   if (order.ordered <= 0) {
     return (
       <span data-testid={testId} className="text-bambu-gray">
-        —
+        –
       </span>
     );
   }

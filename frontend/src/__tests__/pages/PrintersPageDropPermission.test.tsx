@@ -78,7 +78,7 @@ function renderPage() {
 
 const file = () => new File(['PK'], 'part.gcode.3mf', { type: 'application/octet-stream' });
 
-describe('PrintersPage — the drop zone asks for upload + queue permissions', () => {
+describe('PrintersPage – the drop zone asks for upload + queue permissions', () => {
   beforeEach(() => {
     uploads.length = 0;
   });

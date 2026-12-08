@@ -547,7 +547,7 @@ describe('abortable queue reads', () => {
 describe('getLibraryFilesPaged (task 2, 2026-08-29 server-driven-lists)', () => {
   const emptyPage = { items: [], meta: { total: 0, current_page: 1, per_page: 50, last_page: 1 } };
 
-  it('always sends `page` even with no params — the compat switch for the envelope', async () => {
+  it('always sends `page` even with no params – the compat switch for the envelope', async () => {
     let query: URLSearchParams | null = null;
     server.use(
       http.get('/api/v1/library/files', ({ request }) => {

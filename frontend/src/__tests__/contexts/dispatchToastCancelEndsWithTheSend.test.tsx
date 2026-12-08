@@ -26,7 +26,7 @@ const state = (active: Record<string, unknown>) => ({
   total: 1, dispatched: 0, processing: 1, completed: 0, failed: 0, active_jobs: [active],
 });
 
-describe('dispatch toast — Cancel belongs to the dispatch', () => {
+describe('dispatch toast – Cancel belongs to the dispatch', () => {
   it('offers Cancel while the job is being sent', async () => {
     render(<ToastProvider><div /></ToastProvider>);
     fire(state(job({ cancellable: true })));
@@ -49,6 +49,6 @@ describe('dispatch toast — Cancel belongs to the dispatch', () => {
     fire(state(job({ cancellable: false, message: 'Start command sent' })));
 
     expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
-    expect(screen.getByText('Command sent — stop the print from the printer card')).toBeInTheDocument();
+    expect(screen.getByText('Command sent – stop the print from the printer card')).toBeInTheDocument();
   });
 });

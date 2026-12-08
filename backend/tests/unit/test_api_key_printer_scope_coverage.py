@@ -55,7 +55,7 @@ NOT_A_PRINTER = {
     "dst_printer_model": "a printer model",
     "queue_force_color_match": "a Virtual Printer's boolean",
     "clear_target_printer": "a Virtual Printer's boolean",
-    "target_printer_id": "a Virtual Printer's target — Virtual Printers are administrative (§5.2)",
+    "target_printer_id": "a Virtual Printer's target – Virtual Printers are administrative (§5.2)",
     "printer_location_id": "a printer LOCATION; the sensor routes ask target_in_request_scope (§12.2)",
     # The installation's settings (settings:update), not a person's printer request.
     "default_printer_id": "an installation setting",

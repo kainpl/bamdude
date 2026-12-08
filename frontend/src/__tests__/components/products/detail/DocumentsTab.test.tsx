@@ -132,7 +132,7 @@ describe('DocumentsTab', () => {
   });
 
   describe('G02 the rows', () => {
-    it('type, name, size and where it came from — nothing for a plain upload', () => {
+    it('type, name, size and where it came from – nothing for a plain upload', () => {
       render(<Host />);
       expect(within(row('bill-of-materials.xlsx')).getByText('XLSX')).toBeInTheDocument();
       expect(within(row('bill-of-materials.xlsx')).getByText('10 KB')).toBeInTheDocument();
@@ -278,7 +278,7 @@ describe('DocumentsTab', () => {
       expect(revoked).toEqual(['blob:test/1']);
     });
 
-    it('a failure — of the request or of the picture itself — is a sentence and a retry', async () => {
+    it('a failure – of the request or of the picture itself – is a sentence and a retry', async () => {
       const get = vi.spyOn(api, 'getProductAttachment').mockRejectedValueOnce(new Error('boom')).mockResolvedValue(new Blob(['x']));
       render(<Host />);
       fireEvent.click(within(row('Step 1.png')).getByRole('button', { name: 'View «Step 1.png»' }));

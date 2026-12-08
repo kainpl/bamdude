@@ -301,5 +301,5 @@ class TestQueueDryingBlockFinallyMeansSomething:
 
         assert idle_gate < hold < dispatch, (
             "the drying hold belongs with the availability checks, after the idle "
-            "gate and before dispatch — inside the not-idle branch it decides nothing"
+            "gate and before dispatch – inside the not-idle branch it decides nothing"
         )

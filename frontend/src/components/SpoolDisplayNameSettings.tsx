@@ -170,7 +170,7 @@ export function SpoolDisplayNameSettings() {
                     <span className="text-xs text-bambu-gray truncate">{ph.label}</span>
                   </div>
                   <div className="text-xs text-bambu-gray truncate mt-0.5">
-                    <span className="text-white/70">{ph.format(previewSpool) || '—'}</span>
+                    <span className="text-white/70">{ph.format(previewSpool) || '–'}</span>
                   </div>
                 </button>
               ))}

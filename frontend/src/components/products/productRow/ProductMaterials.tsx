@@ -41,7 +41,7 @@ export function ProductMaterials({
   }
   return (
     <div data-testid="product-materials">
-      <span className="text-white">{product.materials.join(', ') || '—'}</span>
+      <span className="text-white">{product.materials.join(', ') || '–'}</span>
       {colours.length > 0 && (
         <small className="flex flex-wrap items-center gap-x-2 text-xs text-bambu-gray">
           {colours.map(({ swatch, name }) => (

@@ -156,7 +156,7 @@ async def get_plug_power_history(
 async def get_sensor_history(
     sensor_id: int,
     request: Request,
-    kind: str = Query(description="Which quantity — temperature, humidity, battery, …"),
+    kind: str = Query(description="Which quantity – temperature, humidity, battery, …"),
     hours: int = Query(default=24, ge=1, le=_MAX_HOURS, description="Hours of history (1-168)"),
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.SMART_SENSORS_READ),

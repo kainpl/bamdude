@@ -83,7 +83,7 @@ describe('the outcome sentence for a whole submit', () => {
     });
     // No printer label: one target, no possible misattribution.
     expect(text).toBe(
-      'Nothing was added to the queue. The queue is already saving other files — try again in a moment.',
+      'Nothing was added to the queue. The queue is already saving other files – try again in a moment.',
     );
   });
 

@@ -39,7 +39,7 @@ function cardOf(id: number): HTMLElement | null {
   return document.querySelector(`[data-archive-id="${id}"]`);
 }
 
-describe('ArchivesPage — a link to one archive', () => {
+describe('ArchivesPage – a link to one archive', () => {
   const scroll = vi.fn();
   const original = Element.prototype.scrollIntoView;
 

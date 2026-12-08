@@ -277,7 +277,7 @@ async def test_every_library_file_construction_syncs_its_tags():
             following = source[match.end() : match.end() + 3000]
             assert "sync_system_tags" in following, (
                 f"{rel}: a LibraryFile is constructed at offset {match.start()} with no "
-                "sync_system_tags within the next 3000 characters — that file would carry "
+                "sync_system_tags within the next 3000 characters – that file would carry "
                 "no system tags and vanish from every tag filter."
             )
             # ⚠️ Scoped to the ENCLOSING FUNCTION, not a character window. The
@@ -292,7 +292,7 @@ async def test_every_library_file_construction_syncs_its_tags():
             around = source[max(body_start, 0) : match.end() + 3000]
             assert "find_reusable_row" in around, (
                 f"{rel}: a LibraryFile is constructed at offset {match.start()} without consulting "
-                "library_ingest — that path can still create a byte-identical duplicate row, and "
+                "library_ingest – that path can still create a byte-identical duplicate row, and "
                 "nothing at runtime will say so. The chokepoint is the whole feature; this guard "
                 "is what fails the person who wrote a new path rather than the person running it."
             )

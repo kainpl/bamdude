@@ -33,7 +33,7 @@ function renderWith(size: '1' | '3') {
   render(<PrintersPage />);
 }
 
-describe('PrintersPage — Clear plate on a switched-off printer', () => {
+describe('PrintersPage – Clear plate on a switched-off printer', () => {
   it('is offered on the expanded card', async () => {
     renderWith('3');
     expect(await findByHint('Mark plate as cleared', undefined, { timeout: 5000 })).toBeInTheDocument();

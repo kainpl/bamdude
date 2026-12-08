@@ -299,10 +299,10 @@ def test_only_the_listing_reads_the_column():
 
 def test_every_archive_reader_asks_the_rule_or_says_why_not():
     count, readers = _scan()
-    assert count > 100, f"the scan found only {count} archive readers — it no longer sees the code"
+    assert count > 100, f"the scan found only {count} archive readers – it no longer sees the code"
     missing = sorted(name for name, asks in readers.items() if not asks and name not in ALLOWED)
     assert missing == [], (
-        "these read print_archives without asking services/archive_listing.py — a calibration print's row "
+        "these read print_archives without asking services/archive_listing.py – a calibration print's row "
         "would reach a person. Ask the rule, or name the function in ALLOWED with the reason it may see one: "
         + ", ".join(missing)
     )
@@ -367,7 +367,7 @@ def test_every_archive_route_asks_the_rule():
 
     asking = _route_askers()
     routes = [r for r in app.routes if isinstance(r, APIRoute) and "{archive_id}" in r.path]
-    assert len(routes) > 50, f"only {len(routes)} archive routes found — the walk no longer sees the app"
+    assert len(routes) > 50, f"only {len(routes)} archive routes found – the walk no longer sees the app"
     offenders = sorted(
         f"{sorted(r.methods)[0]} {r.path}"
         for r in routes

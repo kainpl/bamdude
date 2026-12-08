@@ -84,7 +84,7 @@ describe('the popover', () => {
     expect(screen.queryByText('Prints')).not.toBeInTheDocument();
   });
 
-  it('closes on a click outside — it sits over the row it is in', async () => {
+  it('closes on a click outside – it sits over the row it is in', async () => {
     render(
       <div>
         <FolderTreeSelect folders={TREE} value={null} onChange={vi.fn()} rootLabel="Auto" />

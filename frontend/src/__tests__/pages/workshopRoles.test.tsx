@@ -34,7 +34,7 @@ afterEach(() => {
   window.history.pushState({}, '', '/');
 });
 
-describe('a storekeeper — stock:read + stock:move, no stock:adjust, no products:read', () => {
+describe('a storekeeper – stock:read + stock:move, no stock:adjust, no products:read', () => {
   beforeEach(() => {
     auth.granted = new Set(['stock:read', 'stock:move']);
     window.history.pushState({}, '', '/stock');
@@ -51,7 +51,7 @@ describe('a storekeeper — stock:read + stock:move, no stock:adjust, no product
     vi.spyOn(api, 'getDispatchNotes').mockResolvedValue({ items: [], meta: { total: 0, current_page: 1, per_page: 1, last_page: 1 } } as never);
   });
 
-  it('receives from the header, picking from the stock catalog — never the product catalog', async () => {
+  it('receives from the header, picking from the stock catalog – never the product catalog', async () => {
     const catalog = vi.spyOn(api, 'getStockCatalog').mockResolvedValue([
       { id: 1, code: 'PR-0001', name: 'Lamp', sku: null, origin: 'catalog', is_active: true, has_cover: false, variant_groups: [] },
     ]);
@@ -64,7 +64,7 @@ describe('a storekeeper — stock:read + stock:move, no stock:adjust, no product
   });
 });
 
-describe('an order clerk — orders:read + orders:create + customers:create, no customers:read', () => {
+describe('an order clerk – orders:read + orders:create + customers:create, no customers:read', () => {
   it('names a customer and creates one from the order form, reading no directory', async () => {
     auth.granted = new Set(['orders:read', 'orders:create', 'customers:create']);
     const directory = vi.spyOn(api, 'getCustomers');

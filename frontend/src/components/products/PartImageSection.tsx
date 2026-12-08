@@ -55,7 +55,7 @@ function SavedState({ choice }: { choice: PartImageChoice | null | undefined }) 
   return (
     <div className="space-y-0.5">
       <p className="text-xs text-bambu-gray">
-        {t('products.partImage.saved.instance', { id: choice.instance?.identify_id ?? '—' })}
+        {t('products.partImage.saved.instance', { id: choice.instance?.identify_id ?? '–' })}
       </p>
       {choice.pin && !choice.pin.valid && (
         <p data-testid="part-image-pin-invalid" className={`text-xs ${AMBER}`}>

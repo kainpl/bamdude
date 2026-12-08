@@ -206,7 +206,7 @@ describe('ManyfoldTab', () => {
 
     const summary = await screen.findByText('Imported: 1 · already in library: 0 · failed: 1');
     expect(summary).toBeInTheDocument();
-    expect(screen.getByText(/Not imported: Cable Clip — b\.stl\. The file is larger than 1 GB\./)).toBeInTheDocument();
+    expect(screen.getByText(/Not imported: Cable Clip – b\.stl\. The file is larger than 1 GB\./)).toBeInTheDocument();
     expect(importRequests.map((request) => request.file_id)).toEqual(['a', 'b']); // the failure did not stop at "a"… nor before "b"
     // The imported file now reads "In library" with a way to it.
     const imported = screen.getByText('a.stl').closest('li') as HTMLElement;
@@ -704,7 +704,7 @@ describe('ManyfoldTab', () => {
 
     release();
     expect(await screen.findByText('Imported: 1 · already in library: 0 · failed: 1')).toBeInTheDocument();
-    expect(screen.getByText(/Not imported: Cable Clip — b\.stl\. The file is larger than 1 GB\./)).toBeInTheDocument();
+    expect(screen.getByText(/Not imported: Cable Clip – b\.stl\. The file is larger than 1 GB\./)).toBeInTheDocument();
     expect(importRequests.map((request) => request.file_id)).toEqual(['a', 'b']);
     // The summary stays until it is dismissed.
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
@@ -767,7 +767,7 @@ describe('ManyfoldTab', () => {
       await screen.findByText(/The page was reloaded during an import: 3 of 40 files had been handled\./),
     ).toBeInTheDocument();
     expect(screen.getByText('Imported: 2 · already in library: 0 · failed: 1')).toBeInTheDocument();
-    expect(screen.getByText(/Not imported: Cable Clip — b\.stl/)).toBeInTheDocument();
+    expect(screen.getByText(/Not imported: Cable Clip – b\.stl/)).toBeInTheDocument();
     expect(window.sessionStorage.getItem('bamdude.manyfoldImport')).toBeNull();
   });
 
@@ -899,7 +899,7 @@ describe('ManyfoldTab', () => {
     await screen.findByText('a.stl');
     fireEvent.click(screen.getByRole('button', { name: 'Import all' }));
 
-    expect(await screen.findByText('Queued — 2 imports are running')).toBeInTheDocument();
+    expect(await screen.findByText('Queued – 2 imports are running')).toBeInTheDocument();
     release();
     await screen.findByText('Imported: 1 · already in library: 0 · failed: 1');
   });

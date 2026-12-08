@@ -266,7 +266,7 @@ async def assert_still_owned(sessions, blob: QueueSource, clockface: Clockface) 
 async def assert_released(sessions, blob: QueueSource, clockface: Clockface) -> None:
     """Nobody owns these bytes any more, so the collector takes them."""
     report = await sweep_twice(sessions, clockface)
-    assert report.released == 1, "the reference was not freed — the collector still sees an owner"
+    assert report.released == 1, "the reference was not freed – the collector still sees an owner"
     assert not object_of(blob).exists()
     async with sessions() as session:
         assert await session.get(QueueSource, blob.id) is None
@@ -318,7 +318,7 @@ async def test_trashing_a_library_file_leaves_a_ready_job_alone(
     assert job.status == "pending"
     assert job.queue_source_id == blob.id
     assert job.position == 7
-    assert job.library_file_id == file.id, "a trashed file is restorable — the link stays"
+    assert job.library_file_id == file.id, "a trashed file is restorable – the link stays"
     assert job.source_snapshot["display_filename"] == "lamp.gcode.3mf"
     await assert_still_owned(sessions, blob, clockface)
 
@@ -415,7 +415,7 @@ async def test_purging_an_external_file_no_longer_deletes_the_work(
     job = await reread(db_session, job)
     assert job is not None, "the work was deleted with its source"
     assert job.status == "pending"
-    assert job.library_file_id is None, "the file is gone — SQLite honours no SET NULL, so the detach is code"
+    assert job.library_file_id is None, "the file is gone – SQLite honours no SET NULL, so the detach is code"
     assert job.queue_source_id == blob.id
     await assert_still_owned(sessions, blob, clockface)
 
@@ -537,7 +537,7 @@ async def test_trashing_an_archive_leaves_a_ready_job_alone(db_session, tmp_path
     job = await reread(db_session, job)
     assert job.status == "pending"
     assert job.queue_source_id == blob.id
-    assert job.archive_id == archive.id, "a trashed archive is restorable — the link stays"
+    assert job.archive_id == archive.id, "a trashed archive is restorable – the link stays"
     await assert_still_owned(sessions, blob, clockface)
 
 

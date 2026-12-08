@@ -180,7 +180,7 @@ async def capture_and_upload(
         raise
     except Exception as e:
         logger.exception("Cloud Link: the camera snapshot for printer %r failed", printer_id)
-        await audit.write(f"the camera snapshot failed — {type(e).__name__}", ok=False)
+        await audit.write(f"the camera snapshot failed – {type(e).__name__}", ok=False)
 
 
 async def _capture_and_upload(
@@ -208,7 +208,7 @@ async def _capture_and_upload(
         return
 
     if resolved not in uplink.published:
-        await audit.write(f"refused a camera_snapshot for printer {resolved} — not published to the portal", ok=False)
+        await audit.write(f"refused a camera_snapshot for printer {resolved} – not published to the portal", ok=False)
         return
 
     async with session_factory() as session:
@@ -217,7 +217,7 @@ async def _capture_and_upload(
 
     if camera is None:
         await audit.write(
-            f"refused a camera_snapshot for printer {resolved} — archived, or parked in maintenance",
+            f"refused a camera_snapshot for printer {resolved} – archived, or parked in maintenance",
             ok=False,
         )
         return
@@ -226,14 +226,14 @@ async def _capture_and_upload(
     if refusal is not None:
         # The URL itself stays out of the row for the same reason the printer id
         # does above: it is text the portal chose, and ``summary`` is TEXT.
-        await audit.write(f"refused a camera_snapshot for printer {resolved} — {refusal}", ok=False)
+        await audit.write(f"refused a camera_snapshot for printer {resolved} – {refusal}", ok=False)
         return
 
     frame = await _capture(resolved, camera)
     if not frame:
         # Nothing is uploaded and nothing is faked: the portal's own request
         # times out to its 504, which is the honest answer to "no frame".
-        await audit.write(f"no camera frame for printer {resolved} — nothing was uploaded", ok=False)
+        await audit.write(f"no camera frame for printer {resolved} – nothing was uploaded", ok=False)
         return
 
     await _upload(frame=frame, upload_url=upload_url, printer_id=resolved, audit=audit)
@@ -463,7 +463,7 @@ async def _upload(*, frame: bytes, upload_url: str, printer_id: int, audit: Came
     except Exception as e:
         logger.warning("Cloud Link: the camera frame for printer %s did not reach the portal: %s", printer_id, e)
         await audit.write(
-            f"the camera frame for printer {printer_id} did not reach the portal — {type(e).__name__}",
+            f"the camera frame for printer {printer_id} did not reach the portal – {type(e).__name__}",
             ok=False,
         )
         return

@@ -175,7 +175,7 @@ it.each(['preset', 'verify'] as const)('filters the %s calibration catalogue by 
 });
 afterEach(() => vi.restoreAllMocks());
 
-describe('CalibrationSlicingSection — preset mode', () => {
+describe('CalibrationSlicingSection – preset mode', () => {
   it('proven bound: an A1 page never offers A1 mini; a bare card is not proven', async () => {
     spies();
     mount();
@@ -411,7 +411,7 @@ describe('CalibrationSlicingSection — preset mode', () => {
   });
 });
 
-describe('CalibrationSlicingSection — verify mode', () => {
+describe('CalibrationSlicingSection – verify mode', () => {
   it('verify mode: another model allowed and marked; filament first fitting; pipelines fill slot 0', async () => {
     spies({
       model: 'A1 mini',
@@ -439,7 +439,7 @@ describe('CalibrationSlicingSection — verify mode', () => {
   });
 });
 
-describe('pickFamilyFilament — Task 14’s fixtures through the real wire', () => {
+describe('pickFamilyFilament – Task 14’s fixtures through the real wire', () => {
   const cloud = (id: string, type = 'TPU') => ({ id, name: id, source: 'cloud', filament_type: type }) as UnifiedPreset;
   const by = (ids: string[]) =>
     ({ ...listing(), standard: none, cloud: { ...none, filament: ids.map((id) => cloud(id)) } }) as unknown as UnifiedPresetsResponse;

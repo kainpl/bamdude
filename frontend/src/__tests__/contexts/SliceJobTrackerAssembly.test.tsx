@@ -23,7 +23,7 @@ const row = (over: Partial<AssemblyPrinterResult> = {}): AssemblyPrinterResult =
   reason: '',
   detail: '',
   parts: [],
-  files: [{ library_file_id: 7, name: 'jars — X1C.3mf', plate: null, fallback_reason: null }],
+  files: [{ library_file_id: 7, name: 'jars – X1C.3mf', plate: null, fallback_reason: null }],
   plates: [],
   fill_counts: {},
   fill_limited: [],
@@ -62,7 +62,7 @@ async function finish(state: Record<string, unknown>) {
   return spy;
 }
 
-describe('SliceJobTracker — an assembly finished after its dialog was closed', () => {
+describe('SliceJobTracker – an assembly finished after its dialog was closed', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('says the project is assembled when every printer got its files', async () => {
@@ -75,7 +75,7 @@ describe('SliceJobTracker — an assembly finished after its dialog was closed',
     const failed = row({ label: 'My A1 mini', model: 'A1MINI', status: 'failed', reason: 'part_rejected', files: [] });
     await finish({ status: 'completed', result: result({ printers: [row(), failed] }) });
     const dialog = await screen.findByRole('dialog', { name: /Assembled only in part/ });
-    expect(dialog).toHaveTextContent('A1MINI — My A1 mini: Some parts do not fit this printer');
+    expect(dialog).toHaveTextContent('A1MINI – My A1 mini: Some parts do not fit this printer');
     expect(screen.queryByText('Project assembled: jars')).not.toBeInTheDocument();
   });
 

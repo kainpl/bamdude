@@ -165,7 +165,7 @@ export function VersionMigrationModal({
               {data.plates.map((plate) => (
                 <li key={plate.index}>
                   {t('fileManager.version.pairing.plate', { n: plate.index || 1 })}
-                  {' — '}
+                  {' – '}
                   {[
                     plate.grams !== null ? t('fileManager.version.pairing.grams', { grams: Math.round(plate.grams * 10) / 10 }) : null,
                     plate.time_seconds !== null ? formatDuration(plate.time_seconds, t) : null,

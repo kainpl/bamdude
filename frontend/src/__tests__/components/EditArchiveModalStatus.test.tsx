@@ -56,7 +56,7 @@ async function save() {
   return sent[0];
 }
 
-describe('EditArchiveModal — status and printer', () => {
+describe('EditArchiveModal – status and printer', () => {
   beforeEach(() => {
     sent.length = 0;
     server.use(

@@ -87,7 +87,7 @@ const bedOptions = (select: HTMLSelectElement) => within(select).getAllByRole('o
 
 afterEach(() => localStorage.clear());
 
-describe('SliceModal — Textured Cool Plate', () => {
+describe('SliceModal – Textured Cool Plate', () => {
   it('is offered while OrcaSlicer is the slicer', async () => {
     serve({ healthy: ['orcaslicer'] });
     open();
@@ -135,7 +135,7 @@ describe('SliceModal — Textured Cool Plate', () => {
   });
 });
 
-describe('SliceModal — the bed plate of saved settings', () => {
+describe('SliceModal – the bed plate of saved settings', () => {
   const apply = async (name: string) => {
     const user = userEvent.setup();
     const pipelines = (await waitFor(() => screen.getByLabelText('Saved settings'))) as HTMLSelectElement;
@@ -194,7 +194,7 @@ describe('SliceModal — the bed plate of saved settings', () => {
   });
 });
 
-describe('SliceModal — the remembered bed plate', () => {
+describe('SliceModal – the remembered bed plate', () => {
   it('is not overwritten by the switch the dialog makes for Bambu Studio', async () => {
     localStorage.setItem(BED_KEY, 'Textured Cool Plate');
     serve({ healthy: ['bambu_studio'] });
@@ -219,7 +219,7 @@ describe('SliceModal — the remembered bed plate', () => {
   });
 });
 
-describe('SliceModal — the bed plate note after the state it describes is gone', () => {
+describe('SliceModal – the bed plate note after the state it describes is gone', () => {
   const both: ('orcaslicer' | 'bambu_studio')[] = ['orcaslicer', 'bambu_studio'];
   const slicerCard = (name: RegExp) => screen.findByRole('button', { name });
   const apply = async (user: ReturnType<typeof userEvent.setup>, name: string) => {

@@ -296,7 +296,7 @@ async def test_post_auto_result(async_client, printer_factory, db_session):
             f"/api/v1/calibration/sessions/{s.id}/auto-result",
             json={
                 "results": [
-                    {"tray_id": 0, "save": True, "k_value": 0.05, "name": "PLA — PA 0.05"},
+                    {"tray_id": 0, "save": True, "k_value": 0.05, "name": "PLA – PA 0.05"},
                 ]
             },
         )

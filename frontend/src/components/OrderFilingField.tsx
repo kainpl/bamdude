@@ -89,7 +89,7 @@ export function OrderFilingField({ value, onChange, candidates, loading, offerNe
           const kit = lineConfigLabel(c.line_configuration, c.line_mode, t);
           return (
           <option key={optionValue(c)} value={optionValue(c)}>
-            {`${c.project_code} · ${c.project_name} — ${c.product_name}${kit ? ` · ${kit}` : ''}${c.line_material ? ` · ${c.line_material}` : ''} · ${
+            {`${c.project_code} · ${c.project_name} – ${c.product_name}${kit ? ` · ${kit}` : ''}${c.line_material ? ` · ${c.line_material}` : ''} · ${
               c.outstanding_prints > 0
                 ? t('orderFiling.stillNeeds', { count: c.outstanding_prints })
                 : t('orderFiling.satisfied')

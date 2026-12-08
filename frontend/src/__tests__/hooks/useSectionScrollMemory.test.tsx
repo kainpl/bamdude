@@ -100,7 +100,7 @@ describe('useSectionScrollMemory', () => {
     expect(scrollTo).toHaveBeenLastCalledWith(0, 1200 - 300 - 56);
   });
 
-  it('a first visit judges the strip by where the page was BEFORE the switch — not after a shorter tab clamped it', () => {
+  it('a first visit judges the strip by where the page was BEFORE the switch – not after a shorter tab clamped it', () => {
     // Measured in the browser (WS-13 E9 runner, 390 px): the next tab mounts as a skeleton, the
     // document shrinks, the browser clamps scrollY and the strip lands on screen — then the data
     // comes, the document grows, and the browser puts the old offset back, strip hidden again.

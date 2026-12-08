@@ -85,7 +85,7 @@ describe('what can be copied', () => {
     expect(copyableItems([item({ filament_routing: routing })])[0].file?.routing).toEqual(routing);
   });
 
-  it('carries the plate with the item — the same file has the same plates', () => {
+  it('carries the plate with the item – the same file has the same plates', () => {
     expect(copyableItems([item({ plate_id: 3 })])[0].file?.plateId).toBe(3);
   });
 
@@ -114,7 +114,7 @@ describe('what can be copied', () => {
 });
 
 describe('a print with no queue row behind it', () => {
-  it('is taken from the printer instead — a screen-started job has no row', () => {
+  it('is taken from the printer instead – a screen-started job has no row', () => {
     const live = copyableCurrentPrint(
       status({ current_archive_id: 42, current_plate_id: 2, subtask_name: 'Ran from the screen' }),
     );
@@ -128,7 +128,7 @@ describe('a print with no queue row behind it', () => {
     expect(copyableCurrentPrint(undefined)).toBeNull();
   });
 
-  it('is nothing for a calibration print — its run is no archive entry to copy from', () => {
+  it('is nothing for a calibration print – its run is no archive entry to copy from', () => {
     expect(
       copyableCurrentPrint(status({ current_archive_id: 42, current_run_listed: false, subtask_name: 'pa_line' })),
     ).toBeNull();
@@ -273,7 +273,7 @@ describe('the dialog', () => {
 });
 
 describe('the order a copy inherits', () => {
-  it('carries the order the row was filed under — and "none" as an answer, not an absence', () => {
+  it('carries the order the row was filed under – and "none" as an answer, not an absence', () => {
     const [filed] = copyableItems([item({ project_id: 4, project_line_id: 9, project_name: 'Lamps' })]);
     expect(filed.file?.orderFiling).toEqual({ projectId: 4, projectLineId: 9 });
     expect(filed.orderName).toBe('Lamps');

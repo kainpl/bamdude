@@ -569,7 +569,7 @@ export function SystemInfoPage() {
         <p className="text-sm text-bambu-gray mb-4">
           {t(
             'diagnostic.sectionDescription',
-            "Check why a printer won't connect or won't print — port reachability, LAN developer mode, Docker network mode, and credentials.",
+            "Check why a printer won't connect or won't print – port reachability, LAN developer mode, Docker network mode, and credentials.",
           )}
         </p>
         {allPrinters && allPrinters.length > 0 ? (
@@ -645,7 +645,7 @@ export function SystemInfoPage() {
                   value={
                     [zigbeeStatus.coordinator.manufacturer, zigbeeStatus.coordinator.model]
                       .filter(Boolean)
-                      .join(' ') || '—'
+                      .join(' ') || '–'
                   }
                   subValue={zigbeeStatus.coordinator.version ? `v${zigbeeStatus.coordinator.version}` : undefined}
                 />
@@ -763,7 +763,7 @@ export function SystemInfoPage() {
           <p className="text-sm text-bambu-gray mt-2">
             {t('system.partRenderWorker.runtime', {
               version: systemInfo.part_render_worker.runtime.version,
-              pinnedAt: systemInfo.part_render_worker.runtime.pinned_at ?? '—',
+              pinnedAt: systemInfo.part_render_worker.runtime.pinned_at ?? '–',
             })}
           </p>
         )}
@@ -902,7 +902,7 @@ export function SystemInfoPage() {
                 label={t('system.cacheHitRatio', 'Cache hit ratio')}
                 value={
                   dbHealth.postgres.cache_hit_ratio === null
-                    ? '—'
+                    ? '–'
                     : `${(dbHealth.postgres.cache_hit_ratio * 100).toFixed(1)}%`
                 }
                 subValue={t('system.deadlocks', '{{n}} deadlocks', { n: dbHealth.postgres.deadlocks })}
@@ -917,7 +917,7 @@ export function SystemInfoPage() {
               <StatCard
                 icon={Activity}
                 label={t('system.journalMode', 'Journal mode')}
-                value={dbHealth.sqlite.journal_mode ?? '—'}
+                value={dbHealth.sqlite.journal_mode ?? '–'}
                 subValue={t('system.walSize', 'WAL {{size}}', {
                   size: formatBytes(dbHealth.sqlite.wal_bytes ?? 0),
                 })}
@@ -990,7 +990,7 @@ export function SystemInfoPage() {
                             {row.rows.toLocaleString()}
                           </td>
                           <td className="py-1 text-right text-bambu-gray tabular-nums">
-                            {scan ? `${scan.seq_scan.toLocaleString()} / ${scan.idx_scan.toLocaleString()}` : '—'}
+                            {scan ? `${scan.seq_scan.toLocaleString()} / ${scan.idx_scan.toLocaleString()}` : '–'}
                           </td>
                         </tr>
                       );

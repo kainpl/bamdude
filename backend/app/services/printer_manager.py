@@ -617,9 +617,9 @@ def supports_drying_while_printing(model: str | None, firmware: str | None) -> b
 # them explicitly on the API route instead of returning a fake success.
 DRYING_BLOCKING_REASONS: dict[int, str] = {
     0: "Printer is busy",
-    1: "Insufficient power — too many AMS drying or external PSU required",
+    1: "Insufficient power – too many AMS drying or external PSU required",
     2: "AMS is busy",
-    3: "Filament is at the AMS outlet — retract it first",
+    3: "Filament is at the AMS outlet – retract it first",
     4: "AMS is already starting a drying cycle",
     5: "Not supported in 2D mode",
     6: "AMS is already drying",
@@ -2106,7 +2106,7 @@ class PrinterManager:
                         # their macro definition.
                         return False, (
                             "Lost contact with the printer while the macro was running, and it did not come "
-                            f"back within {MACRO_DISCONNECT_GRACE_SECONDS:.0f}s — whether the macro ran is unknown"
+                            f"back within {MACRO_DISCONNECT_GRACE_SECONDS:.0f}s – whether the macro ran is unknown"
                         )
                 await asyncio.sleep(0.5)
         finally:

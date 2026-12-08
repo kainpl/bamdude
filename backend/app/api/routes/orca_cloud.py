@@ -396,7 +396,7 @@ async def _build_authenticated_service(
     pair, and whichever pair we keep is valid."""
     creds = await _load_credentials(db, user)
     if not creds.token:
-        raise HTTPException(status_code=401, detail="Orca Cloud is not connected — sign in first.")
+        raise HTTPException(status_code=401, detail="Orca Cloud is not connected – sign in first.")
 
     await db.commit()
     svc = OrcaCloudService()
@@ -411,7 +411,7 @@ async def _build_authenticated_service(
             if not svc.refresh_token:
                 raise HTTPException(
                     status_code=401,
-                    detail="Orca Cloud session expired and no refresh token is stored — sign in again.",
+                    detail="Orca Cloud session expired and no refresh token is stored – sign in again.",
                 )
             try:
                 await svc.refresh()

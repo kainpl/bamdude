@@ -66,14 +66,14 @@ function PlateRow({ plate, productId }: { plate: PlateRecipe; productId: number 
         </span>
       </td>
       <td className={`${CELL} whitespace-nowrap tabular-nums`}>
-        {plate.print_time_seconds != null ? formatDuration(plate.print_time_seconds) : '—'}
+        {plate.print_time_seconds != null ? formatDuration(plate.print_time_seconds) : '–'}
       </td>
       <td className={`${CELL} whitespace-nowrap tabular-nums`}>
-        {plate.filament_used_grams != null ? formatWeight(plate.filament_used_grams) : '—'}
+        {plate.filament_used_grams != null ? formatWeight(plate.filament_used_grams) : '–'}
       </td>
       <td className={CELL}>
         <span className="inline-flex flex-wrap items-center gap-1">
-          <span>{plate.materials.join(', ') || '—'}</span>
+          <span>{plate.materials.join(', ') || '–'}</span>
           {plate.colors.map((color) => (
             <span
               key={color}

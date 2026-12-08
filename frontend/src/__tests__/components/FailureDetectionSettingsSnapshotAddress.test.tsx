@@ -4,7 +4,7 @@ import { render } from '../utils';
 import { FailureDetectionSettings } from '../../components/FailureDetectionSettings';
 import { api } from '../../api/client';
 
-describe('FailureDetectionSettings — the address for the ML API and the pause level', () => {
+describe('FailureDetectionSettings – the address for the ML API and the pause level', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(api, 'getSettings').mockResolvedValue({

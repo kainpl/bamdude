@@ -34,5 +34,5 @@ export function contactTitle(contact: Pick<CustomerContact, 'name' | 'role' | 'c
 
 /** A contact as a choice in a list: its title, and its role when the title is the name. */
 export function contactOption(contact: Pick<CustomerContact, 'name' | 'role' | 'code'>): string {
-  return contact.name && contact.role ? `${contact.name} — ${contact.role}` : contactTitle(contact);
+  return contact.name && contact.role ? `${contact.name} – ${contact.role}` : contactTitle(contact);
 }

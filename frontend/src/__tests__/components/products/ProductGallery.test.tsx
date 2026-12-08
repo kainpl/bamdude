@@ -215,7 +215,7 @@ describe('ProductGallery', () => {
     expect(screen.getByRole('button', { name: /set as cover: front\.png/i })).toBeEnabled();
   });
 
-  it('never rewrites a src after a mutation — the cover is kept fresh by its own response', async () => {
+  it('never rewrites a src after a mutation – the cover is kept fresh by its own response', async () => {
     // `GET /products/{id}/cover-image` answers `Cache-Control: private,
     // no-cache`, so the browser revalidates that stable url on every render. A
     // version counter here would be a second, weaker answer to the same
@@ -238,7 +238,7 @@ describe('ProductGallery', () => {
     expect(pictureSrc).not.toContain('v=');
   });
 
-  it('given the page’s cover version, the cover tile carries it — a new version is a new address', () => {
+  it('given the page’s cover version, the cover tile carries it – a new version is a new address', () => {
     const { rerender } = render(<ProductGallery product={product} canEdit coverVersion="2026-10-03T10:00:00Z|" />);
     const src = () => screen.getByTestId('product-gallery-cover').getAttribute('src') ?? '';
     const first = src();

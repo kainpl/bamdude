@@ -143,7 +143,7 @@ class GiteaBackend(GitHubBackend):
                     return {
                         "status": "failed",
                         "message": (
-                            f"Branch '{branch}' not found after creation — possible replication lag. "
+                            f"Branch '{branch}' not found after creation – possible replication lag. "
                             "The next scheduled backup will retry."
                         ),
                     }
@@ -236,13 +236,13 @@ class GiteaBackend(GitHubBackend):
             if response.status_code == 404:
                 return {
                     "status": "failed",
-                    "message": "Contents API endpoint not found — your Gitea instance may be older than v1.18 or the API may be disabled by an administrator (POST /contents returned 404)",
+                    "message": "Contents API endpoint not found – your Gitea instance may be older than v1.18 or the API may be disabled by an administrator (POST /contents returned 404)",
                 }
             if response.status_code == 409:
                 return {
                     "status": "failed",
                     "message": (
-                        "Conflict committing files — the branch likely advanced concurrently "
+                        "Conflict committing files – the branch likely advanced concurrently "
                         "(web-UI edit, another backup run, or path-vs-tree collision). "
                         "The next scheduled backup will re-read the current tree and resolve this."
                     ),
@@ -306,7 +306,7 @@ class GiteaBackend(GitHubBackend):
                 json={"new_branch_name": branch, "old_ref_name": default_branch},
             )
             if create_ref.status_code == 403:
-                msg = f"Permission denied creating branch '{branch}' — token may lack write access to this repository"
+                msg = f"Permission denied creating branch '{branch}' – token may lack write access to this repository"
                 logger.warning("_create_branch_and_push %s/%s: 403 %s", owner, repo, msg)
                 return {"status": "failed", "message": msg}
             if create_ref.status_code == 409:

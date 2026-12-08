@@ -149,7 +149,7 @@ describe('a printer’s Delete all', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Delete all…' }));
     // Counts stand after labels, never before a noun: two numbers in one sentence cannot both agree with it.
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('Remove from the queue of A1-07 — failed: 2, cancelled: 1?');
+    expect(dialog).toHaveTextContent('Remove from the queue of A1-07 – failed: 2, cancelled: 1?');
     // Deleting failures is acknowledging them — the dialog says what that releases.
     expect(dialog).toHaveTextContent(GATE);
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
@@ -202,7 +202,7 @@ describe('a printer’s Delete all', () => {
     renderActions();
     fireEvent.click(await screen.findByRole('button', { name: 'Delete all…' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
-    expect(await screen.findByText('Nothing removed — the jobs changed or were removed meanwhile')).toBeInTheDocument();
+    expect(await screen.findByText('Nothing removed – the jobs changed or were removed meanwhile')).toBeInTheDocument();
     expect(screen.queryByText('0 removed')).toBeNull();
   });
 

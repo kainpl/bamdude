@@ -518,14 +518,14 @@ async def queued_needs_of(
 
 
 SPOOLMAN_SHELF_TTL_S = 30.0
-"""How long a Spoolman answer — or its failure — stands for every reader.
+"""How long a Spoolman answer – or its failure – stands for every reader.
 
 The UI's own ``staleTime`` on both filament queries, so a shelf figure is never
 older on screen than it would have been anyway. The point is the FAILURE:
 Spoolman down costs three 5 s connect attempts, and paying ~16 s of a held
 session per request made an order page unusable because a service it does not
 own is unreachable (final review I6). Now that price is paid once per half
-minute. The INTERNAL shelf is never memoised — it is one statement, and a spool
+minute. The INTERNAL shelf is never memoised – it is one statement, and a spool
 edited on the inventory page must show on the order page at once.
 """
 

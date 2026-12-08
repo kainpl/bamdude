@@ -1159,7 +1159,7 @@ class CalibrationService:
         if not parent.dispatch_args_json:
             raise ValueError(
                 "Flow Rate stage 2 needs parent.dispatch_args_json from start_calibration; "
-                "found NULL — parent session was created before m070, retry the calibration."
+                "found NULL – parent session was created before m070, retry the calibration."
             )
         if parent.coarse_ratio is None or parent.coarse_ratio <= 0:
             raise ValueError(f"Flow Rate stage 2: parent has no valid coarse_ratio ({parent.coarse_ratio!r})")

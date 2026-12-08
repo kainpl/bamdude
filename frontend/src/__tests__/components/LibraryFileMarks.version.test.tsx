@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { render } from '../utils';
 import { LibraryFileMarks } from '../../components/LibraryFileMarks';
 
-describe('LibraryFileMarks — version lag', () => {
+describe('LibraryFileMarks – version lag', () => {
   it('opens the wizard', async () => {
     const onVersionLag = vi.fn();
     const user = userEvent.setup();

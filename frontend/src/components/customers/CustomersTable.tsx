@@ -162,23 +162,23 @@ export function CustomersTable({ customers, actions, sort, onSortChange, footer 
                           )}
                         </>
                       ) : (
-                        '—'
+                        '–'
                       )}
                     </td>
                     <td data-testid={`customer-${customer.id}-delivery`} className="text-bambu-gray">
                       {main?.city || method ? (
                         <>
-                          <div className="text-white">{main?.city || '—'}</div>
+                          <div className="text-white">{main?.city || '–'}</div>
                           {method && <div className="text-xs">{method}</div>}
                         </>
                       ) : (
-                        '—'
+                        '–'
                       )}
                     </td>
                     {/* Its lines are short and never broken: a long name takes the width. */}
                     <td data-testid={`customer-${customer.id}-orders`} className="text-bambu-gray whitespace-nowrap">
                       {/* The orders' figures are the orders' — «—» without their read (WS-13 E13 O12). */}
-                      {customer.figures == null ? '—' : (
+                      {customer.figures == null ? '–' : (
                       <>
                       <div>
                         <span className="text-white tabular-nums">{customer.figures.projects}</span>{' '}
@@ -199,7 +199,7 @@ export function CustomersTable({ customers, actions, sort, onSortChange, footer 
                       )}
                     </td>
                     <td className="text-right tabular-nums text-white">
-                      {customer.figures == null ? '—' : formatMoney(customer.figures.total_price, settings?.currency)}
+                      {customer.figures == null ? '–' : formatMoney(customer.figures.total_price, settings?.currency)}
                     </td>
                     {hasActions && (
                       <td className="text-right">
@@ -248,14 +248,14 @@ function ContactsTable({ customerId, contacts }: { customerId: number; contacts:
               {index === 0 && <span className={MAIN_BADGE}>{t('customers.contacts.main')}</span>}
               <div className="text-xs text-bambu-gray">{c.code}</div>
             </td>
-            <td>{c.role || '—'}</td>
+            <td>{c.role || '–'}</td>
             <td>
               {c.email ? (
                 <a href={mailtoHref(c.email)} className="hover:text-white">
                   {c.email}
                 </a>
               ) : (
-                '—'
+                '–'
               )}
             </td>
             <td>
@@ -264,11 +264,11 @@ function ContactsTable({ customerId, contacts }: { customerId: number; contacts:
                   {c.phone}
                 </a>
               ) : (
-                '—'
+                '–'
               )}
             </td>
-            <td>{deliveryLine(c) || '—'}</td>
-            <td>{c.note ? <span className="whitespace-pre-line">{c.note}</span> : '—'}</td>
+            <td>{deliveryLine(c) || '–'}</td>
+            <td>{c.note ? <span className="whitespace-pre-line">{c.note}</span> : '–'}</td>
           </tr>
         ))}
       </tbody>

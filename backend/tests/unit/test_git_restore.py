@@ -2219,7 +2219,7 @@ class TestRestoreKprofiles:
         assert tally.restored == 0
         assert tally.failed == 1
         assert "kprofilesRefused" in _codes(tally)
-        assert "kprofilesSendFailed" not in _codes(tally), "it was sent — the printer answered no"
+        assert "kprofilesSendFailed" not in _codes(tally), "it was sent – the printer answered no"
         note = next(n for n in tally.notes if n["code"] == "kprofilesRefused")
         assert note["params"]["reason"] == "invalid tray_id", "the printer's own reason has to survive"
         assert "Shelf Printer" in note["message"] and "invalid tray_id" in note["message"]

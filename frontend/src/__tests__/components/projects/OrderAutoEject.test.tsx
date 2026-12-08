@@ -164,7 +164,7 @@ describe('Order auto-eject MVP', () => {
     const toggle = screen.getByRole('checkbox', { name: 'Skip OpenCV plate check' });
     fireEvent.click(toggle);
     let dialog = within(screen.getByRole('dialog', { name: 'Skip the camera check? (1 of 2)' }));
-    expect(dialog.getByText('AT YOUR OWN RISK — THE PLATE WILL NOT BE CHECKED')).toBeInTheDocument();
+    expect(dialog.getByText('AT YOUR OWN RISK – THE PLATE WILL NOT BE CHECKED')).toBeInTheDocument();
     expect(update).not.toHaveBeenCalled();
     expect(toggle).not.toBeChecked();
     fireEvent.click(dialog.getByRole('button', { name: 'Continue to final confirmation' }));
@@ -235,6 +235,6 @@ describe('Order auto-eject MVP', () => {
   it('marks an unchecked queue job separately from checked auto-eject', () => {
     render(<AutoEjectBadge mode settings={{ difference_threshold: 1, skip_check: true }} />);
     expect(screen.getByText('Auto-eject · no plate check')).toHaveAttribute('data-hint',
-      'AT YOUR OWN RISK — THE PLATE WILL NOT BE CHECKED');
+      'AT YOUR OWN RISK – THE PLATE WILL NOT BE CHECKED');
   });
 });

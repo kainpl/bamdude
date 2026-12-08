@@ -33,7 +33,7 @@ export function DocumentHeader({ heading, dated, organisation }: { heading: stri
         <div className="text-xl font-semibold">{heading}</div>
         <div className="text-gray-600">{dated}</div>
       </div>
-      <div className="text-right font-semibold">{organisation || '—'}</div>
+      <div className="text-right font-semibold">{organisation || '–'}</div>
     </header>
   );
 }
@@ -86,8 +86,8 @@ export function DocumentLinesTable({
                 line.product_name
               )}
             </td>
-            <td className={CELL}>{line.sku || '—'}</td>
-            <td className={CELL}>{configurationText(line, t) || '—'}</td>
+            <td className={CELL}>{line.sku || '–'}</td>
+            <td className={CELL}>{configurationText(line, t) || '–'}</td>
             <td className={CELL}>{t('stock.dispatchNote.pcs')}</td>
             <td className={`${CELL} text-right tabular-nums`}>{line.quantity}</td>
           </tr>

@@ -48,17 +48,17 @@ describe('MergePartDialog', () => {
     expect(within(target).getAllByRole('option').map((o) => o.textContent)).toEqual([
       'Choose a part',
       'Lid',
-      'Cube — this part holds no stock',
+      'Cube – this part holds no stock',
     ]);
   });
 
   it('a target marked «Not counted» is shut while the source has free stock', () => {
     render(<MergePartDialog product={product} source={body} onClose={noop} />);
-    expect(screen.getByRole('option', { name: 'Cube — this part holds no stock' })).toBeDisabled();
+    expect(screen.getByRole('option', { name: 'Cube – this part holds no stock' })).toBeDisabled();
     expect(screen.getByRole('option', { name: 'Lid' })).toBeEnabled();
   });
 
-  it('a source without stock may go into a marked part — the server says the rest', () => {
+  it('a source without stock may go into a marked part – the server says the rest', () => {
     render(<MergePartDialog product={product} source={lid} onClose={noop} />);
     expect(screen.getByRole('option', { name: 'Cube' })).toBeEnabled();
   });
@@ -67,7 +67,7 @@ describe('MergePartDialog', () => {
     render(<MergePartDialog product={product} source={{ ...body, variant_option_ids: [11] }} onClose={noop} />);
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('The names and aliases of “Body” become the target’s aliases.')).toBeInTheDocument();
-    expect(within(dialog).getByText('Its free stock — 3 pcs — moves to the target.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Its free stock – 3 pcs – moves to the target.')).toBeInTheDocument();
     expect(within(dialog).getByText('Saved order configurations count it into the target.')).toBeInTheDocument();
     expect(within(dialog).getByText('Its purchase records are deleted.')).toBeInTheDocument();
     expect(within(dialog).getByText('Its variant binding goes.')).toBeInTheDocument();
@@ -81,7 +81,7 @@ describe('MergePartDialog', () => {
     expect(within(dialog).getByText('The names and aliases of “Lid” become the target’s aliases.')).toBeInTheDocument();
   });
 
-  it('a bound source is told its binding goes — bound in several groups too', () => {
+  it('a bound source is told its binding goes – bound in several groups too', () => {
     render(<MergePartDialog product={product} source={{ ...lid, variant_option_ids: [11, 21] }} onClose={noop} />);
     expect(within(screen.getByRole('dialog')).getByText('Its variant binding goes.')).toBeInTheDocument();
   });
@@ -110,7 +110,7 @@ describe('MergePartDialog', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Merge' })).toHaveFocus());
   });
 
-  it('under a request nothing closes it and nothing sends twice — decided in the same frame', async () => {
+  it('under a request nothing closes it and nothing sends twice – decided in the same frame', async () => {
     const merge = vi.spyOn(api, 'mergeProductPart').mockReturnValue(new Promise(() => {}) as never);
     const onClose = vi.fn();
     render(<MergePartDialog product={product} source={body} onClose={onClose} />);

@@ -42,7 +42,7 @@ function captureRequirementRequests(): string[] {
   return seen;
 }
 
-describe('filament requirements — full_slots', () => {
+describe('filament requirements – full_slots', () => {
   it('the slice modal asks for every project slot', async () => {
     const seen = captureRequirementRequests();
 

@@ -19,7 +19,7 @@ export function ReadyEstimate({ readiness, testId = 'ready-estimate' }: { readin
 
   switch (readiness.kind) {
     case 'closed':
-      return <span data-testid={testId} className="text-bambu-gray">—</span>;
+      return <span data-testid={testId} className="text-bambu-gray">–</span>;
     case 'covered':
       return <span data-testid={testId} className="text-bambu-green">{t('orders.row.allCovered')}</span>;
     case 'loading':
@@ -31,7 +31,7 @@ export function ReadyEstimate({ readiness, testId = 'ready-estimate' }: { readin
     case 'error':
       return (
         <span data-testid={testId} className="text-bambu-gray">
-          <span data-hint={t('orders.row.forecastNotRead')} className="relative z-10">—</span>
+          <span data-hint={t('orders.row.forecastNotRead')} className="relative z-10">–</span>
         </span>
       );
     case 'partial':

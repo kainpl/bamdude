@@ -8,7 +8,7 @@ import { render } from '../utils';
 import { FailureDetectionSettings } from '../../components/FailureDetectionSettings';
 import { api } from '../../api/client';
 
-describe('FailureDetectionSettings — Test Connection', () => {
+describe('FailureDetectionSettings – Test Connection', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(api, 'getSettings').mockResolvedValue({

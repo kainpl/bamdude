@@ -31,7 +31,7 @@ function uploaded(over: Record<string, unknown> = {}) {
   };
 }
 
-describe('FileUploadModal — STEP thumbnails', () => {
+describe('FileUploadModal – STEP thumbnails', () => {
   const props = () => ({ folderId: null, onClose: vi.fn(), onUploadComplete: vi.fn(), onThumbnailJobs: vi.fn() });
 
   beforeEach(() => vi.clearAllMocks());
@@ -115,7 +115,7 @@ describe('FileUploadModal — STEP thumbnails', () => {
     );
     render(<FileUploadModal {...props()} initialFiles={[new File(['PK'], 'kit.zip')]} />);
     await userEvent.click(await screen.findByRole('button', { name: /Upload \(1\)/ }));
-    expect(await screen.findByText('2 STEP thumbnails could not be queued: the background queue is full — try again later')).toBeInTheDocument();
+    expect(await screen.findByText('2 STEP thumbnails could not be queued: the background queue is full – try again later')).toBeInTheDocument();
     expect(await screen.findByText('STEP thumbnail not queued: the STEP component is not available on this server')).toBeInTheDocument();
   });
 

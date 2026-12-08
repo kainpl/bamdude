@@ -84,7 +84,7 @@ describe('WorkshopTabs', () => {
     expect(new Set(panels).size).toBe(2);
   });
 
-  it('puts exactly one tab in the Tab order — the selected one', () => {
+  it('puts exactly one tab in the Tab order – the selected one', () => {
     render(<Harness />);
 
     expect(screen.getAllByRole('tab').filter((t) => t.tabIndex === 0)).toEqual([tab(/Active/)]);
@@ -116,7 +116,7 @@ describe('WorkshopTabs', () => {
     expect(tab(/Active/)).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('activates the focused tab on Enter, on Space and on a click — once, and never a disabled one', async () => {
+  it('activates the focused tab on Enter, on Space and on a click – once, and never a disabled one', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
@@ -140,7 +140,7 @@ describe('WorkshopTabs', () => {
 
   // ---- E2-V01: the Tab stop follows the focus while inside the strip ----
 
-  it('after the arrows moved the focus, Tab leaves the strip forward — it does not revisit the selected tab (E2-V01)', async () => {
+  it('after the arrows moved the focus, Tab leaves the strip forward – it does not revisit the selected tab (E2-V01)', async () => {
     const user = userEvent.setup();
     render(
       <>
@@ -223,7 +223,7 @@ describe('WorkshopTabs', () => {
     render(<Harness />);
 
     expect(tab(/Completed/)).toHaveTextContent('Completed (0)');
-    expect(tab(/All/)).toHaveTextContent('All (—)');
+    expect(tab(/All/)).toHaveTextContent('All (–)');
     expect(tab(/All/)).not.toHaveTextContent('(0)');
     expect(within(tab(/All/)).getByText(/loading/i)).toBeInTheDocument();
     // A tab with no count at all says nothing in brackets.

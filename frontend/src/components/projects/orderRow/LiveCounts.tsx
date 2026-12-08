@@ -9,7 +9,7 @@ export function LiveCounts({ order }: { order: Pick<OrderListItem, 'id' | 'print
   if (order.prints_in_progress <= 0 && order.prints_queued <= 0) {
     return (
       <span data-testid={testId} className="text-bambu-gray">
-        —
+        –
       </span>
     );
   }

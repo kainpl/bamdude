@@ -97,7 +97,7 @@ function renderModal() {
 /** The toasts the dialog itself raised — the shared provider may raise none of its own here. */
 const toasts = () => mockShowToast.mock.calls;
 
-describe('PrintModal — saving an edited queue item', () => {
+describe('PrintModal – saving an edited queue item', () => {
   beforeEach(() => {
     mockShowToast.mockReset();
     mockInvalidateQueueViews.mockReset();

@@ -250,7 +250,7 @@ function PartRow({
         )}
       </td>
       <td className={`${CELL} whitespace-nowrap`}>
-        {best && row.has_sliced_source ? t('orders.add.parts.perPlate', { n: best.yield }) : '—'}
+        {best && row.has_sliced_source ? t('orders.add.parts.perPlate', { n: best.yield }) : '–'}
       </td>
       <td className={CELL}>
         <CountInput

@@ -143,7 +143,7 @@ async def test_clear_plate_with_defects_writes_them_and_then_clears(async_client
     archive_id, row_id = archive.id, row.id
     db_session.expire_all()
     assert (await db_session.get(PrintArchive, archive_id)).defective_count == 1
-    assert await db_session.get(PrintQueueItem, row_id) is None, "the row was answered — cleared — after the write"
+    assert await db_session.get(PrintQueueItem, row_id) is None, "the row was answered – cleared – after the write"
 
 
 @pytest.mark.asyncio

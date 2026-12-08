@@ -627,7 +627,7 @@ describe('FilamentHoverCard colour name (#2875)', () => {
  * spool knows better, and the header now paints the spool's own swatch through
  * the same builder the Inventory swatches use.
  */
-describe('FilamentHoverCard — assigned spool swatch (#2967)', () => {
+describe('FilamentHoverCard – assigned spool swatch (#2967)', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
   });

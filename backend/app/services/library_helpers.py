@@ -371,7 +371,7 @@ async def sync_system_tags(db, file) -> list[str]:
     if file.id is None:
         # Writing the cache and silently skipping the rows is exactly the drift
         # this function exists to prevent, so fail rather than half-succeed.
-        raise ValueError("sync_system_tags needs a flushed file — associations key off file.id")
+        raise ValueError("sync_system_tags needs a flushed file – associations key off file.id")
 
     wanted = dict(
         (await db.execute(select(LibraryTag.code, LibraryTag.id).where(LibraryTag.is_system.is_(True)))).all()

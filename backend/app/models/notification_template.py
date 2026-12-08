@@ -81,7 +81,7 @@ DEFAULT_TEMPLATES = [
         "event_type": "print_usage_not_recorded",
         "name": "Filament Not Charged",
         "title_template": "Filament not charged",
-        "body_template": "{printer}: the print finished, but this filament reached no spool — the slot had no spool assigned by the end\n{missing_slot_details}",
+        "body_template": "{printer}: the print finished, but this filament reached no spool – the slot had no spool assigned by the end\n{missing_slot_details}",
     },
     {
         # The same EVENT again: a finished print's slot named a Spoolman spool that is
@@ -90,7 +90,7 @@ DEFAULT_TEMPLATES = [
         "event_type": "print_usage_spool_changed",
         "name": "Spool Changed in Spoolman",
         "title_template": "Filament not charged: spool changed",
-        "body_template": "{printer}: the print finished, but this filament was not charged — the Spoolman spool its slot was assigned to is another spool in Spoolman now, or was deleted there. The slot's assignment was removed; assign the slot again.\n{missing_slot_details}",
+        "body_template": "{printer}: the print finished, but this filament was not charged – the Spoolman spool its slot was assigned to is another spool in Spoolman now, or was deleted there. The slot's assignment was removed; assign the slot again.\n{missing_slot_details}",
     },
     {
         "event_type": "printer_offline",
@@ -125,7 +125,7 @@ DEFAULT_TEMPLATES = [
         "title_template": "Filament Will Run Out",
         "body_template": (
             "{printer}: {print_name} needs {needed}g in slot {slot}, which holds {available}g "
-            "— short by {missing}g. The print has started anyway."
+            "– short by {missing}g. The print has started anyway."
         ),
     },
     {
@@ -173,7 +173,7 @@ DEFAULT_TEMPLATES = [
         "event_type": "scheduled_drying_started",
         "name": "Scheduled Drying Started",
         "title_template": "Drying started",
-        "body_template": "{printer} {ams_label}: scheduled drying started — {filament}, {temp}°C for {hours} h. {schedule}",
+        "body_template": "{printer} {ams_label}: scheduled drying started – {filament}, {temp}°C for {hours} h. {schedule}",
     },
     {
         "event_type": "scheduled_drying_completed",
@@ -185,7 +185,7 @@ DEFAULT_TEMPLATES = [
         "event_type": "scheduled_drying_failed",
         "name": "Scheduled Drying Failed",
         "title_template": "Drying did not happen",
-        "body_template": "{printer} {ams_label}: scheduled drying did not happen — {reason}. {schedule}",
+        "body_template": "{printer} {ams_label}: scheduled drying did not happen – {reason}. {schedule}",
     },
     {
         "event_type": "ams_temperature_high",
@@ -266,7 +266,7 @@ DEFAULT_TEMPLATES = [
         "event_type": "printer_queue_completed",
         "name": "Printer Queue Completed",
         "title_template": "Queue Complete",
-        "body_template": "{printer}: queue finished — all jobs done",
+        "body_template": "{printer}: queue finished – all jobs done",
     },
     {
         "event_type": "user_created",
@@ -310,7 +310,7 @@ DEFAULT_TEMPLATES = [
         "event_type": "stock_break_alert",
         "name": "Stock Break Alert",
         "title_template": "Stock Break Risk: {filament}",
-        "body_template": "{filament} ({brand}) will run out before replenishment arrives.\nStock: {stock_g}g | Rate: {rate_g_day}g/day | Lead time: {lead_time_days}d\nOnly {days_left}d of stock remaining — order immediately.",
+        "body_template": "{filament} ({brand}) will run out before replenishment arrives.\nStock: {stock_g}g | Rate: {rate_g_day}g/day | Lead time: {lead_time_days}d\nOnly {days_left}d of stock remaining – order immediately.",
     },
     # The stock-break subscription's text for a SKU whose every spool is
     # archived and that no other brand covers (2026-11-20): it ran out. Sent
@@ -358,31 +358,31 @@ DEFAULT_TEMPLATES = [
         "event_type": "sensor_above_max",
         "name": "Sensor Above Limit",
         "title_template": "Sensor Alert",
-        "body_template": "{location} — {quantity} {value} {unit}, above {limit}",
+        "body_template": "{location} – {quantity} {value} {unit}, above {limit}",
     },
     {
         "event_type": "sensor_below_min",
         "name": "Sensor Below Limit",
         "title_template": "Sensor Alert",
-        "body_template": "{location} — {quantity} {value} {unit}, below {limit}",
+        "body_template": "{location} – {quantity} {value} {unit}, below {limit}",
     },
     {
         "event_type": "sensor_back_in_range",
         "name": "Sensor Back In Range",
         "title_template": "Sensor Recovered",
-        "body_template": "{location} — {quantity} {value} {unit}, back in range",
+        "body_template": "{location} – {quantity} {value} {unit}, back in range",
     },
     {
         "event_type": "sensor_silent",
         "name": "Sensor Silent",
         "title_template": "Sensor Silent",
-        "body_template": "{location} — {sensor} has not reported for {minutes} min",
+        "body_template": "{location} – {sensor} has not reported for {minutes} min",
     },
     {
         "event_type": "sensor_speaking_again",
         "name": "Sensor Reporting Again",
         "title_template": "Sensor Recovered",
-        "body_template": "{location} — {sensor} is reporting again",
+        "body_template": "{location} – {sensor} is reporting again",
     },
     {
         "event_type": "ha_sensor_alert",

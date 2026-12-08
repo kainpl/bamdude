@@ -180,14 +180,14 @@ function setupHandlers({
   );
 }
 
-describe('ForecastPanel — a renderer of server-computed rows', () => {
+describe('ForecastPanel – a renderer of server-computed rows', () => {
   beforeEach(() => {
     localStorage.clear();
     localStorage.setItem('auth_token', 'test-admin-token');
     setupHandlers();
   });
 
-  it('feeds the table from GET /inventory/forecast with the default params — the old heavy feeds stay silent', async () => {
+  it('feeds the table from GET /inventory/forecast with the default params – the old heavy feeds stay silent', async () => {
     render(<ForecastPanel />);
     await waitFor(() => expect(forecastRequests.length).toBeGreaterThan(0));
     const u = forecastRequests[0];
@@ -237,7 +237,7 @@ describe('ForecastPanel — a renderer of server-computed rows', () => {
     expect(forecastRequests[0].searchParams.get('sort_by')).toBe('stock_desc');
   });
 
-  it('sanitizes a garbage sort DIRECTION too — a VALID key with a junk dir', async () => {
+  it('sanitizes a garbage sort DIRECTION too – a VALID key with a junk dir', async () => {
     // The three cases above all bail on the KEY check and never reach the
     // direction half. With a valid key the dir is the only thing left that
     // can poison the composed param: a bare `dir as SortDir` would send
@@ -514,7 +514,7 @@ describe('ForecastPanel — a renderer of server-computed rows', () => {
     expect(screen.queryByText('Polymaker ABS Red')).toBeNull();
   });
 
-  it('Mark received stays disabled while the cart-rows feed is in flight — no 1000g spools', async () => {
+  it('Mark received stays disabled while the cart-rows feed is in flight – no 1000g spools', async () => {
     setupHandlers({
       shoppingList: [{
         id: 1, material: 'PLA', subtype: null, brand: 'eSun', color_name: 'Blue',
@@ -680,7 +680,7 @@ describe('ForecastPanel — a renderer of server-computed rows', () => {
 
 // ── Final review wave ─────────────────────────────────────────────────────────
 
-describe('ForecastPanel — failures are loud and the served mean is the only spool size', () => {
+describe('ForecastPanel – failures are loud and the served mean is the only spool size', () => {
   beforeEach(() => {
     localStorage.clear();
   });
@@ -692,7 +692,7 @@ describe('ForecastPanel — failures are loud and the served mean is the only sp
     purchased_at: '2026-08-02T00:00:00Z', added_at: '2026-08-01T00:00:00Z',
   };
 
-  it('a failed spool create leaves the order UNTOUCHED — no status flip, and it says so (F1)', async () => {
+  it('a failed spool create leaves the order UNTOUCHED – no status flip, and it says so (F1)', async () => {
     // The shipped order was PATCH-then-create: a 422 on the create left the
     // item `received` server-side with zero spools made, its button
     // permanently disabled, and not a word on screen. Creating FIRST means a

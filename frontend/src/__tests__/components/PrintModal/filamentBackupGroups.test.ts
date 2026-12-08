@@ -43,7 +43,7 @@ describe('groupTraysForBackup', () => {
     expect(groups.get(0)?.labels).toEqual(['A1', 'A2']);
   });
 
-  it('⚠️ keeps the same preset in different colours apart — a swap must not change the part', () => {
+  it('⚠️ keeps the same preset in different colours apart – a swap must not change the part', () => {
     const groups = groupTraysForBackup(
       [
         tray({ globalTrayId: 0, trayInfoIdx: 'GFA00', color: '#FF0000' }),
@@ -102,7 +102,7 @@ describe('groupTraysForBackup', () => {
     expect(groups.get(0)?.key).toBe('x|GFG00|#FF0000');
   });
 
-  it('⚠️ keeps different presets apart even in the same colour — Basic is not Matte', () => {
+  it('⚠️ keeps different presets apart even in the same colour – Basic is not Matte', () => {
     const groups = groupTraysForBackup(
       [
         tray({ globalTrayId: 0, trayInfoIdx: 'GFA00' }),
@@ -141,7 +141,7 @@ describe('groupTraysForBackup', () => {
     expect(groups.get(0)).not.toBe(groups.get(1));
   });
 
-  it('⚠️ never lets the external spool join an AMS group — backup does not feed from it', () => {
+  it('⚠️ never lets the external spool join an AMS group – backup does not feed from it', () => {
     // `buildLoadedFilaments` appends `vt_tray` with a real preset and the same
     // normalised colour, so an external holder looked identical to a fourth AMS
     // slot. BS builds its remain map from the AMS list alone; letting the
@@ -160,7 +160,7 @@ describe('groupTraysForBackup', () => {
     expect(groups.get(0)?.trayIds).toEqual([0]);
   });
 
-  it('⚠️ keeps two extruders apart — no swap crosses nozzles', () => {
+  it('⚠️ keeps two extruders apart – no swap crosses nozzles', () => {
     const groups = groupTraysForBackup(
       [
         tray({ globalTrayId: 0, trayInfoIdx: 'GFA00', extruderId: 0 }),

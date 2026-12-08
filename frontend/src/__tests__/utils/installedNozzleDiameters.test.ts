@@ -43,7 +43,7 @@ describe('installedNozzleDiameters', () => {
     ).toEqual(['0.4', '0.6']);
   });
 
-  it('dedupes — two 0.4 hotends are one diameter to ask about', () => {
+  it('dedupes – two 0.4 hotends are one diameter to ask about', () => {
     expect(
       installedNozzleDiameters({ nozzles: [{ nozzle_diameter: '0.4' }, { nozzle_diameter: '0.4' }] }),
     ).toEqual(['0.4']);

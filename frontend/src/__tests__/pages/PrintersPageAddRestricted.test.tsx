@@ -22,7 +22,7 @@ const me = (printers_restricted: boolean) => ({
   created_at: '2024-01-01T00:00:00Z',
 });
 
-describe('PrintersPage — adding a printer when limited to printers', () => {
+describe('PrintersPage – adding a printer when limited to printers', () => {
   it('disables Add Printer and says to ask an administrator', async () => {
     server.use(
       http.get('/api/v1/auth/me', () => HttpResponse.json(me(true))),

@@ -855,7 +855,7 @@ class TestShoppingListCsv:
         rsp = await async_client.get("/api/v1/inventory/shopping-list/export.csv")
         (row,) = _csv_rows(rsp.text)[1:]
         assert row[1] == "TPU"
-        assert row[5] == "1500", "3 × the real 500 g — the fabricated mean would say 3000"
+        assert row[5] == "1500", "3 × the real 500 g – the fabricated mean would say 3000"
 
     async def test_a_zero_lead_time_leaves_both_cells_empty(self, async_client, db_session):
         """The client writes `lt || ''` and skips the restock date at lt 0."""

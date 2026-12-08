@@ -70,6 +70,9 @@ def expand(catalogues: dict[str, dict[str, str]], translations: dict[str, str]) 
     copied in English: the lookup already falls back, and copying would hide
     which strings still need work.
 
+    Interface text takes the en dash, never the em dash, so a translator's
+    em dash is written as an en dash.
+
     A model with nothing translated yields no entry at all, so ``--import``
     writes no file for it. An empty file would be loaded and cached for nothing,
     and would look like a finished translation with no matches.
@@ -77,7 +80,9 @@ def expand(catalogues: dict[str, dict[str, str]], translations: dict[str, str]) 
     out: dict[str, dict[str, str]] = {}
     for prefix, catalogue in catalogues.items():
         translated = {
-            code: translations[text].strip() for code, text in catalogue.items() if translations.get(text, "").strip()
+            code: translations[text].strip().replace("—", "–")
+            for code, text in catalogue.items()
+            if translations.get(text, "").strip()
         }
         if translated:
             out[prefix] = translated

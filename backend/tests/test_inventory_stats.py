@@ -173,10 +173,10 @@ class TestInventoryStatsTotals:
         assert rsp.status_code == 200, rsp.text
         body = rsp.json()
 
-        assert body["total_spools"] == 4, "every row, archived included — the Reset-all target count"
+        assert body["total_spools"] == 4, "every row, archived included – the Reset-all target count"
         assert body["active_spools"] == 3, "the memo's totalSpools: activeCount"
         assert body["total_weight_g"] == pytest.approx(1350.0), "900 + 50 + 400, live only"
-        assert body["total_consumed_g"] == pytest.approx(1650.0), "100 + 950 + 100 + 500 — archived history survives"
+        assert body["total_consumed_g"] == pytest.approx(1650.0), "100 + 950 + 100 + 500 – archived history survives"
         assert body["low_stock_count"] == 1
 
     async def test_an_empty_inventory_is_zeros_not_nulls(self, async_client: AsyncClient):

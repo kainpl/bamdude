@@ -150,7 +150,7 @@ describe('the tag filter with a large catalogue', () => {
     expect(pills.contains(system)).toBe(false);
   });
 
-  it('searches the user tags from thirteen up, whatever the case or alphabet — never the system tags', async () => {
+  it('searches the user tags from thirteen up, whatever the case or alphabet – never the system tags', async () => {
     mockLibrary([SYSTEM, ...userTags(13)]);
     render(<FileManagerPage />);
 

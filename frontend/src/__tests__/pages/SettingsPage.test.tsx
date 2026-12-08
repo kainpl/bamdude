@@ -584,7 +584,7 @@ describe('SettingsPage', () => {
     });
   });
 
-  describe('API Keys tab — delete flow (audit A.26)', () => {
+  describe('API Keys tab – delete flow (audit A.26)', () => {
     // Without setQueryData on success the deleted row stayed visible until a
     // manual reload — invalidateQueries didn't reliably trigger a UI swap on
     // every browser. Pin the synchronous-removal contract here.
@@ -837,7 +837,7 @@ describe('SettingsPage', () => {
       );
       render(<SettingsPage />);
       await switchToCameraTab();
-      const input = await screen.findByPlaceholderText('Configured — enter a new URL to replace');
+      const input = await screen.findByPlaceholderText('Configured – enter a new URL to replace');
       expect(input).toHaveValue('');
       const testButtons = within(input.parentElement!).getAllByRole('button', { name: 'Test' });
       const user = userEvent.setup();
@@ -934,7 +934,7 @@ describe('SettingsPage', () => {
   });
 
 
-  describe('macro editor — layer trigger and action parameter', () => {
+  describe('macro editor – layer trigger and action parameter', () => {
     beforeEach(() => {
       server.use(
         http.get('/api/v1/macros/', () => HttpResponse.json([])),
@@ -1001,7 +1001,7 @@ describe('SettingsPage', () => {
     });
   });
 
-  describe('Filament checks — prefer_lowest_filament', () => {
+  describe('Filament checks – prefer_lowest_filament', () => {
     /**
      * The rule was honoured by the print dialog, the auto-queue and the
      * virtual printer long before anything on screen could turn it on. What
@@ -1125,7 +1125,7 @@ describe('SettingsPage', () => {
     }, 15_000);
   });
 
-  describe('Auto-queue routing — auto_queue_rebalance_models', () => {
+  describe('Auto-queue routing – auto_queue_rebalance_models', () => {
     const LABEL = 'Rebalance across printer models';
 
     const switchToPrintingTab = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -1208,7 +1208,7 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(receivedBody).toMatchObject({ model_dispatch_order: 'priority' }));
   });
 
-  describe('Usage accuracy — runout_archive_spool_enabled', () => {
+  describe('Usage accuracy – runout_archive_spool_enabled', () => {
     const LABEL = 'Archive the spool it closed';
 
     const openFilamentTab = async (user: ReturnType<typeof userEvent.setup>) => {

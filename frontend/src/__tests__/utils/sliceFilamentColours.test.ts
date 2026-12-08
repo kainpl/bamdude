@@ -16,7 +16,7 @@ import {
   resizeColourOverrides,
 } from '../../utils/sliceFilamentColours';
 
-describe('filamentColoursPayload — what the request carries per slot', () => {
+describe('filamentColoursPayload – what the request carries per slot', () => {
   it("sends the user's pick first", () => {
     expect(filamentColoursPayload([{ color: '#112233' }], ['#AABBCC'])).toEqual(['#AABBCC']);
   });
@@ -44,7 +44,7 @@ describe('filamentColoursPayload — what the request carries per slot', () => {
   });
 });
 
-describe('resizeColourOverrides — a plate switch renumbers the slots', () => {
+describe('resizeColourOverrides – a plate switch renumbers the slots', () => {
   it('keeps the picks when the slot count is unchanged (a preset re-pick)', () => {
     const current = ['#AABBCC', null];
     expect(resizeColourOverrides(current, 2)).toBe(current);
@@ -55,7 +55,7 @@ describe('resizeColourOverrides — a plate switch renumbers the slots', () => {
   });
 });
 
-describe('colourInputValue — what the native colour input can show', () => {
+describe('colourInputValue – what the native colour input can show', () => {
   it('trims the alpha byte for display only', () => {
     expect(colourInputValue('#aabbccdd')).toBe('#AABBCC');
   });

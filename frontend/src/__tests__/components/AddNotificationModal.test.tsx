@@ -45,7 +45,7 @@ const haProvider = (config: Record<string, unknown>) => buildProvider('homeassis
  * actually wake somebody. That option therefore has to survive the round trip
  * from the select into `config` (upstream Bambuddy #1495).
  */
-describe('AddNotificationModal — Bark', () => {
+describe('AddNotificationModal – Bark', () => {
   it('offers Bark in the provider list and renders its fields', async () => {
     render(<AddNotificationModal provider={barkProvider()} onClose={() => undefined} />);
 
@@ -105,7 +105,7 @@ describe('AddNotificationModal — Bark', () => {
  * secret like every other provider's, and it shares ntfy's per-event priority
  * section under its own title.
  */
-describe('AddNotificationModal — Gotify', () => {
+describe('AddNotificationModal – Gotify', () => {
   const gotifyProvider = () =>
     ({
       ...buildProvider('gotify', 'My Gotify', { server: 'https://gotify.example.com', app_token: 'Atoken' }),
@@ -150,7 +150,7 @@ describe('AddNotificationModal — Gotify', () => {
   });
 });
 
-describe('AddNotificationModal — provider type list', () => {
+describe('AddNotificationModal – provider type list', () => {
   it('lists the providers alphabetically by their label', async () => {
     render(<AddNotificationModal onClose={() => undefined} />);
 
@@ -181,7 +181,7 @@ describe('AddNotificationModal — provider type list', () => {
  * `data` object. It is JSON rather than key=value lines precisely so `ttl: 0`
  * stays the number HA's Android integration wants.
  */
-describe('AddNotificationModal — Home Assistant custom data', () => {
+describe('AddNotificationModal – Home Assistant custom data', () => {
   it('renders the Data field for Home Assistant', async () => {
     render(<AddNotificationModal provider={haProvider({ service: 'notify.mobile_app_x' })} onClose={() => undefined} />);
 
@@ -250,7 +250,7 @@ describe('AddNotificationModal — Home Assistant custom data', () => {
  * switch between a dynamic list of numbers and a single group field, and
  * only the active shape is required to be non-empty.
  */
-describe('AddNotificationModal — Signal', () => {
+describe('AddNotificationModal – Signal', () => {
   const signalProvider = (config: Record<string, unknown>) => buildProvider('signal', 'My Signal', config);
 
   it('offers Signal in the provider list and renders its fields', async () => {
@@ -463,7 +463,7 @@ describe('AddNotificationModal - event subscriptions', () => {
  * it through ``secret_actions``, a test request carries no photo flag, and a provider names
  * its printers in a list.
  */
-describe('AddNotificationModal — Notify!', () => {
+describe('AddNotificationModal – Notify!', () => {
   const notifyProvider = (config: Record<string, unknown> = {}) =>
     buildProvider('notify', 'My Notify!', { device_id: 'IO12345678901234', token: 'notify-secret', ...config });
 

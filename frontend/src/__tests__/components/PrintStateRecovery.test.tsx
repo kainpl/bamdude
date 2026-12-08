@@ -212,8 +212,8 @@ describe('Addressed recovery confirmation', () => {
       action="restore_gate_owner_row" onClose={vi.fn()} onApplied={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'Preview change' }));
     expect((await screen.findByText('Queue item: End time')).closest('tr')).toHaveTextContent('Time of applying');
-    expect(screen.getByText('Queue item: Error message').closest('tr')).toHaveTextContent('Queue item: Error message——');
-    expect(screen.getByText('Queue item: Failure class').closest('tr')).toHaveTextContent('Queue item: Failure class——');
+    expect(screen.getByText('Queue item: Error message').closest('tr')).toHaveTextContent('Queue item: Error message––');
+    expect(screen.getByText('Queue item: Failure class').closest('tr')).toHaveTextContent('Queue item: Failure class––');
   });
   it('requires completion confirmation before an estimate and a second confirmation of the delta', async () => {
     const user = userEvent.setup();
@@ -382,7 +382,7 @@ describe('A finished run held in memory', () => {
     expect(await screen.findByText(/context released/)).toBeInTheDocument();
     expect(screen.getByText(/process ended before a confirmed result/)).toBeInTheDocument();
     // An in-memory repair names an archive, never an empty queue item.
-    expect(screen.queryByText(/Queue item #—/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Queue item #–/)).not.toBeInTheDocument();
   });
 
   it('shows a start or completion past its budget as an observation, not a contradiction', async () => {

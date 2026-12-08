@@ -218,7 +218,7 @@ function Stat({
 }) {
   return (
     <span style={{ color }}>
-      {label} <span className="text-white">{value == null ? '—' : `${formatReading(value)} ${unit}`}</span>
+      {label} <span className="text-white">{value == null ? '–' : `${formatReading(value)} ${unit}`}</span>
     </span>
   );
 }

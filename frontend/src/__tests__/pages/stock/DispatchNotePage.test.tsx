@@ -82,7 +82,7 @@ describe('DispatchNotePage', () => {
     expect(within(sheet).getByText('Order OR-0005')).toBeInTheDocument();
     expect(within(sheet).getByText('Hall lights')).toBeInTheDocument();
     expect(within(sheet).getByText('Colour: Black')).toBeInTheDocument();
-    expect(within(sheet).getByText('flask — for Pipe')).toBeInTheDocument();
+    expect(within(sheet).getByText('flask – for Pipe')).toBeInTheDocument();
     expect(within(sheet).getAllByText('pcs')).toHaveLength(2);
     expect(within(sheet).getByTestId('dispatch-note-total')).toHaveTextContent('5');
     expect(within(sheet).getByText('Items in total: 2')).toBeInTheDocument();
@@ -117,7 +117,7 @@ describe('DispatchNotePage', () => {
     expect(print).toHaveBeenCalled();
   });
 
-  it('says «issue from stock» without an order, and «—» without a supplier', async () => {
+  it('says «issue from stock» without an order, and «–» without a supplier', async () => {
     vi.spyOn(api, 'getDispatchNote').mockResolvedValue({
       ...note,
       project_id: null,
@@ -128,7 +128,7 @@ describe('DispatchNotePage', () => {
     renderAt();
     const sheet = await screen.findByTestId('dispatch-note-sheet');
     expect(within(sheet).getByText('Issue from stock')).toBeInTheDocument();
-    expect(within(sheet).getByTestId('dispatch-note-supplier')).toHaveTextContent('—');
+    expect(within(sheet).getByTestId('dispatch-note-supplier')).toHaveTextContent('–');
   });
 
   it('says so when the note does not exist, with the way back to the notes', async () => {
@@ -139,7 +139,7 @@ describe('DispatchNotePage', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('a note its reader may not open says why, with the way back — not «could not load» (WS-13 E13 O25)', async () => {
+  it('a note its reader may not open says why, with the way back – not «could not load» (WS-13 E13 O25)', async () => {
     vi.spyOn(api, 'getDispatchNote').mockRejectedValue(
       new ApiError('Opening a dispatch note needs the customers’ read or the stock’s move right', 403, 'dispatch_note_restricted'),
     );
@@ -167,7 +167,7 @@ describe('DispatchNotePage', () => {
       expect(await screen.findByTestId('dispatch-note-skeleton')).toHaveAttribute('role', 'status');
     });
 
-    it('is a Workshop page: the heading, the date · order · name · customer — linked only where they exist', async () => {
+    it('is a Workshop page: the heading, the date · order · name · customer – linked only where they exist', async () => {
       vi.spyOn(api, 'getSettings').mockResolvedValue({} as never);
       vi.spyOn(api, 'getDispatchNote').mockResolvedValue(note);
       renderAt();
@@ -247,7 +247,7 @@ describe('DispatchNotePage', () => {
       await waitFor(() => expect(update).toHaveBeenCalledWith(42, { waybill: '3000' }));
     });
 
-    it('the sheet names the configuration in full — every changed part by name and count (R07)', async () => {
+    it('the sheet names the configuration in full – every changed part by name and count (R07)', async () => {
       vi.spyOn(api, 'getDispatchNote').mockResolvedValue({
         ...note,
         lines: [

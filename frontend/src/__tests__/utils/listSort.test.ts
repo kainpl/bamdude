@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { nextSortBy, splitSortBy } from '../../utils/listSort';
 
 describe('listSort', () => {
-  it('splits on the last dash only — keys may contain one', () => {
+  it('splits on the last dash only – keys may contain one', () => {
     expect(splitSortBy('total_price-desc')).toEqual({ key: 'total_price', desc: true });
     expect(splitSortBy('name-asc')).toEqual({ key: 'name', desc: false });
   });

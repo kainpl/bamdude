@@ -338,7 +338,7 @@ async def _revoke(cmd_frame: Cmd, ctx: CommandContext) -> tuple[CmdResultData, P
     survived it — answering ``false`` would read as "the revoke failed" and
     invite a retry against a farm that has already unlinked.
     """
-    await _audit(ctx, "cmd:revoke", "portal revoked this instance — link torn down")
+    await _audit(ctx, "cmd:revoke", "portal revoked this instance – link torn down")
     return CmdResultData(ok=True), PostAction("teardown_revoked")
 
 

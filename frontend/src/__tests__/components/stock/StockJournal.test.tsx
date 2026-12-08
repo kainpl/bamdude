@@ -64,7 +64,7 @@ describe('StockJournal', () => {
   });
 
   describe('the tab', () => {
-    it('reads one numbered page of both ledgers, newest first — no «Show older»', async () => {
+    it('reads one numbered page of both ledgers, newest first – no «Show older»', async () => {
       render(<StockJournal />);
       await screen.findByTestId('journal-row-finished-4');
       expect(get).toHaveBeenLastCalledWith({ book: 'both', page: 1, per_page: 24, sort_by: 'date-desc' });
@@ -91,7 +91,7 @@ describe('StockJournal', () => {
       expect(window.location.search).toContain('sort=date-asc');
     });
 
-    it('a finished row names its position, a part row its product — linked only by the ids the answer carries', async () => {
+    it('a finished row names its position, a part row its product – linked only by the ids the answer carries', async () => {
       get.mockResolvedValue(answer([issue, shelf, { ...shelf, id: 9, product_id: null, item: null, project: null }]));
       render(<StockJournal />);
       const finished = await screen.findByTestId('journal-row-finished-4');
@@ -116,7 +116,7 @@ describe('StockJournal', () => {
       expect(within(screen.getByTestId('journal-row-parts-8')).getByText('+3')).toHaveClass('text-bambu-green');
     });
 
-    it('the order, the dispatch note, the customer and the note — a server token translated', async () => {
+    it('the order, the dispatch note, the customer and the note – a server token translated', async () => {
       get.mockResolvedValue(answer([{ ...issue, issue: { id: 7, code: 'DN-0007' } }, shelf]));
       render(<StockJournal />);
       const finished = await screen.findByTestId('journal-row-finished-4');
@@ -135,7 +135,7 @@ describe('StockJournal', () => {
     });
 
     // Final review (declined, ruled a finding): E03 names the customer only without an order.
-    it('the customer is named only without an order — the order already says whose it is', async () => {
+    it('the customer is named only without an order – the order already says whose it is', async () => {
       get.mockResolvedValue(answer([{ ...issue, project: { id: 42, code: 'OR-0042', name: 'Order for Ivan' } }]));
       render(<StockJournal />);
       const row = await screen.findByTestId('journal-row-finished-4');
@@ -325,7 +325,7 @@ describe('StockJournal', () => {
   describe('a position page', () => {
     beforeEach(() => window.history.pushState({}, '', '/stock/5'));
 
-    it('asks for that position only, in pages, with the ledger and the operation — no product, no URL', async () => {
+    it('asks for that position only, in pages, with the ledger and the operation – no product, no URL', async () => {
       render(<StockJournal itemId={5} />);
       await screen.findByTestId('journal-row-finished-4');
       expect(get).toHaveBeenLastCalledWith({ book: 'both', item_id: 5, page: 1, per_page: 24, sort_by: 'date-desc' });

@@ -38,7 +38,7 @@ def _pg_url() -> str:
     that share a module or class fixture carry one ``xdist_group``), else the declared one."""
     url = worker_url()
     if not url:
-        pytest.skip("TEST_POSTGRES_URL not set — no PostgreSQL server to test against")
+        pytest.skip("TEST_POSTGRES_URL not set – no PostgreSQL server to test against")
     return url
 
 
@@ -582,7 +582,7 @@ class TestFreshInstall:
         from backend.app.migrations import _discover_migrations
 
         versions = result["migrations"]
-        assert versions, "no migrations recorded — the chain never ran"
+        assert versions, "no migrations recorded – the chain never ran"
         shipped = {m["version"] for m in _discover_migrations()}
         missing = sorted(shipped - set(versions))
         assert not missing, f"migrations that ship but never applied: {missing}"
@@ -794,7 +794,7 @@ class TestSqliteMigration:
         seeded, migrated = result
         for table, expected in seeded.items():
             assert migrated["counts"].get(table) == expected, (
-                f"{table}: SQLite had {expected}, PostgreSQL has {migrated['counts'].get(table)} — "
+                f"{table}: SQLite had {expected}, PostgreSQL has {migrated['counts'].get(table)} – "
                 "the importer uses ON CONFLICT DO NOTHING, so rows can vanish without an error"
             )
 
@@ -807,7 +807,7 @@ class TestSqliteMigration:
     def test_no_sequence_lags_its_table(self, result):
         _, migrated = result
         assert not migrated["lagging_sequences"], (
-            f"sequences behind MAX(id): {migrated['lagging_sequences']} — "
+            f"sequences behind MAX(id): {migrated['lagging_sequences']} – "
             "the next insert into these tables would collide on the primary key"
         )
 
@@ -841,7 +841,7 @@ class TestProductExportImport:
 
     def test_the_surviving_file_is_matched_by_hash_and_only_the_other_is_ingested(self, result):
         assert result["library_rows_after"] == result["library_rows_before"], (
-            "one file was deleted before the import and one survived — the survivor must be matched by "
+            "one file was deleted before the import and one survived – the survivor must be matched by "
             "hash and the deleted one re-ingested, so the row count must come back to where it started"
         )
 
@@ -896,7 +896,7 @@ class TestCyrillicSearch:
         at all — the server refuses the statement and the scenario fails.
         """
         if result["forced_collation"] is None:
-            pytest.skip("this server offers no Unicode collation (pre-17 without ICU) — nothing to force")
+            pytest.skip("this server offers no Unicode collation (pre-17 without ICU) – nothing to force")
         assert result["forced_collation"] in ("pg_c_utf8", "und-x-icu"), result
         assert result["forced_products"] == result["products"], result
         assert result["forced_archives"] == result["archives"], result

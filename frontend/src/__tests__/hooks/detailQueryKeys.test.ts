@@ -96,7 +96,7 @@ describe('detail query keys have one owner each', () => {
     expect(declaring.filter((file) => file !== owner && file !== ALSO_ALLOWED)).toEqual([]);
   });
 
-  it('the source walk actually reads files — an empty sweep would pass everything', () => {
+  it('the source walk actually reads files – an empty sweep would pass everything', () => {
     expect(sourceFiles(SOURCE_ROOT).length).toBeGreaterThan(100);
   });
 });

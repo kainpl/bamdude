@@ -1211,7 +1211,7 @@ async def forgot_password(
         if row is not None and row.value.lower() != "true":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Local login is disabled — use SSO instead.",
+                detail="Local login is disabled – use SSO instead.",
             )
 
     # Recovery needs a way to send mail, and nothing else. It is NOT gated on

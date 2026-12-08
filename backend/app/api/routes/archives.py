@@ -406,13 +406,13 @@ async def list_archives(
     hide_failed: bool = Query(False),
     hide_duplicates: bool = Query(False),
     tag: str | None = Query(None),
-    outcome: str | None = Query(None, description="'unchecked' — completed prints whose result nobody has checked yet"),
+    outcome: str | None = Query(None, description="'unchecked' – completed prints whose result nobody has checked yet"),
     sort_by: str = Query(
         "date-desc",
         description=(
             "date/name/size/printer-{asc,desc}, or what the print consumed: "
             "cost/energy/filament/duration-{asc,desc}. Unknown values fall back "
-            "to date-desc rather than erroring — a stale bookmark should still "
+            "to date-desc rather than erroring – a stale bookmark should still "
             "open the page."
         ),
     ),
@@ -1551,7 +1551,7 @@ async def _update_archive_locked(
     status_before = archive.status
     if "status" in fields and update_data.status != status_before:
         if status_before == "printing":
-            raise HTTPException(409, "This print is still running — its status follows the printer")
+            raise HTTPException(409, "This print is still running – its status follows the printer")
         if update_data.status not in HAND_SET_STATUSES:
             raise HTTPException(422, "A print cannot be set to printing by hand")
     if ("project_id" in fields and update_data.project_id != archive.project_id) or (
@@ -1872,7 +1872,7 @@ async def count_archive_into_stock(
     async with archive_write_scope(db, archive_id):
         archive = _ensure_archive_visible(await load_active_archive_for_write(db, archive_id), current_user, reads_all)
         if archive.project_id is not None:
-            raise HTTPException(409, "This print is filed under an order — its parts are counted there")
+            raise HTTPException(409, "This print is filed under an order – its parts are counted there")
         if await part_stock.unfiled_credit_net(db, archive.id) > 0:
             raise HTTPException(409, "This print has already been counted into stock")
 
@@ -1957,9 +1957,9 @@ async def retry_archive_download(
     messages = {
         "recovered": "3MF recovered and attached",
         "already_has_file": "Archive already has a file",
-        "in_progress": "Another retry is already running for this archive — please wait",
-        "failed": "Download failed — printer FTP unreachable or file no longer on SD",
-        "error": "Unexpected error — check server logs",
+        "in_progress": "Another retry is already running for this archive – please wait",
+        "failed": "Download failed – printer FTP unreachable or file no longer on SD",
+        "error": "Unexpected error – check server logs",
     }
     return {
         "status": status,
@@ -2146,7 +2146,7 @@ async def _delete_archive_locked(
     if in_flight > 0:
         raise HTTPException(
             409,
-            f"Cannot delete archive — {in_flight} related queue item(s) are currently "
+            f"Cannot delete archive – {in_flight} related queue item(s) are currently "
             f"printing. Stop the print first, then retry.",
         )
 
@@ -2458,7 +2458,7 @@ def _refuse_media(refusal: str | None) -> None:
             409,
             {
                 "error": "source_changed",
-                "message": "The archive's video changed while this was being prepared — reload and try again",
+                "message": "The archive's video changed while this was being prepared – reload and try again",
             },
         )
     if refusal == "target_gone":
@@ -3507,7 +3507,7 @@ async def save_archive_to_library(
     if not archive.file_path:
         raise HTTPException(
             status_code=409,
-            detail="This archive has no 3MF stored — it was printed from the printer's own screen and the file could not be retrieved.",
+            detail="This archive has no 3MF stored – it was printed from the printer's own screen and the file could not be retrieved.",
         )
 
     file_path = settings.base_dir / archive.file_path

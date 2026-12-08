@@ -418,7 +418,7 @@ async def test_a_printer_that_became_busy_during_the_copy_is_not_claimed(
             requested_by_username=None,
         )
 
-    assert len(reads) == 1, "the copy ran before the claim — that is why the re-check exists"
+    assert len(reads) == 1, "the copy ran before the claim – that is why the re-check exists"
     assert (await db_session.execute(select(func.count()).select_from(PrintQueueItem))).scalar() == 0
     assert await blobs(db_session) == []
     assert staging_litter() == []

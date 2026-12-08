@@ -197,7 +197,7 @@ def test_ams_template_actually_renders_text():
     # ReportLab's `#` is in the BaseFont, so it appears as literal `#` in the
     # uncompressed stream alongside the digits.
     assert b"#42" in pdf or (b"42" in pdf and b"#" in pdf), (
-        "AMS template must render the spool ID — that's the killer field"
+        "AMS template must render the spool ID – that's the killer field"
     )
 
 
@@ -229,7 +229,7 @@ def test_box_template_does_not_truncate_normal_brand_or_name():
     # produced "Polymak\xe2\x80\xa6" in the original bug, so asserting the
     # second word "Ivory" is on the label is the regression-pin.
     assert b"Ivory" in pdf, (
-        "box template must render the spool name fully — earlier layout truncated 'Polymaker Ivory' to 'Polymak…'"
+        "box template must render the spool name fully – earlier layout truncated 'Polymaker Ivory' to 'Polymak…'"
     )
     # Storage location (italic).
     assert b"Shelf 3, slot B" in pdf, "box template must render the storage location"
@@ -411,4 +411,4 @@ def test_unicode_fonts_are_shipped_and_registered():
         "Helvetica",
         "Helvetica-Bold",
         "Helvetica-Oblique",
-    ), "Fell back to the built-in faces — registration did not happen"
+    ), "Fell back to the built-in faces – registration did not happen"

@@ -4415,7 +4415,7 @@ class PrintScheduler:
             )
         elif file_received:
             message = (
-                "The printer received the file but had not started printing when the wait ended — it may still "
+                "The printer received the file but had not started printing when the wait ended – it may still "
                 "be reading it. Check the printer before you Retry the job."
             )
         else:

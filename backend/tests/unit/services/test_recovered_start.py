@@ -136,7 +136,7 @@ async def _attach_to_provisional_row(db_session, tmp_path, monkeypatch, printer,
 
     src = _single_plate_3mf(tmp_path / f"src{archive.id}.gcode.3mf", 7200)
     ok = await ArchiveService(db_session).attach_3mf_to_archive(archive.id, src, "p.gcode.3mf")
-    assert ok, "attach failed — the assertions below would be about nothing"
+    assert ok, "attach failed – the assertions below would be about nothing"
     await db_session.refresh(archive)
     return archive
 

@@ -14,7 +14,7 @@ export function PrintStatePreheatNote({ pinned, temperatures }: {
   const { t } = useTranslation();
   if (!pinned?.length) return null;
   const what = pinned.map(part => t(`printStateRecovery.runtime.heater.${part}`, { defaultValue: part })).join(', ');
-  const temp = (value: number | null | undefined) => (value === null || value === undefined ? '—' : Math.round(value));
+  const temp = (value: number | null | undefined) => (value === null || value === undefined ? '–' : Math.round(value));
   return <div className="text-xs space-y-1 text-amber-700 dark:text-amber-300">
     <p>{t('printStateRecovery.runtime.preheat', { what })}</p>
     <p>{temperatures

@@ -1064,7 +1064,7 @@ export function LabelTemplatePickerModal({
                                 height: device.cassette_height_mm,
                               })
                             : t('inventory.labels.deviceCassetteUnknown'))}
-                        {!complaint && !device.printer_reachable && ` — ${t('inventory.labels.deviceOffline')}`}
+                        {!complaint && !device.printer_reachable && ` – ${t('inventory.labels.deviceOffline')}`}
                       </div>
                     </div>
                     {sending === device.id && (

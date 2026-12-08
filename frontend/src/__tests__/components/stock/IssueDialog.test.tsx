@@ -70,7 +70,7 @@ describe('IssueDialog', () => {
     expect(screen.getByText('Picked: 1 row, 0 pcs')).toBeInTheDocument();
   });
 
-  it('names its customer — without one the primary waits and says why', async () => {
+  it('names its customer – without one the primary waits and says why', async () => {
     render(<IssueDialog initialItem={pipeItem} onClose={() => {}} />);
     fireEvent.change(await screen.findByLabelText('Quantity: Pipe · SK-0005 · Tail: straight'), { target: { value: '1' } });
     expect(submit()).toBeDisabled();

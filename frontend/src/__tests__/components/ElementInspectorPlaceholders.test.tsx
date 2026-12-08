@@ -58,7 +58,7 @@ describe('the label editor\'s field chips', () => {
     expect(await screen.findByRole('button', { name: 'Next year\'s field' })).toBeInTheDocument();
   });
 
-  it('offers where the spool lives, how hot it prints and when it was added — in both languages', () => {
+  it('offers where the spool lives, how hot it prints and when it was added – in both languages', () => {
     for (const locale of [en, uk]) {
       const named = (locale as { labelEditor: { placeholders: Record<string, { label: string; description: string }> } })
         .labelEditor.placeholders;

@@ -85,7 +85,7 @@ def describe_upload_failure(failure: FtpFailure | None) -> str:
         )
     if kind == "tls":
         return (
-            "The printer's file service answered without TLS — it turned the connection away — so the file was not "
+            "The printer's file service answered without TLS – it turned the connection away – so the file was not "
             "sent; its SD card was not involved. Most often another program (a slicer's device page, another "
             "integration) was using the file service; try again once it is closed."
         )
@@ -119,7 +119,7 @@ def describe_upload_failure(failure: FtpFailure | None) -> str:
     if kind == "not_found":
         return (
             f"The printer rejected the upload path ({code or '550'}). That is on BamDude's side, not something to "
-            "fix on the printer — the server log has the details."
+            "fix on the printer – the server log has the details."
         )
     return f"The printer refused the upload ({code or 'no reply code'}). The server log has the details."
 

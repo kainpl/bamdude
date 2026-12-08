@@ -121,7 +121,7 @@ describe('ProductPartDialog', () => {
       const kind = screen.getByLabelText('Kind');
       expect(kind).toHaveValue('Purchased');
       expect(kind).toHaveAttribute('readonly');
-      expect(kind).toHaveAccessibleDescription('The kind does not change — create a new part');
+      expect(kind).toHaveAccessibleDescription('The kind does not change – create a new part');
     });
 
     it('a purchased name is bounded by its prefixed key, a printed one by its column', () => {
@@ -138,7 +138,7 @@ describe('ProductPartDialog', () => {
       const mark = screen.getByLabelText('Not counted');
       expect(mark).toBeDisabled();
       expect(mark).toHaveAccessibleDescription('Only for a part with 0 per unit.');
-      expect(screen.getByLabelText('Per unit')).toHaveAccessibleDescription('0 — out of the kit');
+      expect(screen.getByLabelText('Per unit')).toHaveAccessibleDescription('0 – out of the kit');
       fireEvent.change(screen.getByLabelText('Per unit'), { target: { value: '0' } });
       expect(screen.getByLabelText('Not counted')).toBeEnabled();
     });
@@ -244,7 +244,7 @@ describe('ProductPartDialog', () => {
       await waitFor(() => expect(update).toHaveBeenCalledWith(7, 1, { variant_option_ids: [21, 22] }));
     });
 
-    it('clearing every tick sends an empty binding — always in the kit', async () => {
+    it('clearing every tick sends an empty binding – always in the kit', async () => {
       const update = vi.spyOn(api, 'updateProductPart').mockResolvedValue(body as never);
       render(<ProductPartDialog product={jar} part={{ ...body, variant_option_ids: [21, 31] }} onClose={noop} />);
       tick('Weight', 'any');
@@ -288,7 +288,7 @@ describe('ProductPartDialog', () => {
       render(<ProductPartDialog product={product} part={{ ...body, variant_option_ids: [10, 99] }} onClose={noop} />);
       const gone = screen.getByRole('checkbox', { name: '#99 (no longer exists)' });
       expect(gone).toBeChecked();
-      expect(groupBox('Variant')).toHaveAccessibleDescription('A ticked option no longer exists — untick it.');
+      expect(groupBox('Variant')).toHaveAccessibleDescription('A ticked option no longer exists – untick it.');
       expect(save()).toBeDisabled();
       fireEvent.click(gone);
       expect(screen.queryByRole('checkbox', { name: '#99 (no longer exists)' })).not.toBeInTheDocument();
@@ -324,7 +324,7 @@ describe('ProductPartDialog', () => {
       );
     });
 
-    it('Enter and a comma add a token as the server stores it — and send nothing', () => {
+    it('Enter and a comma add a token as the server stores it – and send nothing', () => {
       const update = vi.spyOn(api, 'updateProductPart');
       render(<ProductPartDialog product={product} part={body} onClose={noop} />);
       const input = screen.getByLabelText('Also known as');
@@ -517,7 +517,7 @@ describe('ProductPartDialog', () => {
       expect(await screen.findByText('Part saved')).toBeInTheDocument();
     });
 
-    it('under a request nothing closes it and nothing sends twice — decided in the same frame', async () => {
+    it('under a request nothing closes it and nothing sends twice – decided in the same frame', async () => {
       const create = vi.spyOn(api, 'createProductPart').mockReturnValue(new Promise(() => {}) as never);
       const onClose = vi.fn();
       render(<ProductPartDialog product={product} onClose={onClose} />);
@@ -537,7 +537,7 @@ describe('ProductPartDialog', () => {
     });
   });
 
-  describe('the picture — Save after Save (spec part-thumbnails §12.4, §22 p. 2)', () => {
+  describe('the picture – Save after Save (spec part-thumbnails §12.4, §22 p. 2)', () => {
     const photoFile = new File(['png'], 'body.png', { type: 'image/png' });
     const savedNew = part({ id: 9, name: 'Gear', aliases: ['gear.stl'] });
     const withPhoto = part({
@@ -585,7 +585,7 @@ describe('ProductPartDialog', () => {
       expect(upload.mock.calls[1]).toEqual([9, photoFile]);
     });
 
-    it('a picture-only change sends the picture alone — no PATCH', async () => {
+    it('a picture-only change sends the picture alone – no PATCH', async () => {
       const update = vi.spyOn(api, 'updateProductPart');
       const set = vi.spyOn(api, 'setPartImage').mockResolvedValue(withPhoto as never);
       const onClose = vi.fn();
@@ -727,7 +727,7 @@ describe('ProductPartDialog', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 
-    it('the partial-success sentence ends the server’s own and reads on — one full stop (plan E5, Task 41)', async () => {
+    it('the partial-success sentence ends the server’s own and reads on – one full stop (plan E5, Task 41)', async () => {
       vi.spyOn(api, 'createProductPart').mockResolvedValue(savedNew as never);
       vi.spyOn(api, 'uploadPartPhoto')
         .mockRejectedValueOnce(new ApiError('The photo must be a PNG, JPEG or WebP picture', 422))

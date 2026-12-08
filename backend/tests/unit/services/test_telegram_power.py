@@ -191,7 +191,7 @@ async def test_no_plug_right_hides_plugs_sensors_still_shown(printer, smart_plug
     assert "Mains" not in text
     assert "🌡 Корпус: 41\\.2 °C ⚠️" in text
     assert "💧 Корпус: 23 % \\(stale\\)" in text
-    assert "📟 Gone: —" in text
+    assert "📟 Gone: –" in text
     assert _datas(markup) == [f"power:show:{p['id']}", f"printer:{p['id']}"]
 
 
@@ -290,7 +290,7 @@ async def test_rebound_plug_is_refused(printer, printer_factory, smart_plug_fact
     await power.cb_power_off(callback, Chat())
 
     switch.assert_not_awaited()
-    callback.answer.assert_awaited_once_with("The plug has changed — refresh", show_alert=True)
+    callback.answer.assert_awaited_once_with("The plug has changed – refresh", show_alert=True)
     callback.message.edit_text.assert_awaited_once()
 
 
@@ -301,7 +301,7 @@ async def test_deleted_plug_is_refused(printer, readings, no_sensors, switch):
     await power.cb_power_on(callback, Chat())
 
     switch.assert_not_awaited()
-    callback.answer.assert_awaited_once_with("The plug has changed — refresh", show_alert=True)
+    callback.answer.assert_awaited_once_with("The plug has changed – refresh", show_alert=True)
 
 
 async def test_out_of_scope_tap_is_refused(printer, smart_plug_factory, readings, no_sensors, switch):

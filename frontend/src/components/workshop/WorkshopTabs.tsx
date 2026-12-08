@@ -158,7 +158,7 @@ export function WorkshopTabs<V extends string>({
             {item.label}
             {item.count === null ? (
               <>
-                <span aria-hidden="true"> (—)</span>
+                <span aria-hidden="true"> (–)</span>
                 <span className="sr-only">, {t('list.tabs.countLoading')}</span>
               </>
             ) : item.count !== undefined ? (

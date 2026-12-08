@@ -23,7 +23,7 @@ export function roomReadings(sensor: ZigbeeSensor): [string, SensorMeasurement][
  * too, where recharts picks the values itself and picks them badly.
  */
 export function formatReading(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(value)) return '—';
+  if (value == null || Number.isNaN(value)) return '–';
   return String(Number(value.toFixed(1)));
 }
 

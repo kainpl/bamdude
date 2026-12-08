@@ -59,7 +59,7 @@ DRAW_WORKERS = 2
 #: (2026-11-16); this leaves a host several times slower room to finish, and is
 #: what stops requests piling up behind two busy workers without end.
 DRAW_CEILING_SECONDS = 120.0
-DRAW_BUSY_DETAIL = "Label drawing is busy — try again in a moment"
+DRAW_BUSY_DETAIL = "Label drawing is busy – try again in a moment"
 
 _executor: ThreadPoolExecutor | None = None
 _executor_guard = threading.Lock()

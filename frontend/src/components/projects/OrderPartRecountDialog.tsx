@@ -86,7 +86,7 @@ export function OrderPartRecountDialog({ door, onClose }: { door: RecountDoor; o
               value={actual(p.part_id, p.book)} disabled={busy || !!base.blocked}
               onChange={e => change(p.part_id, e.target.value)} />
           </label>
-          <p className="tabular-nums">{t('orderRecount.difference')}: <strong>{valid ? (Number(actual(p.part_id, p.book)) - p.book > 0 ? '+' : '') + (Number(actual(p.part_id, p.book)) - p.book) : '—'}</strong></p>
+          <p className="tabular-nums">{t('orderRecount.difference')}: <strong>{valid ? (Number(actual(p.part_id, p.book)) - p.book > 0 ? '+' : '') + (Number(actual(p.part_id, p.book)) - p.book) : '–'}</strong></p>
         </div>
         <p className="text-xs text-bambu-gray">{t('orderRecount.protected', { count: p.protected })}</p>
       </div>)}</div>}

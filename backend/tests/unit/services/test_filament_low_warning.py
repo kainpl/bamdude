@@ -173,7 +173,7 @@ class TestTheMessage:
 
         kwargs = sent.await_args.kwargs
         assert kwargs["printer_name"] == "A1M-TL"
-        assert kwargs["slot"] == "B2", "global tray 5 is unit B, tray 2 — the label every other message uses"
+        assert kwargs["slot"] == "B2", "global tray 5 is unit B, tray 2 – the label every other message uses"
         assert kwargs["remaining_percent"] == 15
         assert kwargs["color"] == "Jade White"
 

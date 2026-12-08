@@ -246,7 +246,7 @@ async def test_the_response_model_carries_exactly_what_the_two_halves_produce(db
     service_keys = set(await cloud_link_service.status(db_session))
     route_added = {"portal_url", "instance_id", "published_printer_ids"}
 
-    assert service_keys.isdisjoint(route_added), "one key, one owner — a field cannot come from both halves"
+    assert service_keys.isdisjoint(route_added), "one key, one owner – a field cannot come from both halves"
     assert set(CloudLinkStatus.model_fields) == service_keys | route_added
 
 
@@ -454,7 +454,7 @@ async def test_the_publish_set_refuses_an_archived_printer_and_names_it(
     assert str(archived.id) in response.json()["detail"]
 
     stored = (await db_session.execute(select(CloudLinkPrinter.printer_id))).scalars().all()
-    assert stored == [], "a rejected save changes nothing at all — not even the half that was valid"
+    assert stored == [], "a rejected save changes nothing at all – not even the half that was valid"
     assert service_spies["request_snapshot"].calls == 0
 
 

@@ -39,7 +39,7 @@ function stale(qc: QueryClient, key: unknown[]) {
 }
 
 describe('invalidateProductCatalog', () => {
-  it('refreshes the list, the drafts badge, the filter choices and the directory — nothing else', () => {
+  it('refreshes the list, the drafts badge, the filter choices and the directory – nothing else', () => {
     const qc = new QueryClient();
     const keys = [['products', { page: 1 }], ['projects', 'nav-badges'], ['product-facets'], ['product-categories']];
     seed(qc, [...keys, ['projects', { page: 1 }], ['product', 7]]);

@@ -735,8 +735,8 @@ class PlanAlternativeOut(BaseModel):
     source_token: str | None = None
     """Another plate of the row's line that makes exactly the same counted parts.
 
-    The same part is routinely sliced once per printer model — two files, one
-    yield — and the engine's greedy picks one of them, which made the other
+    The same part is routinely sliced once per printer model – two files, one
+    yield – and the engine's greedy picks one of them, which made the other
     invisible in the plan block. This is that other file: the block offers it as
     a file switch on the row, preselects it when the operator sends the row to a
     printer of its model, and can split the row's count across it, because the
@@ -774,7 +774,7 @@ class PlanRowOut(BaseModel):
     issue: str | None = None
     """One plate, printed ``count`` times.
 
-    ``print_time_seconds`` / ``filament_used_grams`` / ``cost`` are PER PRINT —
+    ``print_time_seconds`` / ``filament_used_grams`` / ``cost`` are PER PRINT –
     the count is the multiplier, so the block can re-do its own arithmetic while
     the operator edits the count. ``time_unknown`` says the plate is sliced but
     carries no estimate, i.e. it was ranked on its useful count alone.
@@ -871,7 +871,7 @@ class PlanEnqueueTarget(BaseModel):
         if self.kind == "printer" and self.printer_id is None:
             raise ValueError("A printer target needs printer_id")
         if self.kind == "auto" and self.printer_id is not None:
-            raise ValueError("An auto target takes no printer_id — the distributor picks the printer")
+            raise ValueError("An auto target takes no printer_id – the distributor picks the printer")
         return self
 
 

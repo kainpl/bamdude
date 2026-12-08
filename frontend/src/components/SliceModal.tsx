@@ -140,7 +140,7 @@ function FilamentAnalysisSpinner({
         toastId,
         t(
           'slice.previewWithProgress',
-          'Analyzing {{name}} — {{stage}} ({{percent}}%) — {{elapsed}}',
+          'Analyzing {{name}} – {{stage}} ({{percent}}%) – {{elapsed}}',
           {
             name: prettyName,
             stage: progress!.stage,
@@ -153,7 +153,7 @@ function FilamentAnalysisSpinner({
     } else {
       showPersistentToast(
         toastId,
-        t('slice.previewToast', 'Analyzing {{name}} — {{elapsed}}', {
+        t('slice.previewToast', 'Analyzing {{name}} – {{elapsed}}', {
           name: prettyName,
           elapsed: elapsedStr,
         }),
@@ -182,7 +182,7 @@ function FilamentAnalysisSpinner({
         <div className="text-xs text-bambu-gray/70 pl-6">
           {t(
             'slice.analyzingPlateFilamentsHint',
-            'Running a preview slice to discover which AMS slots this plate uses. Cached after — re-opening is instant.',
+            'Running a preview slice to discover which AMS slots this plate uses. Cached after – re-opening is instant.',
           )}
         </div>
       )}
@@ -1248,7 +1248,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                     : t('slice.filament', 'Filament profile');
                 const label = isUsed
                   ? baseLabel
-                  : `${baseLabel} ${t('slice.notUsedByPlate', '— not used by this plate')}`;
+                  : `${baseLabel} ${t('slice.notUsedByPlate', '– not used by this plate')}`;
                 if (!data) return null;
                 const filamentField = buildPresetField({
                   listing: data,

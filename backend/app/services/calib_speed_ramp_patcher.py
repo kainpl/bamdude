@@ -211,13 +211,13 @@ def _apply_gcode_patch(
     """
     src = zipfile.ZipFile(io.BytesIO(threemf_bytes))
     if _GCODE_ENTRY not in src.namelist():
-        raise ValueError(f"{label} patcher: 3MF has no {_GCODE_ENTRY} — was export_3mf set?")
+        raise ValueError(f"{label} patcher: 3MF has no {_GCODE_ENTRY} – was export_3mf set?")
 
     gcode_text = src.read(_GCODE_ENTRY).decode("utf-8", "replace")
     patched_text, layers = gcode_patch(gcode_text)
     if layers == 0:
         raise ValueError(
-            f"{label} patcher: no layers patched — sliced g-code structure "
+            f"{label} patcher: no layers patched – sliced g-code structure "
             "not recognised (expected '; CHANGE_LAYER' layer blocks)."
         )
     patched_gcode = patched_text.encode("utf-8")
@@ -298,7 +298,7 @@ def patch_vol_speed_ramp(
     layer_height = nozzle_diameter * 0.8
     mm3_per_mm = _flow_mm3_per_mm(line_width, layer_height, effective_flow)
     if mm3_per_mm <= 0:
-        raise ValueError("vol_speed patcher: non-positive mm3_per_mm — bad nozzle/flow params")
+        raise ValueError("vol_speed patcher: non-positive mm3_per_mm – bad nozzle/flow params")
     start_lin = start / mm3_per_mm
     step_lin = step / mm3_per_mm
 

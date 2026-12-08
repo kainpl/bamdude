@@ -20,7 +20,7 @@ import type { PresetField, SoftFilterId } from './presetSets';
 const GROUP_LABELS: Record<PresetGroup, { key: string; fallback: string }> = {
   local: { key: 'slice.tier.local', fallback: 'Imported' },
   orca_cloud: { key: 'slice.tier.orcaCloud', fallback: 'Orca Cloud' },
-  cloud_own: { key: 'slice.tier.cloudOwn', fallback: 'Bambu Cloud — my presets' },
+  cloud_own: { key: 'slice.tier.cloudOwn', fallback: 'Bambu Cloud – my presets' },
   cloud: { key: 'slice.tier.cloud', fallback: 'Bambu Cloud' },
   standard: { key: 'slice.tier.standard', fallback: 'Standard' },
 };
@@ -110,7 +110,7 @@ export function PresetSelect({
           }}
         >
           <option value="">
-            {entryCount === 0 ? t('slice.noPresetsForSlot', 'No presets available') : t('slice.selectPreset', '— Select a preset —')}
+            {entryCount === 0 ? t('slice.noPresetsForSlot', 'No presets available') : t('slice.selectPreset', '– Select a preset –')}
           </option>
           {field.sections.map((section) => (
             <optgroup key={section.group} label={groupLabel(section.group)}>

@@ -257,7 +257,7 @@ async def test_a_subscribed_provider_gets_it_with_the_sender_line_and_others_do_
     for _, title, message in heard:
         assert title == "⚠️ Power lost"
         assert "https://ha.local/x" in message
-        assert message.rstrip().endswith("— Home Assistant · kain"), message
+        assert message.rstrip().endswith("– Home Assistant · kain"), message
 
 
 async def test_the_sender_line_survives_an_edited_template(async_client, db_session):
@@ -290,7 +290,7 @@ async def test_the_sender_line_survives_an_edited_template(async_client, db_sess
         await async_client.post(URL, json={"title": "Print failed", "message": "X1C"}, headers=_as(raw))
     notification_service._template_cache.clear()
 
-    assert heard and heard[0].rstrip().endswith("— Home Assistant · kain"), "no template can make it pass for BamDude"
+    assert heard and heard[0].rstrip().endswith("– Home Assistant · kain"), "no template can make it pass for BamDude"
 
 
 async def test_a_telegram_chat_decides_for_itself():

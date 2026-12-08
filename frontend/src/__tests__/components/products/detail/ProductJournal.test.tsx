@@ -74,7 +74,7 @@ describe('ProductJournal', () => {
     vi.spyOn(api, 'getSettings').mockResolvedValue({ date_format: 'iso' } as never);
   });
 
-  it('asks one product’s both ledgers, page 1 of 24, newest first — and no product picker', async () => {
+  it('asks one product’s both ledgers, page 1 of 24, newest first – and no product picker', async () => {
     vi.spyOn(api, 'getStockJournal').mockResolvedValue(page([finished(1), part(2, 'Lid')]));
     const catalog = vi.spyOn(api, 'getProducts');
     render(<ProductJournal productId={7} />);
@@ -89,7 +89,7 @@ describe('ProductJournal', () => {
     expect((ORDER_VIEW_KEYS as readonly string[]).includes('stock-journal-page')).toBe(true);
   });
 
-  it('«What» tells finished units from parts — and there is no «Product» column', async () => {
+  it('«What» tells finished units from parts – and there is no «Product» column', async () => {
     vi.spyOn(api, 'getStockJournal').mockResolvedValue(page([finished(1), part(2, 'Lid')]));
     render(<ProductJournal productId={7} />);
     const row = await screen.findByTestId('journal-row-finished-1');

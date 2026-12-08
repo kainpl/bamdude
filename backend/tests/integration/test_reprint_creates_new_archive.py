@@ -316,7 +316,7 @@ async def test_reprint_creates_new_archive_and_leaves_source_failed_row_intact(
     db_session.expire_all()
     refreshed_source = await db_session.scalar(select(PrintArchive).where(PrintArchive.id == source_id))
     assert refreshed_source is not None
-    assert refreshed_source.status == "failed", "Source archive's status was mutated by reprint — bug regressed"
+    assert refreshed_source.status == "failed", "Source archive's status was mutated by reprint – bug regressed"
     assert refreshed_source.completed_at == datetime(2026, 5, 1, 12, 0, 0)
 
     # 2) A NEW archive row exists and inherits chain identity.

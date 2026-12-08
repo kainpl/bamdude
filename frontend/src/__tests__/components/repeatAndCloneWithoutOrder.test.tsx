@@ -278,7 +278,7 @@ describe('«Clone» of a queue row under an order', () => {
 
   it('without it the entry says «without order» and the request carries it', async () => {
     auth.granted = new Set(['queue:read_all', 'queue:create', 'queue:update_all']);
-    await clone(/Clone — without order/);
+    await clone(/Clone – without order/);
     expect(cloned?.searchParams.get('keep_order')).toBe('false');
   });
 });

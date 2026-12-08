@@ -86,7 +86,7 @@ class TestTheCloseKeepsTheClaim:
         await _close(db_session, archive)
 
         await db_session.refresh(queue)
-        assert queue.status == "printing", "the claim is the block — releasing it re-opens the 12:04 race"
+        assert queue.status == "printing", "the claim is the block – releasing it re-opens the 12:04 race"
 
     @pytest.mark.asyncio
     async def test_plate_gate_is_not_armed_while_the_swap_is_owed(self, db_session, printer_factory):

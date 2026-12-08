@@ -50,7 +50,7 @@ function marker(name: string) {
   return screen.getByRole('button', { name });
 }
 
-describe('SkipObjectsModal — picking on the plate', () => {
+describe('SkipObjectsModal – picking on the plate', () => {
   beforeEach(() => mockObjects());
 
   it('skips the object whose marker is clicked', async () => {

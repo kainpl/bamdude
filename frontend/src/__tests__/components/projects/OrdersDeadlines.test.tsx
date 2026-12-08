@@ -59,11 +59,11 @@ describe('OrdersDeadlines', () => {
   it('names the fortnight and explains its marks, risk included', async () => {
     vi.spyOn(api, 'getOrderDeadlines').mockResolvedValue(answer());
     render(<OrdersDeadlines filters={{}} week={0} onWeek={() => {}} />);
-    expect(await screen.findByTestId('deadlines-range')).toHaveTextContent(`${day(2026, 10, 5)} — ${day(2026, 10, 18)}`);
+    expect(await screen.findByTestId('deadlines-range')).toHaveTextContent(`${day(2026, 10, 5)} – ${day(2026, 10, 18)}`);
     const legend = screen.getByTestId('deadlines-legend');
-    expect(legend).toHaveTextContent('Card — the deadline');
+    expect(legend).toHaveTextContent('Card – the deadline');
     expect(legend).toHaveTextContent('the day the forecast promises');
-    expect(legend).toHaveTextContent('red frame — forecast after the deadline');
+    expect(legend).toHaveTextContent('red frame – forecast after the deadline');
   });
   it('lays the fortnight out as one 7×2 grid in its own horizontal scroll', async () => {
     vi.spyOn(api, 'getOrderDeadlines').mockResolvedValue(answer());
@@ -95,7 +95,7 @@ describe('OrdersDeadlines', () => {
     expect(within(card).getByTestId('deadline-eta-1')).toHaveTextContent(`ready ≈ ${day(2026, 10, 6)}`);
     expect(within(card).getByTestId('deadline-eta-1')).not.toHaveClass('text-red-600');
   });
-  it('marks risk only where the server says late — never by its own date math', async () => {
+  it('marks risk only where the server says late – never by its own date math', async () => {
     vi.spyOn(api, 'getOrderDeadlines').mockResolvedValue(
       answer({
         due: [
@@ -133,7 +133,7 @@ describe('OrdersDeadlines', () => {
     expect(screen.getByTestId('deadline-eta-7')).toHaveTextContent('no estimate');
     expect(screen.queryByTestId('deadline-eta-8')).not.toBeInTheDocument();
   });
-  it('calls a fully covered active order covered — the word of the lists — never «no estimate»', async () => {
+  it('calls a fully covered active order covered – the word of the lists – never «no estimate»', async () => {
     vi.spyOn(api, 'getOrderDeadlines').mockResolvedValue(
       answer({ due: [{ order: order({ id: 9, code: 'OR-0009', name: 'Full', due_date: '2026-10-07T00:00:00', remaining: 0, covered_units: 10, progress: 1 }), eta: null, late: false, estimate_reasons: [] }] }),
     );
@@ -142,16 +142,16 @@ describe('OrdersDeadlines', () => {
     expect(eta).toHaveTextContent('all covered');
     expect(eta).not.toHaveTextContent('no estimate');
   });
-  it('an order with nothing ordered has no readiness — «—», as in the lists, never «all covered»', async () => {
+  it('an order with nothing ordered has no readiness – «–», as in the lists, never «all covered»', async () => {
     vi.spyOn(api, 'getOrderDeadlines').mockResolvedValue(
       answer({ due: [{ order: order({ id: 9, code: 'OR-0009', name: 'Draft', due_date: '2026-10-07T00:00:00', ordered: 0, remaining: 0, covered_units: 0, progress: 0 }), eta: null, late: false, estimate_reasons: [] }] }),
     );
     render(<OrdersDeadlines filters={{}} week={0} onWeek={() => {}} />);
     const eta = await screen.findByTestId('deadline-eta-9');
-    expect(eta).toHaveTextContent('—');
+    expect(eta).toHaveTextContent('–');
     expect(eta).not.toHaveTextContent('all covered');
   });
-  it('is busy while the first fortnight is read — never an empty fortnight that reads as «nothing due»', () => {
+  it('is busy while the first fortnight is read – never an empty fortnight that reads as «nothing due»', () => {
     vi.spyOn(api, 'getOrderDeadlines').mockImplementation(() => new Promise(() => {}));
     render(<OrdersDeadlines filters={{}} week={0} onWeek={() => {}} />);
     expect(screen.getByRole('region', { name: 'Deadlines calendar' })).toHaveAttribute('aria-busy', 'true');

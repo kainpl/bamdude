@@ -8,9 +8,9 @@ describe('StatTile', () => {
     render(<StatTile testId="t" label="Printing" />);
     expect(screen.getByTestId('t')).toHaveTextContent('…');
   });
-  it('shows «—» when the request failed with nothing to show', () => {
+  it('shows «–» when the request failed with nothing to show', () => {
     render(<StatTile testId="t" label="Printing" failed />);
-    expect(screen.getByTestId('t')).toHaveTextContent('—');
+    expect(screen.getByTestId('t')).toHaveTextContent('–');
   });
   it('shows the number with its suffix and its explanation', () => {
     render(<StatTile testId="t" label="Printing" value={3} suffix={7} sub="prints now" />);

@@ -184,7 +184,7 @@ describe('ProductVariantsDialog', () => {
       expect(save()).toBeDisabled();
     });
 
-    it('an inherited group without a standard may be renamed and gain an option — no standard appears', async () => {
+    it('an inherited group without a standard may be renamed and gain an option – no standard appears', async () => {
       const apply = vi.spyOn(api, 'applyProductVariants').mockResolvedValue(product as never);
       render(<ProductVariantsDialog product={product} onClose={noop} />);
       const size = group('g2');
@@ -290,7 +290,7 @@ describe('ProductVariantsDialog', () => {
       expect(field).toHaveAttribute('aria-invalid', 'true');
     });
 
-    it('a refused delete brings its row back on request — named from the opening, the focus on the action', async () => {
+    it('a refused delete brings its row back on request – named from the opening, the focus on the action', async () => {
       const apply = vi
         .spyOn(api, 'applyProductVariants')
         .mockRejectedValueOnce(refused('Option chosen in 2 order lines', 409, 'option_in_use', { group: 1, option: 12 }))
@@ -323,7 +323,7 @@ describe('ProductVariantsDialog', () => {
 
     it('a refusal without references: the slot and the primary button', async () => {
       vi.spyOn(api, 'applyProductVariants').mockRejectedValue(
-        refused('Orders or stock of this product are being changed right now — try again', 409, 'product_busy'),
+        refused('Orders or stock of this product are being changed right now – try again', 409, 'product_busy'),
       );
       render(<ProductVariantsDialog product={product} onClose={noop} />);
       fireEvent.change(within(group('g1')).getByLabelText('Group'), { target: { value: 'Lid' } });
@@ -335,7 +335,7 @@ describe('ProductVariantsDialog', () => {
 
     it('a changed revision: «Reload» asks, reads, and only then replaces the draft', async () => {
       vi.spyOn(api, 'applyProductVariants').mockRejectedValue(
-        refused('The variants changed since they were opened — reload and try again', 409, 'variants_changed'),
+        refused('The variants changed since they were opened – reload and try again', 409, 'variants_changed'),
       );
       const fresh = {
         ...product,
@@ -367,7 +367,7 @@ describe('ProductVariantsDialog', () => {
       expect(apply.mock.calls[1][1].revision).toBe('rev-2');
     });
 
-    it('under a request nothing closes it and nothing sends twice — decided in the same frame', async () => {
+    it('under a request nothing closes it and nothing sends twice – decided in the same frame', async () => {
       const apply = vi.spyOn(api, 'applyProductVariants').mockReturnValue(new Promise(() => {}) as never);
       const onClose = vi.fn();
       render(<ProductVariantsDialog product={product} onClose={onClose} />);

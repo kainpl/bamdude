@@ -57,7 +57,7 @@ describe('the queue timeline draws the server forecast', () => {
     expect(asked).toEqual(['?hours=24']);
   });
 
-  it('with the switch off, leaves the AutoQueue out — its bars and its undrawn jobs', async () => {
+  it('with the switch off, leaves the AutoQueue out – its bars and its undrawn jobs', async () => {
     const user = userEvent.setup();
     let toggled = 0;
     render(<Harness autoForecast={false} onToggle={() => { toggled += 1; }} />);

@@ -667,7 +667,7 @@ describe('WLEDSettings', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Load presets' }));
 
     expect(await screen.findByText('2 presets loaded')).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Saved preset 99 — currently unavailable' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Saved preset 99 – currently unavailable' })).toBeInTheDocument();
     expect(printing).toHaveValue('99');
 
     await userEvent.click(screen.getByLabelText('Enable WLED integration'));

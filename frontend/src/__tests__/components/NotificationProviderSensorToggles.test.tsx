@@ -79,7 +79,7 @@ async function openEventSettings() {
   await userEvent.click(await screen.findByRole('button', { name: /Event Settings/i }));
 }
 
-describe('NotificationProviderCard — sensor alerts', () => {
+describe('NotificationProviderCard – sensor alerts', () => {
   beforeEach(() => vi.restoreAllMocks());
 
   it('offers both toggles, and only two', async () => {

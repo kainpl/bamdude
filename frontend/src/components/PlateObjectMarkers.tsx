@@ -68,9 +68,9 @@ export function PlateMarkers({
             style={{ left: `${x}%`, top: `${y}%`, transform: 'translate(-50%, -50%)' }}
             data-hint={
               obj.skipped
-                ? `${obj.name} — ${t('printers.willBeSkipped')}`
+                ? `${obj.name} – ${t('printers.willBeSkipped')}`
                 : skippable
-                  ? `${obj.name} — ${t('printers.skipObjects.skip')}`
+                  ? `${obj.name} – ${t('printers.skipObjects.skip')}`
                   : obj.name
             }
             aria-label={obj.name}

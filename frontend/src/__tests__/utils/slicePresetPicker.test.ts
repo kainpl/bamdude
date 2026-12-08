@@ -19,7 +19,7 @@ function makeUnified(overrides: Partial<UnifiedPresetsResponse> = {}): UnifiedPr
 
 // Pure-function tests for the filament slot picker. Pinned as their own suite so
 // the printer-compat contract is visible without needing the modal mount.
-describe('pickFilamentForSlot — printer-compat contract (#1851)', () => {
+describe('pickFilamentForSlot – printer-compat contract (#1851)', () => {
   // Index that recognises @BBL H2C / @BBL A1 tokens via the canonical
   // PRINTER_MODEL_MAP. Real production data comes through
   // ``api.getPrinterModels`` — the H2C / A1 fragments are the ones the
@@ -195,7 +195,7 @@ describe('pickEmbeddedFilament', () => {
 // project names its filament by NAME only, so a name that several sources hold
 // is resolved by something else — the preset the project was built from, when
 // that is known; else the source of the chosen printer preset; else not at all.
-describe('pickEmbeddedFilament — a name that several sources hold', () => {
+describe('pickEmbeddedFilament – a name that several sources hold', () => {
   const index = buildCompatibilityIndex({ 'Bambu Lab A1': 'A1' });
   const A1 = 'Bambu Lab A1 0.4 nozzle';
   const NAME = 'Bambu PLA Basic @BBL A1';

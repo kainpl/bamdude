@@ -71,7 +71,7 @@ describe('PartImageBatcher', () => {
     expect(outcomes.slice(200).every((o) => o === 'ok')).toBe(true);
   });
 
-  it('treats a part missing from the answer, or a malformed answer, as an error — never as «no picture»', async () => {
+  it('treats a part missing from the answer, or a malformed answer, as an error – never as «no picture»', async () => {
     const { calls, batcher } = harness();
     const kept = batcher.load(1);
     const missing = batcher.load(2);
@@ -146,7 +146,7 @@ describe('PartImageBatcher', () => {
     await Promise.allSettled(asked);
   });
 
-  it('starts a new request for a part asked again after its waiter was cancelled — never the doomed one', async () => {
+  it('starts a new request for a part asked again after its waiter was cancelled – never the doomed one', async () => {
     const { calls, batcher } = harness();
     const gone = new AbortController();
     const first = batcher.load(5, gone.signal);

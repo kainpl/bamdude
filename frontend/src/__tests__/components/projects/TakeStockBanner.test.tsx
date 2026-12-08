@@ -32,13 +32,13 @@ describe('TakeStockBanner', () => {
     await waitFor(() => expect(take).toHaveBeenCalledWith(5, { lines: [
       { line_id: 7, from_finished: 0, kits: 0, parts: { 41: 30 } },
     ] }));
-    expect(await screen.findByText('Taken from stock: 0 ready · 0 kits · 30 loose parts — the print plan shrank')).toBeInTheDocument();
+    expect(await screen.findByText('Taken from stock: 0 ready · 0 kits · 30 loose parts – the print plan shrank')).toBeInTheDocument();
   });
 
   it('lists what the shelves hold for the order', async () => {
     render(<TakeStockBanner orderId={5} />);
-    expect(await screen.findByText('«Pipe» — 2 ready + 3 kits')).toBeInTheDocument();
-    expect(screen.getByText('«Lamp» — 0 ready + 1 kits')).toBeInTheDocument();
+    expect(await screen.findByText('«Pipe» – 2 ready + 3 kits')).toBeInTheDocument();
+    expect(screen.getByText('«Lamp» – 0 ready + 1 kits')).toBeInTheDocument();
   });
 
   it('takes exactly what it showed', async () => {
@@ -60,12 +60,12 @@ describe('TakeStockBanner', () => {
       }),
     );
     // What the shelf actually gave, summed off the server's answer (WS-13 E6 F02).
-    expect(await screen.findByText('Taken from stock: 2 ready · 4 kits — the print plan shrank')).toBeInTheDocument();
+    expect(await screen.findByText('Taken from stock: 2 ready · 4 kits – the print plan shrank')).toBeInTheDocument();
   });
 
   it('reads the offers again after a refusal and says why (WS-13 E6 F02)', async () => {
     const get = vi.spyOn(api, 'getStockOffers').mockResolvedValueOnce(offers).mockResolvedValue([]);
-    vi.spyOn(api, 'takeStock').mockRejectedValue(new Error('The order’s stock changed while this was being saved — try again'));
+    vi.spyOn(api, 'takeStock').mockRejectedValue(new Error('The order’s stock changed while this was being saved – try again'));
     render(<TakeStockBanner orderId={5} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Take from stock' }));
     expect(await screen.findByText(/stock changed while this was being saved/)).toBeInTheDocument();
@@ -95,7 +95,7 @@ describe('TakeStockBanner', () => {
     render(<TakeStockBanner orderId={1} />);
     const banner = await screen.findByTestId('take-stock');
     expect(banner.querySelector('ul')).toBeNull();
-    expect(banner).toHaveTextContent('In stock for this order: «Lamp» — 2 ready + 2 kits; «Base» — 0 ready + 1 kits. Take it — and print less.');
+    expect(banner).toHaveTextContent('In stock for this order: «Lamp» – 2 ready + 2 kits; «Base» – 0 ready + 1 kits. Take it – and print less.');
   });
 
   it('names each line’s configuration, from the order’s own lines (E3-V04)', async () => {
@@ -119,11 +119,11 @@ describe('TakeStockBanner', () => {
     ];
     render(<TakeStockBanner orderId={1} lines={lines} />);
     expect(await screen.findByTestId('take-stock')).toHaveTextContent(
-      'In stock for this order: «Lamp» Colour: Red — 2 ready + 2 kits; «Lamp» Colour: Blue · 1 part changed — 0 ready + 1 kits; «Base» — 1 ready + 0 kits. Take it — and print less.',
+      'In stock for this order: «Lamp» Colour: Red – 2 ready + 2 kits; «Lamp» Colour: Blue · 1 part changed – 0 ready + 1 kits; «Base» – 1 ready + 0 kits. Take it – and print less.',
     );
   });
 
-  it('marks the configuration out in amber, as the mockup does — the sentence stays one translation (E3-V07)', async () => {
+  it('marks the configuration out in amber, as the mockup does – the sentence stays one translation (E3-V07)', async () => {
     vi.spyOn(api, 'getStockOffers').mockResolvedValue([
       { line_id: 1, product_name: 'Lamp', from_finished: 2, kits: 2 },
       { line_id: 3, product_name: 'Base', from_finished: 1, kits: 0 },
@@ -142,10 +142,10 @@ describe('TakeStockBanner', () => {
     expect(config).toHaveClass('text-amber-700', 'dark:text-amber-400');
     // Only the configuration is marked: the line without variants has no highlighted part.
     expect(banner.querySelectorAll('.text-amber-700')).toHaveLength(1);
-    expect(banner).toHaveTextContent('In stock for this order: «Lamp» Colour: Red — 2 ready + 2 kits; «Base» — 1 ready + 0 kits. Take it — and print less.');
+    expect(banner).toHaveTextContent('In stock for this order: «Lamp» Colour: Red – 2 ready + 2 kits; «Base» – 1 ready + 0 kits. Take it – and print less.');
   });
 
-  it('shows an option name with angle brackets as typed — it is text, never markup', async () => {
+  it('shows an option name with angle brackets as typed – it is text, never markup', async () => {
     vi.spyOn(api, 'getStockOffers').mockResolvedValue([{ line_id: 1, product_name: 'Lamp', from_finished: 1, kits: 0 }]);
     const lines = [
       makeLine({
@@ -156,7 +156,7 @@ describe('TakeStockBanner', () => {
     ];
     render(<TakeStockBanner orderId={1} lines={lines} />);
     const banner = await screen.findByTestId('take-stock');
-    expect(banner).toHaveTextContent('«Lamp» Hole: Ø < 5 mm <b>x</b> — 1 ready + 0 kits');
+    expect(banner).toHaveTextContent('«Lamp» Hole: Ø < 5 mm <b>x</b> – 1 ready + 0 kits');
     expect(banner.querySelector('b')).toBeNull();
   });
 

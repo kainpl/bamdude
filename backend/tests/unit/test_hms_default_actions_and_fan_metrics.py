@@ -57,7 +57,7 @@ class TestTheDefaultBucketIsReachable:
         could ever be returned.
         """
         default_rows = _actions.get("default") or {}
-        assert len(default_rows) >= 30, "default bucket shrank — is the catalogue still being fetched?"
+        assert len(default_rows) >= 30, "default bucket shrank – is the catalogue still being fetched?"
 
         for code, actions in default_rows.items():
             assert get_actions_for_error_code("03W", code) == actions

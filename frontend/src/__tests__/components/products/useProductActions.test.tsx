@@ -105,7 +105,7 @@ beforeEach(() => {
 });
 afterEach(() => window.history.pushState({}, '', '/'));
 
-describe('ProductActionMenu — the items (F02)', () => {
+describe('ProductActionMenu – the items (F02)', () => {
   it('a listed catalog product: the mockup order', () => {
     render(<Harness products={[flask]} />);
     openMenu();
@@ -132,7 +132,7 @@ describe('ProductActionMenu — the items (F02)', () => {
   });
 });
 
-describe('useProductActions — duplicate (F03)', () => {
+describe('useProductActions – duplicate (F03)', () => {
   it('sends the localized copy name, goes to the copy and says what was copied', async () => {
     const dup = vi.spyOn(api, 'duplicateProduct').mockResolvedValue({ id: 12 } as never);
     render(<Harness products={[flask]} />);
@@ -141,7 +141,7 @@ describe('useProductActions — duplicate (F03)', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/products/12'));
     expect(dup).toHaveBeenCalledWith(4, 'Flask (copy)');
     expect(invalidateProductCatalog).toHaveBeenCalled();
-    expect(await screen.findByText('Copy created — composition, variants and files copied, stock not')).toBeInTheDocument();
+    expect(await screen.findByText('Copy created – composition, variants and files copied, stock not')).toBeInTheDocument();
   });
 
   it('while the copy is being made the item says so and a second request is not sent', async () => {
@@ -166,7 +166,7 @@ describe('useProductActions — duplicate (F03)', () => {
   });
 });
 
-describe('useProductActions — export, hide and show (F04, F05)', () => {
+describe('useProductActions – export, hide and show (F04, F05)', () => {
   it('downloads the ZIP; a refusal says its HTTP status', async () => {
     const save = vi.spyOn(api, 'downloadProductExport').mockRejectedValue(new ApiError('nope', 500));
     render(<Harness products={[flask]} />);
@@ -197,7 +197,7 @@ describe('useProductActions — export, hide and show (F04, F05)', () => {
   });
 });
 
-describe('useProductActions — add to catalog (F06)', () => {
+describe('useProductActions – add to catalog (F06)', () => {
   const oneOff = { ...flask, origin: 'adhoc_plate' as const };
 
   it('asks first, names the product, and sends the origin alone', async () => {
@@ -235,7 +235,7 @@ describe('useProductActions — add to catalog (F06)', () => {
   });
 });
 
-describe('useProductActions — delete (F07–F09)', () => {
+describe('useProductActions – delete (F07–F09)', () => {
   it('asks with the mockup text; a 409 stays in the dialog as the server said it', async () => {
     vi.spyOn(api, 'deleteProduct').mockRejectedValue(new ApiError('The product has finished goods in stock', 409));
     render(<Harness products={[flask]} />);
@@ -319,7 +319,7 @@ describe('useProductActions — delete (F07–F09)', () => {
 
 // Final review M5 (F09): a delete always takes the row away — the focus goes to the page's
 // heading, not to a trigger about to vanish; a hide whose row the re-read drops does the same.
-describe('useProductActions — focus after the row leaves', () => {
+describe('useProductActions – focus after the row leaves', () => {
   it('after a delete from the catalog the focus is on the heading', async () => {
     vi.spyOn(api, 'deleteProduct').mockResolvedValue({ message: 'ok' });
     render(<Harness products={[flask]} />);

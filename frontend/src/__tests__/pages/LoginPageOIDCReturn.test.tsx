@@ -106,7 +106,7 @@ describe('LoginPage after an OIDC return', () => {
   });
 });
 
-describe('LoginPage — an OIDC return read after mount (A04)', () => {
+describe('LoginPage – an OIDC return read after mount (A04)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sessionStorage.clear();

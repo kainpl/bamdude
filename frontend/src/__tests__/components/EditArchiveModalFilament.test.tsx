@@ -55,7 +55,7 @@ async function save(user: ReturnType<typeof userEvent.setup>) {
   return sent[0];
 }
 
-describe('EditArchiveModal — filament used', () => {
+describe('EditArchiveModal – filament used', () => {
   beforeEach(() => {
     sent = [];
     server.use(

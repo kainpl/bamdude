@@ -24,7 +24,7 @@ vi.mock('../../../contexts/AuthContext', async (importOriginal) => {
   };
 });
 
-describe('OrderModal — «New customer…» asks customers:create (G01)', () => {
+describe('OrderModal – «New customer…» asks customers:create (G01)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(api, 'getCustomerOptions').mockResolvedValue([{ id: 2, name: 'ACME', figures: {} }] as never);

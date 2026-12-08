@@ -29,21 +29,21 @@ export function CustomersTiles() {
       <StatTile
         testId="customers-tile-with-active"
         label={t('customers.tiles.withActive')}
-        value={data ? (data.with_active ?? '—') : undefined}
+        value={data ? (data.with_active ?? '–') : undefined}
         failed={failed}
         sub={t('customers.tiles.withActiveSub')}
       />
       <StatTile
         testId="customers-tile-active-orders"
         label={t('customers.tiles.activeOrders')}
-        value={data ? (data.active_orders ?? '—') : undefined}
+        value={data ? (data.active_orders ?? '–') : undefined}
         failed={failed}
         sub={t('customers.tiles.activeOrdersSub')}
       />
       <StatTile
         testId="customers-tile-total"
         label={t('customers.tiles.totalPrice')}
-        value={data ? (data.total_price == null ? '—' : formatMoney(data.total_price, settings?.currency)) : undefined}
+        value={data ? (data.total_price == null ? '–' : formatMoney(data.total_price, settings?.currency)) : undefined}
         failed={failed}
         sub={t('customers.tiles.totalPriceSub')}
       />

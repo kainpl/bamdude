@@ -231,7 +231,7 @@ async def create_jobs(
     if not device.enabled:
         raise HTTPException(
             409,
-            f"'{device.name or device.installation_id}' has not been adopted — enable it before printing to it",
+            f"'{device.name or device.installation_id}' has not been adopted – enable it before printing to it",
         )
 
     spec = await resolve_template(db, device, body.template_id)

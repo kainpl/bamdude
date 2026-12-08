@@ -191,7 +191,7 @@ describe('the print dialog while the queue saves the file', () => {
 
     await waitFor(() =>
       expect(mockShowToast).toHaveBeenCalledWith(
-        'Nothing was added to the queue. The queue is already saving other files — try again in a moment.',
+        'Nothing was added to the queue. The queue is already saving other files – try again in a moment.',
         'error',
       ),
     );
@@ -230,7 +230,7 @@ describe('the print dialog while the queue saves the file', () => {
     await waitFor(() =>
       expect(mockShowToast).toHaveBeenCalledWith(
         'Added to the queue: 1 of 3. The other 2 were not added. '
-          + 'A1-02, A1-03: The queue is already saving other files — try again in a moment. '
+          + 'A1-02, A1-03: The queue is already saving other files – try again in a moment. '
           + 'The printers that already took it are unticked, so pressing Add again cannot give them a second job.',
         'error',
       ),
@@ -327,7 +327,7 @@ describe('the print dialog while the queue saves the file', () => {
 
     await waitFor(() =>
       expect(mockShowToast).toHaveBeenCalledWith(
-        'It is not clear whether the job was added — no answer came back. '
+        'It is not clear whether the job was added – no answer came back. '
           + 'The queue has been refreshed; check it before adding the job again.',
         'error',
       ),

@@ -230,7 +230,7 @@ export function GitRestoreModal({ onClose }: GitRestoreModalProps) {
   const formatCommitLabel = (sha: string, message: string, date: string) => {
     const firstLine = (message || '').split('\n')[0];
     const when = date ? new Date(date).toLocaleString() : '';
-    return `${sha.slice(0, 7)} — ${when}${firstLine ? ` — ${firstLine}` : ''}`;
+    return `${sha.slice(0, 7)} – ${when}${firstLine ? ` – ${firstLine}` : ''}`;
   };
 
   // Two ways these can fail, and both have to reach the user. A provider-side

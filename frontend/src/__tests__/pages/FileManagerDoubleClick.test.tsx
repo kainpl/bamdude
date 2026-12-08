@@ -153,7 +153,7 @@ describe.each(['grid', 'list'] as const)('a double click in the %s view', (viewM
     expect(imageDialog()).not.toBeInTheDocument();
   });
 
-  it('opens on Enter while the card has the focus — not while a control inside it has', async () => {
+  it('opens on Enter while the card has the focus – not while a control inside it has', async () => {
     render(<FileManagerPage />);
     const item = await itemOf('Photo.PNG');
 
@@ -181,7 +181,7 @@ describe('a double click on a folder', () => {
     mockLibrary();
   });
 
-  it('enters it — and stays in it', async () => {
+  it('enters it – and stays in it', async () => {
     render(<FileManagerPage />);
     const folder = (await screen.findAllByText('Functional Parts'))[0];
 

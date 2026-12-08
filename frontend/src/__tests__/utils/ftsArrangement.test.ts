@@ -25,7 +25,7 @@ const TWO_HOTENDS = [
   { id: 1, extruder_id: 1 },
 ];
 
-describe('filamentChangeGap — the channel simulator', () => {
+describe('filamentChangeGap – the channel simulator', () => {
   it('costs a full retract when the other hotend holds a filament of the same inlet', () => {
     const plan: TrackSwitchPlan = {
       ...TIMES,
@@ -67,7 +67,7 @@ describe('filamentChangeGap — the channel simulator', () => {
   });
 });
 
-describe('suggestInletPositions — get_filament_suggest_pos', () => {
+describe('suggestInletPositions – get_filament_suggest_pos', () => {
   it('puts the two slicer groups on the two inlets, moving as few filaments as it can', () => {
     const suggestion = suggestInletPositions([0, 0, 1], new Map([[0, 'A'], [1, 'B'], [2, 'B']]));
     expect(Object.fromEntries(suggestion)).toEqual({ 0: 'A', 1: 'A', 2: 'B' });
@@ -85,7 +85,7 @@ describe('suggestInletPositions — get_filament_suggest_pos', () => {
   });
 });
 
-describe('arrangementAdvice — what the print dialog says', () => {
+describe('arrangementAdvice – what the print dialog says', () => {
   const plan: TrackSwitchPlan = {
     ...TIMES,
     optimal_assignment: [0, 1],
@@ -121,7 +121,7 @@ describe('arrangementAdvice — what the print dialog says', () => {
   });
 });
 
-describe('arrangementAdvice — an incomplete mapping', () => {
+describe('arrangementAdvice – an incomplete mapping', () => {
   it('says nothing when a filament the plate changes to is not mapped', () => {
     const plan: TrackSwitchPlan = {
       ...TIMES,

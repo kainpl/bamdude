@@ -52,7 +52,7 @@ describe('LivePartThumb', () => {
     expect(source()).toContain('v=fresh');
   });
 
-  it('takes «no picture» from its read over the view’s picture — a removed photo goes', async () => {
+  it('takes «no picture» from its read over the view’s picture – a removed photo goes', async () => {
     serve({ 7: null });
     render(<LivePartThumb partId={7} name="Lid" image={ready('old-photo')} />);
     await waitFor(() => expect(shown()).toEqual(['none']));
@@ -82,7 +82,7 @@ describe('LivePartThumb', () => {
     expect(requests[0]).toHaveLength(100);
   });
 
-  it('reads its picture again whenever it is shown again — the app keeps other answers fresh for a minute', async () => {
+  it('reads its picture again whenever it is shown again – the app keeps other answers fresh for a minute', async () => {
     // Spec R5: a remount checks the picture. A view opened since may carry a newer picture than the
     // cached one, which would otherwise win over it for as long as the app's staleTime lasts.
     const requests = serve({ 7: ready('fresh') });

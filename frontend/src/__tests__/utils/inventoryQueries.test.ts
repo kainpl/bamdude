@@ -54,7 +54,7 @@ describe('invalidateSpoolAndLocationQueries', () => {
     }
   });
 
-  it('names all three forecast keys — the two suffixed ones are NOT prefixed by the first', async () => {
+  it('names all three forecast keys – the two suffixed ones are NOT prefixed by the first', async () => {
     // TanStack matches key arrays element-wise: 'inventory-forecast-chart' is
     // a different first ELEMENT, not a child of 'inventory-forecast'. Drop one
     // from the list and the chart silently keeps the old series.
@@ -82,7 +82,7 @@ describe('invalidateSpoolAndLocationQueries', () => {
     expect(invalidated(qc, ['inventory-spools', 'stats'])).toBe(false);
   });
 
-  it('marks the two «need vs shelf» views stale as well — this page writes spools too', async () => {
+  it('marks the two «need vs shelf» views stale as well – this page writes spools too', async () => {
     // ⚠️ The finding: the audit that wired every `['spools']` site to
     // `invalidateSpoolViews` walked straight past this page, whose spool keys
     // are its own (`inventory-spools` / `spoolman-inventory-spools`). So the

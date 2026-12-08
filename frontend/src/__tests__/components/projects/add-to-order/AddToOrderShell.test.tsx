@@ -30,7 +30,7 @@ async function tick(id: number) {
   return row;
 }
 
-describe('AddToOrderDialog — the frame (WS-13 E5)', () => {
+describe('AddToOrderDialog – the frame (WS-13 E5)', () => {
   let add: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
@@ -185,12 +185,12 @@ describe('AddToOrderDialog — the frame (WS-13 E5)', () => {
   it('says an inactive order takes nothing from stock (B05)', async () => {
     render(<AddToOrderDialog order={{ ...ORDER, active: false }} onClose={() => {}} />);
     expect(
-      await screen.findByText('The order is not active — nothing is taken from stock, everything goes to print.'),
+      await screen.findByText('The order is not active – nothing is taken from stock, everything goes to print.'),
     ).toBeInTheDocument();
   });
 });
 
-describe('AddToOrderDialog — choosing the order (WS-13 E5 G02)', () => {
+describe('AddToOrderDialog – choosing the order (WS-13 E5 G02)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(api, 'getProductsPaged').mockResolvedValue(pageOf([pipe], 1));

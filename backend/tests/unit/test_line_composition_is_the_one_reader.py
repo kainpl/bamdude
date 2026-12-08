@@ -14,14 +14,14 @@ APP = Path(__file__).resolve().parents[2] / "app"
 
 ALLOWED: dict[str, str] = {
     "models/product.py": "the column itself",
-    "api/routes/products.py": "product authoring — the part editor, card, export",
+    "api/routes/products.py": "product authoring – the part editor, card, export",
     "api/routes/library.py": "the library's product card shows the product's standard kit",
     "services/product_sync.py": "seeds parts from a sliced file",
     "services/product_composition.py": "plate recipes and part merges (authoring)",
     "services/product_card.py": "product export / import",
     "services/order_from_files.py": "builds a product from files (authoring)",
-    "services/line_composition.py": "THE reader — composition and standard_per",
-    "services/part_stock.py": "is_counted / counted_part_clause / balances — whether a part has a shelf at all",
+    "services/line_composition.py": "THE reader – composition and standard_per",
+    "services/part_stock.py": "is_counted / counted_part_clause / balances – whether a part has a shelf at all",
 }
 
 

@@ -25,7 +25,7 @@ export function answeredEmpty(state: ListState, data: { meta: { total: number } 
  */
 export function listFigure(state: ListState, value: number): string {
   if (state === 'loading' || state === 'transition') return '…';
-  if (state === 'failed') return '—';
+  if (state === 'failed') return '–';
   return String(value);
 }
 

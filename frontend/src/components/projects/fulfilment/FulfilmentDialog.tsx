@@ -464,7 +464,7 @@ function FulfilmentForm({
           <WorkshopFormGrid>
             <div data-testid="fulfil-performer" className="flex min-w-0 flex-col gap-1 text-sm">
               <span className="text-bambu-gray-light">{t('orders.fulfil.performer')}</span>
-              <span className="text-white">{user?.username ?? '—'}</span>
+              <span className="text-white">{user?.username ?? '–'}</span>
               <small className="text-xs text-bambu-gray">{t('orders.fulfil.performerHint')}</small>
             </div>
             <label className="flex items-start gap-2 text-sm">
@@ -511,7 +511,7 @@ function NumberCell({
 }) {
   const { t } = useTranslation();
   // Nothing to do in this column: a dash, not a dead field (E05).
-  if (max === 0) return <span className="text-bambu-gray">—</span>;
+  if (max === 0) return <span className="text-bambu-gray">–</span>;
   return (
     <div className="flex items-center gap-2 whitespace-nowrap">
       <NumberInput
@@ -641,7 +641,7 @@ function AllPartsCell({
     if (box.current) box.current.indeterminate = at === 'mixed';
   });
   // Nothing any part can take — no checkbox that would read as «done» (K8).
-  if (total === 0) return <span className="text-bambu-gray">—</span>;
+  if (total === 0) return <span className="text-bambu-gray">–</span>;
   const columnName = t(column === 'receive' ? 'orders.fulfil.columns.receive' : 'orders.fulfil.columns.issueNow');
   return (
     <label className="inline-flex items-center gap-2 whitespace-nowrap text-sm">
@@ -696,7 +696,7 @@ function PartsLineRows({
           </small>
         </td>
         <td className={TD}>{line.ordered}</td>
-        <td className={`${TD} text-bambu-gray`}>—</td>
+        <td className={`${TD} text-bambu-gray`}>–</td>
         <td className={TD}>
           <AllPartsCell disabled={locked} line={line} draft={draft} column="receive" onChange={onChange} />
         </td>

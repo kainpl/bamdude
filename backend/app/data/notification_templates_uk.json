@@ -42,12 +42,12 @@
   "print_usage_not_recorded": {
     "name": "Філамент не списано",
     "title_template": "Філамент не списано",
-    "body_template": "{printer}: друк завершено, але цей філамент не списано з жодної котушки — на кінець друку слот не мав призначеної котушки\n{missing_slot_details}"
+    "body_template": "{printer}: друк завершено, але цей філамент не списано з жодної котушки – на кінець друку слот не мав призначеної котушки\n{missing_slot_details}"
   },
   "print_usage_spool_changed": {
     "name": "Котушку в Spoolman змінено",
     "title_template": "Філамент не списано: котушка змінилась",
-    "body_template": "{printer}: друк завершено, але цей філамент не списано — котушка Spoolman, призначена слоту, у Spoolman тепер інша або її там видалено. Призначення слота знято; призначте слот знову.\n{missing_slot_details}"
+    "body_template": "{printer}: друк завершено, але цей філамент не списано – котушка Spoolman, призначена слоту, у Spoolman тепер інша або її там видалено. Призначення слота знято; призначте слот знову.\n{missing_slot_details}"
   },
   "printer_offline": {
     "name": "Принтер офлайн",
@@ -77,7 +77,7 @@
   "filament_runout": {
     "name": "Закінчився філамент",
     "title_template": "Закінчився філамент",
-    "body_template": "{printer}: у слоті {slot} закінчився філамент, принтер чекає. Заправте нову котушку і призначте її в BamDude — решта друку спишеться на правильну котушку."
+    "body_template": "{printer}: у слоті {slot} закінчився філамент, принтер чекає. Заправте нову котушку і призначте її в BamDude – решта друку спишеться на правильну котушку."
   },
   "filament_runout_backup": {
     "name": "Закінчився філамент (резерв)",
@@ -107,7 +107,7 @@
   "scheduled_drying_started": {
     "name": "Сушку за розкладом розпочато",
     "title_template": "Сушку розпочато",
-    "body_template": "{printer} {ams_label}: сушку за розкладом розпочато — {filament}, {temp}°C, {hours} год. {schedule}"
+    "body_template": "{printer} {ams_label}: сушку за розкладом розпочато – {filament}, {temp}°C, {hours} год. {schedule}"
   },
   "scheduled_drying_completed": {
     "name": "Сушку за розкладом завершено",
@@ -117,7 +117,7 @@
   "scheduled_drying_failed": {
     "name": "Сушка за розкладом не відбулась",
     "title_template": "Сушка не відбулась",
-    "body_template": "{printer} {ams_label}: сушка за розкладом не відбулась — {reason}. {schedule}"
+    "body_template": "{printer} {ams_label}: сушка за розкладом не відбулась – {reason}. {schedule}"
   },
   "ams_temperature_high": {
     "name": "Висока температура AMS",
@@ -137,7 +137,7 @@
   "pause_coming_up": {
     "name": "Наближається пауза",
     "title_template": "Наближається пауза",
-    "body_template": "{printer}: {filename}\nПауза на шарі {layer}/{total_layers} — {time_to_pause}"
+    "body_template": "{printer}: {filename}\nПауза на шарі {layer}/{total_layers} – {time_to_pause}"
   },
   "print_outcome_unchecked": {
     "name": "Результат друку не перевірено",
@@ -182,7 +182,7 @@
   "printer_queue_completed": {
     "name": "Чергу принтера завершено",
     "title_template": "Чергу завершено",
-    "body_template": "{printer}: чергу завершено — усі завдання виконано"
+    "body_template": "{printer}: чергу завершено – усі завдання виконано"
   },
   "user_created": {
     "name": "Лист привітання",
@@ -196,8 +196,8 @@
   },
   "password_reset_link": {
     "name": "Посилання для скидання пароля",
-    "title_template": "{app_name} — скидання пароля",
-    "body_template": "Вітаємо, {username}!\n\nХтось попросив скинути пароль для вашого облікового запису {app_name}. Щоб задати новий пароль, скористайтеся захищеним посиланням наприкінці цього листа.\n\nПосилання спрацює один раз і перестає діяти через {ttl_hours} год.\n\nЯкщо це були не ви — просто знехтуйте цим листом: пароль не змінився."
+    "title_template": "{app_name} – скидання пароля",
+    "body_template": "Вітаємо, {username}!\n\nХтось попросив скинути пароль для вашого облікового запису {app_name}. Щоб задати новий пароль, скористайтеся захищеним посиланням наприкінці цього листа.\n\nПосилання спрацює один раз і перестає діяти через {ttl_hours} год.\n\nЯкщо це були не ви – просто знехтуйте цим листом: пароль не змінився."
   },
   "stock_reorder_alert": {
     "name": "Поріг повторного замовлення",
@@ -207,12 +207,12 @@
   "stock_break_alert": {
     "name": "Ризик закінчення матеріалу",
     "title_template": "Ризик закінчення: {filament}",
-    "body_template": "{filament} ({brand}) закінчиться до прибуття поповнення.\nЗалишок: {stock_g}г | Темп: {rate_g_day}г/день | Термін постачання: {lead_time_days}д\nЛишилось лише {days_left}д запасу — замовляй негайно."
+    "body_template": "{filament} ({brand}) закінчиться до прибуття поповнення.\nЗалишок: {stock_g}г | Темп: {rate_g_day}г/день | Термін постачання: {lead_time_days}д\nЛишилось лише {days_left}д запасу – замовляй негайно."
   },
   "stock_depleted_alert": {
     "name": "Матеріал закінчився",
     "title_template": "Закінчився: {filament}",
-    "body_template": "{filament} ({brand}) закінчився: останню котушку заархівовано, а цього матеріалу й кольору іншого бренду на полиці немає.\nТемп, поки був: {rate_g_day}г/день | Термін постачання: {lead_time_days}д\nЯкщо колір ще потрібен — замов; якщо ні — вимкни сповіщення для цього SKU у прогнозі."
+    "body_template": "{filament} ({brand}) закінчився: останню котушку заархівовано, а цього матеріалу й кольору іншого бренду на полиці немає.\nТемп, поки був: {rate_g_day}г/день | Термін постачання: {lead_time_days}д\nЯкщо колір ще потрібен – замов; якщо ні – вимкни сповіщення для цього SKU у прогнозі."
   },
   "external_app_message": {
     "name": "Повідомлення від зовнішньої програми",
@@ -242,27 +242,27 @@
   "sensor_above_max": {
     "name": "Показ вище межі",
     "title_template": "Тривога датчика",
-    "body_template": "{location} — {quantity} {value} {unit}, вище за {limit}"
+    "body_template": "{location} – {quantity} {value} {unit}, вище за {limit}"
   },
   "sensor_below_min": {
     "name": "Показ нижче межі",
     "title_template": "Тривога датчика",
-    "body_template": "{location} — {quantity} {value} {unit}, нижче за {limit}"
+    "body_template": "{location} – {quantity} {value} {unit}, нижче за {limit}"
   },
   "sensor_back_in_range": {
     "name": "Показ у нормі",
     "title_template": "Датчик у нормі",
-    "body_template": "{location} — {quantity} {value} {unit}, у нормі"
+    "body_template": "{location} – {quantity} {value} {unit}, у нормі"
   },
   "sensor_silent": {
     "name": "Датчик мовчить",
     "title_template": "Датчик мовчить",
-    "body_template": "{location} — {sensor} мовчить {minutes} хв"
+    "body_template": "{location} – {sensor} мовчить {minutes} хв"
   },
   "sensor_speaking_again": {
     "name": "Датчик знову говорить",
     "title_template": "Датчик у нормі",
-    "body_template": "{location} — {sensor} знову говорить"
+    "body_template": "{location} – {sensor} знову говорить"
   },
   "ha_sensor_alert": {
     "name": "Тривога датчика принтера HA",
@@ -277,7 +277,7 @@
   "filament_deficit": {
     "name": "Філаменту не вистачить",
     "title_template": "Філаменту не вистачить",
-    "body_template": "{printer}: для «{print_name}» потрібно {needed} г у слоті {slot}, а там {available} г — бракує {missing} г. Друк усе одно запущено."
+    "body_template": "{printer}: для «{print_name}» потрібно {needed} г у слоті {slot}, а там {available} г – бракує {missing} г. Друк усе одно запущено."
   },
   "plug_meter_stalled": {
     "name": "Лічильник енергії розетки завис",
@@ -287,12 +287,12 @@
   "credentials_reissue_required": {
     "name": "Потрібно перевипустити облікові дані інтеграцій",
     "title_template": "Потрібно перевипустити облікові дані інтеграцій",
-    "body_template": "Застарілі API-ключі ({owned_api_key_count} із власником, {ownerless_api_key_count} без власника) та токени камер/моніторів ({long_lived_token_count}) виведено з обігу. Створіть нові API-ключі в Налаштуваннях → API-ключі, а нові токени камер, моніторів і оверлеїв — у Налаштуваннях → Камери, й замініть їх у HA, скриптах/вебхуках, bridge, MCP/AI, OrcaBamDude та збережених посиланнях камер/TV/OBS/кіосків. Вхід у браузері сам по собі не відновлює інтеграції. Перевірте права й одну дозволену дію; не повторюйте друк наосліп."
+    "body_template": "Застарілі API-ключі ({owned_api_key_count} із власником, {ownerless_api_key_count} без власника) та токени камер/моніторів ({long_lived_token_count}) виведено з обігу. Створіть нові API-ключі в Налаштуваннях → API-ключі, а нові токени камер, моніторів і оверлеїв – у Налаштуваннях → Камери, й замініть їх у HA, скриптах/вебхуках, bridge, MCP/AI, OrcaBamDude та збережених посиланнях камер/TV/OBS/кіосків. Вхід у браузері сам по собі не відновлює інтеграції. Перевірте права й одну дозволену дію; не повторюйте друк наосліп."
   },
   "octoeverywhere_restore_off": {
     "name": "OctoEverywhere вимкнено відновленням",
     "title_template": "OctoEverywhere вимкнено відновленням",
-    "body_template": "У відновленій копії було ввімкнено детектор збоїв OctoEverywhere. Він вимкнений, доки ви знову не ввімкнете його в Налаштування → Виявлення збоїв, — увімкніть, якщо це та сама ферма. Ключ та інші налаштування збережено."
+    "body_template": "У відновленій копії було ввімкнено детектор збоїв OctoEverywhere. Він вимкнений, доки ви знову не ввімкнете його в Налаштування → Виявлення збоїв, – увімкніть, якщо це та сама ферма. Ключ та інші налаштування збережено."
   },
   "git_backup_not_admitted": {
     "name": "Git-бекап призупинено",
