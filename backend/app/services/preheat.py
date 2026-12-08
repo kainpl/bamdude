@@ -40,9 +40,12 @@ Resolution order:
      the setpoint, since Bambu firmware does NOT auto-switch the flap and the default cooling
      mode vents the chamber and fights the heater. Idempotent (skipped when already there).
 
-Best-effort throughout: printer drops, refused set_ctt / set_airduct, missing bed
-temperature all log and return cleanly. The normal upload + start path runs after
-this returns regardless. Only ``cancel_check`` is allowed to propagate.
+Best-effort throughout: printer drops, a set_ctt / set_airduct that does not go out,
+missing bed temperature all log and return cleanly, and the normal upload + start path
+runs after. Two things propagate: ``cancel_check``, and ``ChamberHeatRefused`` when the
+printer answers the chamber setpoint with errno -2 (low-temperature filament loaded) —
+it would never heat, and its own M191 is refused the same way, so the print fails
+with the reason instead of starting cold.
 """
 
 from __future__ import annotations

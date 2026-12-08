@@ -3281,8 +3281,10 @@ class BackgroundDispatchService:
 
                 # Preheat / heat-soak (#1468) — bring the bed (and chamber, on supported
                 # models) up to temperature on the now-idle printer before start_print.
-                # Best-effort: only a cancel request propagates (via cancel_check); every
-                # other failure logs and falls through to the normal start path.
+                # Best-effort, but for two: a cancel request (via cancel_check) and the
+                # printer's refusal to heat the chamber (ChamberHeatRefused) propagate and
+                # fail the attempt in STAGE_PREPARING; every other failure logs and falls
+                # through to the normal start path.
                 from backend.app.services.preheat import preheat_and_soak
 
                 await preheat_and_soak(
@@ -4355,7 +4357,8 @@ class BackgroundDispatchService:
 
                 # Preheat / heat-soak (#1468) — same idle-window stage as the reprint
                 # path: bed (and chamber, on supported models) up to temperature before
-                # start_print. Best-effort; only a cancel request propagates.
+                # start_print. Best-effort; a cancel request and the printer's refusal to
+                # heat the chamber (ChamberHeatRefused) propagate, as on the reprint path.
                 from backend.app.services.preheat import preheat_and_soak
 
                 await preheat_and_soak(
