@@ -172,6 +172,8 @@ export class ApiError extends Error {
   duplicateGroups?: number;
   printerId?: number;
   archiveId?: number;
+  /** The open downtime record a manual one met (`record_already_open`). */
+  recordId?: number;
   status: number;
   retryAfterMs?: number;
   /**
@@ -781,6 +783,9 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
   }
   if (code === 'active_claim' && Number.isInteger(error.detail?.printer_id) && error.detail.printer_id > 0) {
     refusal.printerId = error.detail.printer_id;
+  }
+  if (code === 'record_already_open' && Number.isInteger(error.detail?.record_id) && error.detail.record_id > 0) {
+    refusal.recordId = error.detail.record_id;
   }
   const refs = refusalRefs(error.detail);
   if (refs) refusal.refs = refs;

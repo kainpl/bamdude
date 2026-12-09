@@ -150,6 +150,7 @@ import { CardActionMenu, CardActionMenuItem } from '../components/CardActionMenu
 import { LocationAccessNote } from '../components/LocationAccessNote';
 import { Modal } from '../components/Modal';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { MaintenanceCausePrompt } from '../components/downtime/MaintenanceCausePrompt';
 import { FileManagerModal } from '../components/FileManagerModal';
 import { useEmbeddedCamera } from '../contexts/EmbeddedCameraContext';
 import { CameraWall } from '../components/CameraWall';
@@ -2857,11 +2858,21 @@ const PrinterCard = memo(function PrinterCard({
   // metrics and the print picker — so flipping this flag puts the printer out
   // of service across every consumer in one place. Used from the overflow menu
   // and EditPrinterModal.
+  // With extended maintenance on, entering the mode here asks for the cause of
+  // the downtime record it opened (the edit dialog and the bulk action do not).
+  const { data: uiPreferences } = useQuery({ queryKey: ['ui-preferences'], queryFn: api.getUiPreferences });
+  const asksDowntimeCause = uiPreferences?.extended_maintenance_enabled === true && hasPermission('maintenance:update');
+  const [causePrompt, setCausePrompt] = useState(false);
+  const closeCausePrompt = useCallback(() => setCausePrompt(false), []);
   const maintenanceMutation = useMutation({
     mutationFn: (isActive: boolean) => api.updatePrinter(printer.id, { is_active: isActive }),
     onSuccess: (_data, isActive) => {
       void invalidatePrinterFleet(queryClient);
       queryClient.invalidateQueries({ queryKey: ['printerStatus', printer.id] });
+      if (!isActive && asksDowntimeCause) {
+        void queryClient.invalidateQueries({ queryKey: ['downtime'] });
+        setCausePrompt(true);
+      }
       showToast(
         isActive
           ? t('printers.maintenance.toastExited', { name: printer.name })
@@ -7536,6 +7547,9 @@ const PrinterCard = memo(function PrinterCard({
           }}
           onCancel={() => setConfirmMaintenanceEnter(false)}
         />
+      )}
+      {causePrompt && (
+        <MaintenanceCausePrompt printerId={printer.id} printerName={printer.name} onClose={closeCausePrompt} />
       )}
 
       {confirmArchive && (
