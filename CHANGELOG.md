@@ -25,6 +25,7 @@
 - **The archive's tag manager speaks Ukrainian.** The «Manage Tags» dialog of the Archives page was English only; its texts, counts and messages now follow the farm's language, and its icon buttons are named.
 - **A colour swatch shows one hint.** In the spool form, hovering a colour swatch showed the browser's hint over the themed one, and the themed one was cut off at the form's edge. Now only the themed hint shows, and it stays on screen whole.
 - **A print fails when the printer refuses to heat its chamber.** With PLA, PETG or TPU loaded anywhere on the printer (an unused AMS slot or the external spool counts), the printer refuses the chamber setpoint and never heats. Preheat used to wait out its full timeout and the soak, then start the print into a cold chamber. The dispatch now fails at once with the reason («refused to heat the chamber … low-temperature filament (PLA/PETG/TPU) is loaded»), and the heaters it switched on are switched off. Thanks to @mikeburbey for [PR #143](https://github.com/kainpl/bamdude/pull/143).
+- **The preheat card shows every material with a chamber target.** A target stored for a material outside the card's built-in list (PE, for example, set through the API) was used at preheat but had no row in **Settings → Printing → Preheat**, so it could not be seen or changed there. Each one now gets its own row above «Other / unmapped».
 
 ## [0.7.5] - 2026-12-06
 

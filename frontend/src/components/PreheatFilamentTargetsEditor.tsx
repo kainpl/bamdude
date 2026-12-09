@@ -31,9 +31,14 @@ export function PreheatFilamentTargetsEditor({ value, onChange, disabled = false
     onChange(serializePreheatFilamentTargets(updated));
   };
 
+  // Stored keys outside the fixed list (e.g. PE, set through the API) get a row too,
+  // just before "Other / unmapped".
+  const extraKeys = Object.keys(map).filter((k) => !PREHEAT_FILAMENT_ORDER.includes(k));
+  const keys = [...PREHEAT_FILAMENT_ORDER.filter((k) => k !== 'default'), ...extraKeys, 'default'];
+
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5">
-      {PREHEAT_FILAMENT_ORDER.map((key) => {
+      {keys.map((key) => {
         const current = map[key] ?? DEFAULT_PREHEAT_FILAMENT_TARGETS[key] ?? 0;
         const label = key === 'default'
           ? t('settings.preheatFilamentTargetsDefaultRow', 'Other / unmapped')
