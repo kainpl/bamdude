@@ -1,0 +1,41 @@
+"""HMS codes that are not a downtime («Extended maintenance»).
+
+A filament runout, a «device busy» refusal or a command the printer would not verify is part
+of a working day: an error the printer raises with such a code opens no downtime record. The
+farm keeps the list (``downtime_hms_exclusions``); m287 seeds the routine ones.
+
+A pattern is the full code — 16 characters for an ``hms[]`` entry, 8 for a ``print_error`` —
+of ``0-9A-F`` and ``?``, which stands for any one character (``07??2?0000020001`` is every AMS
+slot's runout). Separators a person types (``0700_2000_0002_0001``) are dropped.
+"""
+
+from __future__ import annotations
+
+import re
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.models.downtime import DowntimeHmsExclusion
+
+_SHAPE = re.compile(r"^[0-9A-F?]{8}$|^[0-9A-F?]{16}$")
+
+
+def normalise_pattern(raw: str) -> str:
+    """The pattern as stored: no ``_`` or spaces, upper case; 8 or 16 of ``0-9A-F?`` else ``ValueError``."""
+    value = (raw or "").replace("_", "").replace(" ", "").upper()
+    if not _SHAPE.match(value):
+        raise ValueError("An HMS pattern is 8 or 16 characters of 0-9, A-F and ?")
+    return value
+
+
+def matches(pattern: str, full_code: str) -> bool:
+    """Whether ``full_code`` is ``pattern``: the same length, each character equal or ``?``."""
+    code = full_code.upper()
+    return len(pattern) == len(code) and all(p == "?" or p == c for p, c in zip(pattern, code, strict=True))
+
+
+async def excluded(db: AsyncSession, full_code: str) -> bool:
+    """Whether an error with ``full_code`` is no downtime — any row of the farm's list matches it."""
+    patterns = (await db.execute(select(DowntimeHmsExclusion.pattern))).scalars().all()
+    return any(matches(pattern, full_code) for pattern in patterns)

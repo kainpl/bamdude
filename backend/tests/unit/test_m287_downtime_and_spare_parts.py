@@ -192,3 +192,16 @@ async def test_an_archived_seeded_cause_is_not_brought_back(migrated):
 def test_the_migration_is_named_and_numbered():
     assert m287.version == 287
     assert m287.name == "downtime_and_spare_parts"
+
+
+@pytest.mark.asyncio
+async def test_the_routine_hms_codes_are_seeded_once(migrated):
+    engine, factory = migrated
+    async with engine.begin() as conn:
+        patterns = (await conn.execute(text("SELECT pattern, seeded FROM downtime_hms_exclusions"))).all()
+        assert {p for p, _ in patterns} == set(m287.SEED_PATTERNS)
+        assert all(bool(seeded) for _, seeded in patterns)
+        await conn.exec_driver_sql("DELETE FROM downtime_hms_exclusions WHERE pattern = '05004004'")
+    async with engine.connect() as conn:
+        before = (await conn.execute(text("SELECT count(*) FROM downtime_hms_exclusions"))).scalar_one()
+    assert before == len(m287.SEED_PATTERNS) - 1

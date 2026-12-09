@@ -18,6 +18,16 @@ An opt-in module beside the maintenance a farm has (owner, 2026-12-09). Its tabl
 The rights ``spare_parts:read`` / ``update`` / ``manage`` are seeded the m286 way: Administrators
 all three; a group holding ``maintenance:update`` read + update; one holding ``maintenance:read``
 read. The causes are inserted by code, once — an archived one is not brought back.
+
+The HMS list is seeded with the routine codes (``SEED_PATTERNS``), derived once from the HMS
+catalogue of this step: every fatal / serious filament runout («filament … has run out», «Slot N
+is empty») whose every catalogue match reads as a runout and nothing else (no «abnormal»,
+«broken», «may be», …), collapsed by ``?`` on the unit index and, where no fault shares the
+shape, on the slot digit; plus «device is busy» (``05004004``, ``0500C07F``) and «MQTT command
+verification failed» (``0500050000010007``). A runout that also reports a fault (``…0005``,
+purging went abnormally) stays a downtime. The farm may remove any of them; this step never
+brings one back. A seeded row has no note: the list shows the catalogue's own text of the codes
+it matches, in the system language.
 """
 
 import logging
@@ -48,6 +58,46 @@ SEEDED_CAUSES = (
     ("planned_maintenance", "Planned maintenance", "planned", True),
 )
 
+#: The routine HMS codes (see the docstring); frozen with this step, never re-derived.
+SEED_PATTERNS = (
+    "0700200000020002",
+    "0701200000020002",
+    "0702200000020002",
+    "0703200000020002",
+    "0704200000020002",
+    "0705200000020002",
+    "0706200000020002",
+    "0707200000020002",
+    "07??200000020001",
+    "07??210000020001",
+    "07??210000020002",
+    "07??220000020001",
+    "07??220000020002",
+    "07??230000020001",
+    "07??230000020002",
+    "12??2?0000020001",
+    "12??2?0000020002",
+    "1800200000020002",
+    "1801200000020002",
+    "1802200000020002",
+    "1803200000020002",
+    "1804200000020002",
+    "1805200000020002",
+    "1806200000020002",
+    "1807200000020002",
+    "18??200000020001",
+    "18??210000020001",
+    "18??210000020002",
+    "18??220000020001",
+    "18??220000020002",
+    "18??230000020001",
+    "18??230000020002",
+    "2A??7?0000020007",
+    "05004004",
+    "0500C07F",
+    "0500050000010007",
+)
+
 # The columns as they are at this step — never the ORM model, which inherits later ones.
 _groups = table(
     "groups",
@@ -65,6 +115,14 @@ _causes = table(
     column("planned", Boolean),
     column("sort_order", Integer),
     column("is_archived", Boolean),
+    column("created_at", DateTime),
+)
+_exclusions = table(
+    "downtime_hms_exclusions",
+    column("id", Integer),
+    column("pattern", String),
+    column("note", String),
+    column("seeded", Boolean),
     column("created_at", DateTime),
 )
 
@@ -259,9 +317,10 @@ async def replay(conn):
 
 
 async def seed(session_factory):
-    """The three rights and the ten causes, each once."""
+    """The three rights, the ten causes and the routine HMS codes, each once."""
     await _seed_rights(session_factory)
     await _seed_causes(session_factory)
+    await _seed_hms(session_factory)
 
 
 async def _seed_rights(session_factory):
@@ -313,3 +372,25 @@ async def _seed_causes(session_factory):
             await db.execute(insert(_causes), rows)
             await db.commit()
             logger.info("m287: seeded %d downtime cause(s)", len(rows))
+
+
+async def _seed_hms(session_factory):
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    async with session_factory() as db:
+        present = set((await db.execute(select(_exclusions.c.pattern))).scalars().all())
+        rows = [
+            {
+                "pattern": pattern,
+                "note": None,
+                "seeded": True,
+                "created_at": now,
+            }
+            for pattern in SEED_PATTERNS
+            if pattern not in present
+        ]
+        if rows:
+            await db.execute(insert(_exclusions), rows)
+            await db.commit()
+            logger.info("m287: seeded %d routine HMS code(s)", len(rows))
