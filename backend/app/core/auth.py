@@ -1469,6 +1469,7 @@ _APIKEY_SCOPE_BY_PERMISSION: dict[Permission, str] = {
     Permission.SMART_SENSORS_READ: "can_read_status",
     Permission.CAMERA_VIEW: "can_read_status",
     Permission.MAINTENANCE_READ: "can_read_status",
+    Permission.SPARE_PARTS_READ: "can_read_status",
     Permission.PIPELINES_READ: "can_read_status",
     Permission.KPROFILES_READ: "can_read_status",
     Permission.NOTIFICATIONS_READ: "can_read_status",
@@ -1550,6 +1551,10 @@ _APIKEY_SCOPE_BY_PERMISSION: dict[Permission, str] = {
     Permission.MAINTENANCE_CREATE: "can_manage_maintenance",
     Permission.MAINTENANCE_UPDATE: "can_manage_maintenance",
     Permission.MAINTENANCE_DELETE: "can_manage_maintenance",
+    # The spare-parts catalog rides the maintenance scope: a key that logs maintenance
+    # records the parts it used and keeps the catalog it draws from.
+    Permission.SPARE_PARTS_UPDATE: "can_manage_maintenance",
+    Permission.SPARE_PARTS_MANAGE: "can_manage_maintenance",
     # can_manage_archives — print-history curation. Carved out of the admin
     # denylist so automations can prune old prints via API key (#1888): the
     # archive delete/update routes gate on

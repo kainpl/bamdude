@@ -57,6 +57,7 @@ class FolderRemoval:
 async def archive_rows(db, archive: PrintArchive) -> ArchiveRemoval:
     from backend.app.models.active_print_spoolman import ActivePrintSpoolman
     from backend.app.models.archive_part import PrintArchivePart
+    from backend.app.models.downtime import DowntimeEvent
     from backend.app.models.print_completion_receipt import PrintCompletionReceipt
     from backend.app.models.printer import Printer
     from backend.app.services.print_usage_journal import delete_for_archive
@@ -75,6 +76,13 @@ async def archive_rows(db, archive: PrintArchive) -> ArchiveRemoval:
     for model in (PrintArchivePart, PrintCompletionReceipt, ActivePrintSpoolman):
         await db.execute(delete(model).where(model.archive_id == archive.id))
     await db.execute(update(LibraryFolder).where(LibraryFolder.archive_id == archive.id).values(archive_id=None))
+    # A downtime event keeps the failed print's name; only the link goes (SQLite keeps FK actions off).
+    await db.execute(
+        update(DowntimeEvent)
+        .where(DowntimeEvent.archive_id == archive.id)
+        .values(archive_id=None)
+        .execution_options(synchronize_session=False)
+    )
     await db.execute(
         update(Printer)
         .where(Printer.awaiting_plate_clear_archive_id == archive.id)

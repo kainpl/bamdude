@@ -160,6 +160,12 @@ class Permission(StrEnum):
     MAINTENANCE_UPDATE = "maintenance:update"
     MAINTENANCE_DELETE = "maintenance:delete"
 
+    # Spare parts («Extended maintenance»): reading the catalog, recording a part used,
+    # and shaping the catalog itself (groups, characteristics, items).
+    SPARE_PARTS_READ = "spare_parts:read"
+    SPARE_PARTS_UPDATE = "spare_parts:update"
+    SPARE_PARTS_MANAGE = "spare_parts:manage"
+
     # Saved slice preset bundles (legacy name: Slicer Pipelines)
     PIPELINES_READ = "pipelines:read"
     PIPELINES_WRITE = "pipelines:write"
@@ -375,6 +381,11 @@ PERMISSION_CATEGORIES = {
         Permission.MAINTENANCE_UPDATE,
         Permission.MAINTENANCE_DELETE,
     ],
+    "Spare Parts": [
+        Permission.SPARE_PARTS_READ,
+        Permission.SPARE_PARTS_UPDATE,
+        Permission.SPARE_PARTS_MANAGE,
+    ],
     "Slicer Pipelines": [
         Permission.PIPELINES_READ,
         Permission.PIPELINES_WRITE,
@@ -556,6 +567,9 @@ DEFAULT_GROUPS = {
             Permission.MAINTENANCE_CREATE.value,
             Permission.MAINTENANCE_UPDATE.value,
             Permission.MAINTENANCE_DELETE.value,
+            # Spare parts - read and record a part used
+            Permission.SPARE_PARTS_READ.value,
+            Permission.SPARE_PARTS_UPDATE.value,
             # Saved slice preset bundles
             Permission.PIPELINES_READ.value,
             Permission.PIPELINES_WRITE.value,
@@ -630,6 +644,7 @@ DEFAULT_GROUPS = {
             Permission.SMART_SENSORS_READ.value,
             Permission.CAMERA_VIEW.value,
             Permission.MAINTENANCE_READ.value,
+            Permission.SPARE_PARTS_READ.value,
             Permission.PIPELINES_READ.value,
             Permission.KPROFILES_READ.value,
             Permission.NOTIFICATIONS_READ.value,

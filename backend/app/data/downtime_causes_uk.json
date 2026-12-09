@@ -1,0 +1,12 @@
+{
+  "nozzle_clog": { "name": "Засмічене сопло" },
+  "hotend_replacement": { "name": "Заміна хотенду" },
+  "extruder_grinding": { "name": "Екструдер перетирає філамент" },
+  "belt_or_rod": { "name": "Ремінь або напрямні" },
+  "bed_adhesion": { "name": "Адгезія до столу" },
+  "ams_feed": { "name": "Подача з AMS" },
+  "electrical_fault": { "name": "Електрика" },
+  "firmware_or_network": { "name": "Прошивка або мережа" },
+  "operator_error": { "name": "Помилка оператора" },
+  "planned_maintenance": { "name": "Планове обслуговування" }
+}

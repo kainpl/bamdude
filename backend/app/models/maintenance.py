@@ -102,6 +102,10 @@ class MaintenanceHistory(Base):
     performed_by_chat_id: Mapped[int | None] = mapped_column(
         ForeignKey("telegram_chats.id", ondelete="SET NULL"), nullable=True
     )
+    # The downtime record the reset was done in (m287, «Extended maintenance»); NULL — none.
+    downtime_record_id: Mapped[int | None] = mapped_column(
+        ForeignKey("downtime_records.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
     # Relationships
     printer_maintenance: Mapped["PrinterMaintenance | None"] = relationship(back_populates="history")
@@ -110,6 +114,7 @@ class MaintenanceHistory(Base):
 
 
 # Import at end to avoid circular imports
+from backend.app.models.downtime import DowntimeRecord  # noqa: E402, F401 — the history's FK target
 from backend.app.models.printer import Printer  # noqa: E402
 from backend.app.models.telegram_chat import TelegramChat  # noqa: E402
 from backend.app.models.user import User  # noqa: E402

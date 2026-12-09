@@ -102,3 +102,24 @@ async def test_a_chat_reset_names_the_chat_or_its_user(db_session, printer_facto
     await db_session.commit()
     assert row.performed_by_user_id == user.id
     assert row.performed_by_name == "olena"
+
+
+async def test_a_reset_names_the_downtime_it_was_done_in(db_session, printer_factory):
+    from datetime import datetime
+
+    from backend.app.models.downtime import DowntimeRecord
+
+    printer = await printer_factory(name="Farm-2")
+    item = await _item(db_session, printer.id)
+    record = DowntimeRecord(
+        printer_id=printer.id, printer_name="Farm-2", started_at=datetime(2026, 12, 1, 10, 0), opened_by="person"
+    )
+    db_session.add(record)
+    await db_session.commit()
+
+    row = await record_reset(db_session, item, performer=NOBODY, hours=10.0, downtime_record_id=record.id)
+    plain = await record_reset(db_session, item, performer=NOBODY, hours=11.0)
+    await db_session.commit()
+
+    assert row.downtime_record_id == record.id
+    assert plain.downtime_record_id is None

@@ -10339,6 +10339,7 @@ export type Permission =
   | 'label_devices:read' | 'label_devices:poll' | 'label_devices:manage' | 'label_jobs:create'
   | 'camera:view'
   | 'maintenance:read' | 'maintenance:create' | 'maintenance:update' | 'maintenance:delete'
+  | 'spare_parts:read' | 'spare_parts:update' | 'spare_parts:manage'
   | 'kprofiles:read' | 'kprofiles:create' | 'kprofiles:update' | 'kprofiles:delete'
   | 'notifications:read' | 'notifications:create' | 'notifications:update' | 'notifications:delete' | 'notifications:user_email' | 'notifications:inbox'
   | 'notification_templates:read' | 'notification_templates:update'

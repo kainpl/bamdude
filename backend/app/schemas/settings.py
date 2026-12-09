@@ -215,6 +215,12 @@ class AppSettings(BaseModel):
         default=True,
         description="Ask for confirmation (and an optional comment) before a maintenance task is reset",
     )
+    # Off by default: the downtime journal and the spare-parts catalog are a module a farm
+    # opts into; off, the maintenance it had is all it sees.
+    extended_maintenance_enabled: bool = Field(
+        default=False,
+        description="Keep a downtime journal and a spare-parts catalog (Extended maintenance)",
+    )
     zigbee_transport: str = Field(default="ethernet", description="Zigbee dongle transport: ethernet or usb")
     zigbee_path: str = Field(
         default="",
@@ -1017,6 +1023,7 @@ class AppSettingsUpdate(BaseModel):
     zigbee_enabled: bool | None = None
     device_labels_enabled: bool | None = None
     maintenance_confirm_reset: bool | None = None
+    extended_maintenance_enabled: bool | None = None
     zigbee_transport: str | None = None
     zigbee_path: str | None = None
     spoolman_url: str | None = None

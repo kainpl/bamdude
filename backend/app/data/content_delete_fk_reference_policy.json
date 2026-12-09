@@ -303,6 +303,46 @@
     "ondelete": "SET NULL",
     "policy": "N09: retain the maintenance history under the printer's kept name; the printer delete detaches it explicitly (content_delete_rows.forget_printer_in_maintenance_history) - SQLite keeps FK actions off"
   },
+  "downtime_records.printer_id": {
+    "table": "downtime_records",
+    "column": "printer_id",
+    "nullable": true,
+    "target": "printers.id",
+    "ondelete": "SET NULL",
+    "policy": "Retain the downtime journal under the printer's kept name; the printer delete closes an open record and detaches every record explicitly (downtime_records.forget_printer) - SQLite keeps FK actions off"
+  },
+  "downtime_events.archive_id": {
+    "table": "downtime_events",
+    "column": "archive_id",
+    "nullable": true,
+    "target": "print_archives.id",
+    "ondelete": "SET NULL",
+    "policy": "Retain the downtime event under its kept print name; the archive delete detaches it explicitly (content_delete_rows.archive_rows)"
+  },
+  "downtime_records.opened_by_user_id": {
+    "table": "downtime_records",
+    "column": "opened_by_user_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "downtime_records.handled_by_user_id": {
+    "table": "downtime_records",
+    "column": "handled_by_user_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "downtime_photos.uploaded_by_user_id": {
+    "table": "downtime_photos",
+    "column": "uploaded_by_user_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
   "telegram_chats.user_id": {
     "table": "telegram_chats",
     "column": "user_id",

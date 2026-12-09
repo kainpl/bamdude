@@ -55,7 +55,7 @@ async def assignment_door(db):
     assert not Printer.__mapper__.relationships["archives"].cascade.delete
 
 
-def test_all_38_user_edges_keep_the_reviewed_literal_policy():
+def test_all_41_user_edges_keep_the_reviewed_literal_policy():
     import_all_models()
     policy = json.loads((APP / "data/content_delete_user_reference_policy.json").read_text(encoding="utf-8"))
     actual = {}
@@ -64,11 +64,12 @@ def test_all_38_user_edges_keep_the_reviewed_literal_policy():
             if fk.target_fullname == "users.id":
                 actual[f"{table.name}.{fk.parent.name}"] = (fk.parent.nullable, fk.ondelete)
     assert actual == {key: (row["nullable"], row["ondelete"]) for key, row in policy.items()}
-    # N56: library_folders.created_by_id; library_file_versions.created_by_id; stock_write_offs.created_by
-    assert len(actual) == 38
+    # N56: library_folders.created_by_id; library_file_versions.created_by_id; stock_write_offs.created_by;
+    # m287: downtime_records.opened_by_user_id + handled_by_user_id, downtime_photos.uploaded_by_user_id
+    assert len(actual) == 41
 
 
-def test_all_116_parent_fk_edges_and_secondaries_have_a_literal_disposition():
+def test_all_121_parent_fk_edges_and_secondaries_have_a_literal_disposition():
     import_all_models()
     policy = json.loads((APP / "data/content_delete_fk_reference_policy.json").read_text(encoding="utf-8"))
     parents = {
@@ -90,8 +91,9 @@ def test_all_116_parent_fk_edges_and_secondaries_have_a_literal_disposition():
     assert actual == {key: (row["target"], row["nullable"], row["ondelete"]) for key, row in policy.items()}
     # N56: library_folders.created_by_id; N62: group_printers.printer_id; N09: maintenance_history.printer_id;
     # library_file_versions.library_file_id + created_by_id (the previous version of a library file);
-    # stock_write_offs.project_id + created_by (spec workshop-write-offs-and-manual-issue)
-    assert len(actual) == 116
+    # stock_write_offs.project_id + created_by (spec workshop-write-offs-and-manual-issue);
+    # m287: downtime_records.printer_id + its two users, downtime_events.archive_id, downtime_photos' uploader
+    assert len(actual) == 121
     assert all(row["policy"] for row in policy.values())
 
 

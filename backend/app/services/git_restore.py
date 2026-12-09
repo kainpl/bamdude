@@ -386,6 +386,7 @@ _RESTORABLE_SETTING_KEYS = frozenset(
         "zigbee_enabled",
         "device_labels_enabled",
         "maintenance_confirm_reset",
+        "extended_maintenance_enabled",
         "zigbee_transport",
         "zigbee_path",
         "spoolman_url",

@@ -1,0 +1,12 @@
+{
+  "nozzle_clog": { "name": "Nozzle clog" },
+  "hotend_replacement": { "name": "Hotend replacement" },
+  "extruder_grinding": { "name": "Extruder grinding filament" },
+  "belt_or_rod": { "name": "Belt or rod problem" },
+  "bed_adhesion": { "name": "Bed adhesion" },
+  "ams_feed": { "name": "AMS feed problem" },
+  "electrical_fault": { "name": "Electrical fault" },
+  "firmware_or_network": { "name": "Firmware or network" },
+  "operator_error": { "name": "Operator error" },
+  "planned_maintenance": { "name": "Planned maintenance" }
+}

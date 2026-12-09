@@ -64,10 +64,12 @@ async def record_reset(
     performer: Performer,
     notes: str | None = None,
     hours: float | None = None,
+    downtime_record_id: int | None = None,
 ) -> MaintenanceHistory:
     """Reset ``item`` (its ``maintenance_type`` loaded): one history row, the counter moved.
 
-    ``hours`` None reads the printer's hours now. Flushes; the caller commits.
+    ``hours`` None reads the printer's hours now; ``downtime_record_id`` names the downtime
+    record the reset was done in («Extended maintenance»). Flushes; the caller commits.
     """
     if hours is None:
         from backend.app.api.routes.maintenance import get_printer_total_hours
@@ -86,6 +88,7 @@ async def record_reset(
         performed_by_user_id=performer.user_id,
         performed_by_chat_id=performer.chat_id,
         performed_by_name=performer.name,
+        downtime_record_id=downtime_record_id,
     )
     db.add(history)
     item.last_performed_at = now

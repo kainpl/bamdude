@@ -71,6 +71,30 @@
     "ondelete": "SET NULL",
     "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
   },
+  "downtime_records.opened_by_user_id": {
+    "table": "downtime_records",
+    "column": "opened_by_user_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "downtime_records.handled_by_user_id": {
+    "table": "downtime_records",
+    "column": "handled_by_user_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "downtime_photos.uploaded_by_user_id": {
+    "table": "downtime_photos",
+    "column": "uploaded_by_user_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
   "telegram_chats.user_id": {
     "table": "telegram_chats",
     "column": "user_id",
