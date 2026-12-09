@@ -13634,6 +13634,23 @@ export default {
   // API Browser
   // Configure AMS Slot Modal
   configureAmsSlot: {
+    assignedSpool: {
+      title: 'A spool is assigned to this slot: {{name}}',
+      keeps: 'It stays assigned. BamDude takes what you set here as a new description of the same spool, and prints from this slot keep charging it. The spool\'s own record does not change – its colour and profile are edited in Inventory.',
+      otherSpool: 'If a different spool is in the slot now, assign that spool instead: assigning sets the slot up by itself.',
+      colorDiffers: 'The colour picked here ({{picked}}) is not the spool\'s colour ({{spool}}).',
+      useSpoolColor: 'Use the spool\'s colour',
+    },
+    backupMode: {
+      title: 'AMS backup compatibility is on for this printer',
+      whatBoth: 'So that the AMS can switch to another spool of the same filament when one runs out mid-print, BamDude tells the printer the same description for every assigned spool: the Generic profile of its material and one shared colour. That is why the slot shows it, not the spool\'s own profile and colour.',
+      whatGeneric: 'So that the AMS can switch to another spool of the same filament when one runs out mid-print, BamDude tells the printer the Generic profile of the material for every assigned spool. That is why the slot shows it, not the spool\'s own profile.',
+      whatColor: 'So that the AMS can switch to another spool of the same filament when one runs out mid-print, BamDude tells the printer one shared colour for every assigned spool. That is why the slot shows it, not the spool\'s own colour.',
+      sharedColor: 'Shared colour:',
+      consequence: 'Configuring the slot here replaces that with what you choose. The printer will see this slot as a different filament, and the slot leaves its backup group: the AMS will not switch to or from it mid-print.',
+      back: 'The slot goes back into the group when the spool is assigned again, or with “Apply to assigned slots” in the AMS Filament Backup dialog on the printer card.',
+      off: 'If this printer needs no backup between slots, turn off “AMS Backup compatibility emulation” in Edit Printer and press “Apply to assigned slots”: every slot then shows its spool\'s real profile and colour.',
+    },
     title: 'Configure AMS Slot',
     slotConfigured: 'Slot Configured!',
     configuringSlot: 'Configuring slot:',

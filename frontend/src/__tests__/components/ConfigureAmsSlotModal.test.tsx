@@ -37,6 +37,10 @@ vi.mock('../../api/client', () => ({
     getColorCatalog: vi.fn(),
     resetAmsSlot: vi.fn(),
     getPrinterModels: vi.fn(),
+    getSpoolmanStatus: vi.fn().mockResolvedValue({ enabled: false, connected: false }),
+    getAssignments: vi.fn().mockResolvedValue([]),
+    getPrinter: vi.fn().mockResolvedValue({ id: 1, ams_policies: {} }),
+    getPrinterStatus: vi.fn().mockResolvedValue({ ams: [] }),
   },
 }));
 

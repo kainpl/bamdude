@@ -11,6 +11,7 @@ import type { KProfile } from '../api/client';
 import { isMatchingCalibration, nozzleFlowFromId } from './spool-form/utils';
 import { Button } from './Button';
 import { ConfirmModal } from './ConfirmModal';
+import { ConfigureSlotNotice } from './ConfigureSlotNotice';
 import { Modal } from './Modal';
 import { Select } from './Select';
 
@@ -636,6 +637,19 @@ export function ConfigureAmsSlotModal({
             </div>
           </div>
         )}
+
+        <div className={fullScreen ? 'mb-4' : undefined}>
+          <ConfigureSlotNotice
+            printerId={printerId}
+            amsId={slotInfo.amsId}
+            trayId={slotInfo.trayId}
+            pickedHex={colorHex || slotInfo.trayColor?.slice(0, 6) || ''}
+            onUseSpoolColor={hex => {
+              setColorHex(hex);
+              setColorInput(hex);
+            }}
+          />
+        </div>
 
         {isLoading ? (
           <div className="flex justify-center py-8">

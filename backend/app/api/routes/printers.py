@@ -1215,6 +1215,9 @@ async def _delete_printer(
     # and never get a rebuild of its own.
     ams_advertised_overlay.forget_printer(printer_id)
     forget_printer_rebuild(printer_id)
+    from backend.app.services import slot_person_write
+
+    slot_person_write.forget_printer(printer_id)
     # The first await after the commit, so AFTER every synchronous forget above: a printer created with
     # the reused id during this wait keeps what it registers. The stopped broadcaster stays in the
     # registry meanwhile, so that printer's first viewer is chained behind it and never joins it.
@@ -3816,6 +3819,19 @@ async def _write_slot_filament(
 
     if not success:
         raise HTTPException(status_code=500, detail="Failed to send filament configuration command")
+
+    # A person's description of the reel in the slot: once the printer shows it, the
+    # auto-unlink pass keeps the slot's assignment instead of reading it as a swap.
+    from backend.app.services import slot_person_write
+
+    slot_person_write.remember(
+        printer_id,
+        ams_id,
+        tray_id,
+        tray_info_idx=effective_tray_info_idx,
+        tray_type=plan.tray_type or tray_type,
+        tray_color=tray_color,
+    )
 
     # What went out as something else than was named (upstream 02e39b18b): a generic
     # profile in place of the filament the operator picked. A door adds what of its K did

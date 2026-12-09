@@ -4062,6 +4062,28 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 assignment.fingerprint_color = cur_color
                             assignment.fingerprint_type = cur_type
                             continue
+                        # A person configured this slot through BamDude (the dialog, or a
+                        # slicer's Device tab): a new description of the same reel, not a
+                        # swap — even in a colour or preset the spool does not carry, and
+                        # even when it takes the slot out of the advertised projection
+                        # (services/slot_person_write).
+                        from backend.app.services import slot_person_write as _person_write
+
+                        if _person_write.matches_live(printer_id, assignment.ams_id, assignment.tray_id, current_tray):
+                            logger.info(
+                                "Auto-unlink: spool %d AMS%d-T%d - tray shows what a person configured "
+                                "(%s/%s) — keeping assignment, updating fp",
+                                assignment.spool_id,
+                                assignment.ams_id,
+                                assignment.tray_id,
+                                cur_color,
+                                cur_type,
+                            )
+                            if cur_color:
+                                assignment.fingerprint_color = cur_color
+                            assignment.fingerprint_type = cur_type
+                            _person_write.forget(printer_id, assignment.ams_id, assignment.tray_id)
+                            continue
                         # Fingerprint mismatch - but check if tray now matches the
                         # assigned spool (e.g. auto-configure changed the tray).
                         # The fingerprint is the slot BEFORE our publish, so this
