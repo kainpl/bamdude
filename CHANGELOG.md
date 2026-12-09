@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- **Find products when linking a library file or folder.** Search the whole catalog by name, product code or SKU, or narrow the list by category. The Selected view keeps every checked product in one place. The dialog shows how many links will change, and asks before removing them all.
 - **The status monitor follows the farm's language.** It opened in Ukrainian whatever the farm's language, and once opened it kept Ukrainian for good. It now shows the language set in **Settings → General → Language and formats**, the TV included; the **UK / EN** button picks the other language for that window or TV only, and picking the farm's language again returns it to following the farm. A choice saved by an earlier version is not kept (the earlier version saved Ukrainian for everyone).
 - **The archive's tag manager speaks Ukrainian.** The «Manage Tags» dialog of the Archives page was English only; its texts, counts and messages now follow the farm's language, and its icon buttons are named.
 - **A colour swatch shows one hint.** In the spool form, hovering a colour swatch showed the browser's hint over the themed one, and the themed one was cut off at the form's edge. Now only the themed hint shows, and it stays on screen whole.

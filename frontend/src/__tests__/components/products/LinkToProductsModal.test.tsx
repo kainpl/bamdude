@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { render } from '../../utils';
 import { api } from '../../../api/client';
@@ -46,7 +46,7 @@ describe('LinkToProductsModal', () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Lid' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Lid/ }));
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
 
     await waitFor(() =>
@@ -62,7 +62,7 @@ describe('LinkToProductsModal', () => {
       <LinkToProductsModal kind="file" item={{ id: 3, filename: 'a.3mf', products: [] }} onClose={() => {}} />,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Flask' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Flask/ }));
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
 
     await waitFor(() =>
@@ -84,11 +84,11 @@ describe('LinkToProductsModal', () => {
       <LinkToProductsModal kind="file" item={{ id: 3, filename: 'a.3mf', product_ids: [2] }} onClose={() => {}} />,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: /save/i }));
-
-    await waitFor(() =>
-      expect(update).toHaveBeenCalledWith(3, expect.objectContaining({ product_ids: [2] })),
-    );
+    expect(await screen.findByRole('checkbox', { name: /^Lid/ })).toBeChecked();
+    expect(screen.getByRole('button', { name: /^save$/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Flask/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(3, { product_ids: [2, 1] }));
   });
 
   it('names the file the way the row does – print name over filename', async () => {
@@ -120,10 +120,10 @@ describe('LinkToProductsModal', () => {
       />,
     );
 
-    expect(await screen.findByRole('button', { name: /Retired/ })).toBeInTheDocument();
+    expect(await screen.findByRole('checkbox', { name: /^Retired/ })).toBeChecked();
   });
 
-  it('unlinks from everything when every chip is deselected', async () => {
+  it('unlinks from everything only after a separate confirmation', async () => {
     vi.spyOn(api, 'getProducts').mockResolvedValue([{ id: 1, name: 'Flask', is_active: true }] as never);
     const update = vi.spyOn(api, 'updateLibraryFile').mockResolvedValue({} as never);
 
@@ -135,8 +135,11 @@ describe('LinkToProductsModal', () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Flask' }));
-    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Flask/ }));
+    fireEvent.click(screen.getByRole('button', { name: /unlink from all products/i }));
+    expect(update).not.toHaveBeenCalled();
+    const confirm = screen.getByRole('dialog', { name: /unlink from all products/i });
+    fireEvent.click(within(confirm).getByRole('button', { name: /unlink from all products/i }));
 
     await waitFor(() => expect(update).toHaveBeenCalledWith(3, { product_ids: [] }));
   });
@@ -161,12 +164,12 @@ describe('LinkToProductsModal', () => {
       </>,
     );
 
-    expect(await screen.findByRole('button', { name: 'Flask' })).toBeInTheDocument();
+    expect(await screen.findByRole('checkbox', { name: /^Flask/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('retire'));
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
 
-    expect(screen.getByRole('button', { name: 'Flask' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /^Flask/ })).toBeInTheDocument();
   });
 
   it('keeps an unticked inactive product offered, so the operator can change their mind', async () => {
@@ -184,7 +187,29 @@ describe('LinkToProductsModal', () => {
     );
 
     // Untick it: keyed off the live selection the chip would delete itself.
-    fireEvent.click(await screen.findByRole('button', { name: /Retired/ }));
-    expect(screen.getByRole('button', { name: /Retired/ })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Retired/ }));
+    expect(screen.getByRole('checkbox', { name: /^Retired/ })).not.toBeChecked();
+  });
+
+  it('finds products beyond the first catalog page by name, code and SKU and keeps hidden selection', async () => {
+    vi.spyOn(api, 'getProducts').mockResolvedValue([
+      ...Array.from({ length: 240 }, (_, index) => ({ id: index + 1, name: `Sample ${index + 1}`, is_active: true })),
+      { id: 241, name: 'Кліпса для кабелю', code: 'PR-241', sku: 'CLP-BLACK', is_active: true, category: { id: 1, name: 'Fittings' } },
+      { id: 242, name: 'Кліпса для полиці', code: 'PR-242', sku: 'CLP-WHITE', is_active: true, category: { id: 2, name: 'Shelves' } },
+    ] as never);
+    const update = vi.spyOn(api, 'updateLibraryFolder').mockResolvedValue({} as never);
+    render(<LinkToProductsModal kind="folder" item={{ id: 3, name: 'Samples', product_ids: [1] }} onClose={() => {}} />);
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'КЛІПСА clp-' } });
+    expect(await screen.findAllByRole('checkbox')).toHaveLength(2);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Product category' }), { target: { value: '1' } });
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+    fireEvent.change(search, { target: { value: 'кабелю pr-24' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Кліпса для кабелю/ }));
+    fireEvent.click(screen.getByRole('button', { name: /selected \(2\)/i }));
+    expect(screen.getByRole('checkbox', { name: /^Sample 1\b/ })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Кліпса для кабелю/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(3, { product_ids: [1, 241] }));
   });
 });
