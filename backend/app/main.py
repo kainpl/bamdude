@@ -36,6 +36,7 @@ from backend.app.api.routes import (
     customers,
     delivery_methods,
     discovery,
+    downtime as downtime_routes,
     external_links,
     filament_calibration as filament_calibration_routes,
     filament_families as filament_families_routes,
@@ -15204,6 +15205,7 @@ app.include_router(updates.router, prefix=app_settings.api_prefix)
 app.include_router(about.router, prefix=app_settings.api_prefix)
 app.include_router(macros.router, prefix=app_settings.api_prefix)
 app.include_router(maintenance.router, prefix=app_settings.api_prefix)
+app.include_router(downtime_routes.router, prefix=app_settings.api_prefix)
 app.include_router(camera.router, prefix=app_settings.api_prefix)
 app.include_router(camwall.router, prefix=app_settings.api_prefix)
 app.include_router(overlay_branding.router, prefix=app_settings.api_prefix)

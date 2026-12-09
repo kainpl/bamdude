@@ -24,7 +24,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.app.core import printer_scope
+from backend.app.i18n import t
 from backend.app.models.downtime import (
+    DowntimeCause,
     DowntimeEvent,
     DowntimeHmsExclusion,
     DowntimePhoto,
@@ -107,6 +109,18 @@ async def is_enabled(db: AsyncSession) -> bool:
     from backend.app.api.routes.settings import get_setting
 
     return (await get_setting(db, SETTING) or "").strip().lower() == "true"
+
+
+def cause_label(cause: DowntimeCause, lang: str) -> str:
+    """A cause's name in ``lang``: a seeded cause by its code (``downtime_causes_{lang}.json``)
+    while it keeps the seeded English name; one the farm renamed, or made, by its own name."""
+    if cause.cause_code:
+        key = f"{cause.cause_code}.name"
+        if cause.name == t("en", "downtime_causes", key):
+            label = t(lang, "downtime_causes", key)
+            if label != key:
+                return label
+    return cause.name
 
 
 async def open_record_id(db: AsyncSession, printer_id: int) -> int | None:

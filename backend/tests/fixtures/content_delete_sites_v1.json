@@ -106,6 +106,14 @@
     },
     {
       "site": [
+        "api/routes/downtime.py::remove_hms_exclusion",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "«Extended maintenance»: api/routes/downtime.py::remove_hms_exclusion deletes one row of the farm's «not downtime» HMS list in its own transaction; nothing references the row and no parent purge reaches it"
+    },
+    {
+      "site": [
         "api/routes/external_links.py::delete_external_link",
         "db.delete",
         "link"

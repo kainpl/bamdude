@@ -64,6 +64,7 @@ from backend.app.core.printer_scope import (
 from backend.app.models.archive import PrintArchive
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.calibration_session import CalibrationSession
+from backend.app.models.downtime import DowntimeRecord
 from backend.app.models.filament_calibration import FilamentCalibration
 from backend.app.models.maintenance import MaintenanceHistory, PrinterMaintenance
 from backend.app.models.print_queue import PrintQueueItem
@@ -92,6 +93,10 @@ _ARCHIVE_KEYS = frozenset({"archive_ids", "archive_id"})
 _QUEUE_ROUTER = "/api/v1/queue/"
 _QUEUE_ROUTER_ITEM_KEYS = frozenset({"item_ids", "cancelled_item_ids", "after_item_ids"})
 _FARM_WIDE_ROUTERS = ("/api/v1/auto-queue",)
+# The downtime journal's bulk action names its records (``record_ids``); a record belongs to its
+# printer. Elsewhere the name may be another table's ids.
+_DOWNTIME_ROUTER = "/api/v1/downtime/"
+_DOWNTIME_RECORD_KEYS = frozenset({"record_ids"})
 # The Workshop's doors onto the same distributor (WS-13 E13 O14): a line's rebalance always,
 # an order plan sent to the auto-queue (``target.kind == "auto"``) — the distributor picks the printer.
 _FARM_WIDE_ROUTES = frozenset(
@@ -147,6 +152,7 @@ _NOT_FOUND = {
     "calibration": "Calibration not found",
     "spoolman_spool": "Spool assignment not found",
     "auto_queue_item": "Auto-queue item not found",
+    "downtime_record": "Downtime record not found",
 }
 
 
@@ -356,6 +362,18 @@ async def _maintenance_history_entry(db: AsyncSession, raw: str) -> set[int]:
     return await _printer_of(db, MaintenanceHistory, raw)
 
 
+async def _downtime_record(db: AsyncSession, raw: str) -> set[int]:
+    # A record of a deleted printer names no printer; the route's own check decides it.
+    return await _printer_of(db, DowntimeRecord, raw)
+
+
+async def _downtime_records(db: AsyncSession, record_ids: set[int]) -> set[int]:
+    if not record_ids:
+        return set()
+    rows = await db.execute(select(DowntimeRecord.printer_id).where(DowntimeRecord.id.in_(record_ids)))
+    return {printer_id for printer_id in rows.scalars() if printer_id is not None}
+
+
 async def _calibration_session(db: AsyncSession, raw: str) -> set[int]:
     return await _printer_of(db, CalibrationSession, raw)
 
@@ -427,6 +445,7 @@ _PATH_RESOLVERS: tuple[tuple[str, str, Callable[[AsyncSession, str], Awaitable[s
     ("/api/v1/smart-plugs/", "plug_id", _smart_plug, "smart_plug"),
     ("/api/v1/maintenance/items/", "item_id", _maintenance_item, "maintenance_item"),
     ("/api/v1/maintenance/history/", "entry_id", _maintenance_history_entry, "maintenance_history_entry"),
+    ("/api/v1/downtime/records/", "record_id", _downtime_record, "downtime_record"),
     ("/api/v1/calibration/sessions/", "session_id", _calibration_session, "calibration_session"),
     ("/api/v1/background-dispatch/", "job_id", _dispatch_job, "dispatch_job"),
     ("/api/v1/scheduled-dryings/", "run_id", _scheduled_drying_run, "drying_run"),
@@ -497,6 +516,12 @@ async def printers_named_by(
             for entry in entries if isinstance(entries, list) else []:
                 if isinstance(entry, dict) and "id" in entry:
                     items.update(_ids(entry["id"]))
+
+    if template.startswith(_DOWNTIME_ROUTER):
+        records: set[int] = set()
+        for value in _find(body, _DOWNTIME_RECORD_KEYS):
+            records.update(_ids(value))
+        named(await _downtime_records(db, records), "downtime_record")
 
     named(await _queues_of_items(db, items), "queue_item")
     named(await _archives(db, archives), "archive")

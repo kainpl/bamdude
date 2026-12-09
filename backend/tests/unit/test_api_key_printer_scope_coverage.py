@@ -33,6 +33,7 @@ _LOOKS_LIKE_A_PRINTER = re.compile(r"printer|queue|archive", re.IGNORECASE)
 
 # Names a key-reachable route carries that are NOT a printer reference.
 NOT_A_PRINTER = {
+    "is_archived": "a downtime cause's or catalogue item's archived flag, not a print archive",
     "acknowledge_queue_change": "a boolean acknowledgement of reviewed Auto Queue removal, not a printer reference",
     "include_paused_queues": "an order's boolean planning preference, not a printer or queue reference",
     "enqueue_position": "where in the queue a new job goes: 'end' or 'next'",
