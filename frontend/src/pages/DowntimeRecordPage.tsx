@@ -33,6 +33,7 @@ import { DOWNTIME_FIELD } from '../components/downtime/causes';
 import { RecordEvents } from '../components/downtime/RecordEvents';
 import { RecordTasks } from '../components/downtime/RecordTasks';
 import { RecordPhotos } from '../components/downtime/RecordPhotos';
+import { UsedPartsEditor } from '../components/downtime/UsedPartsEditor';
 
 const QUICK_TEXTS = ['scheduled', 'nozzleClog', 'hotendSwap', 'belt', 'bedCleaning', 'amsJam', 'firmware', 'investigation'] as const;
 
@@ -431,23 +432,8 @@ export function DowntimeRecordPage() {
             </CardContent>
           </Card>
           <Card>
-            <CardContent className="space-y-3">
-              <h2 className="text-lg font-semibold text-white">{t('downtime.parts.title')}</h2>
-              {record.parts.length === 0 ? (
-                <p className="text-sm text-bambu-gray">{t('downtime.parts.none')}</p>
-              ) : (
-                <ul className="space-y-1 text-sm">
-                  {record.parts.map((part) => (
-                    <li key={part.id} className="flex flex-wrap gap-x-3">
-                      <span className="text-white">{part.item_name}</span>
-                      <span className="text-bambu-gray tabular-nums">
-                        {part.quantity} {part.unit}
-                      </span>
-                      {part.note && <span className="text-bambu-gray">{part.note}</span>}
-                    </li>
-                  ))}
-                </ul>
-              )}
+            <CardContent>
+              <UsedPartsEditor record={record} canEdit={canEdit && hasPermission('spare_parts:update')} onChanged={show} />
             </CardContent>
           </Card>
           <Card>

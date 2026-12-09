@@ -174,6 +174,8 @@ export class ApiError extends Error {
   archiveId?: number;
   /** The open downtime record a manual one met (`record_already_open`). */
   recordId?: number;
+  /** The catalogue item an edit would have merged into (`item_identity_taken`). */
+  itemId?: number;
   status: number;
   retryAfterMs?: number;
   /**
@@ -786,6 +788,9 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
   }
   if (code === 'record_already_open' && Number.isInteger(error.detail?.record_id) && error.detail.record_id > 0) {
     refusal.recordId = error.detail.record_id;
+  }
+  if (code === 'item_identity_taken' && Number.isInteger(error.detail?.item_id) && error.detail.item_id > 0) {
+    refusal.itemId = error.detail.item_id;
   }
   const refs = refusalRefs(error.detail);
   if (refs) refusal.refs = refs;

@@ -21,11 +21,12 @@ import { Button } from '../components/Button';
 import { Select } from '../components/Select';
 import { BulkCauseModal } from '../components/downtime/BulkCauseModal';
 import { ManualRecordModal } from '../components/downtime/ManualRecordModal';
-import { DOWNTIME_FIELD } from '../components/downtime/causes';
 import { CausesEditor } from '../components/downtime/CausesEditor';
 import { HmsExclusionsEditor } from '../components/downtime/HmsExclusionsEditor';
 
 const PAGE_SIZE = 50;
+const DATE_FIELD =
+  'h-8 px-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:outline-none focus:border-bambu-green';
 type StateFilter = 'all' | 'open' | 'closed';
 type Tab = 'journal' | 'catalog';
 
@@ -140,11 +141,11 @@ function Journal() {
         </div>
         <div className="space-y-1">
           <label htmlFor="downtime-filter-since" className="block text-xs text-bambu-gray">{t('downtime.journal.filters.since')}</label>
-          <input id="downtime-filter-since" type="date" value={since} max={until || undefined} onChange={(e) => setSince(e.target.value)} className={`${DOWNTIME_FIELD} h-8 py-1`} />
+          <input id="downtime-filter-since" type="date" value={since} max={until || undefined} onChange={(e) => setSince(e.target.value)} className={DATE_FIELD} />
         </div>
         <div className="space-y-1">
           <label htmlFor="downtime-filter-until" className="block text-xs text-bambu-gray">{t('downtime.journal.filters.until')}</label>
-          <input id="downtime-filter-until" type="date" value={until} min={since || undefined} onChange={(e) => setUntil(e.target.value)} className={`${DOWNTIME_FIELD} h-8 py-1`} />
+          <input id="downtime-filter-until" type="date" value={until} min={since || undefined} onChange={(e) => setUntil(e.target.value)} className={DATE_FIELD} />
         </div>
         <label className="flex h-8 items-center gap-2 text-sm text-bambu-gray">
           <input type="checkbox" checked={withoutCause} onChange={(e) => setWithoutCause(e.target.checked)} className="accent-bambu-green" />
