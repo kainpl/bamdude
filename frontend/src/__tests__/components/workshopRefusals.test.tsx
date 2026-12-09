@@ -368,13 +368,12 @@ describe('library – LinkToProductsModal (404)', () => {
       .mockResolvedValueOnce({} as never);
     const onClose = vi.fn();
     render(<LinkToProductsModal kind="file" item={item} onClose={onClose} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Vase' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Vase/ }));
     fireEvent.click(save());
 
     expect(await slot()).toHaveTextContent('Product 8 not found');
     expect(onClose).not.toHaveBeenCalled();
-    // A chosen chip offers its removal: the pick survived the refusal.
-    expect(screen.getByRole('button', { name: /Vase/ })).toHaveAttribute('data-hint', 'Remove from Vase');
+    expect(screen.getByRole('checkbox', { name: /^Vase/ })).toBeChecked();
 
     await waitFor(() => expect(save()).toBeEnabled());
     fireEvent.click(save());
@@ -385,7 +384,7 @@ describe('library – LinkToProductsModal (404)', () => {
   it('sends one request for two presses in one tick', async () => {
     const update = vi.spyOn(api, 'updateLibraryFile').mockReturnValue(pendingForever());
     render(<LinkToProductsModal kind="file" item={item} onClose={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Vase' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Vase/ }));
     pressTwiceInOneTick(save());
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     await act(async () => {});
