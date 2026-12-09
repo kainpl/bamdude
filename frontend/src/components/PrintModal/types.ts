@@ -135,6 +135,13 @@ export interface PrintModalProps {
   /** Position of this dialog in a run over GROUPS, with the group's size.
    *  Rendered as a badge; display only, exactly like ``sequence``. */
   groupBadge?: { current: number; total: number; units: number };
+  /** Open on this many copies IN TOTAL — the count the caller already knows,
+   *  such as an order plan row's. The quantity opens in «total» mode, so ticking
+   *  four printers deals 40 as 10 each instead of sending 40 to every one; the
+   *  operator's remembered mode is not touched. Read only by the state
+   *  initialisers, so both stay editable; ``seededAnswer`` wins. Clamped to the
+   *  field's own 1…999. */
+  initialTotal?: number;
   /** Whether this group's remaining members go in on this answer.
    *
    *  Controlled: the modal renders what it is given and reports changes; the

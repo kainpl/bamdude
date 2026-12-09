@@ -129,6 +129,7 @@ export function PrintModal({
   onComputeOrderInstead,
   autoSubmitWhenUnambiguous,
   seededAnswer,
+  initialTotal,
   initialRouting,
   onAnswered,
   onAutoSubmitRefused,
@@ -351,7 +352,9 @@ export function PrintModal({
   const [submitProgress, setSubmitProgress] = useState({ current: 0, total: 0 });
 
   // Quantity (batch). Only exposed for reprint + add-to-queue modes.
-  const [quantity, setQuantity] = useState<number>(seededAnswer?.quantity ?? 1);
+  const [quantity, setQuantity] = useState<number>(
+    () => seededAnswer?.quantity ?? Math.min(999, Math.max(1, Math.trunc(initialTotal ?? 1) || 1)),
+  );
   // Per-plate overrides of ``quantity``, keyed by plate index. A plate absent
   // here takes the shared value — which is what every plate took before this
   // existed, so the common single-plate flow is untouched. Changing the shared
@@ -367,10 +370,10 @@ export function PrintModal({
     [plateQuantities, quantity],
   );
   // What the number MEANS on several printers (spec 2026-09-11 §3–4). The
-  // group's answer wins, then the browser's memory, then «per printer» — the
-  // meaning the field has always had.
+  // group's answer wins, then a caller's total, then the browser's memory, then
+  // «per printer» — the meaning the field has always had.
   const [quantityMode, setQuantityModeState] = useState<QuantityMode>(
-    () => seededAnswer?.quantityMode ?? readStoredQuantityMode(),
+    () => seededAnswer?.quantityMode ?? (initialTotal != null ? 'total' : readStoredQuantityMode()),
   );
   const setQuantityMode = (next: QuantityMode) => {
     setQuantityModeState(next);

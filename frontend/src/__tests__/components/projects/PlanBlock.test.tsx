@@ -1728,6 +1728,29 @@ describe('PlanBlock', () => {
     // assignment inside the mock.
     expect((printModal.props as Record<string, unknown> | null)?.preselectedPlateId).toBeUndefined();
   });
+
+  it('opens the printer leg on the row’s count of copies', async () => {
+    render(<PlanBlock order={order} canEdit />);
+
+    fireEvent.change(await screen.findByTestId('plan-row-10-100-count'), { target: { value: '4' } });
+    fireEvent.click(screen.getByTestId('plan-row-10-100-printer'));
+
+    expect(printModal.props).toMatchObject({ libraryFileId: 5, initialTotal: 4 });
+  });
+
+  it('opens the printer leg of a split row on that file’s share', async () => {
+    vi.spyOn(api, 'getOrderPlan').mockResolvedValue(planWithAlternative);
+    render(<PlanBlock order={order} canEdit />);
+
+    fireEvent.click(await screen.findByTestId('plan-row-10-100-split'));
+    fireEvent.change(screen.getByTestId('plan-row-10-100-split-400'), { target: { value: '2' } });
+    fireEvent.click(screen.getByTestId('plan-row-10-100-inc'));
+    fireEvent.click(screen.getByTestId('plan-row-10-100-inc'));
+
+    // The P1S gets the alternative file, which the split gives two of the row's three.
+    choosePrinter(await openPrinterDialog('10-100'), '2');
+    expect(printModal.props).toMatchObject({ libraryFileId: 8, initialTotal: 2 });
+  });
   it('marks the two QUEUE caches stale beside every order view, once a plate is queued', async () => {
     // ⚠️ `['queue']` and `['auto-queue']` are NOT order views and cannot join
     // `ORDER_VIEW_KEYS`: no order page reads either, and enqueueing is the only

@@ -137,6 +137,11 @@ export function PlanRow({
 
   const currentSplit = split ?? { [plate.plate_id]: count };
   const figures = projectRow(row, count, chosen, split);
+  // «To printer» opens the print dialog on the copies the plan has for the file it
+  // opens: the row's count, or that file's share once the row is split — as a
+  // TOTAL, so several printers ticked there share it. The dialog keeps the number
+  // editable and clamps it to its own 1…999.
+  const copiesOf = (target: ChosenPlate) => (split ? (split[target.plate_id] ?? 0) : count);
 
   // The panel's toggle: an editor for somebody who may queue, a reading of the
   // farm's proposal for somebody who may not — and nothing when there is neither.
@@ -327,6 +332,7 @@ export function PlanRow({
               // Only an openable plate gets here, so this is its file name.
               archiveName={plateName(printing.plate, hiddenLabel)}
               preselectedPlateId={printing.plate.plate_index || undefined}
+              initialTotal={copiesOf(printing.plate)}
               projectId={order.id}
               projectLineId={lineId}
               // Pinned, not hidden: the operator named the machine in the printer

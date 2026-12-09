@@ -108,6 +108,36 @@ describe('quantity mode', () => {
   const submit = () =>
     fireEvent.click(screen.getByRole('button', { name: /^(add to queue|queue to \d+ printers)$/i }));
 
+  it('a caller’s total is dealt over the printers, whatever mode the browser remembers', async () => {
+    // An order plan row of 40 sent to three printers: 14 / 13 / 13, never 40 each.
+    localStorage.setItem(QUANTITY_MODE_STORAGE_KEY, 'perPrinter');
+    render(
+      <PrintModal
+        mode="add-to-queue"
+        archiveId={1}
+        archiveName="Bracket"
+        initialSelectedPrinterIds={[1, 2, 3]}
+        initialTotal={40}
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+    expect(await screen.findByLabelText('Quantity')).toHaveValue(40);
+    expect(screen.getByTestId('quantity-mode-total')).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() =>
+      expect(screen.getByTestId('quantity-plan')).toHaveTextContent('40 → A1-01: 14 · A1-02: 13 · A1-03: 13'),
+    );
+    submit();
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts).toEqual([
+      { queue_id: 1, quantity: 14 },
+      { queue_id: 2, quantity: 13 },
+      { queue_id: 3, quantity: 13 },
+    ]);
+    // Opening on a total is not the operator choosing a mode.
+    expect(localStorage.getItem(QUANTITY_MODE_STORAGE_KEY)).toBe('perPrinter');
+  });
+
   it('shows no toggle with one printer and a toggle with several', async () => {
     mount([1]);
     await screen.findByLabelText('Quantity');
