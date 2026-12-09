@@ -99,7 +99,9 @@ class TestTheSwitch:
         ]
         assert len(routes) >= 15
         for method, path in routes:
-            url = path.replace("{record_id}", "1").replace("{cause_id}", "1").replace("{exclusion_id}", "1")
+            url = path
+            for name in ("record_id", "cause_id", "exclusion_id", "part_id"):
+                url = url.replace("{" + name + "}", "1")
             response = await async_client.request(method, url, json={})
             assert response.status_code == 404, (method, path, response.text)
             assert response.json()["detail"]["error"] == "extended_maintenance_off", (method, path)

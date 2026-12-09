@@ -91,6 +91,7 @@ MODULES: dict[str, str] = {
     "products": "Workshop catalogue – not a printer's",
     "projects": "orders are facts of the order, not of a printer (§5.2); their printer-bound lists read the scope",
     "settings": "the installation's settings",
+    "spare_parts": "the spare-parts catalog is not a printer's; a printer model only orders its list",
     "slice_jobs": "slicing jobs of library files",
     "slicer_pipelines": "slicer pipelines",
     "slicer_presets": "slicer presets",

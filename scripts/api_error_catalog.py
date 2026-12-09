@@ -70,6 +70,9 @@ FORWARDED_ARG_INDEX = {
     "EditRefused": 2,
     # ``SkuError(status, detail)`` (services/product_skus): a sentence or ``{"message": …}``.
     "SkuError": 1,
+    # ``CatalogRefusal(status, code, message)`` (services/spare_parts_catalog), answered as
+    # ``{"error": code, "message": message}`` or the bare sentence when ``code`` is None.
+    "CatalogRefusal": 2,
 }
 
 FORWARDED_EXCEPTIONS = frozenset(

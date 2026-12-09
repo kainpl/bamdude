@@ -55,6 +55,12 @@ class DowntimeTasks(BaseModel):
     item_ids: list[int] = Field(min_length=1, max_length=200)
 
 
+class DowntimeUsedPart(BaseModel):
+    item_id: int
+    quantity: float = Field(gt=0, le=100000)
+    note: str | None = Field(default=None, max_length=255)
+
+
 class DowntimeCauseCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     category: CauseCategory

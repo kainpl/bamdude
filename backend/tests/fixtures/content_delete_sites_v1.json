@@ -1522,6 +1522,14 @@
     },
     {
       "site": [
+        "services/downtime_records.py::remove_used_part",
+        "db.delete",
+        "part"
+      ],
+      "owner_policy": "«Extended maintenance»: services/downtime_records.py::remove_used_part deletes one «part used» row of a downtime record in the caller's transaction; no stock moves (stage A) and no parent purge reaches it"
+    },
+    {
+      "site": [
         "services/failure_detection_restore.py::deliver_restore_notice",
         "sqlalchemy.delete",
         "backend.app.models.settings.Settings"
@@ -2279,6 +2287,30 @@
         "backend.app.models.scheduled_drying.ScheduledDrying"
       ],
       "owner_policy": "Outside C parent purge: services/scheduled_drying.py::forget_printer retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/spare_parts_catalog.py::_set_models",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "«Extended maintenance»: services/spare_parts_catalog.py::_set_models removes a printer model from one catalogue item's compatible models in the caller's transaction; the item stays"
+    },
+    {
+      "site": [
+        "services/spare_parts_catalog.py::_set_values",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "«Extended maintenance»: services/spare_parts_catalog.py::_set_values removes one value of a catalogue item emptied by an edit, after the item's new identity was checked, in the caller's transaction; the item stays"
+    },
+    {
+      "site": [
+        "services/spare_parts_catalog.py::remove_characteristic",
+        "db.delete",
+        "characteristic"
+      ],
+      "owner_policy": "«Extended maintenance»: services/spare_parts_catalog.py::remove_characteristic removes a characteristic no catalogue item has a value for (409 characteristic_in_use otherwise) in the caller's transaction; identities are recomputed in the same flush"
     },
     {
       "site": [

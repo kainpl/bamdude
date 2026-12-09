@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.routes._extended_maintenance import require_extended_maintenance
 from backend.app.core.auth import RequirePermission, acting_user
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -42,8 +43,9 @@ from backend.app.schemas.downtime import (
     DowntimeRecordCreate,
     DowntimeRecordUpdate,
     DowntimeTasks,
+    DowntimeUsedPart,
 )
-from backend.app.services import downtime_records
+from backend.app.services import downtime_records, spare_parts_catalog
 from backend.app.services.downtime_hms import normalise_pattern
 from backend.app.services.downtime_records import UNSET, RecordAlreadyOpen
 from backend.app.services.maintenance_reset import Performer, announce_reset
@@ -54,15 +56,7 @@ _RECORD_NOT_FOUND = "Downtime record not found"
 _CAUSE_NOT_FOUND = "Downtime cause not found"
 
 
-async def _require_enabled(db: AsyncSession = Depends(get_db)) -> None:
-    if not await downtime_records.is_enabled(db):
-        raise HTTPException(
-            status_code=404,
-            detail={"error": "extended_maintenance_off", "message": "Extended maintenance is switched off"},
-        )
-
-
-router = APIRouter(prefix="/downtime", tags=["downtime"], dependencies=[Depends(_require_enabled)])
+router = APIRouter(prefix="/downtime", tags=["downtime"], dependencies=[Depends(require_extended_maintenance)])
 
 
 # -- helpers ------------------------------------------------------------------------
@@ -244,9 +238,17 @@ async def _record_detail(db: AsyncSession, record: DowntimeRecord) -> dict:
         }
         for task in tasks
     ]
+    labels = await spare_parts_catalog.item_labels(db, sorted({part.item_id for part in parts}))
     out["parts"] = [
-        {"id": part.id, "item_id": part.item_id, "quantity": part.quantity, "note": part.note}
-        | {"created_at": _iso(part.created_at)}
+        {
+            "id": part.id,
+            "item_id": part.item_id,
+            "item_name": labels.get(part.item_id, ("", ""))[0],
+            "unit": labels.get(part.item_id, ("", ""))[1],
+            "quantity": part.quantity,
+            "note": part.note,
+            "created_at": _iso(part.created_at),
+        }
         for part in parts
     ]
     out["photos"] = [
@@ -493,6 +495,43 @@ async def complete_tasks(
     await db.commit()
     for printer_id, printer_name, type_name in announced:
         await announce_reset(printer_id, printer_name, type_name)
+    return await _record_detail(db, record)
+
+
+@router.post("/records/{record_id}/parts")
+async def add_used_part(
+    record_id: int,
+    data: DowntimeUsedPart,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.MAINTENANCE_UPDATE, Permission.SPARE_PARTS_UPDATE),
+):
+    """A catalogue item used in the record (stage A: a quantity and a note, no stock move)."""
+    record = await _visible_record(db, request, record_id)
+    try:
+        await downtime_records.add_used_part(db, record, item_id=data.item_id, quantity=data.quantity, note=data.note)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Spare part not found") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    await db.commit()
+    return await _record_detail(db, record)
+
+
+@router.delete("/records/{record_id}/parts/{part_id}")
+async def remove_used_part(
+    record_id: int,
+    part_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.MAINTENANCE_UPDATE, Permission.SPARE_PARTS_UPDATE),
+):
+    record = await _visible_record(db, request, record_id)
+    part = await db.get(DowntimeRecordPart, part_id)
+    if part is None or part.record_id != record.id:
+        raise HTTPException(status_code=404, detail="Used part not found")
+    await downtime_records.remove_used_part(db, part)
+    await db.commit()
     return await _record_detail(db, record)
 
 
