@@ -1498,6 +1498,22 @@
     },
     {
       "site": [
+        "services/downtime_records.py::delete_record",
+        "db.delete",
+        "record"
+      ],
+      "owner_policy": "«Extended maintenance»: services/downtime_records.py::delete_record deletes one downtime record with its events, parts used and photo rows in the caller's transaction and detaches the task history it names; no parent purge reaches it"
+    },
+    {
+      "site": [
+        "services/downtime_records.py::delete_record",
+        "sqlalchemy.delete",
+        "model"
+      ],
+      "owner_policy": "«Extended maintenance»: services/downtime_records.py::delete_record deletes one downtime record with its events, parts used and photo rows in the caller's transaction and detaches the task history it names; no parent purge reaches it"
+    },
+    {
+      "site": [
         "services/failure_detection_restore.py::deliver_restore_notice",
         "sqlalchemy.delete",
         "backend.app.models.settings.Settings"

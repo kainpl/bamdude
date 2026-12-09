@@ -231,6 +231,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 ### Maintenance · [full text](docs/development/invariants/maintenance.md)
 
 - **A maintenance task is reset in one place** — `services/maintenance_reset.record_reset` (web, bot, bulk dialog, a downtime record); it flushes, the caller commits and announces (`announce_reset`). Guard: `test_maintenance_reset_has_one_writer.py`. Vault: `inv-maintenance-reset-one-writer`.
+- **A downtime record has one writer, and a printer has at most one open** (`services/downtime_records.py`, the partial unique index `ix_downtime_records_one_open`). The triggers only call it (a racing second open attaches); switched off (`extended_maintenance_enabled`) the triggers write nothing and what was written shows again when it is back on; a record never takes a printer out of the queue — only the maintenance mode does. Guard: `test_downtime_records_have_one_writer.py`. Vault: `inv-downtime-record-one-writer`.
 
 ### Energy, smart plugs and sensors · [full text](docs/development/invariants/energy-and-plugs.md)
 

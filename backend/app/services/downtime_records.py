@@ -1,0 +1,409 @@
+"""The downtime journal's one writer («Extended maintenance», spec maintenance-downtime-and-spare-parts).
+
+A record is one stretch a printer could not print. The triggers — an HMS error, a failed print,
+an AI pause, the maintenance mode, the printer going offline — call :func:`open_or_attach`:
+the first opens a record, the next attach to it as events (one open per printer: the partial
+unique index ``ix_downtime_records_one_open``; a racing second INSERT is refused by it and
+attaches instead). The printer running again calls :func:`close_open`. A person opens one by
+hand (backdated, or open), edits it, closes it, dismisses it as no downtime, gives a cause to
+several at once, ticks the maintenance tasks done in it and deletes it.
+
+Switched off (``extended_maintenance_enabled``) the triggers write nothing; what was written
+stays and shows again when it is switched back on. A record never takes a printer out of the
+queue — only the maintenance mode does. Every writer flushes; the caller commits.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from backend.app.core import printer_scope
+from backend.app.models.downtime import (
+    DowntimeEvent,
+    DowntimeHmsExclusion,
+    DowntimePhoto,
+    DowntimeRecord,
+    DowntimeRecordPart,
+)
+from backend.app.models.maintenance import MaintenanceHistory, PrinterMaintenance
+from backend.app.models.printer import Printer
+from backend.app.services.downtime_hms import excluded, normalise_pattern
+from backend.app.services.maintenance_reset import Performer, record_reset
+
+SETTING = "extended_maintenance_enabled"
+KINDS = ("hms", "print_failed", "ai_detection", "maintenance_mode", "offline")
+
+
+class _Unset:
+    def __repr__(self) -> str:
+        return "UNSET"
+
+
+#: An :func:`edit` argument that was not sent.
+UNSET = _Unset()
+
+
+@dataclass(frozen=True)
+class Trigger:
+    """What a trigger saw: its kind and moment, and what it knows about it."""
+
+    kind: str
+    at: datetime
+    hms_code: str | None = None
+    hms_text: str | None = None
+    archive_id: int | None = None
+    print_name: str | None = None
+    detector: str | None = None
+
+
+class RecordAlreadyOpen(Exception):
+    """A printer has an open record already; a second may only be a closed (backdated) one."""
+
+    def __init__(self, record_id: int):
+        super().__init__(f"Printer already has an open downtime record ({record_id})")
+        self.record_id = record_id
+
+
+def _utc(at: datetime) -> datetime:
+    """The journal's clock: naive UTC."""
+    return at.astimezone(timezone.utc).replace(tzinfo=None) if at.tzinfo else at
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+async def _hours(db: AsyncSession, printer_id: int | None) -> float | None:
+    if printer_id is None:
+        return None
+    from backend.app.api.routes.maintenance import get_printer_total_hours
+
+    return await get_printer_total_hours(db, printer_id)
+
+
+def _stamp(record: DowntimeRecord, performer: Performer) -> None:
+    record.handled_by_user_id = performer.user_id
+    record.handled_by_chat_id = performer.chat_id
+    record.handled_by_name = performer.name
+
+
+async def _open_record(db: AsyncSession, printer_id: int) -> DowntimeRecord | None:
+    return await db.scalar(
+        select(DowntimeRecord).where(DowntimeRecord.printer_id == printer_id, DowntimeRecord.ended_at.is_(None))
+    )
+
+
+# -- readers ------------------------------------------------------------------------
+
+
+async def is_enabled(db: AsyncSession) -> bool:
+    """Whether the farm keeps the downtime journal (off by default)."""
+    from backend.app.api.routes.settings import get_setting
+
+    return (await get_setting(db, SETTING) or "").strip().lower() == "true"
+
+
+async def open_record_id(db: AsyncSession, printer_id: int) -> int | None:
+    record = await _open_record(db, printer_id)
+    return record.id if record else None
+
+
+async def without_cause_count(db: AsyncSession, scope: printer_scope.Scope) -> int:
+    """Closed records, not dismissed, with no cause — inside ``scope`` (detached ones included)."""
+    query = select(func.count()).select_from(DowntimeRecord)
+    query = query.where(
+        DowntimeRecord.ended_at.is_not(None),
+        DowntimeRecord.not_downtime.is_(False),
+        DowntimeRecord.cause_id.is_(None),
+    )
+    narrowed = printer_scope.where(scope, DowntimeRecord.printer_id)
+    if narrowed is not None:
+        query = query.where(narrowed)
+    return int(await db.scalar(query) or 0)
+
+
+# -- the triggers -------------------------------------------------------------------
+
+
+async def open_or_attach(
+    db: AsyncSession, printer_id: int, trigger: Trigger
+) -> tuple[DowntimeRecord, DowntimeEvent] | None:
+    """Open a record for ``printer_id`` with the trigger's event, or attach the event to the open one.
+
+    None — the journal is off, the printer is gone, or an HMS code on the farm's «not downtime» list.
+    """
+    if trigger.kind not in KINDS:
+        raise ValueError(f"Unknown downtime trigger: {trigger.kind}")
+    if not await is_enabled(db):
+        return None
+    if trigger.kind == "hms" and trigger.hms_code and await excluded(db, trigger.hms_code):
+        return None
+    printer_name = await db.scalar(select(Printer.name).where(Printer.id == printer_id))
+    if printer_name is None:
+        return None
+    at = _utc(trigger.at)
+    record = await _open_record(db, printer_id)
+    if record is None:
+        record = DowntimeRecord(
+            printer_id=printer_id,
+            printer_name=printer_name,
+            started_at=at,
+            auto_started_at=at,
+            hours_at_start=await _hours(db, printer_id),
+            opened_by="system",
+        )
+        try:
+            async with db.begin_nested():
+                db.add(record)
+                await db.flush()
+        except IntegrityError:
+            # Another writer opened one between the read and the INSERT: the index refused ours.
+            record = await _open_record(db, printer_id)
+            if record is None:
+                raise
+    event = DowntimeEvent(
+        record_id=record.id,
+        kind=trigger.kind,
+        occurred_at=at,
+        hms_code=trigger.hms_code,
+        hms_text=trigger.hms_text,
+        archive_id=trigger.archive_id,
+        print_name=trigger.print_name,
+        detector=trigger.detector,
+    )
+    db.add(event)
+    await db.flush()
+    return record, event
+
+
+async def close_open(db: AsyncSession, printer_id: int, *, at: datetime) -> DowntimeRecord | None:
+    """The printer runs again: close its open record. None — off, or nothing open."""
+    if not await is_enabled(db):
+        return None
+    record = await _open_record(db, printer_id)
+    if record is None:
+        return None
+    end = max(_utc(at), record.started_at)
+    record.ended_at = end
+    record.auto_ended_at = end
+    record.hours_at_end = await _hours(db, printer_id)
+    await db.flush()
+    return record
+
+
+# -- a person's doors ---------------------------------------------------------------
+
+
+async def open_manual(
+    db: AsyncSession,
+    printer_id: int,
+    *,
+    started_at: datetime,
+    ended_at: datetime | None,
+    cause_id: int | None,
+    description: str | None,
+    performer: Performer,
+) -> DowntimeRecord:
+    """A person's record — open (``ended_at`` None) or closed at creation (backdated)."""
+    start = _utc(started_at)
+    end = _utc(ended_at) if ended_at is not None else None
+    if end is not None and end < start:
+        raise ValueError("A downtime cannot end before it starts")
+    printer_name = await db.scalar(select(Printer.name).where(Printer.id == printer_id))
+    if printer_name is None:
+        raise LookupError("Printer not found")
+    if end is None:
+        current = await _open_record(db, printer_id)
+        if current is not None:
+            raise RecordAlreadyOpen(current.id)
+    hours = await _hours(db, printer_id)
+    record = DowntimeRecord(
+        printer_id=printer_id,
+        printer_name=printer_name,
+        started_at=start,
+        ended_at=end,
+        hours_at_start=hours,
+        hours_at_end=hours if end is not None else None,
+        cause_id=cause_id,
+        description=description,
+        opened_by="person",
+        opened_by_user_id=performer.user_id,
+    )
+    _stamp(record, performer)
+    if end is None:
+        try:
+            async with db.begin_nested():
+                db.add(record)
+                await db.flush()
+        except IntegrityError:
+            current = await _open_record(db, printer_id)
+            if current is None:
+                raise
+            raise RecordAlreadyOpen(current.id) from None
+    else:
+        db.add(record)
+        await db.flush()
+    return record
+
+
+async def edit(
+    db: AsyncSession,
+    record: DowntimeRecord,
+    *,
+    performer: Performer,
+    cause_id=UNSET,
+    description=UNSET,
+    started_at=UNSET,
+    ended_at=UNSET,
+) -> DowntimeRecord:
+    """Change what was sent. An open record's end is set by closing it, never here."""
+    if started_at is not UNSET and started_at is None:
+        raise ValueError("A downtime needs its start")
+    if ended_at is not UNSET:
+        if record.ended_at is None:
+            raise ValueError("An open downtime is ended by closing it")
+        if ended_at is None:
+            raise ValueError("A closed downtime keeps its end")
+    start = _utc(started_at) if started_at is not UNSET else record.started_at
+    end = _utc(ended_at) if ended_at is not UNSET else record.ended_at
+    if end is not None and end < start:
+        raise ValueError("A downtime cannot end before it starts")
+    record.started_at = start
+    if ended_at is not UNSET:
+        record.ended_at = end
+    if cause_id is not UNSET:
+        record.cause_id = cause_id
+    if description is not UNSET:
+        record.description = description
+    _stamp(record, performer)
+    await db.flush()
+    return record
+
+
+async def close_by_person(
+    db: AsyncSession, record: DowntimeRecord, *, at: datetime | None, performer: Performer
+) -> DowntimeRecord:
+    """A person closes an open record — now, or at the moment they name."""
+    if record.ended_at is not None:
+        raise ValueError("The downtime is already closed")
+    end = _utc(at) if at is not None else _now()
+    if end < record.started_at:
+        raise ValueError("A downtime cannot end before it starts")
+    record.ended_at = end
+    record.hours_at_end = await _hours(db, record.printer_id)
+    _stamp(record, performer)
+    await db.flush()
+    return record
+
+
+async def mark_not_downtime(db: AsyncSession, record: DowntimeRecord, *, value: bool, exclude_hms: bool) -> str | None:
+    """Dismiss (or restore) a record. With ``exclude_hms`` its first HMS code joins the farm's list;
+    returns the pattern added, None when nothing was added."""
+    record.not_downtime = value
+    added = None
+    if value and exclude_hms:
+        code = await db.scalar(
+            select(DowntimeEvent.hms_code)
+            .where(
+                DowntimeEvent.record_id == record.id, DowntimeEvent.kind == "hms", DowntimeEvent.hms_code.is_not(None)
+            )
+            .order_by(DowntimeEvent.id)
+            .limit(1)
+        )
+        try:
+            pattern = normalise_pattern(code) if code else None
+        except ValueError:
+            pattern = None
+        if (
+            pattern
+            and await db.scalar(select(DowntimeHmsExclusion.id).where(DowntimeHmsExclusion.pattern == pattern)) is None
+        ):
+            db.add(DowntimeHmsExclusion(pattern=pattern, seeded=False))
+            added = pattern
+    await db.flush()
+    return added
+
+
+async def assign_cause(
+    db: AsyncSession,
+    records: list[DowntimeRecord],
+    *,
+    cause_id: int,
+    description: str | None,
+    performer: Performer,
+) -> None:
+    """One cause for several records (the journal's bulk action); a description, when sent, for each."""
+    for record in records:
+        record.cause_id = cause_id
+        if description is not None:
+            record.description = description
+        _stamp(record, performer)
+    await db.flush()
+
+
+async def complete_tasks(
+    db: AsyncSession, record: DowntimeRecord, item_ids: list[int], *, performer: Performer
+) -> list[MaintenanceHistory]:
+    """Reset the record's printer's maintenance tasks done in it, through the one reset writer.
+
+    The hours are the record's end for a closed record, the printer's now for an open one.
+    """
+    wanted = sorted(set(item_ids))
+    items = (
+        (
+            await db.execute(
+                select(PrinterMaintenance)
+                .where(PrinterMaintenance.id.in_(wanted))
+                .options(selectinload(PrinterMaintenance.maintenance_type))
+                .order_by(PrinterMaintenance.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if (
+        not wanted
+        or record.printer_id is None
+        or len(items) != len(wanted)
+        or any(item.printer_id != record.printer_id for item in items)
+    ):
+        raise ValueError("Only the record's printer's maintenance tasks can be completed in it")
+    hours = record.hours_at_end if record.ended_at is not None else None
+    return [
+        await record_reset(db, item, performer=performer, hours=hours, downtime_record_id=record.id) for item in items
+    ]
+
+
+async def delete_record(db: AsyncSession, record: DowntimeRecord) -> None:
+    """Delete a record with its events, parts used and photo rows; the task history it names stays."""
+    record_id = record.id
+    for model in (DowntimeEvent, DowntimeRecordPart, DowntimePhoto):
+        await db.execute(delete(model).where(model.record_id == record_id))
+    await db.execute(
+        update(MaintenanceHistory)
+        .where(MaintenanceHistory.downtime_record_id == record_id)
+        .values(downtime_record_id=None)
+    )
+    await db.delete(record)
+    await db.flush()
+
+
+async def forget_printer(db: AsyncSession, printer_id: int, *, at: datetime) -> None:
+    """A printer about to be deleted: its open record closes, every record stays under its name.
+
+    Whatever the switch: the records must not point at a printer that is gone.
+    """
+    record = await _open_record(db, printer_id)
+    if record is not None:
+        end = max(_utc(at), record.started_at)
+        record.ended_at = end
+        record.auto_ended_at = end
+        record.hours_at_end = await _hours(db, printer_id)
+    await db.execute(update(DowntimeRecord).where(DowntimeRecord.printer_id == printer_id).values(printer_id=None))
+    await db.flush()
