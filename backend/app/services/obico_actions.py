@@ -44,6 +44,12 @@ async def execute_action(
 
     if action in ("pause", "pause_and_off"):
         _pause_print(printer_id)
+        # «Extended maintenance»: a detection that stops the print opens (or joins) a downtime record.
+        from backend.app.services import downtime_triggers
+
+        await downtime_triggers.ai_detected(
+            printer_id, detector="octoeverywhere" if print_quality is not None else "obico", frame=frame
+        )
 
     if action == "pause_and_off" and not await _turn_off_linked_plugs(printer_id):
         action = "pause"

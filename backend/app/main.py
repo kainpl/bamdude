@@ -2619,8 +2619,11 @@ async def _handle_resume_edge(printer_id: int, state: PrinterState, *, stock_res
         logging.getLogger(__name__).warning("resume edge handler failed for printer %s: %s", printer_id, e)
 
 
-async def _maybe_notify_printer_offline(printer_id: int) -> None:
+async def _maybe_notify_printer_offline(printer_id: int, was_printing: bool = False) -> None:
     """Wait the debounce window, then fire on_printer_offline if still offline (#1752).
+
+    ``was_printing``: it dropped mid-print — past the window, a downtime record opens
+    («Extended maintenance»), dated when it dropped.
 
     Scheduled by ``on_printer_status_change`` on the connected→disconnected edge;
     cancelled by the same handler if the printer reconnects within the window, so a
@@ -2630,10 +2633,15 @@ async def _maybe_notify_printer_offline(printer_id: int) -> None:
     callback, so this covers both.
     """
     logger = logging.getLogger(__name__)
+    went_at = datetime.now(timezone.utc).replace(tzinfo=None)
     try:
         await asyncio.sleep(_PRINTER_OFFLINE_NOTIFY_DEBOUNCE_SECONDS)
         if printer_manager.is_connected(printer_id):
             return
+        if was_printing:
+            from backend.app.services import downtime_triggers
+
+            await downtime_triggers.went_offline(printer_id, at=went_at)
         async with async_session() as db:
             from backend.app.models.printer import Printer
 
@@ -3085,6 +3093,15 @@ async def _handle_printer_status_change(
     prev_connected = _printer_last_connected.get(printer_id)
     _printer_last_connected[printer_id] = state.connected
 
+    # «Extended maintenance»: an observed edge into RUNNING, or a reconnect while RUNNING, closes the
+    # printer's open downtime record (never a plain RUNNING frame — an AI pause shows PAUSE late).
+    from backend.app.services import downtime_triggers
+
+    if downtime_triggers.may_close(prev_state, current_state, reconnected=prev_connected is False and state.connected):
+        await downtime_triggers.printing_again(printer_id)
+        if not printer_manager.session_still_lives(printer_id):
+            return
+
     # The MQTT relay gets BOTH edges, unlike the notification above. An
     # integrator subscribed to `.../online` is asking "is it reachable now",
     # which only makes sense as a pair — and the reason there is no online
@@ -3105,7 +3122,7 @@ async def _handle_printer_status_change(
         existing = _printer_offline_notify_tasks.get(printer_id)
         if existing is None or existing.done():
             _printer_offline_notify_tasks[printer_id] = spawn_background_task(
-                _maybe_notify_printer_offline(printer_id),
+                _maybe_notify_printer_offline(printer_id, was_printing=prev_state in downtime_triggers.WAS_PRINTING),
                 name=f"printer-offline-notify-{printer_id}",
             )
     elif state.connected:
@@ -3255,6 +3272,27 @@ async def _deliver_hms_notifications(
 
         hms_device = hms_device_of(printer_id)
 
+        def _short(error) -> str:
+            # Build short code like "0700_8010"
+            # Mask to 16 bits to handle printers that send larger values
+            error_code_int = int(error.code.replace("0x", ""), 16) if error.code else 0
+            return f"{(error.attr >> 16) & 0xFFFF:04X}_{error_code_int & 0xFFFF:04X}"
+
+        # «Extended maintenance»: the same errors open (or join) a downtime record — not while the
+        # printer keeps printing, not a code on the farm's «not downtime» list. Before the snapshot.
+        from backend.app.services import downtime_triggers
+
+        downtime_errors = []
+        for error in new_errors:
+            short = _short(error)
+            if short in _HMS_NOTIFICATION_SUPPRESS:
+                continue
+            full_code = getattr(error, "full_code", None)
+            downtime_errors.append(
+                ((full_code or short.replace("_", "")), describe(hms_device, full_code, short.replace("_", "")))
+            )
+        await downtime_triggers.hms_raised(printer_id, downtime_errors)
+
         # Capture camera snapshot once for all error notifications (no DB held).
         error_image_data = await _capture_snapshot_for_notification(printer_id, printer, logging.getLogger(__name__))
 
@@ -3265,11 +3303,7 @@ async def _deliver_hms_notifications(
         async with async_session() as db:
             sent_count = 0
             for error in new_errors:
-                # Build short code like "0700_8010"
-                # Mask to 16 bits to handle printers that send larger values
-                error_code_int = int(error.code.replace("0x", ""), 16) if error.code else 0
-                error_code_masked = error_code_int & 0xFFFF
-                short_code = f"{(error.attr >> 16) & 0xFFFF:04X}_{error_code_masked:04X}"
+                short_code = _short(error)
 
                 # ⚠️ Severity decides whether to notify, and it already
                 # did — ``new_errors`` above is filtered on
@@ -11388,6 +11422,22 @@ async def _on_print_complete_impl(
 
     # Also run smart plug, notifications, and maintenance as background tasks
     print_status = data.get("status", "completed")
+
+    # «Extended maintenance»: a failed print opens (or joins) the printer's downtime record — not one
+    # cancelled on the printer's screen, not a calibration run.
+    from backend.app.services import downtime_triggers
+
+    if _owns_printer_effect() and downtime_triggers.opens_on_completion(
+        print_status, cancelled_on_printer=bool(data.get("cancelled_on_printer")), silent=silent_run
+    ):
+        _spawn_finish_task(
+            downtime_triggers.print_failed(
+                printer_id,
+                archive_id=archive_id,
+                print_name=data.get("subtask_name") or data.get("filename"),
+            ),
+            name="finish-downtime",
+        )
 
     async def _background_smart_plug():
         """Handle smart plug automation in background."""

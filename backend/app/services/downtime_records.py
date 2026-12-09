@@ -115,14 +115,15 @@ async def open_record_id(db: AsyncSession, printer_id: int) -> int | None:
 
 
 async def without_cause_count(db: AsyncSession, scope: printer_scope.Scope) -> int:
-    """Closed records, not dismissed, with no cause — inside ``scope`` (detached ones included)."""
+    """Closed records, not dismissed, with no cause — inside ``scope``. A record whose printer was
+    deleted is seen only without a printer scope (nobody's printer, everybody's farm)."""
     query = select(func.count()).select_from(DowntimeRecord)
     query = query.where(
         DowntimeRecord.ended_at.is_not(None),
         DowntimeRecord.not_downtime.is_(False),
         DowntimeRecord.cause_id.is_(None),
     )
-    narrowed = printer_scope.where(scope, DowntimeRecord.printer_id)
+    narrowed = printer_scope.where_strict(scope, DowntimeRecord.printer_id)
     if narrowed is not None:
         query = query.where(narrowed)
     return int(await db.scalar(query) or 0)

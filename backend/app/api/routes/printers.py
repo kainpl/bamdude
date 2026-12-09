@@ -6,6 +6,7 @@ import re
 import time
 import zipfile
 import zlib
+from datetime import datetime, timezone
 from typing import Literal
 
 import httpx
@@ -746,6 +747,8 @@ async def update_printer(
 
     if update_data.get("is_active") is False and printer.is_active and is_printer_busy(printer_id):
         raise HTTPException(409, "Printer is busy – cannot enter maintenance mode during a print")
+    entering_maintenance = update_data.get("is_active") is False and printer.is_active
+    leaving_maintenance = update_data.get("is_active") is True and not printer.is_active
 
     connection_changed = any(
         key in update_data and update_data[key] != getattr(printer, key)
@@ -759,6 +762,19 @@ async def update_printer(
         setattr(printer, field, value)
     if same_camera_address(printer.external_camera_snapshot_url, printer.external_camera_url):
         printer.external_camera_snapshot_url = None  # the stream's own address is no still (camera_credentials)
+
+    # «Extended maintenance»: the maintenance mode opens (or joins) a downtime record, leaving it closes
+    # the record — in this transaction, so the switch and the record land together.
+    if entering_maintenance or leaving_maintenance:
+        from backend.app.services import downtime_records
+
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if entering_maintenance:
+            await downtime_records.open_or_attach(
+                db, printer_id, downtime_records.Trigger(kind="maintenance_mode", at=now)
+            )
+        else:
+            await downtime_records.close_open(db, printer_id, at=now)
 
     await db.commit()
     await db.refresh(printer)
@@ -1408,6 +1424,10 @@ async def _delete_printer_queue_rows(printer_id: int, delete_archives: bool, bin
         )
         await detach_maintenance_history(db, maintenance_ids)
         await forget_printer_in_maintenance_history(db, printer_id)
+        # Its downtime journal stays the same way: an open record closes now, every record keeps the name.
+        from backend.app.services.downtime_records import forget_printer as forget_printer_downtime
+
+        await forget_printer_downtime(db, printer_id, at=datetime.now(timezone.utc))
         if maintenance_ids:
             await db.execute(sql_delete(PrinterMaintenance).where(PrinterMaintenance.printer_id == printer_id))
 
