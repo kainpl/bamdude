@@ -268,3 +268,41 @@ class TestTheSwitch:
             response = await async_client.request(method, url, json={})
             assert response.status_code == 404, (method, path, response.text)
             assert response.json()["detail"]["error"] == "extended_maintenance_off", (method, path)
+
+
+@pytest.mark.asyncio
+async def test_two_find_or_adds_of_one_spelling_end_on_one_item(on, monkeypatch):
+    """A double click races two «Find or add» calls: the second INSERT meets the first's row and the call
+    returns that item instead of failing."""
+    from backend.app.models.spare_parts import SparePartItem
+    from backend.app.services import spare_parts_catalog
+
+    group = await spare_parts_catalog.create_group(
+        on, name="Nozzle race", unit="pcs", installable=True, characteristics=[("Diameter", True)]
+    )
+    await on.commit()
+    [diameter] = await spare_parts_catalog._characteristics(on, group.id)
+    first, created = await spare_parts_catalog.find_or_create_item(
+        on, group.id, manufacturer="Bambu", values={diameter.id: "0.4"}
+    )
+    await on.commit()
+    assert created is True
+
+    real = spare_parts_catalog._same_identity
+    missed = []
+
+    async def blind_once(*args, **kwargs):
+        if not missed:
+            missed.append(True)
+            return None  # the race window: the other call's row is not seen yet
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(spare_parts_catalog, "_same_identity", blind_once)
+    second, created_again = await spare_parts_catalog.find_or_create_item(
+        on, group.id, manufacturer="bambu ", values={diameter.id: "0,4"}
+    )
+    await on.commit()
+
+    assert created_again is False and second.id == first.id
+    items = (await on.execute(select(SparePartItem).where(SparePartItem.group_id == group.id))).scalars().all()
+    assert len(items) == 1

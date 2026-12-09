@@ -59,6 +59,10 @@ MAX_PHOTO_BYTES = 20 * 1024 * 1024
 #: Checked from the header, before a pixel is decoded.
 MAX_PHOTO_PIXELS = 40_000_000
 MAX_PHOTOS_PER_RECORD = 30
+#: The frames triggers take for one record (``downtime_triggers.attach_frame``) stop here, short of
+#: :data:`MAX_PHOTOS_PER_RECORD`: a record that stays open and keeps collecting HMS errors leaves
+#: room for the person's own photos.
+MAX_TRIGGER_FRAMES_PER_RECORD = 10
 PHOTO_DECODES_AT_ONCE = 2
 CAPTION_MAX_LENGTH = 500
 THUMBNAIL_SIDE = 480

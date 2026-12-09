@@ -355,7 +355,7 @@ export function ItemForm({ groups, item = null, initialGroupId = null, onClose }
       showToast(t('spareParts.item.created'), 'success');
       setNotice(null);
     } else {
-      setNotice(t('spareParts.item.exists', { name: next.name }));
+      setNotice(t(next.is_archived ? 'spareParts.item.existsArchived' : 'spareParts.item.exists', { name: next.name }));
     }
     setCurrent(next);
     setRevision((r) => r + 1);

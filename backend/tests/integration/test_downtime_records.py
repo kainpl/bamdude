@@ -146,7 +146,9 @@ async def test_an_excluded_hms_code_opens_nothing(on, printer_factory):
     assert await _records(on) == []
 
 
-async def test_off_writes_nothing_and_on_shows_the_record_again(db_session, printer_factory):
+async def test_off_opens_nothing_and_still_closes_the_open_record(db_session, printer_factory):
+    """Switched off, nothing new is opened or attached; a record left open still ends when the printer
+    prints again — else switching back on would show the whole off period as one downtime."""
     printer = await printer_factory()
     await _switch(db_session, True)
     record, _ = await downtime_records.open_or_attach(db_session, printer.id, Trigger(kind="offline", at=T0))
@@ -155,12 +157,13 @@ async def test_off_writes_nothing_and_on_shows_the_record_again(db_session, prin
     await _switch(db_session, False)
     assert await downtime_records.is_enabled(db_session) is False
     assert await downtime_records.open_or_attach(db_session, printer.id, Trigger(kind="hms", at=T1)) is None
-    assert await downtime_records.close_open(db_session, printer.id, at=T2) is None
+    closed = await downtime_records.close_open(db_session, printer.id, at=T2)
     await db_session.commit()
 
+    assert closed is not None and closed.id == record.id
     await _switch(db_session, True)
     [kept] = await _records(db_session)
-    assert kept.id == record.id and kept.ended_at is None
+    assert kept.id == record.id and kept.ended_at == T2
     assert len(await _events(db_session, record.id)) == 1
 
 
@@ -288,6 +291,25 @@ async def test_not_downtime_adds_the_hms_code_once(on, printer_factory):
     assert await downtime_records.without_cause_count(on, None) == 1
 
 
+async def test_a_dismissed_open_record_closes_so_the_next_failure_opens_a_new_one(on, printer_factory):
+    """«Not downtime» on an open record ends it now: a later failure must not join a dismissed record."""
+    printer = await printer_factory(runtime_seconds=3600 * 3)
+    record, _ = await downtime_records.open_or_attach(on, printer.id, Trigger(kind="hms", at=T0))
+    await on.commit()
+
+    await downtime_records.mark_not_downtime(on, record, value=True, exclude_hms=False)
+    await on.commit()
+
+    assert record.not_downtime is True
+    assert record.ended_at is not None and record.ended_at >= T0
+    assert record.hours_at_end == pytest.approx(3.0)
+    assert await downtime_records.open_record_id(on, printer.id) is None
+    fresh, _ = await downtime_records.open_or_attach(on, printer.id, Trigger(kind="print_failed", at=T2))
+    await on.commit()
+    assert fresh.id != record.id and fresh.not_downtime is False
+    assert [e.kind for e in await _events(on, record.id)] == ["hms"]
+
+
 async def test_assign_cause_writes_only_the_given_records(on, printer_factory):
     first = await printer_factory()
     second = await printer_factory()
@@ -344,6 +366,71 @@ async def test_complete_tasks_resets_through_the_one_writer(on, printer_factory)
         .options(selectinload(PrinterMaintenance.maintenance_type))
     )
     assert refreshed.last_performed_hours == pytest.approx(12.0)
+
+
+async def _item(db, item_id: int) -> PrinterMaintenance:
+    return await db.scalar(
+        select(PrinterMaintenance).where(PrinterMaintenance.id == item_id).execution_options(populate_existing=True)
+    )
+
+
+def _naive(at: datetime | None) -> datetime | None:
+    return at.replace(tzinfo=None) if at is not None and at.tzinfo else at
+
+
+async def test_tasks_done_in_a_closed_record_are_dated_at_its_end(on, printer_factory):
+    """Filled in afterwards, a record's tasks count from when the downtime ended, not from today."""
+    printer = await printer_factory(runtime_seconds=3600 * 10)
+    item = await _task(on, printer.id)
+    record, _ = await downtime_records.open_or_attach(on, printer.id, Trigger(kind="offline", at=T0))
+    printer.runtime_seconds = 3600 * 12
+    await downtime_records.close_open(on, printer.id, at=T1)
+    printer.runtime_seconds = 3600 * 20
+    await on.commit()
+
+    [history] = await downtime_records.complete_tasks(on, record, [item.id], performer=NOBODY)
+    await on.commit()
+
+    assert _naive(history.performed_at) == T1
+    stored = await _item(on, item.id)
+    assert _naive(stored.last_performed_at) == T1
+    assert stored.last_performed_hours == pytest.approx(12.0)
+
+
+async def test_tasks_done_in_an_older_record_never_move_the_counter_back(on, printer_factory):
+    """A task reset since the record ended keeps its later reset; the record still gets its history row."""
+    printer = await printer_factory(runtime_seconds=3600 * 10)
+    item = await _task(on, printer.id)
+    record, _ = await downtime_records.open_or_attach(on, printer.id, Trigger(kind="offline", at=T0))
+    printer.runtime_seconds = 3600 * 12
+    await downtime_records.close_open(on, printer.id, at=T1)
+    item.last_performed_at = T2
+    item.last_performed_hours = 15.0
+    await on.commit()
+
+    [history] = await downtime_records.complete_tasks(on, record, [item.id], performer=NOBODY)
+    await on.commit()
+
+    assert history.downtime_record_id == record.id and _naive(history.performed_at) == T1
+    assert history.hours_at_maintenance == pytest.approx(12.0)
+    stored = await _item(on, item.id)
+    assert _naive(stored.last_performed_at) == T2
+    assert stored.last_performed_hours == pytest.approx(15.0)
+
+
+async def test_a_task_done_twice_in_one_record_is_recorded_once(on, printer_factory):
+    printer = await printer_factory()
+    item = await _task(on, printer.id)
+    record, _ = await downtime_records.open_or_attach(on, printer.id, Trigger(kind="offline", at=T0))
+    await on.commit()
+
+    first = await downtime_records.complete_tasks(on, record, [item.id], performer=NOBODY)
+    await on.commit()
+    second = await downtime_records.complete_tasks(on, record, [item.id], performer=NOBODY)
+    await on.commit()
+
+    assert len(first) == 1 and second == []
+    assert await on.scalar(select(func.count()).select_from(MaintenanceHistory)) == 1
 
 
 async def test_a_task_of_another_printer_is_refused(on, printer_factory):

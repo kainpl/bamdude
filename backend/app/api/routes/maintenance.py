@@ -454,6 +454,7 @@ def _history_entry(h: MaintenanceHistory) -> dict:
         "performed_by_user_id": h.performed_by_user_id,
         "performed_by_chat_id": h.performed_by_chat_id,
         "performed_by_name": h.performed_by_name,
+        "downtime_record_id": h.downtime_record_id,
     }
 
 

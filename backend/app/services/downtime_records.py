@@ -5,12 +5,13 @@ an AI pause, the maintenance mode, the printer going offline — call :func:`ope
 the first opens a record, the next attach to it as events (one open per printer: the partial
 unique index ``ix_downtime_records_one_open``; a racing second INSERT is refused by it and
 attaches instead). The printer running again calls :func:`close_open`. A person opens one by
-hand (backdated, or open), edits it, closes it, dismisses it as no downtime, gives a cause to
-several at once, ticks the maintenance tasks done in it and deletes it.
+hand (backdated, or open), edits it, closes it, dismisses it as no downtime (an open one ends
+then), gives a cause to several at once, ticks the maintenance tasks done in it and deletes it.
 
-Switched off (``extended_maintenance_enabled``) the triggers write nothing; what was written
-stays and shows again when it is switched back on. A record never takes a printer out of the
-queue — only the maintenance mode does. Every writer flushes; the caller commits.
+Switched off (``extended_maintenance_enabled``) the triggers open and attach nothing, while a
+record left open still closes when its printer prints again; what was written stays and shows
+again when it is switched back on. A record never takes a printer out of the queue — only the
+maintenance mode does. Every writer flushes; the caller commits.
 """
 
 from __future__ import annotations
@@ -199,9 +200,11 @@ async def open_or_attach(
 
 
 async def close_open(db: AsyncSession, printer_id: int, *, at: datetime) -> DowntimeRecord | None:
-    """The printer runs again: close its open record. None — off, or nothing open."""
-    if not await is_enabled(db):
-        return None
+    """The printer runs again: close its open record. None — nothing open.
+
+    Whatever the switch: a record left open while the journal was off must not stretch over the
+    whole off period once it is switched back on.
+    """
     record = await _open_record(db, printer_id)
     if record is None:
         return None
@@ -319,9 +322,13 @@ async def close_by_person(
 
 
 async def mark_not_downtime(db: AsyncSession, record: DowntimeRecord, *, value: bool, exclude_hms: bool) -> str | None:
-    """Dismiss (or restore) a record. With ``exclude_hms`` its first HMS code joins the farm's list;
-    returns the pattern added, None when nothing was added."""
+    """Dismiss (or restore) a record. A dismissed open record ends now, so a later failure opens a
+    record of its own instead of joining this one. With ``exclude_hms`` its first HMS code joins the
+    farm's list; returns the pattern added, None when nothing was added."""
     record.not_downtime = value
+    if value and record.ended_at is None:
+        record.ended_at = max(_now(), record.started_at)
+        record.hours_at_end = await _hours(db, record.printer_id)
     added = None
     if value and exclude_hms:
         code = await db.scalar(
@@ -368,7 +375,9 @@ async def complete_tasks(
 ) -> list[MaintenanceHistory]:
     """Reset the record's printer's maintenance tasks done in it, through the one reset writer.
 
-    The hours are the record's end for a closed record, the printer's now for an open one.
+    A closed record's tasks are dated at its end, with its end's hours (a counter reset later than
+    that stays); an open one's at the printer's now. A task already done in this record is not
+    recorded again: the result holds only the new history rows.
     """
     wanted = sorted(set(item_ids))
     items = (
@@ -390,9 +399,25 @@ async def complete_tasks(
         or any(item.printer_id != record.printer_id for item in items)
     ):
         raise ValueError("Only the record's printer's maintenance tasks can be completed in it")
-    hours = record.hours_at_end if record.ended_at is not None else None
+    done = set(
+        (
+            await db.execute(
+                select(MaintenanceHistory.printer_maintenance_id).where(
+                    MaintenanceHistory.downtime_record_id == record.id,
+                    MaintenanceHistory.printer_maintenance_id.in_(wanted),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    closed = record.ended_at is not None
+    hours = record.hours_at_end if closed else None
+    at = record.ended_at if closed else None
     return [
-        await record_reset(db, item, performer=performer, hours=hours, downtime_record_id=record.id) for item in items
+        await record_reset(db, item, performer=performer, hours=hours, at=at, downtime_record_id=record.id)
+        for item in items
+        if item.id not in done
     ]
 
 

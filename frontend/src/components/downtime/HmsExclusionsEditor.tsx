@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Plus, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
+import type { DowntimeHmsExclusion } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { Card, CardContent } from '../Card';
@@ -17,6 +18,13 @@ const KEY = ['downtime', 'hms-exclusions'] as const;
 
 export function HmsExclusionsEditor() {
   const { t } = useTranslation();
+  // A row's own note, else the catalogue's text of a code it matches -- an example when the
+  // pattern covers several codes.
+  const rowText = (row: DowntimeHmsExclusion): string | null => {
+    if (row.note) return row.note;
+    if (!row.description) return null;
+    return row.pattern.includes('?') ? t('downtime.hms.example', { text: row.description }) : row.description;
+  };
   const { hasPermission } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
@@ -103,7 +111,7 @@ export function HmsExclusionsEditor() {
                 {row.seeded && (
                   <span className="rounded bg-bambu-dark-tertiary px-1.5 py-0.5 text-xs text-bambu-gray">{t('downtime.hms.seeded')}</span>
                 )}
-                <span className="min-w-0 flex-1 break-words text-bambu-gray">{row.note}</span>
+                <span className="min-w-0 flex-1 break-words text-bambu-gray">{rowText(row)}</span>
                 {canRemove && (
                   <button
                     type="button"

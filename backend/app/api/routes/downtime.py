@@ -48,7 +48,7 @@ from backend.app.schemas.downtime import (
     DowntimeUsedPart,
 )
 from backend.app.services import downtime_photos, downtime_records, spare_parts_catalog
-from backend.app.services.downtime_hms import normalise_pattern
+from backend.app.services.downtime_hms import catalogue_text, normalise_pattern
 from backend.app.services.downtime_records import UNSET, RecordAlreadyOpen
 from backend.app.services.maintenance_reset import Performer, announce_reset
 from backend.app.services.preview_artifacts import disk
@@ -703,11 +703,14 @@ async def update_cause(
 # -- HMS codes that are not a downtime ----------------------------------------------
 
 
-def _exclusion_out(row: DowntimeHmsExclusion) -> dict:
+def _exclusion_out(row: DowntimeHmsExclusion, lang: str) -> dict:
+    """``description`` — the HMS catalogue's text of a code the pattern matches (what a seeded row,
+    which has no note, shows)."""
     return {
         "id": row.id,
         "pattern": row.pattern,
         "note": row.note,
+        "description": catalogue_text(row.pattern, lang),
         "seeded": row.seeded,
         "created_at": _iso(row.created_at),
     }
@@ -719,7 +722,8 @@ async def list_hms_exclusions(
     _: User | None = RequirePermission(Permission.MAINTENANCE_READ),
 ):
     rows = await db.execute(select(DowntimeHmsExclusion).order_by(DowntimeHmsExclusion.pattern))
-    return [_exclusion_out(row) for row in rows.scalars()]
+    lang = current_language()
+    return [_exclusion_out(row, lang) for row in rows.scalars()]
 
 
 @router.post("/hms-exclusions", status_code=201)
@@ -742,7 +746,7 @@ async def add_hms_exclusion(
     row = DowntimeHmsExclusion(pattern=pattern, note=(data.note or "").strip() or None, seeded=False)
     db.add(row)
     await db.commit()
-    return _exclusion_out(row)
+    return _exclusion_out(row, current_language())
 
 
 @router.delete("/hms-exclusions/{exclusion_id}")

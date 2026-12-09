@@ -764,17 +764,22 @@ async def update_printer(
         printer.external_camera_snapshot_url = None  # the stream's own address is no still (camera_credentials)
 
     # «Extended maintenance»: the maintenance mode opens (or joins) a downtime record, leaving it closes
-    # the record — in this transaction, so the switch and the record land together.
+    # the record — in this transaction, so the switch and the record land together. In a savepoint: a
+    # journal that fails loses its record, never the switch.
     if entering_maintenance or leaving_maintenance:
         from backend.app.services import downtime_records
 
         now = datetime.now(timezone.utc).replace(tzinfo=None)
-        if entering_maintenance:
-            await downtime_records.open_or_attach(
-                db, printer_id, downtime_records.Trigger(kind="maintenance_mode", at=now)
-            )
-        else:
-            await downtime_records.close_open(db, printer_id, at=now)
+        try:
+            async with db.begin_nested():
+                if entering_maintenance:
+                    await downtime_records.open_or_attach(
+                        db, printer_id, downtime_records.Trigger(kind="maintenance_mode", at=now)
+                    )
+                else:
+                    await downtime_records.close_open(db, printer_id, at=now)
+        except Exception:  # noqa: BLE001 — the maintenance switch is saved without its downtime record
+            logger.warning("Downtime record for printer %s maintenance mode failed", printer_id, exc_info=True)
 
     await db.commit()
     await db.refresh(printer)

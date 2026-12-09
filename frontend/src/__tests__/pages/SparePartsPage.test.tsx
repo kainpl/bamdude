@@ -100,4 +100,21 @@ describe('SparePartsPage', () => {
     expect(notice).toHaveTextContent('Already in the catalog');
     expect(notice).toHaveTextContent('Nozzle Bambu 0.4 hardened steel');
   });
+
+  it('says when the item found for that spelling is archived', async () => {
+    server.use(
+      http.post('/api/v1/spare-parts/items', () => HttpResponse.json({ item: { ...nozzle, is_archived: true }, created: false })),
+    );
+    const user = userEvent.setup();
+    render(<SparePartsPage />);
+    await user.click(await screen.findByRole('button', { name: 'New item' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.selectOptions(within(dialog).getByLabelText('Group'), '1');
+    await user.type(within(dialog).getByLabelText('Manufacturer'), 'bambu');
+    await user.click(within(dialog).getByRole('button', { name: 'Find or add' }));
+
+    const notice = await within(dialog).findByRole('status');
+    expect(notice).toHaveTextContent('Already in the catalog, archived: Nozzle Bambu 0.4 hardened steel');
+    expect(within(dialog).getByRole('button', { name: 'Restore item' })).toBeInTheDocument();
+  });
 });

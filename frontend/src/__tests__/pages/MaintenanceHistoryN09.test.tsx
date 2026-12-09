@@ -257,6 +257,69 @@ describe('the maintenance page', () => {
     await waitFor(() => expect(posted).toEqual([{ url: 'clear ?older_than_days=90', method: 'DELETE' }]));
   });
 
+  it('links a reset done in a downtime record to it while the journal is kept', async () => {
+    const entry = (id: number, downtime_record_id: number | null) => ({
+      id,
+      printer_maintenance_id: 7,
+      printer_id: 1,
+      performed_at: '2026-11-01T10:00:00',
+      hours_at_maintenance: 12.5,
+      notes: null,
+      printer_name: id === 5 ? 'Sold printer' : 'X1 Carbon',
+      maintenance_type_name: 'Clean Nozzle',
+      performed_by_user_id: null,
+      performed_by_chat_id: null,
+      performed_by_name: null,
+      downtime_record_id,
+    });
+    server.use(
+      http.get('/api/v1/maintenance/history', () =>
+        HttpResponse.json({ items: [entry(5, 9), entry(6, null)], total: 2, page: 1, per_page: 25, last_page: 1 }),
+      ),
+      http.get('/api/v1/settings/ui-preferences', () =>
+        HttpResponse.json({ date_format: 'system', time_format: 'system', extended_maintenance_enabled: true }),
+      ),
+    );
+    const user = userEvent.setup();
+    await openHistory(user);
+
+    const links = await screen.findAllByRole('link', { name: 'Downtime record' });
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(['/maintenance/downtime/9']);
+  });
+
+  it('shows no downtime link while the journal is off', async () => {
+    server.use(
+      http.get('/api/v1/maintenance/history', () =>
+        HttpResponse.json({
+          items: [
+            {
+              id: 5,
+              printer_maintenance_id: null,
+              printer_id: null,
+              performed_at: '2026-11-01T10:00:00',
+              hours_at_maintenance: 12.5,
+              notes: null,
+              printer_name: 'Sold printer',
+              maintenance_type_name: 'Clean Nozzle',
+              performed_by_user_id: null,
+              performed_by_chat_id: null,
+              performed_by_name: null,
+              downtime_record_id: 9,
+            },
+          ],
+          total: 1,
+          page: 1,
+          per_page: 25,
+          last_page: 1,
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    await openHistory(user);
+
+    expect(screen.queryByRole('link', { name: 'Downtime record' })).not.toBeInTheDocument();
+  });
+
   it('exports CSV beside Excel', async () => {
     const user = userEvent.setup();
     await openHistory(user);

@@ -236,6 +236,26 @@ class TestFrames:
         assert len(photos) == 1 and event.photo_id == photos[0].id
         assert photos[0].caption == "0300120000010001 – Nozzle clog"
 
+    async def test_trigger_frames_leave_room_for_a_persons_photos(self, async_client, on, printer_factory, monkeypatch):
+        """A record that stays open and keeps collecting new HMS errors stops taking their frames short of the
+        cap, so the person's own photos still fit."""
+        monkeypatch.setattr(downtime_photos, "MAX_TRIGGER_FRAMES_PER_RECORD", 2)
+        printer = await printer_factory(name="A")
+        record = None
+        for n in range(3):
+            record, event = await downtime_records.open_or_attach(
+                on,
+                printer.id,
+                Trigger(kind="hms", at=datetime(2026, 12, 1, 8, n), hms_code=f"03001000000100{n:02d}"),
+            )
+            await on.commit()
+            await downtime_triggers.attach_frame([event.id], _png())
+
+        frames = list((await on.execute(select(DowntimePhoto).where(DowntimePhoto.record_id == record.id))).scalars())
+        assert len(frames) == 2
+        response = await _upload(async_client, record.id, _png())
+        assert response.status_code == 201
+
     async def test_an_ai_pause_keeps_its_frame(self, async_client, on, printer_factory):
         printer = await printer_factory(name="A")
 

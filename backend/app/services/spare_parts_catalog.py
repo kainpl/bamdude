@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import exists, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.spare_parts import (
@@ -379,7 +380,11 @@ async def find_or_create_item(
     values: dict[int, str],
     models: list[str] | None = None,
 ) -> tuple[SparePartItem, bool]:
-    """The item these values name — the existing one (``False``, unchanged) or a new one (``True``)."""
+    """The item these values name — the existing one (``False``, unchanged) or a new one (``True``).
+
+    Two calls of one spelling at once (a double click) end on one item: the unique identity refuses
+    the second INSERT, and that call returns the first's row.
+    """
     group = await db.get(SparePartGroup, group_id)
     if group is None:
         raise CatalogRefusal(404, None, "Spare-part group not found")
@@ -392,8 +397,15 @@ async def find_or_create_item(
     if group.is_archived:
         raise CatalogRefusal(422, None, "This spare-part group is archived")
     item = SparePartItem(group_id=group_id, manufacturer=_collapse(manufacturer), identity_key=key)
-    db.add(item)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(item)
+            await db.flush()
+    except IntegrityError:
+        existing = await _same_identity(db, group_id, key)
+        if existing is None:
+            raise
+        return existing, False
     await _set_values(db, item, tidy)
     await _set_models(db, item, _models(models))
     await db.flush()

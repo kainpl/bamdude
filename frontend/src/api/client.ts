@@ -10272,6 +10272,8 @@ export interface MaintenanceHistoryEntry {
   performed_by_chat_id: number | null;
   // The user's name, else the Telegram chat's label; null when nobody is known.
   performed_by_name: string | null;
+  // The «Extended maintenance» downtime record the reset was done in; null once it is deleted.
+  downtime_record_id: number | null;
 }
 
 export interface MaintenanceHistoryPage {
@@ -10445,6 +10447,8 @@ export interface DowntimeHmsExclusion {
   /** 8 or 16 hex digits; `?` stands for any digit. */
   pattern: string;
   note: string | null;
+  /** The HMS catalogue's text of a code the pattern matches (a built-in row has no note). */
+  description: string | null;
   seeded: boolean;
   created_at: string;
 }

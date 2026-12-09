@@ -3291,6 +3291,7 @@ export default {
     historyHours: 'Hours',
     historyPerformedBy: 'Performed by',
     historyNotes: 'Notes',
+    historyDowntimeRecord: 'Downtime record',
     historyExport: 'Export to Excel',
     historyExportCsv: 'Export to CSV',
     deleteHistoryEntry: 'Delete entry',
@@ -3565,7 +3566,7 @@ export default {
     },
     tasks: {
       title: 'Maintenance done',
-      intro: 'Tick what was done during this downtime: each task resets its counter, as “Done” on the maintenance page does.',
+      intro: 'Tick what was done during this downtime: each task resets its counter, as “Done” on the maintenance page does. In a closed record the task counts from the record’s end.',
       final: 'A task marked done here cannot be taken back.',
       none: 'This printer has no maintenance tasks.',
       noPrinter: 'The printer was deleted – there are no tasks to tick.',
@@ -3628,6 +3629,7 @@ export default {
       seeded: 'built in',
       empty: 'No codes on the list',
       added: 'Code added',
+      example: 'For example: {{text}}',
     },
   },
 
@@ -3710,6 +3712,7 @@ export default {
       created: 'Item added to the catalog',
       saved: 'Item saved',
       exists: 'Already in the catalog: {{name}}',
+      existsArchived: 'Already in the catalog, archived: {{name}} – restore the item to use it again',
       openOther: 'Open the other item',
     },
     picker: {

@@ -63,7 +63,7 @@ export function RecordTasks({ record, canEdit, timeFormat, dateFormat, onChanged
             {record.tasks.map((task) => (
               <li key={task.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <CheckCircle2 className="h-4 w-4 text-bambu-green" />
-                <span className="text-white">{task.maintenance_type_name ?? '-'}</span>
+                <span className="text-white">{task.maintenance_type_name ?? '–'}</span>
                 <span className="text-bambu-gray">{formatDateTime(task.performed_at, timeFormat, dateFormat)}</span>
                 {task.performed_by_name && <span className="text-bambu-gray">{task.performed_by_name}</span>}
               </li>

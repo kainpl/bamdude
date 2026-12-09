@@ -384,6 +384,9 @@ class TestAPersonsRecord:
         assert [task["maintenance_type_name"] for task in detail.json()["tasks"]] == ["Clean nozzle"]
         history = await on.scalar(select(MaintenanceHistory).where(MaintenanceHistory.downtime_record_id == record_id))
         assert history is not None
+        # The History tab names the record the reset was done in.
+        listed = await async_client.get("/api/v1/maintenance/history", params={"printer_id": a.id})
+        assert [entry["downtime_record_id"] for entry in listed.json()["items"]] == [record_id]
 
     async def test_another_printers_task_is_refused(self, async_client, on, printer_factory):
         a = await printer_factory(name="A")
@@ -456,6 +459,18 @@ class TestCauses:
 
 
 class TestHmsExclusions:
+    async def test_a_code_without_a_note_reads_the_catalogue_text(self, async_client, on):
+        """A built-in code has no note: the list shows what the HMS catalogue says the codes it matches are."""
+        on.add(DowntimeHmsExclusion(pattern="12??2?0000020001", seeded=True))
+        on.add(DowntimeHmsExclusion(pattern="0300120000010099", note="Ours", seeded=False))
+        await on.commit()
+
+        rows = {row["pattern"]: row for row in (await async_client.get(f"{API}/hms-exclusions")).json()}
+
+        assert "AMS lite" in (rows["12??2?0000020001"]["description"] or "")
+        assert "run out" in rows["12??2?0000020001"]["description"]
+        assert rows["0300120000010099"]["note"] == "Ours"
+
     async def test_add_list_and_remove(self, async_client, on):
         added = await async_client.post(
             f"{API}/hms-exclusions", json={"pattern": "0700_2?00_0002_0001", "note": "Runout"}

@@ -106,10 +106,10 @@ function Journal() {
   const duration = (record: DowntimeRecord) => {
     if (record.duration_seconds != null) return formatDuration(record.duration_seconds, t);
     const start = parseUTCDate(record.started_at);
-    return start ? formatDuration(Math.max(0, (Date.now() - start.getTime()) / 1000), t) : '-';
+    return start ? formatDuration(Math.max(0, (Date.now() - start.getTime()) / 1000), t) : '–';
   };
   const who = (record: DowntimeRecord) =>
-    record.handled_by_name ?? (record.opened_by === 'system' ? t('downtime.journal.system') : '-');
+    record.handled_by_name ?? (record.opened_by === 'system' ? t('downtime.journal.system') : '–');
 
   const openRow = (e: MouseEvent<HTMLTableRowElement>, id: number) => {
     // A click on the checkbox or a link does its own thing.

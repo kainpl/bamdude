@@ -706,6 +706,62 @@ def _hms_short_code(attr: int, code: int | str) -> str:
     return f"{(attr_int >> 16) & 0xFFFF:04X}_{code_int & 0xFFFF:04X}"
 
 
+#: HMS codes that are a person's action, not a fault: never announced, never a downtime.
+_HMS_NOTIFICATION_SUPPRESS = frozenset(
+    {
+        "0500_400E",  # Printing was cancelled (user action, not an error)
+    }
+)
+
+
+def _downtime_hms_errors(printer_id: int, errors: Sequence[HMSError]) -> list[tuple[str, str | None]]:
+    """The faults a downtime record takes, as ``(full code, catalogue text)`` -- a printer-side
+    cancel is none («Extended maintenance»)."""
+    from backend.app.services.hms_catalogue import describe
+
+    device = hms_device_of(printer_id)
+    taken: list[tuple[str, str | None]] = []
+    for error in errors:
+        short = _hms_short_code(error.attr, error.code)
+        if short in _HMS_NOTIFICATION_SUPPRESS:
+            continue
+        full_code = getattr(error, "full_code", None)
+        compact = short.replace("_", "")
+        taken.append((full_code or compact, describe(device, full_code, compact)))
+    return taken
+
+
+async def _downtime_status_edges(
+    printer_id: int,
+    prev_state: str | None,
+    current_state: str | None,
+    *,
+    reconnected: bool,
+    hms_errors: Sequence[HMSError],
+    new_error_codes: set[str],
+) -> None:
+    """«Extended maintenance» on a status frame.
+
+    An observed edge into RUNNING, or a reconnect while RUNNING, closes the printer's open record
+    (never a plain RUNNING frame -- an AI pause shows PAUSE late). A RUNNING -> PAUSE edge opens one
+    for the serious faults standing then: a fault announced while the printer still showed RUNNING
+    was not a downtime at that moment, and the pause it caused is. This frame's new faults are the
+    notification path's (``_deliver_hms_notifications``), so they are left to it.
+    """
+    from backend.app.services import downtime_triggers
+
+    if downtime_triggers.may_close(prev_state, current_state, reconnected=reconnected):
+        await downtime_triggers.printing_again(printer_id)
+    elif prev_state == "RUNNING" and current_state == "PAUSE":
+        standing = [
+            error
+            for error in hms_errors
+            if error.severity <= HMS_SEVERITY_NOTIFY_THRESHOLD and _hms_notify_key(error) not in new_error_codes
+        ]
+        if standing:
+            await downtime_triggers.hms_raised(printer_id, _downtime_hms_errors(printer_id, standing))
+
+
 def _hms_notify_key(error) -> str:
     """What identifies a fault for the announcement memory: its full code.
 
@@ -3095,14 +3151,20 @@ async def _handle_printer_status_change(
     prev_connected = _printer_last_connected.get(printer_id)
     _printer_last_connected[printer_id] = state.connected
 
-    # «Extended maintenance»: an observed edge into RUNNING, or a reconnect while RUNNING, closes the
-    # printer's open downtime record (never a plain RUNNING frame — an AI pause shows PAUSE late).
+    # «Extended maintenance»: printing again closes the open downtime record, a pause over a standing
+    # fault opens one.
     from backend.app.services import downtime_triggers
 
-    if downtime_triggers.may_close(prev_state, current_state, reconnected=prev_connected is False and state.connected):
-        await downtime_triggers.printing_again(printer_id)
-        if not printer_manager.session_still_lives(printer_id):
-            return
+    await _downtime_status_edges(
+        printer_id,
+        prev_state,
+        current_state,
+        reconnected=prev_connected is False and state.connected,
+        hms_errors=hms.errors,
+        new_error_codes=new_error_codes,
+    )
+    if not printer_manager.session_still_lives(printer_id):
+        return
 
     # The MQTT relay gets BOTH edges, unlike the notification above. An
     # integrator subscribed to `.../online` is asking "is it reachable now",
@@ -3225,12 +3287,6 @@ async def _deliver_hms_notifications(
     if not current_hms_errors or not new_error_codes or not printer_manager.session_still_lives(printer_id):
         return
 
-    # HMS error codes that should not trigger notifications even though they
-    # have known descriptions (e.g. user-initiated actions, not real errors).
-    _HMS_NOTIFICATION_SUPPRESS = {
-        "0500_400E",  # Printing was cancelled (user action, not an error)
-    }
-
     # Get the actual new errors for the notification
     # Notify on FATAL (1) and SERIOUS (2) only. **Lower is worse** in
     # BS's HMSMessageLevel, so the old ``>= 2`` had this exactly
@@ -3274,26 +3330,11 @@ async def _deliver_hms_notifications(
 
         hms_device = hms_device_of(printer_id)
 
-        def _short(error) -> str:
-            # Build short code like "0700_8010"
-            # Mask to 16 bits to handle printers that send larger values
-            error_code_int = int(error.code.replace("0x", ""), 16) if error.code else 0
-            return f"{(error.attr >> 16) & 0xFFFF:04X}_{error_code_int & 0xFFFF:04X}"
-
         # «Extended maintenance»: the same errors open (or join) a downtime record — not while the
         # printer keeps printing, not a code on the farm's «not downtime» list. Before the snapshot.
         from backend.app.services import downtime_triggers
 
-        downtime_errors = []
-        for error in new_errors:
-            short = _short(error)
-            if short in _HMS_NOTIFICATION_SUPPRESS:
-                continue
-            full_code = getattr(error, "full_code", None)
-            downtime_errors.append(
-                ((full_code or short.replace("_", "")), describe(hms_device, full_code, short.replace("_", "")))
-            )
-        downtime_events = await downtime_triggers.hms_raised(printer_id, downtime_errors)
+        downtime_events = await downtime_triggers.hms_raised(printer_id, _downtime_hms_errors(printer_id, new_errors))
 
         # Capture camera snapshot once for all error notifications (no DB held).
         error_image_data = await _capture_snapshot_for_notification(printer_id, printer, logging.getLogger(__name__))
@@ -3307,7 +3348,7 @@ async def _deliver_hms_notifications(
         async with async_session() as db:
             sent_count = 0
             for error in new_errors:
-                short_code = _short(error)
+                short_code = _hms_short_code(error.attr, error.code)
 
                 # ⚠️ Severity decides whether to notify, and it already
                 # did — ``new_errors`` above is filtered on

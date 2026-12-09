@@ -109,6 +109,8 @@ class MaintenanceHistoryResponse(MaintenanceHistoryBase):
     performed_by_user_id: int | None = None
     performed_by_chat_id: int | None = None
     performed_by_name: str | None = None
+    # The «Extended maintenance» downtime record the reset was done in; NULL once it is deleted.
+    downtime_record_id: int | None = None
 
     class Config:
         from_attributes = True

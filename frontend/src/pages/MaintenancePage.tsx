@@ -1338,6 +1338,8 @@ function HistorySection({ t, printerId }: { t: (key: string, opts?: Record<strin
   const items = data?.items ?? [];
   const total = data?.total ?? 0;
   const lastPage = data?.last_page ?? 1;
+  // A reset done in a downtime record links to it while the farm keeps the journal.
+  const extendedMaintenance = settings?.extended_maintenance_enabled === true;
 
   // The name kept at the reset (N09): it outlives the user and the chat.
   const getPerformedBy = useCallback((entry: MaintenanceHistoryEntry): string => entry.performed_by_name || '-', []);
@@ -1531,7 +1533,17 @@ function HistorySection({ t, printerId }: { t: (key: string, opts?: Record<strin
                       {formatDateTime(entry.performed_at, settings?.time_format || 'system', settings?.date_format || 'system')}
                     </td>
                     <td className="px-4 py-3 text-white">{entry.printer_name ?? '-'}</td>
-                    <td className="px-4 py-3 text-white">{entry.maintenance_type_name ?? '-'}</td>
+                    <td className="px-4 py-3 text-white">
+                      {entry.maintenance_type_name ?? '-'}
+                      {extendedMaintenance && entry.downtime_record_id !== null && (
+                        <Link
+                          to={`/maintenance/downtime/${entry.downtime_record_id}`}
+                          className="block text-xs text-bambu-green hover:underline"
+                        >
+                          {t('maintenance.historyDowntimeRecord')}
+                        </Link>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-bambu-gray">{entry.hours_at_maintenance.toFixed(1)}h</td>
                     <td className="px-4 py-3 text-bambu-gray">{getPerformedBy(entry)}</td>
                     <td className="px-4 py-3 text-bambu-gray max-w-[200px]">

@@ -7,11 +7,15 @@ farm keeps the list (``downtime_hms_exclusions``); m287 seeds the routine ones.
 A pattern is the full code — 16 characters for an ``hms[]`` entry, 8 for a ``print_error`` —
 of ``0-9A-F`` and ``?``, which stands for any one character (``07??2?0000020001`` is every AMS
 slot's runout). Separators a person types (``0700_2000_0002_0001``) are dropped.
+
+A seeded pattern has no note: the list shows the HMS catalogue's text of a code it matches
+(:func:`catalogue_text`).
 """
 
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +37,22 @@ def matches(pattern: str, full_code: str) -> bool:
     """Whether ``full_code`` is ``pattern``: the same length, each character equal or ``?``."""
     code = full_code.upper()
     return len(pattern) == len(code) and all(p == "?" or p == c for p, c in zip(pattern, code, strict=True))
+
+
+@lru_cache(maxsize=512)
+def catalogue_text(pattern: str, lang: str = "en") -> str | None:
+    """The HMS catalogue's text of a code ``pattern`` matches, in ``lang`` (English under a missing
+    translation): the lowest matching code of the first model, by model prefix, that knows one —
+    an example of what the pattern covers. None when no shipped catalogue knows a matching code."""
+    from backend.app.services import hms_catalogue
+
+    prefix = pattern.split("?", 1)[0]
+    for device in hms_catalogue.shipped_devices("en"):
+        catalogue = hms_catalogue.descriptions_for(device, lang)
+        hits = [code for code in catalogue if code.startswith(prefix) and matches(pattern, code)]
+        if hits:
+            return catalogue[min(hits)]
+    return None
 
 
 async def excluded(db: AsyncSession, full_code: str) -> bool:

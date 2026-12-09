@@ -1,7 +1,8 @@
 """The downtime triggers («Extended maintenance») — called from the hook sites that already exist.
 
-Each opens its own session and commits, never raises and returns at once when the journal is
-off (``downtime_records.is_enabled``); the writing itself is ``downtime_records``'. The sites:
+Each opens its own session and commits and never raises; an opening trigger returns at once
+when the journal is off (``downtime_records.is_enabled``), a close still closes a record left
+open. The writing itself is ``downtime_records``'. The sites:
 
 - an HMS error the notification path announces (``main._deliver_hms_notifications``) — only
   while the printer is not RUNNING: a printer that keeps printing is not down;
@@ -10,8 +11,11 @@ off (``downtime_records.is_enabled``); the writing itself is ``downtime_records`
 - an AI detection that pauses (``obico_actions.execute_action``, Obico and OctoEverywhere);
 - the printer going offline mid-print, past the notification's debounce
   (``main._maybe_notify_printer_offline``);
+- a pause over a standing serious fault (``main._downtime_status_edges``): a fault announced
+  while the printer still showed RUNNING opens the record when the printer pauses;
 - the close: an observed edge into RUNNING, or a reconnect while RUNNING (``may_close``) —
-  never a plain RUNNING frame, since an AI pause takes a few frames to show PAUSE.
+  never a plain RUNNING frame, since an AI pause takes a few frames to show PAUSE, and never
+  while the printer is in the maintenance mode.
 
 The maintenance mode opens and closes in the printer route's own transaction, and a printer
 delete detaches — both call ``downtime_records`` directly.
@@ -113,10 +117,11 @@ def _caption(event) -> str | None:
 async def attach_frame(event_ids: list[int], frame: bytes | None) -> None:
     """A frame the trigger's path already took (the HMS notification's snapshot, the AI's judged
     frame) becomes a photo of each event's record — one photo per record, every event of it
-    pointing at it. No new camera capture. Own session; never raises; nothing for ``None``."""
+    pointing at it. No new camera capture. A record holding ``MAX_TRIGGER_FRAMES_PER_RECORD``
+    frames already takes no more. Own session; never raises; nothing for ``None``."""
     if not frame or not event_ids:
         return
-    from sqlalchemy import select
+    from sqlalchemy import distinct, func, select
 
     from backend.app.models.downtime import DowntimeEvent, DowntimeRecord
     from backend.app.services import downtime_photos
@@ -138,6 +143,14 @@ async def attach_frame(event_ids: list[int], frame: bytes | None) -> None:
             for record_id, record_events in by_record.items():
                 record = await db.get(DowntimeRecord, record_id)
                 if record is None:
+                    continue
+                frames = await db.scalar(
+                    select(func.count(distinct(DowntimeEvent.photo_id))).where(
+                        DowntimeEvent.record_id == record_id, DowntimeEvent.photo_id.is_not(None)
+                    )
+                )
+                if int(frames or 0) >= downtime_photos.MAX_TRIGGER_FRAMES_PER_RECORD:
+                    logger.info("Downtime frame of record %s not kept: the record has its frames", record_id)
                     continue
                 caption = _caption(record_events[0])
                 try:
@@ -165,9 +178,16 @@ def may_close(prev_state: str | None, state: str | None, *, reconnected: bool) -
 
 
 async def printing_again(printer_id: int) -> None:
-    """The printer prints again: its open record closes now."""
+    """The printer prints again: its open record closes now — not while it is in the maintenance
+    mode (a test print from its screen ends no downtime; leaving the mode does)."""
+    from sqlalchemy import select
+
+    from backend.app.models.printer import Printer
+
     try:
         async with database.async_session() as db:
+            if await db.scalar(select(Printer.is_active).where(Printer.id == printer_id)) is False:
+                return
             if await downtime_records.close_open(db, printer_id, at=_now()) is not None:
                 await db.commit()
     except Exception:  # noqa: BLE001

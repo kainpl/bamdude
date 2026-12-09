@@ -212,9 +212,9 @@ export function SparePartsPage() {
                       <td className="px-4 py-3 text-bambu-gray">
                         {item.universal ? <span className="text-bambu-green">{t('spareParts.items.universal')}</span> : item.models.join(', ')}
                       </td>
-                      <td className="px-4 py-3 text-bambu-gray">{item.part_number ?? '-'}</td>
-                      <td className="px-4 py-3 text-bambu-gray">{item.shelf_location ?? '-'}</td>
-                      <td className="px-4 py-3 text-bambu-gray tabular-nums">{item.min_quantity ?? '-'}</td>
+                      <td className="px-4 py-3 text-bambu-gray">{item.part_number ?? '–'}</td>
+                      <td className="px-4 py-3 text-bambu-gray">{item.shelf_location ?? '–'}</td>
+                      <td className="px-4 py-3 text-bambu-gray tabular-nums">{item.min_quantity ?? '–'}</td>
                       <td className="px-4 py-3 text-right">
                         {item.purchase_url && (
                           <a
