@@ -1,7 +1,7 @@
 import type { Permission } from '../../api/client';
 
-/** A badge a sidebar child may carry; the number comes from `useWorkshopBadges`. */
-export type NavBadgeKind = 'activeOrders' | 'draftProducts' | 'stockBelowMin';
+/** A badge a sidebar child may carry; the number comes from `useWorkshopBadges` or `useDowntimeSummary`. */
+export type NavBadgeKind = 'activeOrders' | 'draftProducts' | 'stockBelowMin' | 'recordsWithoutCause';
 
 /**
  * A child of a sidebar item (spec workshop-nav, rule 1). No icon of its own;

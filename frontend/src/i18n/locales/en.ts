@@ -752,7 +752,15 @@ export default {
     maintenance: 'Maintenance',
     firmware: 'Firmware',
     projects: 'Projects',
-    badge: { activeOrders: 'Active orders', draftProducts: 'Draft products', stockBelowMin: 'Positions below minimum' },
+    badge: {
+      activeOrders: 'Active orders',
+      draftProducts: 'Draft products',
+      stockBelowMin: 'Positions below minimum',
+      recordsWithoutCause: 'Closed downtime records without a cause',
+    },
+    maintenanceOverview: 'Overview',
+    downtime: 'Downtime and repairs',
+    spareParts: 'Spare parts',
     inventory: 'Filament',
     files: 'File Manager',
     makerworld: 'MakerWorld',
@@ -3291,6 +3299,10 @@ export default {
     confirmReset: {
       label: 'Show the reset confirmation dialog',
       description: 'Before a task is reset, ask for confirmation and an optional comment. Off: Reset resets the task at once and its history entry has no comment. Applies to everyone on this farm.',
+    },
+    extendedMaintenance: {
+      label: 'Extended maintenance',
+      description: 'Keep a journal of printer downtime and repairs and a spare-parts catalog, under Maintenance in the menu. Switching it off hides them and keeps their records. Applies to everyone on this farm.',
     },
     performDialog: {
       title: 'Reset maintenance',
@@ -13877,6 +13889,7 @@ export default {
       smartPlugs: 'Smart Plugs',
       camera: 'Camera',
       maintenance: 'Maintenance',
+      spareParts: 'Spare Parts',
       kProfiles: 'K-Profiles',
       notifications: 'Notifications',
       notificationTemplates: 'Notification Templates',

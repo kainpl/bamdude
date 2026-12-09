@@ -22,6 +22,7 @@ import { useColorCatalogVersion } from '../hooks/useColorCatalogVersion';
 import { useUnknownTagPrompt } from '../hooks/useUnknownTagPrompt';
 import { useInboxUnreadCount } from '../hooks/useInboxUnreadCount';
 import { useWorkshopBadges } from '../hooks/useWorkshopBadges';
+import { useDowntimeSummary } from '../hooks/useDowntimeSummary';
 import { NavParentItem } from './sidebar/NavParentItem';
 import type { NavChild } from './sidebar/navChildren';
 import { UnknownSpoolModal } from './UnknownSpoolModal';
@@ -84,6 +85,7 @@ export const defaultNavItems: NavItem[] = [
   { id: 'inventory', to: '/inventory', icon: Disc3, labelKey: 'nav.inventory', group: 'resources' },
   { id: 'profiles', to: '/profiles', icon: Cloud, labelKey: 'nav.profiles', group: 'resources' },
   // Care — long-term printer health
+  // With «Extended maintenance» on it gains MAINTENANCE_CHILDREN (same id and `to`); off, one link.
   { id: 'maintenance', to: '/maintenance', icon: Wrench, labelKey: 'nav.maintenance', group: 'care' },
   { id: 'firmware', to: '/firmware', icon: Cpu, labelKey: 'nav.firmware', group: 'care' },
   // System — account-level configuration
@@ -91,6 +93,24 @@ export const defaultNavItems: NavItem[] = [
   { id: 'system', to: '/system', icon: Info, labelKey: 'nav.system', group: 'system' },
   { id: 'settings', to: '/settings', icon: Settings, labelKey: 'nav.settings', group: 'system' },
 ];
+
+// Maintenance's second level while the farm keeps the downtime journal (spec maintenance-downtime §4).
+const MAINTENANCE_CHILDREN: NavChild[] = [
+  { id: 'overview', to: '/maintenance', labelKey: 'nav.maintenanceOverview', match: /^\/maintenance\/?$/ },
+  { id: 'downtime', to: '/maintenance/downtime', labelKey: 'nav.downtime', match: /^\/maintenance\/downtime(\/|$)/, badge: 'recordsWithoutCause', permission: 'maintenance:read' },
+  { id: 'spareParts', to: '/maintenance/spare-parts', labelKey: 'nav.spareParts', match: /^\/maintenance\/spare-parts(\/|$)/, permission: 'spare_parts:read' },
+];
+
+// The state dot a sidebar entry carries at its right edge (the queue, Maintenance, Printers).
+function NavAttentionDot({ id, severity, title, stale }: { id: string; severity: 'error' | 'paused'; title: string; stale: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <span
+      data-testid={`nav-attention-${id}`} role="img" aria-label={title}
+      data-hint={`${title}${stale ? ` · ${t('queueOperator.stale')}` : ''}`}
+      className={`block h-2.5 w-2.5 rounded-full ${severity === 'error' ? 'bg-red-500' : 'bg-yellow-500'}`} />
+  );
+}
 
 // One-shot legacy default order (pre-grouping cycle). If localStorage
 // still carries this exact array, the user never reordered the sidebar
@@ -372,10 +392,17 @@ export function Layout() {
   const canSeeWorkshopBadges =
     !authEnabled || hasPermission('orders:read') || hasPermission('products:read') || hasPermission('stock:read');
   const { data: navBadges } = useWorkshopBadges(canSeeWorkshopBadges);
+  // «Extended maintenance»: Maintenance gets its second level, and the journal's count is asked
+  // only while the farm keeps it and the caller may read it.
+  const extendedMaintenance = settings?.extended_maintenance_enabled === true;
+  const { data: downtimeSummary } = useDowntimeSummary(
+    extendedMaintenance && (!authEnabled || hasPermission('maintenance:read')),
+  );
   const workshopBadges = {
     activeOrders: navBadges?.active_orders ?? 0,
     draftProducts: navBadges?.draft_products ?? 0,
     stockBelowMin: navBadges?.stock_below_min ?? 0,
+    recordsWithoutCause: downtimeSummary?.without_cause ?? 0,
   };
 
   // Check if any printer with pending queue items needs plate clearing
@@ -418,7 +445,13 @@ export function Layout() {
   }, [debugLoggingState?.enabled, debugLoggingState?.enabled_at]);
 
   // Build the unified sidebar items list - memoized to prevent re-renders
-  const navItemsMap = useMemo(() => new Map(defaultNavItems.map(item => [item.id, item])), []);
+  const navItemsMap = useMemo(
+    () => new Map(defaultNavItems.map(item => [
+      item.id,
+      item.id === 'maintenance' && extendedMaintenance ? { ...item, children: MAINTENANCE_CHILDREN } : item,
+    ])),
+    [extendedMaintenance],
+  );
   const extLinksMap = useMemo(() => new Map((externalLinks || []).map(link => [`ext-${link.id}`, link])), [externalLinks]);
 
   // Compute the ordered sidebar: include stored order + any new items
@@ -1096,6 +1129,10 @@ export function Layout() {
                 if (!navItem) return null;
 
                 if (navItem.children) {
+                  // Maintenance keeps its tasks-due dot when it has children (Extended maintenance).
+                  const parentSeverity = id === 'maintenance'
+                    ? maintenanceAttention.data?.total_due ? 'error' : maintenanceAttention.data?.total_warning ? 'paused' : 'none'
+                    : 'none';
                   return (
                     <Fragment key={id}>
                       {groupHeader}
@@ -1114,6 +1151,14 @@ export function Layout() {
                         showGrip={sidebarExpanded && !isSidebarCompact}
                         badges={workshopBadges}
                         liProps={dragPropsFor(id)}
+                        attention={parentSeverity === 'none' ? undefined : (
+                          <NavAttentionDot
+                            id={id}
+                            severity={parentSeverity}
+                            title={t(parentSeverity === 'error' ? 'queueOperator.maintenanceDue' : 'queueOperator.maintenanceWarning')}
+                            stale={maintenanceAttention.isError}
+                          />
+                        )}
                       />
                     </Fragment>
                   );
@@ -1168,10 +1213,9 @@ export function Layout() {
                       </div>
                       {(isSidebarCompact || sidebarExpanded) && <span className="min-w-0 flex-1 truncate">{t(labelKey)}</span>}
                       <span className="absolute right-1 top-1/2 -translate-y-1/2 flex w-2.5 shrink-0 justify-center" data-nav-attention-slot>
-                        {(severity === 'error' || severity === 'paused') && <span
-                          data-testid={`nav-attention-${id}`} role="img" aria-label={dotTitle}
-                          data-hint={`${dotTitle}${stale ? ` · ${t('queueOperator.stale')}` : ''}`}
-                          className={`block h-2.5 w-2.5 rounded-full ${severity === 'error' ? 'bg-red-500' : 'bg-yellow-500'}`} />}
+                        {(severity === 'error' || severity === 'paused') && (
+                          <NavAttentionDot id={id} severity={severity} title={dotTitle} stale={!!stale} />
+                        )}
                       </span>
                     </NavLink>
                   </li>

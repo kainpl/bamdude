@@ -17,6 +17,8 @@ export interface NavParentItemProps {
   badges: Partial<Record<NavBadgeKind, number>>;
   /** Drag handlers and the drop-indicator class from Layout — the parent drags as one entry. */
   liProps: LiHTMLAttributes<HTMLLIElement>;
+  /** The parent's own state dot (Maintenance: tasks due); shown open or folded, before the count dot. */
+  attention?: ReactNode;
 }
 
 /** The flyout's distance from the window edge when it has to be pushed up. */
@@ -96,6 +98,7 @@ function RailParent({
   activeId,
   hasCount,
   dot,
+  attention,
 }: {
   item: NavParentItemProps['item'];
   badges: NavParentItemProps['badges'];
@@ -103,6 +106,7 @@ function RailParent({
   activeId: string | null;
   hasCount: boolean;
   dot: ReactNode;
+  attention?: ReactNode;
 }) {
   const { t } = useTranslation();
   const { pathname } = useLocation();
@@ -226,7 +230,7 @@ function RailParent({
           <Icon className="w-5 h-5 flex-shrink-0" />
 
         </span>
-        <span className="absolute right-1 top-1/2 -translate-y-1/2 flex w-2.5 justify-center" data-nav-attention-slot>{hasCount && dot}</span>
+        <span className="absolute right-1 top-1/2 -translate-y-1/2 flex w-2.5 justify-center" data-nav-attention-slot>{attention ?? (hasCount && dot)}</span>
       </button>
       {open &&
         createPortal(
@@ -279,7 +283,7 @@ function RailParent({
  * toggle over its children on a dashed guide line. Rail: an icon button whose
  * children open in a flyout. The parent drags as one entry (`liProps`).
  */
-export function NavParentItem({ item, expanded, showGrip, badges, liProps }: NavParentItemProps) {
+export function NavParentItem({ item, expanded, showGrip, badges, liProps, attention }: NavParentItemProps) {
   const { t } = useTranslation();
   const { pathname } = useLocation();
   const [open, setOpen] = useNavOpenState(item.id);
@@ -296,7 +300,17 @@ export function NavParentItem({ item, expanded, showGrip, badges, liProps }: Nav
   );
 
   if (!expanded) {
-    return <RailParent item={item} badges={badges} liProps={liProps} activeId={activeId} hasCount={hasCount} dot={dot} />;
+    return (
+      <RailParent
+        item={item}
+        badges={badges}
+        liProps={liProps}
+        activeId={activeId}
+        hasCount={hasCount}
+        dot={dot}
+        attention={attention}
+      />
+    );
   }
 
   const folded = !open;
@@ -325,7 +339,7 @@ export function NavParentItem({ item, expanded, showGrip, badges, liProps }: Nav
         </span>
         <span className="min-w-0 flex-1 truncate text-left">{t(item.labelKey)}</span>
         {open ? <ChevronUp className="w-4 h-4 shrink-0" aria-hidden /> : <ChevronDown className="w-4 h-4 shrink-0" aria-hidden />}
-        <span className="absolute right-1 top-1/2 -translate-y-1/2 flex w-2.5 justify-center" data-nav-attention-slot>{folded && hasCount && dot}</span>
+        <span className="absolute right-1 top-1/2 -translate-y-1/2 flex w-2.5 justify-center" data-nav-attention-slot>{attention ?? (folded && hasCount && dot)}</span>
       </button>
       {open && (
         <ul className="mt-1 mb-0.5 ml-[1.6rem] pl-3 border-l border-dashed border-bambu-gray/40 space-y-0.5">

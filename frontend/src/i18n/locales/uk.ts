@@ -764,7 +764,15 @@ export default {
     maintenance: 'Обслуговування',
     firmware: 'Прошивка',
     projects: 'Проєкти',
-    badge: { activeOrders: 'Активні замовлення', draftProducts: 'Чернетки виробів', stockBelowMin: 'Позиції нижче мінімуму' },
+    badge: {
+      activeOrders: 'Активні замовлення',
+      draftProducts: 'Чернетки виробів',
+      stockBelowMin: 'Позиції нижче мінімуму',
+      recordsWithoutCause: 'Закриті записи простою без причини',
+    },
+    maintenanceOverview: 'Огляд ТО',
+    downtime: 'Простої та ремонти',
+    spareParts: 'Склад запчастин',
     inventory: 'Філамент',
     files: 'Файли',
     makerworld: 'MakerWorld',
@@ -3331,6 +3339,10 @@ export default {
     confirmReset: {
       label: 'Показувати діалог підтвердження скидання',
       description: 'Перед скиданням задачі питати підтвердження і необовʼязковий коментар. Вимкнено – «Скинути» скидає задачу одразу, а запис в історії лишається без коментаря. Діє для всіх на цій фермі.',
+    },
+    extendedMaintenance: {
+      label: 'Розширене обслуговування',
+      description: 'Вести журнал простоїв і ремонтів принтерів та каталог запчастин – у меню під «Обслуговуванням». Вимкнення ховає їх, записи лишаються. Діє для всіх на цій фермі.',
     },
     performDialog: {
       title: 'Скинути обслуговування',
@@ -14154,6 +14166,7 @@ export default {
       smartPlugs: 'Розумні розетки',
       camera: 'Камера',
       maintenance: 'Обслуговування',
+      spareParts: 'Запчастини',
       kProfiles: 'K-Профілі',
       notifications: 'Сповіщення',
       notificationTemplates: 'Шаблони сповіщень',

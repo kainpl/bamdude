@@ -540,6 +540,8 @@ function SettingsSection({
   onRemoveItem,
   confirmReset,
   onConfirmResetChange,
+  extendedMaintenance,
+  onExtendedMaintenanceChange,
   hasPermission,
   t,
 }: {
@@ -556,6 +558,8 @@ function SettingsSection({
   onRemoveItem: (itemId: number) => void;
   confirmReset: boolean;
   onConfirmResetChange: (confirm: boolean) => void;
+  extendedMaintenance: boolean;
+  onExtendedMaintenanceChange: (on: boolean) => void;
   hasPermission: (permission: Permission) => boolean;
   t: TFunction;
 }) {
@@ -705,6 +709,24 @@ function SettingsSection({
               onChange={onConfirmResetChange}
               disabled={!canChangeSettings}
               label={t('maintenance.confirmReset.label')}
+            />
+          </span>
+        </CardContent>
+      </Card>
+
+      {/* «Extended maintenance»: the downtime journal and the spare-parts catalog (a setting too). */}
+      <Card>
+        <CardContent className="py-4 flex items-start justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium text-white">{t('maintenance.extendedMaintenance.label')}</p>
+            <p className="text-xs text-bambu-gray mt-1">{t('maintenance.extendedMaintenance.description')}</p>
+          </div>
+          <span data-hint={canChangeSettings ? undefined : t('settings.toast.noPermissionUpdate')}>
+            <Toggle
+              checked={extendedMaintenance}
+              onChange={onExtendedMaintenanceChange}
+              disabled={!canChangeSettings}
+              label={t('maintenance.extendedMaintenance.label')}
             />
           </span>
         </CardContent>
@@ -1648,12 +1670,26 @@ export function MaintenancePage() {
     queryFn: api.getUiPreferences,
   });
   const confirmReset = uiPreferences?.maintenance_confirm_reset !== false;
+  const extendedMaintenance = uiPreferences?.extended_maintenance_enabled === true;
 
   const confirmResetMutation = useMutation({
     mutationFn: (confirm: boolean) => api.updateSettings({ maintenance_confirm_reset: confirm }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ui-preferences'] });
       queryClient.invalidateQueries({ queryKey: ['settings'] });
+    },
+    onError: (error: Error) => {
+      showToast(error.message, 'error');
+    },
+  });
+
+  // The journal and the catalog appear and go with it: the menu, their routes and the badge read it.
+  const extendedMaintenanceMutation = useMutation({
+    mutationFn: (on: boolean) => api.updateSettings({ extended_maintenance_enabled: on }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['ui-preferences'] });
+      queryClient.invalidateQueries({ queryKey: ['settings'] });
+      queryClient.invalidateQueries({ queryKey: ['downtime'] });
     },
     onError: (error: Error) => {
       showToast(error.message, 'error');
@@ -2010,6 +2046,10 @@ export function MaintenancePage() {
             onRemoveItem={(itemId) => removeItemMutation.mutate(itemId)}
             confirmReset={confirmResetMutation.isPending ? confirmResetMutation.variables : confirmReset}
             onConfirmResetChange={(confirm) => confirmResetMutation.mutate(confirm)}
+            extendedMaintenance={
+              extendedMaintenanceMutation.isPending ? extendedMaintenanceMutation.variables : extendedMaintenance
+            }
+            onExtendedMaintenanceChange={(on) => extendedMaintenanceMutation.mutate(on)}
             hasPermission={hasPermission}
             t={t}
           />

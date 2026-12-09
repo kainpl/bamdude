@@ -58,6 +58,7 @@ const CATEGORY_KEYS: Record<string, string> = {
   'Smart Plugs': 'smartPlugs',
   'Camera': 'camera',
   'Maintenance': 'maintenance',
+  'Spare Parts': 'spareParts',
   'K-Profiles': 'kProfiles',
   'Notifications': 'notifications',
   'External Links': 'externalLinks',

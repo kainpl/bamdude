@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { WorkingPlanNavigationProvider } from './components/projects/WorkingPlanNavigationGuard';
 import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, useLocation } from 'react-router';
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { LoadingBlock } from './components/LoadingBlock';
 import { api } from './api/client';
@@ -14,6 +14,9 @@ import { StatsPage } from './pages/StatsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ProfilesPage } from './pages/ProfilesPage';
 import { MaintenancePage } from './pages/MaintenancePage';
+import { DowntimePage } from './pages/DowntimePage';
+import { DowntimeRecordPage } from './pages/DowntimeRecordPage';
+import { SparePartsPage } from './pages/SparePartsPage';
 import { OrdersPage } from './pages/orders/OrdersPage';
 import { ProductsPage } from './pages/products/ProductsPage';
 import { ProductPage } from './pages/products/ProductPage';
@@ -164,6 +167,28 @@ function PermissionRoute({ permission, children }: { permission: string | string
   return <>{children}</>;
 }
 
+/** The pages of «Extended maintenance»: by their read, and only while the farm keeps the journal —
+ *  switched off they send the caller to the overview (the API answers 404 then). */
+function ExtendedMaintenanceRoute({ permission, children }: { permission: string; children: React.ReactNode }) {
+  return (
+    <PermissionRoute permission={permission}>
+      <ExtendedMaintenanceGate>{children}</ExtendedMaintenanceGate>
+    </PermissionRoute>
+  );
+}
+
+function ExtendedMaintenanceGate({ children }: { children: React.ReactNode }) {
+  const { t } = useTranslation();
+  const { data, isLoading } = useQuery({
+    queryKey: ['ui-preferences'],
+    queryFn: api.getUiPreferences,
+    staleTime: 5 * 60 * 1000,
+  });
+  if (isLoading) return <LoadingBlock label={t('common.loading')} className="min-h-[50vh] text-bambu-gray" />;
+  if (data?.extended_maintenance_enabled !== true) return <Navigate to="/maintenance" replace />;
+  return <>{children}</>;
+}
+
 function SetupRoute({ children }: { children: React.ReactNode }) {
   const { loading, requiresSetup } = useAuth();
   const { t } = useTranslation();
@@ -264,6 +289,9 @@ export function AppRoutes() {
           <Route path="stats" element={<StatsPage />} />
           <Route path="profiles" element={<ProfilesPage />} />
           <Route path="maintenance" element={<MaintenancePage />} />
+          <Route path="maintenance/downtime" element={<ExtendedMaintenanceRoute permission="maintenance:read"><DowntimePage /></ExtendedMaintenanceRoute>} />
+          <Route path="maintenance/downtime/:recordId" element={<ExtendedMaintenanceRoute permission="maintenance:read"><DowntimeRecordPage /></ExtendedMaintenanceRoute>} />
+          <Route path="maintenance/spare-parts" element={<ExtendedMaintenanceRoute permission="spare_parts:read"><SparePartsPage /></ExtendedMaintenanceRoute>} />
           {/* The Workshop by its four reads (WS-13 E13 O13); a dispatch note by any of
               the three domains it belongs to — the server decides the rest (O25). */}
           <Route path="projects" element={<PermissionRoute permission="orders:read"><OrdersPage /></PermissionRoute>} />

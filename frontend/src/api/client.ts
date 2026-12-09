@@ -5535,6 +5535,8 @@ export interface AppSettings {
   device_labels_enabled: boolean;
   /** A maintenance reset asks first and takes an optional comment (on by default). Off: it resets at once, no comment. */
   maintenance_confirm_reset: boolean;
+  /** «Extended maintenance»: the downtime journal and the spare-parts catalog, a second level under Maintenance (off by default). */
+  extended_maintenance_enabled: boolean;
   zigbee_transport: string;
   zigbee_path: string;
   check_updates: boolean;
@@ -10281,6 +10283,252 @@ export interface MaintenanceSummary {
   }>;
 }
 
+// -- Extended maintenance: the downtime journal and the spare-parts catalog --
+// Every route answers 404 `extended_maintenance_off` while the farm keeps no journal.
+
+/** A cause's category (backend `schemas/downtime.CauseCategory`). */
+export type DowntimeCauseCategory =
+  | 'hotend' | 'extruder' | 'motion' | 'bed' | 'ams' | 'electrics' | 'firmware' | 'operator' | 'planned' | 'other';
+
+/** What opened a record or joined it. */
+export type DowntimeEventKind = 'hms' | 'print_failed' | 'ai_detection' | 'maintenance_mode' | 'offline';
+
+export interface DowntimeCause {
+  id: number;
+  /** A seeded cause's stable code; null for the farm's own. */
+  cause_code: string | null;
+  /** In the system language: a seeded cause by its code while it keeps the seeded name. */
+  name: string;
+  category: DowntimeCauseCategory;
+  planned: boolean;
+  sort_order: number;
+  is_archived: boolean;
+}
+
+/** A row of the journal. Times are naive UTC, as the maintenance history. */
+export interface DowntimeRecord {
+  id: number;
+  /** null once the printer is deleted; `printer_name` is the name it had. */
+  printer_id: number | null;
+  printer_name: string;
+  state: 'open' | 'closed';
+  started_at: string;
+  ended_at: string | null;
+  /** What the triggers saw, kept when a person corrects the times. */
+  auto_started_at: string | null;
+  auto_ended_at: string | null;
+  duration_seconds: number | null;
+  hours_at_start: number | null;
+  hours_at_end: number | null;
+  cause_id: number | null;
+  cause_name: string | null;
+  cause_category: DowntimeCauseCategory | null;
+  description: string | null;
+  not_downtime: boolean;
+  /** 'system' (a trigger) or 'user'. */
+  opened_by: string;
+  opened_by_user_id: number | null;
+  handled_by_user_id: number | null;
+  handled_by_chat_id: number | null;
+  handled_by_name: string | null;
+  /** The kinds of its events, first seen first. */
+  event_kinds: DowntimeEventKind[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DowntimeEvent {
+  id: number;
+  kind: DowntimeEventKind;
+  occurred_at: string;
+  hms_code: string | null;
+  hms_text: string | null;
+  archive_id: number | null;
+  print_name: string | null;
+  detector: string | null;
+  /** The frame the alert carried, as a photo of the record. */
+  photo_id: number | null;
+}
+
+/** A maintenance task done from the record (its history entry). */
+export interface DowntimeTask {
+  id: number;
+  printer_maintenance_id: number | null;
+  maintenance_type_name: string | null;
+  performed_at: string;
+  hours_at_maintenance: number;
+  performed_by_name: string | null;
+  notes: string | null;
+}
+
+/** A spare part used in the repair (stage A: no stock moves, no money). */
+export interface DowntimeUsedPart {
+  id: number;
+  item_id: number;
+  item_name: string;
+  unit: string;
+  quantity: number;
+  note: string | null;
+  created_at: string;
+}
+
+export interface DowntimePhoto {
+  id: number;
+  record_id: number;
+  original_name: string | null;
+  caption: string | null;
+  width: number;
+  height: number;
+  size_bytes: number;
+  uploaded_by_user_id: number | null;
+  created_at: string;
+}
+
+export interface DowntimeRecordDetail extends DowntimeRecord {
+  printer_model: string | null;
+  events: DowntimeEvent[];
+  tasks: DowntimeTask[];
+  parts: DowntimeUsedPart[];
+  photos: DowntimePhoto[];
+}
+
+export interface DowntimeRecordPage {
+  items: DowntimeRecord[];
+  total: number;
+}
+
+/** The menu's badge: records open now, and closed ones still without a cause — in the caller's scope. */
+export interface DowntimeSummary {
+  open: number;
+  without_cause: number;
+}
+
+export interface DowntimeRecordQuery {
+  printer_id?: number;
+  state?: 'open' | 'closed' | 'all';
+  without_cause?: boolean;
+  include_dismissed?: boolean;
+  since?: string;
+  until?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface DowntimeRecordCreate {
+  printer_id: number;
+  started_at: string;
+  ended_at?: string | null;
+  cause_id?: number | null;
+  description?: string | null;
+}
+
+/** Only what is sent changes; an open record's end is set by closing it. */
+export interface DowntimeRecordUpdate {
+  started_at?: string;
+  ended_at?: string;
+  cause_id?: number | null;
+  description?: string | null;
+}
+
+export interface DowntimeHmsExclusion {
+  id: number;
+  /** 8 or 16 hex digits; `?` stands for any digit. */
+  pattern: string;
+  note: string | null;
+  seeded: boolean;
+  created_at: string;
+}
+
+export interface SparePartCharacteristic {
+  id: number;
+  group_id: number;
+  name: string;
+  numeric: boolean;
+  position: number;
+}
+
+export interface SparePartGroup {
+  id: number;
+  name: string;
+  unit: string;
+  /** A part that is installed in a printer (a hotend) rather than used up. */
+  installable: boolean;
+  is_archived: boolean;
+  item_count: number;
+  characteristics: SparePartCharacteristic[];
+}
+
+export interface SparePartItem {
+  id: number;
+  group_id: number;
+  group_name: string;
+  unit: string;
+  installable: boolean;
+  /** Group, manufacturer and values, as the server composes it. */
+  name: string;
+  manufacturer: string;
+  values: Array<{ characteristic_id: number; characteristic_name: string; value: string }>;
+  /** The printer models it fits; empty = universal. */
+  models: string[];
+  universal: boolean;
+  /** Fits the printer model the list was asked for. */
+  compatible: boolean;
+  part_number: string | null;
+  purchase_url: string | null;
+  shelf_location: string | null;
+  min_quantity: number | null;
+  note: string | null;
+  is_archived: boolean;
+}
+
+export interface SparePartGroupCreate {
+  name: string;
+  unit?: string;
+  installable?: boolean;
+  characteristics?: Array<{ name: string; numeric?: boolean }>;
+}
+
+export interface SparePartGroupUpdate {
+  name?: string;
+  unit?: string;
+  installable?: boolean;
+  is_archived?: boolean;
+}
+
+export interface SparePartCharacteristicUpdate {
+  name?: string;
+  numeric?: boolean;
+  position?: number;
+}
+
+export interface SparePartItemCreate {
+  group_id: number;
+  manufacturer?: string;
+  /** Characteristic id → value; an empty value is no value. */
+  values?: Record<number, string>;
+  models?: string[] | null;
+}
+
+/** `values` replaces the named ones (an empty one removes it); `models: []` makes it universal. */
+export interface SparePartItemUpdate {
+  manufacturer?: string;
+  values?: Record<number, string>;
+  models?: string[];
+  part_number?: string | null;
+  purchase_url?: string | null;
+  shelf_location?: string | null;
+  min_quantity?: number | null;
+  note?: string | null;
+  is_archived?: boolean;
+}
+
+export interface SparePartItemQuery {
+  group_id?: number;
+  printer_model?: string;
+  q?: string;
+  include_archived?: boolean;
+}
+
 // External Links (sidebar)
 export type ExternalLinkNavGroup = 'operations' | 'workshop' | 'resources' | 'care' | 'system' | 'external';
 
@@ -14955,6 +15203,140 @@ export const api = {
     request<{ status: string }>(`/maintenance/items/${itemId}`, {
       method: 'DELETE',
     }),
+
+  // -- Extended maintenance: the downtime journal --
+  getDowntimeRecords: (query: DowntimeRecordQuery = {}) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+    }
+    const qs = params.toString();
+    return request<DowntimeRecordPage>(`/downtime/records${qs ? `?${qs}` : ''}`);
+  },
+  getDowntimeSummary: () => request<DowntimeSummary>('/downtime/summary'),
+  getDowntimeRecord: (recordId: number) => request<DowntimeRecordDetail>(`/downtime/records/${recordId}`),
+  /** A person's record: open (no `ended_at`) or backdated and closed. 409 `record_already_open` beside an open one. */
+  createDowntimeRecord: (data: DowntimeRecordCreate) =>
+    request<DowntimeRecordDetail>('/downtime/records', { method: 'POST', body: JSON.stringify(data) }),
+  updateDowntimeRecord: (recordId: number, data: DowntimeRecordUpdate) =>
+    request<DowntimeRecordDetail>(`/downtime/records/${recordId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  /** Close now, or at the moment named. */
+  closeDowntimeRecord: (recordId: number, endedAt?: string | null) =>
+    request<DowntimeRecordDetail>(`/downtime/records/${recordId}/close`, {
+      method: 'POST',
+      body: JSON.stringify({ ended_at: endedAt ?? null }),
+    }),
+  /** Mark (or unmark) «not a downtime»; `excludeHms` also puts its HMS code on the farm's list. */
+  markNotDowntime: (recordId: number, value: boolean, excludeHms = false) =>
+    request<{ record: DowntimeRecordDetail; excluded_pattern: string | null }>(
+      `/downtime/records/${recordId}/not-downtime`,
+      { method: 'POST', body: JSON.stringify({ value, exclude_hms: excludeHms }) },
+    ),
+  /** One cause for several records, all or nothing. */
+  setDowntimeCauseBulk: (recordIds: number[], causeId: number, description?: string | null) =>
+    request<{ updated: number }>('/downtime/records/bulk-cause', {
+      method: 'POST',
+      body: JSON.stringify({ record_ids: recordIds, cause_id: causeId, description: description ?? null }),
+    }),
+  /** Tick maintenance tasks done from the record (each is a reset, recorded against the record). */
+  completeDowntimeTasks: (recordId: number, itemIds: number[]) =>
+    request<DowntimeRecordDetail>(`/downtime/records/${recordId}/tasks`, {
+      method: 'POST',
+      body: JSON.stringify({ item_ids: itemIds }),
+    }),
+  addDowntimeUsedPart: (recordId: number, data: { item_id: number; quantity: number; note?: string | null }) =>
+    request<DowntimeRecordDetail>(`/downtime/records/${recordId}/parts`, { method: 'POST', body: JSON.stringify(data) }),
+  removeDowntimeUsedPart: (recordId: number, partId: number) =>
+    request<DowntimeRecordDetail>(`/downtime/records/${recordId}/parts/${partId}`, { method: 'DELETE' }),
+  deleteDowntimeRecord: (recordId: number) =>
+    request<{ deleted: number }>(`/downtime/records/${recordId}`, { method: 'DELETE' }),
+  /** One photo per request (PNG, JPEG or WebP); saved again without its metadata. */
+  uploadDowntimePhoto: (recordId: number, file: File, caption?: string | null) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (caption) formData.append('caption', caption);
+    return sendForm<DowntimePhoto>(`/downtime/records/${recordId}/photos`, formData);
+  },
+  updateDowntimePhoto: (recordId: number, photoId: number, caption: string | null) =>
+    request<DowntimePhoto>(`/downtime/records/${recordId}/photos/${photoId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ caption }),
+    }),
+  deleteDowntimePhoto: (recordId: number, photoId: number) =>
+    request<{ deleted: number }>(`/downtime/records/${recordId}/photos/${photoId}`, { method: 'DELETE' }),
+  /** A photo full size, and its small copy — `<img>` URLs, so they carry the media token. */
+  getDowntimePhotoUrl: (recordId: number, photoId: number) =>
+    withMediaToken(`${API_BASE}/downtime/records/${recordId}/photos/${photoId}/image`),
+  getDowntimePhotoThumbnailUrl: (recordId: number, photoId: number) =>
+    withMediaToken(`${API_BASE}/downtime/records/${recordId}/photos/${photoId}/thumbnail`),
+  /** The causes; the editor asks the archived ones too. */
+  getDowntimeCauses: (includeArchived = false) =>
+    request<DowntimeCause[]>(`/downtime/causes${includeArchived ? '?include_archived=true' : ''}`),
+  createDowntimeCause: (data: { name: string; category: DowntimeCauseCategory; planned?: boolean; sort_order?: number }) =>
+    request<DowntimeCause>('/downtime/causes', { method: 'POST', body: JSON.stringify(data) }),
+  updateDowntimeCause: (
+    causeId: number,
+    data: { name?: string; category?: DowntimeCauseCategory; planned?: boolean; sort_order?: number; is_archived?: boolean },
+  ) => request<DowntimeCause>(`/downtime/causes/${causeId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  getDowntimeHmsExclusions: () => request<DowntimeHmsExclusion[]>('/downtime/hms-exclusions'),
+  /** 409 `pattern_exists` when the code is already on the list. */
+  addDowntimeHmsExclusion: (pattern: string, note?: string | null) =>
+    request<DowntimeHmsExclusion>('/downtime/hms-exclusions', {
+      method: 'POST',
+      body: JSON.stringify({ pattern, note: note ?? null }),
+    }),
+  removeDowntimeHmsExclusion: (exclusionId: number) =>
+    request<{ deleted: number }>(`/downtime/hms-exclusions/${exclusionId}`, { method: 'DELETE' }),
+
+  // -- Extended maintenance: the spare-parts catalog --
+  getSparePartGroups: (includeArchived = false) =>
+    request<SparePartGroup[]>(`/spare-parts/groups${includeArchived ? '?include_archived=true' : ''}`),
+  createSparePartGroup: (data: SparePartGroupCreate) =>
+    request<SparePartGroup>('/spare-parts/groups', { method: 'POST', body: JSON.stringify(data) }),
+  updateSparePartGroup: (groupId: number, data: SparePartGroupUpdate) =>
+    request<SparePartGroup>(`/spare-parts/groups/${groupId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  addSparePartCharacteristic: (groupId: number, data: { name: string; numeric?: boolean }) =>
+    request<SparePartCharacteristic>(`/spare-parts/groups/${groupId}/characteristics`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateSparePartCharacteristic: (characteristicId: number, data: SparePartCharacteristicUpdate) =>
+    request<SparePartCharacteristic>(`/spare-parts/characteristics/${characteristicId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  /** 409 `characteristic_in_use` while the catalog has values for it. */
+  removeSparePartCharacteristic: (characteristicId: number) =>
+    request<{ deleted: number }>(`/spare-parts/characteristics/${characteristicId}`, { method: 'DELETE' }),
+  getSparePartItems: (query: SparePartItemQuery = {}) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+    }
+    const qs = params.toString();
+    return request<SparePartItem[]>(`/spare-parts/items${qs ? `?${qs}` : ''}`);
+  },
+  /** The item these values name: the one already in the catalog (`created` false), or a new one. */
+  findOrCreateSparePart: (data: SparePartItemCreate) =>
+    request<{ item: SparePartItem; created: boolean }>('/spare-parts/items', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  /** 409 `item_identity_taken` (with `item_id`) when another item already has these values. */
+  updateSparePart: (itemId: number, data: SparePartItemUpdate) =>
+    request<SparePartItem>(`/spare-parts/items/${itemId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  getSparePartValueSuggestions: (characteristicId: number, q?: string) => {
+    const params = new URLSearchParams({ characteristic_id: String(characteristicId) });
+    if (q) params.set('q', q);
+    return request<string[]>(`/spare-parts/suggestions/values?${params}`);
+  },
+  getSparePartManufacturerSuggestions: (groupId?: number, q?: string) => {
+    const params = new URLSearchParams();
+    if (groupId !== undefined) params.set('group_id', String(groupId));
+    if (q) params.set('q', q);
+    const qs = params.toString();
+    return request<string[]>(`/spare-parts/suggestions/manufacturers${qs ? `?${qs}` : ''}`);
+  },
 
   // WebSocket connection token (GHSA-r2qv follow-up). Browsers can't send an
   // Authorization header on a WebSocket upgrade, so the SPA mints a short-lived
