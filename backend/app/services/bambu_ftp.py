@@ -32,6 +32,30 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
+# Overall upload deadline (upstream #2529). A flat wall-clock cap punishes big
+# files on slow links rather than catching broken ones: a 96 MB 3MF at the
+# ~75 KB/s an A1 sustains over WiFi legitimately needs ~20 minutes, and an X2D
+# firmware image of 780 MB over FTPS does not fit in 600 s either. The deadline
+# is therefore derived from the file size against a deliberately pessimistic
+# floor rate. It is a backstop, not the failure detector: a link that has
+# actually died is caught within ``socket_timeout`` by the blocking ``sendall``,
+# long before this fires.
+_UPLOAD_FLOOR_BYTES_PER_SEC = 25 * 1024
+_UPLOAD_MIN_TIMEOUT = 600.0
+
+
+def _upload_deadline(local_path: Path | str) -> float:
+    """The upload's overall deadline from its file size (upstream #2529).
+
+    An unstat-able file falls back to the minimum: ``upload_file`` fails on the
+    open() anyway.
+    """
+    try:
+        size = Path(local_path).stat().st_size
+    except OSError:
+        return _UPLOAD_MIN_TIMEOUT
+    return max(_UPLOAD_MIN_TIMEOUT, size / _UPLOAD_FLOOR_BYTES_PER_SEC)
+
 
 @dataclass(frozen=True)
 class FtpFailure:
@@ -42,8 +66,9 @@ class FtpFailure:
     ``storage`` (553 / 552 — the printer's own storage refused), ``not_found``
     (550), ``rejected`` (any other refusal), ``transfer`` (the connection
     dropped mid-file), ``truncated`` (the printer's copy is the wrong size),
-    ``stalled`` (the upload never finished). ``code`` is the reply code where
-    the printer gave one.
+    ``stalled`` (the upload overran its size-derived deadline: the link stayed
+    below the floor rate for the whole transfer, so ``with_ftp_retry`` does not
+    retry it). ``code`` is the reply code where the printer gave one.
     """
 
     kind: str
@@ -1990,7 +2015,7 @@ async def upload_file_async(
     access_code: str,
     local_path: Path,
     remote_path: str,
-    timeout: float = 600.0,
+    timeout: float | None = None,
     progress_callback: Callable[[int, int], None] | None = None,
     socket_timeout: float | None = None,
     printer_model: str | None = None,
@@ -2015,7 +2040,8 @@ async def upload_file_async(
         access_code: Printer access code
         local_path: Local file path to upload
         remote_path: Remote path on printer
-        timeout: Overall operation timeout (asyncio)
+        timeout: Overall deadline. ``None`` (the default) derives it from the
+            file size (``_upload_deadline``); a number is taken as given.
         progress_callback: Optional callback for progress updates
         socket_timeout: FTP socket timeout for slow connections (e.g., A1 printers)
         printer_model: Printer model for A1-specific workarounds
@@ -2023,6 +2049,7 @@ async def upload_file_async(
     is_a1 = printer_model in BambuFTPClient.A1_MODELS if printer_model else False
     if is_a1 and report is None:
         report = UploadReport()
+    deadline = _upload_deadline(local_path) if timeout is None else timeout
 
     def _upload(force_prot_c: bool):
         mode_str = "prot_c" if force_prot_c else "prot_p"
@@ -2032,7 +2059,7 @@ async def upload_file_async(
                 return False
             logger.info(
                 f"FTP connecting to {ip_address} for upload (model={printer_model}, "
-                f"mode={mode_str}, socket_timeout={socket_timeout}s)..."
+                f"mode={mode_str}, socket_timeout={socket_timeout}s, deadline={deadline:.0f}s)..."
             )
             client = BambuFTPClient(
                 ip_address, access_code, timeout=socket_timeout, printer_model=printer_model, force_prot_c=force_prot_c
@@ -2062,9 +2089,12 @@ async def upload_file_async(
 
         A slow upload is never retried on top of itself: the next attempt (with_ftp_retry, or the
         A1 fallback) waits for this thread to end before it opens a session. Slow WiFi commonly
-        overshoots ``timeout`` by 10-30 s without being stuck, so a thread that completes within
+        overshoots the deadline by 10-30 s without being stuck, so a thread that completes within
         the grace window is still a success; one that does not is asked to stop (its sockets are
-        closed) and the attempt fails — its lane is released when the thread really ends.
+        closed) and the attempt fails — its lane is released when the thread really ends. That
+        failure is ``stalled``, which ``with_ftp_retry`` does not retry: the link stayed below the
+        floor rate for the whole transfer, and another attempt would spend another full deadline
+        finding that out again.
         """
         from backend.app.services.farm_startup_guard import track_command_io
 
@@ -2073,24 +2103,29 @@ async def upload_file_async(
                 worker = await printer_file_runtime.start(lane, "upload", _upload(force_prot_c))
                 track_command_io(worker.future)
                 try:
-                    return await printer_file_runtime.wait(worker, timeout)
+                    return await printer_file_runtime.wait(worker, deadline)
                 except LaneTimeout:
-                    grace = max(min(timeout, 30.0), 0.5)
+                    grace = max(min(deadline, 30.0), 0.5)
                     try:
                         result = await printer_file_runtime.wait(worker, grace)
                     except LaneTimeout:
                         worker.request_cancel("timeout")
                         logger.warning(
-                            "FTP upload timed out after %ss (plus %ss grace) for %s", timeout, grace, remote_path
+                            "FTP upload overran its %.0fs deadline (plus %ss grace) for %s; "
+                            "the link sustained less than %s KB/s",
+                            deadline,
+                            grace,
+                            remote_path,
+                            _UPLOAD_FLOOR_BYTES_PER_SEC // 1024,
                         )
                         if report is not None:
-                            report.failure = FtpFailure("stalled", f"not finished after {timeout}s")
+                            report.failure = FtpFailure("stalled", f"not finished within its {deadline:.0f}s deadline")
                         return False
                     if result:
                         logger.info(
-                            "FTP upload outlived its %ss wait for %s, but its thread completed within %ss grace — "
-                            "salvaging",
-                            timeout,
+                            "FTP upload outlived its %.0fs deadline for %s, but its thread completed within %ss "
+                            "grace — salvaging",
+                            deadline,
                             remote_path,
                             grace,
                         )
@@ -2116,8 +2151,9 @@ async def upload_file_async(
     if await _run(False):
         return True
 
-    # A different data protection mode cannot free a control session.
-    if is_a1 and not (report and report.failure and report.failure.kind == "sessions"):
+    # A different data protection mode cannot free a control session, nor speed up a link that
+    # overran the size-derived deadline (upstream #2529 ends the upload there too).
+    if is_a1 and not (report and report.failure and report.failure.kind in ("sessions", "stalled")):
         logger.info("FTP upload failed with prot_p for A1 model, trying prot_c fallback...")
         return await _run(True)
 
@@ -2590,8 +2626,13 @@ async def with_ftp_retry(
 
     Returns:
         Result of the operation, or None if all attempts fail
+
+    An upload whose ``report`` records ``stalled`` is never retried, whatever the caller
+    passes: it overran its size-derived deadline, so a retry would spend another full
+    deadline reaching the same conclusion (upstream #2529).
     """
     last_error = None
+    report = kwargs.get("report")
 
     for attempt in range(max_retries + 1):
         try:
@@ -2604,6 +2645,11 @@ async def with_ftp_retry(
             # Operation returned failure indicator
             if attempt > 0:
                 logger.info("%s attempt %s/%s returned failure", operation_name, attempt + 1, max_retries + 1)
+            if isinstance(report, UploadReport) and report.failure is not None and report.failure.kind == "stalled":
+                logger.warning(
+                    "%s is not retried: the upload overran its deadline (%s)", operation_name, report.failure.detail
+                )
+                return None
         except Exception as e:
             if non_retry_exceptions and isinstance(e, non_retry_exceptions):
                 raise

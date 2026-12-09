@@ -1005,6 +1005,115 @@ class TestAsyncWrappers:
         )
         assert result is False
 
+    def test_upload_deadline_follows_the_file_size(self, tmp_path):
+        """A flat 600 s cut every big file on a slow link (upstream #2529): an X2D
+        firmware image of 780 MB over FTPS was abandoned and restarted from zero
+        four times. The deadline grows with the file at the floor rate."""
+        from backend.app.services import bambu_ftp
+
+        small = tmp_path / "small.3mf"
+        small.write_bytes(b"x" * 1024)
+        assert bambu_ftp._upload_deadline(small) == bambu_ftp._UPLOAD_MIN_TIMEOUT
+        assert bambu_ftp._upload_deadline(tmp_path / "missing.zip") == bambu_ftp._UPLOAD_MIN_TIMEOUT
+
+        firmware = tmp_path / "offline-ota-x2d.zip"
+        with open(firmware, "wb") as f:
+            f.truncate(779_813_802)
+        deadline = bambu_ftp._upload_deadline(str(firmware))
+        assert deadline == 779_813_802 / bambu_ftp._UPLOAD_FLOOR_BYTES_PER_SEC
+        assert deadline > 8 * 3600
+
+    @staticmethod
+    def _stuck_client(monkeypatch, made: list):
+        """A client whose upload outlives any test deadline and its grace, then fails."""
+        from backend.app.services import bambu_ftp
+
+        class FakeClient:
+            failure = None
+
+            def __init__(self, *args, **kwargs):
+                made.append(kwargs.get("force_prot_c"))
+
+            def connect(self):
+                return True
+
+            def upload_file(self, local_path, remote_path, progress_callback=None, *, checkpoint=None):
+                time.sleep(1.0)
+                return False
+
+            def disconnect(self):
+                pass
+
+        monkeypatch.setattr(bambu_ftp, "BambuFTPClient", FakeClient)
+        monkeypatch.setattr(FakeClient, "_mode_cache", {}, raising=False)
+        monkeypatch.setattr(FakeClient, "A1_MODELS", {"A1"}, raising=False)
+        monkeypatch.setattr(FakeClient, "cache_mode", staticmethod(lambda ip, mode: None), raising=False)
+
+    @pytest.mark.asyncio
+    async def test_upload_without_a_timeout_takes_the_size_deadline(self, tmp_path, monkeypatch):
+        """No caller passes ``timeout``: the deadline comes from the file, and its overrun
+        is reported as ``stalled`` with that deadline."""
+        from backend.app.services import bambu_ftp
+
+        made: list = []
+        self._stuck_client(monkeypatch, made)
+        monkeypatch.setattr(bambu_ftp, "_upload_deadline", lambda path: 0.1)
+        local = tmp_path / "slow.zip"
+        local.write_bytes(b"firmware")
+        report = bambu_ftp.UploadReport()
+
+        result = await upload_file_async(
+            "127.0.0.1", "12345678", local, "/slow.zip", printer_model="X2D", report=report
+        )
+
+        assert result is False
+        assert report.failure is not None and report.failure.kind == "stalled"
+        assert "0s deadline" in report.failure.detail
+
+    @pytest.mark.asyncio
+    async def test_an_overrun_deadline_is_not_retried(self, tmp_path, monkeypatch):
+        """Neither ``with_ftp_retry`` nor the A1 prot_c fallback starts the transfer again:
+        the link stayed below the floor rate for the whole deadline (upstream #2529)."""
+        from backend.app.services import bambu_ftp
+
+        made: list = []
+        self._stuck_client(monkeypatch, made)
+        local = tmp_path / "slow.3mf"
+        local.write_bytes(b"model")
+        report = bambu_ftp.UploadReport()
+
+        result = await bambu_ftp.with_ftp_retry(
+            upload_file_async,
+            "127.0.0.1",
+            "12345678",
+            local,
+            "/slow.3mf",
+            timeout=0.1,
+            printer_model="A1",
+            report=report,
+            max_retries=3,
+            retry_delay=0.01,
+        )
+
+        assert result is None
+        assert made == [False], "one prot_p attempt, no prot_c fallback, no retry"
+        assert report.failure.kind == "stalled"
+
+    @pytest.mark.asyncio
+    async def test_other_upload_failures_are_still_retried(self):
+        from backend.app.services import bambu_ftp
+
+        attempts = []
+        report = bambu_ftp.UploadReport()
+
+        async def upload_fails(*, report):
+            attempts.append(1)
+            report.failure = bambu_ftp.FtpFailure("transfer", "connection dropped")
+            return False
+
+        assert await bambu_ftp.with_ftp_retry(upload_fails, report=report, max_retries=2, retry_delay=0.01) is None
+        assert len(attempts) == 3
+
     @pytest.mark.asyncio
     async def test_download_file_async_success(self, patch_ftp_port, tmp_path):
         """download_file_async succeeds."""

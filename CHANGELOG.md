@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- **A big file reaches the printer however slow the link.** Every upload to a printer was abandoned after 10 minutes and started again from zero, so a file that needs longer never arrived: an X2D firmware image of 780 MB was cut off and restarted four times. The limit now grows with the file (at least 10 minutes, or as long as the file takes at 25 KB/s), and an upload that still runs past it is not started again, because the next attempt would end the same way.
 - **The status monitor follows the farm's language.** It opened in Ukrainian whatever the farm's language, and once opened it kept Ukrainian for good. It now shows the language set in **Settings → General → Language and formats**, the TV included; the **UK / EN** button picks the other language for that window or TV only, and picking the farm's language again returns it to following the farm. A choice saved by an earlier version is not kept (the earlier version saved Ukrainian for everyone).
 - **The archive's tag manager speaks Ukrainian.** The «Manage Tags» dialog of the Archives page was English only; its texts, counts and messages now follow the farm's language, and its icon buttons are named.
 - **A colour swatch shows one hint.** In the spool form, hovering a colour swatch showed the browser's hint over the themed one, and the themed one was cut off at the form's edge. Now only the themed hint shows, and it stays on screen whole.

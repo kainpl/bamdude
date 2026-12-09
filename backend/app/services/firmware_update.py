@@ -21,6 +21,8 @@ from backend.app.core.websocket import ws_manager
 from backend.app.models.printer import Printer
 from backend.app.services import printer_file_guard
 from backend.app.services.bambu_ftp import (
+    UploadReport,
+    describe_upload_failure,
     get_ftp_retry_settings,
     get_storage_info_async,
     upload_file_async,
@@ -410,6 +412,7 @@ class FirmwareUpdateService:
             if refusal:
                 raise Exception(refusal)
             may_run = may_upload(printer_id)
+            report = UploadReport()
 
             with printer_manager.transfer_in_progress(printer_id):
                 if ftp_retry_enabled:
@@ -423,6 +426,7 @@ class FirmwareUpdateService:
                         socket_timeout=ftp_timeout,
                         printer_model=model,
                         may_run=may_run,
+                        report=report,
                         max_retries=ftp_retry_count,
                         retry_delay=ftp_retry_delay,
                         operation_name=f"Upload firmware to printer {printer_id}",
@@ -437,10 +441,14 @@ class FirmwareUpdateService:
                         socket_timeout=ftp_timeout,
                         printer_model=model,
                         may_run=may_run,
+                        report=report,
                     )
 
             if not success:
-                raise Exception(upload_refusal(printer_id) or "Failed to upload firmware to printer")
+                refusal = upload_refusal(printer_id)
+                if refusal or report.failure is None:
+                    raise Exception(refusal or "Failed to upload firmware to printer")
+                raise Exception(describe_upload_failure(report.failure))
 
             # Complete
             state.status = FirmwareUploadStatus.COMPLETE
