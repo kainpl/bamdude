@@ -250,6 +250,7 @@ async def _start_locked() -> None:
     from backend.app.services.telegram_handlers.auth_middleware import TelegramAuthMiddleware
     from backend.app.services.telegram_handlers.calibration import router as calibration_router
     from backend.app.services.telegram_handlers.defects import router as defects_router
+    from backend.app.services.telegram_handlers.downtime_handlers import router as downtime_router
     from backend.app.services.telegram_handlers.fallback import router as fallback_router
     from backend.app.services.telegram_handlers.library_scene import router as library_router
     from backend.app.services.telegram_handlers.library_upload_scene import router as library_upload_router
@@ -271,6 +272,9 @@ async def _start_locked() -> None:
     _dispatcher.include_router(printers_router)
     _dispatcher.include_router(calibration_router)
     _dispatcher.include_router(maintenance_router)
+    # A downtime record's Cause / Description / Close, ``dt:*`` — collides with no catch-all; its
+    # description reply is claimed only in its own FSM state.
+    _dispatcher.include_router(downtime_router)
     # ⚠️ ABOVE actions_router, whose last handler is the catch-all ``action:*``.
     # The completion message's «Брак…» button is ``action:defects:{archive_id}``,
     # so below it the catch-all would claim it, read the archive id as a printer

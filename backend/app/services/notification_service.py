@@ -1894,6 +1894,15 @@ class NotificationService:
                                         )
                                     ]
                                 )
+
+                # A failure that opened a downtime record or joined it → Cause / Description /
+                # Close (spec maintenance-downtime §6.8). The trigger ran before this notification,
+                # so the open record is there to name.
+                from backend.app.services.telegram_handlers import downtime_handlers
+
+                downtime_id = await downtime_handlers.alert_record_id(db, tg_chat, event_type, printer_id)
+                if downtime_id is not None:
+                    buttons.append(downtime_handlers.alert_row(lang, downtime_id))
         except Exception:
             return None
 
