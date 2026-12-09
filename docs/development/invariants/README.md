@@ -16,6 +16,7 @@ read an area's file before changing code its rules name.
 | [queue](queue.md) | the dispatch layer and claim, lanes, the previous-print gate, batches, routing, rebalancing, reconciliation, the dispatch guard, stagger groups, captured sources, AutoQueue transfer and returns, operator recovery, swap facts, the slicer connector |
 | [workshop](workshop.md) | rights, server-side lists, entity codes, the order journal, product facets, line composition and configuration, the product gate, finished goods, stock picking, fulfilment, the parts ledger, defects, the working plan, part pictures |
 | [filament-and-slicing](filament-and-slicing.md) | filament attribution, Spoolman tracking, advertised AMS profiles, slot matching, spools in slots, weight sync, refills, K-profiles, spool names, colour names, bulk inventory, the slicing setup, preset identity |
+| [maintenance](maintenance.md) | the maintenance task reset |
 | [energy-and-plugs](energy-and-plugs.md) | the plug switch seam, per-print energy, the price history, stalled meters, Zigbee plugs and sensors, measurement history |
 | [media](media.md) | download jobs, printer file deletion, archive videos, the video editor, layer timelapse frames, finish photos |
 | [rendering](rendering.md) | part render process trees, the render bundle, the Node pin, result directories, plate metadata, STEP thumbnails and their copyleft sources, plate thumbnails, labels |

@@ -228,6 +228,10 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 - **The slicer, the bed plate and the presets are chosen through one family, `components/slicing-setup/`** (`slicingSetupOwnership.test.ts`). Vault: `inv-one-slicing-setup-family`.
 - **A preset is found by its identity, and one the slicer cannot resolve refuses the slice** (422 `preset_unresolved`, never defaults). Vault: `inv-preset-identity-and-unresolved-refusal`.
 
+### Maintenance · [full text](docs/development/invariants/maintenance.md)
+
+- **A maintenance task is reset in one place** — `services/maintenance_reset.record_reset` (web, bot, bulk dialog, a downtime record); it flushes, the caller commits and announces (`announce_reset`). Guard: `test_maintenance_reset_has_one_writer.py`. Vault: `inv-maintenance-reset-one-writer`.
+
 ### Energy, smart plugs and sensors · [full text](docs/development/invariants/energy-and-plugs.md)
 
 - **Every automatic plug switch goes through one seam** — `smart_plug_manager.plug_switched(..., scripts=…)`, no default.

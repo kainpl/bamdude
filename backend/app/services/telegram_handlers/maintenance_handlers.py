@@ -143,15 +143,14 @@ async def cb_maintenance_done(callback: CallbackQuery, tg_chat: TelegramChat | N
     # notification (not the in-bot list) — see notification_service.
     from_notification = len(parts) > 4 and parts[4] == "n"
 
-    from datetime import datetime, timezone
-
     from sqlalchemy import select
     from sqlalchemy.orm import selectinload
 
     from backend.app.api.routes.maintenance import get_printer_total_hours
     from backend.app.core.database import async_session
     from backend.app.models import telegram_chat as tc_mod
-    from backend.app.models.maintenance import MaintenanceHistory, PrinterMaintenance
+    from backend.app.models.maintenance import PrinterMaintenance
+    from backend.app.services.maintenance_reset import Performer, announce_reset, record_reset
 
     async with async_session() as db:
         # Find TelegramChat for this callback
@@ -175,48 +174,24 @@ async def cb_maintenance_done(callback: CallbackQuery, tg_chat: TelegramChat | N
 
         # The names as they are now: they outlive the printer, the task, the user and the
         # chat (N09). A chat bound to a user carries the user's name, as the History tab did.
-        from backend.app.models.printer import Printer
         from backend.app.models.user import User
 
-        printer_name = await db.scalar(select(Printer.name).where(Printer.id == item.printer_id))
         user_name = (
             await db.scalar(select(User.username).where(User.id == db_chat.user_id))
             if db_chat and db_chat.user_id
             else None
         )
-        history = MaintenanceHistory(
-            printer_maintenance_id=item.id,
-            printer_id=item.printer_id,
-            printer_name=printer_name or "",
-            maintenance_type_name=item.maintenance_type.name if item.maintenance_type else "",
-            performed_at=datetime.now(timezone.utc),
-            hours_at_maintenance=current_hours,
-            performed_by_chat_id=db_chat.id if db_chat else None,
-            performed_by_user_id=db_chat.user_id if db_chat and db_chat.user_id else None,
-            performed_by_name=user_name or (db_chat.label if db_chat else None),
-        )
-        db.add(history)
-
-        item.last_performed_at = datetime.now(timezone.utc)
-        item.last_performed_hours = current_hours
+        await record_reset(db, item, performer=Performer.of_chat(db_chat, user_name), hours=current_hours)
         reset_printer_id = item.printer_id
         reset_type_name = item.maintenance_type.name if item.maintenance_type else ""
 
         await db.commit()
 
     # The same event the web "done" button publishes.
-    try:
-        from backend.app.services.mqtt_relay import mqtt_relay
-        from backend.app.services.printer_manager import printer_manager
+    from backend.app.services.printer_manager import printer_manager
 
-        info = printer_manager.get_printer(reset_printer_id)
-        await mqtt_relay.on_maintenance_reset(
-            printer_id=reset_printer_id,
-            printer_name=info.name if info else f"Printer {reset_printer_id}",
-            maintenance_type=reset_type_name,
-        )
-    except Exception:
-        pass  # the item is already marked done
+    info = printer_manager.get_printer(reset_printer_id)
+    await announce_reset(reset_printer_id, info.name if info else f"Printer {reset_printer_id}", reset_type_name)
 
     await callback.answer(f"\u2705 {t(lang, NS, 'maintenance.done_ok')}")
 

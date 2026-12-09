@@ -31,6 +31,7 @@ from backend.app.schemas.maintenance import (
 )
 from backend.app.schemas.printer_location import PrinterLocationOut
 from backend.app.services.content_delete_rows import delete_maintenance_history, detach_maintenance_history
+from backend.app.services.maintenance_reset import Performer, announce_reset, record_reset
 from backend.app.services.notification_service import notification_service
 from backend.app.utils.http import build_content_disposition
 from backend.app.utils.printer_models import get_rod_type, normalize_model_name
@@ -1072,37 +1073,11 @@ async def perform_maintenance(
     # An API key's reset is its owner's (N09, upstream 8afcb3fbd); no credential is nobody.
     performer = await acting_user(request, db, current_user)
 
-    # Create history entry, with the names as they are now: they outlive the printer, the
-    # task and the user (N09).
-    history = MaintenanceHistory(
-        printer_maintenance_id=item.id,
-        printer_id=item.printer_id,
-        printer_name=printer.name or "",
-        maintenance_type_name=item.maintenance_type.name or "",
-        hours_at_maintenance=current_hours,
-        notes=data.notes,
-        performed_by_user_id=performer.id if performer else None,
-        performed_by_name=performer.username if performer else None,
-    )
-    db.add(history)
-
-    # Update item
-    item.last_performed_at = datetime.now(timezone.utc)
-    item.last_performed_hours = current_hours
-
+    # The one writer of a reset: the history row with today's names (N09) and the counter.
+    await record_reset(db, item, performer=Performer.of_user(performer), notes=data.notes, hours=current_hours)
     await db.commit()
 
-    # MQTT relay - publish maintenance reset
-    try:
-        from backend.app.services.mqtt_relay import mqtt_relay
-
-        await mqtt_relay.on_maintenance_reset(
-            printer_id=item.printer_id,
-            printer_name=printer.name,
-            maintenance_type=item.maintenance_type.name,
-        )
-    except Exception:
-        pass  # Don't fail if MQTT fails
+    await announce_reset(item.printer_id, printer.name, item.maintenance_type.name)
 
     # Calculate status
     interval = item.custom_interval_hours or item.maintenance_type.default_interval_hours
