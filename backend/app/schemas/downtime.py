@@ -61,6 +61,14 @@ class DowntimeUsedPart(BaseModel):
     note: str | None = Field(default=None, max_length=255)
 
 
+class DowntimePhotoUpdate(IgnoresNullForRequiredColumns):
+    """A photo's caption; null or empty clears it."""
+
+    __orm_table__ = "downtime_photos"
+
+    caption: str | None = Field(default=None, max_length=500)
+
+
 class DowntimeCauseCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     category: CauseCategory

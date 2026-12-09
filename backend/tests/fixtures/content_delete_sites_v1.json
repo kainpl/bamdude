@@ -1506,11 +1506,27 @@
     },
     {
       "site": [
+        "services/downtime_photos.py::delete_photo",
+        "db.delete",
+        "photo"
+      ],
+      "owner_policy": "«Extended maintenance»: services/downtime_photos.py::delete_photo deletes one photo row of a downtime record under the record's write lock in its own transaction, detaches the events it illustrated, and unlinks the files only after the commit; no parent purge reaches it"
+    },
+    {
+      "site": [
+        "services/downtime_photos.py::forget_record",
+        "sqlalchemy.delete",
+        "backend.app.models.downtime.DowntimePhoto"
+      ],
+      "owner_policy": "«Extended maintenance»: services/downtime_photos.py::forget_record deletes a downtime record's photo rows in the caller's transaction (services/downtime_records.py::delete_record) and removes their folder only after that transaction commits; a rollback keeps the files; no parent purge reaches it"
+    },
+    {
+      "site": [
         "services/downtime_records.py::delete_record",
         "db.delete",
         "record"
       ],
-      "owner_policy": "«Extended maintenance»: services/downtime_records.py::delete_record deletes one downtime record with its events, parts used and photo rows in the caller's transaction and detaches the task history it names; no parent purge reaches it"
+      "owner_policy": "«Extended maintenance»: services/downtime_records.py::delete_record deletes one downtime record with its events and parts used in the caller's transaction, its photos through services/downtime_photos.py::forget_record (files after the commit), and detaches the task history it names; no parent purge reaches it"
     },
     {
       "site": [
@@ -1518,7 +1534,7 @@
         "sqlalchemy.delete",
         "model"
       ],
-      "owner_policy": "«Extended maintenance»: services/downtime_records.py::delete_record deletes one downtime record with its events, parts used and photo rows in the caller's transaction and detaches the task history it names; no parent purge reaches it"
+      "owner_policy": "«Extended maintenance»: services/downtime_records.py::delete_record deletes one downtime record with its events and parts used in the caller's transaction, its photos through services/downtime_photos.py::forget_record (files after the commit), and detaches the task history it names; no parent purge reaches it"
     },
     {
       "site": [

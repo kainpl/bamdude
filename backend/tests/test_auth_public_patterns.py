@@ -122,6 +122,8 @@ PUBLIC_ROUTES: dict[str, tuple[str, str]] = {
     "/api/v1/library/files/{file_id}/image": ("media-token", "an image file, opened in the viewer"),
     "/api/v1/library/files/{file_id}/photos/{photo_id}/image": ("media-token", "a photo attached to a file"),
     "/api/v1/library/files/{file_id}/photos/{photo_id}/thumbnail": ("media-token", "its small copy in the gallery"),
+    "/api/v1/downtime/records/{record_id}/photos/{photo_id}/image": ("media-token", "a downtime record's photo"),
+    "/api/v1/downtime/records/{record_id}/photos/{photo_id}/thumbnail": ("media-token", "its small copy in the record"),
     "/api/v1/products/{product_id}/attachment-image/{filename}": ("media-token", "product gallery"),
     "/api/v1/products/{product_id}/cover-image": ("media-token", "product cover"),
     "/api/v1/product-parts/{part_id}/image": ("media-token", "a part's picture"),

@@ -62,6 +62,8 @@ def directories(settings) -> dict[str, Path]:
         "certs": base / "certs",
         # The stream overlay's logo (services/overlay_logo) -- an upload, not derived from anything.
         "overlay_branding": base / "overlay-branding",
+        # The downtime journal's photos (services/downtime_photos) -- evidence nothing can rebuild.
+        "downtime_photos": base / "downtime-photos",
     }
 
 

@@ -27,6 +27,8 @@ OUR_ROOTS = {
     "certs",
     # The stream overlay's logo: an upload nothing can rebuild (G09, 2026-11-15).
     "overlay_branding",
+    # The downtime journal's photos (Extended maintenance, 2026-12-09).
+    "downtime_photos",
 }
 
 

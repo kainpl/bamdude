@@ -12,12 +12,13 @@ import logging
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes._extended_maintenance import require_extended_maintenance
-from backend.app.core.auth import RequirePermission, acting_user
+from backend.app.core.auth import RequirePermission, acting_user, require_media_permission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.core.printer_scope import allows, request_printer_scope, where_strict
@@ -40,15 +41,17 @@ from backend.app.schemas.downtime import (
     DowntimeClose,
     DowntimeHmsExclusionCreate,
     DowntimeNotDowntime,
+    DowntimePhotoUpdate,
     DowntimeRecordCreate,
     DowntimeRecordUpdate,
     DowntimeTasks,
     DowntimeUsedPart,
 )
-from backend.app.services import downtime_records, spare_parts_catalog
+from backend.app.services import downtime_photos, downtime_records, spare_parts_catalog
 from backend.app.services.downtime_hms import normalise_pattern
 from backend.app.services.downtime_records import UNSET, RecordAlreadyOpen
 from backend.app.services.maintenance_reset import Performer, announce_reset
+from backend.app.services.preview_artifacts import disk
 
 logger = logging.getLogger(__name__)
 
@@ -251,19 +254,22 @@ async def _record_detail(db: AsyncSession, record: DowntimeRecord) -> dict:
         }
         for part in parts
     ]
-    out["photos"] = [
-        {
-            "id": photo.id,
-            "original_name": photo.original_name,
-            "caption": photo.caption,
-            "width": photo.width,
-            "height": photo.height,
-            "size_bytes": photo.size_bytes,
-            "created_at": _iso(photo.created_at),
-        }
-        for photo in photos
-    ]
+    out["photos"] = [_photo_out(photo) for photo in photos]
     return out
+
+
+def _photo_out(photo: DowntimePhoto) -> dict:
+    return {
+        "id": photo.id,
+        "record_id": photo.record_id,
+        "original_name": photo.original_name,
+        "caption": photo.caption,
+        "width": photo.width,
+        "height": photo.height,
+        "size_bytes": photo.size_bytes,
+        "uploaded_by_user_id": photo.uploaded_by_user_id,
+        "created_at": _iso(photo.created_at),
+    }
 
 
 # -- records ------------------------------------------------------------------------
@@ -533,6 +539,104 @@ async def remove_used_part(
     await downtime_records.remove_used_part(db, part)
     await db.commit()
     return await _record_detail(db, record)
+
+
+# -- photos -------------------------------------------------------------------------
+
+# A photo never changes and its id is never reused: a browser may keep it, privately.
+_CACHE = {"Cache-Control": "private, max-age=3600"}
+
+
+async def _photo_of(db: AsyncSession, record: DowntimeRecord, photo_id: int) -> DowntimePhoto:
+    photo = await downtime_photos.get_photo(db, record.id, photo_id)
+    if photo is None:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    return photo
+
+
+@router.post("/records/{record_id}/photos", status_code=201)
+async def add_photo(
+    record_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    caption: str | None = Form(default=None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.MAINTENANCE_UPDATE),
+):
+    """Attach a photo (PNG, JPEG or WebP) to a record; it is saved again without its metadata."""
+    record = await _visible_record(db, request, record_id)
+    content = await file.read(downtime_photos.MAX_PHOTO_BYTES + 1)
+    author = await acting_user(request, db, current_user)
+    photo = await downtime_photos.add_photo(
+        db,
+        record,
+        content,
+        original_name=file.filename,
+        caption=caption,
+        uploader_id=author.id if author else None,
+    )
+    return _photo_out(photo)
+
+
+@router.patch("/records/{record_id}/photos/{photo_id}")
+async def update_photo(
+    record_id: int,
+    photo_id: int,
+    data: DowntimePhotoUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.MAINTENANCE_UPDATE),
+):
+    record = await _visible_record(db, request, record_id)
+    photo = await _photo_of(db, record, photo_id)
+    return _photo_out(await downtime_photos.set_caption(db, photo, data.caption))
+
+
+@router.delete("/records/{record_id}/photos/{photo_id}")
+async def delete_photo(
+    record_id: int,
+    photo_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.MAINTENANCE_UPDATE),
+):
+    record = await _visible_record(db, request, record_id)
+    photo = await _photo_of(db, record, photo_id)
+    await downtime_photos.delete_photo(db, photo)
+    return {"deleted": 1}
+
+
+async def _serve(db: AsyncSession, request: Request, record_id: int, photo_id: int, *, small: bool):
+    record = await _visible_record(db, request, record_id)
+    photo = await _photo_of(db, record, photo_id)
+    path = downtime_photos.photo_file(photo, small=small)
+    if path is None or not await disk(path.is_file):
+        raise HTTPException(status_code=404, detail="Photo not found")
+    return FileResponse(str(path), media_type=downtime_photos.media_type(photo, small=small), headers=_CACHE)
+
+
+@router.get("/records/{record_id}/photos/{photo_id}/image")
+async def get_photo(
+    record_id: int,
+    photo_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = Depends(require_media_permission(Permission.MAINTENANCE_READ)),
+):
+    """A photo, full size — a media token (``<img>``) or the headers, and the record's printer scope."""
+    return await _serve(db, request, record_id, photo_id, small=False)
+
+
+@router.get("/records/{record_id}/photos/{photo_id}/thumbnail")
+async def get_photo_thumbnail(
+    record_id: int,
+    photo_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = Depends(require_media_permission(Permission.MAINTENANCE_READ)),
+):
+    """A photo's small copy for the record's gallery."""
+    return await _serve(db, request, record_id, photo_id, small=True)
 
 
 @router.delete("/records/{record_id}")

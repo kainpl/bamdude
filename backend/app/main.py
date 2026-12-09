@@ -3293,10 +3293,12 @@ async def _deliver_hms_notifications(
             downtime_errors.append(
                 ((full_code or short.replace("_", "")), describe(hms_device, full_code, short.replace("_", "")))
             )
-        await downtime_triggers.hms_raised(printer_id, downtime_errors)
+        downtime_events = await downtime_triggers.hms_raised(printer_id, downtime_errors)
 
         # Capture camera snapshot once for all error notifications (no DB held).
         error_image_data = await _capture_snapshot_for_notification(printer_id, printer, logging.getLogger(__name__))
+        # The same snapshot is the downtime events' picture — no capture of its own.
+        await downtime_triggers.attach_frame(downtime_events, error_image_data)
 
         if not printer_manager.session_still_lives(printer_id):
             return
@@ -14071,6 +14073,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services import library_file_photos
 
     await library_file_photos.shutdown()  # photo files of purges that committed: started removals finish
+    from backend.app.services import downtime_photos
+
+    await downtime_photos.shutdown()  # a downtime record's photo files, the same way
     from backend.app.services import label_gate
 
     await label_gate.shutdown()  # the label workers: queued draws dropped, a running one ends by itself
@@ -14600,6 +14605,9 @@ PUBLIC_API_PATTERNS: tuple[re.Pattern[str], ...] = (
     # the parent file's visibility; the list and the writes have no pattern.
     re.compile(r"^/api/v1/library/files/\d+/photos/\d+/image$"),
     re.compile(r"^/api/v1/library/files/\d+/photos/\d+/thumbnail$"),
+    # A downtime record's photos for <img> («Extended maintenance»): media token + the record's printer scope.
+    re.compile(r"^/api/v1/downtime/records/\d+/photos/\d+/image$"),
+    re.compile(r"^/api/v1/downtime/records/\d+/photos/\d+/thumbnail$"),
     # /products/{id}/attachment-image/{filename} — a product's gallery
     # pictures, loaded by <img> from the product page. Same reasoning: the
     # bearer-only attachment download deliberately lives under /attachments/

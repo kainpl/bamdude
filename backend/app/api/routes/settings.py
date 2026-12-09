@@ -1612,6 +1612,11 @@ async def _quiesce_library_previews() -> None:
     # this restore replaces.
     if not await photo_writes.quiesce():
         raise HTTPException(409, "Library photo writers have not stopped; retry restore after they finish")
+    from backend.app.services.downtime_photos import photo_writes as downtime_photo_writes
+
+    # The downtime journal's photos (services/downtime_photos) sit in the data directory this restore replaces.
+    if not await downtime_photo_writes.quiesce():
+        raise HTTPException(409, "Downtime photo writers have not stopped; retry restore after they finish")
     if not await library_preview_jobs.quiesce_library_previews_for_restore():
         raise HTTPException(409, {"error": "preview_quiesce_unproven", "message": PREVIEW_QUIESCE_UNPROVEN})
 

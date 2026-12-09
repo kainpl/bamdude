@@ -29,13 +29,13 @@ from backend.app.models.downtime import (
     DowntimeCause,
     DowntimeEvent,
     DowntimeHmsExclusion,
-    DowntimePhoto,
     DowntimeRecord,
     DowntimeRecordPart,
 )
 from backend.app.models.maintenance import MaintenanceHistory, PrinterMaintenance
 from backend.app.models.printer import Printer
 from backend.app.models.spare_parts import SparePartItem
+from backend.app.services import downtime_photos
 from backend.app.services.downtime_hms import excluded, normalise_pattern
 from backend.app.services.maintenance_reset import Performer, record_reset
 
@@ -420,10 +420,18 @@ async def remove_used_part(db: AsyncSession, part: DowntimeRecordPart) -> None:
     await db.flush()
 
 
+async def illustrate(db: AsyncSession, event_ids: list[int], photo_id: int) -> None:
+    """The frame the trigger already took is these events' picture (a photo of their record)."""
+    await db.execute(update(DowntimeEvent).where(DowntimeEvent.id.in_(event_ids)).values(photo_id=photo_id))
+    await db.flush()
+
+
 async def delete_record(db: AsyncSession, record: DowntimeRecord) -> None:
-    """Delete a record with its events, parts used and photo rows; the task history it names stays."""
+    """Delete a record with its events, parts used and photos (their files after the commit);
+    the task history it names stays."""
     record_id = record.id
-    for model in (DowntimeEvent, DowntimeRecordPart, DowntimePhoto):
+    await downtime_photos.forget_record(db, record_id)
+    for model in (DowntimeEvent, DowntimeRecordPart):
         await db.execute(delete(model).where(model.record_id == record_id))
     await db.execute(
         update(MaintenanceHistory)

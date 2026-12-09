@@ -97,8 +97,60 @@ async def print_failed(printer_id: int, *, archive_id: int | None, print_name: s
 
 
 async def ai_detected(printer_id: int, *, detector: str, frame: bytes | None) -> None:
-    """An AI detection paused the print (``detector`` ``obico`` / ``octoeverywhere``)."""
-    await _open(printer_id, Trigger(kind="ai_detection", at=_now(), detector=detector))
+    """An AI detection paused the print (``detector`` ``obico`` / ``octoeverywhere``); the frame it
+    judged becomes the event's picture."""
+    event_id = await _open(printer_id, Trigger(kind="ai_detection", at=_now(), detector=detector))
+    if event_id is not None:
+        await attach_frame([event_id], frame)
+
+
+def _caption(event) -> str | None:
+    """A frame's caption: the event's own text (an HMS code and its description)."""
+    parts = [part for part in (event.hms_code, event.hms_text) if part]
+    return " – ".join(parts) or None
+
+
+async def attach_frame(event_ids: list[int], frame: bytes | None) -> None:
+    """A frame the trigger's path already took (the HMS notification's snapshot, the AI's judged
+    frame) becomes a photo of each event's record — one photo per record, every event of it
+    pointing at it. No new camera capture. Own session; never raises; nothing for ``None``."""
+    if not frame or not event_ids:
+        return
+    from sqlalchemy import select
+
+    from backend.app.models.downtime import DowntimeEvent, DowntimeRecord
+    from backend.app.services import downtime_photos
+
+    try:
+        async with database.async_session() as db:
+            events = list(
+                (
+                    await db.execute(
+                        select(DowntimeEvent).where(DowntimeEvent.id.in_(event_ids)).order_by(DowntimeEvent.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            by_record: dict[int, list] = {}
+            for event in events:
+                by_record.setdefault(event.record_id, []).append(event)
+            for record_id, record_events in by_record.items():
+                record = await db.get(DowntimeRecord, record_id)
+                if record is None:
+                    continue
+                caption = _caption(record_events[0])
+                try:
+                    photo = await downtime_photos.add_photo(
+                        db, record, frame, original_name=None, caption=caption, uploader_id=None
+                    )
+                except Exception as exc:  # noqa: BLE001 — a full record, a closed store, a broken frame
+                    logger.info("Downtime frame of record %s not kept: %s", record_id, getattr(exc, "detail", exc))
+                    continue
+                await downtime_records.illustrate(db, [event.id for event in record_events], photo.id)
+                await db.commit()
+    except Exception:  # noqa: BLE001 — a trigger never breaks the path that called it
+        logger.warning("Downtime frame was not attached to events %s", event_ids, exc_info=True)
 
 
 async def went_offline(printer_id: int, *, at: datetime | None = None) -> None:
