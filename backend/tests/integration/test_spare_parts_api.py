@@ -3,8 +3,9 @@
 A group names its characteristics; an item is the group, its manufacturer and its values, and
 one spelling of a part finds the item another spelling made (find-or-create). For a printer
 model the compatible and universal items come first. A characteristic with values cannot be
-removed; a change that would make two items one is refused. A part used in a record takes both
-``maintenance:update`` and ``spare_parts:update``. Switched off, every route answers 404.
+removed; a change that would make two items one is refused. A part noted in a record before the
+stock (stage А) is history, removed with both ``maintenance:update`` and ``spare_parts:update``;
+new parts go through the stock's acts. Switched off, every route answers 404.
 """
 
 from __future__ import annotations
@@ -214,42 +215,31 @@ class TestPartsUsedInARecord:
         login = await client.post("/api/v1/auth/login", json={"username": name, "password": PASSWORD})
         return {"Authorization": f"Bearer {login.json()['access_token']}"}
 
-    async def test_a_used_part_takes_both_rights(self, async_client, on, printer_factory):
+    async def _stage_a_part(self, db, record_id: int, item_id: int) -> int:
+        part = DowntimeRecordPart(record_id=record_id, item_id=item_id, quantity=2, note="worn")
+        db.add(part)
+        await db.commit()
+        return part.id
+
+    async def test_the_stage_a_rows_are_history_removed_with_both_rights(self, async_client, on, printer_factory):
         printer = await printer_factory(name="A")
         record_id = await self._record(on, printer.id)
         group = await _group(async_client)
         item = (await _item(async_client, group["id"], "BL", {_ids(group)[0]: "0.4"}))["item"]
+        part_id = await self._stage_a_part(on, record_id, item["id"])
         maintenance_only = await self._person(async_client, "m", ["maintenance:read", "maintenance:update"])
-        parts_only = await self._person(async_client, "p", ["maintenance:read", "spare_parts:update"])
-        both = await self._person(
-            async_client, "b", ["maintenance:read", "maintenance:update", "spare_parts:read", "spare_parts:update"]
-        )
-        url = f"/api/v1/downtime/records/{record_id}/parts"
-        body = {"item_id": item["id"], "quantity": 2, "note": "worn"}
-
-        refused_m = await async_client.post(url, json=body, headers=maintenance_only)
-        refused_p = await async_client.post(url, json=body, headers=parts_only)
-        added = await async_client.post(url, json=body, headers=both)
-
-        assert refused_m.status_code == 403 and refused_p.status_code == 403
-        assert added.status_code == 200, added.text
-        assert [(p["item_name"], p["quantity"], p["unit"]) for p in added.json()["parts"]] == [
-            ("Nozzle BL 0.4", 2, "pcs")
-        ]
-
-    async def test_a_used_part_needs_a_quantity_and_is_removed(self, async_client, on, printer_factory):
-        printer = await printer_factory(name="A")
-        record_id = await self._record(on, printer.id)
-        group = await _group(async_client)
-        item = (await _item(async_client, group["id"], "BL", {_ids(group)[0]: "0.4"}))["item"]
         url = f"/api/v1/downtime/records/{record_id}/parts"
 
-        zero = await async_client.post(url, json={"item_id": item["id"], "quantity": 0})
+        shown = await async_client.get(f"/api/v1/downtime/records/{record_id}")
         added = await async_client.post(url, json={"item_id": item["id"], "quantity": 1})
-        part_id = added.json()["parts"][0]["id"]
+        refused = await async_client.delete(f"{url}/{part_id}", headers=maintenance_only)
         removed = await async_client.delete(f"{url}/{part_id}")
 
-        assert zero.status_code == 422
+        assert [(p["item_name"], p["quantity"], p["unit"]) for p in shown.json()["parts"]] == [
+            ("Nozzle BL 0.4", 2, "pcs")
+        ]
+        assert added.status_code == 405
+        assert refused.status_code == 403
         assert removed.status_code == 200, removed.text
         assert removed.json()["parts"] == []
         assert await on.scalar(select(DowntimeRecordPart).where(DowntimeRecordPart.id == part_id)) is None
@@ -264,7 +254,10 @@ class TestTheSwitch:
         ]
         assert len(routes) >= 11
         for method, path in routes:
-            url = path.replace("{group_id}", "1").replace("{characteristic_id}", "1").replace("{item_id}", "1")
+            url = path
+            for param in ("{group_id}", "{characteristic_id}", "{item_id}", "{act_id}", "{installation_id}"):
+                url = url.replace(param, "1")
+            url = url.replace("{instance_id}", "1")
             response = await async_client.request(method, url, json={})
             assert response.status_code == 404, (method, path, response.text)
             assert response.json()["detail"]["error"] == "extended_maintenance_off", (method, path)

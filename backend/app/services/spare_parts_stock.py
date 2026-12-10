@@ -127,13 +127,14 @@ def _money(value: float) -> float:
     return round(float(value), _DECIMALS)
 
 
-def _number(value, what: str) -> float:
+def _number(value) -> float:
+    """A finite number — a JSON body may carry NaN or Infinity, which no stock can hold."""
     try:
         number = float(value)
     except (TypeError, ValueError):
-        raise StockRefusal(422, None, f"The {what} must be a number") from None
+        raise StockRefusal(422, None, "Quantities, prices and hours must be numbers") from None
     if not math.isfinite(number):
-        raise StockRefusal(422, None, f"The {what} must be a number")
+        raise StockRefusal(422, None, "Quantities, prices and hours must be numbers")
     return number
 
 
@@ -380,8 +381,8 @@ async def receive(
         raise StockRefusal(422, "date_in_future", "A receipt cannot be dated in the future")
     checked = []
     for line in lines:
-        quantity = _number(line.quantity, "quantity")
-        price = _number(line.unit_price, "unit price")
+        quantity = _number(line.quantity)
+        price = _number(line.unit_price)
         if quantity <= 0:
             raise StockRefusal(422, None, "A quantity must be more than zero")
         if price < 0:
@@ -511,7 +512,7 @@ async def write_off(
             continue
         if line.instance_ids:
             raise StockRefusal(422, None, "A consumable is written off by quantity")
-        quantity = _q(_number(line.quantity, "quantity"))
+        quantity = _q(_number(line.quantity))
         if quantity <= 0:
             raise StockRefusal(422, None, "A quantity must be more than zero")
         available = _q(sum(b.quantity_remaining for b in _fifo_order(batches.values(), item.id)))
@@ -617,7 +618,7 @@ async def inventory(db: AsyncSession, lines: list[CountLine], *, performer: Perf
     for line in lines:
         item = items[line.item_id]
         actual = _q((item.stock_new or 0) + (item.stock_used or 0))
-        if line.expected is not None and _q(_number(line.expected, "expected quantity")) != actual:
+        if line.expected is not None and _q(_number(line.expected)) != actual:
             stale.append({"item_id": item.id, "expected": _q(line.expected), "actual": actual})
     if stale:
         raise StockRefusal(409, "stock_changed", "The stock has changed since it was shown; count again", rows=stale)
@@ -631,7 +632,7 @@ async def inventory(db: AsyncSession, lines: list[CountLine], *, performer: Perf
         if group.installable:
             if line.counted is not None:
                 raise StockRefusal(422, None, "An installable part is counted by naming the missing ones")
-            surplus = _q(_number(line.surplus or 0, "surplus"))
+            surplus = _q(_number(line.surplus or 0))
             if surplus < 0 or not _whole(surplus):
                 raise StockRefusal(422, "whole_units", "An installable part is counted in whole units")
             for instance_id in line.missing_instance_ids:
@@ -647,7 +648,7 @@ async def inventory(db: AsyncSession, lines: list[CountLine], *, performer: Perf
         else:
             if line.missing_instance_ids or line.surplus:
                 raise StockRefusal(422, None, "A consumable is counted by quantity")
-            counted = _q(_number(line.counted, "counted quantity"))
+            counted = _q(_number(line.counted))
             if counted < 0:
                 raise StockRefusal(422, None, "A counted quantity cannot be negative")
             now_there = _q(sum(b.quantity_remaining for b in _fifo_order(batches.values(), item.id)))
@@ -656,7 +657,7 @@ async def inventory(db: AsyncSession, lines: list[CountLine], *, performer: Perf
         price = None
         if surplus > 0:
             if line.unit_price is not None:
-                price = _money(_number(line.unit_price, "unit price"))
+                price = _money(_number(line.unit_price))
                 if price < 0:
                     raise StockRefusal(422, None, "A unit price cannot be negative")
             else:
@@ -1113,10 +1114,10 @@ async def install_before_tracking(
     now = utcnow()
     if installed_at is None or installed_at > now:
         raise StockRefusal(422, "date_in_future", "The installation date cannot be in the future")
-    prior = _number(prior_hours or 0, "hours")
+    prior = _number(prior_hours or 0)
     if prior < 0:
         raise StockRefusal(422, None, "Hours cannot be negative")
-    hours = await _hours(db, printer_id) if hours_at_install is None else _number(hours_at_install, "hours")
+    hours = await _hours(db, printer_id) if hours_at_install is None else _number(hours_at_install)
     if hours is not None and hours < 0:
         raise StockRefusal(422, None, "Hours cannot be negative")
     act = await _act(db, "before_tracking", performer=performer, printer_id=printer_id, occurred_at=installed_at)
@@ -1310,8 +1311,10 @@ async def _current_installations(db: AsyncSession, instance_ids: list[int]) -> d
     return {row.instance_id: row for row in rows.scalars().all()}
 
 
-async def item_stock(db: AsyncSession, item_id: int, scope: printer_scope.Scope) -> dict:
-    """An item's batches and its instances (not the retired ones), as the item page shows them."""
+async def item_stock(db: AsyncSession, item: SparePartItem, scope: printer_scope.Scope) -> dict:
+    """An item's page: what is in stock and its value, the last receipt price, the batches and the
+    instances (not the retired ones) with their hours — the printer one is on only inside the scope."""
+    item_id = item.id
     batch_rows = (
         await db.execute(
             select(SparePartBatch, SparePartAct)
@@ -1323,7 +1326,7 @@ async def item_stock(db: AsyncSession, item_id: int, scope: printer_scope.Scope)
     batches = [
         {
             "id": batch.id,
-            "received_at": batch.received_at,
+            "received_at": _iso(batch.received_at),
             "quantity_received": batch.quantity_received,
             "quantity_remaining": batch.quantity_remaining,
             "unit_price": batch.unit_price,
@@ -1363,7 +1366,18 @@ async def item_stock(db: AsyncSession, item_id: int, scope: printer_scope.Scope)
                 "place": installation.place if visible else None,
             }
         )
-    return {"batches": batches, "instances": shown}
+    hours = await instance_hours(db, [instance["id"] for instance in shown])
+    for instance in shown:
+        instance["hours"] = hours.get(instance["id"], 0.0)
+    return {
+        "new": _q(item.stock_new or 0),
+        "used": int(item.stock_used or 0),
+        "value": (await _values(db, [item_id])).get(item_id, 0.0),
+        "below_min": below_min(item),
+        "last_receipt_price": await last_receipt_price(db, item_id),
+        "batches": batches,
+        "instances": shown,
+    }
 
 
 async def last_receipt_price(db: AsyncSession, item_id: int) -> float | None:
@@ -1538,3 +1552,206 @@ async def place_suggestions(
             entry[1] += 1
     ranked = sorted(seen.values(), key=lambda entry: (-entry[1], -entry[0], entry[2].casefold()))
     return [entry[2] for entry in ranked[:limit]]
+
+
+# -- the act journal ------------------------------------------------------------------
+
+
+def _iso(at: datetime | None) -> str | None:
+    return at.isoformat() if at else None
+
+
+def _sum_amounts(amounts: Iterable[float | None]) -> float | None:
+    """The money a set of lines moved; None when none of them carries any."""
+    known = [amount for amount in amounts if amount is not None]
+    return _money(sum(known)) if known else None
+
+
+async def act_dicts(db: AsyncSession, acts: list[SparePartAct]) -> list[dict]:
+    """The journal's rows: each act with its code, its money, its items and its reversal pair."""
+    if not acts:
+        return []
+    ids = [act.id for act in acts]
+    lines = list((await db.execute(select(SparePartActLine).where(SparePartActLine.act_id.in_(ids)))).scalars())
+    labels = await _labels(db, {line.item_id for line in lines})
+    reversed_by = dict(
+        (
+            await db.execute(
+                select(SparePartAct.reverses_act_id, SparePartAct.id).where(SparePartAct.reverses_act_id.in_(ids))
+            )
+        ).all()
+    )
+    by_act: dict[int, list[SparePartActLine]] = {act_id: [] for act_id in ids}
+    for line in lines:
+        by_act[line.act_id].append(line)
+    out = []
+    for act in acts:
+        own = sorted(by_act[act.id], key=lambda line: line.id)
+        names = list(dict.fromkeys(labels.get(line.item_id, ("", ""))[0] for line in own))
+        reverser = reversed_by.get(act.id)
+        out.append(
+            {
+                "id": act.id,
+                "code": code_for("spare_part_act", act.id),
+                "kind": act.kind,
+                "occurred_at": _iso(act.occurred_at),
+                "created_at": _iso(act.created_at),
+                "printer_id": act.printer_id,
+                "printer_name": act.printer_name,
+                "downtime_record_id": act.downtime_record_id,
+                "reverses_act_id": act.reverses_act_id,
+                "reverses_code": (
+                    code_for("spare_part_act", act.reverses_act_id) if act.reverses_act_id is not None else None
+                ),
+                "reversed_by_id": reverser,
+                "reversed_by_code": code_for("spare_part_act", reverser) if reverser is not None else None,
+                "supplier": act.supplier,
+                "recipient": act.recipient,
+                "note": act.note,
+                "created_by_user_id": act.created_by_user_id,
+                "created_by_name": act.created_by_name,
+                "amount": _sum_amounts(line.amount for line in own),
+                "item_names": names,
+            }
+        )
+    return out
+
+
+async def _labels(db: AsyncSession, item_ids: Iterable[int]) -> dict[int, tuple[str, str]]:
+    from backend.app.services.spare_parts_catalog import item_labels
+
+    wanted = sorted(set(item_ids))
+    return await item_labels(db, wanted) if wanted else {}
+
+
+async def act_rows(
+    db: AsyncSession,
+    *,
+    scope: printer_scope.Scope,
+    kind: str | None = None,
+    item_id: int | None = None,
+    printer_id: int | None = None,
+    downtime_record_id: int | None = None,
+    act_id: int | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[dict], int]:
+    """A page of the journal, newest first, and the total. An act with no printer is the farm's
+    and everybody's; one of a printer only inside the scope."""
+    conditions = []
+    narrowed = printer_scope.where(scope, SparePartAct.printer_id)
+    if narrowed is not None:
+        conditions.append(narrowed)
+    if kind is not None:
+        conditions.append(SparePartAct.kind == kind)
+    if item_id is not None:
+        conditions.append(
+            SparePartAct.id.in_(select(SparePartActLine.act_id).where(SparePartActLine.item_id == item_id))
+        )
+    if printer_id is not None:
+        conditions.append(SparePartAct.printer_id == printer_id)
+    if downtime_record_id is not None:
+        conditions.append(SparePartAct.downtime_record_id == downtime_record_id)
+    if act_id is not None:
+        conditions.append(SparePartAct.id == act_id)
+    if since is not None:
+        conditions.append(SparePartAct.occurred_at >= _naive(since))
+    if until is not None:
+        conditions.append(SparePartAct.occurred_at < _naive(until))
+    total = await db.scalar(select(func.count()).select_from(SparePartAct).where(*conditions))
+    acts = list(
+        (
+            await db.execute(
+                select(SparePartAct)
+                .where(*conditions)
+                .order_by(SparePartAct.occurred_at.desc(), SparePartAct.id.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+        ).scalars()
+    )
+    return await act_dicts(db, acts), int(total or 0)
+
+
+async def _line_dicts(db: AsyncSession, lines: list[SparePartActLine]) -> list[dict]:
+    labels = await _labels(db, {line.item_id for line in lines})
+    batch_ids = sorted({line.batch_id for line in lines if line.batch_id is not None})
+    received = (
+        dict(
+            (
+                await db.execute(
+                    select(SparePartBatch.id, SparePartBatch.received_at).where(SparePartBatch.id.in_(batch_ids))
+                )
+            ).all()
+        )
+        if batch_ids
+        else {}
+    )
+    return [
+        {
+            "id": line.id,
+            "item_id": line.item_id,
+            "item_name": labels.get(line.item_id, ("", ""))[0],
+            "unit": labels.get(line.item_id, ("", ""))[1],
+            "batch_id": line.batch_id,
+            "batch_received_at": _iso(received.get(line.batch_id)),
+            "instance_id": line.instance_id,
+            "instance_code": (
+                code_for("spare_part_instance", line.instance_id) if line.instance_id is not None else None
+            ),
+            "condition": line.condition,
+            "quantity": line.quantity,
+            "amount": line.amount,
+        }
+        for line in lines
+    ]
+
+
+async def act_detail(db: AsyncSession, act: SparePartAct) -> dict:
+    """One act with its lines: item names, instance codes, the batches' dates."""
+    out = (await act_dicts(db, [act]))[0]
+    out["lines"] = await _line_dicts(db, await _act_lines(db, act.id))
+    return out
+
+
+async def record_parts(db: AsyncSession, record_id: int) -> tuple[list[dict], float]:
+    """A downtime record's parts: the lines of the acts linked to it, and their cost — what its
+    installs and repairs took out of the stock, a reversed act counting nothing."""
+    acts = {
+        act.id: act
+        for act in (
+            await db.execute(select(SparePartAct).where(SparePartAct.downtime_record_id == record_id))
+        ).scalars()
+    }
+    if not acts:
+        return [], 0.0
+    reversed_ids = set(
+        (
+            await db.execute(select(SparePartAct.reverses_act_id).where(SparePartAct.reverses_act_id.in_(list(acts))))
+        ).scalars()
+    )
+    lines = sorted(
+        (await db.execute(select(SparePartActLine).where(SparePartActLine.act_id.in_(list(acts))))).scalars(),
+        key=lambda line: (acts[line.act_id].occurred_at, line.act_id, line.id),
+    )
+    out = []
+    for line, view in zip(lines, await _line_dicts(db, lines), strict=True):
+        act = acts[line.act_id]
+        view.update(
+            act_id=act.id,
+            act_code=code_for("spare_part_act", act.id),
+            act_kind=act.kind,
+            occurred_at=_iso(act.occurred_at),
+            reversed=act.id in reversed_ids,
+        )
+        out.append(view)
+    cost = -sum(
+        line.amount
+        for line in lines
+        if line.amount is not None
+        and acts[line.act_id].kind in ("install", "repair")
+        and line.act_id not in reversed_ids
+    )
+    return out, _money(cost) + 0.0

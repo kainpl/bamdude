@@ -198,7 +198,12 @@ async def edit_group(
         group.name_key = name_key(tidy)
     if unit is not UNSET:
         group.unit = _collapse(unit) or "pcs"
-    if installable is not UNSET:
+    if installable is not UNSET and bool(installable) != group.installable:
+        # A part counted by instances cannot become one counted by quantity, nor the other way.
+        from backend.app.services.spare_parts_stock import group_has_stock
+
+        if await group_has_stock(db, group.id):
+            raise CatalogRefusal(409, "group_has_stock", "This group has parts in the stock; its kind cannot change")
         group.installable = bool(installable)
     if is_archived is not UNSET:
         group.is_archived = bool(is_archived)

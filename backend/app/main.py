@@ -96,6 +96,7 @@ from backend.app.api.routes import (
     slicer_presets,
     smart_plugs,
     spare_parts as spare_parts_routes,
+    spare_parts_stock as spare_parts_stock_routes,
     spoolman,
     spoolman_inventory,
     spoolman_usage,
@@ -15257,6 +15258,7 @@ app.include_router(macros.router, prefix=app_settings.api_prefix)
 app.include_router(maintenance.router, prefix=app_settings.api_prefix)
 app.include_router(downtime_routes.router, prefix=app_settings.api_prefix)
 app.include_router(spare_parts_routes.router, prefix=app_settings.api_prefix)
+app.include_router(spare_parts_stock_routes.router, prefix=app_settings.api_prefix)
 app.include_router(camera.router, prefix=app_settings.api_prefix)
 app.include_router(camwall.router, prefix=app_settings.api_prefix)
 app.include_router(overlay_branding.router, prefix=app_settings.api_prefix)

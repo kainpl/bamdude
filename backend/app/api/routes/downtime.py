@@ -45,9 +45,8 @@ from backend.app.schemas.downtime import (
     DowntimeRecordCreate,
     DowntimeRecordUpdate,
     DowntimeTasks,
-    DowntimeUsedPart,
 )
-from backend.app.services import downtime_photos, downtime_records, spare_parts_catalog
+from backend.app.services import downtime_photos, downtime_records, spare_parts_catalog, spare_parts_stock
 from backend.app.services.downtime_hms import catalogue_text, normalise_pattern
 from backend.app.services.downtime_records import UNSET, RecordAlreadyOpen
 from backend.app.services.maintenance_reset import Performer, announce_reset
@@ -241,6 +240,7 @@ async def _record_detail(db: AsyncSession, record: DowntimeRecord) -> dict:
         }
         for task in tasks
     ]
+    # The parts of stage А, before the stock: read-only history, removable to correct it.
     labels = await spare_parts_catalog.item_labels(db, sorted({part.item_id for part in parts}))
     out["parts"] = [
         {
@@ -254,6 +254,8 @@ async def _record_detail(db: AsyncSession, record: DowntimeRecord) -> dict:
         }
         for part in parts
     ]
+    # The stock acts linked to the record, and what its installs and repairs cost (the server's sum).
+    out["acts"], out["parts_cost"] = await spare_parts_stock.record_parts(db, record.id)
     out["photos"] = [_photo_out(photo) for photo in photos]
     return out
 
@@ -504,26 +506,6 @@ async def complete_tasks(
     return await _record_detail(db, record)
 
 
-@router.post("/records/{record_id}/parts")
-async def add_used_part(
-    record_id: int,
-    data: DowntimeUsedPart,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    _: User | None = RequirePermission(Permission.MAINTENANCE_UPDATE, Permission.SPARE_PARTS_UPDATE),
-):
-    """A catalogue item used in the record (stage A: a quantity and a note, no stock move)."""
-    record = await _visible_record(db, request, record_id)
-    try:
-        await downtime_records.add_used_part(db, record, item_id=data.item_id, quantity=data.quantity, note=data.note)
-    except LookupError:
-        raise HTTPException(status_code=404, detail="Spare part not found") from None
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    await db.commit()
-    return await _record_detail(db, record)
-
-
 @router.delete("/records/{record_id}/parts/{part_id}")
 async def remove_used_part(
     record_id: int,
@@ -532,6 +514,8 @@ async def remove_used_part(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.MAINTENANCE_UPDATE, Permission.SPARE_PARTS_UPDATE),
 ):
+    """Correct the history of stage А: a part noted as used before the stock existed. New parts
+    go through the stock's acts (``/spare-parts/acts/write-off``, ``/spare-parts/installations``)."""
     record = await _visible_record(db, request, record_id)
     part = await db.get(DowntimeRecordPart, part_id)
     if part is None or part.record_id != record.id:

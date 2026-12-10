@@ -35,7 +35,6 @@ from backend.app.models.downtime import (
 )
 from backend.app.models.maintenance import MaintenanceHistory, PrinterMaintenance
 from backend.app.models.printer import Printer
-from backend.app.models.spare_parts import SparePartItem
 from backend.app.services import downtime_photos
 from backend.app.services.downtime_hms import excluded, normalise_pattern
 from backend.app.services.maintenance_reset import Performer, record_reset
@@ -419,25 +418,6 @@ async def complete_tasks(
         for item in items
         if item.id not in done
     ]
-
-
-async def add_used_part(
-    db: AsyncSession, record: DowntimeRecord, *, item_id: int, quantity: float, note: str | None
-) -> DowntimeRecordPart:
-    """A catalogue item used in the record — a quantity and a note, no money (stage A)."""
-    if not quantity or quantity <= 0:
-        raise ValueError("A used part needs a quantity above zero")
-    archived = await db.scalar(select(SparePartItem.is_archived).where(SparePartItem.id == item_id))
-    if archived is None:
-        raise LookupError("Spare part not found")
-    if archived:
-        raise ValueError("This spare part is archived")
-    part = DowntimeRecordPart(
-        record_id=record.id, item_id=item_id, quantity=quantity, note=(note or "").strip() or None
-    )
-    db.add(part)
-    await db.flush()
-    return part
 
 
 async def remove_used_part(db: AsyncSession, part: DowntimeRecordPart) -> None:

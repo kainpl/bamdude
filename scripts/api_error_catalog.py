@@ -73,6 +73,8 @@ FORWARDED_ARG_INDEX = {
     # ``CatalogRefusal(status, code, message)`` (services/spare_parts_catalog), answered as
     # ``{"error": code, "message": message}`` or the bare sentence when ``code`` is None.
     "CatalogRefusal": 2,
+    # ``StockRefusal(status, code, message)`` (services/spare_parts_stock), answered the same way.
+    "StockRefusal": 2,
 }
 
 FORWARDED_EXCEPTIONS = frozenset(
