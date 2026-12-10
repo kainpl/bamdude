@@ -4,6 +4,10 @@
  * A printer with a record already open takes only a closed one beside it; the
  * server answers 409 `record_already_open` with that record's id, and the
  * caller opens it instead — the person most likely meant to edit it.
+ *
+ * Opened from the printer's own maintenance reminder it comes prefilled (`initial`): the printer
+ * fixed, the cause and the description proposed, and the reminder's code sent — the server makes
+ * it the record's first event, or refuses once the printer no longer asks.
  */
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
@@ -17,21 +21,31 @@ import { Select } from '../Select';
 import { CauseOptions } from './CausePicker';
 import { DOWNTIME_FIELD, useDowntimeCauses } from './causes';
 
+/** What a reminder proposes: its printer (fixed), the planned cause, its text and its code. */
+export interface ManualRecordInitial {
+  printerId: number;
+  printerName: string;
+  causeId: number | null;
+  description: string;
+  reminderCode: string;
+}
+
 interface Props {
   printers: Printer[];
+  initial?: ManualRecordInitial;
   onClose: () => void;
   onCreated: (record: DowntimeRecordDetail) => void;
   onAlreadyOpen: (recordId: number) => void;
 }
 
-export function ManualRecordModal({ printers, onClose, onCreated, onAlreadyOpen }: Props) {
+export function ManualRecordModal({ printers, initial, onClose, onCreated, onAlreadyOpen }: Props) {
   const { t } = useTranslation();
   const { data: causes } = useDowntimeCauses();
-  const [printerId, setPrinterId] = useState('');
+  const [printerId, setPrinterId] = useState(initial ? String(initial.printerId) : '');
   const [start, setStart] = useState(() => toDateTimeLocalValue(new Date()));
   const [end, setEnd] = useState('');
-  const [causeId, setCauseId] = useState('');
-  const [description, setDescription] = useState('');
+  const [causeId, setCauseId] = useState(initial?.causeId != null ? String(initial.causeId) : '');
+  const [description, setDescription] = useState(initial?.description ?? '');
   const [error, setError] = useState<string | null>(null);
 
   const create = useMutation({
@@ -42,6 +56,7 @@ export function ManualRecordModal({ printers, onClose, onCreated, onAlreadyOpen 
         ended_at: end ? new Date(end).toISOString() : null,
         cause_id: causeId ? Number(causeId) : null,
         description: description.trim() || null,
+        ...(initial ? { reminder_code: initial.reminderCode } : {}),
       }),
     onSuccess: onCreated,
     onError: (e: Error) => {
@@ -83,13 +98,22 @@ export function ManualRecordModal({ printers, onClose, onCreated, onAlreadyOpen 
     >
       <div className="space-y-4">
         <div className="space-y-1">
-          <label htmlFor="downtime-manual-printer" className="block text-sm text-bambu-gray">{t('downtime.manual.printer')}</label>
-          <Select id="downtime-manual-printer" size="md" className="w-full" value={printerId} onChange={(e) => setPrinterId(e.target.value)}>
-            <option value="">{t('downtime.manual.choosePrinter')}</option>
-            {sorted.map((printer) => (
-              <option key={printer.id} value={printer.id}>{printer.name}</option>
-            ))}
-          </Select>
+          {initial ? (
+            <>
+              <p className="block text-sm text-bambu-gray">{t('downtime.manual.printer')}</p>
+              <p className="text-sm text-white">{initial.printerName}</p>
+            </>
+          ) : (
+            <>
+              <label htmlFor="downtime-manual-printer" className="block text-sm text-bambu-gray">{t('downtime.manual.printer')}</label>
+              <Select id="downtime-manual-printer" size="md" className="w-full" value={printerId} onChange={(e) => setPrinterId(e.target.value)}>
+                <option value="">{t('downtime.manual.choosePrinter')}</option>
+                {sorted.map((printer) => (
+                  <option key={printer.id} value={printer.id}>{printer.name}</option>
+                ))}
+              </Select>
+            </>
+          )}
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">

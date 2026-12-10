@@ -2,6 +2,8 @@
  * The parts on a printer now, in its maintenance block: the item, the part's code and label, its
  * place, when it went on, and its hours here and in total — the server's figures. With the stock's
  * write right a part is taken off, another put on, or one that was there before tracking recorded.
+ * Below them, per group of parts that are not tracked one by one (belts, grease), the last repair
+ * that took one for this printer — a reversed act is not one — opening its act.
  */
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -16,6 +18,7 @@ import { Button } from '../Button';
 import { BeforeTrackingModal } from './BeforeTrackingModal';
 import { InstallModal } from './InstallModal';
 import { RemoveInstallationModal } from './RemoveInstallationModal';
+import { ActModal } from './ActModal';
 import { formatQuantity } from './stockFormat';
 
 export function InstalledParts({
@@ -35,6 +38,7 @@ export function InstalledParts({
   const [installing, setInstalling] = useState(false);
   const [beforeTracking, setBeforeTracking] = useState(false);
   const [removing, setRemoving] = useState<SparePartInstallation | null>(null);
+  const [actId, setActId] = useState<number | null>(null);
 
   const query = { printer_id: printerId, current: true };
   const { data: installations, isLoading } = useQuery({
@@ -42,6 +46,11 @@ export function InstalledParts({
     queryFn: () => api.getSparePartInstallations(query),
   });
   const rows = installations ?? [];
+  const { data: lastRepairs } = useQuery({
+    queryKey: ['spare-parts', 'last-repairs', printerId],
+    queryFn: () => api.getSparePartLastRepairs(printerId),
+  });
+  const repairs = lastRepairs?.items ?? [];
 
   return (
     <section className="space-y-2" data-testid={`installed-parts-${printerId}`}>
@@ -97,6 +106,34 @@ export function InstalledParts({
           ))}
         </ul>
       )}
+      {repairs.length > 0 && (
+        <div className="pt-2">
+          <h4 className="text-xs font-medium uppercase tracking-wide text-bambu-gray">{t('spareParts.installed.lastReplaced')}</h4>
+          <ul className="divide-y divide-bambu-dark-tertiary/50 text-sm">
+            {repairs.map((repair) => (
+              <li
+                key={repair.group_id}
+                data-testid={`last-repair-${repair.group_id}`}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
+              >
+                <span className="text-bambu-gray">{repair.group_name}</span>
+                <Link to={`/maintenance/spare-parts/items/${repair.item_id}`} className="text-white hover:text-bambu-green">
+                  {repair.item_name}
+                </Link>
+                <span className="text-xs text-bambu-gray">{formatDateOnly(repair.occurred_at, undefined, dateFormat)}</span>
+                <span className="text-xs text-white tabular-nums">{`${formatQuantity(repair.quantity)} ${repair.unit}`}</span>
+                <button
+                  type="button"
+                  onClick={() => setActId(repair.act_id)}
+                  className="ml-auto font-mono text-xs text-bambu-green hover:underline"
+                >
+                  {repair.act_code}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {installing && <InstallModal printerId={printerId} printerModel={printerModel} onClose={() => setInstalling(false)} />}
       {beforeTracking && (
@@ -108,6 +145,7 @@ export function InstalledParts({
         />
       )}
       {removing && <RemoveInstallationModal installation={removing} onClose={() => setRemoving(null)} />}
+      {actId !== null && <ActModal actId={actId} onClose={() => setActId(null)} />}
     </section>
   );
 }

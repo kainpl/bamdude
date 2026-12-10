@@ -3331,6 +3331,13 @@ export default {
     dueSoonCount: '{{count}} due soon',
     dueSoon: 'Due soon',
     allGood: 'All good',
+    reminders: {
+      chip: 'The printer asks',
+      title: 'The printer asks for maintenance',
+      record: 'Record the maintenance',
+      tasks: 'Tasks: {{names}}',
+      noTask: 'No task of this printer is about it',
+    },
     overdueBy: 'Overdue by {{duration}}',
     dueIn: 'Due in {{duration}}',
     timeLeft: '{{duration}} left',
@@ -3454,6 +3461,7 @@ export default {
       ai_detection: 'AI detection',
       maintenance_mode: 'Maintenance mode',
       offline: 'Offline',
+      printer_reminder: 'The printer asked for maintenance',
     },
     categories: {
       hotend: 'Hotend and nozzle',
@@ -3962,6 +3970,7 @@ export default {
       since: 'since {{date}}',
       hours: '{{here}} h here · {{total}} h in total',
       remove: 'Remove {{code}}',
+      lastReplaced: 'Last replaced',
     },
   },
 

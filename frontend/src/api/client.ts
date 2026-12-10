@@ -10245,6 +10245,16 @@ export interface MaintenanceStatus {
   is_due: boolean;
   is_warning: boolean;
   last_performed_at: string | null;
+  /** The printer's own reminders that concern this task, if it is enabled (Extended maintenance). */
+  printer_asks?: PrinterReminder[];
+}
+
+/** A maintenance reminder the printer reports now (its HMS code), and the enabled tasks it concerns. */
+export interface PrinterReminder {
+  code: string;
+  /** The HMS catalogue's text, in the system language; null for an uncatalogued code. */
+  text: string | null;
+  task_ids: number[];
 }
 
 export interface PrinterMaintenanceOverview {
@@ -10256,6 +10266,8 @@ export interface PrinterMaintenanceOverview {
   maintenance_items: MaintenanceStatus[];
   due_count: number;
   warning_count: number;
+  /** Every reminder the printer reports now; empty while Extended maintenance is off. */
+  printer_reminders?: PrinterReminder[];
 }
 
 export interface MaintenanceHistory {
@@ -10313,7 +10325,7 @@ export type DowntimeCauseCategory =
   | 'hotend' | 'extruder' | 'motion' | 'bed' | 'ams' | 'electrics' | 'firmware' | 'operator' | 'planned' | 'other';
 
 /** What opened a record or joined it. */
-export type DowntimeEventKind = 'hms' | 'print_failed' | 'ai_detection' | 'maintenance_mode' | 'offline';
+export type DowntimeEventKind = 'hms' | 'print_failed' | 'ai_detection' | 'maintenance_mode' | 'offline' | 'printer_reminder';
 
 export interface DowntimeCause {
   id: number;
@@ -10447,6 +10459,8 @@ export interface DowntimeRecordCreate {
   ended_at?: string | null;
   cause_id?: number | null;
   description?: string | null;
+  /** Opened from the printer's own reminder: its code, which becomes the first event (422 once the printer stops asking). */
+  reminder_code?: string | null;
 }
 
 /** Only what is sent changes; an open record's end is set by closing it. */
@@ -10630,6 +10644,19 @@ export interface SparePartInstance {
   printer_name: string | null;
   place: string | null;
   hours: number;
+}
+
+/** A consumable's last replacement on a printer (`GET /spare-parts/last-repairs`). */
+export interface SparePartLastRepair {
+  group_id: number;
+  group_name: string;
+  item_id: number;
+  item_name: string;
+  occurred_at: string;
+  act_id: number;
+  act_code: string;
+  quantity: number;
+  unit: string;
 }
 
 export interface SparePartItemStock {
@@ -15659,6 +15686,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ note: note ?? null }),
     }),
+  /** Each consumable's last replacement on the printer: its newest standing repair write-off there. */
+  getSparePartLastRepairs: (printerId: number) =>
+    request<{ items: SparePartLastRepair[] }>(`/spare-parts/last-repairs${queryString({ printer_id: printerId })}`),
   getSparePartInstallations: (query: SparePartInstallationQuery = {}) =>
     request<SparePartInstallation[]>(`/spare-parts/installations${queryString(query)}`),
   getSparePartPlaces: (printerId?: number, q?: string) =>

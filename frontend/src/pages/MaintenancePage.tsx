@@ -45,6 +45,7 @@ import {
   ChevronsRight,
   Download,
   X,
+  BellRing,
 } from 'lucide-react';
 import { api, macrosApi, getAuthToken } from '../api/client';
 import type { MaintenanceStatus, PrinterMaintenanceOverview, MaintenanceType, MaintenanceHistoryEntry, Permission, MacroMeta } from '../api/client';
@@ -62,6 +63,7 @@ import { MaintenanceToolbar } from '../components/Maintenance/MaintenanceToolbar
 import { PerformMaintenanceModal } from '../components/Maintenance/PerformMaintenanceModal';
 import { ClearHistoryModal } from '../components/Maintenance/ClearHistoryModal';
 import { InstalledParts } from '../components/spare-parts/InstalledParts';
+import { PrinterReminders } from '../components/Maintenance/PrinterReminders';
 
 // Icon mapping for maintenance types
 const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -281,6 +283,17 @@ function MaintenanceCard({
               // itself wraps inside the badge instead of running off it.
               <span className="px-1.5 py-0.5 bg-bambu-dark-tertiary text-bambu-gray text-[10px] rounded shrink-0 max-w-full">
                 {printerModels.map(code => macroMeta?.printer_models?.[code] || code).join(', ')}
+              </span>
+            )}
+            {/* The printer itself asks for this task (its HMS reminder); the hint names what it says. */}
+            {(item.printer_asks ?? []).length > 0 && (
+              <span
+                data-testid={`printer-asks-${item.id}`}
+                data-hint={(item.printer_asks ?? []).map((reminder) => reminder.text ?? reminder.code).join('\n')}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] shrink-0 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+              >
+                <BellRing className="w-3 h-3" />
+                {t('maintenance.reminders.chip')}
               </span>
             )}
           </div>
@@ -509,6 +522,7 @@ function PrinterSection({
       {/* Maintenance items */}
       {expanded && (
         <CardContent className="pt-0 border-t border-bambu-dark-tertiary">
+          <PrinterReminders overview={overview} />
           <div className="space-y-3 pt-4">
             {sortedItems.map((item) => (
               <MaintenanceCard

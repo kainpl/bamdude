@@ -3371,6 +3371,13 @@ export default {
     dueSoonCount: '{{count}} скоро',
     dueSoon: 'Скоро',
     allGood: 'Все добре',
+    reminders: {
+      chip: 'Принтер просить',
+      title: 'Принтер просить обслуговування',
+      record: 'Записати ТО',
+      tasks: 'Задачі: {{names}}',
+      noTask: 'Жодна задача цього принтера не про це',
+    },
     overdueBy: 'Прострочено на {{duration}}',
     dueIn: 'Через {{duration}}',
     timeLeft: '{{duration}} залишилось',
@@ -3494,6 +3501,7 @@ export default {
       ai_detection: 'Виявлення ШІ',
       maintenance_mode: 'Режим обслуговування',
       offline: 'Не на звʼязку',
+      printer_reminder: 'Принтер попросив обслуговування',
     },
     categories: {
       hotend: 'Хотенд і сопло',
@@ -4014,6 +4022,7 @@ export default {
       since: 'з {{date}}',
       hours: '{{here}} год тут · {{total}} год загалом',
       remove: 'Зняти {{code}}',
+      lastReplaced: 'Остання заміна',
     },
   },
 

@@ -5,7 +5,7 @@
  */
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Bot, CircleSlash, Unplug, Wrench } from 'lucide-react';
+import { AlertTriangle, BellRing, Bot, CircleSlash, Unplug, Wrench } from 'lucide-react';
 import { api, type DowntimeEvent, type DowntimeEventKind } from '../../api/client';
 import { formatDateTime, type DateFormat, type TimeFormat } from '../../utils/date';
 import { QueuedImg } from '../QueuedImg';
@@ -16,6 +16,7 @@ const ICONS: Record<DowntimeEventKind, typeof AlertTriangle> = {
   ai_detection: Bot,
   maintenance_mode: Wrench,
   offline: Unplug,
+  printer_reminder: BellRing,
 };
 
 interface Props {
