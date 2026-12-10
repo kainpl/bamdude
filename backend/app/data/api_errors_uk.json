@@ -389,6 +389,7 @@
   "Downtime photo writers have not stopped; retry restore after they finish": "Записувачі фото простоїв ще не зупинилися; повторіть відновлення після їх завершення",
   "Downtime photos are unavailable while storage is being restored": "Фото простоїв недоступні, поки відновлюється сховище",
   "Downtime record not found": "Запис простою не знайдено",
+  "Downtime wait not found": "Простій-очікування не знайдено",
   "Drying not supported for this printer model or firmware version": "Сушіння не підтримується для цієї моделі принтера або версії прошивки",
   "Drying schedule not found": "Розклад сушки не знайдено",
   "Duplicate or invalid K-profile (check printer_id and nozzle uniqueness)": "Дубльований або некоректний K-профіль (перевірте унікальність printer_id і сопла)",

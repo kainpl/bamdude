@@ -100,7 +100,7 @@ class TestTheSwitch:
         assert len(routes) >= 15
         for method, path in routes:
             url = path
-            for name in ("record_id", "cause_id", "exclusion_id", "part_id"):
+            for name in ("record_id", "cause_id", "exclusion_id", "part_id", "wait_id"):
                 url = url.replace("{" + name + "}", "1")
             response = await async_client.request(method, url, json={})
             assert response.status_code == 404, (method, path, response.text)

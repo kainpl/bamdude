@@ -65,6 +65,15 @@ class DowntimePhotoUpdate(IgnoresNullForRequiredColumns):
     caption: str | None = Field(default=None, max_length=500)
 
 
+class DowntimeWaitUpdate(IgnoresNullForRequiredColumns):
+    """A person's marks on a wait: a null «not counted» is "unchanged", a null or empty note clears it."""
+
+    __orm_table__ = "downtime_waits"
+
+    not_counted: bool | None = None
+    note: str | None = Field(default=None, max_length=2000)
+
+
 class DowntimeCauseCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     category: CauseCategory

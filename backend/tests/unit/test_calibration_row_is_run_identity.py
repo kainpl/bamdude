@@ -132,6 +132,8 @@ ALLOWED: dict[str, str] = {
     # the run
     "services/background_dispatch.py::_original_identities": RUN,
     "services/dispatch_phase.py::advance": RUN,
+    # A wait names the print it paused, a calibration run's too: its pause counts like any (spec downtime-waits §11.2).
+    "services/downtime_waits.py::open_wait": RUN,
     "services/filament_deferred.py::abort_execution_archive": RUN,
     "services/filament_deferred.py::swap_start_may_have_run": RUN,
     "services/filament_deferred.py::defer_claim": RUN,
