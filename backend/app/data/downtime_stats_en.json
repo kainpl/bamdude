@@ -1,5 +1,6 @@
 {
   "total": "Farm",
   "no_cause": "No cause",
-  "unknown_model": "Unknown model"
+  "unknown_model": "Unknown model",
+  "deleted_printers": "Deleted printers"
 }

@@ -65,7 +65,7 @@ def reminders_of(printer: Printer, lang: str) -> list[Reminder]:
             if code.startswith(REMINDER_FAMILY)
         }
     )
-    device = (printer.serial_number or "")[:3]
+    device = hms_catalogue.device_for_serial(printer.serial_number)
     return [
         Reminder(
             code=code,

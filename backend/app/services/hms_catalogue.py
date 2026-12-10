@@ -75,7 +75,12 @@ def device_of(printer_id: int) -> str:
     from backend.app.services.printer_manager import printer_manager
 
     info = printer_manager.get_printer(printer_id)
-    return (getattr(info, "serial_number", "") or "")[:3].upper()
+    return device_for_serial(getattr(info, "serial_number", "") or "")
+
+
+def device_for_serial(serial_number: str | None) -> str:
+    """The catalogue key for a serial number: its first three characters, in capitals."""
+    return (serial_number or "")[:3].upper()
 
 
 def shipped_devices(lang: str = "en") -> list[str]:

@@ -1,5 +1,6 @@
 {
   "total": "Ферма",
   "no_cause": "Без причини",
-  "unknown_model": "Невідома модель"
+  "unknown_model": "Невідома модель",
+  "deleted_printers": "Видалені принтери"
 }

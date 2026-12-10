@@ -1817,19 +1817,38 @@ class LastRepair:
 async def last_repairs(db: AsyncSession, printer_id: int) -> list[LastRepair]:
     """For each consumable group, the newest repair act on ``printer_id`` (date, then id) with a line
     of it — a reversed act and a reversal never count; how much of the group it took and the item
-    of its first such line. By group name."""
+    of its first such line. By group name. Reads only the lines of each group's newest act."""
+    # Each line ranked by its act among the group's acts: rank 1 is every line of the newest act.
+    ranked = (
+        select(
+            SparePartActLine.id.label("line_id"),
+            func.dense_rank()
+            .over(
+                partition_by=SparePartItem.group_id,
+                order_by=(SparePartAct.occurred_at.desc(), SparePartAct.id.desc()),
+            )
+            .label("act_rank"),
+        )
+        .select_from(SparePartAct)
+        .join(SparePartActLine, SparePartActLine.act_id == SparePartAct.id)
+        .join(SparePartItem, SparePartItem.id == SparePartActLine.item_id)
+        .join(SparePartGroup, SparePartGroup.id == SparePartItem.group_id)
+        .where(
+            SparePartAct.kind == "repair",
+            SparePartAct.printer_id == printer_id,
+            SparePartGroup.installable.is_(False),
+            _standing_acts(),
+        )
+        .subquery()
+    )
     rows = (
         await db.execute(
             select(SparePartAct, SparePartActLine, SparePartGroup)
             .join(SparePartActLine, SparePartActLine.act_id == SparePartAct.id)
+            .join(ranked, ranked.c.line_id == SparePartActLine.id)
             .join(SparePartItem, SparePartItem.id == SparePartActLine.item_id)
             .join(SparePartGroup, SparePartGroup.id == SparePartItem.group_id)
-            .where(
-                SparePartAct.kind == "repair",
-                SparePartAct.printer_id == printer_id,
-                SparePartGroup.installable.is_(False),
-                _standing_acts(),
-            )
+            .where(ranked.c.act_rank == 1)
             .order_by(SparePartAct.occurred_at.desc(), SparePartAct.id.desc(), SparePartActLine.id)
         )
     ).all()

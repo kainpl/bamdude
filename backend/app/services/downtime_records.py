@@ -232,6 +232,8 @@ async def open_manual(
     """A person's record — open (``ended_at`` None) or closed at creation (backdated).
 
     ``reminder`` — the printer's own maintenance reminder the record was opened from: its first event.
+    When the printer has an open record already, the reminder becomes that record's event (once per
+    code) before :class:`RecordAlreadyOpen` is raised — the caller commits it.
     """
     start = _utc(started_at)
     end = _utc(ended_at) if ended_at is not None else None
@@ -243,6 +245,7 @@ async def open_manual(
     if end is None:
         current = await _open_record(db, printer_id)
         if current is not None:
+            await _attach_reminder(db, current, reminder)
             raise RecordAlreadyOpen(current.id)
     hours = await _hours(db, printer_id)
     record = DowntimeRecord(
@@ -267,22 +270,40 @@ async def open_manual(
             current = await _open_record(db, printer_id)
             if current is None:
                 raise
+            await _attach_reminder(db, current, reminder)
             raise RecordAlreadyOpen(current.id) from None
     else:
         db.add(record)
         await db.flush()
-    if reminder is not None:
-        db.add(
-            DowntimeEvent(
-                record_id=record.id,
-                kind=reminder.kind,
-                occurred_at=_utc(reminder.at),
-                hms_code=reminder.hms_code,
-                hms_text=reminder.hms_text,
-            )
-        )
-        await db.flush()
+    await _attach_reminder(db, record, reminder)
     return record
+
+
+async def _attach_reminder(db: AsyncSession, record: DowntimeRecord, reminder: Trigger | None) -> None:
+    """The reminder as ``record``'s event — once: a code the record carries already adds nothing."""
+    if reminder is None:
+        return
+    known = await db.scalar(
+        select(DowntimeEvent.id)
+        .where(
+            DowntimeEvent.record_id == record.id,
+            DowntimeEvent.kind == reminder.kind,
+            DowntimeEvent.hms_code == reminder.hms_code,
+        )
+        .limit(1)
+    )
+    if known is not None:
+        return
+    db.add(
+        DowntimeEvent(
+            record_id=record.id,
+            kind=reminder.kind,
+            occurred_at=_utc(reminder.at),
+            hms_code=reminder.hms_code,
+            hms_text=reminder.hms_text,
+        )
+    )
+    await db.flush()
 
 
 async def edit(

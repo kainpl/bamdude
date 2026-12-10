@@ -372,7 +372,11 @@ async def _may_see_cost(request: Request, db: AsyncSession, user: User | None) -
     try:
         authority = await resolve_api_key_authority(request, credential)
         await authorize_api_key(db, authority.key, [wanted], authority=authority)
-    except (APIKeyValidationFailure, HTTPException):
+    except APIKeyValidationFailure:
+        return False
+    except HTTPException as refusal:
+        if refusal.status_code != 403:
+            raise  # not a missing right: the check itself failed
         return False
     return True
 
@@ -421,7 +425,8 @@ async def open_record(
     """A person's record: open now (no end) or backdated. Beside an open one only a closed one fits.
 
     ``reminder_code`` — opened from the printer's own maintenance reminder, which must be one the
-    printer reports now; it becomes the record's first event.
+    printer reports now; it becomes the record's first event, or, when the printer has an open record
+    already, that record's event — the 409 then names the record it joined.
     """
     await _usable_cause(db, data.cause_id)
     reminder = await _reminder_trigger(db, data) if data.reminder_code else None
@@ -437,6 +442,8 @@ async def open_record(
             reminder=reminder,
         )
     except RecordAlreadyOpen as exc:
+        if reminder is not None:
+            await db.commit()  # the reminder joined the open record
         raise HTTPException(
             status_code=409,
             detail={

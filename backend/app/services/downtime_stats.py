@@ -9,11 +9,14 @@ For a period, by printer, by model or by cause, with the farm's total:
   the printer covers, an open one up to now, and the planned part of it — what a planned record
   covers — is shown apart;
 - a failure is a stretch of overlapping unplanned records of one printer that starts inside the
-  period; MTTR is the mean full duration of the failures whose records are all closed;
+  period (records that start together are one stretch, a zero-length one too); MTTR is the mean
+  full duration of the failures whose records are all closed;
 - each row merges only its own records (by cause, two causes of one stretch each count it), and
-  the total merges all records of each printer;
+  the total merges all records of each printer; by model, a deleted printer's records are a row of
+  their own («Deleted printers»), apart from the live printers of no model;
 - print hours are the Stats page's: ``statistics.aggregate``'s own filters and seconds, never a
-  formula of this module's;
+  formula of this module's — for a scoped caller without the prints of no printer, as their
+  failures are without a deleted printer's records;
 - MTBF is print hours over failures — unknown (``None``) with no failures or no printing, never 0
   and never infinite; a cause has no print hours of its own, so its MTBF takes the total's;
 - repair cost is ``spare_parts_stock.repair_costs`` of the acts dated in the period: it follows
@@ -103,8 +106,8 @@ def _union_seconds(spans: list[tuple[datetime, datetime]]) -> float:
 def _failure_stretches(spans: list[tuple[datetime, datetime, bool]]) -> list[tuple[datetime, datetime, bool]]:
     """Overlapping unplanned records of one printer merged: ``(start, end, every record closed)``."""
     stretches: list[list] = []
-    for began, finished, closed in sorted(spans, key=lambda span: span[0]):
-        if stretches and began < stretches[-1][1]:
+    for began, finished, closed in sorted(spans, key=lambda span: (span[0], span[1])):
+        if stretches and (began < stretches[-1][1] or began == stretches[-1][0]):
             last = stretches[-1]
             last[1] = max(last[1], finished)
             last[2] = last[2] and closed
@@ -155,8 +158,9 @@ async def collect(
     conditions = [DowntimeRecord.not_downtime.is_(False), DowntimeRecord.started_at < upper]
     if start is not None:
         conditions.append(or_(DowntimeRecord.ended_at.is_(None), DowntimeRecord.ended_at > start))
-    if (clause := printer_scope.where_strict(scope, DowntimeRecord.printer_id)) is not None:
-        conditions.append(clause)
+    strict = printer_scope.where_strict(scope, DowntimeRecord.printer_id)
+    if strict is not None:
+        conditions.append(strict)
     records = list((await db.execute(select(DowntimeRecord).where(*conditions))).scalars().all())
     causes = {cause.id: cause for cause in (await db.execute(select(DowntimeCause))).scalars().all()}
 
@@ -171,6 +175,8 @@ async def collect(
             )
         ).all()
     )
+    if strict is not None:
+        printed.pop(None, None)  # no deleted printer's failures for this caller, so none of its prints
     total_print = float(sum(value or 0 for value in printed.values()))
 
     costs = await spare_parts_stock.repair_costs(db, since=start, until=end, scope=scope) if with_cost else []
@@ -208,11 +214,12 @@ async def collect(
                 return found
             return tally_for(printer.id, printer.name)
         if by == "model":
-            key = model_key(printer)
-            found = tally_for(key, key if key is not None else t(lang, "downtime_stats", "unknown_model"))
             if printer is None:
+                found = tally_for(("deleted",), t(lang, "downtime_stats", "deleted_printers"))
                 found.print_unknown = True
-            return found
+                return found
+            key = model_key(printer)
+            return tally_for(key, key if key is not None else t(lang, "downtime_stats", "unknown_model"))
         cause = causes.get(record.cause_id) if record.cause_id is not None else None
         if cause is None:
             return tally_for(None, t(lang, "downtime_stats", "no_cause"))

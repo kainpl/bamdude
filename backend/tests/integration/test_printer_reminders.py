@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from backend.app.api.routes.maintenance import DEFAULT_MAINTENANCE_TYPES, MODEL_MAINTENANCE_TYPES
 from backend.app.models.downtime import DowntimeRecord
 from backend.app.models.settings import Settings
-from backend.app.services import printer_reminders
+from backend.app.services import hms_catalogue, printer_reminders
 from backend.app.services.bambu_mqtt import HMSError, PrinterState
 from backend.app.services.printer_manager import printer_manager
 
@@ -141,6 +141,24 @@ async def test_a_reminder_muted_on_the_printer_card_is_not_shown(on, async_clien
     assert all(item["printer_asks"] == [] for item in overview["maintenance_items"])
 
 
+async def test_a_lower_case_serial_reads_the_catalogue_of_its_model(on, async_client, printer_factory, monkeypatch):
+    """The catalogue is filed by the serial's prefix in capitals; a case-sensitive disk has no ``00m.json``."""
+    printer = await printer_factory(model="X1C", serial_number="00m09a000000781")
+    _reports(monkeypatch, {printer.id: [_hms(CARBON)]})
+    asked: list[str] = []
+    real = hms_catalogue.describe
+
+    def describe(device, *args, **kwargs):
+        asked.append(device)
+        return real(device, *args, **kwargs)
+
+    monkeypatch.setattr(hms_catalogue, "describe", describe)
+
+    [reminder] = (await _overview(async_client, printer.id))["printer_reminders"]
+    assert reminder["text"] == "Carbon rods need cleaning now."
+    assert set(asked) == {"00M"}
+
+
 async def test_reminders_need_extended_maintenance(db_session, async_client, printer_factory, monkeypatch):
     await _switch(db_session, False)
     printer = await printer_factory(model="X1C", serial_number="00M09A000000780")
@@ -187,6 +205,30 @@ async def test_a_reminder_the_printer_no_longer_reports_is_refused(on, async_cli
     assert response.status_code == 422, response.text
     assert response.json()["detail"] == "The printer does not ask for this maintenance now"
     assert await on.scalar(select(func.count()).select_from(DowntimeRecord)) == 0
+
+
+async def test_a_reminder_for_a_printer_with_an_open_record_joins_that_record(
+    on, async_client, printer_factory, monkeypatch
+):
+    """Maintenance Mode opened a record first: the reminder becomes its event, once, and the answer
+    names that record."""
+    printer = await printer_factory(model="X1C", serial_number="00M09A000000782")
+    _reports(monkeypatch, {printer.id: [_hms(CARBON)]})
+    opened = await async_client.post(
+        "/api/v1/downtime/records", json={"printer_id": printer.id, "started_at": "2026-12-10T08:00:00Z"}
+    )
+    assert opened.status_code == 201, opened.text
+    body = {"printer_id": printer.id, "started_at": "2026-12-10T09:00:00Z", "reminder_code": CARBON}
+
+    first = await async_client.post("/api/v1/downtime/records", json=body)
+    again = await async_client.post("/api/v1/downtime/records", json=body)
+
+    for response in (first, again):
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"]["record_id"] == opened.json()["id"]
+    record = (await async_client.get(f"/api/v1/downtime/records/{opened.json()['id']}")).json()
+    reminders = [event for event in record["events"] if event["kind"] == "printer_reminder"]
+    assert [event["hms_code"] for event in reminders] == [CARBON]
 
 
 async def test_every_mapped_task_type_exists():

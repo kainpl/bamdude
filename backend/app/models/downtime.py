@@ -100,7 +100,8 @@ class DowntimeEvent(Base):
     record_id: Mapped[int] = mapped_column(
         ForeignKey("downtime_records.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    #: ``hms`` / ``print_failed`` / ``ai_detection`` / ``maintenance_mode`` / ``offline``.
+    #: ``hms`` / ``print_failed`` / ``ai_detection`` / ``maintenance_mode`` / ``offline`` — a trigger's;
+    #: ``printer_reminder`` — the printer's own maintenance reminder a person recorded.
     kind: Mapped[str] = mapped_column(String(24), nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     hms_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
