@@ -3337,6 +3337,7 @@ export default {
       record: 'Record the maintenance',
       tasks: 'Tasks: {{names}}',
       noTask: 'No task of this printer is about it',
+      addedToOpen: "The reminder was added to the printer's open record",
     },
     overdueBy: 'Overdue by {{duration}}',
     dueIn: 'Due in {{duration}}',

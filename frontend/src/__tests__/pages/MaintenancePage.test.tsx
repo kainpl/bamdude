@@ -246,6 +246,52 @@ describe('MaintenancePage – the printer asks', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/maintenance/downtime/77'));
   });
 
+  it('a reminder for a printer with an open record joins that record and goes to it', async () => {
+    server.use(
+      http.post('/api/v1/downtime/records', () =>
+        HttpResponse.json(
+          { detail: { error: 'record_already_open', message: 'This printer already has an open downtime record', record_id: 55 } },
+          { status: 409 },
+        )),
+    );
+    await expand();
+    const row = await screen.findByTestId('printer-reminder-0501040000030001');
+    await userEvent.click(within(row).getByRole('button', { name: 'Record the maintenance' }));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByLabelText('Cause')).toHaveValue('9'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText("The reminder was added to the printer's open record")).toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname).toBe('/maintenance/downtime/55'));
+  });
+
+  it('asks for no causes when the printer reports no reminder', async () => {
+    let causes = 0;
+    let repairs = 0;
+    server.use(
+      http.get('/api/v1/maintenance/overview', () =>
+        HttpResponse.json([
+          {
+            printer_id: 1, printer_name: 'Alpha', printer_model: 'X1C', printer_location: null,
+            total_print_hours: 50, due_count: 0, warning_count: 0,
+            maintenance_items: [task(11, 1, 'Clean Carbon Rods', []), task(12, 2, 'Clean Nozzle', [])],
+            printer_reminders: [],
+          },
+        ])),
+      http.get('/api/v1/downtime/causes', () => {
+        causes += 1;
+        return HttpResponse.json([]);
+      }),
+      http.get('/api/v1/spare-parts/last-repairs', () => {
+        repairs += 1;
+        return HttpResponse.json({ items: [] });
+      }),
+    );
+    await expand();
+    await waitFor(() => expect(repairs).toBeGreaterThan(0));
+    expect(screen.queryByTestId('printer-reminders-1')).not.toBeInTheDocument();
+    expect(causes).toBe(0);
+  });
+
   it('offers no record button without the right to update maintenance', async () => {
     asReader(['maintenance:read', 'spare_parts:read']);
     await expand();

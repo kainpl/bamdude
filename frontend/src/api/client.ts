@@ -15740,9 +15740,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ note: note ?? null }),
     }),
-  /** Each consumable's last replacement on the printer: its newest standing repair write-off there. */
+  /** Each item's service life: the mean hours of its retired parts and how many are on printers now. */
   getSparePartLife: (query: SparePartLifeQuery = {}) =>
     request<SparePartLifePage>(`/spare-parts/life${queryString(query)}`),
+  /** Each consumable's last replacement on the printer: its newest standing repair write-off there. */
   getSparePartLastRepairs: (printerId: number) =>
     request<{ items: SparePartLastRepair[] }>(`/spare-parts/last-repairs${queryString({ printer_id: printerId })}`),
   getSparePartInstallations: (query: SparePartInstallationQuery = {}) =>

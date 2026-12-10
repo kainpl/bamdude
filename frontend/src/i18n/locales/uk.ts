@@ -3377,6 +3377,7 @@ export default {
       record: 'Записати ТО',
       tasks: 'Задачі: {{names}}',
       noTask: 'Жодна задача цього принтера не про це',
+      addedToOpen: 'Нагадування додано до відкритого запису принтера',
     },
     overdueBy: 'Прострочено на {{duration}}',
     dueIn: 'Через {{duration}}',

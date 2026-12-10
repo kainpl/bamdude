@@ -3,7 +3,9 @@
  * catalogue's) and the tasks it concerns by name, as the server names them. The printer owns a
  * reminder — it shows it until maintenance is confirmed on its screen — so nothing here clears it.
  * «Record the maintenance» (`maintenance:update`) opens a downtime record prefilled with the
- * printer, the planned cause and the reminder, then goes to the record, where the tasks are marked.
+ * printer, the planned cause and the reminder, then goes to the record, where the tasks are marked;
+ * when the printer has an open record already, the reminder joins that one and the page goes there.
+ * Nothing is asked of the server for a printer that reports no reminder.
  */
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -21,6 +23,12 @@ import { useDowntimeCauses } from '../downtime/causes';
 const PLANNED_CAUSE_CODE = 'planned_maintenance';
 
 export function PrinterReminders({ overview }: { overview: PrinterMaintenanceOverview }) {
+  const reminders = overview.printer_reminders ?? [];
+  if (reminders.length === 0) return null;
+  return <ReminderList overview={overview} reminders={reminders} />;
+}
+
+function ReminderList({ overview, reminders }: { overview: PrinterMaintenanceOverview; reminders: PrinterReminder[] }) {
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
   const { showToast } = useToast();
@@ -29,8 +37,6 @@ export function PrinterReminders({ overview }: { overview: PrinterMaintenanceOve
   const canRecord = hasPermission('maintenance:update');
   const { data: causes } = useDowntimeCauses();
   const [initial, setInitial] = useState<ManualRecordInitial | null>(null);
-  const reminders = overview.printer_reminders ?? [];
-  if (reminders.length === 0) return null;
 
   const names = new Map(overview.maintenance_items.map((item) => [item.id, item.maintenance_type_name]));
   const planned = (causes ?? []).find((cause) => cause.cause_code === PLANNED_CAUSE_CODE && !cause.is_archived);
@@ -97,7 +103,7 @@ export function PrinterReminders({ overview }: { overview: PrinterMaintenanceOve
             goTo(created.id);
           }}
           onAlreadyOpen={(recordId) => {
-            showToast(t('downtime.manual.alreadyOpen'), 'info');
+            showToast(t('maintenance.reminders.addedToOpen'), 'info');
             goTo(recordId);
           }}
         />
