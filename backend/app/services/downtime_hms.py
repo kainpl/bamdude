@@ -2,7 +2,9 @@
 
 A filament runout, a «device busy» refusal or a command the printer would not verify is part
 of a working day: an error the printer raises with such a code opens no downtime record. The
-farm keeps the list (``downtime_hms_exclusions``); m287 seeds the routine ones.
+farm keeps the list (``downtime_hms_exclusions``); m287 and m289 seed the routine ones, and what
+counts as a runout is :func:`hms_errors.classify_runout_ecode`'s decision. The list is read when
+a record would open: a code added later leaves the records it already opened as they are.
 
 A pattern is the full code — 16 characters for an ``hms[]`` entry, 8 for a ``print_error`` —
 of ``0-9A-F`` and ``?``, which stands for any one character (``07??2?0000020001`` is every AMS
