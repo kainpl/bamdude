@@ -5,6 +5,10 @@ print, an AI detection, the maintenance mode, the printer going offline) or by a
 closed when the printer runs again or by a person. Its events are what the triggers saw while
 it was open. Written only by ``services/downtime_records.py``; a record outlives its printer
 under the name it had (``printer_id`` is detached, ``printer_name`` stays).
+
+A wait (:class:`DowntimeWait`) is the other kind of stop: a printer that had work stood waiting for
+a person — paused mid-print, or holding its next job behind an uncleared plate. Every pause is an
+incident or a wait, never both. Written only by ``services/downtime_waits.py``.
 """
 
 from datetime import datetime
@@ -87,6 +91,49 @@ class DowntimeRecord(Base):
         ForeignKey("telegram_chats.id", ondelete="SET NULL"), nullable=True
     )
     handled_by_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class DowntimeWait(Base):
+    """A stretch a printer that had work stood waiting for a person — no incident (spec downtime-waits)."""
+
+    __tablename__ = "downtime_waits"
+    __table_args__ = (
+        # One open wait per printer; a detached wait (its printer deleted) is not counted.
+        Index(
+            "ix_downtime_waits_one_open",
+            "printer_id",
+            unique=True,
+            sqlite_where=text("ended_at IS NULL AND printer_id IS NOT NULL"),
+            postgresql_where=text("ended_at IS NULL AND printer_id IS NOT NULL"),
+        ),
+        Index("ix_downtime_waits_started_at", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    printer_id: Mapped[int | None] = mapped_column(
+        ForeignKey("printers.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    #: The printer's name when the wait opened; what every reader shows.
+    printer_name: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    #: One of ``downtime_waits.REASONS``, decided when the wait opened.
+    reason: Mapped[str] = mapped_column(String(24), nullable=False)
+    hms_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    hms_text: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    #: The print it waited in or after; detached when the archive is deleted, ``print_name`` stays.
+    archive_id: Mapped[int | None] = mapped_column(ForeignKey("print_archives.id", ondelete="SET NULL"), nullable=True)
+    print_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: BamDude was not watching at the bound: it is the moment it saw it (a restart, a reconnect).
+    start_approximate: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("FALSE")
+    )
+    end_approximate: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
+    #: A person said not to count it: kept, counted nowhere.
+    not_counted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 

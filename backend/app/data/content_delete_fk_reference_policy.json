@@ -319,6 +319,22 @@
     "ondelete": "SET NULL",
     "policy": "Retain the downtime event under its kept print name; the archive delete detaches it explicitly (content_delete_rows.archive_rows)"
   },
+  "downtime_waits.printer_id": {
+    "table": "downtime_waits",
+    "column": "printer_id",
+    "nullable": true,
+    "target": "printers.id",
+    "ondelete": "SET NULL",
+    "policy": "Retain the waits journal under the printer's kept name; the printer delete closes an open wait and detaches every wait explicitly (downtime_waits.forget_printer) - SQLite keeps FK actions off"
+  },
+  "downtime_waits.archive_id": {
+    "table": "downtime_waits",
+    "column": "archive_id",
+    "nullable": true,
+    "target": "print_archives.id",
+    "ondelete": "SET NULL",
+    "policy": "Retain the wait under its kept print name; the archive delete detaches it explicitly (content_delete_rows.archive_rows)"
+  },
   "downtime_records.opened_by_user_id": {
     "table": "downtime_records",
     "column": "opened_by_user_id",
