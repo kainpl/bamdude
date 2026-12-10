@@ -4,10 +4,14 @@ For a period, by printer, by model or by cause, with the farm's total:
 
 - a record counts unless it is dismissed as no downtime (``not_downtime``); it is planned when its
   cause is ``planned``, otherwise unplanned — a record without a cause is unplanned;
-- a failure is an unplanned record that starts inside the period;
-- downtime is each record's part inside the period, an open one up to now; the planned part of
-  it is shown apart;
-- MTTR is the mean full duration of the closed failures;
+- records of one printer that overlap are one stretch, never counted twice (a backdated record
+  beside the one the triggers opened): downtime is the time inside the period that any record of
+  the printer covers, an open one up to now, and the planned part of it — what a planned record
+  covers — is shown apart;
+- a failure is a stretch of overlapping unplanned records of one printer that starts inside the
+  period; MTTR is the mean full duration of the failures whose records are all closed;
+- each row merges only its own records (by cause, two causes of one stretch each count it), and
+  the total merges all records of each printer;
 - print hours are the Stats page's: ``statistics.aggregate``'s own filters and seconds, never a
   formula of this module's;
 - MTBF is print hours over failures — unknown (``None``) with no failures or no printing, never 0
@@ -79,6 +83,34 @@ def _naive(at: datetime) -> datetime:
 
 def _hours(seconds: float) -> float:
     return round(seconds / 3600, 2) + 0.0
+
+
+def _union_seconds(spans: list[tuple[datetime, datetime]]) -> float:
+    """The time the spans cover together — an overlap counted once."""
+    covered = 0.0
+    reach: datetime | None = None
+    for lo, hi in sorted(spans):
+        if reach is not None and lo < reach:
+            if hi > reach:
+                covered += (hi - reach).total_seconds()
+                reach = hi
+            continue
+        covered += (hi - lo).total_seconds()
+        reach = hi
+    return covered
+
+
+def _failure_stretches(spans: list[tuple[datetime, datetime, bool]]) -> list[tuple[datetime, datetime, bool]]:
+    """Overlapping unplanned records of one printer merged: ``(start, end, every record closed)``."""
+    stretches: list[list] = []
+    for began, finished, closed in sorted(spans, key=lambda span: span[0]):
+        if stretches and began < stretches[-1][1]:
+            last = stretches[-1]
+            last[1] = max(last[1], finished)
+            last[2] = last[2] and closed
+        else:
+            stretches.append([began, finished, closed])
+    return [(began, finished, closed) for began, finished, closed in stretches]
 
 
 def _row(key, tally: _Tally, *, with_cost: bool, print_seconds: float | None = None) -> StatsRow:
@@ -186,23 +218,43 @@ async def collect(
             return tally_for(None, t(lang, "downtime_stats", "no_cause"))
         return tally_for(cause.id, cause_label(cause, lang))
 
+    def add_records(target: _Tally, group: list[DowntimeRecord]) -> None:
+        """One printer's records into ``target``: an overlap is one stretch, never counted twice."""
+        inside: list[tuple[datetime, datetime]] = []
+        planned_inside: list[tuple[datetime, datetime]] = []
+        unplanned: list[tuple[datetime, datetime, bool]] = []
+        for record in group:
+            began = record.started_at
+            finished = record.ended_at if record.ended_at is not None else now
+            cause = causes.get(record.cause_id) if record.cause_id is not None else None
+            planned = cause is not None and cause.planned
+            lo, hi = max(began, start or began), min(finished, upper)
+            if hi > lo:
+                inside.append((lo, hi))
+                if planned:
+                    planned_inside.append((lo, hi))
+            if not planned:
+                unplanned.append((began, finished, record.ended_at is not None))
+        target.downtime += _union_seconds(inside)
+        target.planned += _union_seconds(planned_inside)
+        for began, finished, closed in _failure_stretches(unplanned):
+            if (start is None or began >= start) and (end is None or began < end):
+                target.failures += 1
+                if closed:
+                    target.repairs.append(max(0.0, (finished - began).total_seconds()))
+
+    # A printer is its number, a deleted one its name: the records an overlap is looked for in.
+    by_row: dict[tuple[int, Hashable], tuple[_Tally, list[DowntimeRecord]]] = {}
+    by_printer: dict[Hashable, list[DowntimeRecord]] = {}
     for record in records:
         tally = record_tally(record)
-        began = record.started_at
-        finished = record.ended_at if record.ended_at is not None else now
-        inside = (min(finished, upper) - max(began, start or began)).total_seconds()
-        inside = max(0.0, inside)
-        cause = causes.get(record.cause_id) if record.cause_id is not None else None
-        planned = cause is not None and cause.planned
-        failure = not planned and (start is None or began >= start) and (end is None or began < end)
-        for target in (tally, total):
-            target.downtime += inside
-            if planned:
-                target.planned += inside
-            if failure:
-                target.failures += 1
-                if record.ended_at is not None:
-                    target.repairs.append(max(0.0, (record.ended_at - began).total_seconds()))
+        printer_key: Hashable = record.printer_id if record.printer_id is not None else ("deleted", record.printer_name)
+        by_row.setdefault((id(tally), printer_key), (tally, []))[1].append(record)
+        by_printer.setdefault(printer_key, []).append(record)
+    for tally, group in by_row.values():
+        add_records(tally, group)
+    for group in by_printer.values():
+        add_records(total, group)
 
     # The print time of the printers' own rows and their models' (a cause has none of its own).
     if by != "cause":

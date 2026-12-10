@@ -2,7 +2,8 @@
 
 For a period: the failures (unplanned records that start in it — no cause is unplanned, a record
 dismissed as no downtime never counts), the downtime (each record's part inside the period, an
-open one up to now), the planned part of it, the mean repair time of the closed failures (MTTR),
+open one up to now; records of one printer that overlap are one stretch, counted once), the
+planned part of it, the mean repair time of the closed failures (MTTR),
 the print hours as the Stats page counts them and the print hours between failures (MTBF, unknown
 with no failures or no printing — never 0), and what the repairs cost. By printer, model or cause;
 the farm's total is the server's own.
@@ -125,6 +126,47 @@ async def test_planned_and_not_downtime_records(on, printer_factory):
     row = _row(await _stats(on), printer.id)
 
     assert (row.failures, row.downtime_hours, row.planned_hours) == (2, 5, 3)
+
+
+async def test_overlapping_records_of_a_printer_count_once(on, printer_factory):
+    """A backdated record beside the one the triggers opened is one stretch of downtime, one failure."""
+    a = await printer_factory(name="A")
+    b = await printer_factory(name="B")
+    await _record(on, a, datetime(2026, 11, 11, 8, 0), datetime(2026, 11, 11, 12, 0))
+    await _record(on, a, datetime(2026, 11, 11, 10, 0), datetime(2026, 11, 11, 14, 0))  # overlaps: 08–14 in all
+    await _record(on, b, datetime(2026, 11, 11, 9, 0), datetime(2026, 11, 11, 10, 0))  # another printer: apart
+
+    stats = await _stats(on)
+
+    row = _row(stats, a.id)
+    assert (row.downtime_hours, row.failures, row.mttr_hours) == (6, 1, 6)
+    total = stats["total"]
+    assert (total.downtime_hours, total.failures, total.mttr_hours) == (7, 2, 3.5)
+
+
+async def test_a_planned_record_inside_a_failure_is_not_counted_twice(on, printer_factory):
+    printer = await printer_factory(name="A")
+    planned = await _cause(on, "Planned", planned=True)
+    await _record(on, printer, datetime(2026, 11, 11, 8, 0), datetime(2026, 11, 11, 12, 0))
+    await _record(on, printer, datetime(2026, 11, 11, 10, 0), datetime(2026, 11, 11, 11, 0), cause=planned)
+
+    row = _row(await _stats(on), printer.id)
+
+    assert (row.downtime_hours, row.planned_hours, row.failures, row.mttr_hours) == (4, 1, 1, 4)
+
+
+async def test_overlapping_records_of_two_causes_count_in_each_and_once_in_the_total(on, printer_factory):
+    printer = await printer_factory(name="A")
+    clog = await _cause(on, "Clog")
+    belt = await _cause(on, "Belt")
+    await _record(on, printer, datetime(2026, 11, 11, 8, 0), datetime(2026, 11, 11, 12, 0), cause=clog)
+    await _record(on, printer, datetime(2026, 11, 11, 10, 0), datetime(2026, 11, 11, 14, 0), cause=belt)
+
+    stats = await _stats(on, "cause")
+
+    assert (_row(stats, clog.id).downtime_hours, _row(stats, clog.id).failures) == (4, 1)
+    assert (_row(stats, belt.id).downtime_hours, _row(stats, belt.id).failures) == (4, 1)
+    assert (stats["total"].downtime_hours, stats["total"].failures) == (6, 1)
 
 
 async def test_mtbf_is_print_hours_over_failures(on, printer_factory, archive_factory):
