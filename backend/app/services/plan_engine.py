@@ -768,10 +768,14 @@ async def job_recipe_index(
         )
         for source_id, sha256, meta in rows.all():
             sources[source_id] = (sha256, meta if isinstance(meta, dict) else None)
+    # ⚠️ A source is one row per distinct content, shared by every job of those bytes: a job of no product's file
+    # (an archive reprint, an identical copy) can name a source loaded for another job. Ask its file first.
     stale = {
         job.library_file_id
         for job in jobs
-        if job.queue_source_id in sources and sources[job.queue_source_id][0] != files[job.library_file_id][0]
+        if job.library_file_id in files
+        and job.queue_source_id in sources
+        and sources[job.queue_source_id][0] != files[job.library_file_id][0]
     }
     previous: dict[int, tuple[str, dict[int, int]]] = {}
     parts: dict[int, list[ProductPart]] = {}

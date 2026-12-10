@@ -306,3 +306,23 @@ async def test_single_plate_job_on_single_plate_versions_is_verified(db_session)
     lid = (await parts_of(db_session, product))["lid"]
     assert got.by_product[product.id].yield_by_part == {lid: 4}
     assert got.verified
+
+
+# One queue source per distinct content: a job of a product's file shares its source with every other job of the
+# same bytes — a reprint from the archive (no library file) or an identical copy that is no product's plate. Those
+# jobs belong to no product file, and the index must not look their file up.
+
+
+@pytest.mark.parametrize("other", ["archive", "unplated_file"])
+async def test_shared_source_with_a_job_of_no_product_file(db_session, other):
+    file = await a_file(db_session, [plate(1, *["lid"] * 6)])
+    product = await a_product(db_session, "Box", file, [1], ["lid"])
+    source = await a_source(db_session, CURRENT, [plate(1, *["lid"] * 6)])
+    other_file_id = None if other == "archive" else (await a_file(db_session, [plate(1, "lid")])).id
+    mine, theirs = JobRef(file.id, 1, source.id), JobRef(other_file_id, 1, source.id)
+
+    index = await index_for(db_session, [mine, theirs])
+
+    lid = (await parts_of(db_session, product))["lid"]
+    assert plan_engine.recipes_for_job(index, mine).by_product[product.id].yield_by_part == {lid: 6}
+    assert plan_engine.recipes_for_job(index, theirs).by_product == {}
