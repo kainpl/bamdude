@@ -1546,6 +1546,14 @@
     },
     {
       "site": [
+        "services/downtime_waits.py::close_open",
+        "db.delete",
+        "wait"
+      ],
+      "owner_policy": "«Extended maintenance»: services/downtime_waits.py::close_open deletes the one wait it closes when it lasted under a minute (spec downtime-waits §5.1), in the caller's transaction; the row owns nothing and no parent purge reaches it"
+    },
+    {
+      "site": [
         "services/failure_detection_restore.py::deliver_restore_notice",
         "sqlalchemy.delete",
         "backend.app.models.settings.Settings"

@@ -1,0 +1,235 @@
+"""The downtime waits journal's one writer («Extended maintenance», spec downtime-waits).
+
+A wait is a stretch a printer that had work stood waiting for a person: paused mid-print — a
+runout, an open door, a pause in the file, a person's pause, BamDude's own plate check — or
+holding its next job behind a plate nobody cleared. It is no incident: the failure figures never
+see it, but the statistics count the time the printer stood.
+
+**Every pause is an incident or a wait, never both.** No wait opens while the printer has an open
+downtime record, and opening a record — or joining an open one — closes the printer's open wait
+at that moment (``downtime_records`` calls :func:`close_open`). The printer's own AI pause is an
+incident (:func:`pause_reason` gives None for it). At most one wait is open per printer: the
+partial unique index ``ix_downtime_waits_one_open``; a racing second INSERT is refused by it and
+opens nothing. A wait shorter than :data:`MIN_SECONDS` is deleted when it closes — the A1 mini's
+two-second «check the nozzle» pause after a refill, or a wait an incident replaced at once.
+
+Switched off (``extended_maintenance_enabled``) nothing opens, and an open wait still closes. A
+person only marks a wait «not counted» and writes a note: the bounds and the reason are the
+printer's facts. Every writer flushes; the caller commits.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping, Sequence
+from datetime import datetime, timezone
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.models.archive import PrintArchive
+from backend.app.models.downtime import DowntimeWait
+from backend.app.models.printer import Printer
+from backend.app.services import downtime_records
+from backend.app.services.downtime_records import UNSET
+
+#: The reasons, closed: named by the frontend's locales.
+REASONS: tuple[str, ...] = (
+    "filament_runout",
+    "door_open",
+    "slicer_pause",
+    "person_pause",
+    "plate_check",
+    "printer_message",
+    "unknown",
+    "plate_not_cleared",
+)
+#: The printer holds its next job behind a plate nobody cleared.
+PLATE = "plate_not_cleared"
+#: The reasons of a pause mid-print.
+PAUSE_REASONS: frozenset[str] = frozenset(REASONS) - {PLATE}
+#: A wait shorter than this is deleted when it closes.
+MIN_SECONDS = 60
+#: ``hms_errors.classify_pause_reason`` keys of the printer's own detection — an incident.
+PRINTER_DETECTION = frozenset({"ai_first_layer_defect", "ai_spaghetti", "foreign_object"})
+
+#: BamDude's own plate-check pauses (the hint planted before its pause command).
+_PLATE_CHECK_HINTS = frozenset({"plate_objects", "plate_check_unavailable"})
+#: The runout kinds that pause and wait for a person (an autoswitch does not).
+_RUNOUT_KINDS = frozenset({"pause", "external", "ambiguous"})
+_FROM_PAUSE = {
+    "user": "person_pause",
+    "filament_runout": "filament_runout",
+    "door_open": "door_open",
+    "presence_check": "plate_check",
+    "file_pause_command": "slicer_pause",
+    "hms_other": "printer_message",
+}
+
+
+def _utc(at: datetime) -> datetime:
+    """The journal's clock: naive UTC."""
+    return at.astimezone(timezone.utc).replace(tzinfo=None) if at.tzinfo else at
+
+
+def pause_reason(reason_code: str, hms_code: str | None, full_codes: Sequence[str]) -> tuple[str, str | None] | None:
+    """The wait reason and code of a pause ``hms_errors.classify_pause_reason`` classified as
+    ``reason_code`` / ``hms_code``, with ``full_codes`` standing. None — the printer's own detection,
+    an incident.
+
+    BamDude's own plate-check pause keeps its reason; otherwise a runout the filament classifier
+    recognises among the standing codes comes first (it knows the A1's tangled-or-stuck end of reel
+    and the external spools the pause classifier does not); the rest maps from the key."""
+    from backend.app.services.hms_errors import classify_runout_ecode
+
+    if reason_code in PRINTER_DETECTION:
+        return None
+    if reason_code in _PLATE_CHECK_HINTS:
+        return "plate_check", None
+    for code in full_codes:
+        match = classify_runout_ecode(code)
+        if match is not None and match.kind in _RUNOUT_KINDS:
+            return "filament_runout", code
+    return _FROM_PAUSE.get(reason_code, "unknown"), hms_code
+
+
+async def _open_wait(db: AsyncSession, printer_id: int) -> DowntimeWait | None:
+    return await db.scalar(
+        select(DowntimeWait).where(DowntimeWait.printer_id == printer_id, DowntimeWait.ended_at.is_(None))
+    )
+
+
+async def open_wait(
+    db: AsyncSession,
+    printer_id: int,
+    *,
+    reason: str,
+    at: datetime,
+    hms_code: str | None = None,
+    hms_text: str | None = None,
+    archive_id: int | None = None,
+    start_approximate: bool = False,
+) -> DowntimeWait | None:
+    """Open a wait for ``printer_id``. None — the journal is off, the printer is gone, it has an open
+    downtime record or an open wait (a racing one included)."""
+    if reason not in REASONS:
+        raise ValueError(f"Unknown downtime wait reason: {reason}")
+    if not await downtime_records.is_enabled(db):
+        return None
+    printer_name = await db.scalar(select(Printer.name).where(Printer.id == printer_id))
+    if printer_name is None:
+        return None
+    if await downtime_records.open_record_id(db, printer_id) is not None:
+        return None
+    if await _open_wait(db, printer_id) is not None:
+        return None
+    print_name = None
+    if archive_id is not None:
+        row = (
+            await db.execute(
+                select(PrintArchive.print_name, PrintArchive.filename).where(PrintArchive.id == archive_id)
+            )
+        ).first()
+        if row is None:
+            archive_id = None
+        else:
+            name = row.print_name or row.filename
+            print_name = name[:255] if name else None
+    wait = DowntimeWait(
+        printer_id=printer_id,
+        printer_name=printer_name,
+        started_at=_utc(at),
+        reason=reason,
+        hms_code=(hms_code or None) and hms_code[:16],
+        hms_text=(hms_text or None) and hms_text[:500],
+        archive_id=archive_id,
+        print_name=print_name,
+        start_approximate=start_approximate,
+    )
+    try:
+        async with db.begin_nested():
+            db.add(wait)
+            await db.flush()
+    except IntegrityError:
+        # Another writer opened one between the read and the INSERT: the index refused ours.
+        return None
+    return wait
+
+
+async def close_open(
+    db: AsyncSession,
+    printer_id: int,
+    *,
+    at: datetime,
+    reasons: Collection[str] = REASONS,
+    end_approximate: bool = False,
+) -> DowntimeWait | None:
+    """Close the printer's open wait when its reason is one of ``reasons`` — whatever the switch.
+    None — nothing such was open, or it was shorter than :data:`MIN_SECONDS` and is deleted."""
+    wait = await _open_wait(db, printer_id)
+    if wait is None or wait.reason not in reasons:
+        return None
+    end = max(_utc(at), wait.started_at)
+    if (end - wait.started_at).total_seconds() < MIN_SECONDS:
+        await db.delete(wait)
+        await db.flush()
+        return None
+    wait.ended_at = end
+    wait.end_approximate = end_approximate
+    await db.flush()
+    return wait
+
+
+async def settle_plate(db: AsyncSession, waiting: Mapping[int, int | None], *, at: datetime) -> None:
+    """The plate waits follow ``waiting`` — the printers a job waits for behind an uncleared plate,
+    each with the print whose plate it holds: each opens its wait (when it may), every other
+    printer's plate wait closes."""
+    for printer_id, archive_id in sorted(waiting.items()):
+        await open_wait(db, printer_id, reason=PLATE, at=at, archive_id=archive_id)
+    held = (
+        (
+            await db.execute(
+                select(DowntimeWait.printer_id).where(
+                    DowntimeWait.ended_at.is_(None),
+                    DowntimeWait.reason == PLATE,
+                    DowntimeWait.printer_id.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for printer_id in sorted(set(held) - set(waiting)):
+        await close_open(db, printer_id, at=at, reasons={PLATE})
+
+
+async def edit(db: AsyncSession, wait: DowntimeWait, *, not_counted=UNSET, note=UNSET) -> DowntimeWait:
+    """A person's marks: «not counted» (kept, counted nowhere) and a note; what was not sent stays."""
+    if not_counted is not UNSET:
+        wait.not_counted = bool(not_counted)
+    if note is not UNSET:
+        wait.note = note or None
+    await db.flush()
+    return wait
+
+
+async def forget_printer(db: AsyncSession, printer_id: int, *, at: datetime) -> None:
+    """A printer about to be deleted: its open wait closes (kept, whatever its length), every wait
+    stays under its name. Whatever the switch: the waits must not point at a printer that is gone."""
+    wait = await _open_wait(db, printer_id)
+    if wait is not None:
+        wait.ended_at = max(_utc(at), wait.started_at)
+    await db.execute(update(DowntimeWait).where(DowntimeWait.printer_id == printer_id).values(printer_id=None))
+    await db.flush()
+
+
+async def detach_archive(db: AsyncSession, archive_id: int) -> None:
+    """An archive about to be deleted: its waits keep the print's name; only the link goes (SQLite
+    keeps FK actions off)."""
+    await db.execute(
+        update(DowntimeWait)
+        .where(DowntimeWait.archive_id == archive_id)
+        .values(archive_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    await db.flush()

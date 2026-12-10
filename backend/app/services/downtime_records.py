@@ -8,6 +8,10 @@ attaches instead). The printer running again calls :func:`close_open`. A person 
 hand (backdated, or open), edits it, closes it, dismisses it as no downtime (an open one ends
 then), gives a cause to several at once, ticks the maintenance tasks done in it and deletes it.
 
+Opening a record — by a trigger or by a person, open — or joining an open one ends the printer's
+open wait at that moment (``services/downtime_waits``): every pause is an incident or a wait,
+never both.
+
 Switched off (``extended_maintenance_enabled``) the triggers open and attach nothing, while a
 record left open still closes when its printer prints again; what was written stays and shows
 again when it is switched back on. A record never takes a printer out of the queue — only the
@@ -183,6 +187,7 @@ async def open_or_attach(
             record = await _open_record(db, printer_id)
             if record is None:
                 raise
+    await _end_wait(db, printer_id, at)
     event = DowntimeEvent(
         record_id=record.id,
         kind=trigger.kind,
@@ -272,11 +277,20 @@ async def open_manual(
                 raise
             await _attach_reminder(db, current, reminder)
             raise RecordAlreadyOpen(current.id) from None
+        await _end_wait(db, printer_id, start)
     else:
         db.add(record)
         await db.flush()
     await _attach_reminder(db, record, reminder)
     return record
+
+
+async def _end_wait(db: AsyncSession, printer_id: int, at: datetime) -> None:
+    """The printer stands for an incident now: its open wait ends at this moment — every pause is
+    an incident or a wait, never both (``services/downtime_waits``)."""
+    from backend.app.services import downtime_waits
+
+    await downtime_waits.close_open(db, printer_id, at=at)
 
 
 async def _attach_reminder(db: AsyncSession, record: DowntimeRecord, reminder: Trigger | None) -> None:

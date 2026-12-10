@@ -83,6 +83,10 @@ async def archive_rows(db, archive: PrintArchive) -> ArchiveRemoval:
         .values(archive_id=None)
         .execution_options(synchronize_session=False)
     )
+    # So does a downtime wait (its writer detaches it).
+    from backend.app.services import downtime_waits
+
+    await downtime_waits.detach_archive(db, archive.id)
     await db.execute(
         update(Printer)
         .where(Printer.awaiting_plate_clear_archive_id == archive.id)

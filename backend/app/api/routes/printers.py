@@ -1448,6 +1448,10 @@ async def _delete_printer_queue_rows(printer_id: int, delete_archives: bool, bin
         from backend.app.services.downtime_records import forget_printer as forget_printer_downtime
 
         await forget_printer_downtime(db, printer_id, at=datetime.now(timezone.utc))
+        # And its waits: an open one closes now, every wait keeps the name.
+        from backend.app.services.downtime_waits import forget_printer as forget_printer_waits
+
+        await forget_printer_waits(db, printer_id, at=datetime.now(timezone.utc))
         # Its installed spare parts come back to stock as used; every act keeps the printer's name.
         from backend.app.services.spare_parts_stock import forget_printer as forget_printer_parts
 
