@@ -17,6 +17,7 @@ import { MaintenancePage } from './pages/MaintenancePage';
 import { DowntimePage } from './pages/DowntimePage';
 import { DowntimeRecordPage } from './pages/DowntimeRecordPage';
 import { SparePartsPage } from './pages/SparePartsPage';
+import { SparePartItemPage } from './pages/SparePartItemPage';
 import { OrdersPage } from './pages/orders/OrdersPage';
 import { ProductsPage } from './pages/products/ProductsPage';
 import { ProductPage } from './pages/products/ProductPage';
@@ -292,6 +293,7 @@ export function AppRoutes() {
           <Route path="maintenance/downtime" element={<ExtendedMaintenanceRoute permission="maintenance:read"><DowntimePage /></ExtendedMaintenanceRoute>} />
           <Route path="maintenance/downtime/:recordId" element={<ExtendedMaintenanceRoute permission="maintenance:read"><DowntimeRecordPage /></ExtendedMaintenanceRoute>} />
           <Route path="maintenance/spare-parts" element={<ExtendedMaintenanceRoute permission="spare_parts:read"><SparePartsPage /></ExtendedMaintenanceRoute>} />
+          <Route path="maintenance/spare-parts/items/:itemId" element={<ExtendedMaintenanceRoute permission="spare_parts:read"><SparePartItemPage /></ExtendedMaintenanceRoute>} />
           {/* The Workshop by its four reads (WS-13 E13 O13); a dispatch note by any of
               the three domains it belongs to — the server decides the rest (O25). */}
           <Route path="projects" element={<PermissionRoute permission="orders:read"><OrdersPage /></PermissionRoute>} />

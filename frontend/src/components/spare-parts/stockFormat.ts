@@ -4,6 +4,30 @@
  * for a date field. The figures themselves are the server's; nothing here adds them up.
  */
 import type { TFunction } from 'i18next';
+import type { SparePartActKind } from '../../api/client';
+
+/** The kinds of act a reversal can undo — the server's rule; another kind is corrected by a new act. */
+export const REVERSIBLE_ACT_KINDS: ReadonlySet<SparePartActKind> = new Set([
+  'receipt',
+  'install',
+  'repair',
+  'issue',
+  'loss',
+  'inventory',
+]);
+
+export const ACT_KINDS: readonly SparePartActKind[] = [
+  'receipt',
+  'install',
+  'return',
+  'retire',
+  'repair',
+  'issue',
+  'loss',
+  'inventory',
+  'before_tracking',
+  'reversal',
+];
 
 /** `2`, `0.5`, `1.25` — at most three decimals, no trailing zeros. */
 export function formatQuantity(value: number): string {
@@ -31,4 +55,14 @@ export function dayMoment(day: string): string | null {
   if (!day || day === todayValue()) return null;
   const [year, month, date] = day.split('-').map(Number);
   return new Date(year, month - 1, date, 12, 0, 0).toISOString();
+}
+
+/** The start of a local day, and of the day after, as the server's UTC instants (a period filter). */
+export function dayStart(day: string): string {
+  return new Date(`${day}T00:00`).toISOString();
+}
+export function dayAfter(day: string): string {
+  const next = new Date(`${day}T00:00`);
+  next.setDate(next.getDate() + 1);
+  return next.toISOString();
 }

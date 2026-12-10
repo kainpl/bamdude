@@ -176,6 +176,8 @@ export class ApiError extends Error {
   recordId?: number;
   /** The catalogue item an edit would have merged into (`item_identity_taken`). */
   itemId?: number;
+  /** How much of a part is in stock, when a write-off asked for more (`not_enough_stock`). */
+  available?: { quantity: number; unit: string };
   status: number;
   retryAfterMs?: number;
   /**
@@ -791,6 +793,9 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
   }
   if (code === 'item_identity_taken' && Number.isInteger(error.detail?.item_id) && error.detail.item_id > 0) {
     refusal.itemId = error.detail.item_id;
+  }
+  if (code === 'not_enough_stock' && typeof error.detail?.available === 'number' && Number.isFinite(error.detail.available)) {
+    refusal.available = { quantity: error.detail.available, unit: typeof error.detail.unit === 'string' ? error.detail.unit : '' };
   }
   const refs = refusalRefs(error.detail);
   if (refs) refusal.refs = refs;

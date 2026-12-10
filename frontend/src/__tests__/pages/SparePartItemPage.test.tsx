@@ -1,0 +1,102 @@
+/**
+ * An item's page: what is left and what it is worth, its batches with the act each came by, its
+ * parts with their hours and the printer one is on, and the item's own acts. A part's label is
+ * edited in place.
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { Route, Routes } from 'react-router';
+import { render } from '../utils';
+import { server } from '../mocks/server';
+import { SparePartItemPage } from '../../pages/SparePartItemPage';
+import type { SparePartInstance, SparePartItem, SparePartItemStock } from '../../api/client';
+
+const nozzle: SparePartItem = {
+  id: 5, group_id: 1, group_name: 'Nozzle', unit: 'pcs', installable: true, name: 'Nozzle Bambu 0.4',
+  manufacturer: 'Bambu', values: [], models: ['P1S'], universal: false, compatible: true, part_number: 'FAP014',
+  purchase_url: null, shelf_location: 'B2', min_quantity: 2, note: null, is_archived: false,
+};
+
+function instance(id: number, state: SparePartInstance['state'], extra: Partial<SparePartInstance> = {}): SparePartInstance {
+  return {
+    id, code: `SI-000${id}`, label: null, state, shelf_location: null, prior_hours: 0, batch_id: 3,
+    installation_id: null, printer_id: null, printer_name: null, place: null, hours: 0, ...extra,
+  };
+}
+
+const stock: SparePartItemStock = {
+  item: nozzle, new: 1, used: 0, value: 120, below_min: true, last_receipt_price: 120,
+  batches: [
+    {
+      id: 3, received_at: '2026-12-01T10:00:00', quantity_received: 2, quantity_remaining: 1, unit_price: 120,
+      act_id: 42, act_code: 'SA-0042', act_kind: 'receipt', supplier: 'Parts shop',
+    },
+  ],
+  instances: [
+    instance(7, 'new'),
+    instance(8, 'installed', { label: 'left', printer_id: 1, printer_name: 'Alpha', place: 'left hotend', hours: 312.5 }),
+  ],
+};
+
+let actUrls: URL[];
+let patches: { id: string; body: Record<string, unknown> }[];
+
+beforeEach(() => {
+  actUrls = [];
+  patches = [];
+  window.history.pushState({}, '', '/maintenance/spare-parts/items/5');
+  server.use(
+    http.get('/api/v1/spare-parts/items/5/stock', () => HttpResponse.json(stock)),
+    http.get('/api/v1/spare-parts/acts', ({ request }) => {
+      actUrls.push(new URL(request.url));
+      return HttpResponse.json({ items: [], total: 0 });
+    }),
+    http.patch('/api/v1/spare-parts/instances/:id', async ({ params, request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      patches.push({ id: String(params.id), body });
+      return HttpResponse.json({ id: Number(params.id), code: 'SI-0007', label: body.label, state: 'new' });
+    }),
+  );
+});
+
+afterEach(() => {
+  window.history.pushState({}, '', '/');
+});
+
+function renderPage() {
+  return render(
+    <Routes>
+      <Route path="/maintenance/spare-parts/items/:itemId" element={<SparePartItemPage />} />
+    </Routes>,
+  );
+}
+
+describe('SparePartItemPage', () => {
+  it('shows what is left, its batches, its parts and asks for the item’s acts', async () => {
+    renderPage();
+    expect(await screen.findByRole('heading', { name: 'Nozzle Bambu 0.4' })).toBeInTheDocument();
+    const header = screen.getByTestId('spare-part-item-header');
+    expect(header).toHaveTextContent('B2');
+    expect(header).toHaveTextContent('$120.00');
+    const batch = screen.getByTestId('spare-part-batch-3');
+    expect(batch).toHaveTextContent('Parts shop');
+    expect(within(batch).getByRole('button', { name: 'SA-0042' })).toBeInTheDocument();
+    const installed = screen.getByTestId('spare-part-instance-8');
+    expect(installed).toHaveTextContent('Alpha');
+    expect(installed).toHaveTextContent('left hotend');
+    expect(installed).toHaveTextContent('312.5');
+    await waitFor(() => expect(actUrls.at(-1)?.searchParams.get('item_id')).toBe('5'));
+  });
+
+  it('edits a part’s label in place', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const row = await screen.findByTestId('spare-part-instance-7');
+    await user.click(within(row).getByRole('button', { name: 'Edit the label of SI-0007' }));
+    const field = within(row).getByLabelText('Label of SI-0007');
+    await user.type(field, 'spare for Alpha{Enter}');
+    await waitFor(() => expect(patches).toEqual([{ id: '7', body: { label: 'spare for Alpha' } }]));
+  });
+});

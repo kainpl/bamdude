@@ -2,7 +2,8 @@
  * Spare parts («Extended maintenance»); the route opens the page only while the
  * farm keeps the journal.
  *
- * «Stock» is what is on the shelf and what it is worth; «Catalog» is the groups
+ * «Stock» is what is on the shelf and what it is worth; «Acts» the journal of
+ * every move of the stock; «Catalog» is the groups
  * (kinds of part, with their characteristics) on one side and the items of the
  * chosen group — or of all — on the other. The server searches, sorts and counts.
  * The tab is in the URL (`?tab=`), so a link can open the one it means.
@@ -11,13 +12,14 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Boxes, ExternalLink, LibraryBig, PackagePlus, Pencil, Plus, Search, Warehouse } from 'lucide-react';
+import { Boxes, ExternalLink, FileText, LibraryBig, PackagePlus, Pencil, Plus, Search, Warehouse } from 'lucide-react';
 import { api, type SparePartGroup, type SparePartItem } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { Card, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { GroupEditor } from '../components/spare-parts/GroupEditor';
 import { ItemForm } from '../components/spare-parts/ItemForm';
+import { ActsJournal } from '../components/spare-parts/ActsJournal';
 import { StockTable } from '../components/spare-parts/StockTable';
 
 const DEBOUNCE_MS = 250;
@@ -81,8 +83,8 @@ function GroupCard({
   );
 }
 
-type Tab = 'stock' | 'catalog';
-const TABS: readonly Tab[] = ['stock', 'catalog'];
+type Tab = 'stock' | 'acts' | 'catalog';
+const TABS: readonly Tab[] = ['stock', 'acts', 'catalog'];
 
 function CatalogTab({ groups, groupsLoading, showArchived, onShowArchived }: {
   groups: SparePartGroup[];
@@ -264,6 +266,7 @@ export function SparePartsPage() {
   });
   const tabs: { id: Tab; label: string; icon: typeof Warehouse }[] = [
     { id: 'stock', label: t('spareParts.tabs.stock'), icon: Warehouse },
+    { id: 'acts', label: t('spareParts.tabs.acts'), icon: FileText },
     { id: 'catalog', label: t('spareParts.tabs.catalog'), icon: LibraryBig },
   ];
   const openTab = (id: Tab) =>
@@ -306,6 +309,8 @@ export function SparePartsPage() {
 
       {tab === 'stock' ? (
         <StockTable groups={groups ?? []} />
+      ) : tab === 'acts' ? (
+        <ActsJournal />
       ) : (
         <CatalogTab groups={groups ?? []} groupsLoading={groupsLoading} showArchived={showArchived} onShowArchived={setShowArchived} />
       )}

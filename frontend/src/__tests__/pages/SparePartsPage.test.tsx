@@ -50,6 +50,19 @@ beforeEach(() => {
   creates = [];
   window.history.pushState({}, '', '/maintenance/spare-parts?tab=catalog');
   server.use(
+    http.get('/api/v1/spare-parts/acts', () =>
+      HttpResponse.json({
+        items: [
+          {
+            id: 42, code: 'SA-0042', kind: 'receipt', occurred_at: '2026-12-01T10:00:00', created_at: '2026-12-01T10:00:00',
+            printer_id: null, printer_name: '', downtime_record_id: null, reverses_act_id: null, reverses_code: null,
+            reversed_by_id: null, reversed_by_code: null, supplier: null, recipient: null, note: null,
+            created_by_user_id: 1, created_by_name: 'admin', amount: 240, item_names: ['Nozzle Bambu 0.4 hardened steel'],
+          },
+        ],
+        total: 1,
+      }),
+    ),
     http.get('/api/v1/spare-parts/stock/summary', () => HttpResponse.json({ value: 9876.25, used_count: 2, below_minimum: 1 })),
     http.get('/api/v1/spare-parts/stock', ({ request }) => {
       const url = new URL(request.url);
@@ -103,6 +116,14 @@ describe('SparePartsPage – stock', () => {
     await waitFor(() => expect(stockUrls.at(-1)?.searchParams.get('below_min')).toBe('true'));
     await waitFor(() => expect(screen.queryByTestId('spare-part-stock-6')).not.toBeInTheDocument());
     expect(screen.getByTestId('spare-part-stock-5')).toBeInTheDocument();
+  });
+
+  it('opens the acts tab with the journal', async () => {
+    const user = userEvent.setup();
+    render(<SparePartsPage />);
+    await user.click(await screen.findByRole('tab', { name: 'Acts' }));
+    expect(await screen.findByTestId('spare-part-act-42')).toHaveTextContent('Nozzle Bambu 0.4 hardened steel');
+    expect(window.location.search).toBe('?tab=acts');
   });
 
   it('opens the catalog tab', async () => {
