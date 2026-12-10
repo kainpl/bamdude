@@ -9,7 +9,8 @@ record goes through ``services/downtime_records``; this module reads, checks and
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from dataclasses import asdict
+from datetime import date, datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -18,10 +19,19 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes._extended_maintenance import require_extended_maintenance
-from backend.app.core.auth import RequirePermission, acting_user, require_media_permission
+from backend.app.core.auth import (
+    APIKeyValidationFailure,
+    RequirePermission,
+    acting_user,
+    authorize_api_key,
+    require_media_permission,
+    resolve_api_key_authority,
+    selected_api_key,
+)
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.core.printer_scope import allows, request_printer_scope, where_strict
+from backend.app.core.timezones import client_timezone
 from backend.app.i18n import current_language
 from backend.app.models.downtime import (
     DowntimeCause,
@@ -49,6 +59,7 @@ from backend.app.schemas.downtime import (
 from backend.app.services import (
     downtime_photos,
     downtime_records,
+    downtime_stats,
     printer_reminders,
     spare_parts_catalog,
     spare_parts_stock,
@@ -350,6 +361,44 @@ async def downtime_summary(
         "open": int(await db.scalar(query) or 0),
         "without_cause": await downtime_records.without_cause_count(db, scope),
     }
+
+
+async def _may_see_cost(request: Request, db: AsyncSession, user: User | None) -> bool:
+    """The repair cost is the stock's money: shown to a caller who also holds ``spare_parts:read``."""
+    wanted = Permission.SPARE_PARTS_READ.value
+    credential = selected_api_key(request)
+    if credential is None:
+        return user is not None and user.has_permission(wanted)
+    try:
+        authority = await resolve_api_key_authority(request, credential)
+        await authorize_api_key(db, authority.key, [wanted], authority=authority)
+    except (APIKeyValidationFailure, HTTPException):
+        return False
+    return True
+
+
+@router.get("/stats")
+async def downtime_stats_view(
+    request: Request,
+    by: Literal["printer", "model", "cause"] = Query(default="printer"),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.MAINTENANCE_READ),
+):
+    """Failures, downtime, MTTR, print hours, MTBF and repair cost for a period (local dates in the
+    browser's timezone), by printer, model or cause, with the farm's total — in the caller's scope."""
+    stats = await downtime_stats.collect(
+        db,
+        by=by,
+        tz=client_timezone(request),
+        date_from=date_from,
+        date_to=date_to,
+        scope=request_printer_scope(request),
+        with_cost=await _may_see_cost(request, db, current_user),
+        lang=current_language(),
+    )
+    return {"rows": [asdict(row) for row in stats["rows"]], "total": asdict(stats["total"])}
 
 
 @router.get("/records/{record_id}")
