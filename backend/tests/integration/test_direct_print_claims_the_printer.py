@@ -222,3 +222,51 @@ async def test_an_idle_printer_still_takes_work(db_session, printer_factory, sch
         await scheduler.check_queue()
 
     assert start.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+@pytest.mark.parametrize("halt", [{"status": "error"}, {"status": "paused"}, {"is_paused": True}])
+async def test_a_halted_queue_says_how_to_resume_it(db_session, printer_factory, monkeypatch, raw_gcode_source, halt):
+    """A queue halted by a failed or cancelled print (or paused by hand) refuses Print now. The printer is fine, so
+    the refusal says the queue stopped and where it is resumed – never "the printer is no longer available"."""
+    from contextlib import asynccontextmanager
+
+    from backend.app.i18n.api_errors import translate_sentence
+    from backend.app.services.background_dispatch import BackgroundDispatchService, DispatchEnqueueRejected
+
+    printer = await printer_factory(name="1-5 P1s")
+    db_session.add(PrinterQueue(id=printer.id, printer_id=printer.id, **halt))
+    await db_session.commit()
+
+    @asynccontextmanager
+    async def _session_ctx():
+        yield db_session
+
+    monkeypatch.setattr("backend.app.services.background_dispatch.async_session", _session_ctx)
+
+    service = BackgroundDispatchService()
+    with (
+        patch("backend.app.services.background_dispatch.printer_manager.get_status", return_value=None),
+        patch("backend.app.services.background_dispatch.ws_manager.broadcast", new_callable=AsyncMock),
+        pytest.raises(DispatchEnqueueRejected) as refused,
+    ):
+        await service.dispatch_print_library_file(
+            file_id=raw_gcode_source.id,
+            filename="file1.gcode.3mf",
+            printer_id=printer.id,
+            printer_name=printer.name,
+            options={},
+            requested_by_user_id=None,
+            requested_by_username=None,
+        )
+
+    detail = refused.value.detail()
+    assert detail["code"] == "queue_paused"
+    assert detail["printer_id"] == printer.id
+    assert "no longer available" not in detail["message"]
+    assert "The queue of printer 1-5 P1s is paused" in detail["message"]
+    assert "Resume queue" in detail["message"]
+    ukrainian = translate_sentence(detail["message"], "uk")
+    assert ukrainian.startswith("Черга принтера 1-5 P1s на паузі")
+    assert "«Відновити чергу»" in ukrainian

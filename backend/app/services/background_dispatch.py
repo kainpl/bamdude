@@ -2077,8 +2077,21 @@ class BackgroundDispatchService:
                         authority=authority,
                     )
                 except PrinterOccupancyConflict as exc:
+                    # The printer is fine, its queue is not: say which, and what lifts it. The code travels beside
+                    # the sentence for the frontend (``active_claim`` opens print states); the text is for a person.
                     raise DispatchEnqueueRejected(
-                        f"Printer {printer_name} is no longer available ({exc.code})",
+                        (
+                            f"The queue of printer {printer_name} is paused or was stopped by a failed or cancelled "
+                            "print – check the printer, then press «Resume queue» on the Queue page."
+                            if exc.code == "queue_paused"
+                            else f"Printer {printer_name} is still held by another print – if nothing is printing "
+                            "on it, open «Print state diagnostics» on the Information page."
+                            if exc.code == "active_claim"
+                            else f"The queue of printer {printer_name} changed while the print was being prepared "
+                            "– try again."
+                            if exc.code == "queue_missing"
+                            else f"Printer {printer_name} is no longer available ({exc.code})"
+                        ),
                         code=exc.code,
                         printer_id=printer_id,
                     ) from exc
