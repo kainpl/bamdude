@@ -297,7 +297,7 @@ async def test_printer_manager_keeps_hms_clear_and_return_in_frame_order(
     monkeypatch.setattr(main, "_broadcast_printer_status_projection", AsyncMock())
     monkeypatch.setattr(main, "_capture_snapshot_for_notification", AsyncMock(return_value=None))
     monkeypatch.setattr(main, "_handle_resume_edge", AsyncMock())
-    monkeypatch.setattr(main, "_handle_pause_edge", AsyncMock())
+    monkeypatch.setattr(main, "_handle_pause_edge", AsyncMock(return_value=None))
     monkeypatch.setattr(main, "notification_service", notices)
     for store in (
         main._last_status_broadcast,

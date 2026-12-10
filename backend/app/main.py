@@ -740,6 +740,7 @@ async def _downtime_status_edges(
     reconnected: bool,
     hms_errors: Sequence[HMSError],
     new_error_codes: set[str],
+    pause: tuple[str, str, str | None] | None = None,
 ) -> None:
     """«Extended maintenance» on a status frame.
 
@@ -748,12 +749,28 @@ async def _downtime_status_edges(
     for the serious faults standing then: a fault announced while the printer still showed RUNNING
     was not a downtime at that moment, and the pause it caused is. This frame's new faults are the
     notification path's (``_deliver_hms_notifications``), so they are left to it.
+
+    A pause is an incident or a wait, never both. After the standing faults, the RUNNING -> PAUSE
+    edge hands the pause edge's classification (``pause``) to ``downtime_triggers.paused``: the
+    printer's own detection opens a record, any other cause a wait -- which a record already open
+    refuses. Leaving PAUSE for anything but PAUSE closes the pause wait (approximate on a reconnect).
+
+    The restart arm: the first frame a process sees (``prev_state`` None) has no edge. Out of PAUSE it
+    closes a pause wait the previous process left open, its end approximate. In PAUSE it classifies
+    the standing codes and opens a wait with an approximate start (or the record, for the printer's
+    own detection, unless one is open); a second such frame finds the wait open and adds nothing.
     """
     from backend.app.services import downtime_triggers
+    from backend.app.services.hms_errors import classify_pause_reason
 
+    full_codes = [error.full_code or error.short_code.replace("_", "") for error in hms_errors]
     if downtime_triggers.may_close(prev_state, current_state, reconnected=reconnected):
         await downtime_triggers.printing_again(printer_id)
-    elif prev_state == "RUNNING" and current_state == "PAUSE":
+    if prev_state == "PAUSE" and current_state not in (None, "PAUSE"):
+        await downtime_triggers.pause_ended(printer_id, approximate=reconnected)
+    elif prev_state is None and current_state not in (None, "PAUSE"):
+        await downtime_triggers.pause_ended(printer_id, approximate=True)
+    if prev_state == "RUNNING" and current_state == "PAUSE":
         standing = [
             error
             for error in hms_errors
@@ -761,6 +778,27 @@ async def _downtime_status_edges(
         ]
         if standing:
             await downtime_triggers.hms_raised(printer_id, _downtime_hms_errors(printer_id, standing))
+        if pause is not None:
+            reason_code, reason_label, hms_code = pause
+            await downtime_triggers.paused(
+                printer_id,
+                reason_code=reason_code,
+                reason_label=reason_label,
+                hms_code=hms_code,
+                full_codes=full_codes,
+            )
+    elif prev_state is None and current_state == "PAUSE":
+        reason_code, reason_label, hms_code = classify_pause_reason(
+            [error.short_code for error in hms_errors], None, hms_device_of(printer_id)
+        )
+        await downtime_triggers.paused(
+            printer_id,
+            reason_code=reason_code,
+            reason_label=reason_label,
+            hms_code=hms_code,
+            full_codes=full_codes,
+            observed=True,
+        )
 
 
 def _hms_notify_key(error) -> str:
@@ -2433,8 +2471,12 @@ async def _current_tray_frozen(db, printer_id: int, state) -> tuple[int | None, 
     return tn, spool_id, spoolman_spool_id
 
 
-async def _handle_pause_edge(printer_id: int, state: PrinterState):
+async def _handle_pause_edge(printer_id: int, state: PrinterState) -> tuple[str, str, str | None] | None:
     """Fire on_print_pause notification + WS push on RUNNING→PAUSE.
+
+    Returns the classification ``(reason_code, reason_label, hms_code)`` -- the downtime layer opens a
+    wait or an incident by it (``_downtime_status_edges``) -- also when the toast and the notification
+    are skipped; ``None`` only when the handler failed before it classified.
 
     Reason resolution:
       1. Internal hint planted by ``set_expected_pause_reason`` wins (e.g.
@@ -2448,6 +2490,7 @@ async def _handle_pause_edge(printer_id: int, state: PrinterState):
     """
     from backend.app.services.hms_errors import classify_pause_reason
 
+    classification: tuple[str, str, str | None] | None = None
     try:
         printer_info = printer_manager.get_printer(printer_id)
         printer_name = printer_info.name if printer_info else f"Printer {printer_id}"
@@ -2464,6 +2507,7 @@ async def _handle_pause_edge(printer_id: int, state: PrinterState):
         hms_codes = [e.short_code for e in (state.hms_errors or []) if getattr(e, "code", None)]
         expected = _expected_pause_reasons.pop(printer_id, None)
         reason_code, reason_label, hms_code = classify_pause_reason(hms_codes, expected, hms_device_of(printer_id))
+        classification = (reason_code, reason_label, hms_code)
 
         # Stash on state so frontend snapshot consumers can render the cause
         # inline without re-querying the HMS table.
@@ -2519,13 +2563,13 @@ async def _handle_pause_edge(printer_id: int, state: PrinterState):
             "hms_code": hms_code,
         }
         if not printer_manager.session_still_lives(printer_id):
-            return
+            return classification
         from backend.app.services import archive_listing
 
         # A calibration print's run talks to nobody (``archive_listing``): no toast, no notification.
         async with async_session() as db:
             if not await archive_listing.run_talks(db, printer_id):
-                return
+                return classification
         await ws_manager.send_print_paused(printer_id, ws_data)
 
         async with async_session() as db:
@@ -2540,6 +2584,7 @@ async def _handle_pause_edge(printer_id: int, state: PrinterState):
             )
     except Exception as e:
         logging.getLogger(__name__).warning("pause edge handler failed for printer %s: %s", printer_id, e)
+    return classification
 
 
 async def _handle_resume_edge(printer_id: int, state: PrinterState, *, stock_resume_witnessed: bool = False):
@@ -3126,9 +3171,10 @@ async def _handle_printer_status_change(
     # arbitrary status churn.
     prev_state = _last_printer_state.get(printer_id)
     current_state = state.state
+    pause: tuple[str, str, str | None] | None = None
     if prev_state is not None and prev_state != current_state:
         if prev_state == "RUNNING" and current_state == "PAUSE":
-            await _handle_pause_edge(printer_id, state)
+            pause = await _handle_pause_edge(printer_id, state)
         elif prev_state == "PAUSE" and current_state == "RUNNING":
             await _handle_resume_edge(
                 printer_id,
@@ -3163,6 +3209,7 @@ async def _handle_printer_status_change(
         reconnected=prev_connected is False and state.connected,
         hms_errors=hms.errors,
         new_error_codes=new_error_codes,
+        pause=pause,
     )
     if not printer_manager.session_still_lives(printer_id):
         return

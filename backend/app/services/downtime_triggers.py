@@ -19,6 +19,19 @@ open. The writing itself is ``downtime_records``'. The sites:
 
 The maintenance mode opens and closes in the printer route's own transaction, and a printer
 delete detaches — both call ``downtime_records`` directly.
+
+The waits (``downtime_waits``, spec downtime-waits) — every pause is an incident or a wait:
+
+- a RUNNING → PAUSE edge (``main._downtime_status_edges``) calls :func:`paused` with the reason
+  the pause edge classified it with: a wait opens — or, for the printer's own AI detection
+  (spaghetti, a first-layer defect, a foreign object), a downtime record of an ``ai_detection``
+  event with the detector ``printer``;
+- any way out of PAUSE calls :func:`pause_ended`; a reconnect out of it marks the end approximate;
+- the first frame after BamDude started finds the printer still paused (:func:`paused` with
+  ``observed``: the start approximate, an open wait goes on) or no longer paused (the wait left
+  open closes, its end approximate);
+- after each queue pass the scheduler calls :func:`plate_pass`: a plate wait follows the printers
+  a job waits for behind an uncleared plate; the gate's release calls :func:`plate_released`.
 """
 
 from __future__ import annotations
@@ -170,6 +183,74 @@ async def went_offline(printer_id: int, *, at: datetime | None = None) -> None:
     """The printer dropped off the network mid-print and stayed off past the debounce; ``at`` —
     when it dropped."""
     await _open(printer_id, Trigger(kind="offline", at=at or _now()))
+
+
+async def paused(
+    printer_id: int,
+    *,
+    reason_code: str,
+    reason_label: str,
+    hms_code: str | None,
+    full_codes: list[str],
+    observed: bool = False,
+) -> None:
+    """The printer paused (``hms_errors.classify_pause_reason`` gave ``reason_code`` / ``reason_label``
+    / ``hms_code``, with ``full_codes`` standing): a wait opens — or a downtime record, for the
+    printer's own AI detection. ``observed``: not the edge but the first frame after BamDude started —
+    the wait's start is approximate, and a record opens only when none is open yet."""
+    from backend.app.services import downtime_waits
+    from backend.app.services.print_usage_journal import active_archive_id
+
+    verdict = downtime_waits.pause_reason(reason_code, hms_code, full_codes)
+    at = _now()
+    if verdict is None:
+        if observed:
+            try:
+                async with database.async_session() as db:
+                    if await downtime_records.open_record_id(db, printer_id) is not None:
+                        return
+            except Exception:  # noqa: BLE001
+                logger.warning("Downtime detection check failed for printer %s", printer_id, exc_info=True)
+                return
+        code = hms_code.replace("_", "").upper() if hms_code else None
+        await _open(
+            printer_id,
+            Trigger(kind="ai_detection", at=at, detector="printer", hms_code=code, hms_text=reason_label[:500]),
+        )
+        return
+    reason, code = verdict
+    try:
+        async with database.async_session() as db:
+            archive_id = await active_archive_id(db, printer_id)
+            wait = await downtime_waits.open_wait(
+                db,
+                printer_id,
+                reason=reason,
+                at=at,
+                hms_code=code,
+                hms_text=reason_label if code else None,
+                archive_id=archive_id,
+                start_approximate=observed,
+            )
+            if wait is not None:
+                await db.commit()
+    except Exception:  # noqa: BLE001 — a trigger never breaks the path that called it
+        logger.warning("Downtime wait did not open for printer %s", printer_id, exc_info=True)
+
+
+async def pause_ended(printer_id: int, *, approximate: bool) -> None:
+    """The printer left PAUSE (resumed, stopped, finished): its pause wait closes now — whatever the
+    switch. ``approximate``: BamDude saw it only now (a reconnect, a restart)."""
+    from backend.app.services import downtime_waits
+
+    try:
+        async with database.async_session() as db:
+            await downtime_waits.close_open(
+                db, printer_id, at=_now(), reasons=downtime_waits.PAUSE_REASONS, end_approximate=approximate
+            )
+            await db.commit()
+    except Exception:  # noqa: BLE001
+        logger.warning("Downtime wait did not close for printer %s", printer_id, exc_info=True)
 
 
 def may_close(prev_state: str | None, state: str | None, *, reconnected: bool) -> bool:
