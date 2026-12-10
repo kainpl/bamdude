@@ -538,3 +538,82 @@ async def test_reversing_an_inventory(db_session):
     with pytest.raises(StockRefusal) as refused:
         await spare_parts_stock.reverse(db, again.acts[0].id, performer=NOBODY, note=None)
     assert refused.value.code == "act_effect_changed"
+
+
+# -- the minimum (Task 5) -------------------------------------------------------------
+
+
+async def test_a_crossing_below_the_minimum_is_announced_once(db_session):
+    db = db_session
+    tube = await _item(db, installable=False, name="PTFE tube", unit="m", min_quantity=3)
+    result = await spare_parts_stock.receive(db, [ReceiptLine(tube.id, 5, 10.0)], performer=NOBODY)
+    assert result.low == []
+    first = await spare_parts_stock.write_off(
+        db, "repair", [OutLine(tube.id, quantity=2.5)], performer=NOBODY, note="x"
+    )
+    assert [(low.item_id, low.remaining, low.min_quantity, low.unit) for low in first.low] == [(tube.id, 2.5, 3, "m")]
+    assert first.low[0].name.startswith("PTFE tube")
+    second = await spare_parts_stock.write_off(db, "repair", [OutLine(tube.id, quantity=1)], performer=NOBODY, note="x")
+    assert second.low == []
+    assert (await _fresh(db, tube)).low_notified is True
+
+
+async def test_coming_back_above_rearms_the_notice(db_session):
+    db = db_session
+    tube = await _item(db, installable=False, name="PTFE tube", unit="m", min_quantity=3)
+    await spare_parts_stock.receive(db, [ReceiptLine(tube.id, 2, 10.0)], performer=NOBODY)
+    await db.commit()
+    assert (await _fresh(db, tube)).low_notified is True
+    refill = await spare_parts_stock.receive(db, [ReceiptLine(tube.id, 5, 10.0)], performer=NOBODY)
+    assert refill.low == []
+    assert (await _fresh(db, tube)).low_notified is False
+    again = await spare_parts_stock.write_off(db, "loss", [OutLine(tube.id, quantity=5)], performer=NOBODY, note="x")
+    assert [low.item_id for low in again.low] == [tube.id]
+
+
+async def test_installable_minimum_counts_new_and_used(db_session):
+    db = db_session
+    hotend = await _item(db, installable=True, min_quantity=2)
+    await _receive(db, hotend, 2, 450.0)
+    first, second = await _instances(db, hotend.id)
+    second.state = "used"  # as a return would leave it
+    batch = (await db.execute(select(SparePartBatch).where(SparePartBatch.item_id == hotend.id))).scalar_one()
+    batch.quantity_remaining = 1
+    low = await spare_parts_stock._recount(db, [hotend.id])
+    assert low == []  # one new + one used is the minimum, not below it
+    result = await spare_parts_stock.write_off(
+        db, "loss", [OutLine(hotend.id, instance_ids=(second.id,))], performer=NOBODY, note="cracked"
+    )
+    assert [(low.remaining, low.min_quantity) for low in result.low] == [(1, 2)]
+
+
+async def test_an_archived_item_is_not_announced(db_session):
+    db = db_session
+    tube = await _item(db, installable=False, name="PTFE tube", unit="m", min_quantity=3)
+    await _receive(db, tube, 5, 10.0)
+    tube.is_archived = True
+    await db.commit()
+    result = await spare_parts_stock.write_off(db, "loss", [OutLine(tube.id, quantity=4)], performer=NOBODY, note="x")
+    assert result.low == []
+
+
+async def test_announce_low_sends_the_event(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from backend.app.services.notification_service import notification_service
+
+    sent = AsyncMock()
+    monkeypatch.setattr(notification_service, "on_spare_parts_low", sent)
+    await spare_parts_stock.announce_low(
+        [spare_parts_stock.LowStock(item_id=1, name="PTFE tube Capricorn", remaining=2.5, min_quantity=3, unit="m")]
+    )
+    sent.assert_awaited_once()
+    args = sent.await_args
+    assert args.args[:4] == ("PTFE tube Capricorn", 2.5, 3, "m")
+
+    # Never raises: the stock change is already committed.
+    sent.side_effect = RuntimeError("provider down")
+    await spare_parts_stock.announce_low(
+        [spare_parts_stock.LowStock(item_id=1, name="x", remaining=0, min_quantity=1, unit="pcs")]
+    )
+    await spare_parts_stock.announce_low([])

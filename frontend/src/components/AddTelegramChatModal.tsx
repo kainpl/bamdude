@@ -162,6 +162,7 @@ export function AddTelegramChatModal({ chat, providerId, onClose }: AddTelegramC
     filament_runout: 'notifications.filamentRunout',
     stock_break_alert: 'notifications.stockBreakAlert',
     stock_reorder_alert: 'notifications.stockReorderAlert',
+    spare_parts_low: 'notifications.sparePartsLow',
     maintenance_due: 'notifications.maintenanceDue',
     ams_humidity_high: 'notifications.amsHumidityHigh',
     ams_temperature_high: 'notifications.amsTemperatureHigh',

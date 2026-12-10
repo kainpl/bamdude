@@ -3944,6 +3944,27 @@ class NotificationService:
             inbox_unless_subscribed_to="stock_break_alert" if skip_break_subscribers else None,
         )
 
+    async def on_spare_parts_low(
+        self,
+        item: str,
+        remaining: float,
+        min_quantity: float,
+        unit: str,
+        db: AsyncSession,
+    ):
+        """Fire when a spare part falls below its minimum (once per fall — the stock's writer decides)."""
+        providers = await self._get_providers_for_event(db, "on_spare_parts_low", None)
+        if not providers:
+            return
+        variables = {
+            "item": item,
+            "remaining": f"{remaining:g}",
+            "min": f"{min_quantity:g}",
+            "unit": unit,
+        }
+        title, message = await self._build_message_from_template(db, "spare_parts_low", variables)
+        await self._send_to_providers(providers, title, message, db, "spare_parts_low", variables=variables)
+
     async def on_stock_break_alert(
         self,
         material: str,

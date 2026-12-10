@@ -31,7 +31,7 @@ AGGREGATE_FLAGS = {
 
 
 def test_the_catalog_has_exactly_the_agreed_events():
-    assert len(EVENT_CATALOG) == 49  # octoeverywhere_restore_off
+    assert len(EVENT_CATALOG) == 50  # spare_parts_low
     for key, meta in EVENT_CATALOG.items():
         assert meta.severity in SEVERITIES, key
         assert meta.group in GROUPS, key

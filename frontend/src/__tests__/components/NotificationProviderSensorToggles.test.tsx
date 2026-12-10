@@ -56,6 +56,7 @@ function provider(over: Partial<NotificationProvider> = {}): NotificationProvide
     on_printer_queue_completed: false,
     on_stock_reorder_alert: false,
     on_stock_break_alert: false,
+    on_spare_parts_low: false,
     quiet_hours_enabled: false,
     quiet_hours_start: null,
     quiet_hours_end: null,

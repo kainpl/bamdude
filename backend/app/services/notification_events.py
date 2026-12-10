@@ -86,6 +86,8 @@ EVENT_CATALOG: dict[str, EventMeta] = {
     # inventory
     "stock_break_alert": _e("error", "inventory"),
     "stock_reorder_alert": _e("warning", "inventory"),
+    # A spare part fell below its minimum (extended maintenance); the inbox gets it as a warning.
+    "spare_parts_low": _e("warning", "inventory"),
     # sensors
     "sensor_above_max": _e("error", "sensors"),
     "sensor_below_min": _e("error", "sensors"),

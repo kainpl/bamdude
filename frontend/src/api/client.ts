@@ -8732,6 +8732,8 @@ export interface NotificationProvider {
   // Stock forecasting (scaffold, upstream #1184)
   on_stock_reorder_alert: boolean;
   on_stock_break_alert: boolean;
+  // A spare part below its minimum (extended maintenance)
+  on_spare_parts_low: boolean;
   // Progress-milestone duration floor (#28): null = inherit global
   progress_min_duration_minutes: number | null;
   // Quiet hours
@@ -8816,6 +8818,7 @@ export interface NotificationProviderCreate {
   // Stock forecasting (scaffold)
   on_stock_reorder_alert?: boolean;
   on_stock_break_alert?: boolean;
+  on_spare_parts_low?: boolean;
   progress_min_duration_minutes?: number | null;
   // Quiet hours
   quiet_hours_enabled?: boolean;
@@ -8891,6 +8894,7 @@ export interface NotificationProviderUpdate {
   // Stock forecasting (scaffold)
   on_stock_reorder_alert?: boolean;
   on_stock_break_alert?: boolean;
+  on_spare_parts_low?: boolean;
   progress_min_duration_minutes?: number | null;
   // Quiet hours
   quiet_hours_enabled?: boolean;

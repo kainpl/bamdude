@@ -307,6 +307,12 @@ DEFAULT_TEMPLATES = [
         "body_template": "{filament} ({brand}) has reached the reorder point.\nStock: {stock_g}g | Rate: {rate_g_day}g/day | Days left: {days_left}d\nReorder now to avoid a stock break.",
     },
     {
+        "event_type": "spare_parts_low",
+        "name": "Spare Part Below Minimum",
+        "title_template": "Spare part below minimum",
+        "body_template": "{item}: {remaining} {unit} left, minimum {min}",
+    },
+    {
         "event_type": "stock_break_alert",
         "name": "Stock Break Alert",
         "title_template": "Stock Break Risk: {filament}",

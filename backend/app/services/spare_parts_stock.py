@@ -18,6 +18,7 @@ incremented. Every writer flushes; the caller commits.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -43,6 +44,8 @@ from backend.app.models.spare_parts_stock import (
 from backend.app.services.entity_codes import code_for
 from backend.app.services.maintenance_reset import Performer
 from backend.app.services.spare_parts_catalog import ItemView, item_views, list_items
+
+logger = logging.getLogger(__name__)
 
 #: Quantities are kept to this many decimals, so 0.1 + 0.2 is 0.3 and a remainder is never -1e-17.
 _DECIMALS = 6
@@ -183,7 +186,10 @@ async def _lock(
 
 
 async def _recount(db: AsyncSession, item_ids: Iterable[int]) -> list[LowStock]:
-    """Set each item's counters from its rows; the items that crossed below the minimum."""
+    """Set each item's counters from its rows; the items that have just fallen below their minimum.
+
+    One notice per fall: ``low_notified`` is set with it and cleared when the item is back at or
+    above the minimum, so the next fall announces again. An archived item is never announced."""
     ids = sorted(set(item_ids))
     if not ids:
         return []
@@ -206,14 +212,55 @@ async def _recount(db: AsyncSession, item_ids: Iterable[int]) -> list[LowStock]:
             )
         ).all()
     )
+    crossed: list[SparePartItem] = []
     for item_id in ids:
         item = await db.get(SparePartItem, item_id)
         if item is None:
             continue
         item.stock_new = _q(new.get(item_id, 0) or 0)
         item.stock_used = int(used.get(item_id, 0) or 0)
+        if not below_min(item):
+            item.low_notified = False
+        elif not item.low_notified and not item.is_archived:
+            item.low_notified = True
+            crossed.append(item)
     await db.flush()
-    return []
+    if not crossed:
+        return []
+    views = {view.item.id: view for view in await item_views(db, crossed)}
+    low = []
+    for item in crossed:
+        view = views[item.id]
+        if view.group.is_archived:
+            continue
+        low.append(
+            LowStock(
+                item_id=item.id,
+                name=view.name,
+                remaining=_q(item.stock_new + item.stock_used),
+                min_quantity=float(item.min_quantity),
+                unit=view.group.unit,
+            )
+        )
+    return low
+
+
+async def announce_low(low: list[LowStock]) -> None:
+    """``spare_parts_low`` for each item that fell below its minimum — after the caller's commit,
+    in a session of its own. Never raises: the stock change is already made."""
+    if not low:
+        return
+    try:
+        from backend.app.core import database
+        from backend.app.services.notification_service import notification_service
+
+        async with database.async_session() as db:
+            for entry in low:
+                await notification_service.on_spare_parts_low(
+                    entry.name, entry.remaining, entry.min_quantity, entry.unit, db
+                )
+    except Exception:  # noqa: BLE001 -- the stock is already written
+        logger.warning("The spare-parts minimum notice was not sent", exc_info=True)
 
 
 async def _printer_name(db: AsyncSession, printer_id: int | None) -> str:

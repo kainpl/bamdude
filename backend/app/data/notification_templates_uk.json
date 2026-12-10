@@ -204,6 +204,11 @@
     "title_template": "Час замовляти: {filament}",
     "body_template": "{filament} ({brand}) досяг точки повторного замовлення.\nЗалишок: {stock_g}г | Темп: {rate_g_day}г/день | Днів лишилось: {days_left}\nЗамовляй зараз, щоб не залишитися без матеріалу."
   },
+  "spare_parts_low": {
+    "name": "Запчастина нижче мінімуму",
+    "title_template": "Запчастина нижче мінімуму",
+    "body_template": "{item}: лишилось {remaining} {unit}, мінімум {min}"
+  },
   "stock_break_alert": {
     "name": "Ризик закінчення матеріалу",
     "title_template": "Ризик закінчення: {filament}",

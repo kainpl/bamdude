@@ -153,6 +153,7 @@ EVENT_CATEGORIES = {
         "events": [
             "stock_break_alert",
             "stock_reorder_alert",
+            "spare_parts_low",
         ],
     },
     "queue": {
@@ -211,6 +212,7 @@ EVENT_LABELS = {
     "print_outcome_unchecked": "Print result not checked",
     "stock_break_alert": "Stock break risk",
     "stock_reorder_alert": "Stock reorder point",
+    "spare_parts_low": "Spare part below minimum",
     "queue_job_added": "Queue job added",
     "queue_job_started": "Queue job started",
     "queue_job_waiting": "Auto Queue needs attention",

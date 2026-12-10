@@ -13937,6 +13937,8 @@ export default {
     stockReorderAlertDescription: 'SKU досяг точки повторного замовлення',
     stockBreakAlert: 'Ризик закінчення',
     stockBreakAlertDescription: 'Матеріал закінчиться до прибуття поповнення – або вже закінчився',
+    sparePartsLow: 'Запчастина нижче мінімуму',
+    sparePartsLowDescription: 'Запчастина на складі опустилася нижче свого мінімуму',
     // Повідомлення від зовнішніх програм (POST /notifications/external-message)
     externalApps: 'Зовнішні програми',
     externalAppMessageLabel: 'Зовнішня програма',
@@ -14199,6 +14201,7 @@ export default {
         printer_queue_completed: 'Чергу принтера виконано',
         stock_break_alert: 'Запас вичерпано',
         stock_reorder_alert: 'Запас нижче рівня дозамовлення',
+        spare_parts_low: 'Запчастина нижче мінімуму',
         sensor_above_max: 'Датчик вище максимуму',
         sensor_below_min: 'Датчик нижче мінімуму',
         sensor_silent: 'Датчик замовк',

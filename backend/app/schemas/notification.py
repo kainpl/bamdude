@@ -172,6 +172,9 @@ class NotificationProviderBase(BaseModel):
     on_stock_reorder_alert: bool = Field(default=False, description="Notify when an SKU crosses its reorder point")
     on_stock_break_alert: bool = Field(default=False, description="Notify when an SKU will run out within lead time")
 
+    # Event triggers - a spare part below its minimum (extended maintenance)
+    on_spare_parts_low: bool = Field(default=False, description="Notify when a spare part falls below its minimum")
+
     # Quiet hours
     progress_min_duration_minutes: int | None = Field(
         default=None,
@@ -289,6 +292,9 @@ class NotificationProviderUpdate(IgnoresNullForRequiredColumns):
     # Event triggers - Stock forecasting
     on_stock_reorder_alert: bool | None = None
     on_stock_break_alert: bool | None = None
+
+    # Event triggers - a spare part below its minimum
+    on_spare_parts_low: bool | None = None
 
     # Quiet hours
     progress_min_duration_minutes: int | None = Field(default=None, ge=0, le=10080)

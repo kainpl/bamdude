@@ -13654,6 +13654,8 @@ export default {
     stockReorderAlertDescription: 'SKU has reached its reorder point',
     stockBreakAlert: 'Stock Break Alert',
     stockBreakAlertDescription: 'Stock will run out before replenishment arrives – or has run out',
+    sparePartsLow: 'Spare Part Below Minimum',
+    sparePartsLowDescription: 'A spare part fell below its minimum in the stock',
     // Messages from external apps (POST /notifications/external-message)
     externalApps: 'External apps',
     externalAppMessageLabel: 'External App',
@@ -13914,6 +13916,7 @@ export default {
         printer_queue_completed: 'Printer queue completed',
         stock_break_alert: 'Stock ran out',
         stock_reorder_alert: 'Stock below reorder level',
+        spare_parts_low: 'Spare part below minimum',
         sensor_above_max: 'Sensor above maximum',
         sensor_below_min: 'Sensor below minimum',
         sensor_silent: 'Sensor went silent',

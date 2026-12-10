@@ -145,6 +145,7 @@ EVENT_VARIABLES: dict[str, list[str]] = {
     "scheduled_drying_failed": ["printer", "ams_label", "reason", "schedule", "timestamp", "app_name"],
     "first_layer_complete": ["printer", "filename", "total_layers", "timestamp", "app_name"],
     "stock_reorder_alert": ["filament", "brand", "stock_g", "rate_g_day", "days_left", "timestamp", "app_name"],
+    "spare_parts_low": ["item", "remaining", "min", "unit", "timestamp", "app_name"],
     "stock_break_alert": [
         "filament",
         "brand",
@@ -252,6 +253,14 @@ SAMPLE_DATA: dict[str, dict[str, str]] = {
         "printer": "Bambu X1C",
         "filename": "benchy.3mf",
         "total_layers": "120",
+        "timestamp": "2024-01-15 14:30",
+        "app_name": "BamDude",
+    },
+    "spare_parts_low": {
+        "item": "Hotends Bambu 0.4",
+        "remaining": "1",
+        "min": "2",
+        "unit": "pcs",
         "timestamp": "2024-01-15 14:30",
         "app_name": "BamDude",
     },

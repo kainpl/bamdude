@@ -92,6 +92,7 @@ const createMockProvider = (
   on_location_ha_sensor_alert: false,
   on_stock_reorder_alert: false,
   on_stock_break_alert: false,
+  on_spare_parts_low: false,
   progress_min_duration_minutes: null,
   quiet_hours_enabled: false,
   quiet_hours_start: null,
