@@ -47,7 +47,7 @@ from backend.app.services.spare_parts_catalog import ItemView, list_items
 #: Quantities are kept to this many decimals, so 0.1 + 0.2 is 0.3 and a remainder is never -1e-17.
 _DECIMALS = 6
 #: Kinds a reversal undoes; the others are corrected by a new act or an inventory.
-_REVERSIBLE_HERE = {"receipt", "repair", "issue", "loss"}
+_REVERSIBLE_HERE = {"receipt", "repair", "issue", "loss", "inventory"}
 _NOT_REVERSIBLE = {"return", "retire", "before_tracking", "reversal"}
 
 
@@ -90,6 +90,21 @@ class ReceiptLine:
     item_id: int
     quantity: float
     unit_price: float
+
+
+@dataclass(frozen=True)
+class CountLine:
+    """One item at an inventory. ``expected`` is what the dialog showed — a stock that has changed
+    since refuses the count. A consumable is ``counted``; an installable item names its
+    ``missing_instance_ids`` and a ``surplus`` of new ones. A surplus takes ``unit_price``, or the
+    item's last receipt price."""
+
+    item_id: int
+    expected: float | None = None
+    counted: float | None = None
+    missing_instance_ids: tuple[int, ...] = ()
+    surplus: float = 0
+    unit_price: float | None = None
 
 
 @dataclass(frozen=True)
@@ -513,6 +528,143 @@ async def write_off(
     return ActResult([act], low)
 
 
+# -- inventory ------------------------------------------------------------------------
+
+
+async def inventory(db: AsyncSession, lines: list[CountLine], *, performer: Performer, note: str | None) -> ActResult:
+    """One inventory act: a shortage out oldest batch first, a surplus in as a new batch, a missing
+    part retired. Nothing differs — the act is still written, without lines: the farm counted."""
+    if not lines:
+        raise StockRefusal(422, None, "An inventory needs at least one item")
+    item_ids = [line.item_id for line in lines]
+    if len(item_ids) != len(set(item_ids)):
+        raise StockRefusal(422, None, "An item is counted twice")
+    named = [instance_id for line in lines for instance_id in line.missing_instance_ids]
+    if len(named) != len(set(named)):
+        raise StockRefusal(422, None, "A part is named twice")
+    instance_batches = (
+        list(
+            (
+                await db.execute(
+                    select(SparePartInstance.batch_id).where(
+                        SparePartInstance.id.in_(named), SparePartInstance.batch_id.is_not(None)
+                    )
+                )
+            ).scalars()
+        )
+        if named
+        else []
+    )
+    items = await _locked(db, SparePartItem, sorted(set(item_ids)))
+    for item_id in item_ids:
+        _item_or_404(items, item_id)
+    groups = await _groups_of(db, items.values())
+    consumables = sorted(i for i in item_ids if not groups[items[i].group_id].installable)
+    batches = await _locked(
+        db, SparePartBatch, sorted(set(await _fifo_batches(db, consumables)) | set(instance_batches))
+    )
+    instances = await _locked(db, SparePartInstance, sorted(set(named)))
+
+    # What the dialog showed against what is there now — any difference refuses the whole count.
+    stale = []
+    for line in lines:
+        item = items[line.item_id]
+        actual = _q((item.stock_new or 0) + (item.stock_used or 0))
+        if line.expected is not None and _q(_number(line.expected, "expected quantity")) != actual:
+            stale.append({"item_id": item.id, "expected": _q(line.expected), "actual": actual})
+    if stale:
+        raise StockRefusal(409, "stock_changed", "The stock has changed since it was shown; count again", rows=stale)
+
+    # Plan every line before the first write.
+    planned = []  # (item, shortage, surplus, price, missing instances)
+    for line in lines:
+        item = items[line.item_id]
+        group = groups[item.group_id]
+        missing: list[SparePartInstance] = []
+        if group.installable:
+            if line.counted is not None:
+                raise StockRefusal(422, None, "An installable part is counted by naming the missing ones")
+            surplus = _q(_number(line.surplus or 0, "surplus"))
+            if surplus < 0 or not _whole(surplus):
+                raise StockRefusal(422, "whole_units", "An installable part is counted in whole units")
+            for instance_id in line.missing_instance_ids:
+                instance = instances.get(instance_id)
+                if instance is None or instance.item_id != item.id:
+                    raise StockRefusal(422, None, "This part is not of the chosen item")
+                if instance.state == "installed":
+                    raise StockRefusal(409, "instance_installed", "This part is on a printer; remove it first")
+                if instance.state not in ("new", "used"):
+                    raise StockRefusal(409, "instance_gone", "This part is no longer in stock")
+                missing.append(instance)
+            shortage = 0.0
+        else:
+            if line.missing_instance_ids or line.surplus:
+                raise StockRefusal(422, None, "A consumable is counted by quantity")
+            counted = _q(_number(line.counted, "counted quantity"))
+            if counted < 0:
+                raise StockRefusal(422, None, "A counted quantity cannot be negative")
+            now_there = _q(sum(b.quantity_remaining for b in _fifo_order(batches.values(), item.id)))
+            shortage = _q(max(0.0, now_there - counted))
+            surplus = _q(max(0.0, counted - now_there))
+        price = None
+        if surplus > 0:
+            if line.unit_price is not None:
+                price = _money(_number(line.unit_price, "unit price"))
+                if price < 0:
+                    raise StockRefusal(422, None, "A unit price cannot be negative")
+            else:
+                price = await last_receipt_price(db, item.id)
+                if price is None:
+                    raise StockRefusal(422, "price_required", "Give a unit price for what was found", item_id=item.id)
+        planned.append((item, shortage, surplus, price, missing))
+
+    act = await _act(db, "inventory", performer=performer, note=note)
+    now = utcnow()
+    for item, shortage, surplus, price, missing in planned:
+        for instance in missing:
+            if instance.state == "new":
+                batch = batches[instance.batch_id]
+                batch.quantity_remaining = _q(batch.quantity_remaining - 1)
+                _line(
+                    db,
+                    act,
+                    item.id,
+                    quantity=-1,
+                    amount=-batch.unit_price,
+                    condition="new",
+                    batch_id=batch.id,
+                    instance_id=instance.id,
+                )
+            else:
+                _line(db, act, item.id, quantity=-1, amount=None, condition="used", instance_id=instance.id)
+            instance.state = "retired"
+        left = shortage
+        for fifo in _fifo_order(batches.values(), item.id):
+            if left <= 0:
+                break
+            take = _q(min(fifo.quantity_remaining, left))
+            fifo.quantity_remaining = _q(fifo.quantity_remaining - take)
+            left = _q(left - take)
+            _line(db, act, item.id, quantity=-take, amount=-take * fifo.unit_price, condition="new", batch_id=fifo.id)
+        if surplus > 0:
+            batch = SparePartBatch(
+                item_id=item.id,
+                act_id=act.id,
+                received_at=now,
+                quantity_received=surplus,
+                quantity_remaining=surplus,
+                unit_price=price,
+            )
+            db.add(batch)
+            await db.flush()
+            if groups[item.group_id].installable:
+                for _ in range(int(round(surplus))):
+                    db.add(SparePartInstance(item_id=item.id, batch_id=batch.id, state="new", created_at=now))
+            _line(db, act, item.id, quantity=surplus, amount=surplus * price, condition="new", batch_id=batch.id)
+    low = await _recount(db, items)
+    return ActResult([act], low)
+
+
 # -- reversal -------------------------------------------------------------------------
 
 
@@ -535,23 +687,25 @@ async def reverse(db: AsyncSession, act_id: int, *, performer: Performer, note: 
     lines = await _act_lines(db, act.id)
     batch_ids = {line.batch_id for line in lines if line.batch_id is not None}
     instance_ids = {line.instance_id for line in lines if line.instance_id is not None}
-    if act.kind == "receipt" and batch_ids:
+    # The batches this act brought in (a receipt, an inventory's surplus) go whole, with their instances.
+    brought = set((await db.execute(select(SparePartBatch.id).where(SparePartBatch.act_id == act.id))).scalars())
+    if brought:
         instance_ids |= set(
-            (await db.execute(select(SparePartInstance.id).where(SparePartInstance.batch_id.in_(batch_ids)))).scalars()
+            (await db.execute(select(SparePartInstance.id).where(SparePartInstance.batch_id.in_(brought)))).scalars()
         )
     items, batches, instances = await _lock(db, [line.item_id for line in lines], batch_ids, instance_ids)
 
-    if act.kind == "receipt":
-        for batch in batches.values():
-            used = _q(batch.quantity_received - batch.quantity_remaining)
-            moved = [i for i in instances.values() if i.batch_id == batch.id and i.state != "new"]
-            if used > 0 or moved:
-                raise StockRefusal(
-                    409,
-                    "act_effect_changed",
-                    "Part of this receipt has been used since; correct it with a new act",
-                    used=used or float(len(moved)),
-                )
+    for batch_id in sorted(brought):
+        batch = batches[batch_id]
+        used = _q(batch.quantity_received - batch.quantity_remaining)
+        moved = [i for i in instances.values() if i.batch_id == batch.id and i.state != "new"]
+        if used > 0 or moved:
+            raise StockRefusal(
+                409,
+                "act_effect_changed",
+                "Part of what this act brought in has been used since; correct it with a new act",
+                used=used or float(len(moved)),
+            )
 
     try:
         async with db.begin_nested():
@@ -568,15 +722,15 @@ async def reverse(db: AsyncSession, act_id: int, *, performer: Performer, note: 
     except IntegrityError:
         raise StockRefusal(409, "act_already_reversed", "This act has been reversed already") from None
 
-    if act.kind == "receipt":
-        for batch in batches.values():
-            batch.quantity_remaining = 0
-        for instance in instances.values():
+    for batch_id in brought:
+        batches[batch_id].quantity_remaining = 0
+    for instance in instances.values():
+        if instance.batch_id in brought:
             instance.state = "retired"
     for line in lines:
         batch = batches.get(line.batch_id) if line.batch_id is not None else None
         instance = instances.get(line.instance_id) if line.instance_id is not None else None
-        if act.kind != "receipt":
+        if line.batch_id not in brought:
             if instance is not None:
                 instance.state = line.condition or "new"
                 if line.condition == "new" and batch is not None:

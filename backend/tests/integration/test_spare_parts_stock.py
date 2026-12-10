@@ -23,7 +23,7 @@ from backend.app.models.spare_parts_stock import (
 )
 from backend.app.services import spare_parts_catalog, spare_parts_stock
 from backend.app.services.maintenance_reset import NOBODY
-from backend.app.services.spare_parts_stock import OutLine, ReceiptLine, StockRefusal
+from backend.app.services.spare_parts_stock import CountLine, OutLine, ReceiptLine, StockRefusal
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
@@ -405,3 +405,136 @@ async def test_stock_value_counts_new_and_consumables_not_used(db_session):
     assert (total, [row.view.item.id for row in below]) == (1, [tube.id])
     assert await spare_parts_stock.last_receipt_price(db, tube.id) == 10.0
     assert await spare_parts_stock.group_has_stock(db, hotend.group_id) is True
+
+
+# -- inventory (Task 3) ---------------------------------------------------------------
+
+
+async def test_inventory_writes_off_a_shortage_fifo_and_receives_a_surplus(db_session):
+    db = db_session
+    tube = await _item(db, installable=False, name="PTFE tube", unit="m")
+    screws = await _item(db, installable=False, name="Screws")
+    first = await _receive(db, tube, 2, 10.0, at=DAY1)
+    await _receive(db, tube, 1, 30.0, at=DAY2)
+    await _receive(db, screws, 10, 0.4)
+    result = await spare_parts_stock.inventory(
+        db,
+        [CountLine(tube.id, expected=3, counted=1.5), CountLine(screws.id, expected=10, counted=12, unit_price=0.5)],
+        performer=NOBODY,
+        note="December count",
+    )
+    await db.commit()
+    act = result.acts[0]
+    assert act.kind == "inventory" and act.note == "December count"
+    lines = await _lines(db, act.id)
+    first_batch = (await db.execute(select(SparePartBatch).where(SparePartBatch.act_id == first.id))).scalar_one()
+    surplus = (await db.execute(select(SparePartBatch).where(SparePartBatch.act_id == act.id))).scalar_one()
+    assert [(line.item_id, line.batch_id, line.quantity, line.amount) for line in lines] == [
+        (tube.id, first_batch.id, -1.5, -15.0),
+        (screws.id, surplus.id, 2, 1.0),
+    ]
+    assert (surplus.quantity_received, surplus.unit_price) == (2, 0.5)
+    assert (await _fresh(db, tube)).stock_new == 1.5
+    assert (await _fresh(db, screws)).stock_new == 12
+
+
+async def test_a_surplus_without_a_price_or_a_last_receipt_is_refused(db_session):
+    db = db_session
+    found = await _item(db, installable=False, name="Belts")
+    with pytest.raises(StockRefusal) as refused:
+        await spare_parts_stock.inventory(db, [CountLine(found.id, expected=0, counted=2)], performer=NOBODY, note=None)
+    assert (refused.value.status, refused.value.code) == (422, "price_required")
+    assert refused.value.extra["item_id"] == found.id
+
+    # With a receipt on record its price is the default.
+    screws = await _item(db, installable=False, name="Screws")
+    await _receive(db, screws, 1, 0.4)
+    result = await spare_parts_stock.inventory(db, [CountLine(screws.id, counted=3)], performer=NOBODY, note=None)
+    [line] = await _lines(db, result.acts[0].id)
+    assert (line.quantity, line.amount) == (2, 0.8)
+
+
+async def test_inventory_names_the_missing_instances(db_session):
+    db = db_session
+    item = await _item(db, installable=True)
+    await _receive(db, item, 3, 450.0)
+    missing = (await _instances(db, item.id))[1]
+    result = await spare_parts_stock.inventory(
+        db,
+        [CountLine(item.id, expected=3, missing_instance_ids=(missing.id,), surplus=2, unit_price=400.0)],
+        performer=NOBODY,
+        note=None,
+    )
+    await db.commit()
+    lines = await _lines(db, result.acts[0].id)
+    assert [(line.instance_id, line.condition, line.quantity, line.amount) for line in lines] == [
+        (missing.id, "new", -1, -450.0),
+        (None, "new", 2, 800.0),
+    ]
+    states = [i.state for i in await _instances(db, item.id)]
+    assert states == ["new", "retired", "new", "new", "new"]
+    assert (await _fresh(db, item)).stock_new == 4
+    with pytest.raises(StockRefusal):
+        await spare_parts_stock.inventory(
+            db, [CountLine(item.id, surplus=1.5, unit_price=1)], performer=NOBODY, note=None
+        )
+
+
+async def test_a_count_against_a_changed_stock_is_refused_whole(db_session):
+    db = db_session
+    tube = await _item(db, installable=False, name="PTFE tube", unit="m")
+    screws = await _item(db, installable=False, name="Screws")
+    await _receive(db, tube, 2, 10.0)
+    await _receive(db, screws, 10, 0.4)
+    acts_before = await db.scalar(select(func.count()).select_from(SparePartAct))
+    with pytest.raises(StockRefusal) as refused:
+        await spare_parts_stock.inventory(
+            db,
+            [CountLine(tube.id, expected=2, counted=1), CountLine(screws.id, expected=9, counted=8)],
+            performer=NOBODY,
+            note=None,
+        )
+    assert (refused.value.status, refused.value.code) == (409, "stock_changed")
+    assert refused.value.extra["rows"] == [{"item_id": screws.id, "expected": 9, "actual": 10}]
+    screws_id, tube_id = screws.id, tube.id
+    await db.rollback()
+    assert await db.scalar(select(func.count()).select_from(SparePartAct)) == acts_before
+    remaining = dict((await db.execute(select(SparePartBatch.item_id, SparePartBatch.quantity_remaining))).all())
+    assert remaining == {tube_id: 2, screws_id: 10}
+
+
+async def test_an_inventory_with_no_difference_is_an_act_without_lines(db_session):
+    db = db_session
+    tube = await _item(db, installable=False, name="PTFE tube", unit="m")
+    await _receive(db, tube, 2, 10.0)
+    result = await spare_parts_stock.inventory(
+        db, [CountLine(tube.id, expected=2, counted=2)], performer=NOBODY, note=None
+    )
+    await db.commit()
+    assert result.acts[0].kind == "inventory"
+    assert await _lines(db, result.acts[0].id) == []
+
+
+async def test_reversing_an_inventory(db_session):
+    db = db_session
+    tube = await _item(db, installable=False, name="PTFE tube", unit="m")
+    screws = await _item(db, installable=False, name="Screws")
+    await _receive(db, tube, 2, 10.0)
+    await _receive(db, screws, 10, 0.4)
+    counted = await spare_parts_stock.inventory(
+        db, [CountLine(tube.id, counted=1), CountLine(screws.id, counted=12)], performer=NOBODY, note=None
+    )
+    await db.commit()
+    await spare_parts_stock.reverse(db, counted.acts[0].id, performer=NOBODY, note="miscounted")
+    await db.commit()
+    assert (await _fresh(db, tube)).stock_new == 2
+    assert (await _fresh(db, screws)).stock_new == 10
+
+    # The surplus has been used since: the count stands.
+    again = await spare_parts_stock.inventory(db, [CountLine(screws.id, counted=12)], performer=NOBODY, note=None)
+    await db.commit()
+    await spare_parts_stock.write_off(db, "repair", [OutLine(screws.id, quantity=11)], performer=NOBODY, note="x")
+    await db.commit()
+    with pytest.raises(StockRefusal) as refused:
+        await spare_parts_stock.reverse(db, again.acts[0].id, performer=NOBODY, note=None)
+    assert refused.value.code == "act_effect_changed"
