@@ -180,26 +180,27 @@ async def close_open(
     return wait
 
 
+async def plate_held(db: AsyncSession) -> set[int]:
+    """The printers with an open plate wait."""
+    rows = await db.execute(
+        select(DowntimeWait.printer_id).where(
+            DowntimeWait.ended_at.is_(None),
+            DowntimeWait.reason == PLATE,
+            DowntimeWait.printer_id.is_not(None),
+        )
+    )
+    return set(rows.scalars().all())
+
+
 async def settle_plate(db: AsyncSession, waiting: Mapping[int, int | None], *, at: datetime) -> None:
     """The plate waits follow ``waiting`` — the printers a job waits for behind an uncleared plate,
-    each with the print whose plate it holds: each opens its wait (when it may), every other
-    printer's plate wait closes."""
+    each with the print whose plate it holds: each without an open plate wait opens one (when it
+    may), every other printer's plate wait closes."""
+    held = await plate_held(db)
     for printer_id, archive_id in sorted(waiting.items()):
-        await open_wait(db, printer_id, reason=PLATE, at=at, archive_id=archive_id)
-    held = (
-        (
-            await db.execute(
-                select(DowntimeWait.printer_id).where(
-                    DowntimeWait.ended_at.is_(None),
-                    DowntimeWait.reason == PLATE,
-                    DowntimeWait.printer_id.is_not(None),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    for printer_id in sorted(set(held) - set(waiting)):
+        if printer_id not in held:
+            await open_wait(db, printer_id, reason=PLATE, at=at, archive_id=archive_id)
+    for printer_id in sorted(held - set(waiting)):
         await close_open(db, printer_id, at=at, reasons={PLATE})
 
 

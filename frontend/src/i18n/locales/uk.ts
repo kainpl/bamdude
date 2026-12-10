@@ -3491,7 +3491,10 @@ export default {
       notDowntime: 'не простій',
       system: 'Система',
       openRecord: 'Відкрити запис принтера {{printer}}',
-      total: 'Записів: {{count}}',
+      total_one: 'Записів: {{count}}',
+      total_few: 'Записів: {{count}}',
+      total_many: 'Записів: {{count}}',
+      total_other: 'Записів: {{count}}',
       columns: {
         printer: 'Принтер',
         start: 'Початок',
@@ -3539,7 +3542,10 @@ export default {
       editTitle: 'Очікування принтера {{printer}}',
       empty: 'Очікувань немає',
       loadFailed: 'Не вдалося завантажити очікування',
-      total: 'Очікувань: {{count}}',
+      total_one: 'Очікувань: {{count}}',
+      total_few: 'Очікувань: {{count}}',
+      total_many: 'Очікувань: {{count}}',
+      total_other: 'Очікувань: {{count}}',
       columns: {
         printer: 'Принтер',
         reason: 'Причина',

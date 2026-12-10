@@ -65,6 +65,7 @@ PRINTER_KEYED_REGISTRIES = (
     ("backend.app.main", "_inprint_frame_bank_ts"),
     ("backend.app.main", "_last_printer_state"),
     ("backend.app.main", "_last_printer_state_generation"),
+    ("backend.app.main", "_downtime_observed"),
     ("backend.app.main", "_last_progress_milestone"),
     ("backend.app.main", "_progress_milestone_run"),
     ("backend.app.main", "_last_status_broadcast"),

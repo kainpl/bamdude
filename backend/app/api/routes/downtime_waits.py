@@ -28,6 +28,7 @@ from backend.app.models.downtime import DowntimeWait
 from backend.app.models.user import User
 from backend.app.schemas.downtime import DowntimeWaitUpdate
 from backend.app.services import downtime_stats, downtime_waits
+from backend.app.services.archive_listing import calibration_archive_ids
 from backend.app.services.downtime_records import UNSET
 
 _WAIT_NOT_FOUND = "Downtime wait not found"
@@ -46,7 +47,8 @@ def _iso(at: datetime | None) -> str | None:
     return at.isoformat() if at else None
 
 
-def _item(wait: DowntimeWait) -> dict:
+def _item(wait: DowntimeWait, unlisted: set[int]) -> dict:
+    """The wire shape. A calibration run's print is no archive entry (``unlisted``): its name, no link."""
     return {
         "id": wait.id,
         "printer_id": wait.printer_id,
@@ -61,7 +63,7 @@ def _item(wait: DowntimeWait) -> dict:
         "end_approximate": wait.end_approximate,
         "not_counted": wait.not_counted,
         "note": wait.note,
-        "archive_id": wait.archive_id,
+        "archive_id": None if wait.archive_id in unlisted else wait.archive_id,
         "print_name": wait.print_name,
     }
 
@@ -118,7 +120,8 @@ async def list_waits(
         .scalars()
         .all()
     )
-    return {"items": [_item(wait) for wait in waits], "total": int(total or 0)}
+    unlisted = await calibration_archive_ids(db, [wait.archive_id for wait in waits])
+    return {"items": [_item(wait, unlisted) for wait in waits], "total": int(total or 0)}
 
 
 @router.get("/stats")
@@ -158,4 +161,4 @@ async def update_wait(
     sent = data.model_dump(exclude_unset=True)
     await downtime_waits.edit(db, wait, not_counted=sent.get("not_counted", UNSET), note=sent.get("note", UNSET))
     await db.commit()
-    return _item(wait)
+    return _item(wait, await calibration_archive_ids(db, [wait.archive_id]))

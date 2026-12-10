@@ -198,7 +198,7 @@ async def paused(
     / ``hms_code``, with ``full_codes`` standing): a wait opens — or a downtime record, for the
     printer's own AI detection. ``observed``: not the edge but the first frame after BamDude started —
     the wait's start is approximate, and a record opens only when none is open yet."""
-    from backend.app.services import downtime_waits
+    from backend.app.services import downtime_waits, hms_catalogue
     from backend.app.services.print_usage_journal import active_archive_id
 
     verdict = downtime_waits.pause_reason(reason_code, hms_code, full_codes)
@@ -220,6 +220,13 @@ async def paused(
         return
     reason, code = verdict
     try:
+        # The code in the records' form, and the text of THAT code: a runout found among the standing
+        # codes is not the code the pause classifier named, nor is its label that code's.
+        code = code.replace("_", "").upper() if code else None
+        own = hms_code.replace("_", "").upper() if hms_code else None
+        text = reason_label if code is not None and code == own else None
+        if code is not None and text is None:
+            text = hms_catalogue.describe(hms_catalogue.device_of(printer_id), code, code)
         async with database.async_session() as db:
             archive_id = await active_archive_id(db, printer_id)
             wait = await downtime_waits.open_wait(
@@ -228,7 +235,7 @@ async def paused(
                 reason=reason,
                 at=at,
                 hms_code=code,
-                hms_text=reason_label if code else None,
+                hms_text=text[:500] if text else None,
                 archive_id=archive_id,
                 start_approximate=observed,
             )
@@ -256,8 +263,10 @@ async def pause_ended(printer_id: int, *, approximate: bool) -> None:
 async def plate_pass() -> None:
     """After each queue pass (``print_scheduler.run``): the plate waits follow the printers a job
     waits for behind an uncleared plate — a pending job of the printer's own, unpaused queue marked
-    ``plate_not_cleared`` while its plate-clear gate is armed. The gate alone is no wait (nobody is
-    waited for at night); a paused queue is none either. Every other plate wait closes."""
+    ``plate_not_cleared`` while its plate-clear gate is armed, the printer in service (active, not
+    archived). The gate alone is no wait (nobody is waited for at night); a paused queue is none
+    either. Every other plate wait closes. With the journal off and no plate wait open the pass
+    reads no queue: nothing can open, nothing is left to close."""
     from sqlalchemy import select
 
     from backend.app.models.print_queue import PrintQueueItem
@@ -268,12 +277,16 @@ async def plate_pass() -> None:
 
     try:
         async with database.async_session() as db:
+            if not await downtime_waits.plate_held(db) and not await downtime_records.is_enabled(db):
+                return
             rows = (
                 await db.execute(
                     select(Printer.id, Printer.awaiting_plate_clear_archive_id)
                     .join(PrinterQueue, PrinterQueue.printer_id == Printer.id)
                     .join(PrintQueueItem, PrintQueueItem.queue_id == PrinterQueue.id)
                     .where(
+                        Printer.is_active.is_(True),
+                        Printer.archived.is_(False),
                         PrinterQueue.is_paused.is_(False),
                         PrintQueueItem.status == "pending",
                         PrintQueueItem.waiting_reason_code == downtime_waits.PLATE,

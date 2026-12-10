@@ -733,12 +733,22 @@ def _downtime_hms_errors(printer_id: int, errors: Sequence[HMSError]) -> list[tu
     return taken
 
 
+#: A state the printer has not reported yet: a client's first callback comes from ``_on_connect``
+#: before any status, its ``PrinterState.state`` still ``"unknown"``.
+_UNREPORTED_STATES = (None, "", "unknown")
+#: The printers whose last status frame observed their state: connected, not the reconnect frame (a
+#: paho reconnect replays the last state it had), a state reported. A frame after one that was not
+#: is the first observation since the connection -- the restart arm of the pause waits.
+_downtime_observed: set[int] = set()
+
+
 async def _downtime_status_edges(
     printer_id: int,
     prev_state: str | None,
     current_state: str | None,
     *,
     reconnected: bool,
+    connected: bool,
     hms_errors: Sequence[HMSError],
     new_error_codes: set[str],
     pause: tuple[str, str, str | None] | None = None,
@@ -756,21 +766,30 @@ async def _downtime_status_edges(
     printer's own detection opens a record, any other cause a wait -- which a record already open
     refuses. Leaving PAUSE for anything but PAUSE closes the pause wait (approximate on a reconnect).
 
-    The restart arm: the first frame a process sees (``prev_state`` None) has no edge. Out of PAUSE it
-    closes a pause wait the previous process left open, its end approximate. In PAUSE it classifies
-    the standing codes and opens a wait with an approximate start (or the record, for the printer's
-    own detection, unless one is open); a second such frame finds the wait open and adds nothing.
+    The pause waits move only on an observation of the printer (``_downtime_observed``): a frame
+    while disconnected, the reconnect frame and a state not reported yet see nothing, so a restart,
+    a rebuilt client or a reconnect never closes a wait the printer is still in. The first
+    observation after them has no edge: out of PAUSE it closes the pause wait left open, its end
+    approximate; in PAUSE it classifies the standing codes and opens a wait with an approximate start
+    (or the record, for the printer's own detection, unless one is open) -- a wait still open goes
+    on. A RUNNING -> PAUSE seen first after them opens with an approximate start too.
     """
-    from backend.app.services import downtime_triggers
-    from backend.app.services.hms_errors import classify_pause_reason
+    from backend.app.services import downtime_triggers, hms_errors as hms_classifier
+
+    observed = connected and not reconnected and current_state not in _UNREPORTED_STATES
+    first = observed and printer_id not in _downtime_observed
+    if observed:
+        _downtime_observed.add(printer_id)
+    else:
+        _downtime_observed.discard(printer_id)
 
     full_codes = [error.full_code or error.short_code.replace("_", "") for error in hms_errors]
     if downtime_triggers.may_close(prev_state, current_state, reconnected=reconnected):
         await downtime_triggers.printing_again(printer_id)
-    if prev_state == "PAUSE" and current_state not in (None, "PAUSE"):
-        await downtime_triggers.pause_ended(printer_id, approximate=reconnected)
-    elif prev_state is None and current_state not in (None, "PAUSE"):
+    if first and current_state != "PAUSE":
         await downtime_triggers.pause_ended(printer_id, approximate=True)
+    elif observed and prev_state == "PAUSE" and current_state != "PAUSE":
+        await downtime_triggers.pause_ended(printer_id, approximate=False)
     if prev_state == "RUNNING" and current_state == "PAUSE":
         standing = [
             error
@@ -787,11 +806,18 @@ async def _downtime_status_edges(
                 reason_label=reason_label,
                 hms_code=hms_code,
                 full_codes=full_codes,
+                observed=first,
             )
-    elif prev_state is None and current_state == "PAUSE":
-        reason_code, reason_label, hms_code = classify_pause_reason(
-            [error.short_code for error in hms_errors], None, hms_device_of(printer_id)
-        )
+    elif first and current_state == "PAUSE":
+        try:
+            reason_code, reason_label, hms_code = hms_classifier.classify_pause_reason(
+                [error.short_code for error in hms_errors], None, hms_device_of(printer_id)
+            )
+        except Exception:  # noqa: BLE001 — the status callback never breaks on the waits
+            logging.getLogger(__name__).warning(
+                "Downtime pause not classified for printer %s", printer_id, exc_info=True
+            )
+            return
         await downtime_triggers.paused(
             printer_id,
             reason_code=reason_code,
@@ -3208,6 +3234,7 @@ async def _handle_printer_status_change(
         prev_state,
         current_state,
         reconnected=prev_connected is False and state.connected,
+        connected=state.connected,
         hms_errors=hms.errors,
         new_error_codes=new_error_codes,
         pause=pause,

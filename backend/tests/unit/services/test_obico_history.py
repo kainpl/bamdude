@@ -954,7 +954,7 @@ async def test_delete_error_rolls_back_sqlite_writer_before_store_guard(history,
 
             monkeypatch.setattr(history.guard, "acquire", acquire_without_sqlite_writer)
 
-            async def failed_delete(printer_id, delete_archives, user, db):
+            async def failed_delete(printer_id, delete_archives, user, db, *, performer):
                 await db.execute(update(Printer).where(Printer.id == 1).values(name="uncommitted"))
                 assert history.offer(
                     printer_id=2,

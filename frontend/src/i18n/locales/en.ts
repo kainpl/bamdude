@@ -3451,7 +3451,8 @@ export default {
       notDowntime: 'not downtime',
       system: 'System',
       openRecord: 'Open the record of {{printer}}',
-      total: '{{count}} records',
+      total_one: '{{count}} record',
+      total_other: '{{count}} records',
       columns: {
         printer: 'Printer',
         start: 'Start',
@@ -3499,7 +3500,8 @@ export default {
       editTitle: 'The wait of {{printer}}',
       empty: 'No waits',
       loadFailed: 'Could not load the waits',
-      total: '{{count}} waits',
+      total_one: '{{count}} wait',
+      total_other: '{{count}} waits',
       columns: {
         printer: 'Printer',
         reason: 'Reason',

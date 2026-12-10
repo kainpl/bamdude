@@ -66,6 +66,7 @@ _ID_KEYED = (
     ("backend.app.main", "_nozzle_count_updated"),
     ("backend.app.main", "_last_printer_state"),
     ("backend.app.main", "_last_printer_state_generation"),
+    ("backend.app.main", "_downtime_observed"),
     ("backend.app.main", "_pause_started_at"),
     ("backend.app.main", "_expected_pause_reasons"),
     ("backend.app.main", "_printer_last_connected"),

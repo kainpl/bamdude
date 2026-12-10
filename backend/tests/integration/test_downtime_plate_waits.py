@@ -9,6 +9,7 @@ released. A gate with no job behind it is the night: nobody is waited for, so no
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock
 
@@ -213,3 +214,43 @@ async def test_the_scheduler_settles_plate_waits_after_each_pass(monkeypatch):
 
     scheduler.check_queue.assert_awaited_once()
     plate_pass.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("column, value", [("archived", True), ("is_active", False)])
+async def test_a_printer_out_of_service_is_no_plate_wait(
+    on, clock, gates, printer_factory, archive_factory, column, value
+):
+    printer, _archive, _queue, _item = await _held_printer(on, printer_factory, archive_factory, gates)
+    await downtime_triggers.plate_pass()
+    setattr(printer, column, value)
+    await on.commit()
+    clock["now"] = T0 + timedelta(minutes=5)
+    await downtime_triggers.plate_pass()
+
+    [wait] = await _waits(on)
+    assert wait.ended_at == T0 + timedelta(minutes=5)
+
+
+@pytest.mark.asyncio
+async def test_off_with_no_plate_wait_the_pass_reads_no_queue(
+    db_session, test_engine, clock, gates, printer_factory, archive_factory
+):
+    from sqlalchemy import event
+
+    await _switch(db_session, False)
+    await _held_printer(db_session, printer_factory, archive_factory, gates)
+    statements: list[str] = []
+
+    def _seen(_conn, _cursor, statement, *_rest):
+        statements.append(statement)
+
+    event.listen(test_engine.sync_engine, "before_cursor_execute", _seen)
+    try:
+        await downtime_triggers.plate_pass()
+    finally:
+        event.remove(test_engine.sync_engine, "before_cursor_execute", _seen)
+
+    assert await _waits(db_session) == []
+    assert statements, "the listener saw the pass"
+    assert not [statement for statement in statements if re.search(r"\bprint_queue\b", statement)]

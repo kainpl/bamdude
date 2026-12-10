@@ -159,6 +159,23 @@ async def test_a_key_naming_a_printer_outside_its_list_is_refused(async_client, 
     assert await _ids(async_client, headers=headers) == ([own], 1)
 
 
+async def test_a_key_patching_a_wait_of_another_printer_is_refused_403(async_client, on, printer_factory):
+    a = await printer_factory(name="A")
+    b = await printer_factory(name="B")
+    await _wait(on, a.id, T0, T1)
+    foreign = await _wait(on, b.id, T1, T2)
+    created = await async_client.post(
+        "/api/v1/api-keys/",
+        json={"name": "only-a", "can_manage_maintenance": True, "can_read_status": True, "printer_ids": [a.id]},
+    )
+    headers = {"X-API-Key": created.json()["key"]}
+
+    refused = await async_client.patch(f"{API}/{foreign}", json={"note": "y"}, headers=headers)
+
+    assert refused.status_code == 403
+    assert (await _row(on, foreign)).note is None
+
+
 async def test_patch_marks_not_counted_and_writes_a_note(async_client, on, farm):  # noqa: F811
     wait_id = await _wait(on, farm["a"].id, T0, T1)
     other = await _wait(on, farm["b"].id, T1, T2)
@@ -191,6 +208,25 @@ async def test_patch_marks_not_counted_and_writes_a_note(async_client, on, farm)
     missing = await async_client.patch(f"{API}/999999", json={"note": "y"})
     assert missing.status_code == 404 and missing.json()["detail"] == "Downtime wait not found"
     assert (await _row(on, other)).note is None
+
+
+async def test_a_calibration_runs_wait_links_no_archive_entry(async_client, on, printer_factory, archive_factory):
+    printer = await printer_factory(name="A")
+    listed = await archive_factory(printer.id, print_name="Bracket")
+    calibration = await archive_factory(printer.id, print_name="Flow calibration", is_calibration=True)
+    for archive, start, end in ((listed, T0, T1), (calibration, T2, T3)):
+        await downtime_waits.open_wait(on, printer.id, reason="person_pause", at=start, archive_id=archive.id)
+        await downtime_waits.close_open(on, printer.id, at=end)
+    await on.commit()
+
+    items = (await async_client.get(API)).json()["items"]
+
+    assert [(item["archive_id"], item["print_name"]) for item in items] == [
+        (None, "Flow calibration"),
+        (listed.id, "Bracket"),
+    ]
+    marked = await async_client.patch(f"{API}/{items[0]['id']}", json={"note": "x"})
+    assert (marked.json()["archive_id"], marked.json()["print_name"]) == (None, "Flow calibration")
 
 
 async def test_off_answers_404_extended_maintenance_off(async_client, db_session, printer_factory):

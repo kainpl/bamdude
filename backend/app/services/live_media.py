@@ -49,6 +49,8 @@ MEDIA_ROUTES = frozenset(
         "/library/files/{file_id}/photos/{photo_id}/thumbnail",
         "/library/files/{file_id}/plate-thumbnail/{plate_index}",
         "/library/files/{file_id}/thumbnail",
+        "/downtime/records/{record_id}/photos/{photo_id}/image",
+        "/downtime/records/{record_id}/photos/{photo_id}/thumbnail",
         "/makerworld/thumbnail",
         "/makerworld/imports/{library_file_id}/cover",
         "/makerworld/imports/{library_file_id}/cover-variant",

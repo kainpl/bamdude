@@ -64,7 +64,7 @@ from backend.app.core.printer_scope import (
 from backend.app.models.archive import PrintArchive
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.calibration_session import CalibrationSession
-from backend.app.models.downtime import DowntimeRecord
+from backend.app.models.downtime import DowntimeRecord, DowntimeWait
 from backend.app.models.filament_calibration import FilamentCalibration
 from backend.app.models.maintenance import MaintenanceHistory, PrinterMaintenance
 from backend.app.models.print_queue import PrintQueueItem
@@ -159,6 +159,7 @@ _NOT_FOUND = {
     "spoolman_spool": "Spool assignment not found",
     "auto_queue_item": "Auto-queue item not found",
     "downtime_record": "Downtime record not found",
+    "downtime_wait": "Downtime wait not found",
     "spare_part_act": "Act not found",
     "spare_part_installation": "Installation not found",
 }
@@ -375,6 +376,11 @@ async def _downtime_record(db: AsyncSession, raw: str) -> set[int]:
     return await _printer_of(db, DowntimeRecord, raw)
 
 
+async def _downtime_wait(db: AsyncSession, raw: str) -> set[int]:
+    # A wait of a deleted printer names no printer; the route's own check decides it.
+    return await _printer_of(db, DowntimeWait, raw)
+
+
 async def _downtime_records(db: AsyncSession, record_ids: set[int]) -> set[int]:
     if not record_ids:
         return set()
@@ -473,6 +479,7 @@ _PATH_RESOLVERS: tuple[tuple[str, str, Callable[[AsyncSession, str], Awaitable[s
     ("/api/v1/maintenance/items/", "item_id", _maintenance_item, "maintenance_item"),
     ("/api/v1/maintenance/history/", "entry_id", _maintenance_history_entry, "maintenance_history_entry"),
     ("/api/v1/downtime/records/", "record_id", _downtime_record, "downtime_record"),
+    ("/api/v1/downtime/waits/", "wait_id", _downtime_wait, "downtime_wait"),
     ("/api/v1/spare-parts/acts/", "act_id", _spare_part_act, "spare_part_act"),
     ("/api/v1/spare-parts/installations/", "installation_id", _spare_part_installation, "spare_part_installation"),
     ("/api/v1/calibration/sessions/", "session_id", _calibration_session, "calibration_session"),

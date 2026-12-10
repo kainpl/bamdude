@@ -120,6 +120,12 @@ describe('WaitsJournal', () => {
     });
   });
 
+  it('counts one wait in the singular', async () => {
+    render(<WaitsJournal />);
+    await screen.findByTestId('downtime-wait-row-1');
+    expect(screen.getByText('1 wait')).toBeInTheDocument();
+  });
+
   it('asks the server for the next page', async () => {
     const user = userEvent.setup();
     total = 120;

@@ -86,6 +86,15 @@ describe('DowntimePage – the journal', () => {
     expect(within(beta).getByText('2h 30m')).toBeInTheDocument();
   });
 
+  it('counts one record in the singular', async () => {
+    server.use(
+      http.get('/api/v1/downtime/records', () => HttpResponse.json({ items: [records[0]], total: 1 })),
+    );
+    render(<DowntimePage />);
+    await screen.findByTestId('downtime-row-1');
+    expect(screen.getByText('1 record')).toBeInTheDocument();
+  });
+
   it('sends the filters to the server', async () => {
     const user = userEvent.setup();
     render(<DowntimePage />);

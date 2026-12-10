@@ -289,6 +289,7 @@ async def test_a_fault_pause_opens_for_the_serious_faults_active_then(on, printe
         "RUNNING",
         "PAUSE",
         reconnected=False,
+        connected=True,
         hms_errors=[earlier, notice, now_announced],
         new_error_codes={"0C00010000010002"},
     )
@@ -304,13 +305,14 @@ async def test_a_pause_without_a_fault_opens_nothing(on, printer_factory, monkey
     _status(monkeypatch, "PAUSE")
 
     await main_module._downtime_status_edges(
-        printer.id, "RUNNING", "PAUSE", reconnected=False, hms_errors=[], new_error_codes=set()
+        printer.id, "RUNNING", "PAUSE", reconnected=False, connected=True, hms_errors=[], new_error_codes=set()
     )
     await main_module._downtime_status_edges(
         printer.id,
         "PREPARE",
         "PAUSE",
         reconnected=False,
+        connected=True,
         hms_errors=[_fault("0700200000020003")],
         new_error_codes=set(),
     )
@@ -325,7 +327,7 @@ async def test_the_status_edges_close_on_printing_again(on, printer_factory, mon
     await downtime_triggers.hms_raised(printer.id, [("0300100000010001", None)])
 
     await main_module._downtime_status_edges(
-        printer.id, "RUNNING", "RUNNING", reconnected=True, hms_errors=[], new_error_codes=set()
+        printer.id, "RUNNING", "RUNNING", reconnected=True, connected=True, hms_errors=[], new_error_codes=set()
     )
 
     [record] = await _records(on)

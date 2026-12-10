@@ -70,12 +70,25 @@ def _print_error(value: int, severity: int = 2):
     )
 
 
+@pytest.fixture(autouse=True)
+def _fresh_observations():
+    main_module._downtime_observed.clear()
+    yield
+    main_module._downtime_observed.clear()
+
+
 async def _edges(printer_id, prev, current, *, errors=(), pause=None, reconnected=False):
+    """One frame after an observed ``prev`` — none when ``prev`` was not reported."""
+    if prev in main_module._UNREPORTED_STATES:
+        main_module._downtime_observed.discard(printer_id)
+    else:
+        main_module._downtime_observed.add(printer_id)
     await main_module._downtime_status_edges(
         printer_id,
         prev,
         current,
         reconnected=reconnected,
+        connected=True,
         hms_errors=list(errors),
         new_error_codes=set(),
         pause=pause,
@@ -181,18 +194,6 @@ async def test_a_stop_while_paused_closes_the_wait(on, printer_factory, clock, m
 
 
 @pytest.mark.asyncio
-async def test_a_reconnect_out_of_pause_marks_the_end_approximate(on, printer_factory, clock, monkeypatch):
-    printer = await printer_factory()
-    _status(monkeypatch, "PAUSE")
-    await _edges(printer.id, "RUNNING", "PAUSE", pause=RUNOUT)
-    clock["now"] = T0 + timedelta(minutes=20)
-    await _edges(printer.id, "PAUSE", "RUNNING", reconnected=True)
-
-    [wait] = await _waits(on)
-    assert wait.ended_at == T0 + timedelta(minutes=20) and wait.end_approximate is True
-
-
-@pytest.mark.asyncio
 async def test_the_first_frame_in_pause_opens_an_approximate_wait(on, printer_factory, clock, monkeypatch):
     printer = await printer_factory()
     _status(monkeypatch, "PAUSE")
@@ -261,3 +262,125 @@ async def test_off_a_pause_opens_no_wait(db_session, printer_factory, clock, mon
     await _edges(printer.id, "RUNNING", "PAUSE", pause=RUNOUT)
 
     assert await _waits(db_session) == []
+
+
+# The frames as a connection delivers them (review C1): a client's first callback comes from
+# ``_on_connect`` before any report, its state still ``"unknown"``; a paho reconnect replays the
+# last state it had. Neither is an observation of the printer.
+async def _frame(printer_id, prev, current, *, errors=(), pause=None, reconnected=False, connected=True):
+    await main_module._downtime_status_edges(
+        printer_id,
+        prev,
+        current,
+        reconnected=reconnected,
+        connected=connected,
+        hms_errors=list(errors),
+        new_error_codes=set(),
+        pause=pause,
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_open_wait_goes_on_across_a_restart_still_paused(on, printer_factory, clock, monkeypatch):
+    printer = await printer_factory()
+    await downtime_waits.open_wait(on, printer.id, reason="person_pause", at=T0)
+    await on.commit()
+    clock["now"] = T0 + timedelta(minutes=10)
+    _status(monkeypatch, "PAUSE")
+    await _frame(printer.id, None, "unknown")
+    await _frame(printer.id, "unknown", "PAUSE")
+
+    [wait] = await _waits(on)
+    assert (wait.ended_at, wait.start_approximate) == (None, False)
+
+
+@pytest.mark.asyncio
+async def test_started_mid_pause_the_wait_opens_after_the_unknown_frame(on, printer_factory, clock, monkeypatch):
+    printer = await printer_factory()
+    _status(monkeypatch, "PAUSE")
+    await _frame(printer.id, None, "unknown")
+    await _frame(printer.id, "unknown", "PAUSE", errors=[_fault("07FF200000020001", severity=2)])
+
+    [wait] = await _waits(on)
+    assert (wait.reason, wait.start_approximate, wait.ended_at) == ("filament_runout", True, None)
+
+
+@pytest.mark.asyncio
+async def test_a_rebuilt_client_keeps_the_pause_wait(on, printer_factory, clock, monkeypatch):
+    printer = await printer_factory()
+    _status(monkeypatch, "PAUSE")
+    await _frame(printer.id, None, "RUNNING")
+    await _frame(printer.id, "RUNNING", "PAUSE", pause=RUNOUT)
+    clock["now"] = T0 + timedelta(minutes=30)
+    await _frame(printer.id, "PAUSE", "unknown")
+    await _frame(printer.id, "unknown", "PAUSE")
+
+    [wait] = await _waits(on)
+    assert (wait.reason, wait.ended_at, wait.start_approximate) == ("filament_runout", None, False)
+
+
+@pytest.mark.asyncio
+async def test_a_resume_seen_only_after_a_reconnect_is_approximate(on, printer_factory, clock, monkeypatch):
+    printer = await printer_factory()
+    _status(monkeypatch, "PAUSE")
+    await _frame(printer.id, None, "RUNNING")
+    await _frame(printer.id, "RUNNING", "PAUSE", pause=RUNOUT)
+    await _frame(printer.id, "PAUSE", "PAUSE", connected=False)
+    clock["now"] = T0 + timedelta(minutes=20)
+    await _frame(printer.id, "PAUSE", "PAUSE", reconnected=True)
+    await _frame(printer.id, "PAUSE", "RUNNING")
+
+    [wait] = await _waits(on)
+    assert (wait.ended_at, wait.end_approximate) == (T0 + timedelta(minutes=20), True)
+
+
+@pytest.mark.asyncio
+async def test_a_classifier_failure_on_the_first_frame_breaks_nothing(on, printer_factory, clock, monkeypatch):
+    from backend.app.services import hms_errors
+
+    printer = await printer_factory()
+
+    def _broken(*_args, **_kwargs):
+        raise RuntimeError("catalogue gone")
+
+    monkeypatch.setattr(hms_errors, "classify_pause_reason", _broken)
+    await _frame(printer.id, None, "PAUSE")
+
+    assert await _waits(on) == []
+
+
+@pytest.mark.asyncio
+async def test_a_runout_beside_another_pause_reason_takes_the_runouts_own_text(on, printer_factory, clock, monkeypatch):
+    from backend.app.services import hms_catalogue
+
+    printer = await printer_factory()
+    monkeypatch.setattr(hms_catalogue, "describe", lambda _device, full, _short, lang="en": f"text of {full}")
+    await downtime_triggers.paused(
+        printer.id,
+        reason_code="user",
+        reason_label="Paused by user",
+        hms_code="0300_400C",
+        full_codes=["07FF200000020001"],
+    )
+
+    [wait] = await _waits(on)
+    assert (wait.reason, wait.hms_code, wait.hms_text) == (
+        "filament_runout",
+        "07FF200000020001",
+        "text of 07FF200000020001",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_wait_stores_its_code_in_the_records_form(on, printer_factory, clock, monkeypatch):
+    printer = await printer_factory()
+    await downtime_triggers.paused(
+        printer.id,
+        reason_code="door_open",
+        reason_label="The door is open",
+        hms_code="0300_8019",
+        full_codes=["03008019"],
+    )
+
+    [wait] = await _waits(on)
+    assert (wait.reason, wait.hms_code, wait.hms_text) == ("door_open", "03008019", "The door is open")

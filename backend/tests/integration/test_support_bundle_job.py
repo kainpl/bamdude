@@ -32,9 +32,11 @@ BASE = "/api/v1/support/bundle-jobs"
 
 
 def _zip_bytes() -> bytes:
+    """The same bytes on every call: a member's time is fixed, not the clock's (a ZIP header keeps it to
+    two seconds, so the pack written and the one compared against differed across that boundary)."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("support-info.json", "{}")
+        archive.writestr(zipfile.ZipInfo("support-info.json", date_time=(2026, 1, 1, 0, 0, 0)), "{}")
     return buffer.getvalue()
 
 
