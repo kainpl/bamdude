@@ -9,7 +9,8 @@ wait of a deleted printer (``printer_id`` NULL) only without one. What writes a 
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from dataclasses import asdict
+from datetime import date, datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -21,10 +22,12 @@ from backend.app.core.auth import RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.core.printer_scope import allows, request_printer_scope, where_strict
+from backend.app.core.timezones import client_timezone
+from backend.app.i18n import current_language
 from backend.app.models.downtime import DowntimeWait
 from backend.app.models.user import User
 from backend.app.schemas.downtime import DowntimeWaitUpdate
-from backend.app.services import downtime_waits
+from backend.app.services import downtime_stats, downtime_waits
 from backend.app.services.downtime_records import UNSET
 
 _WAIT_NOT_FOUND = "Downtime wait not found"
@@ -116,6 +119,30 @@ async def list_waits(
         .all()
     )
     return {"items": [_item(wait) for wait in waits], "total": int(total or 0)}
+
+
+@router.get("/stats")
+async def wait_stats(
+    request: Request,
+    by: Literal["printer", "model", "reason"] = Query(default="printer"),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.MAINTENANCE_READ),
+):
+    """How many waits started in a period (local dates in the browser's timezone), the time they
+    cover and how long each printer stood, by printer, model or reason, with the farm's total — in
+    the caller's scope (``downtime_stats.collect_waits``)."""
+    stats = await downtime_stats.collect_waits(
+        db,
+        by=by,
+        tz=client_timezone(request),
+        date_from=date_from,
+        date_to=date_to,
+        scope=request_printer_scope(request),
+        lang=current_language(),
+    )
+    return {"rows": [asdict(row) for row in stats["rows"]], "total": asdict(stats["total"])}
 
 
 @router.patch("/{wait_id}")

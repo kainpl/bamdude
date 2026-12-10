@@ -26,6 +26,15 @@ For a period, by printer, by model or by cause, with the farm's total:
 The printer scope narrows the records (``where_strict``: a deleted printer's records only without
 a scope), the prints (``base_filters``) and the acts (``act_scope_clause``). The total is the
 server's own, never a sum of shown rows.
+
+The waits (``collect_waits``, spec downtime-waits §6) are figures of their own and never reach the
+failures, MTTR or MTBF above. For the same period: a wait counts unless it is marked «not counted»,
+an open one up to now; ``waits`` are the counted waits that start inside the period, ``wait_hours``
+the time inside it they cover; ``stood_hours`` is how long the printer stood — its counted waits and
+its records that are no dismissed downtime together, an overlap once. By printer or model every
+group with a counted wait or record in the period is a row, so the stood rows cover the total; by
+reason only the reasons that had waits, and a reason row has no stood time (the total has). A deleted printer is
+a row by its kept name (by model «Deleted printers»), and the scope narrows both tables.
 """
 
 from __future__ import annotations
@@ -42,7 +51,7 @@ from backend.app.core import printer_scope
 from backend.app.core.timezones import day_bounds
 from backend.app.i18n import t
 from backend.app.models.archive import PrintArchive
-from backend.app.models.downtime import DowntimeCause, DowntimeRecord
+from backend.app.models.downtime import DowntimeCause, DowntimeRecord, DowntimeWait
 from backend.app.models.printer import Printer
 from backend.app.services import spare_parts_stock
 from backend.app.services.downtime_records import cause_label
@@ -50,6 +59,7 @@ from backend.app.services.statistics import aggregate
 from backend.app.utils.printer_models import normalize_model_name
 
 Grouping = Literal["printer", "model", "cause"]
+WaitGrouping = Literal["printer", "model", "reason"]
 
 
 @dataclass
@@ -68,6 +78,20 @@ class StatsRow:
 
 
 @dataclass
+class WaitRow:
+    """One row of the waits' figures, or the farm's total. Hours are rounded to two decimals.
+
+    ``key`` is the printer id, the model name or the reason code (``None`` for the total and a
+    deleted printer); a reason row's ``label`` is its code, which the frontend names."""
+
+    key: int | str | None
+    label: str
+    waits: int
+    wait_hours: float
+    stood_hours: float | None
+
+
+@dataclass
 class _Tally:
     label: str = ""
     failures: int = 0
@@ -82,6 +106,23 @@ class _Tally:
 
 def _naive(at: datetime) -> datetime:
     return at.astimezone(timezone.utc).replace(tzinfo=None) if at.tzinfo else at
+
+
+def _period(
+    tz: tzinfo, date_from: date | None, date_to: date | None
+) -> tuple[datetime | None, datetime | None, datetime]:
+    """The period's bounds in the journal's clock: ``(start, end, upper)`` — local dates in ``tz``
+    through ``day_bounds``, empty = all time; ``upper`` is the end, never later than now."""
+    start = _naive(day_bounds(date_from, tz)[0]) if date_from else None
+    end = _naive(day_bounds(date_to, tz)[1]) if date_to else None
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    return start, end, min(end, now) if end is not None else now
+
+
+def _model_key(printer: Printer | None) -> str | None:
+    if printer is None or not printer.model:
+        return None
+    return normalize_model_name(printer.model) or printer.model
 
 
 def _hours(seconds: float) -> float:
@@ -149,10 +190,8 @@ async def collect(
     dates in ``tz``; empty = all time, until now) — rows by downtime, longest first, then label."""
     if by not in ("printer", "model", "cause"):
         raise ValueError(f"Unknown grouping: {by}")
-    start = _naive(day_bounds(date_from, tz)[0]) if date_from else None
-    end = _naive(day_bounds(date_to, tz)[1]) if date_to else None
+    start, end, upper = _period(tz, date_from, date_to)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    upper = min(end, now) if end is not None else now
 
     # The records that overlap the period.
     conditions = [DowntimeRecord.not_downtime.is_(False), DowntimeRecord.started_at < upper]
@@ -192,11 +231,6 @@ async def collect(
         )
     }
 
-    def model_key(printer: Printer | None) -> str | None:
-        if printer is None or not printer.model:
-            return None
-        return normalize_model_name(printer.model) or printer.model
-
     tallies: dict[Hashable, _Tally] = {}
     total = _Tally(label=t(lang, "downtime_stats", "total"))
 
@@ -218,7 +252,7 @@ async def collect(
                 found = tally_for(("deleted",), t(lang, "downtime_stats", "deleted_printers"))
                 found.print_unknown = True
                 return found
-            key = model_key(printer)
+            key = _model_key(printer)
             return tally_for(key, key if key is not None else t(lang, "downtime_stats", "unknown_model"))
         cause = causes.get(record.cause_id) if record.cause_id is not None else None
         if cause is None:
@@ -272,7 +306,7 @@ async def collect(
             if by == "printer":
                 target = tally_for(printer.id, printer.name)
             else:
-                key = model_key(printer)
+                key = _model_key(printer)
                 target = tally_for(key, key if key is not None else t(lang, "downtime_stats", "unknown_model"))
             target.print_seconds += float(seconds or 0)
 
@@ -306,7 +340,7 @@ async def collect(
                 if by == "printer":
                     target = tally_for(printer.id, printer.name)
                 else:
-                    key = model_key(printer)
+                    key = _model_key(printer)
                     target = tally_for(key, key if key is not None else t(lang, "downtime_stats", "unknown_model"))
             target.cost += cost.amount
 
@@ -317,3 +351,134 @@ async def collect(
     rows.sort(key=lambda row: (-row.downtime_hours, row.label.casefold()))
     total.print_seconds = total_print
     return {"rows": rows, "total": _row(None, total, with_cost=with_cost)}
+
+
+async def collect_waits(
+    db: AsyncSession,
+    *,
+    by: WaitGrouping,
+    tz: tzinfo,
+    date_from: date | None,
+    date_to: date | None,
+    scope: printer_scope.Scope,
+    lang: str,
+) -> dict:
+    """``{"rows": [WaitRow…], "total": WaitRow}`` for the period ``date_from``..``date_to`` (local
+    dates in ``tz``; empty = all time, until now) — rows by wait hours, longest first, then label."""
+    if by not in ("printer", "model", "reason"):
+        raise ValueError(f"Unknown grouping: {by}")
+    start, end, upper = _period(tz, date_from, date_to)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    wait_conditions = [DowntimeWait.not_counted.is_(False), DowntimeWait.started_at < upper]
+    record_conditions = [DowntimeRecord.not_downtime.is_(False), DowntimeRecord.started_at < upper]
+    if start is not None:
+        wait_conditions.append(or_(DowntimeWait.ended_at.is_(None), DowntimeWait.ended_at > start))
+        record_conditions.append(or_(DowntimeRecord.ended_at.is_(None), DowntimeRecord.ended_at > start))
+    for conditions, column in (
+        (wait_conditions, DowntimeWait.printer_id),
+        (record_conditions, DowntimeRecord.printer_id),
+    ):
+        strict = printer_scope.where_strict(scope, column)
+        if strict is not None:
+            conditions.append(strict)
+    waits = list((await db.execute(select(DowntimeWait).where(*wait_conditions))).scalars().all())
+    records = list((await db.execute(select(DowntimeRecord).where(*record_conditions))).scalars().all())
+
+    printer_ids = sorted({row.printer_id for row in [*waits, *records] if row.printer_id is not None})
+    printers = {
+        printer.id: printer
+        for printer in (
+            (await db.execute(select(Printer).where(Printer.id.in_(printer_ids)))).scalars().all()
+            if printer_ids
+            else []
+        )
+    }
+
+    def inside(began: datetime, finished: datetime | None) -> tuple[datetime, datetime] | None:
+        lo, hi = max(began, start or began), min(finished if finished is not None else now, upper)
+        return (lo, hi) if hi > lo else None
+
+    def started_inside(began: datetime) -> bool:
+        return (start is None or began >= start) and (end is None or began < end)
+
+    def group_of(row) -> tuple[Hashable, str]:
+        """The row a wait or a record belongs to: ``(key, label)``."""
+        printer = printers.get(row.printer_id) if row.printer_id is not None else None
+        if by == "reason":
+            return row.reason, row.reason
+        if by == "printer":
+            if printer is None:
+                return ("deleted", row.printer_name), row.printer_name
+            return printer.id, printer.name
+        if printer is None:
+            return ("deleted",), t(lang, "downtime_stats", "deleted_printers")
+        key = _model_key(printer)
+        return key, key if key is not None else t(lang, "downtime_stats", "unknown_model")
+
+    def printer_of(row) -> Hashable:
+        return row.printer_id if row.printer_id is not None else ("deleted", row.printer_name)
+
+    # Spans per (row, printer) and per printer: an overlap of one printer is counted once.
+    labels: dict[Hashable, str] = {}
+    counts: dict[Hashable, int] = {}
+    row_waits: dict[tuple[Hashable, Hashable], list] = {}
+    row_stood: dict[tuple[Hashable, Hashable], list] = {}
+    all_waits: dict[Hashable, list] = {}
+    all_stood: dict[Hashable, list] = {}
+    total_count = 0
+    for wait in waits:
+        key, label = group_of(wait)
+        labels.setdefault(key, label)
+        counts.setdefault(key, 0)
+        if started_inside(wait.started_at):
+            counts[key] += 1
+            total_count += 1
+        span = inside(wait.started_at, wait.ended_at)
+        if span is None:
+            continue
+        pair = (key, printer_of(wait))
+        row_waits.setdefault(pair, []).append(span)
+        row_stood.setdefault(pair, []).append(span)
+        all_waits.setdefault(pair[1], []).append(span)
+        all_stood.setdefault(pair[1], []).append(span)
+    for record in records:
+        span = inside(record.started_at, record.ended_at)
+        if span is None:
+            continue
+        if by == "reason":  # an incident has no reason row; it is still the farm's stood time
+            all_stood.setdefault(printer_of(record), []).append(span)
+            continue
+        key, label = group_of(record)
+        labels.setdefault(key, label)
+        counts.setdefault(key, 0)
+        pair = (key, printer_of(record))
+        row_stood.setdefault(pair, []).append(span)
+        all_stood.setdefault(pair[1], []).append(span)
+
+    wait_seconds: dict[Hashable, float] = {}
+    stood_seconds: dict[Hashable, float] = {}
+    for (key, _printer), spans in row_waits.items():
+        wait_seconds[key] = wait_seconds.get(key, 0.0) + _union_seconds(spans)
+    for (key, _printer), spans in row_stood.items():
+        stood_seconds[key] = stood_seconds.get(key, 0.0) + _union_seconds(spans)
+
+    rows = [
+        WaitRow(
+            key=None if isinstance(key, tuple) else key,
+            label=labels[key],
+            waits=counts[key],
+            wait_hours=_hours(wait_seconds.get(key, 0.0)),
+            stood_hours=None if by == "reason" else _hours(stood_seconds.get(key, 0.0)),
+        )
+        for key in labels
+    ]
+    rows.sort(key=lambda row: (-row.wait_hours, row.label.casefold()))
+    total = WaitRow(
+        key=None,
+        label=t(lang, "downtime_stats", "total"),
+        waits=total_count,
+        wait_hours=_hours(sum(_union_seconds(spans) for spans in all_waits.values())),
+        stood_hours=_hours(sum(_union_seconds(spans) for spans in all_stood.values())),
+    )
+    return {"rows": rows, "total": total}
