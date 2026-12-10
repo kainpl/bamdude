@@ -15,6 +15,7 @@ from backend.app.services import printer_deletion
 # Not taken out with a printer, each for a reason. A printer-keyed container never belongs here.
 NOT_TAKEN = {
     "_HMS_FAILURE_REASONS": "constant",
+    "_HMS_NOTIFICATION_SUPPRESS": "constant",
     "_SENSOR_TARGET_KEYS": "constant",
     "PUBLIC_API_ROUTES": "constant",
     "SETUP_WHITELIST_ROUTES": "constant",
