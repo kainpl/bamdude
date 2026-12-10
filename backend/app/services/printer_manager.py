@@ -1076,6 +1076,8 @@ class PrinterManager:
             self._schedule_async(self._broadcast_status_change(printer_id))
             # WLED (N02, upstream #3124): a gate change produces no MQTT push, so the light is told here, on every call.
             self._tell_wled(printer_id)
+            if changed and not awaiting:
+                self._schedule_async(self._plate_wait_released(printer_id))
 
     async def arm_awaiting_plate_clear(self, printer_id: int, archive_id: int) -> str | None:
         """Persist a new plate-clear gate before exposing it to the scheduler.
@@ -1130,6 +1132,14 @@ class PrinterManager:
                 self._schedule_async(self._emit_plate_clear_state(printer_id, False))
                 # The plate answer's release never passes through the setter (N02 A11): WLED is told here too.
                 self._tell_wled(printer_id)
+                self._schedule_async(self._plate_wait_released(printer_id))
+
+    async def _plate_wait_released(self, printer_id: int) -> None:
+        """A released plate-clear gate closes the printer's plate wait now («Extended maintenance»,
+        ``downtime_triggers.plate_released``), not on the scheduler's next pass."""
+        from backend.app.services import downtime_triggers
+
+        await downtime_triggers.plate_released(printer_id)
 
     def _tell_wled(self, printer_id: int) -> None:
         """Give WLED the printer's current state after a plate-gate change (N02). Never fails the caller."""

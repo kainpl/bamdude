@@ -121,11 +121,19 @@ class TestSchedulingFromSetAwaitingPlateClear:
 
         with patch.object(manager, "_schedule_async") as scheduled:
             manager.set_awaiting_plate_clear(7, True)
+            armed = [call.args[0] for call in scheduled.call_args_list]
             scheduled.reset_mock()
             manager.set_awaiting_plate_clear(7, False)
+            released = [call.args[0] for call in scheduled.call_args_list]
 
-        # Each flip = persist + broadcast = 2 calls.
-        assert scheduled.call_count == 2
+        def names(coros):
+            return [coro.__qualname__.rsplit(".", 1)[-1] for coro in coros]
+
+        # Each flip = persist + broadcast; the release also closes the plate wait («Extended maintenance»).
+        assert names(armed) == ["_persist_awaiting_plate_clear", "_broadcast_status_change"]
+        assert names(released) == ["_persist_awaiting_plate_clear", "_broadcast_status_change", "_plate_wait_released"]
+        for coro in armed + released:
+            coro.close()
 
 
 class TestBroadcastStatusChange:

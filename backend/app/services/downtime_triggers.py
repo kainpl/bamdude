@@ -253,6 +253,57 @@ async def pause_ended(printer_id: int, *, approximate: bool) -> None:
         logger.warning("Downtime wait did not close for printer %s", printer_id, exc_info=True)
 
 
+async def plate_pass() -> None:
+    """After each queue pass (``print_scheduler.run``): the plate waits follow the printers a job
+    waits for behind an uncleared plate — a pending job of the printer's own, unpaused queue marked
+    ``plate_not_cleared`` while its plate-clear gate is armed. The gate alone is no wait (nobody is
+    waited for at night); a paused queue is none either. Every other plate wait closes."""
+    from sqlalchemy import select
+
+    from backend.app.models.print_queue import PrintQueueItem
+    from backend.app.models.printer import Printer
+    from backend.app.models.printer_queue import PrinterQueue
+    from backend.app.services import downtime_waits
+    from backend.app.services.printer_manager import printer_manager
+
+    try:
+        async with database.async_session() as db:
+            rows = (
+                await db.execute(
+                    select(Printer.id, Printer.awaiting_plate_clear_archive_id)
+                    .join(PrinterQueue, PrinterQueue.printer_id == Printer.id)
+                    .join(PrintQueueItem, PrintQueueItem.queue_id == PrinterQueue.id)
+                    .where(
+                        PrinterQueue.is_paused.is_(False),
+                        PrintQueueItem.status == "pending",
+                        PrintQueueItem.waiting_reason_code == downtime_waits.PLATE,
+                    )
+                    .distinct()
+                )
+            ).all()
+            waiting = {
+                printer_id: archive_id
+                for printer_id, archive_id in rows
+                if printer_manager.is_awaiting_plate_clear(printer_id)
+            }
+            await downtime_waits.settle_plate(db, waiting, at=_now())
+            await db.commit()
+    except Exception:  # noqa: BLE001 — a trigger never breaks the path that called it
+        logger.warning("Downtime plate waits were not settled", exc_info=True)
+
+
+async def plate_released(printer_id: int) -> None:
+    """The printer's plate-clear gate was released: its plate wait closes now, not on the next pass."""
+    from backend.app.services import downtime_waits
+
+    try:
+        async with database.async_session() as db:
+            await downtime_waits.close_open(db, printer_id, at=_now(), reasons={downtime_waits.PLATE})
+            await db.commit()
+    except Exception:  # noqa: BLE001
+        logger.warning("Downtime plate wait did not close for printer %s", printer_id, exc_info=True)
+
+
 def may_close(prev_state: str | None, state: str | None, *, reconnected: bool) -> bool:
     """An observed edge into RUNNING, or a reconnect while RUNNING."""
     return state == "RUNNING" and (prev_state != "RUNNING" or reconnected)

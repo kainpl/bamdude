@@ -563,6 +563,8 @@ class PrintScheduler:
 
     async def run(self):
         """Main loop - check queue every interval."""
+        from backend.app.services import downtime_triggers
+
         self._running = True
         logger.info("Print scheduler started")
 
@@ -572,6 +574,12 @@ class PrintScheduler:
                 dispatched = await self.check_queue()
             except Exception as e:
                 logger.error("Scheduler error: %s", e)
+            # «Extended maintenance»: a plate wait follows the printers a job waits for behind an
+            # uncleared plate, as this pass left them.
+            try:
+                await downtime_triggers.plate_pass()
+            except Exception as e:
+                logger.error("Plate waits error: %s", e)
 
             # Re-check quickly after a productive pass so a draining batch doesn't
             # stall behind the idle interval; otherwise sleep normally (#2555).
