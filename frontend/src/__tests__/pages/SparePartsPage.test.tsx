@@ -1,7 +1,7 @@
 /**
- * The spare-parts catalog: groups with their characteristics, the items of
- * one, and a new item that is found, not doubled, when the catalog already
- * has its spelling.
+ * The spare-parts page. «Stock»: the server's figures and its filters.
+ * «Catalog»: groups with their characteristics, the items of one, and a new
+ * item that is found, not doubled, when the catalog already has its spelling.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -37,14 +37,26 @@ const grease = {
   purchase_url: null, shelf_location: null, min_quantity: null, note: null, is_archived: false,
 };
 
+const nozzleStock = { ...nozzle, new: 1, used: 2, value: 1234.5, below_min: true };
+const greaseStock = { ...grease, min_quantity: null, new: 37.5, used: 0, value: 10, below_min: false };
+
 let itemUrls: URL[];
+let stockUrls: URL[];
 let creates: Record<string, unknown>[];
 
 beforeEach(() => {
   itemUrls = [];
+  stockUrls = [];
   creates = [];
-  window.history.pushState({}, '', '/maintenance/spare-parts');
+  window.history.pushState({}, '', '/maintenance/spare-parts?tab=catalog');
   server.use(
+    http.get('/api/v1/spare-parts/stock/summary', () => HttpResponse.json({ value: 9876.25, used_count: 2, below_minimum: 1 })),
+    http.get('/api/v1/spare-parts/stock', ({ request }) => {
+      const url = new URL(request.url);
+      stockUrls.push(url);
+      const rows = url.searchParams.get('below_min') === 'true' ? [nozzleStock] : [nozzleStock, greaseStock];
+      return HttpResponse.json({ items: rows, total: rows.length });
+    }),
     http.get('/api/v1/spare-parts/groups', () => HttpResponse.json(groups)),
     http.get('/api/v1/spare-parts/items', ({ request }) => {
       const url = new URL(request.url);
@@ -62,7 +74,47 @@ beforeEach(() => {
   );
 });
 
-describe('SparePartsPage', () => {
+describe('SparePartsPage – stock', () => {
+  beforeEach(() => {
+    window.history.pushState({}, '', '/maintenance/spare-parts');
+  });
+
+  it('opens on the stock with the value the server gives, new and used of an installable item', async () => {
+    render(<SparePartsPage />);
+    expect(await screen.findByRole('tab', { name: 'Stock' })).toHaveAttribute('aria-selected', 'true');
+    const summary = await screen.findByTestId('spare-parts-summary');
+    await waitFor(() => expect(summary).toHaveTextContent('$9876.25'));
+    const nozzleRow = await screen.findByTestId('spare-part-stock-5');
+    expect(nozzleRow).toHaveTextContent('new 1 · used 2');
+    expect(nozzleRow).toHaveTextContent('below minimum');
+    expect(nozzleRow).toHaveTextContent('$1234.50');
+    expect(within(nozzleRow).getByRole('link', { name: 'Nozzle Bambu 0.4 hardened steel' })).toHaveAttribute(
+      'href',
+      '/maintenance/spare-parts/items/5',
+    );
+    expect(screen.getByTestId('spare-part-stock-6')).toHaveTextContent('37.5 ml');
+  });
+
+  it('asks the server for the items below the minimum', async () => {
+    const user = userEvent.setup();
+    render(<SparePartsPage />);
+    await screen.findByTestId('spare-part-stock-6');
+    await user.click(screen.getByLabelText('Below minimum only'));
+    await waitFor(() => expect(stockUrls.at(-1)?.searchParams.get('below_min')).toBe('true'));
+    await waitFor(() => expect(screen.queryByTestId('spare-part-stock-6')).not.toBeInTheDocument());
+    expect(screen.getByTestId('spare-part-stock-5')).toBeInTheDocument();
+  });
+
+  it('opens the catalog tab', async () => {
+    const user = userEvent.setup();
+    render(<SparePartsPage />);
+    await user.click(await screen.findByRole('tab', { name: 'Catalog' }));
+    expect(await screen.findByTestId('spare-part-group-1')).toBeInTheDocument();
+    expect(window.location.search).toBe('?tab=catalog');
+  });
+});
+
+describe('SparePartsPage – catalog', () => {
   it('lists the groups and the items, universal ones said so', async () => {
     render(<SparePartsPage />);
     const groupCard = await screen.findByTestId('spare-part-group-1');

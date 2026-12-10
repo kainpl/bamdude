@@ -1,8 +1,8 @@
 /**
  * «Extended maintenance» in the sidebar: switched off, Maintenance is the one link it always was;
  * switched on, the same entry opens three children — the overview, the downtime journal (its badge
- * the closed records still without a cause) and the spare-parts catalog, each by its own read.
- * The journal's summary is not asked while the farm keeps no journal.
+ * the closed records still without a cause) and the spare parts (their badge the items below the
+ * minimum), each by its own read. Neither summary is asked while the farm keeps no journal.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
@@ -12,6 +12,7 @@ import { Layout } from '../../components/Layout';
 import { server } from '../mocks/server';
 
 let summaryCalls = 0;
+let stockSummaryCalls = 0;
 
 function asUser(permissions: string[]) {
   server.use(
@@ -42,6 +43,7 @@ describe('the Maintenance entry and its second level', () => {
     localStorage.removeItem('sidebarOrder');
     localStorage.setItem('sidebarNavOpen', JSON.stringify({ maintenance: true }));
     summaryCalls = 0;
+    stockSummaryCalls = 0;
     server.use(
       http.get('/api/v1/printers/', () => HttpResponse.json([])),
       http.get('/api/v1/version', () => HttpResponse.json({ version: '0.7.5', build: 'test' })),
@@ -58,6 +60,10 @@ describe('the Maintenance entry and its second level', () => {
         summaryCalls += 1;
         return HttpResponse.json({ open: 1, without_cause: 4 });
       }),
+      http.get('/api/v1/spare-parts/stock/summary', () => {
+        stockSummaryCalls += 1;
+        return HttpResponse.json({ value: 100, used_count: 0, below_minimum: 3 });
+      }),
     );
   });
 
@@ -71,6 +77,7 @@ describe('the Maintenance entry and its second level', () => {
     expect(screen.queryByRole('link', { name: /^Downtime and repairs/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^Spare parts/ })).not.toBeInTheDocument();
     expect(summaryCalls).toBe(0);
+    expect(stockSummaryCalls).toBe(0);
   });
 
   it('switched on, it opens the overview, the journal with its count and the catalog', async () => {
@@ -83,7 +90,9 @@ describe('the Maintenance entry and its second level', () => {
     const journal = screen.getByRole('link', { name: /^Downtime and repairs/ });
     expect(journal).toHaveAttribute('href', '/maintenance/downtime');
     await waitFor(() => expect(journal).toHaveTextContent('4'));
-    expect(screen.getByRole('link', { name: /^Spare parts/ })).toHaveAttribute('href', '/maintenance/spare-parts');
+    const spareParts = screen.getByRole('link', { name: /^Spare parts/ });
+    expect(spareParts).toHaveAttribute('href', '/maintenance/spare-parts');
+    await waitFor(() => expect(spareParts).toHaveTextContent('3'));
   });
 
   it('switched on, the entry keeps its tasks-due dot', async () => {
@@ -107,5 +116,6 @@ describe('the Maintenance entry and its second level', () => {
 
     await screen.findByRole('link', { name: /^Downtime and repairs/ });
     expect(screen.queryByRole('link', { name: /^Spare parts/ })).not.toBeInTheDocument();
+    expect(stockSummaryCalls).toBe(0);
   });
 });

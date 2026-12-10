@@ -338,9 +338,12 @@ interface Props {
   item?: SparePartItem | null;
   initialGroupId?: number | null;
   onClose: () => void;
+  /** Opened from a form that needs an item (a receipt row): the item found or added is taken
+   *  there and this form closes — unless it is archived, which the form says and offers to restore. */
+  onFound?: (item: SparePartItem) => void;
 }
 
-export function ItemForm({ groups, item = null, initialGroupId = null, onClose }: Props) {
+export function ItemForm({ groups, item = null, initialGroupId = null, onClose, onFound }: Props) {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
@@ -354,7 +357,13 @@ export function ItemForm({ groups, item = null, initialGroupId = null, onClose }
     if (created) {
       showToast(t('spareParts.item.created'), 'success');
       setNotice(null);
-    } else {
+    }
+    if (onFound && !next.is_archived) {
+      onFound(next);
+      onClose();
+      return;
+    }
+    if (!created) {
       setNotice(t(next.is_archived ? 'spareParts.item.existsArchived' : 'spareParts.item.exists', { name: next.name }));
     }
     setCurrent(next);

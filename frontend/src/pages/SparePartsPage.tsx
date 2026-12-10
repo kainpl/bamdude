@@ -1,21 +1,24 @@
 /**
- * The spare-parts catalog («Extended maintenance»); the route opens it only
- * while the farm keeps the journal.
+ * Spare parts («Extended maintenance»); the route opens the page only while the
+ * farm keeps the journal.
  *
- * Groups (kinds of part, with their characteristics) on one side, the items of
- * the chosen group — or of all — on the other; the server searches and sorts.
- * Stage A is the catalog alone: no stock, no money.
+ * «Stock» is what is on the shelf and what it is worth; «Catalog» is the groups
+ * (kinds of part, with their characteristics) on one side and the items of the
+ * chosen group — or of all — on the other. The server searches, sorts and counts.
+ * The tab is in the URL (`?tab=`), so a link can open the one it means.
  */
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Boxes, ExternalLink, PackagePlus, Pencil, Plus, Search } from 'lucide-react';
+import { Boxes, ExternalLink, LibraryBig, PackagePlus, Pencil, Plus, Search, Warehouse } from 'lucide-react';
 import { api, type SparePartGroup, type SparePartItem } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { Card, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { GroupEditor } from '../components/spare-parts/GroupEditor';
 import { ItemForm } from '../components/spare-parts/ItemForm';
+import { StockTable } from '../components/spare-parts/StockTable';
 
 const DEBOUNCE_MS = 250;
 const SEARCH_FIELD =
@@ -78,7 +81,15 @@ function GroupCard({
   );
 }
 
-export function SparePartsPage() {
+type Tab = 'stock' | 'catalog';
+const TABS: readonly Tab[] = ['stock', 'catalog'];
+
+function CatalogTab({ groups, groupsLoading, showArchived, onShowArchived }: {
+  groups: SparePartGroup[];
+  groupsLoading: boolean;
+  showArchived: boolean;
+  onShowArchived: (value: boolean) => void;
+}) {
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
   const canManage = hasPermission('spare_parts:manage');
@@ -86,7 +97,6 @@ export function SparePartsPage() {
   const [groupId, setGroupId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
   const [term, setTerm] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
   const [editingGroup, setEditingGroup] = useState<number | 'new' | null>(null);
   const [itemForm, setItemForm] = useState<{ item: SparePartItem | null } | null>(null);
 
@@ -95,10 +105,6 @@ export function SparePartsPage() {
     return () => clearTimeout(timer);
   }, [search]);
 
-  const { data: groups, isLoading: groupsLoading } = useQuery({
-    queryKey: ['spare-parts', 'groups', showArchived],
-    queryFn: () => api.getSparePartGroups(showArchived),
-  });
   const query = { group_id: groupId ?? undefined, q: term || undefined, include_archived: showArchived || undefined };
   const { data: items, isLoading: itemsLoading } = useQuery({
     queryKey: ['spare-parts', 'items', query],
@@ -106,16 +112,12 @@ export function SparePartsPage() {
     placeholderData: (previous) => previous,
   });
 
-  const allGroups = groups ?? [];
+  const allGroups = groups;
   const groupBeingEdited = typeof editingGroup === 'number' ? allGroups.find((g) => g.id === editingGroup) ?? null : null;
 
   return (
-    <div className="p-4 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="flex items-center gap-3 text-2xl font-bold text-white">
-          <Boxes className="w-6 h-6 text-bambu-green" />
-          {t('spareParts.title')}
-        </h1>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-end gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-64 max-w-full">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-bambu-gray" />
@@ -129,7 +131,7 @@ export function SparePartsPage() {
             />
           </div>
           <label className="flex items-center gap-2 text-sm text-bambu-gray">
-            <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} className="accent-bambu-green" />
+            <input type="checkbox" checked={showArchived} onChange={(e) => onShowArchived(e.target.checked)} className="accent-bambu-green" />
             {t('spareParts.showArchived')}
           </label>
           {canManage && (
@@ -245,6 +247,67 @@ export function SparePartsPage() {
       )}
       {itemForm && (
         <ItemForm groups={allGroups} item={itemForm.item} initialGroupId={groupId} onClose={() => setItemForm(null)} />
+      )}
+    </div>
+  );
+}
+
+export function SparePartsPage() {
+  const { t } = useTranslation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requested = searchParams.get('tab') as Tab | null;
+  const tab: Tab = requested && TABS.includes(requested) ? requested : 'stock';
+  const [showArchived, setShowArchived] = useState(false);
+  const { data: groups, isLoading: groupsLoading } = useQuery({
+    queryKey: ['spare-parts', 'groups', showArchived],
+    queryFn: () => api.getSparePartGroups(showArchived),
+  });
+  const tabs: { id: Tab; label: string; icon: typeof Warehouse }[] = [
+    { id: 'stock', label: t('spareParts.tabs.stock'), icon: Warehouse },
+    { id: 'catalog', label: t('spareParts.tabs.catalog'), icon: LibraryBig },
+  ];
+  const openTab = (id: Tab) =>
+    setSearchParams(
+      (params) => {
+        const next = new URLSearchParams(params);
+        next.set('tab', id);
+        return next;
+      },
+      { replace: true },
+    );
+
+  return (
+    <div className="p-4 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="flex items-center gap-3 text-2xl font-bold text-white">
+          <Boxes className="w-6 h-6 text-bambu-green" />
+          {t('spareParts.title')}
+        </h1>
+        <div role="tablist" className="flex h-8 items-center rounded-lg border border-bambu-dark-tertiary bg-bambu-dark">
+          {tabs.map(({ id, label, icon: Icon }, index) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => openTab(id)}
+              className={`flex h-full items-center gap-1.5 px-3 text-xs font-medium transition-colors ${
+                index === 0 ? 'rounded-l-lg' : ''
+              } ${index === tabs.length - 1 ? 'rounded-r-lg' : ''} ${
+                tab === id ? 'bg-bambu-green text-white' : 'text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {tab === 'stock' ? (
+        <StockTable groups={groups ?? []} />
+      ) : (
+        <CatalogTab groups={groups ?? []} groupsLoading={groupsLoading} showArchived={showArchived} onShowArchived={setShowArchived} />
       )}
     </div>
   );

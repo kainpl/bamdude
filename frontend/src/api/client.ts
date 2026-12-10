@@ -10404,7 +10404,12 @@ export interface DowntimeRecordDetail extends DowntimeRecord {
   printer_model: string | null;
   events: DowntimeEvent[];
   tasks: DowntimeTask[];
+  /** Parts noted before the stock (stage A): read-only history, removable to correct it. */
   parts: DowntimeUsedPart[];
+  /** The lines of the stock acts linked to the record. */
+  acts: SparePartRecordLine[];
+  /** What its installs and repairs took out of the stock — the server's sum, a reversed act counting nothing. */
+  parts_cost: number;
   photos: DowntimePhoto[];
 }
 
@@ -10545,6 +10550,272 @@ export interface SparePartItemQuery {
   printer_model?: string;
   q?: string;
   include_archived?: boolean;
+}
+
+// -- the spare-parts stock (stage B): batches, instances, acts, installations --
+
+/** `?a=1&b=x` of the set values (undefined, null and '' are left out), or ''. */
+function queryString(params: object): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
+  }
+  const text = search.toString();
+  return text ? `?${text}` : '';
+}
+
+/** A catalog item with what is in stock: `new` (a quantity, whole for an installable item), `used` instances, the value. */
+export interface SparePartStockRow extends SparePartItem {
+  new: number;
+  used: number;
+  /** What is left of each batch at its price. */
+  value: number;
+  /** A minimum above zero and less left than it. */
+  below_min: boolean;
+}
+
+export interface SparePartStockPage {
+  items: SparePartStockRow[];
+  total: number;
+}
+
+export interface SparePartStockQuery {
+  group_id?: number;
+  q?: string;
+  below_min?: boolean;
+  printer_model?: string;
+  include_archived?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+/** The menu's badge and the stock tab's header. */
+export interface SparePartStockSummary {
+  value: number;
+  used_count: number;
+  below_minimum: number;
+}
+
+export interface SparePartBatch {
+  id: number;
+  received_at: string;
+  quantity_received: number;
+  quantity_remaining: number;
+  unit_price: number;
+  act_id: number;
+  act_code: string;
+  act_kind: SparePartActKind;
+  supplier: string | null;
+}
+
+export type SparePartInstanceState = 'new' | 'installed' | 'used' | 'retired';
+
+/** One unit of an installable item (`SI-0007`); the printer it is on only inside the caller's scope. */
+export interface SparePartInstance {
+  id: number;
+  code: string;
+  label: string | null;
+  state: SparePartInstanceState;
+  shelf_location: string | null;
+  prior_hours: number;
+  batch_id: number | null;
+  installation_id: number | null;
+  printer_id: number | null;
+  printer_name: string | null;
+  place: string | null;
+  hours: number;
+}
+
+export interface SparePartItemStock {
+  item: SparePartItem;
+  new: number;
+  used: number;
+  value: number;
+  below_min: boolean;
+  /** The inventory's default price for a surplus. */
+  last_receipt_price: number | null;
+  batches: SparePartBatch[];
+  instances: SparePartInstance[];
+}
+
+export type SparePartActKind =
+  | 'receipt'
+  | 'install'
+  | 'return'
+  | 'retire'
+  | 'repair'
+  | 'issue'
+  | 'loss'
+  | 'inventory'
+  | 'before_tracking'
+  | 'reversal';
+
+/** An act of the stock (`SA-0042`): never edited, corrected by a reversal. */
+export interface SparePartAct {
+  id: number;
+  code: string;
+  kind: SparePartActKind;
+  occurred_at: string;
+  created_at: string;
+  printer_id: number | null;
+  printer_name: string;
+  downtime_record_id: number | null;
+  reverses_act_id: number | null;
+  reverses_code: string | null;
+  reversed_by_id: number | null;
+  reversed_by_code: string | null;
+  supplier: string | null;
+  recipient: string | null;
+  note: string | null;
+  created_by_user_id: number | null;
+  created_by_name: string | null;
+  /** The signed change of the stock's value; null when no line carries money. */
+  amount: number | null;
+  item_names: string[];
+}
+
+export interface SparePartActLine {
+  id: number;
+  item_id: number;
+  item_name: string;
+  unit: string;
+  batch_id: number | null;
+  batch_received_at: string | null;
+  instance_id: number | null;
+  instance_code: string | null;
+  condition: 'new' | 'used' | null;
+  /** Signed: what came in is positive, what went out negative. */
+  quantity: number;
+  amount: number | null;
+}
+
+export interface SparePartActDetail extends SparePartAct {
+  lines: SparePartActLine[];
+}
+
+/** A line of an act linked to a downtime record, with its act. */
+export interface SparePartRecordLine extends SparePartActLine {
+  act_id: number;
+  act_code: string;
+  act_kind: SparePartActKind;
+  occurred_at: string;
+  reversed: boolean;
+}
+
+export interface SparePartActPage {
+  items: SparePartAct[];
+  total: number;
+}
+
+export interface SparePartActQuery {
+  kind?: SparePartActKind;
+  item_id?: number;
+  printer_id?: number;
+  downtime_record_id?: number;
+  since?: string;
+  until?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** What a write answers: the acts it wrote (an install that replaces a part writes two). */
+export interface SparePartActsWritten {
+  acts: SparePartAct[];
+}
+
+export interface SparePartReceipt {
+  occurred_at?: string | null;
+  supplier?: string | null;
+  note?: string | null;
+  lines: Array<{ item_id: number; quantity: number; unit_price: number }>;
+}
+
+export interface SparePartWriteOff {
+  kind: 'repair' | 'issue' | 'loss';
+  note?: string | null;
+  recipient?: string | null;
+  printer_id?: number | null;
+  downtime_record_id?: number | null;
+  /** A consumable by `quantity`, an installable item by its `instance_ids`. */
+  lines: Array<{ item_id: number; quantity?: number; instance_ids?: number[] }>;
+}
+
+/** `expected` is what the dialog showed; a stock changed since refuses the count (409 `stock_changed`). */
+export interface SparePartCountLine {
+  item_id: number;
+  expected?: number;
+  counted?: number;
+  missing_instance_ids?: number[];
+  surplus?: number;
+  unit_price?: number | null;
+}
+
+export interface SparePartInventory {
+  note?: string | null;
+  lines: SparePartCountLine[];
+}
+
+/** Where a removed part goes — chosen by the person, never assumed. */
+export interface SparePartDestination {
+  kind: 'stock' | 'printer' | 'retired';
+  printer_id?: number | null;
+  place?: string | null;
+  reason?: string | null;
+  shelf_location?: string | null;
+}
+
+/** A new part oldest batch first (no `instance_id`), a used one by id. */
+export interface SparePartInstall {
+  printer_id: number;
+  item_id: number;
+  instance_id?: number | null;
+  place?: string | null;
+  downtime_record_id?: number | null;
+  replace?: { installation_id: number; destination: SparePartDestination } | null;
+}
+
+export interface SparePartBeforeTracking {
+  printer_id: number;
+  item_id: number;
+  installed_at: string;
+  hours_at_install?: number | null;
+  prior_hours?: number;
+  place?: string | null;
+  label?: string | null;
+}
+
+export interface SparePartInstallation {
+  id: number;
+  instance_id: number;
+  instance_code: string;
+  label: string | null;
+  item: SparePartItem;
+  printer_id: number | null;
+  printer_name: string;
+  place: string | null;
+  installed_at: string;
+  hours_at_install: number | null;
+  install_act_id: number | null;
+  downtime_record_id: number | null;
+  removed_at: string | null;
+  hours_at_removal: number | null;
+  removal_code: 'replaced' | 'printer_deleted' | 'reversed' | null;
+  removal_reason: string | null;
+  /** The hours of this installation. */
+  hours_here: number;
+  /** The part's hours: before tracking plus every installation. */
+  hours_total: number;
+  /** At the place the list was asked about — the install form's «replaced» mark. */
+  same_place: boolean;
+}
+
+export interface SparePartInstallationQuery {
+  printer_id?: number;
+  instance_id?: number;
+  current?: boolean;
+  group_id?: number;
+  place?: string;
 }
 
 // External Links (sidebar)
@@ -15355,6 +15626,52 @@ export const api = {
     const qs = params.toString();
     return request<string[]>(`/spare-parts/suggestions/manufacturers${qs ? `?${qs}` : ''}`);
   },
+
+  // -- Extended maintenance: the spare-parts stock (stage B) --
+  getSparePartStock: (query: SparePartStockQuery = {}) =>
+    request<SparePartStockPage>(`/spare-parts/stock${queryString(query)}`),
+  getSparePartStockSummary: () => request<SparePartStockSummary>('/spare-parts/stock/summary'),
+  getSparePartItemStock: (itemId: number) => request<SparePartItemStock>(`/spare-parts/items/${itemId}/stock`),
+  getSparePartActs: (query: SparePartActQuery = {}) => request<SparePartActPage>(`/spare-parts/acts${queryString(query)}`),
+  getSparePartAct: (actId: number) => request<SparePartActDetail>(`/spare-parts/acts/${actId}`),
+  receiveSpareParts: (data: SparePartReceipt) =>
+    request<SparePartActsWritten>('/spare-parts/acts/receipt', { method: 'POST', body: JSON.stringify(data) }),
+  /** 409 `not_enough_stock` (with `available`) when a line asks more than is there. */
+  writeOffSpareParts: (data: SparePartWriteOff) =>
+    request<SparePartActsWritten>('/spare-parts/acts/write-off', { method: 'POST', body: JSON.stringify(data) }),
+  /** 409 `stock_changed` when the stock moved since the dialog read it. */
+  countSpareParts: (data: SparePartInventory) =>
+    request<SparePartActsWritten>('/spare-parts/acts/inventory', { method: 'POST', body: JSON.stringify(data) }),
+  /** 409 `act_effect_changed` once what the act did has moved on; `spare_parts:manage`. */
+  reverseSparePartAct: (actId: number, note?: string | null) =>
+    request<SparePartActsWritten>(`/spare-parts/acts/${actId}/reverse`, {
+      method: 'POST',
+      body: JSON.stringify({ note: note ?? null }),
+    }),
+  getSparePartInstallations: (query: SparePartInstallationQuery = {}) =>
+    request<SparePartInstallation[]>(`/spare-parts/installations${queryString(query)}`),
+  getSparePartPlaces: (printerId?: number, q?: string) =>
+    request<string[]>(`/spare-parts/installations/places${queryString({ printer_id: printerId, q })}`),
+  installSparePart: (data: SparePartInstall) =>
+    request<SparePartActsWritten>('/spare-parts/installations', { method: 'POST', body: JSON.stringify(data) }),
+  installSparePartBeforeTracking: (data: SparePartBeforeTracking) =>
+    request<SparePartActsWritten>('/spare-parts/installations/before-tracking', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  removeSparePartInstallation: (
+    installationId: number,
+    data: { destination: SparePartDestination; downtime_record_id?: number | null },
+  ) =>
+    request<SparePartActsWritten>(`/spare-parts/installations/${installationId}/remove`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateSparePartInstance: (instanceId: number, data: { label: string | null }) =>
+    request<{ id: number; code: string; label: string | null; state: SparePartInstanceState }>(
+      `/spare-parts/instances/${instanceId}`,
+      { method: 'PATCH', body: JSON.stringify(data) },
+    ),
 
   // WebSocket connection token (GHSA-r2qv follow-up). Browsers can't send an
   // Authorization header on a WebSocket upgrade, so the SPA mints a short-lived

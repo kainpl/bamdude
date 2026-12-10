@@ -33,6 +33,7 @@ const record = {
   handled_by_chat_id: null, handled_by_name: 'admin', event_kinds: [], created_at: '2026-12-01T08:00:00',
   updated_at: '2026-12-01T10:30:00', events: [], tasks: [], photos: [],
   parts: [{ id: 40, item_id: 3, item_name: 'PTFE tube', unit: 'm', quantity: 0.5, note: 'feed path', created_at: '2026-12-01T09:00:00' }],
+  acts: [], parts_cost: 0,
 } as DowntimeRecordDetail;
 
 let itemQueries: URL[];

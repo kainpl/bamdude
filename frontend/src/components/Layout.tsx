@@ -23,6 +23,7 @@ import { useUnknownTagPrompt } from '../hooks/useUnknownTagPrompt';
 import { useInboxUnreadCount } from '../hooks/useInboxUnreadCount';
 import { useWorkshopBadges } from '../hooks/useWorkshopBadges';
 import { useDowntimeSummary } from '../hooks/useDowntimeSummary';
+import { useSparePartsSummary } from '../hooks/useSparePartsSummary';
 import { NavParentItem } from './sidebar/NavParentItem';
 import type { NavChild } from './sidebar/navChildren';
 import { UnknownSpoolModal } from './UnknownSpoolModal';
@@ -98,7 +99,7 @@ export const defaultNavItems: NavItem[] = [
 const MAINTENANCE_CHILDREN: NavChild[] = [
   { id: 'overview', to: '/maintenance', labelKey: 'nav.maintenanceOverview', match: /^\/maintenance\/?$/ },
   { id: 'downtime', to: '/maintenance/downtime', labelKey: 'nav.downtime', match: /^\/maintenance\/downtime(\/|$)/, badge: 'recordsWithoutCause', permission: 'maintenance:read' },
-  { id: 'spareParts', to: '/maintenance/spare-parts', labelKey: 'nav.spareParts', match: /^\/maintenance\/spare-parts(\/|$)/, permission: 'spare_parts:read' },
+  { id: 'spareParts', to: '/maintenance/spare-parts', labelKey: 'nav.spareParts', match: /^\/maintenance\/spare-parts(\/|$)/, badge: 'sparePartsBelowMin', permission: 'spare_parts:read' },
 ];
 
 // The state dot a sidebar entry carries at its right edge (the queue, Maintenance, Printers).
@@ -398,11 +399,15 @@ export function Layout() {
   const { data: downtimeSummary } = useDowntimeSummary(
     extendedMaintenance && (!authEnabled || hasPermission('maintenance:read')),
   );
+  const { data: sparePartsSummary } = useSparePartsSummary(
+    extendedMaintenance && (!authEnabled || hasPermission('spare_parts:read')),
+  );
   const workshopBadges = {
     activeOrders: navBadges?.active_orders ?? 0,
     draftProducts: navBadges?.draft_products ?? 0,
     stockBelowMin: navBadges?.stock_below_min ?? 0,
     recordsWithoutCause: downtimeSummary?.without_cause ?? 0,
+    sparePartsBelowMin: sparePartsSummary?.below_minimum ?? 0,
   };
 
   // Check if any printer with pending queue items needs plate clearing
