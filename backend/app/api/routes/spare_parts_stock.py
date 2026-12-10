@@ -101,7 +101,8 @@ async def _record_right(request: Request, db: AsyncSession, user: User | None, r
 
 
 async def _written(db: AsyncSession, result: ActResult) -> dict:
-    """Commit, announce what fell below its minimum, answer the acts written."""
+    """Commit, announce what fell below its minimum, answer the acts written — by the caller, who
+    reached every printer they name, so a move names where its part came from."""
     act_ids = [act.id for act in result.acts]
     low = list(result.low)
     await db.commit()
@@ -268,7 +269,7 @@ async def get_act(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.SPARE_PARTS_READ),
 ):
-    return await stock.act_detail(db, await _visible_act(db, request, act_id))
+    return await stock.act_detail(db, await _visible_act(db, request, act_id), _scope(request))
 
 
 @router.post("/acts/receipt")
@@ -353,7 +354,10 @@ async def reverse(
     act = await _visible_act(db, request, act_id)
     await _record_right(request, db, current_user, act.downtime_record_id)
     return await _write(
-        db, stock.reverse(db, act.id, performer=await _performer(request, db, current_user), note=data.note)
+        db,
+        stock.reverse(
+            db, act.id, performer=await _performer(request, db, current_user), note=data.note, scope=_scope(request)
+        ),
     )
 
 

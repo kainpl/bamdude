@@ -3900,6 +3900,7 @@ export default {
       reversed: 'Сторно {{code}} записано',
       move: 'Перестановка',
       movedFrom: 'З принтера',
+      outsidePrinter: 'Принтер поза вашими принтерами',
     },
     writeOff: {
       title: 'Списати {{name}}',

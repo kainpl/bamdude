@@ -3848,6 +3848,7 @@ export default {
       reversed: 'Reversal {{code}} recorded',
       move: 'Move',
       movedFrom: 'From printer',
+      outsidePrinter: 'A printer outside your printers',
     },
     writeOff: {
       title: 'Write off {{name}}',

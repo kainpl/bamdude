@@ -221,7 +221,8 @@ describe('DowntimeRecordPage', () => {
       id: 61, code: 'SA-0061', kind: 'repair', occurred_at: '2026-12-01T09:10:00', created_at: '2026-12-01T09:10:00',
       printer_id: 1, printer_name: 'Alpha', downtime_record_id: 5, reverses_act_id: null, reverses_code: null,
       reversed_by_id: null, reversed_by_code: null, supplier: null, recipient: null, note: null, created_by_user_id: 1,
-      created_by_name: 'admin', amount: -10, item_names: ['Grease'], moved_from: null, reversible: true, lines: [line],
+      created_by_name: 'admin', amount: -10, item_names: ['Grease'], moved: false, moved_from: null, reversible: true,
+      lines: [line],
     };
     const record = detail({
       acts: [{ ...line, act_id: 61, act_code: 'SA-0061', act_kind: 'repair', occurred_at: '2026-12-01T09:10:00', reversed: false }],

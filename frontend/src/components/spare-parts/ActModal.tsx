@@ -82,10 +82,10 @@ export function ActModal({ actId, onClose }: { actId: number; onClose: () => voi
               <dt className="text-xs text-bambu-gray">{t('spareParts.act.who')}</dt>
               <dd className="text-white">{act.created_by_name ?? '–'}</dd>
             </div>
-            {act.moved_from && (
+            {act.moved && (
               <div>
                 <dt className="text-xs text-bambu-gray">{t('spareParts.act.movedFrom')}</dt>
-                <dd className="text-white">{act.moved_from}</dd>
+                <dd className="text-white">{act.moved_from ?? t('spareParts.act.outsidePrinter')}</dd>
               </div>
             )}
             {act.printer_name && (

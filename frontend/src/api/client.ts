@@ -10678,7 +10678,9 @@ export interface SparePartAct {
   /** The signed change of the stock's value; null when no line carries money. */
   amount: number | null;
   item_names: string[];
-  /** A move — a part put on this act's printer from another one: the printer it came from. */
+  /** A move — a part put on this act's printer from another one. */
+  moved: boolean;
+  /** The printer a move came from; null when the act is no move or that printer is outside the caller's printers. */
   moved_from: string | null;
 }
 

@@ -898,26 +898,44 @@ async def _reversal_plan(db: AsyncSession, act: SparePartAct) -> _ReversalPlan:
     return plan
 
 
-async def reversible(db: AsyncSession, act: SparePartAct) -> bool:
-    """Can ``act`` be reversed now? The rule of :func:`reverse`, without writing."""
+async def reversible(db: AsyncSession, act: SparePartAct, scope: printer_scope.Scope = None) -> bool:
+    """Can ``act`` be reversed now, by a caller of ``scope``? The rule of :func:`reverse`, without
+    writing."""
     try:
-        await _reversal_plan(db, act)
+        _within(scope, await _reversal_plan(db, act))
     except StockRefusal:
         return False
     return True
 
 
-async def reverse(db: AsyncSession, act_id: int, *, performer: Performer, note: str | None) -> ActResult:
+def _within(scope: printer_scope.Scope, plan: _ReversalPlan) -> None:
+    """A reversal reaches every printer its plan names — the part it replaced may have gone onto
+    another one: each must be the caller's, or the act reads as not found."""
+    if scope is not None and not plan.printer_ids <= scope:
+        raise StockRefusal(404, None, "Act not found")
+
+
+async def reverse(
+    db: AsyncSession,
+    act_id: int,
+    *,
+    performer: Performer,
+    note: str | None,
+    scope: printer_scope.Scope = None,
+) -> ActResult:
     """A reversal act mirroring ``act_id``'s lines, while its effect is still there to undo. An
-    install that replaced a part puts that part back where it stood, as if never removed."""
+    install that replaced a part puts that part back where it stood, as if never removed. Every
+    printer the reversal reaches is inside ``scope`` (None: everyone's)."""
     await _serialise(db)
     act = await db.get(SparePartAct, act_id)
     if act is None:
         raise StockRefusal(404, None, "Act not found")
     plan = await _reversal_plan(db, act)
+    _within(scope, plan)
     await _lock_printers(db, plan.printer_ids)
     items, batches, instances = await _lock(db, plan.item_ids, plan.batch_ids, plan.instance_ids)
     plan = await _reversal_plan(db, act)  # decided again under the locks
+    _within(scope, plan)
 
     try:
         async with db.begin_nested():
@@ -1782,10 +1800,11 @@ def _sum_amounts(amounts: Iterable[float | None]) -> float | None:
     return _money(sum(known)) if known else None
 
 
-async def _moved_from(db: AsyncSession, acts: list[SparePartAct]) -> dict[int, str]:
+async def _moved_from(db: AsyncSession, acts: list[SparePartAct], scope: printer_scope.Scope) -> dict[int, str | None]:
     """The moves among ``acts`` and the printer each part came from. A move is an install act of a
     part from another printer — its line takes nothing from the stock — and the part came from its
-    installation before the one the act made."""
+    installation before the one the act made. A printer outside ``scope`` (a deleted one included)
+    is not named: the move reads as one, from a printer outside the caller's."""
     install_ids = [act.id for act in acts if act.kind == "install"]
     if not install_ids:
         return {}
@@ -1802,22 +1821,27 @@ async def _moved_from(db: AsyncSession, acts: list[SparePartAct]) -> dict[int, s
             .where(SparePartInstallation.install_act_id.in_(install_ids), SparePartActLine.condition.is_(None))
         )
     ).all()
-    found = {}
+    found: dict[int, str | None] = {}
     for act_id, instance_id, installation_id in made:
-        before = await db.scalar(
-            select(SparePartInstallation.printer_name)
-            .where(SparePartInstallation.instance_id == instance_id, SparePartInstallation.id < installation_id)
-            .order_by(SparePartInstallation.id.desc())
-            .limit(1)
-        )
+        before = (
+            await db.execute(
+                select(SparePartInstallation.printer_id, SparePartInstallation.printer_name)
+                .where(SparePartInstallation.instance_id == instance_id, SparePartInstallation.id < installation_id)
+                .order_by(SparePartInstallation.id.desc())
+                .limit(1)
+            )
+        ).first()
         if before is not None:
-            found[act_id] = before
+            printer_id, name = before
+            seen = scope is None or (printer_id is not None and printer_id in scope)
+            found[act_id] = name if seen else None
     return found
 
 
-async def act_dicts(db: AsyncSession, acts: list[SparePartAct]) -> list[dict]:
-    """The journal's rows: each act with its code, its money, its items, its reversal pair and, for
-    a move, the printer the part came from (``moved_from``)."""
+async def act_dicts(db: AsyncSession, acts: list[SparePartAct], scope: printer_scope.Scope = None) -> list[dict]:
+    """The journal's rows: each act with its code, its money, its items, its reversal pair and
+    whether it is a move (``moved``), with the printer the part came from when that printer is
+    inside ``scope`` (``moved_from``)."""
     if not acts:
         return []
     ids = [act.id for act in acts]
@@ -1830,7 +1854,7 @@ async def act_dicts(db: AsyncSession, acts: list[SparePartAct]) -> list[dict]:
             )
         ).all()
     )
-    moved_from = await _moved_from(db, acts)
+    moved_from = await _moved_from(db, acts, scope)
     by_act: dict[int, list[SparePartActLine]] = {act_id: [] for act_id in ids}
     for line in lines:
         by_act[line.act_id].append(line)
@@ -1862,6 +1886,7 @@ async def act_dicts(db: AsyncSession, acts: list[SparePartAct]) -> list[dict]:
                 "created_by_name": act.created_by_name,
                 "amount": _sum_amounts(line.amount for line in own),
                 "item_names": names,
+                "moved": act.id in moved_from,
                 "moved_from": moved_from.get(act.id),
             }
         )
@@ -1941,7 +1966,7 @@ async def act_rows(
             )
         ).scalars()
     )
-    return await act_dicts(db, acts), int(total or 0)
+    return await act_dicts(db, acts, scope), int(total or 0)
 
 
 async def _line_dicts(db: AsyncSession, lines: list[SparePartActLine]) -> list[dict]:
@@ -1978,12 +2003,12 @@ async def _line_dicts(db: AsyncSession, lines: list[SparePartActLine]) -> list[d
     ]
 
 
-async def act_detail(db: AsyncSession, act: SparePartAct) -> dict:
+async def act_detail(db: AsyncSession, act: SparePartAct, scope: printer_scope.Scope = None) -> dict:
     """One act with its lines (item names, instance codes, the batches' dates) and whether it can
     be reversed now — the rule :func:`reverse` writes by."""
-    out = (await act_dicts(db, [act]))[0]
+    out = (await act_dicts(db, [act], scope))[0]
     out["lines"] = await _line_dicts(db, await _act_lines(db, act.id))
-    out["reversible"] = await reversible(db, act)
+    out["reversible"] = await reversible(db, act, scope)
     return out
 
 

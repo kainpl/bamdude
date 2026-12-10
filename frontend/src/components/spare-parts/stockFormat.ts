@@ -8,8 +8,8 @@ import type { SparePartAct, SparePartActKind } from '../../api/client';
 
 /** An act's kind as it reads: a move (a part put on from another printer) says so. Whether an act
  *  can be reversed is the server's to say (`reversible` on the act), never a list here. */
-export function actKindLabel(act: Pick<SparePartAct, 'kind' | 'moved_from'>, t: TFunction): string {
-  return act.kind === 'install' && act.moved_from ? t('spareParts.act.move') : t(`spareParts.actKind.${act.kind}`);
+export function actKindLabel(act: Pick<SparePartAct, 'kind' | 'moved'>, t: TFunction): string {
+  return act.kind === 'install' && act.moved ? t('spareParts.act.move') : t(`spareParts.actKind.${act.kind}`);
 }
 
 export const ACT_KINDS: readonly SparePartActKind[] = [

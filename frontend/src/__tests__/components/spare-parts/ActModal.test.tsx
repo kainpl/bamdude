@@ -17,7 +17,8 @@ const receipt: SparePartAct = {
   id: 42, code: 'SA-0042', kind: 'receipt', occurred_at: '2026-12-01T10:00:00', created_at: '2026-12-01T10:00:00',
   printer_id: null, printer_name: '', downtime_record_id: null, reverses_act_id: null, reverses_code: null,
   reversed_by_id: null, reversed_by_code: null, supplier: 'Parts shop', recipient: null, note: 'first batch',
-  created_by_user_id: 1, created_by_name: 'admin', amount: 240, item_names: ['Nozzle Bambu 0.4'], moved_from: null,
+  created_by_user_id: 1, created_by_name: 'admin', amount: 240, item_names: ['Nozzle Bambu 0.4'], moved: false,
+  moved_from: null,
 };
 const returned: SparePartAct = {
   ...receipt, id: 43, code: 'SA-0043', kind: 'return', printer_id: 1, printer_name: 'Alpha', downtime_record_id: 9,
@@ -26,7 +27,7 @@ const returned: SparePartAct = {
 
 const moved: SparePartAct = {
   ...receipt, id: 45, code: 'SA-0045', kind: 'install', printer_id: 2, printer_name: 'Beta', supplier: null, note: null,
-  amount: null, moved_from: 'Alpha',
+  amount: null, moved: true, moved_from: 'Alpha',
 };
 
 function detailOf(act: SparePartAct, reversible = act.kind === 'receipt'): SparePartActDetail {
@@ -72,6 +73,7 @@ beforeEach(() => {
     http.get('/api/v1/spare-parts/acts/43', () => HttpResponse.json(detailOf(returned))),
     http.get('/api/v1/spare-parts/acts/44', () => HttpResponse.json(detailOf({ ...receipt, id: 44, code: 'SA-0044' }, false))),
     http.get('/api/v1/spare-parts/acts/45', () => HttpResponse.json(detailOf(moved))),
+    http.get('/api/v1/spare-parts/acts/46', () => HttpResponse.json(detailOf({ ...moved, id: 46, code: 'SA-0046', moved_from: null }))),
     http.post('/api/v1/spare-parts/acts/42/reverse', async ({ request }) => {
       reversals.push((await request.json()) as Record<string, unknown>);
       return HttpResponse.json({ acts: [{ ...receipt, id: 44, code: 'SA-0044', kind: 'reversal', reverses_act_id: 42 }] });
@@ -151,5 +153,14 @@ describe('ActsJournal and ActModal', () => {
     await within(dialog).findByTestId('spare-part-act-line-1');
     expect(dialog).toHaveTextContent('SA-0045 · Move');
     expect(within(dialog).getByText('From printer').nextElementSibling).toHaveTextContent('Alpha');
+  });
+
+  it('does not name a printer outside the person’s printers a part was moved from', async () => {
+    asUser(['spare_parts:read']);
+    render(<ActModal actId={46} onClose={() => {}} />);
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByTestId('spare-part-act-line-1');
+    expect(dialog).toHaveTextContent('SA-0046 · Move');
+    expect(within(dialog).getByText('From printer').nextElementSibling).toHaveTextContent('A printer outside your printers');
   });
 });

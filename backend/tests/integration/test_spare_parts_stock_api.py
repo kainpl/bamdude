@@ -282,6 +282,70 @@ class TestThePrinterScope:
         assert foreign.status_code == 404
         assert other["id"] in {a["id"] for a in everything.json()["items"]}
 
+    async def test_a_reversal_that_reaches_another_printer_is_404_for_a_person(
+        self,
+        async_client,
+        on,
+        farm,  # noqa: F811
+    ):
+        # Alice may manage the stock, on her printers only.
+        team = (await async_client.get(f"/api/v1/groups/{farm['team']}")).json()
+        granted = await async_client.patch(
+            f"/api/v1/groups/{farm['team']}", json={"permissions": [*team["permissions"], "spare_parts:manage"]}
+        )
+        assert granted.status_code == 200, granted.text
+        hotend = await _item(async_client, installable=True, name="Hotend")
+        await _receive(async_client, hotend["id"], 2, 40)
+        await _install(async_client, farm["a"].id, hotend["id"])
+        old = (await async_client.get(f"{API}/installations?printer_id={farm['a'].id}")).json()[0]
+        # The admin put a new hotend on A and moved the old one onto B.
+        replaced = await _install(
+            async_client,
+            farm["a"].id,
+            hotend["id"],
+            replace={
+                "installation_id": old["id"],
+                "destination": {"kind": "printer", "printer_id": farm["b"].id, "reason": "swap"},
+            },
+        )
+        assert replaced.status_code == 200, replaced.text
+        install_act = replaced.json()["acts"][-1]
+
+        refused = await async_client.post(
+            f"{API}/acts/{install_act['id']}/reverse", json={"note": "typo"}, headers=farm["alice"]
+        )
+        on_b = (await async_client.get(f"{API}/installations?printer_id={farm['b'].id}")).json()
+
+        # Undoing it would take the part off B, a printer outside hers.
+        assert refused.status_code == 404
+        assert [i["instance_id"] for i in on_b] == [old["instance_id"]]
+
+    async def test_a_move_from_another_printer_does_not_name_it(
+        self,
+        async_client,
+        on,
+        farm,  # noqa: F811
+    ):
+        hotend = await _item(async_client, installable=True, name="Hotend")
+        await _receive(async_client, hotend["id"], 1, 40)
+        await _install(async_client, farm["b"].id, hotend["id"])
+        on_b = (await async_client.get(f"{API}/installations?printer_id={farm['b'].id}")).json()[0]
+        moved = await async_client.post(
+            f"{API}/installations/{on_b['id']}/remove",
+            json={"destination": {"kind": "printer", "printer_id": farm["a"].id, "reason": "swap"}},
+        )
+        assert moved.status_code == 200, moved.text
+        move = moved.json()["acts"][0]
+
+        hers = (await async_client.get(f"{API}/acts/{move['id']}", headers=farm["alice"])).json()
+        listed = (await async_client.get(f"{API}/acts", headers=farm["alice"])).json()["items"]
+        admins = (await async_client.get(f"{API}/acts/{move['id']}")).json()
+
+        # She sees the move onto A, not the name of the printer outside hers it came from.
+        assert (hers["moved"], hers["moved_from"]) == (True, None)
+        assert [(a["moved"], a["moved_from"]) for a in listed if a["id"] == move["id"]] == [(True, None)]
+        assert (admins["moved"], admins["moved_from"]) == (True, "B")
+
     async def test_another_printers_installation_is_404_for_a_person(self, async_client, on, farm):  # noqa: F811
         hotend = await _item(async_client, installable=True, name="Hotend")
         await _receive(async_client, hotend["id"], 1, 40)
