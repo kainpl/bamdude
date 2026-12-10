@@ -8,7 +8,9 @@ see it, but the statistics count the time the printer stood.
 **Every pause is an incident or a wait, never both.** No wait opens while the printer has an open
 downtime record, and opening a record — or joining an open one — closes the printer's open wait
 at that moment (``downtime_records`` calls :func:`close_open`). The printer's own AI pause is an
-incident (:func:`pause_reason` gives None for it). At most one wait is open per printer: the
+incident (:func:`pause_reason` gives None for it). A record a person ends — closes or dismisses
+«not downtime» — while the printer still stands paused leaves the rest of the pause a wait
+(``downtime_records`` calls :func:`rest_of_pause`). At most one wait is open per printer: the
 partial unique index ``ix_downtime_waits_one_open``; a racing second INSERT is refused by it and
 opens nothing. A wait shorter than :data:`MIN_SECONDS` is deleted when it closes — the A1 mini's
 two-second «check the nozzle» pause after a refill, or a wait an incident replaced at once.
@@ -20,6 +22,7 @@ printer's facts. Every writer flushes; the caller commits.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, timezone
 
@@ -32,6 +35,8 @@ from backend.app.models.downtime import DowntimeWait
 from backend.app.models.printer import Printer
 from backend.app.services import downtime_records
 from backend.app.services.downtime_records import UNSET
+
+logger = logging.getLogger(__name__)
 
 #: The reasons, closed: named by the frontend's locales.
 REASONS: tuple[str, ...] = (
@@ -91,6 +96,22 @@ def pause_reason(reason_code: str, hms_code: str | None, full_codes: Sequence[st
         if match is not None and match.kind in _RUNOUT_KINDS:
             return "filament_runout", code
     return _FROM_PAUSE.get(reason_code, "unknown"), hms_code
+
+
+def code_and_text(
+    printer_id: int, code: str | None, own_code: str | None, own_label: str
+) -> tuple[str | None, str | None]:
+    """A wait's code in the records' form, and the text of THAT code: the pause classifier's label
+    when the code is the one it named (``own_code``), else the catalogue's line — a runout found
+    among the standing codes is not the code the classifier named, nor is its label that code's."""
+    from backend.app.services import hms_catalogue
+
+    code = code.replace("_", "").upper() if code else None
+    own = own_code.replace("_", "").upper() if own_code else None
+    text = own_label if code is not None and code == own else None
+    if code is not None and text is None:
+        text = hms_catalogue.describe(hms_catalogue.device_of(printer_id), code, code)
+    return code, text[:500] if text else None
 
 
 async def _open_wait(db: AsyncSession, printer_id: int) -> DowntimeWait | None:
@@ -178,6 +199,42 @@ async def close_open(
     wait.end_approximate = end_approximate
     await db.flush()
     return wait
+
+
+async def rest_of_pause(db: AsyncSession, printer_id: int, *, at: datetime) -> DowntimeWait | None:
+    """A person ended the printer's record at ``at`` — closed it or dismissed it «not downtime» — and
+    the printer still stands paused: from then on it waits for a person, so the rest of the pause is
+    a wait. The reason is the standing pause's, classified as the pause edge classifies it; the
+    printer's own detection, an incident no more, is the printer's message it waits on. None — not
+    seen paused now (another state, the connection down), or no wait opened (``open_wait``)."""
+    from backend.app.services import hms_catalogue, hms_errors
+    from backend.app.services.print_usage_journal import active_archive_id
+    from backend.app.services.printer_manager import printer_manager
+
+    status = printer_manager.get_status(printer_id)
+    if status is None or not getattr(status, "connected", False) or getattr(status, "state", None) != "PAUSE":
+        return None
+    errors = list(getattr(status, "hms_errors", None) or [])
+    try:
+        reason_code, reason_label, hms_code = hms_errors.classify_pause_reason(
+            [error.short_code for error in errors], None, hms_catalogue.device_of(printer_id)
+        )
+    except Exception:  # noqa: BLE001 — a person's door never breaks on the waits
+        logger.warning("The rest of the pause was not classified for printer %s", printer_id, exc_info=True)
+        return None
+    full_codes = [error.full_code or error.short_code.replace("_", "") for error in errors]
+    verdict = pause_reason(reason_code, hms_code, full_codes)
+    reason, code = verdict if verdict is not None else ("printer_message", hms_code)
+    code, text = code_and_text(printer_id, code, hms_code, reason_label)
+    return await open_wait(
+        db,
+        printer_id,
+        reason=reason,
+        at=at,
+        hms_code=code,
+        hms_text=text,
+        archive_id=await active_archive_id(db, printer_id),
+    )
 
 
 async def plate_held(db: AsyncSession) -> set[int]:

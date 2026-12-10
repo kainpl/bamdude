@@ -18,7 +18,8 @@ from sqlalchemy import select
 from backend.app import main as main_module
 from backend.app.models.downtime import DowntimeEvent, DowntimeRecord, DowntimeWait
 from backend.app.models.settings import Settings
-from backend.app.services import downtime_triggers, downtime_waits
+from backend.app.services import downtime_records, downtime_triggers, downtime_waits
+from backend.app.services.maintenance_reset import Performer
 from backend.app.services.printer_manager import printer_manager
 
 pytestmark = [pytest.mark.integration]
@@ -53,6 +54,12 @@ def clock(monkeypatch):
 
 def _status(monkeypatch, state: str) -> None:
     monkeypatch.setattr(printer_manager, "get_status", lambda _pid: SimpleNamespace(state=state))
+
+
+def _live(monkeypatch, state: str, errors=(), *, connected: bool = True) -> None:
+    """What BamDude sees of the printer now: its state, the connection and the standing codes."""
+    status = SimpleNamespace(state=state, connected=connected, hms_errors=list(errors))
+    monkeypatch.setattr(printer_manager, "get_status", lambda _pid: status)
 
 
 def _fault(full_code: str, severity: int = 2):
@@ -384,3 +391,101 @@ async def test_a_wait_stores_its_code_in_the_records_form(on, printer_factory, c
 
     [wait] = await _waits(on)
     assert (wait.reason, wait.hms_code, wait.hms_text) == ("door_open", "03008019", "The door is open")
+
+
+SPAGHETTI = ("ai_spaghetti", "AI: spaghetti", "0300_8003")
+NOBODY = Performer(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_dismissed_detection_leaves_the_rest_of_the_pause_a_wait(on, printer_factory, clock, monkeypatch):
+    """A false alarm of the printer's own detection, dismissed «not downtime» while the printer still
+    stands paused: the record ends at the dismissal, and the rest of the pause is a wait for the
+    printer's message until a person resumes it."""
+    printer = await printer_factory()
+    spaghetti = _print_error(0x03008003, severity=3)
+    _live(monkeypatch, "PAUSE", [spaghetti])
+    await _edges(printer.id, "RUNNING", "PAUSE", errors=[spaghetti], pause=SPAGHETTI)
+    [record] = await _records(on)
+
+    dismissed = T0 + timedelta(minutes=5)
+    monkeypatch.setattr(downtime_records, "_now", lambda: dismissed)
+    await downtime_records.mark_not_downtime(on, record, value=True, exclude_hms=False)
+    await on.commit()
+
+    [wait] = await _waits(on)
+    assert (wait.reason, wait.hms_code, wait.started_at, wait.ended_at) == (
+        "printer_message",
+        "03008003",
+        dismissed,
+        None,
+    )
+    assert wait.start_approximate is False
+    clock["now"] = T0 + timedelta(minutes=9)
+    await _edges(printer.id, "PAUSE", "RUNNING")
+    [wait] = await _waits(on)
+    assert (wait.ended_at - wait.started_at).total_seconds() == 240
+
+
+@pytest.mark.asyncio
+async def test_a_record_a_person_closes_mid_pause_leaves_the_rest_a_wait(on, printer_factory, clock, monkeypatch):
+    """A person closes a fault's record while the printer still stands paused on the fault: from the
+    moment the record ends the printer waits for a person, the fault's own message the reason, its
+    code as the pause classifier names it (as on the pause edge)."""
+    printer = await printer_factory()
+    fault = _fault("0300100000010001", severity=1)
+    _live(monkeypatch, "PAUSE", [fault])
+    await _edges(
+        printer.id, "RUNNING", "PAUSE", errors=[fault], pause=("hms_other", "Heatbed temperature abnormal", "0300_1000")
+    )
+    [record] = await _records(on)
+
+    closed = T0 + timedelta(minutes=7)
+    await downtime_records.close_by_person(on, record, at=closed, performer=NOBODY)
+    await on.commit()
+
+    [wait] = await _waits(on)
+    assert (wait.reason, wait.hms_code, wait.started_at, wait.ended_at) == (
+        "printer_message",
+        fault.short_code.replace("_", ""),
+        closed,
+        None,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("state", "connected"), [("IDLE", True), ("FINISH", True), ("PAUSE", False)])
+async def test_a_record_ended_with_no_pause_standing_leaves_no_wait(
+    on, printer_factory, clock, monkeypatch, state, connected
+):
+    """Not paused now — or not seen now, the connection down — nothing stands for a person: no wait."""
+    printer = await printer_factory()
+    spaghetti = _print_error(0x03008003, severity=3)
+    _live(monkeypatch, "PAUSE", [spaghetti])
+    await _edges(printer.id, "RUNNING", "PAUSE", errors=[spaghetti], pause=SPAGHETTI)
+    [record] = await _records(on)
+
+    _live(monkeypatch, state, [spaghetti], connected=connected)
+    await downtime_records.close_by_person(on, record, at=None, performer=NOBODY)
+    await on.commit()
+
+    assert await _waits(on) == []
+
+
+@pytest.mark.asyncio
+async def test_dismissing_a_closed_record_opens_no_wait(on, printer_factory, clock, monkeypatch):
+    """A record already over: its dismissal ends nothing, so it leaves no rest to count."""
+    printer = await printer_factory()
+    spaghetti = _print_error(0x03008003, severity=3)
+    _live(monkeypatch, "PAUSE", [spaghetti])
+    await _edges(printer.id, "RUNNING", "PAUSE", errors=[spaghetti], pause=SPAGHETTI)
+    [record] = await _records(on)
+    _live(monkeypatch, "IDLE")
+    await downtime_records.close_by_person(on, record, at=None, performer=NOBODY)
+    await on.commit()
+
+    _live(monkeypatch, "PAUSE", [spaghetti])
+    await downtime_records.mark_not_downtime(on, record, value=True, exclude_hms=False)
+    await on.commit()
+
+    assert await _waits(on) == []

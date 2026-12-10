@@ -198,7 +198,7 @@ async def paused(
     / ``hms_code``, with ``full_codes`` standing): a wait opens — or a downtime record, for the
     printer's own AI detection. ``observed``: not the edge but the first frame after BamDude started —
     the wait's start is approximate, and a record opens only when none is open yet."""
-    from backend.app.services import downtime_waits, hms_catalogue
+    from backend.app.services import downtime_waits
     from backend.app.services.print_usage_journal import active_archive_id
 
     verdict = downtime_waits.pause_reason(reason_code, hms_code, full_codes)
@@ -220,13 +220,7 @@ async def paused(
         return
     reason, code = verdict
     try:
-        # The code in the records' form, and the text of THAT code: a runout found among the standing
-        # codes is not the code the pause classifier named, nor is its label that code's.
-        code = code.replace("_", "").upper() if code else None
-        own = hms_code.replace("_", "").upper() if hms_code else None
-        text = reason_label if code is not None and code == own else None
-        if code is not None and text is None:
-            text = hms_catalogue.describe(hms_catalogue.device_of(printer_id), code, code)
+        code, text = downtime_waits.code_and_text(printer_id, code, hms_code, reason_label)
         async with database.async_session() as db:
             archive_id = await active_archive_id(db, printer_id)
             wait = await downtime_waits.open_wait(
@@ -235,7 +229,7 @@ async def paused(
                 reason=reason,
                 at=at,
                 hms_code=code,
-                hms_text=text[:500] if text else None,
+                hms_text=text,
                 archive_id=archive_id,
                 start_approximate=observed,
             )

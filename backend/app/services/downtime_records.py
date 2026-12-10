@@ -293,6 +293,15 @@ async def _end_wait(db: AsyncSession, printer_id: int, at: datetime) -> None:
     await downtime_waits.close_open(db, printer_id, at=at)
 
 
+async def _rest_is_a_wait(db: AsyncSession, record: DowntimeRecord) -> None:
+    """A person ended this record and the printer may still stand paused: the rest of the pause is a
+    wait from the record's end (``services/downtime_waits``)."""
+    from backend.app.services import downtime_waits
+
+    if record.printer_id is not None:
+        await downtime_waits.rest_of_pause(db, record.printer_id, at=min(record.ended_at, _now()))
+
+
 async def _attach_reminder(db: AsyncSession, record: DowntimeRecord, reminder: Trigger | None) -> None:
     """The reminder as ``record``'s event — once: a code the record carries already adds nothing."""
     if reminder is None:
@@ -367,6 +376,7 @@ async def close_by_person(
     record.hours_at_end = await _hours(db, record.printer_id)
     _stamp(record, performer)
     await db.flush()
+    await _rest_is_a_wait(db, record)
     return record
 
 
@@ -378,6 +388,8 @@ async def mark_not_downtime(db: AsyncSession, record: DowntimeRecord, *, value: 
     if value and record.ended_at is None:
         record.ended_at = max(_now(), record.started_at)
         record.hours_at_end = await _hours(db, record.printer_id)
+        await db.flush()
+        await _rest_is_a_wait(db, record)
     added = None
     if value and exclude_hms:
         code = await db.scalar(
