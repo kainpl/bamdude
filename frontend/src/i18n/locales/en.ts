@@ -3787,7 +3787,8 @@ export default {
       note: 'Note',
       save: 'Record the count',
       saved: 'Inventory {{code}} recorded',
-      stockChanged: 'The stock has changed since the count was opened – the rows show what is there now; count again.',
+      stockChanged: 'The stock has changed since the count was opened – the marked rows show what is there now; count them again.',
+      rowChanged: 'Changed since it was shown',
       wholeUnits: 'What was found of a part installed in a printer is a whole number',
       countedNotNegative: 'A counted quantity cannot be empty or negative',
       priceRequired: 'Give a unit price for what was found of {{name}}',
@@ -3845,6 +3846,8 @@ export default {
       reverseHint: 'A reversal is a new act that undoes this one while what it did is still in the stock; the act itself stays.',
       reverseConfirm: 'Reverse the act',
       reversed: 'Reversal {{code}} recorded',
+      move: 'Move',
+      movedFrom: 'From printer',
     },
     writeOff: {
       title: 'Write off {{name}}',

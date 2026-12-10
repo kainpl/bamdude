@@ -495,7 +495,8 @@ async def test_a_count_against_a_changed_stock_is_refused_whole(db_session):
             note=None,
         )
     assert (refused.value.status, refused.value.code) == (409, "stock_changed")
-    assert refused.value.extra["rows"] == [{"item_id": screws.id, "expected": 9, "actual": 10}]
+    # The shape the frontend reads for every ``stock_changed`` (``ApiError.stockRows``).
+    assert refused.value.extra["rows"] == [{"kind": "spare_part", "id": screws.id, "expected": 9, "current": 10}]
     screws_id, tube_id = screws.id, tube.id
     await db.rollback()
     assert await db.scalar(select(func.count()).select_from(SparePartAct)) == acts_before
@@ -617,3 +618,30 @@ async def test_announce_low_sends_the_event(monkeypatch):
         [spare_parts_stock.LowStock(item_id=1, name="x", remaining=0, min_quantity=1, unit="pcs")]
     )
     await spare_parts_stock.announce_low([])
+
+
+async def test_an_act_says_whether_it_can_be_reversed(db_session):
+    db = db_session
+    grease = await _item(db, installable=False, name="Grease", unit="g")
+    receipt = await _receive(db, grease, 5, 1.0)
+    unchanged = (
+        await spare_parts_stock.inventory(
+            db, [CountLine(grease.id, expected=5, counted=5)], performer=NOBODY, note=None
+        )
+    ).acts[0]
+    await db.commit()
+    receipt_id, unchanged_id = receipt.id, unchanged.id
+
+    assert (await spare_parts_stock.act_detail(db, receipt))["reversible"] is True
+    # An inventory that found nothing has nothing to undo.
+    assert (await spare_parts_stock.act_detail(db, unchanged))["reversible"] is False
+    with pytest.raises(StockRefusal) as refused:
+        await spare_parts_stock.reverse(db, unchanged_id, performer=NOBODY, note=None)
+    assert (refused.value.status, refused.value.code) == (409, "act_not_reversible")
+    await db.rollback()
+
+    reversal = (await spare_parts_stock.reverse(db, receipt_id, performer=NOBODY, note="typo")).acts[0]
+    await db.commit()
+    reversal_id = reversal.id
+    assert (await spare_parts_stock.act_detail(db, await db.get(SparePartAct, receipt_id)))["reversible"] is False
+    assert (await spare_parts_stock.act_detail(db, await db.get(SparePartAct, reversal_id)))["reversible"] is False

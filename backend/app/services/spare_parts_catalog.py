@@ -200,8 +200,18 @@ async def edit_group(
         group.unit = _collapse(unit) or "pcs"
     if installable is not UNSET and bool(installable) != group.installable:
         # A part counted by instances cannot become one counted by quantity, nor the other way.
+        # Decided under the stock's lock, so a receipt in flight ends first and its parts keep the
+        # kind they came in as: SQLite's write lock, the group's items on PostgreSQL.
+        from backend.app.core.database import take_write_lock
         from backend.app.services.spare_parts_stock import group_has_stock
 
+        await take_write_lock(db, SparePartGroup.__table__, group.id)
+        await db.execute(
+            select(SparePartItem.id)
+            .where(SparePartItem.group_id == group.id)
+            .order_by(SparePartItem.id)
+            .with_for_update()
+        )
         if await group_has_stock(db, group.id):
             raise CatalogRefusal(409, "group_has_stock", "This group has parts in the stock; its kind cannot change")
         group.installable = bool(installable)

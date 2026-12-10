@@ -2,8 +2,11 @@
  * An inventory of the items listed: what is in stock now beside what was counted. A consumable is
  * counted by quantity; for a part installed in a printer the person ticks the parts that are
  * missing and says how many were found beyond the books. What was found takes a unit price, the
- * last receipt's by default. What the dialog showed is sent as `expected`: a stock that moved
- * since refuses the count (409 `stock_changed`), and the dialog reads the stock again and says so.
+ * last receipt's by default. What the dialog showed is sent as `expected`: it is what the dialog
+ * read when it opened, and nothing reads it again behind the person's count. A stock that moved
+ * since refuses the count (409 `stock_changed`); the dialog reads anew only the rows the server
+ * names, starts those over and marks them, and says so — the other rows keep what was counted.
+ * A count starts from the exact stock, so a row left as it is records no difference.
  */
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
@@ -27,7 +30,7 @@ interface Count {
 
 function freshCount(stock: SparePartItemStock): Count {
   return {
-    counted: formatQuantity(stock.new),
+    counted: String(stock.new),
     missing: [],
     surplus: '0',
     price: stock.last_receipt_price != null ? String(stock.last_receipt_price) : '',
@@ -40,6 +43,18 @@ function foundCount(stock: SparePartItemStock, count: Count): number {
   return Math.max(0, Number(count.counted) - stock.new);
 }
 
+/** The stock as the count read it — its own key, outside `['spare-parts']`, so no write elsewhere
+ *  reads it again; gone when the dialog closes, so the next count reads it fresh. */
+const countKey = (itemId: number) => ['inventory-count', itemId] as const;
+const countQuery = (itemId: number) => ({
+  queryKey: countKey(itemId),
+  queryFn: () => api.getSparePartItemStock(itemId),
+  staleTime: Infinity,
+  gcTime: 0,
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
+});
+
 export function InventoryModal({ rows, onClose }: { rows: SparePartStockRow[]; onClose: () => void }) {
   const { t } = useTranslation();
   const { showToast } = useToast();
@@ -48,19 +63,14 @@ export function InventoryModal({ rows, onClose }: { rows: SparePartStockRow[]; o
   const [counts, setCounts] = useState<Record<number, Count>>({});
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [changed, setChanged] = useState(false);
+  const [changed, setChanged] = useState<number[]>([]);
 
-  const stocks = useQueries({
-    queries: itemIds.map((itemId) => ({
-      queryKey: ['spare-parts', 'item-stock', itemId],
-      queryFn: () => api.getSparePartItemStock(itemId),
-    })),
-  });
+  const stocks = useQueries({ queries: itemIds.map(countQuery) });
   const loaded = stocks.map((query) => query.data).filter((stock): stock is SparePartItemStock => !!stock);
   const ready = loaded.length === itemIds.length;
 
   // An item's count starts from what the stock says until the person changes it, and again once
-  // the stock was read anew.
+  // its stock was read anew.
   const countOf = (stock: SparePartItemStock): Count => counts[stock.item.id] ?? freshCount(stock);
   const change = (stock: SparePartItemStock, patch: Partial<Count>) =>
     setCounts((current) => ({ ...current, [stock.item.id]: { ...(current[stock.item.id] ?? freshCount(stock)), ...patch } }));
@@ -86,10 +96,13 @@ export function InventoryModal({ rows, onClose }: { rows: SparePartStockRow[]; o
     },
     onError: async (e: Error) => {
       if (e instanceof ApiError && e.code === 'stock_changed') {
-        // The dialog showed something else: read the stock again and start the count over.
-        await queryClient.invalidateQueries({ queryKey: ['spare-parts'] });
-        setCounts({});
-        setChanged(true);
+        // The rows the server names showed something else: read those again and count them over.
+        const named = (e.stockRows ?? []).filter((row) => row.kind === 'spare_part').map((row) => row.id);
+        const again = named.length ? named.filter((id) => itemIds.includes(id)) : itemIds;
+        await Promise.all(again.map((itemId) => queryClient.fetchQuery({ ...countQuery(itemId), staleTime: 0 })));
+        void queryClient.invalidateQueries({ queryKey: ['spare-parts'] });
+        setCounts((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !again.includes(Number(id)))));
+        setChanged(again);
         setError(null);
         return;
       }
@@ -120,14 +133,14 @@ export function InventoryModal({ rows, onClose }: { rows: SparePartStockRow[]; o
       }
     }
     setError(null);
-    setChanged(false);
+    setChanged([]);
     save.mutate();
   };
 
   return (
     <Modal title={t('spareParts.inventory.title')} icon={<ClipboardCheck className="w-5 h-5 text-bambu-green" />} onClose={onClose} size="3xl">
       <form className="space-y-4" onSubmit={submit} noValidate>
-        {changed && (
+        {changed.length > 0 && (
           <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
             {t('spareParts.inventory.stockChanged')}
           </p>
@@ -150,6 +163,9 @@ export function InventoryModal({ rows, onClose }: { rows: SparePartStockRow[]; o
                           ? t('spareParts.inventory.inStockInstallable', { new: formatQuantity(stock.new), used: stock.used })
                           : t('spareParts.inventory.inStock', { quantity: formatQuantity(stock.new), unit: stock.item.unit })}
                       </p>
+                      {changed.includes(stock.item.id) && (
+                        <p className="text-xs text-amber-600 dark:text-amber-400">{t('spareParts.inventory.rowChanged')}</p>
+                      )}
                     </div>
                     {itemIds.length > 1 && (
                       <button

@@ -405,8 +405,9 @@ async def msg_set_hours(message: Message, state: FSMContext, tg_chat: TelegramCh
         if not printer:
             await state.clear()
             return
-        runtime_hours = (printer.runtime_seconds or 0) / 3600.0
-        printer.print_hours_offset = max(0, new_hours - runtime_hours)
+        from backend.app.services import printer_hours
+
+        await printer_hours.set_total(db, printer, new_hours)
         await db.commit()
 
     await state.clear()

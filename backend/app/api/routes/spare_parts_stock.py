@@ -30,7 +30,7 @@ from backend.app.core.auth import (
 )
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
-from backend.app.core.printer_scope import Scope, allows, request_printer_scope
+from backend.app.core.printer_scope import Scope, request_printer_scope
 from backend.app.models.spare_parts import SparePartItem
 from backend.app.models.spare_parts_stock import ACT_KINDS, SparePartAct, SparePartInstallation, SparePartInstance
 from backend.app.models.user import User
@@ -129,9 +129,10 @@ def _destination(data: DestinationIn) -> Destination:
 
 
 async def _visible_act(db: AsyncSession, request: Request, act_id: int) -> SparePartAct:
-    """The act, or the 404 an act of a printer outside the caller's scope reads as."""
+    """The act, or the 404 an act of a printer outside the caller's scope reads as — a deleted
+    printer's act included (:func:`stock.act_in_scope`)."""
     act = await db.get(SparePartAct, act_id)
-    if act is None or not allows(_scope(request), act.printer_id):
+    if act is None or not stock.act_in_scope(_scope(request), act):
         raise HTTPException(status_code=404, detail=_ACT_NOT_FOUND)
     return act
 
@@ -347,8 +348,10 @@ async def reverse(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = RequirePermission(Permission.SPARE_PARTS_MANAGE),
 ):
-    """A reversal act undoing ``act_id`` while its effect is still there (409 once it has moved on)."""
+    """A reversal act undoing ``act_id`` while its effect is still there (409 once it has moved on).
+    An act of a downtime record changes the record's parts and cost: ``maintenance:update`` too."""
     act = await _visible_act(db, request, act_id)
+    await _record_right(request, db, current_user, act.downtime_record_id)
     return await _write(
         db, stock.reverse(db, act.id, performer=await _performer(request, db, current_user), note=data.note)
     )

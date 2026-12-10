@@ -1275,6 +1275,7 @@
   "The order's stock changed while this was being saved – try again": "Запаси замовлення змінилися, поки зміну зберігали – спробуйте ще раз",
   "The overlay-branding folder in the data directory cannot be written; check its permissions": "Не вдалося записати в теку overlay-branding у каталозі даних; перевірте права доступу до неї",
   "The part name is too long": "Назва деталі задовга",
+  "The part this installation replaced has been moved since; correct it with a new act": "Запчастину, яку замінило це встановлення, відтоді переміщено; виправте новим актом",
   "The part thumbnail worker could not prove its last attempt ended. Restart BamDude, then restore.": "Воркер мініатюр деталей не зміг довести, що його остання спроба завершилася. Перезапустіть BamDude, потім відновлюйте.",
   "The parts do not match the assembled project": "Деталі не відповідають зібраному проєкту",
   "The photo may have at most {} pixels": "Фото може мати щонайбільше {} пікселів",

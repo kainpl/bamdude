@@ -2,7 +2,9 @@
  * One act of the stock, as the server keeps it: when, who, for which printer and downtime record,
  * its lines (item, part, batch, signed quantity and money) and the act it reverses or that
  * reversed it. An act is never edited: a person who may manage the stock reverses it, with a note,
- * while the server still finds its effect there; a kind that cannot be reversed offers nothing.
+ * while the server still finds its effect there (`reversible`); otherwise nothing is offered. A
+ * move reads as one, with the printer the part came from. A reversal changes the stock and the
+ * downtime record the act belongs to: both are read again.
  */
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -18,7 +20,7 @@ import { formatDateOnly, formatDateTime } from '../../utils/date';
 import { Button } from '../Button';
 import { Modal } from '../Modal';
 import { DOWNTIME_FIELD } from '../downtime/causes';
-import { formatQuantity, REVERSIBLE_ACT_KINDS } from './stockFormat';
+import { actKindLabel, formatQuantity } from './stockFormat';
 
 export function ActModal({ actId, onClose }: { actId: number; onClose: () => void }) {
   const { t } = useTranslation();
@@ -44,6 +46,7 @@ export function ActModal({ actId, onClose }: { actId: number; onClose: () => voi
     mutationFn: () => api.reverseSparePartAct(shownId, note.trim() || null),
     onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: ['spare-parts'] });
+      void queryClient.invalidateQueries({ queryKey: ['downtime'] });
       showToast(t('spareParts.act.reversed', { code: result.acts[0].code }), 'success');
       onClose();
     },
@@ -57,12 +60,11 @@ export function ActModal({ actId, onClose }: { actId: number; onClose: () => voi
     setError(null);
   };
 
-  const canReverse =
-    !!act && hasPermission('spare_parts:manage') && REVERSIBLE_ACT_KINDS.has(act.kind) && act.reversed_by_id === null;
+  const canReverse = !!act && hasPermission('spare_parts:manage') && act.reversible;
 
   return (
     <Modal
-      title={act ? `${act.code} · ${t(`spareParts.actKind.${act.kind}`)}` : t('spareParts.act.title')}
+      title={act ? `${act.code} · ${actKindLabel(act, t)}` : t('spareParts.act.title')}
       icon={<FileText className="w-5 h-5 text-bambu-green" />}
       onClose={onClose}
       size="3xl"
@@ -80,6 +82,12 @@ export function ActModal({ actId, onClose }: { actId: number; onClose: () => voi
               <dt className="text-xs text-bambu-gray">{t('spareParts.act.who')}</dt>
               <dd className="text-white">{act.created_by_name ?? '–'}</dd>
             </div>
+            {act.moved_from && (
+              <div>
+                <dt className="text-xs text-bambu-gray">{t('spareParts.act.movedFrom')}</dt>
+                <dd className="text-white">{act.moved_from}</dd>
+              </div>
+            )}
             {act.printer_name && (
               <div>
                 <dt className="text-xs text-bambu-gray">{t('spareParts.act.printer')}</dt>

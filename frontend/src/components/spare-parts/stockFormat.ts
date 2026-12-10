@@ -4,17 +4,13 @@
  * for a date field. The figures themselves are the server's; nothing here adds them up.
  */
 import type { TFunction } from 'i18next';
-import type { SparePartActKind } from '../../api/client';
+import type { SparePartAct, SparePartActKind } from '../../api/client';
 
-/** The kinds of act a reversal can undo — the server's rule; another kind is corrected by a new act. */
-export const REVERSIBLE_ACT_KINDS: ReadonlySet<SparePartActKind> = new Set([
-  'receipt',
-  'install',
-  'repair',
-  'issue',
-  'loss',
-  'inventory',
-]);
+/** An act's kind as it reads: a move (a part put on from another printer) says so. Whether an act
+ *  can be reversed is the server's to say (`reversible` on the act), never a list here. */
+export function actKindLabel(act: Pick<SparePartAct, 'kind' | 'moved_from'>, t: TFunction): string {
+  return act.kind === 'install' && act.moved_from ? t('spareParts.act.move') : t(`spareParts.actKind.${act.kind}`);
+}
 
 export const ACT_KINDS: readonly SparePartActKind[] = [
   'receipt',

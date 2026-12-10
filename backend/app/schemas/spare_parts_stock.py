@@ -102,7 +102,8 @@ class BeforeTrackingIn(BaseModel):
 
     printer_id: int
     item_id: int
-    installed_at: datetime
+    #: None: today, at the server's now.
+    installed_at: datetime | None = None
     hours_at_install: float | None = Field(default=None, ge=0)
     prior_hours: float = Field(default=0, ge=0, le=1_000_000)
     place: str | None = Field(default=None, max_length=120)

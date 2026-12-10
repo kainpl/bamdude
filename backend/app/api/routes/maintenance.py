@@ -1377,8 +1377,10 @@ async def set_printer_hours(
     # Get current runtime hours
     runtime_hours = (printer.runtime_seconds or 0) / 3600.0
 
-    # Calculate needed offset
-    printer.print_hours_offset = max(0, total_hours - runtime_hours)
+    # The offset that brings the runtime to the total; the parts on the printer keep their hours.
+    from backend.app.services import printer_hours
+
+    await printer_hours.set_total(db, printer, total_hours)
 
     await db.commit()
 

@@ -1,7 +1,8 @@
 /**
  * A part that was on the printer before BamDude tracked it: no batch and no price, just the part
  * as it is — the day it went on, the printer's hours then (today's by default), the hours it had
- * worked before that, its place and the farm's own label.
+ * worked before that, its place and the farm's own label. Today is sent as no moment: the server
+ * takes its own now, so a computer whose clock runs ahead is not refused for a future date.
  */
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -47,7 +48,7 @@ export function BeforeTrackingModal({
       api.installSparePartBeforeTracking({
         printer_id: printerId,
         item_id: item!.id,
-        installed_at: dayMoment(day) ?? new Date().toISOString(),
+        installed_at: dayMoment(day),
         hours_at_install: hoursAt.trim() ? Number(hoursAt) : null,
         prior_hours: Number(prior) || 0,
         place: place.trim() || null,

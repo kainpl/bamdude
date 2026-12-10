@@ -16,7 +16,7 @@ import { Card, CardContent } from '../Card';
 import { PaginationBar } from '../PaginationBar';
 import { Select } from '../Select';
 import { ActModal } from './ActModal';
-import { ACT_KINDS, dayAfter, dayStart } from './stockFormat';
+import { ACT_KINDS, actKindLabel, dayAfter, dayStart } from './stockFormat';
 
 const DEBOUNCE_MS = 250;
 const PER_PAGE_OPTIONS = [25, 50, 100, 200];
@@ -122,7 +122,7 @@ export function ActsJournal({ itemId }: { itemId?: number }) {
                       {act.item_names.length > 0 && <p className="text-xs text-bambu-gray">{act.item_names.join(', ')}</p>}
                     </td>
                     <td className="px-4 py-3 text-bambu-gray">
-                      {t(`spareParts.actKind.${act.kind}`)}
+                      {actKindLabel(act, t)}
                       {act.reversed_by_code && (
                         <span className="ml-1 text-xs text-amber-400">{t('spareParts.acts.reversedBy', { code: act.reversed_by_code })}</span>
                       )}

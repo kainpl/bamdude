@@ -14,7 +14,8 @@ The catalog of m287 gets a stock. Its tables:
   or retired, with the hours it had before tracking; no batch means installed before tracking.
 - ``spare_part_installations`` — an instance on a printer, from install to removal, with the
   printer's hours at both ends; at most one current per instance
-  (``ix_spare_part_installations_one_current``).
+  (``ix_spare_part_installations_one_current``); ``replaced_installation_id`` names the
+  installation it took the place of, so a reversal of the install can put that one back.
 - ``spare_part_act_lines`` — what an act moved: a signed quantity of new or used stock, and the
   signed change of the stock's value as ``amount``. Money is that signed amount, not a price
   copied around: a receipt adds its value, a write-off takes the batch's price out, a new
@@ -97,7 +98,8 @@ async def upgrade(conn):
             hours_at_removal {real},
             removal_code VARCHAR(32),
             removal_reason VARCHAR(500),
-            removal_act_id INTEGER REFERENCES spare_part_acts(id)
+            removal_act_id INTEGER REFERENCES spare_part_acts(id),
+            replaced_installation_id INTEGER REFERENCES spare_part_installations(id)
             """,
         ),
         (
@@ -130,6 +132,11 @@ async def upgrade(conn):
         "CREATE INDEX IF NOT EXISTS ix_spare_part_act_lines_item_id ON spare_part_act_lines (item_id)",
     ):
         await conn.exec_driver_sql(ddl)
+
+    # A database that ran this migration before the column was added to it (never released).
+    await add_column(
+        conn, "spare_part_installations", "replaced_installation_id INTEGER REFERENCES spare_part_installations(id)"
+    )
 
     if await table_exists(conn, "spare_part_items"):
         await add_column(conn, "spare_part_items", f"stock_new {real} NOT NULL DEFAULT 0")

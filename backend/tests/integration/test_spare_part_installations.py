@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from backend.app.models.downtime import DowntimeRecord
 from backend.app.models.printer import Printer
@@ -435,3 +435,193 @@ async def test_deleting_a_record_keeps_its_acts_and_cost(db_session, printer_fac
     assert line.amount == -450.0
     [installation] = await _current(db, printer.id)
     assert installation.downtime_record_id is None
+
+
+async def _replace(db, printer, item, destination: Destination, *, place="Left hotend"):
+    [old] = await _current(db, printer.id)
+    result = await _install(db, printer, item, place=place, replace=(old.id, destination))
+    return old, result.acts[-1]
+
+
+async def test_reversing_an_install_puts_the_replaced_part_back(db_session, printer_factory):
+    db = db_session
+    printer = await printer_factory(name="X1C")
+    other = await printer_factory(name="P1S")
+    await _set_hours(db, printer, 10)
+    await _set_hours(db, other, 70)
+    item = await _hotend(db)
+    await _receive(db, item, 4, 450.0)
+    await _install(db, printer, item, place="Left hotend")
+    await _set_hours(db, printer, 30)
+
+    for destination in (
+        Destination(kind="stock", shelf_location="B2", reason="worn"),
+        Destination(kind="retired", reason="cracked"),
+        Destination(kind="printer", printer_id=other.id, place="Spare", reason="swap"),
+    ):
+        old, install = await _replace(db, printer, item, destination)
+        reversal = (await spare_parts_stock.reverse(db, install.id, performer=NOBODY, note="wrong hotend")).acts[0]
+        await db.commit()
+
+        [back] = await _current(db, printer.id)
+        # The replacement never happened: the old part's own installation is current again, at its
+        # place and since its day, and its hours run on without a gap.
+        assert (back.id, back.instance_id, back.place, back.hours_at_install) == (
+            old.id,
+            old.instance_id,
+            "Left hotend",
+            10,
+        )
+        assert (back.removed_at, back.hours_at_removal, back.removal_code, back.removal_act_id) == (
+            None,
+            None,
+            None,
+            None,
+        )
+        assert (await db.get(SparePartInstance, old.instance_id)).state == "installed"
+        assert await _current(db, other.id) == []
+        assert (await spare_parts_stock.instance_hours(db, [old.instance_id]))[old.instance_id] == 20
+        lines = await _lines(db, reversal.id)
+        assert old.instance_id in {line.instance_id for line in lines}
+
+    await db.refresh(item)
+    # The three new hotends went back to the shelf; the first one is on the printer again.
+    assert (item.stock_new, item.stock_used) == (3, 0)
+
+
+async def test_an_install_whose_replaced_part_moved_on_cannot_be_reversed(db_session, printer_factory):
+    db = db_session
+    printer = await printer_factory(name="X1C")
+    other = await printer_factory(name="P1S")
+    item = await _hotend(db)
+    await _receive(db, item, 2, 450.0)
+    await _install(db, printer, item, place="Left hotend")
+    old, install = await _replace(db, printer, item, Destination(kind="stock", reason="worn"))
+    # The replaced part went on another printer since.
+    await _install(db, other, item, instance_id=old.instance_id)
+
+    with pytest.raises(StockRefusal) as refused:
+        await spare_parts_stock.reverse(db, install.id, performer=NOBODY, note=None)
+
+    assert (refused.value.status, refused.value.code) == (409, "act_effect_changed")
+    await db.rollback()
+    assert (await db.scalar(select(func.count()).select_from(SparePartAct).where(SparePartAct.kind == "reversal"))) == 0
+
+
+async def test_editing_the_printer_hours_leaves_the_parts_hours_alone(async_client, db_session, printer_factory):
+    db = db_session
+    printer = await printer_factory(name="X1C")
+    await _set_hours(db, printer, 100)
+    item = await _hotend(db)
+    await _receive(db, item, 2, 450.0)
+    await _install(db, printer, item, place="Left")
+    await _set_hours(db, printer, 110)  # it ran 10 hours
+    printer_id = printer.id
+
+    # The maintenance page sets the printer's total from its screen; then a printer edit lowers it.
+    response = await async_client.patch(f"/api/v1/maintenance/printers/{printer_id}/hours?total_hours=1610")
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    [view] = await spare_parts_stock.installations(db, scope=None, printer_id=printer_id)
+    assert view.hours_here == 10
+
+    response = await async_client.patch(f"/api/v1/printers/{printer_id}", json={"print_hours_offset": 0})
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    [view] = await spare_parts_stock.installations(db, scope=None, printer_id=printer_id)
+    assert view.hours_here == 10
+
+
+async def test_forget_printer_reads_the_installations_again_under_the_lock(db_session, printer_factory, monkeypatch):
+    db = db_session
+    printer = await printer_factory(name="X1C")
+    other = await printer_factory(name="P1S")
+    item = await _hotend(db)
+    await _receive(db, item, 1, 450.0)
+    await _install(db, printer, item, place="Left")
+    [installation] = await _current(db, printer.id)
+    instance_id = installation.instance_id
+
+    original = spare_parts_stock._lock
+
+    async def moved_meanwhile(session, *args, **kwargs):
+        # Another person moved the part to another printer between the first read and the locks.
+        monkeypatch.setattr(spare_parts_stock, "_lock", original)
+        await spare_parts_stock.remove(
+            session, installation.id, Destination(kind="printer", printer_id=other.id, reason="swap"), performer=NOBODY
+        )
+        return await original(session, *args, **kwargs)
+
+    monkeypatch.setattr(spare_parts_stock, "_lock", moved_meanwhile)
+    await spare_parts_stock.forget_printer(db, printer.id, at=datetime.now(timezone.utc), performer=NOBODY)
+    await db.commit()
+
+    assert (await db.get(SparePartInstance, instance_id)).state == "installed"
+    [on_other] = await _current(db, other.id)
+    assert on_other.instance_id == instance_id
+    await db.refresh(installation)
+    assert installation.removal_code is None
+
+
+async def test_a_used_part_keeps_its_shelf_place_through_an_install_and_its_reversal(db_session, printer_factory):
+    db = db_session
+    printer = await printer_factory(name="X1C")
+    item = await _hotend(db)
+    await _receive(db, item, 1, 450.0)
+    await _install(db, printer, item)
+    [installation] = await _current(db, printer.id)
+    await spare_parts_stock.remove(
+        db, installation.id, Destination(kind="stock", reason="spare", shelf_location="B2"), performer=NOBODY
+    )
+    await db.commit()
+    act = (await _install(db, printer, item, instance_id=installation.instance_id)).acts[0]
+
+    await spare_parts_stock.reverse(db, act.id, performer=NOBODY, note="not this one")
+    await db.commit()
+
+    instance = await db.get(SparePartInstance, installation.instance_id)
+    assert (instance.state, instance.shelf_location) == ("used", "B2")
+
+
+async def test_a_part_installed_before_tracking_today_takes_the_servers_now(db_session, printer_factory):
+    db = db_session
+    printer = await printer_factory(name="X1C")
+    item = await _hotend(db)
+
+    act = (
+        await spare_parts_stock.install_before_tracking(
+            db,
+            printer_id=printer.id,
+            item_id=item.id,
+            installed_at=None,
+            hours_at_install=None,
+            place=None,
+            label=None,
+            performer=NOBODY,
+        )
+    ).acts[0]
+    await db.commit()
+
+    assert abs((datetime.now(timezone.utc).replace(tzinfo=None) - act.occurred_at).total_seconds()) < 60
+
+
+async def test_a_move_reads_as_an_installation_from_the_other_printer(db_session, printer_factory):
+    db = db_session
+    printer = await printer_factory(name="X1C")
+    other = await printer_factory(name="P1S")
+    item = await _hotend(db)
+    await _receive(db, item, 1, 450.0)
+    install = (await _install(db, printer, item)).acts[0]
+    [installation] = await _current(db, printer.id)
+    move = (
+        await spare_parts_stock.remove(
+            db, installation.id, Destination(kind="printer", printer_id=other.id, reason="swap"), performer=NOBODY
+        )
+    ).acts[0]
+    await db.commit()
+
+    moved = await spare_parts_stock.act_detail(db, move)
+    installed = await spare_parts_stock.act_detail(db, install)
+
+    assert (moved["moved_from"], moved["reversible"]) == ("X1C", False)
+    assert (installed["moved_from"], installed["reversible"]) == (None, False)  # its part moved on

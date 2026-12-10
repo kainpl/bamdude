@@ -129,6 +129,10 @@ class SparePartInstallation(Base):
     removal_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     removal_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     removal_act_id: Mapped[int | None] = mapped_column(ForeignKey("spare_part_acts.id"), nullable=True)
+    #: The installation this one took the place of — a reversal of this install puts it back.
+    replaced_installation_id: Mapped[int | None] = mapped_column(
+        ForeignKey("spare_part_installations.id"), nullable=True
+    )
 
 
 class SparePartActLine(Base):

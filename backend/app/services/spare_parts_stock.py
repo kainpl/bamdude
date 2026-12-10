@@ -11,9 +11,15 @@ value, a write-off takes each batch's price out, a new instance's price leaves t
 when it is installed, and a used one carries none. The stock's value and a repair's cost are
 sums of lines.
 
-Locks: items, then batches, then instances, each ascending, before the first write. The item's
-counters (``stock_new``, ``stock_used``) are recomputed from the rows by :func:`_recount`, never
-incremented. Every writer flushes; the caller commits.
+Locks: SQLite's write lock first (:func:`_serialise` — SQLite emits no ``FOR UPDATE``, so the
+database's one writer is the lock), then the printers whose parts move, then items, then batches,
+then instances, each ascending, before the first write. The item's counters (``stock_new``,
+``stock_used``) are recomputed from the rows by :func:`_recount`, never incremented. Every writer
+flushes; the caller commits.
+
+A printer's hours are its runtime plus an offset a person sets; an edit of the offset moves the
+frame of the printer's hours, not the time a part ran, so the hours at install of the parts on it
+move with the edit (:func:`follow_hours_edit`, owner 2026-12-10).
 """
 
 from __future__ import annotations
@@ -30,6 +36,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core import printer_scope
+from backend.app.core.database import take_write_lock
 from backend.app.models.downtime import DowntimeRecord
 from backend.app.models.finished_stock import utcnow
 from backend.app.models.printer import Printer
@@ -159,8 +166,29 @@ def _whole(quantity: float) -> bool:
 # -- locks and counters ---------------------------------------------------------------
 
 
+async def _serialise(db: AsyncSession) -> None:
+    """SQLite: the first statement of every writer takes the database's write lock.
+
+    SQLite emits no ``FOR UPDATE`` and pysqlite opens a transaction only at the first write, so two
+    writers each read the stock before either wrote: two write-offs of the last unit both passed,
+    one part was issued twice, the last new part was installed twice. A no-op UPDATE takes SQLite's
+    single write lock here — the second writer waits at this line, then reads what the first
+    committed. It also puts a later SAVEPOINT inside the transaction: taken outside one, SQLite
+    commits it on RELEASE. PostgreSQL: nothing; the row locks of :func:`_lock` are the lock."""
+    await take_write_lock(db, SparePartItem.__table__, 0)
+
+
+async def _lock_printers(db: AsyncSession, printer_ids: Iterable[int | None]) -> None:
+    """The printers whose parts move, ascending, before the items: an edit of a printer's hours
+    and a part put on or taken off it come one after the other (:func:`follow_hours_edit`)."""
+    ids = sorted({printer_id for printer_id in printer_ids if printer_id is not None})
+    if ids:
+        await db.execute(select(Printer.id).where(Printer.id.in_(ids)).order_by(Printer.id).with_for_update())
+
+
 async def _locked(db: AsyncSession, model, ids: list[int]) -> dict[int, object]:
-    """Rows of ``model`` locked in ascending id order, fresh from the database."""
+    """Rows of ``model`` locked in ascending id order, fresh from the database (on SQLite the
+    write lock :func:`_serialise` took is the lock)."""
     if not ids:
         return {}
     rows = await db.execute(
@@ -349,7 +377,9 @@ async def _groups_of(db: AsyncSession, items: Iterable[SparePartItem]) -> dict[i
     group_ids = sorted({item.group_id for item in items})
     if not group_ids:
         return {}
-    rows = await db.execute(select(SparePartGroup).where(SparePartGroup.id.in_(group_ids)))
+    rows = await db.execute(
+        select(SparePartGroup).where(SparePartGroup.id.in_(group_ids)).execution_options(populate_existing=True)
+    )
     return {group.id: group for group in rows.scalars().all()}
 
 
@@ -389,6 +419,7 @@ async def receive(
             raise StockRefusal(422, None, "A unit price cannot be negative")
         checked.append((line.item_id, _q(quantity), _money(price)))
 
+    await _serialise(db)
     items, _batches, _instances = await _lock(db, [item_id for item_id, _q_, _p in checked])
     groups = await _groups_of(db, items.values())
     for item_id, quantity, _price in checked:
@@ -460,6 +491,7 @@ async def write_off(
         raise StockRefusal(422, "recipient_required", "Say to whom the parts are issued")
     if kind in ("issue", "loss") and not (note or "").strip():
         raise StockRefusal(422, "note_required", "Say why the parts are written off")
+    await _serialise(db)
     printer_id = await _record_printer(db, downtime_record_id, printer_id)
 
     named = [instance_id for line in lines for instance_id in line.instance_ids]
@@ -590,6 +622,7 @@ async def inventory(db: AsyncSession, lines: list[CountLine], *, performer: Perf
     named = [instance_id for line in lines for instance_id in line.missing_instance_ids]
     if len(named) != len(set(named)):
         raise StockRefusal(422, None, "A part is named twice")
+    await _serialise(db)
     instance_batches = (
         list(
             (
@@ -619,7 +652,7 @@ async def inventory(db: AsyncSession, lines: list[CountLine], *, performer: Perf
         item = items[line.item_id]
         actual = _q((item.stock_new or 0) + (item.stock_used or 0))
         if line.expected is not None and _q(_number(line.expected)) != actual:
-            stale.append({"item_id": item.id, "expected": _q(line.expected), "actual": actual})
+            stale.append({"kind": "spare_part", "id": item.id, "expected": _q(line.expected), "current": actual})
     if stale:
         raise StockRefusal(409, "stock_changed", "The stock has changed since it was shown; count again", rows=stale)
 
@@ -723,30 +756,68 @@ async def _act_lines(db: AsyncSession, act_id: int) -> list[SparePartActLine]:
     return list(rows.scalars().all())
 
 
-async def reverse(db: AsyncSession, act_id: int, *, performer: Performer, note: str | None) -> ActResult:
-    """A reversal act mirroring ``act_id``'s lines, while its effect is still there to undo."""
-    act = await db.get(SparePartAct, act_id)
-    if act is None:
-        raise StockRefusal(404, None, "Act not found")
+@dataclass
+class _ReversalPlan:
+    """What a reversal of an act would undo, read from the rows as they are now."""
+
+    lines: list[SparePartActLine]
+    #: The batches the act brought in (a receipt, an inventory's surplus): they go whole.
+    brought: set[int]
+    batch_ids: set[int]
+    instance_ids: set[int]
+    item_ids: set[int]
+    printer_ids: set[int]
+    #: An install: the part's installation the act made.
+    installation: SparePartInstallation | None = None
+    #: The installation that install took the place of, its removal line, and where the replaced
+    #: part went if onto another printer — a reversal puts it back.
+    replaced: SparePartInstallation | None = None
+    replaced_line: SparePartActLine | None = None
+    moved_to: SparePartInstallation | None = None
+
+
+async def _reversal_plan(db: AsyncSession, act: SparePartAct) -> _ReversalPlan:
+    """The act's reversal, or the refusal it meets: the one rule :func:`reverse` writes by and
+    :func:`act_detail` shows (``reversible``)."""
     if act.kind in _NOT_REVERSIBLE or act.kind not in _REVERSIBLE_HERE:
         raise StockRefusal(409, "act_not_reversible", "This act cannot be reversed; correct it with a new act")
     if await db.scalar(select(exists().where(SparePartAct.reverses_act_id == act.id))):
         raise StockRefusal(409, "act_already_reversed", "This act has been reversed already")
     lines = await _act_lines(db, act.id)
+    if not lines:
+        # An inventory that found the stock as it was: it moved nothing to undo.
+        raise StockRefusal(409, "act_not_reversible", "This act cannot be reversed; correct it with a new act")
     batch_ids = {line.batch_id for line in lines if line.batch_id is not None}
     instance_ids = {line.instance_id for line in lines if line.instance_id is not None}
-    # The batches this act brought in (a receipt, an inventory's surplus) go whole, with their instances.
+    item_ids = {line.item_id for line in lines}
     brought = set((await db.execute(select(SparePartBatch.id).where(SparePartBatch.act_id == act.id))).scalars())
-    if brought:
-        instance_ids |= set(
-            (await db.execute(select(SparePartInstance.id).where(SparePartInstance.batch_id.in_(brought)))).scalars()
+    fresh = {"populate_existing": True}
+    brought_batches = (
+        list(
+            (
+                await db.execute(
+                    select(SparePartBatch).where(SparePartBatch.id.in_(brought)).execution_options(**fresh)
+                )
+            ).scalars()
         )
-    items, batches, instances = await _lock(db, [line.item_id for line in lines], batch_ids, instance_ids)
-
-    for batch_id in sorted(brought):
-        batch = batches[batch_id]
+        if brought
+        else []
+    )
+    brought_instances = (
+        list(
+            (
+                await db.execute(
+                    select(SparePartInstance).where(SparePartInstance.batch_id.in_(brought)).execution_options(**fresh)
+                )
+            ).scalars()
+        )
+        if brought
+        else []
+    )
+    instance_ids |= {instance.id for instance in brought_instances}
+    for batch in brought_batches:
         used = _q(batch.quantity_received - batch.quantity_remaining)
-        moved = [i for i in instances.values() if i.batch_id == batch.id and i.state != "new"]
+        moved = [i for i in brought_instances if i.batch_id == batch.id and i.state != "new"]
         if used > 0 or moved:
             raise StockRefusal(
                 409,
@@ -754,18 +825,99 @@ async def reverse(db: AsyncSession, act_id: int, *, performer: Performer, note: 
                 "Part of what this act brought in has been used since; correct it with a new act",
                 used=used or float(len(moved)),
             )
-    installation = None
-    if act.kind == "install":
-        # Undone only while the part is still where this act put it, and it came from the stock.
-        installation = await db.scalar(
-            select(SparePartInstallation).where(SparePartInstallation.install_act_id == act.id)
+    plan = _ReversalPlan(
+        lines=lines,
+        brought=brought,
+        batch_ids=batch_ids,
+        instance_ids=instance_ids,
+        item_ids=item_ids,
+        printer_ids={act.printer_id} if act.printer_id is not None else set(),
+    )
+    if act.kind != "install":
+        return plan
+
+    # Undone only while the part is still where this act put it, and it came from the stock.
+    installation = await db.scalar(
+        select(SparePartInstallation).where(SparePartInstallation.install_act_id == act.id).execution_options(**fresh)
+    )
+    if installation is None or installation.removed_at is not None or any(line.condition is None for line in lines):
+        raise StockRefusal(
+            409,
+            "act_effect_changed",
+            "This part has been moved since, or came from no stock; correct it with a new act",
         )
-        if installation is None or installation.removed_at is not None or any(line.condition is None for line in lines):
-            raise StockRefusal(
-                409,
-                "act_effect_changed",
-                "This part has been moved since, or came from no stock; correct it with a new act",
+    plan.installation = installation
+    if installation.replaced_installation_id is None:
+        return plan
+
+    # The part it replaced goes back where it stood — while nothing was done with it since.
+    replaced = await db.get(SparePartInstallation, installation.replaced_installation_id, populate_existing=True)
+    replaced_line = (
+        await db.scalar(
+            select(SparePartActLine).where(
+                SparePartActLine.act_id == replaced.removal_act_id,
+                SparePartActLine.instance_id == replaced.instance_id,
             )
+        )
+        if replaced is not None and replaced.removal_act_id is not None
+        else None
+    )
+    later = replaced_line is not None and await db.scalar(
+        select(
+            exists().where(
+                SparePartActLine.instance_id == replaced.instance_id,
+                SparePartActLine.act_id > replaced.removal_act_id,
+            )
+        )
+    )
+    moved_to = (
+        await db.scalar(
+            select(SparePartInstallation)
+            .where(
+                SparePartInstallation.install_act_id == replaced.removal_act_id,
+                SparePartInstallation.instance_id == replaced.instance_id,
+            )
+            .execution_options(**fresh)
+        )
+        if replaced_line is not None
+        else None
+    )
+    if replaced_line is None or later or (moved_to is not None and moved_to.removed_at is not None):
+        raise StockRefusal(
+            409,
+            "act_effect_changed",
+            "The part this installation replaced has been moved since; correct it with a new act",
+        )
+    if moved_to is not None and moved_to.printer_id is not None:
+        plan.printer_ids.add(moved_to.printer_id)
+    plan.replaced = replaced
+    plan.replaced_line = replaced_line
+    plan.moved_to = moved_to
+    plan.instance_ids.add(replaced.instance_id)
+    plan.item_ids.add(replaced_line.item_id)
+    return plan
+
+
+async def reversible(db: AsyncSession, act: SparePartAct) -> bool:
+    """Can ``act`` be reversed now? The rule of :func:`reverse`, without writing."""
+    try:
+        await _reversal_plan(db, act)
+    except StockRefusal:
+        return False
+    return True
+
+
+async def reverse(db: AsyncSession, act_id: int, *, performer: Performer, note: str | None) -> ActResult:
+    """A reversal act mirroring ``act_id``'s lines, while its effect is still there to undo. An
+    install that replaced a part puts that part back where it stood, as if never removed."""
+    await _serialise(db)
+    act = await db.get(SparePartAct, act_id)
+    if act is None:
+        raise StockRefusal(404, None, "Act not found")
+    plan = await _reversal_plan(db, act)
+    await _lock_printers(db, plan.printer_ids)
+    items, batches, instances = await _lock(db, plan.item_ids, plan.batch_ids, plan.instance_ids)
+    plan = await _reversal_plan(db, act)  # decided again under the locks
 
     try:
         async with db.begin_nested():
@@ -782,21 +934,41 @@ async def reverse(db: AsyncSession, act_id: int, *, performer: Performer, note: 
     except IntegrityError:
         raise StockRefusal(409, "act_already_reversed", "This act has been reversed already") from None
 
-    if installation is not None:
-        # Closed, not deleted: the history keeps the undone installation, with no hours.
-        installation.removed_at = utcnow()
-        installation.hours_at_removal = installation.hours_at_install
-        installation.removal_code = "reversed"
-        installation.removal_act_id = reversal.id
-    for batch_id in brought:
+    now = utcnow()
+    for undone in (plan.installation, plan.moved_to):
+        if undone is not None:
+            # Closed, not deleted: the history keeps the undone installation, with no hours.
+            undone.removed_at = now
+            undone.hours_at_removal = undone.hours_at_install
+            undone.removal_code = "reversed"
+            undone.removal_act_id = reversal.id
+    if plan.replaced is not None:
+        await db.flush()  # the undone installations are closed before the replaced one is current again
+        replaced = plan.replaced
+        replaced.removed_at = None
+        replaced.hours_at_removal = None
+        replaced.removal_code = None
+        replaced.removal_reason = None
+        replaced.removal_act_id = None
+        instances[replaced.instance_id].state = "installed"
+        _line(
+            db,
+            reversal,
+            plan.replaced_line.item_id,
+            quantity=-plan.replaced_line.quantity,
+            amount=None,
+            condition=plan.replaced_line.condition,
+            instance_id=replaced.instance_id,
+        )
+    for batch_id in plan.brought:
         batches[batch_id].quantity_remaining = 0
     for instance in instances.values():
-        if instance.batch_id in brought:
+        if instance.batch_id in plan.brought:
             instance.state = "retired"
-    for line in lines:
+    for line in plan.lines:
         batch = batches.get(line.batch_id) if line.batch_id is not None else None
         instance = instances.get(line.instance_id) if line.instance_id is not None else None
-        if line.batch_id not in brought:
+        if line.batch_id not in plan.brought:
             if instance is not None:
                 instance.state = line.condition or "new"
                 if line.condition == "new" and batch is not None:
@@ -940,12 +1112,16 @@ async def remove(
     removal_code: str | None = None,
 ) -> ActResult:
     """Take a part off its printer and send it where the person chose."""
+    await _serialise(db)
     installation = await _current_of(db, installation_id)
     if removal_code is None and not _text(destination.reason):
         raise StockRefusal(422, "reason_required", "Say why the part is removed")
     await _check_destination(db, destination, installation)
     await _record_printer(db, downtime_record_id, installation.printer_id)
     instance = await db.get(SparePartInstance, installation.instance_id)
+    await _lock_printers(
+        db, [installation.printer_id, destination.printer_id if destination.kind == "printer" else None]
+    )
     items, _batches, instances = await _lock(db, [instance.item_id], (), [instance.id])
     installation = await _current_of(db, installation_id)  # read again under the locks
     act = await _remove_locked(
@@ -986,7 +1162,9 @@ async def install(
 ) -> ActResult:
     """An installable part onto a printer: a new one oldest batch first (its price leaves the
     stock now, once), or a used one by name (no cost). ``replace`` removes a part of the same
-    group on this printer in the same transaction and sends it to its destination."""
+    group on this printer in the same transaction and sends it to its destination; the new
+    installation names the one it replaced, so a reversal of the install puts that part back."""
+    await _serialise(db)
     printer = await db.get(Printer, printer_id)
     if printer is None:
         raise StockRefusal(404, None, "Printer not found")
@@ -1008,8 +1186,10 @@ async def install(
             raise StockRefusal(422, "replace_mismatch", "Only a part of the same kind on this printer can be replaced")
         await _check_destination(db, replace[1], replaced)
 
-    # Items first; the item lock holds every other writer of it, so the oldest new part read
-    # under it stays the oldest. Then the batch, then the instances.
+    # The printers, then items; the item lock holds every other writer of it, so the oldest new
+    # part read under it stays the oldest. Then the batch, then the instances.
+    moved_to = replace[1].printer_id if replace is not None and replace[1].kind == "printer" else None
+    await _lock_printers(db, [printer_id, moved_to])
     item_ids = [item_id] + ([replaced_instance.item_id] if replaced_instance is not None else [])
     items = await _locked(db, SparePartItem, sorted(set(item_ids)))
     if instance_id is None:
@@ -1069,8 +1249,8 @@ async def install(
         )
     else:
         _line(db, act, item_id, quantity=-1, amount=None, condition="used", instance_id=chosen.id)
+    # The shelf place stays: a used part that comes back (a removal, a reversal) is found there.
     chosen.state = "installed"
-    chosen.shelf_location = None
     db.add(
         SparePartInstallation(
             instance_id=chosen.id,
@@ -1081,6 +1261,7 @@ async def install(
             hours_at_install=await _hours(db, printer_id),
             install_act_id=act.id,
             downtime_record_id=downtime_record_id,
+            replaced_installation_id=replaced.id if replaced is not None else None,
         )
     )
     await db.flush()
@@ -1094,25 +1275,28 @@ async def install_before_tracking(
     *,
     printer_id: int,
     item_id: int,
-    installed_at: datetime,
+    installed_at: datetime | None,
     hours_at_install: float | None,
     prior_hours: float = 0,
     place: str | None,
     label: str | None,
     performer: Performer,
 ) -> ActResult:
-    """A part that was on the printer before BamDude tracked it: no batch, no price."""
+    """A part that was on the printer before BamDude tracked it: no batch, no price. No moment
+    (``installed_at`` None) is today — the server's now, so a client clock ahead is no refusal."""
+    await _serialise(db)
     printer = await db.get(Printer, printer_id)
     if printer is None:
         raise StockRefusal(404, None, "Printer not found")
+    await _lock_printers(db, [printer_id])
     items = await _locked(db, SparePartItem, [item_id])
     item = _item_or_404(items, item_id)
     group = await db.get(SparePartGroup, item.group_id)
     if not group.installable:
         raise StockRefusal(422, "not_installable", "This part is not installed on a printer; write it off")
-    installed_at = _naive(installed_at)
     now = utcnow()
-    if installed_at is None or installed_at > now:
+    installed_at = _naive(installed_at) or now
+    if installed_at > now:
         raise StockRefusal(422, "date_in_future", "The installation date cannot be in the future")
     prior = _number(prior_hours or 0)
     if prior < 0:
@@ -1159,15 +1343,18 @@ async def set_label(db: AsyncSession, instance: SparePartInstance, label: str | 
 async def forget_printer(db: AsyncSession, printer_id: int, *, at: datetime, performer: Performer) -> None:
     """A printer about to be deleted: its parts come back to stock as used with their hours, by
     one return act; every act and installation keeps the printer's name and loses its id."""
-    current = list(
-        (
-            await db.execute(
-                select(SparePartInstallation).where(
-                    SparePartInstallation.printer_id == printer_id, SparePartInstallation.removed_at.is_(None)
-                )
-            )
-        ).scalars()
-    )
+
+    async def on_the_printer() -> list[SparePartInstallation]:
+        rows = await db.execute(
+            select(SparePartInstallation)
+            .where(SparePartInstallation.printer_id == printer_id, SparePartInstallation.removed_at.is_(None))
+            .execution_options(populate_existing=True)
+        )
+        return list(rows.scalars())
+
+    await _serialise(db)
+    await _lock_printers(db, [printer_id])
+    current = await on_the_printer()
     if current:
         instance_rows = list(
             (
@@ -1179,6 +1366,9 @@ async def forget_printer(db: AsyncSession, printer_id: int, *, at: datetime, per
         items, _batches, instances = await _lock(
             db, [i.item_id for i in instance_rows], (), [i.id for i in instance_rows]
         )
+        # Read again under the locks: a part moved off the printer meanwhile is not ours to return.
+        current = [installation for installation in await on_the_printer() if installation.instance_id in instances]
+    if current:
         hours = await _hours(db, printer_id)
         when = _naive(at) or utcnow()
         act = await _act(
@@ -1215,6 +1405,31 @@ async def forget_record(db: AsyncSession, record_id: int) -> None:
         .where(SparePartInstallation.downtime_record_id == record_id)
         .values(downtime_record_id=None)
     )
+    await db.flush()
+
+
+async def follow_hours_edit(db: AsyncSession, printer_id: int, offset: float) -> None:
+    """A person is setting ``printer_id``'s hours offset to ``offset``: the parts on it keep the
+    hours they ran. Their hours at install move by the same amount as the printer's total, so a
+    part's hours here stay what they were; a part already removed keeps its own ends. Called by
+    :mod:`backend.app.services.printer_hours` before it writes the offset."""
+    await _serialise(db)
+    await _lock_printers(db, [printer_id])
+    old = await db.scalar(select(Printer.print_hours_offset).where(Printer.id == printer_id))
+    delta = float(offset) - float(old or 0)
+    if not delta:
+        return
+    current = await db.execute(
+        select(SparePartInstallation)
+        .where(
+            SparePartInstallation.printer_id == printer_id,
+            SparePartInstallation.removed_at.is_(None),
+            SparePartInstallation.hours_at_install.is_not(None),
+        )
+        .execution_options(populate_existing=True)
+    )
+    for installation in current.scalars():
+        installation.hours_at_install = installation.hours_at_install + delta
     await db.flush()
 
 
@@ -1567,8 +1782,42 @@ def _sum_amounts(amounts: Iterable[float | None]) -> float | None:
     return _money(sum(known)) if known else None
 
 
+async def _moved_from(db: AsyncSession, acts: list[SparePartAct]) -> dict[int, str]:
+    """The moves among ``acts`` and the printer each part came from. A move is an install act of a
+    part from another printer — its line takes nothing from the stock — and the part came from its
+    installation before the one the act made."""
+    install_ids = [act.id for act in acts if act.kind == "install"]
+    if not install_ids:
+        return {}
+    made = (
+        await db.execute(
+            select(SparePartInstallation.install_act_id, SparePartInstallation.instance_id, SparePartInstallation.id)
+            .join(
+                SparePartActLine,
+                and_(
+                    SparePartActLine.act_id == SparePartInstallation.install_act_id,
+                    SparePartActLine.instance_id == SparePartInstallation.instance_id,
+                ),
+            )
+            .where(SparePartInstallation.install_act_id.in_(install_ids), SparePartActLine.condition.is_(None))
+        )
+    ).all()
+    found = {}
+    for act_id, instance_id, installation_id in made:
+        before = await db.scalar(
+            select(SparePartInstallation.printer_name)
+            .where(SparePartInstallation.instance_id == instance_id, SparePartInstallation.id < installation_id)
+            .order_by(SparePartInstallation.id.desc())
+            .limit(1)
+        )
+        if before is not None:
+            found[act_id] = before
+    return found
+
+
 async def act_dicts(db: AsyncSession, acts: list[SparePartAct]) -> list[dict]:
-    """The journal's rows: each act with its code, its money, its items and its reversal pair."""
+    """The journal's rows: each act with its code, its money, its items, its reversal pair and, for
+    a move, the printer the part came from (``moved_from``)."""
     if not acts:
         return []
     ids = [act.id for act in acts]
@@ -1581,6 +1830,7 @@ async def act_dicts(db: AsyncSession, acts: list[SparePartAct]) -> list[dict]:
             )
         ).all()
     )
+    moved_from = await _moved_from(db, acts)
     by_act: dict[int, list[SparePartActLine]] = {act_id: [] for act_id in ids}
     for line in lines:
         by_act[line.act_id].append(line)
@@ -1612,6 +1862,7 @@ async def act_dicts(db: AsyncSession, acts: list[SparePartAct]) -> list[dict]:
                 "created_by_name": act.created_by_name,
                 "amount": _sum_amounts(line.amount for line in own),
                 "item_names": names,
+                "moved_from": moved_from.get(act.id),
             }
         )
     return out
@@ -1622,6 +1873,24 @@ async def _labels(db: AsyncSession, item_ids: Iterable[int]) -> dict[int, tuple[
 
     wanted = sorted(set(item_ids))
     return await item_labels(db, wanted) if wanted else {}
+
+
+def act_scope_clause(scope: printer_scope.Scope):
+    """The acts a scope sees: those of its printers, and the farm's — an act of no printer and no
+    printer's name (a receipt, an inventory). An act of a printer since deleted keeps the printer's
+    name and loses its id: it stays that printer's, never the farm's. None: nothing to narrow."""
+    if scope is None:
+        return None
+    return SparePartAct.printer_id.in_(scope) | (SparePartAct.printer_id.is_(None) & (SparePartAct.printer_name == ""))
+
+
+def act_in_scope(scope: printer_scope.Scope, act: SparePartAct) -> bool:
+    """:func:`act_scope_clause` for one act."""
+    if scope is None:
+        return True
+    if act.printer_id is None:
+        return not act.printer_name
+    return act.printer_id in scope
 
 
 async def act_rows(
@@ -1639,9 +1908,9 @@ async def act_rows(
     offset: int = 0,
 ) -> tuple[list[dict], int]:
     """A page of the journal, newest first, and the total. An act with no printer is the farm's
-    and everybody's; one of a printer only inside the scope."""
+    and everybody's; one of a printer only inside the scope (:func:`act_scope_clause`)."""
     conditions = []
-    narrowed = printer_scope.where(scope, SparePartAct.printer_id)
+    narrowed = act_scope_clause(scope)
     if narrowed is not None:
         conditions.append(narrowed)
     if kind is not None:
@@ -1710,9 +1979,11 @@ async def _line_dicts(db: AsyncSession, lines: list[SparePartActLine]) -> list[d
 
 
 async def act_detail(db: AsyncSession, act: SparePartAct) -> dict:
-    """One act with its lines: item names, instance codes, the batches' dates."""
+    """One act with its lines (item names, instance codes, the batches' dates) and whether it can
+    be reversed now — the rule :func:`reverse` writes by."""
     out = (await act_dicts(db, [act]))[0]
     out["lines"] = await _line_dicts(db, await _act_lines(db, act.id))
+    out["reversible"] = await reversible(db, act)
     return out
 
 

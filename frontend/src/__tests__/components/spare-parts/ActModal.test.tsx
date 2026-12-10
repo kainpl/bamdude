@@ -1,7 +1,7 @@
 /**
  * The act journal and one act: the server filters by kind and pages; a row opens the act with its
- * lines. «Reverse» is offered only with the manage right and only for an act that can be reversed
- * and has not been; it sends the note the person wrote.
+ * lines. «Reverse» is offered only with the manage right and only for an act the server says can be
+ * reversed now; it sends the note the person wrote. A move reads as one, with the printer it came from.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { render } from '../../utils';
 import { server } from '../../mocks/server';
+import { ActModal } from '../../../components/spare-parts/ActModal';
 import { ActsJournal } from '../../../components/spare-parts/ActsJournal';
 import type { SparePartAct, SparePartActDetail } from '../../../api/client';
 
@@ -16,16 +17,22 @@ const receipt: SparePartAct = {
   id: 42, code: 'SA-0042', kind: 'receipt', occurred_at: '2026-12-01T10:00:00', created_at: '2026-12-01T10:00:00',
   printer_id: null, printer_name: '', downtime_record_id: null, reverses_act_id: null, reverses_code: null,
   reversed_by_id: null, reversed_by_code: null, supplier: 'Parts shop', recipient: null, note: 'first batch',
-  created_by_user_id: 1, created_by_name: 'admin', amount: 240, item_names: ['Nozzle Bambu 0.4'],
+  created_by_user_id: 1, created_by_name: 'admin', amount: 240, item_names: ['Nozzle Bambu 0.4'], moved_from: null,
 };
 const returned: SparePartAct = {
   ...receipt, id: 43, code: 'SA-0043', kind: 'return', printer_id: 1, printer_name: 'Alpha', downtime_record_id: 9,
   supplier: null, note: null, amount: null,
 };
 
-function detailOf(act: SparePartAct): SparePartActDetail {
+const moved: SparePartAct = {
+  ...receipt, id: 45, code: 'SA-0045', kind: 'install', printer_id: 2, printer_name: 'Beta', supplier: null, note: null,
+  amount: null, moved_from: 'Alpha',
+};
+
+function detailOf(act: SparePartAct, reversible = act.kind === 'receipt'): SparePartActDetail {
   return {
     ...act,
+    reversible,
     lines: [
       {
         id: 1, item_id: 5, item_name: 'Nozzle Bambu 0.4', unit: 'pcs', batch_id: 3, batch_received_at: '2026-12-01T10:00:00',
@@ -58,11 +65,13 @@ beforeEach(() => {
       const url = new URL(request.url);
       actUrls.push(url);
       const kind = url.searchParams.get('kind');
-      const items = kind === 'receipt' ? [receipt] : [returned, receipt];
+      const items = kind === 'receipt' ? [receipt] : [moved, returned, receipt];
       return HttpResponse.json({ items, total: items.length });
     }),
     http.get('/api/v1/spare-parts/acts/42', () => HttpResponse.json(detailOf(receipt))),
     http.get('/api/v1/spare-parts/acts/43', () => HttpResponse.json(detailOf(returned))),
+    http.get('/api/v1/spare-parts/acts/44', () => HttpResponse.json(detailOf({ ...receipt, id: 44, code: 'SA-0044' }, false))),
+    http.get('/api/v1/spare-parts/acts/45', () => HttpResponse.json(detailOf(moved))),
     http.post('/api/v1/spare-parts/acts/42/reverse', async ({ request }) => {
       reversals.push((await request.json()) as Record<string, unknown>);
       return HttpResponse.json({ acts: [{ ...receipt, id: 44, code: 'SA-0044', kind: 'reversal', reverses_act_id: 42 }] });
@@ -119,5 +128,28 @@ describe('ActsJournal and ActModal', () => {
     await within(dialog).findByTestId('spare-part-act-line-1');
     expect(within(dialog).getByRole('link', { name: /downtime record/i })).toHaveAttribute('href', '/maintenance/downtime/9');
     expect(within(dialog).queryByRole('button', { name: 'Reverse' })).not.toBeInTheDocument();
+  });
+
+  it('offers no reversal for an act whose effect the server no longer finds', async () => {
+    asUser(['spare_parts:read', 'spare_parts:update', 'spare_parts:manage']);
+    render(<ActModal actId={44} onClose={() => {}} />);
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByTestId('spare-part-act-line-1');
+    expect(within(dialog).queryByRole('button', { name: 'Reverse' })).not.toBeInTheDocument();
+  });
+
+  it('reads a move as one, with the printer the part came from', async () => {
+    asUser(['spare_parts:read']);
+    const user = userEvent.setup();
+    render(<ActsJournal />);
+    const row = await screen.findByTestId('spare-part-act-45');
+    expect(row).toHaveTextContent('Move');
+    expect(row).not.toHaveTextContent('Installation');
+
+    await user.click(within(row).getByRole('button', { name: 'SA-0045' }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByTestId('spare-part-act-line-1');
+    expect(dialog).toHaveTextContent('SA-0045 · Move');
+    expect(within(dialog).getByText('From printer').nextElementSibling).toHaveTextContent('Alpha');
   });
 });

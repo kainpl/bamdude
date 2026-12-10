@@ -812,7 +812,7 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
     refusal.stockRows = (detail.rows as unknown[]).flatMap((entry): StockChangedRow[] => {
       if (!entry || typeof entry !== 'object') return [];
       const { kind, id, from_reserve, expected, current } = entry as Record<string, unknown>;
-      if ((kind !== 'item' && kind !== 'part') || typeof id !== 'number') return [];
+      if ((kind !== 'item' && kind !== 'part' && kind !== 'spare_part') || typeof id !== 'number') return [];
       if (typeof expected !== 'number' || typeof current !== 'number') return [];
       return [{ kind, id, from_reserve: from_reserve === true, expected, current }];
     });
@@ -4750,9 +4750,10 @@ export interface StockBatchLine {
   from_reserve?: boolean;
 }
 
-/** A row the server found changed since the dialog read it (`stock_changed`). */
+/** A row the server found changed since the dialog read it (`stock_changed`): a Workshop stock
+ *  item or product part, or a spare part counted at an inventory. */
 export interface StockChangedRow {
-  kind: 'item' | 'part';
+  kind: 'item' | 'part' | 'spare_part';
   id: number;
   /** A position's «from reserve» row — told apart from its free row. */
   from_reserve: boolean;
@@ -10677,6 +10678,8 @@ export interface SparePartAct {
   /** The signed change of the stock's value; null when no line carries money. */
   amount: number | null;
   item_names: string[];
+  /** A move — a part put on this act's printer from another one: the printer it came from. */
+  moved_from: string | null;
 }
 
 export interface SparePartActLine {
@@ -10696,6 +10699,8 @@ export interface SparePartActLine {
 
 export interface SparePartActDetail extends SparePartAct {
   lines: SparePartActLine[];
+  /** Whether a reversal would be taken now — the server's rule, its effect still there to undo. */
+  reversible: boolean;
 }
 
 /** A line of an act linked to a downtime record, with its act. */
@@ -10783,7 +10788,8 @@ export interface SparePartInstall {
 export interface SparePartBeforeTracking {
   printer_id: number;
   item_id: number;
-  installed_at: string;
+  /** Null: today, at the server's now. */
+  installed_at: string | null;
   hours_at_install?: number | null;
   prior_hours?: number;
   place?: string | null;

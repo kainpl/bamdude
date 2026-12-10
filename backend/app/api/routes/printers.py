@@ -758,8 +758,14 @@ async def update_printer(
 
     ip_changed = "ip_address" in update_data and update_data["ip_address"] != printer.ip_address
     camera_before = camera_source_of(printer)
+    # The hours offset has one writer, which lets the spare parts on the printer keep their hours.
+    hours_offset = update_data.pop("print_hours_offset", None)
     for field, value in update_data.items():
         setattr(printer, field, value)
+    if hours_offset is not None:
+        from backend.app.services import printer_hours
+
+        await printer_hours.set_offset(db, printer, hours_offset)
     if same_camera_address(printer.external_camera_snapshot_url, printer.external_camera_url):
         printer.external_camera_snapshot_url = None  # the stream's own address is no still (camera_credentials)
 

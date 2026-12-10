@@ -210,6 +210,44 @@ describe('DowntimeRecordPage', () => {
     expect(within(parts).queryByLabelText('Search the parts')).not.toBeInTheDocument();
   });
 
+  it('reads the record again after one of its acts is reversed', async () => {
+    const user = userEvent.setup();
+    let recordReads = 0;
+    const line = {
+      id: 2, item_id: 6, item_name: 'Grease', unit: 'ml', batch_id: 4, batch_received_at: '2026-11-20T10:00:00',
+      instance_id: null, instance_code: null, condition: null, quantity: -5, amount: -10,
+    };
+    const repair = {
+      id: 61, code: 'SA-0061', kind: 'repair', occurred_at: '2026-12-01T09:10:00', created_at: '2026-12-01T09:10:00',
+      printer_id: 1, printer_name: 'Alpha', downtime_record_id: 5, reverses_act_id: null, reverses_code: null,
+      reversed_by_id: null, reversed_by_code: null, supplier: null, recipient: null, note: null, created_by_user_id: 1,
+      created_by_name: 'admin', amount: -10, item_names: ['Grease'], moved_from: null, reversible: true, lines: [line],
+    };
+    const record = detail({
+      acts: [{ ...line, act_id: 61, act_code: 'SA-0061', act_kind: 'repair', occurred_at: '2026-12-01T09:10:00', reversed: false }],
+      parts_cost: 10,
+    });
+    renderRecord(record);
+    server.use(
+      http.get('/api/v1/downtime/records/5', () => {
+        recordReads += 1;
+        return HttpResponse.json(record);
+      }),
+      http.get('/api/v1/spare-parts/acts/61', () => HttpResponse.json(repair)),
+      http.post('/api/v1/spare-parts/acts/61/reverse', () =>
+        HttpResponse.json({ acts: [{ ...repair, id: 62, code: 'SA-0062', kind: 'reversal', reverses_act_id: 61 }] }),
+      ),
+    );
+    const parts = await screen.findByTestId('downtime-parts');
+    await user.click(await within(parts).findByRole('button', { name: 'SA-0061' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(await within(dialog).findByRole('button', { name: 'Reverse' }));
+    const before = recordReads;
+    await user.click(within(dialog).getByRole('button', { name: 'Reverse the act' }));
+
+    await waitFor(() => expect(recordReads).toBeGreaterThan(before));
+  });
+
   it('offers no HMS exclusion for a record without an HMS event', async () => {
     const user = userEvent.setup();
     renderRecord(detail({ event_kinds: ['maintenance_mode'], events: [] }));

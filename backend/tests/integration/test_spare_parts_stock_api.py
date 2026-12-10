@@ -260,6 +260,28 @@ class TestThePrinterScope:
         printers = sorted((i["printer_id"] or 0) for i in item_page.json()["instances"] if i["state"] == "installed")
         assert printers == [0, farm["a"].id]
 
+    async def test_a_deleted_printers_acts_stay_hidden_under_a_scope(
+        self,
+        async_client,
+        on,
+        farm,  # noqa: F811
+    ):
+        hotend = await _item(async_client, installable=True, name="Hotend")
+        receipt = await _receive(async_client, hotend["id"], 2, 40)
+        other = (await _install(async_client, farm["b"].id, hotend["id"])).json()["acts"][0]
+        deleted = await async_client.delete(f"/api/v1/printers/{farm['b'].id}")
+        assert deleted.status_code == 200, deleted.text
+        alice = farm["alice"]
+
+        listed = await async_client.get(f"{API}/acts", headers=alice)
+        foreign = await async_client.get(f"{API}/acts/{other['id']}", headers=alice)
+        everything = await async_client.get(f"{API}/acts")
+
+        # The deleted printer's acts keep its name and stay its own: a farm act is one of no printer.
+        assert {a["id"] for a in listed.json()["items"]} == {receipt["id"]}
+        assert foreign.status_code == 404
+        assert other["id"] in {a["id"] for a in everything.json()["items"]}
+
     async def test_another_printers_installation_is_404_for_a_person(self, async_client, on, farm):  # noqa: F811
         hotend = await _item(async_client, installable=True, name="Hotend")
         await _receive(async_client, hotend["id"], 1, 40)
@@ -374,6 +396,18 @@ class TestInstallations:
         assert response.json()["acts"][0]["kind"] == "before_tracking"
         assert listed[0]["label"] == "old" and listed[0]["hours_total"] >= 120
 
+    async def test_a_part_installed_before_tracking_today_needs_no_moment(self, async_client, on, printer_factory):
+        a = await printer_factory(name="A")
+        hotend = await _item(async_client, installable=True, name="Hotend")
+
+        response = await async_client.post(
+            f"{API}/installations/before-tracking",
+            json={"printer_id": a.id, "item_id": hotend["id"], "hours_at_install": 0, "prior_hours": 5},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["acts"][0]["kind"] == "before_tracking"
+
     async def test_an_install_from_a_record_of_another_printer_is_422(self, async_client, on, printer_factory):
         a = await printer_factory(name="A")
         b = await printer_factory(name="B")
@@ -440,6 +474,33 @@ class TestTheRecordsParts:
 
         assert refused.status_code == 403
         assert allowed.status_code == 200, allowed.text
+
+    async def test_reversing_a_records_act_takes_the_maintenance_right(self, async_client, on, printer_factory):
+        a = await printer_factory(name="A")
+        record_id = await _record(on, a.id)
+        grease = await _item(async_client, installable=False, name="Grease", unit="g")
+        receipt = await _receive(async_client, grease["id"], 10, 0.5)
+        repair = await async_client.post(
+            f"{API}/acts/write-off",
+            json={
+                "kind": "repair",
+                "downtime_record_id": record_id,
+                "lines": [{"item_id": grease["id"], "quantity": 1}],
+            },
+        )
+        assert repair.status_code == 200, repair.text
+        manager = await _person(
+            async_client, "m", ["spare_parts:read", "spare_parts:update", "spare_parts:manage", "maintenance:read"]
+        )
+
+        refused = await async_client.post(
+            f"{API}/acts/{repair.json()['acts'][0]['id']}/reverse", json={"note": "typo"}, headers=manager
+        )
+        allowed = await async_client.post(f"{API}/acts/{receipt['id']}/reverse", json={"note": "typo"}, headers=manager)
+
+        assert refused.status_code == 403
+        assert allowed.status_code in (200, 409), allowed.text  # the receipt's grease was used since
+        assert allowed.status_code != 403
 
     async def test_the_stage_a_add_door_is_gone(self, async_client, on, printer_factory):
         a = await printer_factory(name="A")
