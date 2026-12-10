@@ -27,6 +27,7 @@ function instance(id: number, state: SparePartInstance['state'], hours = 0): Spa
 
 const stock: SparePartItemStock = {
   item: nozzle, new: 1, used: 1, value: 120, below_min: false, last_receipt_price: 120, batches: [],
+  life: { retired: 0, mean_hours: null, on_printers: 0 },
   instances: [instance(7, 'new'), instance(8, 'used', 120)],
 };
 

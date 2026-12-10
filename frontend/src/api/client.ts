@@ -10442,6 +10442,37 @@ export interface DowntimeSummary {
   without_cause: number;
 }
 
+export type DowntimeStatsGrouping = 'printer' | 'model' | 'cause';
+
+/** One row of the downtime statistics, or the farm's total — the server's figures; `null` = unknown. */
+export interface DowntimeStatsRow {
+  /** The printer's or cause's id, the model's name; `null` for the total, a deleted printer, no cause. */
+  key: number | string | null;
+  label: string;
+  failures: number;
+  downtime_hours: number;
+  planned_hours: number;
+  /** MTTR: the mean of the closed failures. */
+  mttr_hours: number | null;
+  print_hours: number | null;
+  /** MTBF: print hours per failure. */
+  mtbf_hours: number | null;
+  /** `null` on every row when the caller may not see the stock's money. */
+  repair_cost: number | null;
+}
+
+export interface DowntimeStats {
+  rows: DowntimeStatsRow[];
+  total: DowntimeStatsRow;
+}
+
+export interface DowntimeStatsQuery {
+  by: DowntimeStatsGrouping;
+  /** Local dates, `YYYY-MM-DD`; absent = all time. */
+  date_from?: string;
+  date_to?: string;
+}
+
 export interface DowntimeRecordQuery {
   printer_id?: number;
   state?: 'open' | 'closed' | 'all';
@@ -10659,6 +10690,27 @@ export interface SparePartLastRepair {
   unit: string;
 }
 
+/** An installable item's service life: the parts worn out on a printer, their mean hours, the parts on printers now. */
+export interface SparePartLife {
+  retired: number;
+  mean_hours: number | null;
+  on_printers: number;
+}
+
+export interface SparePartLifeRow extends SparePartItem, SparePartLife {}
+
+export interface SparePartLifePage {
+  items: SparePartLifeRow[];
+  total: number;
+}
+
+export interface SparePartLifeQuery {
+  group_id?: number;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
 export interface SparePartItemStock {
   item: SparePartItem;
   new: number;
@@ -10669,6 +10721,7 @@ export interface SparePartItemStock {
   last_receipt_price: number | null;
   batches: SparePartBatch[];
   instances: SparePartInstance[];
+  life: SparePartLife;
 }
 
 export type SparePartActKind =
@@ -15543,6 +15596,7 @@ export const api = {
     return request<DowntimeRecordPage>(`/downtime/records${qs ? `?${qs}` : ''}`);
   },
   getDowntimeSummary: () => request<DowntimeSummary>('/downtime/summary'),
+  getDowntimeStats: (query: DowntimeStatsQuery) => request<DowntimeStats>(`/downtime/stats${queryString(query)}`),
   getDowntimeRecord: (recordId: number) => request<DowntimeRecordDetail>(`/downtime/records/${recordId}`),
   /** A person's record: open (no `ended_at`) or backdated and closed. 409 `record_already_open` beside an open one. */
   createDowntimeRecord: (data: DowntimeRecordCreate) =>
@@ -15687,6 +15741,8 @@ export const api = {
       body: JSON.stringify({ note: note ?? null }),
     }),
   /** Each consumable's last replacement on the printer: its newest standing repair write-off there. */
+  getSparePartLife: (query: SparePartLifeQuery = {}) =>
+    request<SparePartLifePage>(`/spare-parts/life${queryString(query)}`),
   getSparePartLastRepairs: (printerId: number) =>
     request<{ items: SparePartLastRepair[] }>(`/spare-parts/last-repairs${queryString({ printer_id: printerId })}`),
   getSparePartInstallations: (query: SparePartInstallationQuery = {}) =>

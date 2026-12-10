@@ -1,7 +1,8 @@
 /**
  * An item's page: what is left and what it is worth, its batches with the act each came by, its
  * parts with their hours and the printer one is on, and the item's own acts. A part's label is
- * edited in place.
+ * edited in place. An installable item shows its service life; a part's row opens its history on
+ * printers, with BamDude's removal codes in the reader's language and a person's reason as typed.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -11,7 +12,7 @@ import { Route, Routes } from 'react-router';
 import { render } from '../utils';
 import { server } from '../mocks/server';
 import { SparePartItemPage } from '../../pages/SparePartItemPage';
-import type { SparePartInstance, SparePartItem, SparePartItemStock } from '../../api/client';
+import type { SparePartInstallation, SparePartInstance, SparePartItem, SparePartItemStock } from '../../api/client';
 
 const nozzle: SparePartItem = {
   id: 5, group_id: 1, group_name: 'Nozzle', unit: 'pcs', installable: true, name: 'Nozzle Bambu 0.4',
@@ -38,7 +39,19 @@ const stock: SparePartItemStock = {
     instance(7, 'new'),
     instance(8, 'installed', { label: 'left', printer_id: 1, printer_name: 'Alpha', place: 'left hotend', hours: 312.5 }),
   ],
+  life: { retired: 3, mean_hours: 812.5, on_printers: 1 },
 };
+
+function installation(id: number, extra: Partial<SparePartInstallation>): SparePartInstallation {
+  return {
+    id, instance_id: 8, instance_code: 'SI-0008', label: 'left', item: nozzle, printer_id: 1, printer_name: 'Alpha',
+    place: 'left hotend', installed_at: '2026-11-01T10:00:00', hours_at_install: 100, install_act_id: null,
+    downtime_record_id: null, removed_at: null, hours_at_removal: null, removal_code: null, removal_reason: null,
+    hours_here: 12.5, hours_total: 312.5, same_place: false, ...extra,
+  };
+}
+
+let historyUrls: URL[];
 
 let actUrls: URL[];
 let patches: { id: string; body: Record<string, unknown> }[];
@@ -46,12 +59,21 @@ let patches: { id: string; body: Record<string, unknown> }[];
 beforeEach(() => {
   actUrls = [];
   patches = [];
+  historyUrls = [];
   window.history.pushState({}, '', '/maintenance/spare-parts/items/5');
   server.use(
     http.get('/api/v1/spare-parts/items/5/stock', () => HttpResponse.json(stock)),
     http.get('/api/v1/spare-parts/acts', ({ request }) => {
       actUrls.push(new URL(request.url));
       return HttpResponse.json({ items: [], total: 0 });
+    }),
+    http.get('/api/v1/spare-parts/installations', ({ request }) => {
+      historyUrls.push(new URL(request.url));
+      return HttpResponse.json([
+        installation(3, {}),
+        installation(2, { printer_name: 'Beta', place: null, removed_at: '2026-10-30T10:00:00', removal_code: 'replaced', hours_here: 200 }),
+        installation(1, { printer_name: 'Gamma', removed_at: '2026-09-01T10:00:00', removal_reason: 'cracked tip', hours_here: 100 }),
+      ]);
     }),
     http.patch('/api/v1/spare-parts/instances/:id', async ({ params, request }) => {
       const body = (await request.json()) as Record<string, unknown>;
@@ -98,5 +120,36 @@ describe('SparePartItemPage', () => {
     const field = within(row).getByLabelText('Label of SI-0007');
     await user.type(field, 'spare for Alpha{Enter}');
     await waitFor(() => expect(patches).toEqual([{ id: '7', body: { label: 'spare for Alpha' } }]));
+  });
+
+  it('shows the item’s service life', async () => {
+    renderPage();
+    expect(await screen.findByText('Mean life: 812.5 h, 3 retired')).toBeInTheDocument();
+  });
+
+  it('says so when no part of it has worn out yet', async () => {
+    server.use(
+      http.get('/api/v1/spare-parts/items/5/stock', () =>
+        HttpResponse.json({ ...stock, life: { retired: 0, mean_hours: null, on_printers: 1 } }),
+      ),
+    );
+    renderPage();
+    expect(await screen.findByText('No part of it has worn out yet')).toBeInTheDocument();
+  });
+
+  it('opens a part’s history: BamDude’s codes in the locale, a person’s reason as typed', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const row = await screen.findByTestId('spare-part-instance-8');
+    await user.click(within(row).getByRole('button', { name: 'History of SI-0008' }));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByTestId('installation-history-2')).toBeInTheDocument());
+    expect(historyUrls[0].searchParams.get('instance_id')).toBe('8');
+    expect(historyUrls[0].searchParams.get('current')).toBe('false');
+    expect(within(dialog).getByTestId('installation-history-3')).toHaveTextContent('Alpha');
+    expect(within(dialog).getByTestId('installation-history-3')).toHaveTextContent('On it now');
+    expect(within(dialog).getByTestId('installation-history-2')).toHaveTextContent('Replaced');
+    expect(within(dialog).getByTestId('installation-history-2')).toHaveTextContent('200');
+    expect(within(dialog).getByTestId('installation-history-1')).toHaveTextContent('cracked tip');
   });
 });

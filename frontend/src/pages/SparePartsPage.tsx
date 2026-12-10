@@ -3,7 +3,8 @@
  * farm keeps the journal.
  *
  * «Stock» is what is on the shelf and what it is worth; «Acts» the journal of
- * every move of the stock; «Catalog» is the groups
+ * every move of the stock; «Service life» how long the installable items' parts
+ * last on a printer; «Catalog» is the groups
  * (kinds of part, with their characteristics) on one side and the items of the
  * chosen group — or of all — on the other. The server searches, sorts and counts.
  * The tab is in the URL (`?tab=`), so a link can open the one it means.
@@ -12,7 +13,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Boxes, ExternalLink, FileText, LibraryBig, PackagePlus, Pencil, Plus, Search, Warehouse } from 'lucide-react';
+import { Boxes, ExternalLink, FileText, Hourglass, LibraryBig, PackagePlus, Pencil, Plus, Search, Warehouse } from 'lucide-react';
 import { api, type SparePartGroup, type SparePartItem } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { Card, CardContent } from '../components/Card';
@@ -21,6 +22,7 @@ import { GroupEditor } from '../components/spare-parts/GroupEditor';
 import { ItemForm } from '../components/spare-parts/ItemForm';
 import { ActsJournal } from '../components/spare-parts/ActsJournal';
 import { StockTable } from '../components/spare-parts/StockTable';
+import { LifeTable } from '../components/spare-parts/LifeTable';
 
 const DEBOUNCE_MS = 250;
 const SEARCH_FIELD =
@@ -83,8 +85,8 @@ function GroupCard({
   );
 }
 
-type Tab = 'stock' | 'acts' | 'catalog';
-const TABS: readonly Tab[] = ['stock', 'acts', 'catalog'];
+type Tab = 'stock' | 'acts' | 'life' | 'catalog';
+const TABS: readonly Tab[] = ['stock', 'acts', 'life', 'catalog'];
 
 function CatalogTab({ groups, groupsLoading, showArchived, onShowArchived }: {
   groups: SparePartGroup[];
@@ -267,6 +269,7 @@ export function SparePartsPage() {
   const tabs: { id: Tab; label: string; icon: typeof Warehouse }[] = [
     { id: 'stock', label: t('spareParts.tabs.stock'), icon: Warehouse },
     { id: 'acts', label: t('spareParts.tabs.acts'), icon: FileText },
+    { id: 'life', label: t('spareParts.tabs.life'), icon: Hourglass },
     { id: 'catalog', label: t('spareParts.tabs.catalog'), icon: LibraryBig },
   ];
   const openTab = (id: Tab) =>
@@ -311,6 +314,8 @@ export function SparePartsPage() {
         <StockTable groups={groups ?? []} />
       ) : tab === 'acts' ? (
         <ActsJournal />
+      ) : tab === 'life' ? (
+        <LifeTable groups={groups ?? []} />
       ) : (
         <CatalogTab groups={groups ?? []} groupsLoading={groupsLoading} showArchived={showArchived} onShowArchived={setShowArchived} />
       )}

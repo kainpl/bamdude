@@ -32,7 +32,7 @@ function instance(id: number, state: 'new' | 'used') {
 }
 
 function stockOf(item: SparePartItem, fresh: number, used: number, instances: ReturnType<typeof instance>[] = []) {
-  return { item, new: fresh, used, value: 0, below_min: false, last_receipt_price: 4.5, batches: [], instances };
+  return { item, new: fresh, used, value: 0, below_min: false, last_receipt_price: 4.5, batches: [], instances, life: { retired: 0, mean_hours: null, on_printers: 0 } };
 }
 
 const rows = [

@@ -2,8 +2,9 @@
  * One spare part of the catalog with its stock («Extended maintenance»): what is left and what it
  * is worth, the batches it came in (oldest first, the order the stock is taken in) with the act
  * each came by, the parts of an installable item with their hours and the printer one is on —
- * named only inside the caller's printers — and the item's own acts. A part's label is edited in
- * place; «Write off» takes parts out of the stock.
+ * named only inside the caller's printers — and the item's own acts. An installable item shows its
+ * service life (the server's: parts worn out, their mean hours); a part's code opens its history on
+ * printers. A part's label is edited in place; «Write off» takes parts out of the stock.
  */
 import { useState, type KeyboardEvent } from 'react';
 import { Link, useParams } from 'react-router';
@@ -20,6 +21,7 @@ import { Button } from '../components/Button';
 import { Card, CardContent } from '../components/Card';
 import { ActModal } from '../components/spare-parts/ActModal';
 import { ActsJournal } from '../components/spare-parts/ActsJournal';
+import { PartHistoryModal } from '../components/spare-parts/PartHistoryModal';
 import { WriteOffModal } from '../components/spare-parts/WriteOffModal';
 import { formatQuantity, remainingText } from '../components/spare-parts/stockFormat';
 
@@ -122,6 +124,7 @@ export function SparePartItemPage() {
   const dateFormat = settings?.date_format || 'system';
   const [writingOff, setWritingOff] = useState(false);
   const [openAct, setOpenAct] = useState<number | null>(null);
+  const [history, setHistory] = useState<SparePartInstance | null>(null);
 
   const { data: stock, isLoading, isError } = useQuery({
     queryKey: ['spare-parts', 'item-stock', id],
@@ -152,6 +155,13 @@ export function SparePartItemPage() {
             {item.part_number && <> · {item.part_number}</>}
             {item.is_archived && <> · {t('spareParts.archived')}</>}
           </p>
+          {item.installable && (
+            <p className="text-sm text-white" data-testid="spare-part-item-life">
+              {stock.life.mean_hours !== null
+                ? t('spareParts.itemPage.meanLife', { hours: formatQuantity(stock.life.mean_hours), count: stock.life.retired })
+                : t('spareParts.itemPage.notWornOut')}
+            </p>
+          )}
         </div>
         {canWrite && (
           <Button size="sm" variant="secondary" onClick={() => setWritingOff(true)} disabled={!inStock}>
@@ -246,7 +256,17 @@ export function SparePartItemPage() {
                   <tbody>
                     {stock.instances.map((instance) => (
                       <tr key={instance.id} data-testid={`spare-part-instance-${instance.id}`} className="border-b border-bambu-dark-tertiary/50">
-                        <td className={`${CELL} font-medium text-white`}>{instance.code}</td>
+                        <td className={`${CELL} font-medium`}>
+                          <button
+                            type="button"
+                            onClick={() => setHistory(instance)}
+                            aria-label={t('spareParts.history.title', { code: instance.code })}
+                            data-hint={t('spareParts.history.title', { code: instance.code })}
+                            className="text-white hover:text-bambu-green hover:underline"
+                          >
+                            {instance.code}
+                          </button>
+                        </td>
                         <td className={CELL}>
                           <LabelCell instance={instance} canEdit={canWrite} />
                         </td>
@@ -279,6 +299,7 @@ export function SparePartItemPage() {
 
       {writingOff && <WriteOffModal stock={stock} onClose={() => setWritingOff(false)} />}
       {openAct !== null && <ActModal key={openAct} actId={openAct} onClose={() => setOpenAct(null)} />}
+      {history && <PartHistoryModal instance={history} onClose={() => setHistory(null)} />}
     </div>
   );
 }

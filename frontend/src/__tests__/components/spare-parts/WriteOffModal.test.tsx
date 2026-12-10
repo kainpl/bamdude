@@ -28,7 +28,7 @@ function instance(id: number, state: SparePartInstance['state']): SparePartInsta
 }
 
 function stockOf(item: SparePartItem, fresh: number, used: number, instances: SparePartInstance[] = []): SparePartItemStock {
-  return { item, new: fresh, used, value: 0, below_min: false, last_receipt_price: null, batches: [], instances };
+  return { item, new: fresh, used, value: 0, below_min: false, last_receipt_price: null, batches: [], instances, life: { retired: 0, mean_hours: null, on_printers: 0 } };
 }
 
 let writeOffs: Record<string, unknown>[];

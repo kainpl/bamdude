@@ -4,14 +4,15 @@
  *
  * The server filters, counts and pages — this page sends the filters and shows
  * the page it gets. Selection is of rows on the current page; the bulk cause
- * goes to exactly those ids. The second tab holds the catalogue the journal
- * names: the causes and the HMS codes that open no record.
+ * goes to exactly those ids. «Statistics» is the server's figures for a period
+ * and a grouping; the last tab holds the catalogue the journal names: the
+ * causes and the HMS codes that open no record.
  */
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ClipboardList, FilePlus, ListTree, Tags, Timer } from 'lucide-react';
+import { BarChart3, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ClipboardList, FilePlus, ListTree, Tags, Timer } from 'lucide-react';
 import { api, type DowntimeRecord, type DowntimeRecordQuery } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -23,12 +24,13 @@ import { BulkCauseModal } from '../components/downtime/BulkCauseModal';
 import { ManualRecordModal } from '../components/downtime/ManualRecordModal';
 import { CausesEditor } from '../components/downtime/CausesEditor';
 import { HmsExclusionsEditor } from '../components/downtime/HmsExclusionsEditor';
+import { DowntimeStats } from '../components/downtime/DowntimeStats';
 
 const PAGE_SIZE = 50;
 const DATE_FIELD =
   'h-8 px-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:outline-none focus:border-bambu-green';
 type StateFilter = 'all' | 'open' | 'closed';
-type Tab = 'journal' | 'catalog';
+type Tab = 'journal' | 'stats' | 'catalog';
 
 /** The start of a local day, and of the day after, as the server's UTC instants. */
 function dayStart(day: string): string {
@@ -329,6 +331,7 @@ export function DowntimePage() {
   const [tab, setTab] = useState<Tab>('journal');
   const tabs: { id: Tab; label: string; icon: typeof ClipboardList }[] = [
     { id: 'journal', label: t('downtime.tabs.journal'), icon: ClipboardList },
+    { id: 'stats', label: t('downtime.tabs.stats'), icon: BarChart3 },
     { id: 'catalog', label: t('downtime.tabs.catalog'), icon: ListTree },
   ];
 
@@ -362,6 +365,8 @@ export function DowntimePage() {
 
       {tab === 'journal' ? (
         <Journal />
+      ) : tab === 'stats' ? (
+        <DowntimeStats />
       ) : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2 items-start">
           <CausesEditor />
