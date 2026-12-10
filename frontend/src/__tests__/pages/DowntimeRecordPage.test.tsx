@@ -1,6 +1,8 @@
 /**
  * A downtime record: its times corrected in the form, the maintenance tasks
- * ticked from it, and «not downtime» with the HMS code's exclusion.
+ * ticked from it, «not downtime» with the HMS code's exclusion, and its parts —
+ * the stock's act lines with the cost the server counts, the parts noted before
+ * the stock shown as history.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -50,6 +52,8 @@ const detail = (over: Record<string, unknown> = {}) => ({
     },
   ],
   parts: [],
+  acts: [],
+  parts_cost: 0,
   photos: [],
   ...over,
 });
@@ -175,6 +179,35 @@ describe('DowntimeRecordPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(window.location.pathname).toBe('/maintenance/downtime'));
     expect(deleted).toBe(true);
+  });
+
+  it('shows the parts through the stock with the cost the server counts, and no add of noted parts', async () => {
+    renderRecord(
+      detail({
+        parts: [{ id: 40, item_id: 3, item_name: 'PTFE tube', unit: 'm', quantity: 0.5, note: 'feed path', created_at: '2026-12-01T09:00:00' }],
+        acts: [
+          {
+            id: 1, item_id: 5, item_name: 'Nozzle Bambu 0.4', unit: 'pcs', batch_id: 3, batch_received_at: '2026-11-20T10:00:00',
+            instance_id: 7, instance_code: 'SI-0007', condition: 'new', quantity: -1, amount: -120,
+            act_id: 60, act_code: 'SA-0060', act_kind: 'install', occurred_at: '2026-12-01T09:00:00', reversed: false,
+          },
+          {
+            id: 2, item_id: 6, item_name: 'Grease', unit: 'ml', batch_id: 4, batch_received_at: '2026-11-20T10:00:00',
+            instance_id: null, instance_code: null, condition: null, quantity: -5, amount: -10,
+            act_id: 61, act_code: 'SA-0061', act_kind: 'repair', occurred_at: '2026-12-01T09:10:00', reversed: true,
+          },
+        ],
+        parts_cost: 120,
+      }),
+    );
+    const parts = await screen.findByTestId('downtime-parts');
+    expect(within(parts).getByTestId('record-stock-line-1')).toHaveTextContent('SI-0007');
+    expect(within(parts).getByTestId('record-stock-line-2')).toHaveTextContent('reversed');
+    expect(within(parts).getByTestId('record-parts-cost')).toHaveTextContent('$120.00');
+    expect(within(parts).getByTestId('used-part-40')).toHaveTextContent('PTFE tube');
+    expect(within(parts).getByRole('button', { name: 'Install' })).toBeInTheDocument();
+    expect(within(parts).getByRole('button', { name: 'Write off for a repair' })).toBeInTheDocument();
+    expect(within(parts).queryByLabelText('Search the parts')).not.toBeInTheDocument();
   });
 
   it('offers no HMS exclusion for a record without an HMS event', async () => {

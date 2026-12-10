@@ -33,7 +33,7 @@ import { DOWNTIME_FIELD } from '../components/downtime/causes';
 import { RecordEvents } from '../components/downtime/RecordEvents';
 import { RecordTasks } from '../components/downtime/RecordTasks';
 import { RecordPhotos } from '../components/downtime/RecordPhotos';
-import { UsedPartsEditor } from '../components/downtime/UsedPartsEditor';
+import { RecordStockActs } from '../components/downtime/RecordStockActs';
 
 const QUICK_TEXTS = ['scheduled', 'nozzleClog', 'hotendSwap', 'belt', 'bedCleaning', 'amsJam', 'firmware', 'investigation'] as const;
 
@@ -433,7 +433,12 @@ export function DowntimeRecordPage() {
           </Card>
           <Card>
             <CardContent>
-              <UsedPartsEditor record={record} canEdit={canEdit && hasPermission('spare_parts:update')} onChanged={show} />
+              <RecordStockActs
+                record={record}
+                canEdit={canEdit && hasPermission('spare_parts:update')}
+                onChanged={show}
+                onStockChanged={refetch}
+              />
             </CardContent>
           </Card>
           <Card>

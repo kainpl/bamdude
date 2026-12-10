@@ -15538,8 +15538,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ item_ids: itemIds }),
     }),
-  addDowntimeUsedPart: (recordId: number, data: { item_id: number; quantity: number; note?: string | null }) =>
-    request<DowntimeRecordDetail>(`/downtime/records/${recordId}/parts`, { method: 'POST', body: JSON.stringify(data) }),
   removeDowntimeUsedPart: (recordId: number, partId: number) =>
     request<DowntimeRecordDetail>(`/downtime/records/${recordId}/parts/${partId}`, { method: 'DELETE' }),
   deleteDowntimeRecord: (recordId: number) =>

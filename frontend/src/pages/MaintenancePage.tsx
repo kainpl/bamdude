@@ -61,6 +61,7 @@ import { getMaintenanceWikiUrl } from '../utils/maintenanceWikiUrls';
 import { MaintenanceToolbar } from '../components/Maintenance/MaintenanceToolbar';
 import { PerformMaintenanceModal } from '../components/Maintenance/PerformMaintenanceModal';
 import { ClearHistoryModal } from '../components/Maintenance/ClearHistoryModal';
+import { InstalledParts } from '../components/spare-parts/InstalledParts';
 
 // Icon mapping for maintenance types
 const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -338,6 +339,7 @@ function PrinterSection({
   onToggle,
   onSetHours,
   hasPermission,
+  showParts,
   t,
 }: {
   overview: PrinterMaintenanceOverview;
@@ -347,6 +349,8 @@ function PrinterSection({
   onToggle: (id: number, enabled: boolean) => void;
   onSetHours: (printerId: number, hours: number) => void;
   hasPermission: (permission: Permission) => boolean;
+  /** «Extended maintenance» is on and the person reads the spare parts: the parts on the printer. */
+  showParts: boolean;
   t: TFunction;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -519,6 +523,15 @@ function PrinterSection({
               />
             ))}
           </div>
+          {showParts && (
+            <div className="mt-4 border-t border-bambu-dark-tertiary pt-4">
+              <InstalledParts
+                printerId={overview.printer_id}
+                printerModel={overview.printer_model}
+                totalHours={overview.total_print_hours}
+              />
+            </div>
+          )}
         </CardContent>
       )}
     </Card>
@@ -1683,6 +1696,7 @@ export function MaintenancePage() {
   });
   const confirmReset = uiPreferences?.maintenance_confirm_reset !== false;
   const extendedMaintenance = uiPreferences?.extended_maintenance_enabled === true;
+  const showParts = extendedMaintenance && hasPermission('spare_parts:read');
 
   const confirmResetMutation = useMutation({
     mutationFn: (confirm: boolean) => api.updateSettings({ maintenance_confirm_reset: confirm }),
@@ -1995,6 +2009,7 @@ export function MaintenancePage() {
                           onToggle={handleToggle}
                           onSetHours={handleSetHours}
                           hasPermission={hasPermission}
+                          showParts={showParts}
                           t={t}
                         />
                       ))}
@@ -2013,6 +2028,7 @@ export function MaintenancePage() {
                       onToggle={handleToggle}
                       onSetHours={handleSetHours}
                       hasPermission={hasPermission}
+                      showParts={showParts}
                       t={t}
                     />
                   ))}
