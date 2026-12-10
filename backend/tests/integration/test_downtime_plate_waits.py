@@ -20,8 +20,9 @@ from backend.app.models.downtime import DowntimeWait
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer_queue import PrinterQueue
 from backend.app.models.settings import Settings
-from backend.app.services import downtime_triggers
+from backend.app.services import downtime_records, downtime_triggers
 from backend.app.services.downtime_waits import PLATE
+from backend.app.services.maintenance_reset import Performer
 from backend.app.services.printer_manager import printer_manager
 
 pytestmark = [pytest.mark.integration]
@@ -254,3 +255,92 @@ async def test_off_with_no_plate_wait_the_pass_reads_no_queue(
     assert await _waits(db_session) == []
     assert statements, "the listener saw the pass"
     assert not [statement for statement in statements if re.search(r"\bprint_queue\b", statement)]
+
+
+async def _drop(db, item, clock, minutes: float) -> None:
+    """The scheduler lost the printer for a pass (a restart, a short drop): the job says «offline»."""
+    item.waiting_reason = "Printer offline"
+    item.waiting_reason_code = "printer_offline"
+    await db.commit()
+    clock["now"] = T0 + timedelta(minutes=minutes)
+    await downtime_triggers.plate_pass()
+
+
+async def _back(db, item, clock, minutes: float) -> None:
+    item.waiting_reason = "Plate not cleared"
+    item.waiting_reason_code = PLATE
+    await db.commit()
+    clock["now"] = T0 + timedelta(minutes=minutes)
+    await downtime_triggers.plate_pass()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("back_after", [1, 5])
+async def test_a_plate_wait_back_within_five_minutes_goes_on(
+    on, clock, gates, printer_factory, archive_factory, back_after
+):
+    """A restart or a short drop of the connection: the job said «offline» for a pass, and the same
+    print's plate wait goes on as one row — no second row, no gap counted nowhere."""
+    _printer, archive, _queue, item = await _held_printer(on, printer_factory, archive_factory, gates)
+    await downtime_triggers.plate_pass()
+    await _drop(on, item, clock, 20)
+    [closed] = await _waits(on)
+    assert closed.ended_at == T0 + timedelta(minutes=20)
+
+    await _back(on, item, clock, 20 + back_after)
+
+    [wait] = await _waits(on)
+    assert (wait.started_at, wait.ended_at, wait.end_approximate) == (T0, None, False)
+    assert wait.archive_id == archive.id
+
+
+@pytest.mark.asyncio
+async def test_a_plate_wait_back_after_five_minutes_is_a_new_one(on, clock, gates, printer_factory, archive_factory):
+    """Gone longer — a printer switched off for the night — the first wait stays ended where it ended."""
+    _printer, _archive, _queue, item = await _held_printer(on, printer_factory, archive_factory, gates)
+    await downtime_triggers.plate_pass()
+    await _drop(on, item, clock, 20)
+
+    await _back(on, item, clock, 26)
+
+    first, second = await _waits(on)
+    assert (first.started_at, first.ended_at) == (T0, T0 + timedelta(minutes=20))
+    assert (second.started_at, second.ended_at) == (T0 + timedelta(minutes=26), None)
+
+
+@pytest.mark.asyncio
+async def test_another_prints_plate_is_a_new_wait(on, clock, gates, printer_factory, archive_factory):
+    printer, _archive, _queue, item = await _held_printer(on, printer_factory, archive_factory, gates)
+    await downtime_triggers.plate_pass()
+    await _drop(on, item, clock, 20)
+
+    other = await archive_factory(printer.id, print_name="Hinge", filename="hinge.gcode.3mf")
+    printer.awaiting_plate_clear_archive_id = other.id
+    await on.commit()
+    await _back(on, item, clock, 21)
+
+    first, second = await _waits(on)
+    assert first.ended_at == T0 + timedelta(minutes=20)
+    assert (second.archive_id, second.started_at, second.ended_at) == (other.id, T0 + timedelta(minutes=21), None)
+
+
+@pytest.mark.asyncio
+async def test_a_record_in_the_gap_keeps_the_plate_waits_apart(on, clock, gates, printer_factory, archive_factory):
+    """An incident in between owns its time: the plate wait it closed does not go on over it."""
+    printer, _archive, _queue, item = await _held_printer(on, printer_factory, archive_factory, gates)
+    await downtime_triggers.plate_pass()
+
+    opened = await downtime_records.open_or_attach(
+        on, printer.id, downtime_records.Trigger(kind="hms", at=T0 + timedelta(minutes=20), hms_code="0300100000010001")
+    )
+    assert opened is not None
+    record, _event = opened
+    await downtime_records.close_by_person(
+        on, record, at=T0 + timedelta(minutes=22), performer=Performer(None, None, None)
+    )
+    await on.commit()
+    await _back(on, item, clock, 23)
+
+    first, second = await _waits(on)
+    assert first.ended_at == T0 + timedelta(minutes=20)
+    assert (second.started_at, second.ended_at) == (T0 + timedelta(minutes=23), None)

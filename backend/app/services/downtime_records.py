@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -131,6 +131,21 @@ def cause_label(cause: DowntimeCause, lang: str) -> str:
 async def open_record_id(db: AsyncSession, printer_id: int) -> int | None:
     record = await _open_record(db, printer_id)
     return record.id if record else None
+
+
+async def covers(db: AsyncSession, printer_id: int, start: datetime, end: datetime) -> bool:
+    """Whether a record of the printer covers any moment of ``start``..``end`` — an open one reaches
+    now (``downtime_waits``: an incident owns its time, no wait goes on over it)."""
+    found = await db.scalar(
+        select(DowntimeRecord.id)
+        .where(
+            DowntimeRecord.printer_id == printer_id,
+            DowntimeRecord.started_at <= _utc(end),
+            or_(DowntimeRecord.ended_at.is_(None), DowntimeRecord.ended_at >= _utc(start)),
+        )
+        .limit(1)
+    )
+    return found is not None
 
 
 async def without_cause_count(db: AsyncSession, scope: printer_scope.Scope) -> int:

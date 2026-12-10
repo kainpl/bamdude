@@ -13,7 +13,10 @@ incident (:func:`pause_reason` gives None for it). A record a person ends — cl
 (``downtime_records`` calls :func:`rest_of_pause`). At most one wait is open per printer: the
 partial unique index ``ix_downtime_waits_one_open``; a racing second INSERT is refused by it and
 opens nothing. A wait shorter than :data:`MIN_SECONDS` is deleted when it closes — the A1 mini's
-two-second «check the nozzle» pause after a refill, or a wait an incident replaced at once.
+two-second «check the nozzle» pause after a refill, or a wait an incident replaced at once. A
+plate wait of the same print that closed at most :data:`PLATE_RESUME_SECONDS` ago, with no record
+in between, goes on rather than a new one: a restart of BamDude or a short drop of the connection
+made the queue say «offline» for a pass or two.
 
 Switched off (``extended_maintenance_enabled``) nothing opens, and an open wait still closes. A
 person only marks a wait «not counted» and writes a note: the bounds and the reason are the
@@ -55,6 +58,9 @@ PLATE = "plate_not_cleared"
 PAUSE_REASONS: frozenset[str] = frozenset(REASONS) - {PLATE}
 #: A wait shorter than this is deleted when it closes.
 MIN_SECONDS = 60
+#: A plate wait of the same print that closed this recently goes on instead of a new one (owner,
+#: 2026-12-10): BamDude's restart or a short drop of the connection is no end of the wait.
+PLATE_RESUME_SECONDS = 300
 #: ``hms_errors.classify_pause_reason`` keys of the printer's own detection — an incident.
 PRINTER_DETECTION = frozenset({"ai_first_layer_defect", "ai_spaghetti", "foreign_object"})
 
@@ -249,13 +255,43 @@ async def plate_held(db: AsyncSession) -> set[int]:
     return set(rows.scalars().all())
 
 
+async def _resume_plate(db: AsyncSession, printer_id: int, archive_id: int | None, *, at: datetime) -> bool:
+    """The printer's last wait goes on when it is this print's plate wait, closed at most
+    :data:`PLATE_RESUME_SECONDS` before ``at`` with no downtime record in the gap (an incident owns
+    its time). True — it goes on, or a racing writer's open wait stands; False — open a new one."""
+    at = _utc(at)
+    if not await downtime_records.is_enabled(db) or await downtime_records.open_record_id(db, printer_id):
+        return False
+    last = await db.scalar(
+        select(DowntimeWait)
+        .where(DowntimeWait.printer_id == printer_id)
+        .order_by(DowntimeWait.started_at.desc(), DowntimeWait.id.desc())
+        .limit(1)
+    )
+    if last is None or last.ended_at is None or last.reason != PLATE or last.archive_id != archive_id:
+        return False
+    if not 0 <= (at - last.ended_at).total_seconds() <= PLATE_RESUME_SECONDS:
+        return False
+    if await downtime_records.covers(db, printer_id, last.ended_at, at):
+        return False
+    try:
+        async with db.begin_nested():
+            last.ended_at = None
+            last.end_approximate = False
+            await db.flush()
+    except IntegrityError:
+        # Another writer opened one between the read and the UPDATE: the index refused ours.
+        return True
+    return True
+
+
 async def settle_plate(db: AsyncSession, waiting: Mapping[int, int | None], *, at: datetime) -> None:
     """The plate waits follow ``waiting`` — the printers a job waits for behind an uncleared plate,
-    each with the print whose plate it holds: each without an open plate wait opens one (when it
-    may), every other printer's plate wait closes."""
+    each with the print whose plate it holds: each without an open plate wait has its last one go on
+    (:func:`_resume_plate`) or opens one (when it may), every other printer's plate wait closes."""
     held = await plate_held(db)
     for printer_id, archive_id in sorted(waiting.items()):
-        if printer_id not in held:
+        if printer_id not in held and not await _resume_plate(db, printer_id, archive_id, at=at):
             await open_wait(db, printer_id, reason=PLATE, at=at, archive_id=archive_id)
     for printer_id in sorted(held - set(waiting)):
         await close_open(db, printer_id, at=at, reasons={PLATE})
