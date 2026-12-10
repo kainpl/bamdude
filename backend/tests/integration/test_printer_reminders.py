@@ -129,6 +129,18 @@ async def test_other_hms_codes_are_not_reminders(on, async_client, printer_facto
     assert all(item["printer_asks"] == [] for item in overview["maintenance_items"])
 
 
+async def test_a_reminder_muted_on_the_printer_card_is_not_shown(on, async_client, printer_factory, monkeypatch):
+    """A muted HMS entry lives in ``hms_muted``, not ``hms_errors``: muted, the reminder is gone everywhere."""
+    printer = await printer_factory(model="X1C", serial_number="00M09A000000780")
+    state = PrinterState()
+    state.hms_muted = [_hms(CARBON)]
+    monkeypatch.setattr(printer_manager, "get_status", lambda printer_id: state if printer_id == printer.id else None)
+
+    overview = await _overview(async_client, printer.id)
+    assert overview["printer_reminders"] == []
+    assert all(item["printer_asks"] == [] for item in overview["maintenance_items"])
+
+
 async def test_reminders_need_extended_maintenance(db_session, async_client, printer_factory, monkeypatch):
     await _switch(db_session, False)
     printer = await printer_factory(model="X1C", serial_number="00M09A000000780")
