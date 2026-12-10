@@ -1,10 +1,11 @@
-"""The Workshop's entity codes — derived from the id, never stored (spec workshop-customers, part A).
+"""The farm's entity codes — derived from the id, never stored (spec workshop-customers, part A).
 
 A code is ``<PREFIX>-<id zero-padded to four digits>`` and grows past four with
 no limit (``OR-12345``). Latin and never translated: it is an identifier, the
-same in either interface language, on paper and in speech. Every entity of the
-Projects section gets its prefix HERE and nowhere else; ``test_entity_codes``
-pins that they are two letters and unique. The frontend never builds a code —
+same in either interface language, on paper and in speech. Every coded entity of
+the farm — the Projects section's and the spare-parts stock's — gets its prefix
+HERE and nowhere else; ``test_entity_codes`` pins that they are two letters
+and unique. The frontend never builds a code —
 it shows the ``code`` the responses carry.
 """
 
@@ -16,6 +17,8 @@ PREFIXES: dict[str, str] = {
     "stock_item": "SK",  # WS-09 — reserved
     "dispatch_note": "DN",  # WS-12 — an issue IS its dispatch note
     "write_off": "WO",  # a write-off act (spec workshop-write-offs-and-manual-issue)
+    "spare_part_act": "SA",  # a spare-parts stock act (spec maintenance-downtime-and-spare-parts)
+    "spare_part_instance": "SI",  # one unit of an installable spare part
 }
 _WIDTH = 4
 # The largest id a search may name. Past it SQLite's parameter binder raises

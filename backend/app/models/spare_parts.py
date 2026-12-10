@@ -59,6 +59,13 @@ class SparePartItem(Base):
     is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+    # The stock (stage Б), recomputed from its rows by ``services/spare_parts_stock.py`` only:
+    #: a consumable's remaining, or the item's NEW instances in stock.
+    stock_new: Mapped[float] = mapped_column(Float, nullable=False, default=0, server_default="0")
+    #: used instances in stock.
+    stock_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    #: below its minimum and announced — the next ``spare_parts_low`` waits for it to come back.
+    low_notified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
 
 
 class SparePartItemValue(Base):

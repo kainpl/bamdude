@@ -496,6 +496,7 @@ def import_all_models() -> None:
         smart_sensor_history,
         smart_sensor_threshold,
         spare_parts,
+        spare_parts_stock,
         spool,
         spool_assignment,
         spool_catalog,

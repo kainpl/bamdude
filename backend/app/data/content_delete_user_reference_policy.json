@@ -95,6 +95,14 @@
     "ondelete": "SET NULL",
     "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
   },
+  "spare_part_acts.created_by_user_id": {
+    "table": "spare_part_acts",
+    "column": "created_by_user_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
   "telegram_chats.user_id": {
     "table": "telegram_chats",
     "column": "user_id",

@@ -343,6 +343,30 @@
     "ondelete": "SET NULL",
     "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
   },
+  "spare_part_acts.created_by_user_id": {
+    "table": "spare_part_acts",
+    "column": "created_by_user_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "spare_part_acts.printer_id": {
+    "table": "spare_part_acts",
+    "column": "printer_id",
+    "nullable": true,
+    "target": "printers.id",
+    "ondelete": "SET NULL",
+    "policy": "Retain the stock's acts under the printer's kept name; the printer delete returns its installed parts and detaches every act explicitly (spare_parts_stock.forget_printer) - SQLite keeps FK actions off"
+  },
+  "spare_part_installations.printer_id": {
+    "table": "spare_part_installations",
+    "column": "printer_id",
+    "nullable": true,
+    "target": "printers.id",
+    "ondelete": "SET NULL",
+    "policy": "Retain the installation history under the printer's kept name; the printer delete removes its current installations and detaches every one explicitly (spare_parts_stock.forget_printer) - SQLite keeps FK actions off"
+  },
   "telegram_chats.user_id": {
     "table": "telegram_chats",
     "column": "user_id",

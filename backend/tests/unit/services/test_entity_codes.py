@@ -8,10 +8,22 @@ def test_a_code_is_the_prefix_and_the_id_padded_to_four_digits():
     assert code_for("customer", 7) == "CU-0007"
     assert code_for("contact", 12) == "CT-0012"
     assert code_for("product", 12345) == "PR-12345"
+    assert code_for("spare_part_act", 42) == "SA-0042"
+    assert code_for("spare_part_instance", 7) == "SI-0007"
 
 
 def test_every_prefix_is_two_latin_capitals_and_none_repeats():
-    assert set(PREFIXES) == {"customer", "contact", "order", "product", "stock_item", "dispatch_note", "write_off"}
+    assert set(PREFIXES) == {
+        "customer",
+        "contact",
+        "order",
+        "product",
+        "stock_item",
+        "dispatch_note",
+        "write_off",
+        "spare_part_act",
+        "spare_part_instance",
+    }
     values = list(PREFIXES.values())
     assert len(values) == len(set(values))
     assert all(len(p) == 2 and p.isascii() and p.isalpha() and p.isupper() for p in values)
