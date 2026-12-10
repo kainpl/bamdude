@@ -106,21 +106,33 @@ async def _check_ftps(ip: str, model: str | None) -> str:
     return await _ftps_handshake(ip, model)
 
 
-def _camera_port_for_printer(printer: Printer | None) -> tuple[int, str]:
-    """Model-specific camera diagnostic port + display protocol. X1/X2/H2/P2
-    expose RTSPS 322; A1/A1 Mini/P1P/P1S (and any chamber-image model) use 6000
-    and never open 322 — probing 322 there false-warns (#1798). Delegates to
-    ``services.camera.get_camera_port`` so the diagnostic can't disagree with
-    the live stream."""
-    if not printer:
-        return PORT_RTSPS, "RTSPS"
-    model = getattr(printer, "model", None)
+def _camera_ports_for_model(model: str | None) -> list[tuple[int, str]]:
+    """The camera ports to probe, each with its display protocol.
+
+    X1/X2/H2/H3/P2/P3 expose RTSPS 322; A1/A1 Mini/P1P/P1S (and any chamber-image
+    model) use 6000 and never open 322 — probing 322 there false-warns (#1798).
+    A known model names its one port through ``services.camera.get_camera_port``,
+    so the diagnostic can't disagree with the live stream. An unknown model (a
+    printer added without one, the Add Printer form before a model is picked)
+    gets both: assuming 322 told every P1S owner their camera was unreachable.
+    """
     if not model:
-        return PORT_RTSPS, "RTSPS"
+        return [(PORT_RTSPS, "RTSPS"), (PORT_CHAMBER_IMAGE, "Chamber Image")]
     camera_port = get_camera_port(model)
     if camera_port == PORT_CHAMBER_IMAGE:
-        return camera_port, "Chamber Image"
-    return camera_port, "RTSPS"
+        return [(camera_port, "Chamber Image")]
+    return [(camera_port, "RTSPS")]
+
+
+def _camera_check(candidates: list[tuple[int, str]], reachable: list[bool]) -> DiagnosticCheck:
+    """The camera row: the port that answered, else the one port the model names, else both by reason."""
+    for (port, protocol), ok in zip(candidates, reachable, strict=True):
+        if ok:
+            return DiagnosticCheck(id="port_rtsps", status="pass", params={"port": port, "protocol": protocol})
+    if len(candidates) == 1:
+        port, protocol = candidates[0]
+        return DiagnosticCheck(id="port_rtsps", status="warn", params={"port": port, "protocol": protocol})
+    return DiagnosticCheck(id="port_rtsps", status="warn", params={"reason": "unknown_model"})
 
 
 # Interfaces a container engine creates on the *host*. Seeing one of them
@@ -482,6 +494,7 @@ async def run_connection_diagnostic(
     ip_address: str,
     *,
     printer: Printer | None = None,
+    model: str | None = None,
     serial_number: str | None = None,
     access_code: str | None = None,
     wait_for_publish_seconds: float = 0.0,
@@ -490,7 +503,9 @@ async def run_connection_diagnostic(
     """Run connection checks for a printer.
 
     Works for an existing saved printer (pass ``printer``) and for the
-    pre-save Add-Printer flow (pass ``serial_number`` + ``access_code``).
+    pre-save Add-Printer flow (pass ``serial_number`` + ``access_code``, and
+    ``model`` when the form names one). A saved printer's own model wins over
+    ``model``.
 
     Each check carries a stable ``id`` and a ``status`` of
     pass / fail / warn / skip; the frontend renders the human-readable
@@ -509,11 +524,14 @@ async def run_connection_diagnostic(
 
     # --- Port reachability (probed in parallel) ---
     progress["stage"] = "ports"
-    camera_port, camera_protocol = _camera_port_for_printer(printer)
-    mqtt_ok, ftps_state, camera_ok = await asyncio.gather(
+    # A saved printer's own model; before the save, the one the form names (it may have none yet).
+    if printer is not None:
+        model = getattr(printer, "model", None)
+    camera_candidates = _camera_ports_for_model(model)
+    mqtt_ok, ftps_state, *camera_reachable = await asyncio.gather(
         _check_port(ip_address, PORT_MQTT),
-        _check_ftps(ip_address, getattr(printer, "model", None) if printer else None),
-        _check_port(ip_address, camera_port),
+        _check_ftps(ip_address, model),
+        *(_check_port(ip_address, port) for port, _protocol in camera_candidates),
     )
     # MQTT is connection-critical; FTPS/camera only degrade printing/camera.
     checks.append(DiagnosticCheck(id="port_mqtt", status="pass" if mqtt_ok else "fail"))
@@ -526,13 +544,7 @@ async def run_connection_diagnostic(
             params={"reason": "no_tls"} if ftps_state == "no_tls" else {},
         )
     )
-    checks.append(
-        DiagnosticCheck(
-            id="port_rtsps",
-            status="pass" if camera_ok else "warn",
-            params={"port": camera_port, "protocol": camera_protocol},
-        )
-    )
+    checks.append(_camera_check(camera_candidates, camera_reachable))
 
     # --- macOS Local Network permission ---
     progress["stage"] = "macos_local_network"

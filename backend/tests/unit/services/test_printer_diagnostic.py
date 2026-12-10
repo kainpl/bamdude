@@ -99,7 +99,10 @@ class _Env:
             client = MagicMock()
             client.report_messages_since_connect = self.report_messages_since_connect
             manager.get_client.return_value = client
-        self._stack.enter_context(patch(f"{MOD}._check_port", new_callable=AsyncMock, side_effect=self.ports))
+        # Exposed so a test can assert which ports were probed, not only what the row says.
+        self.check_port = self._stack.enter_context(
+            patch(f"{MOD}._check_port", new_callable=AsyncMock, side_effect=self.ports)
+        )
         self._stack.enter_context(
             patch(f"{MOD}._ftps_handshake", new_callable=AsyncMock, return_value=self.ftps_handshake)
         )
@@ -258,7 +261,8 @@ class TestExistingPrinter:
         assert s["mqtt_auth"] == "skip"
 
     async def test_ftps_and_rtsps_only_warn(self):
-        with _Env(ports=_port_probe({990: False, 322: False}), state=_state()):
+        # No model: both camera ports are probed, so both are closed here.
+        with _Env(ports=_port_probe({990: False, 322: False, 6000: False}), state=_state()):
             result = await run_connection_diagnostic("192.168.1.50", printer=_printer())
         s = _statuses(result)
         # No critical failure -> warnings, not problems.
@@ -533,6 +537,44 @@ class TestPreAddFlow:
         with _Env():
             result = await run_connection_diagnostic("192.168.1.50")
         assert _statuses(result)["mqtt_auth"] == "skip"
+
+
+def _probed(env):
+    return sorted(call.args[1] for call in env.check_port.await_args_list)
+
+
+class TestCameraPortBeforeTheModelIsKnown:
+    """The Add Printer form may not name a model yet. Probing 322 alone then told
+    every P1S owner (camera on 6000) that the camera was unreachable."""
+
+    async def test_without_a_model_both_ports_are_probed_and_the_one_that_answers_is_named(self):
+        with _Env(ports=_port_probe({322: False, 6000: True})) as env:
+            result = await run_connection_diagnostic("10.10.36.20")
+        check = _check(result, "port_rtsps")
+        assert check.status == "pass"
+        assert check.params == {"port": 6000, "protocol": "Chamber Image"}
+        assert _probed(env) == [322, 990, 6000, 8883]
+
+    async def test_without_a_model_and_no_answer_the_row_names_both_by_its_reason(self):
+        with _Env(ports=_port_probe({322: False, 6000: False})):
+            result = await run_connection_diagnostic("10.10.36.20")
+        check = _check(result, "port_rtsps")
+        assert check.status == "warn"
+        assert check.params == {"reason": "unknown_model"}
+
+    async def test_the_forms_model_probes_its_own_port_only(self):
+        with _Env(ports=_port_probe({322: False, 6000: False})) as env:
+            result = await run_connection_diagnostic("10.10.36.20", model="P1S")
+        check = _check(result, "port_rtsps")
+        assert check.status == "warn"
+        assert check.params == {"port": 6000, "protocol": "Chamber Image"}
+        assert 322 not in _probed(env)
+
+    async def test_a_saved_printers_model_wins_over_the_forms(self):
+        with _Env(ports=_port_probe({322: True, 6000: False}), state=_state()) as env:
+            result = await run_connection_diagnostic("10.10.36.20", printer=_printer(model="X1C"), model="P1S")
+        assert _check(result, "port_rtsps").params == {"port": 322, "protocol": "RTSPS"}
+        assert 6000 not in _probed(env)
 
 
 def _signature_probe(signed):

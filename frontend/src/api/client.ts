@@ -15896,6 +15896,8 @@ export const api = {
     ip_address: string;
     serial_number?: string;
     access_code?: string;
+    // The form's model picks the camera port to probe; without one both are.
+    model?: string;
   }) =>
     request<PrinterDiagnosticResult>('/printers/diagnostic', {
       method: 'POST',

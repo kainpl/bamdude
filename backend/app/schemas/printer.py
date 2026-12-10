@@ -975,12 +975,14 @@ class DiagnosticRequest(BaseModel):
 
     serial_number + access_code are optional: when both are present the
     diagnostic also probes MQTT credentials, otherwise only the
-    network-level checks run.
+    network-level checks run. ``model`` is the one the form names: it picks
+    the camera port to probe (both, without one) and the file service's TLS cap.
     """
 
     ip_address: str
     serial_number: str | None = None
     access_code: str | None = None
+    model: str | None = None
 
 
 class MQTTRecordingRequest(BaseModel):

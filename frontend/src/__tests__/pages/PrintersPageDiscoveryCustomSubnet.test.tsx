@@ -136,6 +136,41 @@ describe('AddPrinterModal – custom subnet (#1564)', () => {
     );
   });
 
+  it('shows why a subnet was not scanned, instead of an empty result', async () => {
+    // The scan runs in the background, so a subnet it cannot take whole is
+    // refused when it starts – and that refusal is what the person reads.
+    const refusal =
+      'The subnet 10.10.0.0/19 is too large to scan – the largest is /20. Enter the part of the network the printers are in, for example a /22 or a /24.';
+    server.use(
+      http.post('/api/v1/discovery/scan', () =>
+        HttpResponse.json({ detail: refusal }, { status: 422 }),
+      ),
+    );
+    const user = userEvent.setup();
+    render(
+      <AddPrinterModal
+        onClose={() => {}}
+        onAdd={() => {}}
+        existingSerials={[]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('option', { name: '192.168.1.0/24' }),
+      ).toBeInTheDocument();
+    });
+    const select = screen.getByDisplayValue('192.168.1.0/24') as HTMLSelectElement;
+    await user.selectOptions(select, '__custom__');
+    const cidrInput = await screen.findByLabelText(/custom subnet \(cidr\)/i);
+    await user.clear(cidrInput);
+    await user.type(cidrInput, '10.10.0.0/19');
+    await user.click(screen.getByRole('button', { name: /scan subnet/i }));
+
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /scan subnet/i })).toBeEnabled();
+  });
+
   it('preserves the default SSDP path when the user keeps a detected subnet', async () => {
     const user = userEvent.setup();
     render(

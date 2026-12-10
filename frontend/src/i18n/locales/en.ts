@@ -11196,8 +11196,10 @@ export default {
       },
       port_rtsps: {
         title: 'Camera port ({{protocol}} {{port}})',
+        title_unknown_model: 'Camera port (322 or 6000)',
         pass: 'Reachable - the camera stream will work.',
         warn: 'Port {{port}} is unreachable. The live camera view will not work. This does not affect printing.',
+        warn_unknown_model: 'The camera answered neither on port 322 (X1, X2, H2, H3, P2, P3) nor on port 6000 (A1, P1): with no printer model chosen, both were tried. The live camera view will not work. This does not affect printing.',
       },
       macos_local_network: {
         title: 'macOS Local Network permission',

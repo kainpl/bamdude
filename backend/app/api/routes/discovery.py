@@ -5,9 +5,10 @@ Provides endpoints for discovering Bambu Lab printers on the local network.
 Supports both SSDP discovery (for native installs) and subnet scanning (for Docker).
 """
 
+import ipaddress
 import logging
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from backend.app.core.auth import RequirePermission
@@ -15,6 +16,7 @@ from backend.app.core.permissions import Permission
 from backend.app.core.tasks import spawn_background_task
 from backend.app.models.user import User
 from backend.app.services.discovery import (
+    SCAN_WIDEST_PREFIX,
     discovery_service,
     is_running_in_docker,
     subnet_scanner,
@@ -153,10 +155,28 @@ async def start_subnet_scan(
 
     Args:
         request: Subnet to scan in CIDR notation (e.g., "192.168.1.0/24")
+
+    The subnet is scanned whole, or refused here with the reason: the scan itself runs in the
+    background, where a refusal would reach nobody.
     """
+    try:
+        network = ipaddress.ip_network(request.subnet.strip(), strict=False)
+    except ValueError:
+        raise HTTPException(
+            422, "Enter the subnet as an address with a prefix length, for example 192.168.1.0/24."
+        ) from None
+    if network.version != 4:
+        raise HTTPException(422, "Only an IPv4 subnet can be scanned – Bambu printers use IPv4 addresses.")
+    if network.prefixlen < SCAN_WIDEST_PREFIX:
+        raise HTTPException(
+            422,
+            f"The subnet {network} is too large to scan – the largest is /{SCAN_WIDEST_PREFIX}. Enter the part "
+            "of the network the printers are in, for example a /22 or a /24.",
+        )
+
     # Start scan in background
     spawn_background_task(
-        subnet_scanner.scan_subnet(request.subnet, request.timeout),
+        subnet_scanner.scan_subnet(str(network), request.timeout),
         name="subnet-scan",
     )
 
