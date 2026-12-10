@@ -8465,6 +8465,7 @@ export function AddPrinterModal({
       ip_address: form.ip_address.trim(),
       serial_number: form.serial_number.trim() || undefined,
       access_code: form.access_code || undefined,
+      model: form.model || undefined,
     });
   };
 
@@ -9037,6 +9038,7 @@ export function AddPrinterModal({
               ip_address: form.ip_address.trim(),
               serial_number: form.serial_number.trim() || undefined,
               access_code: form.access_code || undefined,
+              model: form.model || undefined,
             }}
             printerName={form.name || null}
             onClose={() => setShowDiagnostic(false)}
@@ -9433,6 +9435,7 @@ export function EditPrinterModal({
       ip_address: form.ip_address.trim(),
       serial_number: printer.serial_number,
       access_code: form.access_code || undefined,
+      model: form.model || undefined,
     });
   };
 

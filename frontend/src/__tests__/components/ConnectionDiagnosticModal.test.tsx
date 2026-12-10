@@ -103,6 +103,37 @@ describe('ConnectionDiagnosticModal', () => {
     spy.mockRestore();
   });
 
+  it('names both camera ports when the printer has no model yet', async () => {
+    // The Add Printer form may not name a model: the backend tries 322 and 6000,
+    // and the row must not read as "RTSPS 322" to the owner of a P1S.
+    const spy = vi.spyOn(api, 'diagnoseConnection').mockResolvedValue({
+      ...PROBLEM_RESULT,
+      printer_id: null,
+      overall: 'warnings',
+      checks: [{ id: 'port_rtsps', status: 'warn', params: { reason: 'unknown_model' } }],
+    });
+
+    renderModal({ connection: { ip_address: '10.10.36.20' }, onClose: vi.fn() });
+
+    expect(await screen.findByText('Camera port (322 or 6000)')).toBeInTheDocument();
+    expect(screen.getByText(/with no printer model chosen, both were tried/i)).toBeInTheDocument();
+    expect(screen.queryByText(/RTSPS 322/)).not.toBeInTheDocument();
+    spy.mockRestore();
+  });
+
+  it('keeps the plain title for a reason that has no title of its own', async () => {
+    const spy = vi.spyOn(api, 'diagnosePrinter').mockResolvedValue({
+      ...PROBLEM_RESULT,
+      overall: 'warnings',
+      checks: [{ id: 'port_ftps', status: 'warn', params: { reason: 'no_tls' } }],
+    });
+
+    renderModal({ printerId: 1, printerName: 'Test P1S', onClose: vi.fn() });
+
+    expect(await screen.findByText('File transfer port (FTPS 990)')).toBeInTheDocument();
+    spy.mockRestore();
+  });
+
   it('renders the reason-specific variant for an external_storage skip (#2524)', async () => {
     const spy = vi.spyOn(api, 'diagnosePrinter').mockResolvedValue({
       ...PROBLEM_RESULT,

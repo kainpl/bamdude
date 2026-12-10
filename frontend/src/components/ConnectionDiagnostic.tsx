@@ -56,7 +56,9 @@ export function DiagnosticChecklist({ result }: { result: PrinterDiagnosticResul
     // A check may carry a `reason` that selects a more specific message variant
     // (external_storage skip on models with no reachable toggle →
     // skip_unsupported_model); fall back to the plain per-status text when no
-    // variant key exists for that reason.
+    // variant key exists for that reason. The title follows the same rule: the
+    // camera row of a printer with no model yet names both ports
+    // (title_unknown_model), where the plain title would name only 322.
     const reason = (check.params as { reason?: string } | undefined)?.reason;
     const detail = t(`diagnostic.check.${check.id}.${check.status}${reason ? `_${reason}` : ''}`, {
       ...params,
@@ -64,6 +66,10 @@ export function DiagnosticChecklist({ result }: { result: PrinterDiagnosticResul
         ? t(`diagnostic.check.${check.id}.${check.status}`, { ...params, defaultValue: '' })
         : '',
     });
+    const plainTitle = t(`diagnostic.check.${check.id}.title`, params);
+    const title = reason
+      ? t(`diagnostic.check.${check.id}.title_${reason}`, { ...params, defaultValue: plainTitle })
+      : plainTitle;
     return (
       <li
         key={check.id}
@@ -75,7 +81,7 @@ export function DiagnosticChecklist({ result }: { result: PrinterDiagnosticResul
           <StatusIcon status={check.status} />
         </div>
         <div className="flex-1 min-w-0">
-          <div className="text-sm text-white">{t(`diagnostic.check.${check.id}.title`, params)}</div>
+          <div className="text-sm text-white">{title}</div>
           {detail && <div className="text-xs text-bambu-gray mt-0.5">{detail}</div>}
         </div>
       </li>
@@ -96,6 +102,7 @@ type Connection = {
   ip_address: string;
   serial_number?: string;
   access_code?: string;
+  model?: string;
 };
 
 type ConnectionDiagnosticModalProps = {

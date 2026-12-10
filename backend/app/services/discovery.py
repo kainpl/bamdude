@@ -411,6 +411,13 @@ class PrinterDiscoveryService:
         logger.info("Discovered printer: %s (%s) at %s", name, serial, ip_address)
 
 
+# The widest subnet a scan takes: a /20, 4094 addresses, a couple of minutes at the scan's pace.
+# A subnet is scanned whole or not at all: the route refuses a wider one with this limit in its words.
+# Cutting it to its first addresses (the scan used to stop after 1024) scanned half of a farm's /21
+# and reported the printers in the other half as absent.
+SCAN_WIDEST_PREFIX = 20
+
+
 class SubnetScanner:
     """Scanner for discovering Bambu printers by probing IP addresses."""
 
@@ -453,16 +460,18 @@ class SubnetScanner:
         self._running = True
         self._discovered.clear()
         self._scanned = 0
+        self._total = 0
 
         try:
             network = ipaddress.ip_network(subnet, strict=False)
+            # The route refuses these with the reason; this keeps a direct caller from scanning part of one.
+            if network.version != 4 or network.prefixlen < SCAN_WIDEST_PREFIX:
+                logger.error(
+                    "Subnet %s is not an IPv4 subnet of /%s or narrower; not scanned", subnet, SCAN_WIDEST_PREFIX
+                )
+                return []
             hosts = list(network.hosts())
             self._total = len(hosts)
-
-            if self._total > 1024:
-                logger.warning("Subnet %s has %s hosts, limiting to /22 (1024 hosts)", subnet, self._total)
-                self._total = 1024
-                hosts = hosts[:1024]
 
             logger.info("Starting subnet scan of %s (%s hosts)", subnet, self._total)
 

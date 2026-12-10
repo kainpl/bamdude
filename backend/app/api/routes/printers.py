@@ -2245,6 +2245,7 @@ async def diagnose_connection(
     """
     return await run_connection_diagnostic(
         req.ip_address,
+        model=req.model or None,
         serial_number=req.serial_number or None,
         access_code=req.access_code or None,
     )

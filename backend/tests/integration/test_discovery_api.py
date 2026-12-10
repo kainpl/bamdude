@@ -3,6 +3,8 @@
 Tests the full request/response cycle for /api/v1/discovery/ endpoints.
 """
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from httpx import AsyncClient
 
@@ -134,11 +136,36 @@ class TestDiscoveryAPI:
     @pytest.mark.asyncio
     @pytest.mark.integration
     async def test_subnet_scan_invalid_subnet(self, async_client: AsyncClient):
-        """Verify invalid subnet format is rejected."""
+        """An invalid subnet is refused with the reason, not dropped by the background scan."""
         response = await async_client.post("/api/v1/discovery/scan", json={"subnet": "invalid-subnet", "timeout": 1.0})
 
-        # Should return 422 validation error or 200 with empty results
-        assert response.status_code in [200, 422]
+        assert response.status_code == 422
+        assert "192.168.1.0/24" in response.json()["detail"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    @pytest.mark.parametrize(
+        ("subnet", "words"),
+        [("fd00::/120", "IPv4"), ("10.10.0.0/19", "the largest is /20")],
+    )
+    async def test_a_subnet_that_cannot_be_scanned_whole_is_refused(self, async_client: AsyncClient, subnet, words):
+        with patch("backend.app.api.routes.discovery.subnet_scanner.scan_subnet", new_callable=AsyncMock) as scan:
+            response = await async_client.post("/api/v1/discovery/scan", json={"subnet": subnet, "timeout": 1.0})
+
+        assert response.status_code == 422
+        assert words in response.json()["detail"]
+        scan.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_a_farms_21_is_handed_to_the_scan_whole(self, async_client: AsyncClient):
+        with patch("backend.app.api.routes.discovery.subnet_scanner.scan_subnet", new_callable=AsyncMock) as scan:
+            response = await async_client.post(
+                "/api/v1/discovery/scan", json={"subnet": " 10.10.33.7/21 ", "timeout": 1.0}
+            )
+
+        assert response.status_code == 200
+        scan.assert_called_once_with("10.10.32.0/21", 1.0)
 
 
 class TestDiscoveryService:
