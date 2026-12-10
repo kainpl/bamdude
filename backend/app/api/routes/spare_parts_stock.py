@@ -217,7 +217,53 @@ async def item_stock(
     if item is None:
         raise HTTPException(status_code=404, detail="Spare part not found")
     view = (await spare_parts_catalog.item_views(db, [item]))[0]
-    return {"item": _item_out(view), **await stock.item_stock(db, item, _scope(request))}
+    life = (await stock.item_life(db, [item.id]))[item.id]
+    return {"item": _item_out(view), **await stock.item_stock(db, item, _scope(request)), "life": _life_out(life)}
+
+
+def _life_out(life: stock.ItemLife) -> dict:
+    return {"retired": life.retired, "mean_hours": life.mean_hours, "on_printers": life.on_printers}
+
+
+@router.get("/life")
+async def list_life(
+    group_id: int | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=200),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.SPARE_PARTS_READ),
+):
+    """The installable items' service life — the longest-lived first: how many wore out on a printer,
+    their mean hours, how many are on printers now. The farm's, as the stock is."""
+    rows, total = await stock.life_rows(db, group_id=group_id, q=q, limit=limit, offset=offset)
+    return {"items": [{**_item_out(view), **_life_out(life)} for view, life in rows], "total": total}
+
+
+@router.get("/last-repairs")
+async def last_repairs(
+    printer_id: int = Query(),
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.SPARE_PARTS_READ),
+):
+    """Each consumable's last replacement on the printer (the gate reads ``printer_id``)."""
+    repairs = await stock.last_repairs(db, printer_id)
+    return {
+        "items": [
+            {
+                "group_id": repair.group_id,
+                "group_name": repair.group_name,
+                "item_id": repair.item_id,
+                "item_name": repair.item_name,
+                "occurred_at": _iso(repair.occurred_at),
+                "act_id": repair.act_id,
+                "act_code": repair.act_code,
+                "quantity": repair.quantity,
+                "unit": repair.unit,
+            }
+            for repair in repairs
+        ]
+    }
 
 
 # -- acts -----------------------------------------------------------------------------

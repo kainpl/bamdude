@@ -1678,6 +1678,185 @@ async def instance_hours(db: AsyncSession, instance_ids: list[int]) -> dict[int,
     return {instance_id: round(value, 2) for instance_id, value in hours.items()}
 
 
+# -- service life and repair cost (stage В: readers only) ------------------------------
+
+
+@dataclass(frozen=True)
+class ItemLife:
+    """An item's service life: how many of its parts wore out on a printer, their mean hours, and
+    how many are on printers now."""
+
+    retired: int
+    mean_hours: float | None
+    on_printers: int
+
+
+_NO_LIFE = ItemLife(retired=0, mean_hours=None, on_printers=0)
+
+
+async def item_life(db: AsyncSession, item_ids: list[int]) -> dict[int, ItemLife]:
+    """Each item's :class:`ItemLife`. A part wore out when it was retired from a printer — its last
+    installation closed by a ``retire`` act; one lost, issued, missing at an inventory or retired
+    from the shelf went without wearing out and is not counted. Its hours count those before
+    tracking (:func:`instance_hours`)."""
+    if not item_ids:
+        return {}
+    ids = sorted(set(item_ids))
+    installed = dict(
+        (
+            await db.execute(
+                select(SparePartInstance.item_id, func.count())
+                .where(SparePartInstance.item_id.in_(ids), SparePartInstance.state == "installed")
+                .group_by(SparePartInstance.item_id)
+            )
+        ).all()
+    )
+    last = (
+        select(SparePartInstallation.instance_id, func.max(SparePartInstallation.id).label("last_id"))
+        .join(SparePartInstance, SparePartInstance.id == SparePartInstallation.instance_id)
+        .where(SparePartInstance.item_id.in_(ids), SparePartInstance.state == "retired")
+        .group_by(SparePartInstallation.instance_id)
+        .subquery()
+    )
+    worn = (
+        await db.execute(
+            select(SparePartInstance.id, SparePartInstance.item_id)
+            .join(last, last.c.instance_id == SparePartInstance.id)
+            .join(SparePartInstallation, SparePartInstallation.id == last.c.last_id)
+            .join(SparePartAct, SparePartAct.id == SparePartInstallation.removal_act_id)
+            .where(SparePartAct.kind == "retire")
+        )
+    ).all()
+    hours = await instance_hours(db, [instance_id for instance_id, _item_id in worn])
+    by_item: dict[int, list[float]] = {}
+    for instance_id, item_id in worn:
+        by_item.setdefault(item_id, []).append(hours.get(instance_id, 0.0))
+    lives = {}
+    for item_id in ids:
+        spans = by_item.get(item_id, [])
+        lives[item_id] = ItemLife(
+            retired=len(spans),
+            mean_hours=round(sum(spans) / len(spans), 2) if spans else None,
+            on_printers=int(installed.get(item_id, 0)),
+        )
+    return lives
+
+
+async def life_rows(
+    db: AsyncSession, *, group_id: int | None, q: str | None, limit: int = 50, offset: int = 0
+) -> tuple[list[tuple[ItemView, ItemLife]], int]:
+    """A page of the installable items with their life — the longest-lived first, the items none of
+    which wore out yet last, then by name — and the total. The farm's, as the stock is."""
+    views = [view for view in await list_items(db, group_id=group_id, q=q) if view.group.installable]
+    lives = await item_life(db, [view.item.id for view in views])
+
+    def order(view: ItemView):
+        mean = lives.get(view.item.id, _NO_LIFE).mean_hours
+        return (mean is None, -(mean or 0.0), view.name.casefold(), view.item.id)
+
+    views.sort(key=order)
+    page = views[offset : offset + limit]
+    return [(view, lives.get(view.item.id, _NO_LIFE)) for view in page], len(views)
+
+
+def _standing_acts():
+    """The acts that stand: not reversed by another act. A reversal itself is never a repair's cost."""
+    reversed_ids = select(SparePartAct.reverses_act_id).where(SparePartAct.reverses_act_id.is_not(None))
+    return SparePartAct.id.not_in(reversed_ids)
+
+
+@dataclass(frozen=True)
+class RepairCost:
+    """What repairs took out of the stock's value, for one printer and downtime record."""
+
+    printer_id: int | None
+    downtime_record_id: int | None
+    amount: float
+
+
+async def repair_costs(
+    db: AsyncSession, *, since: datetime | None, until: datetime | None, scope: printer_scope.Scope
+) -> list[RepairCost]:
+    """The cost of repairs by ``(printer, downtime record)``: −Σ ``amount`` of the install and repair
+    lines that carry one (a used part, a move cost nothing), of the acts dated ``since <= at <
+    until`` inside the scope; an act that was reversed and every reversal are left out."""
+    query = (
+        select(SparePartAct.printer_id, SparePartAct.downtime_record_id, func.sum(SparePartActLine.amount))
+        .join(SparePartActLine, SparePartActLine.act_id == SparePartAct.id)
+        .where(SparePartAct.kind.in_(("install", "repair")), SparePartActLine.amount.is_not(None), _standing_acts())
+        .group_by(SparePartAct.printer_id, SparePartAct.downtime_record_id)
+    )
+    if since is not None:
+        query = query.where(SparePartAct.occurred_at >= _naive(since))
+    if until is not None:
+        query = query.where(SparePartAct.occurred_at < _naive(until))
+    clause = act_scope_clause(scope)
+    if clause is not None:
+        query = query.where(clause)
+    return [
+        RepairCost(printer_id=printer_id, downtime_record_id=record_id, amount=_money(-(total or 0)) + 0.0)
+        for printer_id, record_id, total in (await db.execute(query)).all()
+    ]
+
+
+@dataclass(frozen=True)
+class LastRepair:
+    """A consumable's last replacement on a printer: the newest standing repair act with its group."""
+
+    group_id: int
+    group_name: str
+    item_id: int
+    item_name: str
+    occurred_at: datetime
+    act_id: int
+    act_code: str
+    quantity: float
+    unit: str
+
+
+async def last_repairs(db: AsyncSession, printer_id: int) -> list[LastRepair]:
+    """For each consumable group, the newest repair act on ``printer_id`` (date, then id) with a line
+    of it — a reversed act and a reversal never count; how much of the group it took and the item
+    of its first such line. By group name."""
+    rows = (
+        await db.execute(
+            select(SparePartAct, SparePartActLine, SparePartGroup)
+            .join(SparePartActLine, SparePartActLine.act_id == SparePartAct.id)
+            .join(SparePartItem, SparePartItem.id == SparePartActLine.item_id)
+            .join(SparePartGroup, SparePartGroup.id == SparePartItem.group_id)
+            .where(
+                SparePartAct.kind == "repair",
+                SparePartAct.printer_id == printer_id,
+                SparePartGroup.installable.is_(False),
+                _standing_acts(),
+            )
+            .order_by(SparePartAct.occurred_at.desc(), SparePartAct.id.desc(), SparePartActLine.id)
+        )
+    ).all()
+    newest: dict[int, tuple[SparePartAct, SparePartGroup, list[SparePartActLine]]] = {}
+    for act, line, group in rows:
+        chosen = newest.setdefault(group.id, (act, group, []))
+        if chosen[0].id == act.id:
+            chosen[2].append(line)
+    labels = await _labels(db, (lines[0].item_id for _act, _group, lines in newest.values()))
+    repairs = [
+        LastRepair(
+            group_id=group.id,
+            group_name=group.name,
+            item_id=lines[0].item_id,
+            item_name=labels.get(lines[0].item_id, ("", ""))[0],
+            occurred_at=act.occurred_at,
+            act_id=act.id,
+            act_code=code_for("spare_part_act", act.id),
+            quantity=_q(-sum(line.quantity for line in lines)) + 0.0,
+            unit=group.unit,
+        )
+        for act, group, lines in newest.values()
+    ]
+    repairs.sort(key=lambda repair: (repair.group_name.casefold(), repair.group_id))
+    return repairs
+
+
 @dataclass
 class InstallationView:
     installation: SparePartInstallation

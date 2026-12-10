@@ -145,6 +145,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("DELETE", "/api/v1/downtime/hms-exclusions/{exclusion_id}"): "the farm's list of HMS codes that open no downtime",
     ("GET", "/api/v1/spare-parts/stock"): "the farm's spare-parts stock: counts and value, no printer",
     ("GET", "/api/v1/spare-parts/stock/summary"): "the farm's spare-parts stock: counts and value, no printer",
+    ("GET", "/api/v1/spare-parts/life"): "the farm's spare-parts stock: each item's service life, no printer named",
     ("POST", "/api/v1/spare-parts/acts/receipt"): "parts into the farm's stock; a receipt names no printer",
     ("POST", "/api/v1/spare-parts/acts/inventory"): "a count of the farm's stock; an inventory names no printer",
     (

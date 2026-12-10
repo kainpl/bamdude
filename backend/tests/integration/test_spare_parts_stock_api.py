@@ -588,3 +588,76 @@ class TestTheGroupsKind:
         assert refused.status_code == 409 and refused.json()["detail"]["error"] == "group_has_stock"
         assert renamed.status_code == 200
         assert flipped.status_code == 200 and flipped.json()["installable"] is True
+
+
+class TestTheLife:
+    async def test_the_life_table_and_the_item_page_carry_the_mean_life(self, async_client, on, printer_factory):
+        printer = await printer_factory(name="A")
+        printer.runtime_seconds = 0
+        await on.commit()
+        hotend = await _item(async_client, installable=True, name="Hotend")
+        await _item(async_client, installable=False, name="Grease", unit="g")
+        await _receive(async_client, hotend["id"], 2, 40)
+        assert (await _install(async_client, printer.id, hotend["id"])).status_code == 200
+        printer.runtime_seconds = 120 * 3600
+        await on.commit()
+        installation = (await async_client.get(f"{API}/installations?printer_id={printer.id}")).json()[0]
+        removed = await async_client.post(
+            f"{API}/installations/{installation['id']}/remove",
+            json={"destination": {"kind": "retired", "reason": "worn"}},
+        )
+        assert removed.status_code == 200, removed.text
+
+        table = await async_client.get(f"{API}/life")
+        page = await async_client.get(f"{API}/items/{hotend['id']}/stock")
+
+        assert table.status_code == 200, table.text
+        assert table.json()["total"] == 1
+        [row] = table.json()["items"]
+        assert (row["id"], row["retired"], row["mean_hours"], row["on_printers"]) == (hotend["id"], 1, 120, 0)
+        assert page.json()["life"] == {"retired": 1, "mean_hours": 120, "on_printers": 0}
+
+    async def test_the_life_and_the_last_repairs_take_the_read_right(self, async_client, on, printer_factory):
+        printer = await printer_factory(name="A")
+        outsider = await _person(async_client, "nobody", ["maintenance:read"])
+
+        for path in ("/life", f"/last-repairs?printer_id={printer.id}"):
+            response = await async_client.get(f"{API}{path}", headers=outsider)
+            assert response.status_code == 403, (path, response.text)
+
+    async def test_the_last_repairs_show_a_consumables_newest_replacement(self, async_client, on, printer_factory):
+        printer = await printer_factory(name="A")
+        belt = await _item(async_client, installable=False, name="Belt")
+        await _receive(async_client, belt["id"], 10, 2)
+        for quantity in (1, 2):
+            response = await async_client.post(
+                f"{API}/acts/write-off",
+                json={
+                    "kind": "repair",
+                    "printer_id": printer.id,
+                    "lines": [{"item_id": belt["id"], "quantity": quantity}],
+                },
+            )
+            assert response.status_code == 200, response.text
+        newest = response.json()["acts"][0]
+
+        listed = await async_client.get(f"{API}/last-repairs?printer_id={printer.id}")
+
+        assert listed.status_code == 200, listed.text
+        [repair] = listed.json()["items"]
+        assert (repair["group_id"], repair["act_id"], repair["act_code"]) == (
+            belt["group_id"],
+            newest["id"],
+            newest["code"],
+        )
+        assert (repair["quantity"], repair["unit"], repair["item_id"]) == (2, "pcs", belt["id"])
+        assert repair["group_name"] == "Belt" and repair["item_name"]
+        assert repair["occurred_at"]
+
+    async def test_another_printers_last_repairs_are_404_for_a_person(self, async_client, on, farm):  # noqa: F811
+        foreign = await async_client.get(f"{API}/last-repairs?printer_id={farm['b'].id}", headers=farm["alice"])
+        own = await async_client.get(f"{API}/last-repairs?printer_id={farm['a'].id}", headers=farm["alice"])
+
+        assert foreign.status_code == 404, foreign.text
+        assert foreign.json()["detail"] == "Printer not found"
+        assert own.status_code == 200, own.text
