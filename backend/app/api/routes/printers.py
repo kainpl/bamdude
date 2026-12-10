@@ -1158,15 +1158,20 @@ async def unarchive_printer(
 async def delete_printer(
     printer_id: int,
     delete_archives: bool = True,
-    _=RequirePermission(Permission.PRINTERS_DELETE),
+    user=RequirePermission(Permission.PRINTERS_DELETE),
     db: AsyncSession = Depends(get_db),
+    request: Request = None,
 ):
+    from backend.app.core.auth import acting_user
+    from backend.app.services.maintenance_reset import Performer
     from backend.app.services.obico_history import HistoryUnavailable, obico_history
 
+    # Who the deletion is recorded against — the return act of the printer's installed parts.
+    performer = Performer.of_user(await acting_user(request, db, user) if request is not None else user)
     try:
         async with obico_history.printer_deletion(printer_id):
             try:
-                return await _delete_printer(printer_id, delete_archives, _, db)
+                return await _delete_printer(printer_id, delete_archives, user, db, performer=performer)
             except BaseException:
                 # Release SQLite's writer before printer_deletion reacquires
                 # its store guard; the evidence writer may own that guard.
@@ -1181,6 +1186,8 @@ async def _delete_printer(
     delete_archives: bool = True,
     _=RequirePermission(Permission.PRINTERS_DELETE),
     db: AsyncSession = Depends(get_db),
+    *,
+    performer,
 ):
     """Delete a printer.
 
@@ -1201,7 +1208,7 @@ async def _delete_printer(
     # for the printer the reused id will name next (spec gh109-o1 r2).
     deletion = printer_deletion.begin(printer_id)
     try:
-        await _delete_printer_rows(printer_id, printer, delete_archives, db)
+        await _delete_printer_rows(printer_id, printer, delete_archives, db, performer=performer)
     except BaseException:
         # No confirmed commit: the record's runtime is NOT removed (a raised
         # commit proves nothing, and a SELECT by id cannot, the id may already
@@ -1253,7 +1260,9 @@ async def _delete_printer(
     return {"status": "deleted", "archives_deleted": delete_archives}
 
 
-async def _delete_printer_rows(printer_id: int, printer: Printer, delete_archives: bool, db: AsyncSession) -> None:
+async def _delete_printer_rows(
+    printer_id: int, printer: Printer, delete_archives: bool, db: AsyncSession, *, performer
+) -> None:
     """Stop the printer's owners and delete its rows, up to and including the commit."""
 
     from backend.app.services.archive import ArchiveService
@@ -1319,10 +1328,10 @@ async def _delete_printer_rows(printer_id: int, printer: Printer, delete_archive
     # Step 2 is one transaction in a clean session (G03 B, A21, r5 R20 / F3): the request's own transaction ends
     # first, so no writer of ours waits for itself.
     await db.commit()
-    await _delete_printer_queue_rows(printer_id, delete_archives, db.bind)
+    await _delete_printer_queue_rows(printer_id, delete_archives, db.bind, performer=performer)
 
 
-async def _delete_printer_queue_rows(printer_id: int, delete_archives: bool, bind) -> None:
+async def _delete_printer_queue_rows(printer_id: int, delete_archives: bool, bind, *, performer) -> None:
     """The printer's queues, archive links, job rows and the printer itself -- one transaction, one commit.
 
     Under ``claim_lanes(<the printer's queues, read here before the guards>)``, the printer row taken first
@@ -1433,6 +1442,10 @@ async def _delete_printer_queue_rows(printer_id: int, delete_archives: bool, bin
         from backend.app.services.downtime_records import forget_printer as forget_printer_downtime
 
         await forget_printer_downtime(db, printer_id, at=datetime.now(timezone.utc))
+        # Its installed spare parts come back to stock as used; every act keeps the printer's name.
+        from backend.app.services.spare_parts_stock import forget_printer as forget_printer_parts
+
+        await forget_printer_parts(db, printer_id, at=datetime.now(timezone.utc), performer=performer)
         if maintenance_ids:
             await db.execute(sql_delete(PrinterMaintenance).where(PrinterMaintenance.printer_id == printer_id))
 

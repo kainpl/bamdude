@@ -727,7 +727,7 @@ async def test_deleting_a_printer_frees_the_references_of_every_row_it_took(
     router.assigned_to_item_id = job.id
     await db_session.commit()
 
-    await delete_printer(printer_id=printer.id, delete_archives=True, _=None, db=db_session)
+    await delete_printer(printer_id=printer.id, delete_archives=True, user=None, db=db_session)
 
     db_session.expunge_all()
     assert await db_session.get(AutoQueueItem, router.id) is None

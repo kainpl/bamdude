@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Literal
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, exists, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,12 +42,12 @@ from backend.app.models.spare_parts_stock import (
 )
 from backend.app.services.entity_codes import code_for
 from backend.app.services.maintenance_reset import Performer
-from backend.app.services.spare_parts_catalog import ItemView, list_items
+from backend.app.services.spare_parts_catalog import ItemView, item_views, list_items
 
 #: Quantities are kept to this many decimals, so 0.1 + 0.2 is 0.3 and a remainder is never -1e-17.
 _DECIMALS = 6
 #: Kinds a reversal undoes; the others are corrected by a new act or an inventory.
-_REVERSIBLE_HERE = {"receipt", "repair", "issue", "loss", "inventory"}
+_REVERSIBLE_HERE = {"receipt", "repair", "issue", "loss", "inventory", "install"}
 _NOT_REVERSIBLE = {"return", "retire", "before_tracking", "reversal"}
 
 
@@ -706,6 +706,18 @@ async def reverse(db: AsyncSession, act_id: int, *, performer: Performer, note: 
                 "Part of what this act brought in has been used since; correct it with a new act",
                 used=used or float(len(moved)),
             )
+    installation = None
+    if act.kind == "install":
+        # Undone only while the part is still where this act put it, and it came from the stock.
+        installation = await db.scalar(
+            select(SparePartInstallation).where(SparePartInstallation.install_act_id == act.id)
+        )
+        if installation is None or installation.removed_at is not None or any(line.condition is None for line in lines):
+            raise StockRefusal(
+                409,
+                "act_effect_changed",
+                "This part has been moved since, or came from no stock; correct it with a new act",
+            )
 
     try:
         async with db.begin_nested():
@@ -722,6 +734,12 @@ async def reverse(db: AsyncSession, act_id: int, *, performer: Performer, note: 
     except IntegrityError:
         raise StockRefusal(409, "act_already_reversed", "This act has been reversed already") from None
 
+    if installation is not None:
+        # Closed, not deleted: the history keeps the undone installation, with no hours.
+        installation.removed_at = utcnow()
+        installation.hours_at_removal = installation.hours_at_install
+        installation.removal_code = "reversed"
+        installation.removal_act_id = reversal.id
     for batch_id in brought:
         batches[batch_id].quantity_remaining = 0
     for instance in instances.values():
@@ -749,6 +767,407 @@ async def reverse(db: AsyncSession, act_id: int, *, performer: Performer, note: 
         )
     low = await _recount(db, items)
     return ActResult([reversal], low)
+
+
+# -- installations --------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Destination:
+    """Where a removed part goes — chosen by the person, never assumed: back to stock as used (a
+    shelf place), onto another printer (a place there), or retired (a reason)."""
+
+    kind: Literal["stock", "printer", "retired"]
+    printer_id: int | None = None
+    place: str | None = None
+    reason: str | None = None
+    shelf_location: str | None = None
+
+
+async def _hours(db: AsyncSession, printer_id: int | None) -> float | None:
+    if printer_id is None:
+        return None
+    from backend.app.api.routes.maintenance import get_printer_total_hours
+
+    return await get_printer_total_hours(db, printer_id)
+
+
+def _place(value: str | None) -> str | None:
+    tidy = _text(value)
+    return tidy[:120] if tidy else None
+
+
+async def _current_of(db: AsyncSession, installation_id: int) -> SparePartInstallation:
+    installation = await db.get(SparePartInstallation, installation_id, populate_existing=True)
+    if installation is None:
+        raise StockRefusal(404, None, "Installation not found")
+    if installation.removed_at is not None:
+        raise StockRefusal(409, "installation_changed", "This part has been removed already")
+    return installation
+
+
+async def _check_destination(db: AsyncSession, destination: Destination, installation: SparePartInstallation) -> None:
+    if destination.kind not in ("stock", "printer", "retired"):
+        raise StockRefusal(422, None, "Choose where the removed part goes")
+    if destination.kind == "retired" and not _text(destination.reason):
+        raise StockRefusal(422, "reason_required", "Say why the part is retired")
+    if destination.kind == "printer":
+        if destination.printer_id is None or destination.printer_id == installation.printer_id:
+            raise StockRefusal(422, None, "Choose another printer for the part")
+        if await db.get(Printer, destination.printer_id) is None:
+            raise StockRefusal(404, None, "Printer not found")
+
+
+async def _remove_locked(
+    db: AsyncSession,
+    installation: SparePartInstallation,
+    instance: SparePartInstance,
+    destination: Destination,
+    *,
+    performer: Performer,
+    downtime_record_id: int | None,
+    removal_code: str | None,
+    at: datetime | None = None,
+) -> SparePartAct:
+    """The removal itself, its rows already locked and checked: one act by the destination."""
+    now = at or utcnow()
+    installation.removed_at = now
+    installation.hours_at_removal = await _hours(db, installation.printer_id)
+    installation.removal_code = removal_code
+    installation.removal_reason = _text(destination.reason)
+    if destination.kind == "stock":
+        act = await _act(
+            db,
+            "return",
+            performer=performer,
+            printer_id=installation.printer_id,
+            printer_name=installation.printer_name,
+            downtime_record_id=downtime_record_id,
+            note=destination.reason,
+        )
+        instance.state = "used"
+        instance.shelf_location = _text(destination.shelf_location)
+        _line(db, act, instance.item_id, quantity=1, amount=None, condition="used", instance_id=instance.id)
+    elif destination.kind == "retired":
+        act = await _act(
+            db,
+            "retire",
+            performer=performer,
+            printer_id=installation.printer_id,
+            printer_name=installation.printer_name,
+            downtime_record_id=downtime_record_id,
+            note=destination.reason,
+        )
+        instance.state = "retired"
+        _line(db, act, instance.item_id, quantity=0, amount=None, condition=None, instance_id=instance.id)
+    else:
+        act = await _act(db, "install", performer=performer, printer_id=destination.printer_id, note=destination.reason)
+        _line(db, act, instance.item_id, quantity=0, amount=None, condition=None, instance_id=instance.id)
+        await db.flush()
+        installation.removal_act_id = act.id
+        await db.flush()  # the old installation is closed before the new one is current
+        db.add(
+            SparePartInstallation(
+                instance_id=instance.id,
+                printer_id=destination.printer_id,
+                printer_name=act.printer_name,
+                place=_place(destination.place),
+                installed_at=now,
+                hours_at_install=await _hours(db, destination.printer_id),
+                install_act_id=act.id,
+            )
+        )
+    installation.removal_act_id = act.id
+    await db.flush()
+    return act
+
+
+async def remove(
+    db: AsyncSession,
+    installation_id: int,
+    destination: Destination,
+    *,
+    performer: Performer,
+    downtime_record_id: int | None = None,
+    removal_code: str | None = None,
+) -> ActResult:
+    """Take a part off its printer and send it where the person chose."""
+    installation = await _current_of(db, installation_id)
+    if removal_code is None and not _text(destination.reason):
+        raise StockRefusal(422, "reason_required", "Say why the part is removed")
+    await _check_destination(db, destination, installation)
+    await _record_printer(db, downtime_record_id, installation.printer_id)
+    instance = await db.get(SparePartInstance, installation.instance_id)
+    items, _batches, instances = await _lock(db, [instance.item_id], (), [instance.id])
+    installation = await _current_of(db, installation_id)  # read again under the locks
+    act = await _remove_locked(
+        db,
+        installation,
+        instances[instance.id],
+        destination,
+        performer=performer,
+        downtime_record_id=downtime_record_id,
+        removal_code=removal_code,
+    )
+    low = await _recount(db, items)
+    return ActResult([act], low)
+
+
+async def _oldest_new_instance(db: AsyncSession, item_id: int) -> SparePartInstance | None:
+    return (
+        await db.execute(
+            select(SparePartInstance)
+            .join(SparePartBatch, SparePartBatch.id == SparePartInstance.batch_id)
+            .where(SparePartInstance.item_id == item_id, SparePartInstance.state == "new")
+            .order_by(SparePartBatch.received_at, SparePartBatch.id, SparePartInstance.id)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def install(
+    db: AsyncSession,
+    *,
+    printer_id: int,
+    item_id: int,
+    instance_id: int | None,
+    place: str | None,
+    downtime_record_id: int | None,
+    performer: Performer,
+    replace: tuple[int, Destination] | None = None,
+) -> ActResult:
+    """An installable part onto a printer: a new one oldest batch first (its price leaves the
+    stock now, once), or a used one by name (no cost). ``replace`` removes a part of the same
+    group on this printer in the same transaction and sends it to its destination."""
+    printer = await db.get(Printer, printer_id)
+    if printer is None:
+        raise StockRefusal(404, None, "Printer not found")
+    await _record_printer(db, downtime_record_id, printer_id)
+    item = await db.get(SparePartItem, item_id)
+    if item is None:
+        raise StockRefusal(404, None, "Spare part not found")
+    group = await db.get(SparePartGroup, item.group_id)
+    if not group.installable:
+        raise StockRefusal(422, "not_installable", "This part is not installed on a printer; write it off")
+
+    replaced: SparePartInstallation | None = None
+    replaced_instance: SparePartInstance | None = None
+    if replace is not None:
+        replaced = await _current_of(db, replace[0])
+        replaced_instance = await db.get(SparePartInstance, replaced.instance_id)
+        replaced_item = await db.get(SparePartItem, replaced_instance.item_id)
+        if replaced.printer_id != printer_id or replaced_item.group_id != item.group_id:
+            raise StockRefusal(422, "replace_mismatch", "Only a part of the same kind on this printer can be replaced")
+        await _check_destination(db, replace[1], replaced)
+
+    # Items first; the item lock holds every other writer of it, so the oldest new part read
+    # under it stays the oldest. Then the batch, then the instances.
+    item_ids = [item_id] + ([replaced_instance.item_id] if replaced_instance is not None else [])
+    items = await _locked(db, SparePartItem, sorted(set(item_ids)))
+    if instance_id is None:
+        chosen = await _oldest_new_instance(db, item_id)
+        if chosen is None:
+            raise StockRefusal(
+                409,
+                "not_enough_stock",
+                "There is no new part of this kind in stock",
+                item_id=item_id,
+                available=0,
+                unit=group.unit,
+            )
+        instance_id = chosen.id
+    else:
+        chosen = await db.get(SparePartInstance, instance_id)
+        if chosen is None or chosen.item_id != item_id:
+            raise StockRefusal(422, None, "This part is not of the chosen item")
+        if chosen.state == "new":
+            raise StockRefusal(422, "new_by_fifo", "A new part is taken oldest first; do not name it")
+    batches = await _locked(db, SparePartBatch, [chosen.batch_id] if chosen.batch_id is not None else [])
+    instance_ids = [instance_id] + ([replaced_instance.id] if replaced_instance is not None else [])
+    instances = await _locked(db, SparePartInstance, sorted(set(instance_ids)))
+    chosen = instances[instance_id]
+    if chosen.state == "installed":
+        raise StockRefusal(409, "instance_installed", "This part is on a printer; remove it first")
+    if chosen.state not in ("new", "used"):
+        raise StockRefusal(409, "instance_gone", "This part is no longer in stock")
+
+    acts = []
+    if replaced is not None:
+        replaced = await _current_of(db, replaced.id)
+        acts.append(
+            await _remove_locked(
+                db,
+                replaced,
+                instances[replaced_instance.id],
+                replace[1],
+                performer=performer,
+                downtime_record_id=downtime_record_id,
+                removal_code="replaced",
+            )
+        )
+    act = await _act(db, "install", performer=performer, printer_id=printer_id, downtime_record_id=downtime_record_id)
+    if chosen.state == "new":
+        batch = batches[chosen.batch_id]
+        batch.quantity_remaining = _q(batch.quantity_remaining - 1)
+        _line(
+            db,
+            act,
+            item_id,
+            quantity=-1,
+            amount=-batch.unit_price,
+            condition="new",
+            batch_id=batch.id,
+            instance_id=chosen.id,
+        )
+    else:
+        _line(db, act, item_id, quantity=-1, amount=None, condition="used", instance_id=chosen.id)
+    chosen.state = "installed"
+    chosen.shelf_location = None
+    db.add(
+        SparePartInstallation(
+            instance_id=chosen.id,
+            printer_id=printer_id,
+            printer_name=act.printer_name,
+            place=_place(place),
+            installed_at=act.occurred_at,
+            hours_at_install=await _hours(db, printer_id),
+            install_act_id=act.id,
+            downtime_record_id=downtime_record_id,
+        )
+    )
+    await db.flush()
+    acts.append(act)
+    low = await _recount(db, items)
+    return ActResult(acts, low)
+
+
+async def install_before_tracking(
+    db: AsyncSession,
+    *,
+    printer_id: int,
+    item_id: int,
+    installed_at: datetime,
+    hours_at_install: float | None,
+    prior_hours: float = 0,
+    place: str | None,
+    label: str | None,
+    performer: Performer,
+) -> ActResult:
+    """A part that was on the printer before BamDude tracked it: no batch, no price."""
+    printer = await db.get(Printer, printer_id)
+    if printer is None:
+        raise StockRefusal(404, None, "Printer not found")
+    items = await _locked(db, SparePartItem, [item_id])
+    item = _item_or_404(items, item_id)
+    group = await db.get(SparePartGroup, item.group_id)
+    if not group.installable:
+        raise StockRefusal(422, "not_installable", "This part is not installed on a printer; write it off")
+    installed_at = _naive(installed_at)
+    now = utcnow()
+    if installed_at is None or installed_at > now:
+        raise StockRefusal(422, "date_in_future", "The installation date cannot be in the future")
+    prior = _number(prior_hours or 0, "hours")
+    if prior < 0:
+        raise StockRefusal(422, None, "Hours cannot be negative")
+    hours = await _hours(db, printer_id) if hours_at_install is None else _number(hours_at_install, "hours")
+    if hours is not None and hours < 0:
+        raise StockRefusal(422, None, "Hours cannot be negative")
+    act = await _act(db, "before_tracking", performer=performer, printer_id=printer_id, occurred_at=installed_at)
+    instance = SparePartInstance(
+        item_id=item_id, batch_id=None, state="installed", label=_label(label), prior_hours=prior, created_at=now
+    )
+    db.add(instance)
+    await db.flush()
+    _line(db, act, item_id, quantity=0, amount=None, condition=None, instance_id=instance.id)
+    db.add(
+        SparePartInstallation(
+            instance_id=instance.id,
+            printer_id=printer_id,
+            printer_name=act.printer_name,
+            place=_place(place),
+            installed_at=installed_at,
+            hours_at_install=hours,
+            install_act_id=act.id,
+        )
+    )
+    await db.flush()
+    low = await _recount(db, items)
+    return ActResult([act], low)
+
+
+def _label(label: str | None) -> str | None:
+    tidy = _text(label)
+    if tidy and len(tidy) > 64:
+        raise StockRefusal(422, None, "A label is at most 64 characters")
+    return tidy
+
+
+async def set_label(db: AsyncSession, instance: SparePartInstance, label: str | None) -> None:
+    """The farm's own mark on a part (a sticker, a serial) — not a stock change, so no act."""
+    instance.label = _label(label)
+    await db.flush()
+
+
+async def forget_printer(db: AsyncSession, printer_id: int, *, at: datetime, performer: Performer) -> None:
+    """A printer about to be deleted: its parts come back to stock as used with their hours, by
+    one return act; every act and installation keeps the printer's name and loses its id."""
+    current = list(
+        (
+            await db.execute(
+                select(SparePartInstallation).where(
+                    SparePartInstallation.printer_id == printer_id, SparePartInstallation.removed_at.is_(None)
+                )
+            )
+        ).scalars()
+    )
+    if current:
+        instance_rows = list(
+            (
+                await db.execute(
+                    select(SparePartInstance).where(SparePartInstance.id.in_([i.instance_id for i in current]))
+                )
+            ).scalars()
+        )
+        items, _batches, instances = await _lock(
+            db, [i.item_id for i in instance_rows], (), [i.id for i in instance_rows]
+        )
+        hours = await _hours(db, printer_id)
+        when = _naive(at) or utcnow()
+        act = await _act(
+            db,
+            "return",
+            performer=performer,
+            printer_id=printer_id,
+            occurred_at=when,
+            note=None,
+        )
+        for installation in sorted(current, key=lambda row: row.id):
+            instance = instances[installation.instance_id]
+            installation.removed_at = when
+            installation.hours_at_removal = hours
+            installation.removal_code = "printer_deleted"
+            installation.removal_act_id = act.id
+            instance.state = "used"
+            _line(db, act, instance.item_id, quantity=1, amount=None, condition="used", instance_id=instance.id)
+        await _recount(db, items)
+    await db.execute(update(SparePartAct).where(SparePartAct.printer_id == printer_id).values(printer_id=None))
+    await db.execute(
+        update(SparePartInstallation).where(SparePartInstallation.printer_id == printer_id).values(printer_id=None)
+    )
+    await db.flush()
+
+
+async def forget_record(db: AsyncSession, record_id: int) -> None:
+    """A downtime record about to be deleted: its acts and installations stay, the link goes."""
+    await db.execute(
+        update(SparePartAct).where(SparePartAct.downtime_record_id == record_id).values(downtime_record_id=None)
+    )
+    await db.execute(
+        update(SparePartInstallation)
+        .where(SparePartInstallation.downtime_record_id == record_id)
+        .values(downtime_record_id=None)
+    )
+    await db.flush()
 
 
 # -- readers --------------------------------------------------------------------------
@@ -918,3 +1337,157 @@ async def group_has_stock(db: AsyncSession, group_id: int) -> bool:
     if batch:
         return True
     return bool(await db.scalar(select(exists().where(SparePartInstance.item_id.in_(items)))))
+
+
+async def _printer_hours(db: AsyncSession, printer_ids: Iterable[int | None]) -> dict[int, float]:
+    hours = {}
+    for printer_id in sorted({p for p in printer_ids if p is not None}):
+        hours[printer_id] = await _hours(db, printer_id) or 0.0
+    return hours
+
+
+def _span(installation: SparePartInstallation, printer_hours: dict[int, float]) -> float:
+    """The hours of one installation — never negative (a printer's hours may be set lower), an
+    unknown end or start counting nothing."""
+    start = installation.hours_at_install
+    if installation.removed_at is None:
+        end = printer_hours.get(installation.printer_id) if installation.printer_id is not None else None
+    else:
+        end = installation.hours_at_removal
+    if start is None or end is None:
+        return 0.0
+    return max(0.0, end - start)
+
+
+async def instance_hours(db: AsyncSession, instance_ids: list[int]) -> dict[int, float]:
+    """Each instance's hours: what it had before tracking plus every installation's span."""
+    if not instance_ids:
+        return {}
+    prior = dict(
+        (
+            await db.execute(
+                select(SparePartInstance.id, SparePartInstance.prior_hours).where(
+                    SparePartInstance.id.in_(instance_ids)
+                )
+            )
+        ).all()
+    )
+    rows = list(
+        (
+            await db.execute(select(SparePartInstallation).where(SparePartInstallation.instance_id.in_(instance_ids)))
+        ).scalars()
+    )
+    printer_hours = await _printer_hours(db, (row.printer_id for row in rows if row.removed_at is None))
+    hours = {instance_id: float(prior.get(instance_id) or 0) for instance_id in instance_ids if instance_id in prior}
+    for row in rows:
+        hours[row.instance_id] = hours.get(row.instance_id, 0.0) + _span(row, printer_hours)
+    return {instance_id: round(value, 2) for instance_id, value in hours.items()}
+
+
+@dataclass
+class InstallationView:
+    installation: SparePartInstallation
+    instance_code: str
+    label: str | None
+    item: ItemView
+    hours_here: float
+    hours_total: float
+    #: the place matches the one asked about — the install form's «replaced» mark
+    same_place: bool
+
+
+def _place_key(value: str | None) -> str:
+    from backend.app.services.spare_parts_catalog import normalise_value
+
+    return normalise_value(value or "", numeric=False)
+
+
+async def installations(
+    db: AsyncSession,
+    *,
+    scope: printer_scope.Scope,
+    printer_id: int | None = None,
+    instance_id: int | None = None,
+    current: bool = True,
+    group_id: int | None = None,
+    place: str | None = None,
+) -> list[InstallationView]:
+    """Installations inside the scope (a deleted printer's only without one), newest first."""
+    query = select(SparePartInstallation)
+    narrowed = printer_scope.where_strict(scope, SparePartInstallation.printer_id)
+    if narrowed is not None:
+        query = query.where(narrowed)
+    if printer_id is not None:
+        query = query.where(SparePartInstallation.printer_id == printer_id)
+    if instance_id is not None:
+        query = query.where(SparePartInstallation.instance_id == instance_id)
+    if current:
+        query = query.where(SparePartInstallation.removed_at.is_(None))
+    if group_id is not None:
+        query = query.where(
+            SparePartInstallation.instance_id.in_(
+                select(SparePartInstance.id)
+                .join(SparePartItem, SparePartItem.id == SparePartInstance.item_id)
+                .where(SparePartItem.group_id == group_id)
+            )
+        )
+    rows = list(
+        (
+            await db.execute(query.order_by(SparePartInstallation.installed_at.desc(), SparePartInstallation.id.desc()))
+        ).scalars()
+    )
+    if not rows:
+        return []
+    instances = {
+        row.id: row
+        for row in (
+            await db.execute(
+                select(SparePartInstance).where(SparePartInstance.id.in_({row.instance_id for row in rows}))
+            )
+        ).scalars()
+    }
+    items = list(
+        (
+            await db.execute(select(SparePartItem).where(SparePartItem.id.in_({i.item_id for i in instances.values()})))
+        ).scalars()
+    )
+    views = {view.item.id: view for view in await item_views(db, items)}
+    totals = await instance_hours(db, list(instances))
+    printer_hours = await _printer_hours(db, (row.printer_id for row in rows if row.removed_at is None))
+    wanted = _place_key(place)
+    return [
+        InstallationView(
+            installation=row,
+            instance_code=code_for("spare_part_instance", row.instance_id),
+            label=instances[row.instance_id].label,
+            item=views[instances[row.instance_id].item_id],
+            hours_here=round(_span(row, printer_hours), 2),
+            hours_total=totals.get(row.instance_id, 0.0),
+            same_place=bool(wanted) and _place_key(row.place) == wanted,
+        )
+        for row in rows
+    ]
+
+
+async def place_suggestions(
+    db: AsyncSession, *, scope: printer_scope.Scope, printer_id: int | None, q: str | None, limit: int = 20
+) -> list[str]:
+    """The places already typed (on this printer first), one spelling each."""
+    query = select(SparePartInstallation.place, SparePartInstallation.printer_id).where(
+        SparePartInstallation.place.is_not(None)
+    )
+    narrowed = printer_scope.where_strict(scope, SparePartInstallation.printer_id)
+    if narrowed is not None:
+        query = query.where(narrowed)
+    needle = _place_key(q)
+    seen: dict[str, list] = {}
+    for value, row_printer in (await db.execute(query)).all():
+        key = _place_key(value)
+        if not key or (needle and needle not in key):
+            continue
+        entry = seen.setdefault(key, [0, 0, value])
+        entry[0] += 1
+        if printer_id is not None and row_printer == printer_id:
+            entry[1] += 1
+    ranked = sorted(seen.values(), key=lambda entry: (-entry[1], -entry[0], entry[2].casefold()))
+    return [entry[2] for entry in ranked[:limit]]

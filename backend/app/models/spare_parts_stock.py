@@ -33,8 +33,9 @@ ACT_KINDS = (
 )
 #: Where an instance is: in stock new or used, on a printer, or gone.
 INSTANCE_STATES = ("new", "installed", "used", "retired")
-#: The removal reasons BamDude writes itself; shown in the reader's language.
-REMOVAL_CODES = ("replaced", "printer_deleted")
+#: The removal reasons BamDude writes itself; shown in the reader's language. ``reversed`` — the
+#: install act was reversed: the installation is closed with no hours, never deleted.
+REMOVAL_CODES = ("replaced", "printer_deleted", "reversed")
 
 
 class SparePartAct(Base):
@@ -124,7 +125,7 @@ class SparePartInstallation(Base):
     )
     removed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     hours_at_removal: Mapped[float | None] = mapped_column(Float, nullable=True)
-    #: ``replaced`` / ``printer_deleted`` — a reason BamDude wrote; a person's is ``removal_reason``.
+    #: ``replaced`` / ``printer_deleted`` / ``reversed`` — BamDude's; a person's is ``removal_reason``.
     removal_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     removal_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     removal_act_id: Mapped[int | None] = mapped_column(ForeignKey("spare_part_acts.id"), nullable=True)

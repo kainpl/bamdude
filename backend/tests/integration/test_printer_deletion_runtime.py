@@ -225,7 +225,7 @@ async def test_a_commit_whose_outcome_is_not_confirmed_retires_nothing(
     monkeypatch.setattr(AsyncSession, "commit", commit)
     async with factory() as db:
         with pytest.raises(type(failure)):
-            await delete_printer(doomed_id, delete_archives=False, _=None, db=db)
+            await delete_printer(doomed_id, delete_archives=False, user=None, db=db)
 
     assert prb.current_print_run(printer_manager, doomed_id) is current
     assert printer_manager.is_awaiting_plate_clear(doomed_id)
@@ -255,7 +255,7 @@ async def test_a_cancellation_after_the_commit_still_retires_the_runtime(
     monkeypatch.setattr(virtual_printer_manager, "sync_from_db", cancelled_sync)
     async with factory() as db:
         with pytest.raises(asyncio.CancelledError):
-            await delete_printer(doomed_id, delete_archives=False, _=None, db=db)
+            await delete_printer(doomed_id, delete_archives=False, user=None, db=db)
 
     assert not prb.has_runtime_context(printer_manager, doomed_id)
     assert not printer_manager.is_awaiting_plate_clear(doomed_id)

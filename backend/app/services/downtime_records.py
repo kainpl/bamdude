@@ -453,9 +453,13 @@ async def illustrate(db: AsyncSession, event_ids: list[int], photo_id: int) -> N
 
 async def delete_record(db: AsyncSession, record: DowntimeRecord) -> None:
     """Delete a record with its events, parts used and photos (their files after the commit);
-    the task history it names stays."""
+    the task history and the stock acts it names stay."""
     record_id = record.id
     await downtime_photos.forget_record(db, record_id)
+    # Its stock acts stay, with what they cost; only the link to the record goes.
+    from backend.app.services import spare_parts_stock
+
+    await spare_parts_stock.forget_record(db, record_id)
     for model in (DowntimeEvent, DowntimeRecordPart):
         await db.execute(delete(model).where(model.record_id == record_id))
     await db.execute(
