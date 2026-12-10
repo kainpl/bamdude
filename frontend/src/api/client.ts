@@ -10473,6 +10473,87 @@ export interface DowntimeStatsQuery {
   date_to?: string;
 }
 
+/** Why a printer stood without an incident (spec downtime-waits); the frontend names each. */
+export type DowntimeWaitReason =
+  | 'filament_runout'
+  | 'door_open'
+  | 'slicer_pause'
+  | 'person_pause'
+  | 'plate_check'
+  | 'printer_message'
+  | 'unknown'
+  | 'plate_not_cleared';
+
+/** A pause that was no incident: the printer stood for a person. */
+export interface DowntimeWait {
+  id: number;
+  /** null once the printer is deleted; `printer_name` is the name it had. */
+  printer_id: number | null;
+  printer_name: string;
+  reason: DowntimeWaitReason;
+  hms_code: string | null;
+  hms_text: string | null;
+  started_at: string;
+  ended_at: string | null;
+  /** Closed waits only. */
+  duration_seconds: number | null;
+  /** BamDude was not watching at that bound (a restart, a reconnect): the moment it saw it. */
+  start_approximate: boolean;
+  end_approximate: boolean;
+  /** Kept in the list, counted nowhere. */
+  not_counted: boolean;
+  note: string | null;
+  archive_id: number | null;
+  print_name: string | null;
+}
+
+export interface DowntimeWaitPage {
+  items: DowntimeWait[];
+  total: number;
+}
+
+export interface DowntimeWaitQuery {
+  printer_id?: number;
+  reason?: DowntimeWaitReason;
+  include_not_counted?: boolean;
+  since?: string;
+  until?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** Only what is sent changes; a null or empty note clears it. */
+export interface DowntimeWaitUpdate {
+  not_counted?: boolean;
+  note?: string | null;
+}
+
+export type DowntimeWaitStatsGrouping = 'printer' | 'model' | 'reason';
+
+/** One row of the waits' figures, or the farm's total — the server's; `null` = unknown. */
+export interface DowntimeWaitStatsRow {
+  /** The printer's id, the model's name, the reason's code; `null` for the total and a deleted printer. */
+  key: number | string | null;
+  /** A reason row's label is its code. */
+  label: string;
+  waits: number;
+  wait_hours: number;
+  /** Incidents and waits together, an overlap once; `null` on a reason row. */
+  stood_hours: number | null;
+}
+
+export interface DowntimeWaitStats {
+  rows: DowntimeWaitStatsRow[];
+  total: DowntimeWaitStatsRow;
+}
+
+export interface DowntimeWaitStatsQuery {
+  by: DowntimeWaitStatsGrouping;
+  /** Local dates, `YYYY-MM-DD`; absent = all time. */
+  date_from?: string;
+  date_to?: string;
+}
+
 export interface DowntimeRecordQuery {
   printer_id?: number;
   state?: 'open' | 'closed' | 'all';
@@ -15598,6 +15679,11 @@ export const api = {
   getDowntimeSummary: () => request<DowntimeSummary>('/downtime/summary'),
   getDowntimeStats: (query: DowntimeStatsQuery) => request<DowntimeStats>(`/downtime/stats${queryString(query)}`),
   getDowntimeRecord: (recordId: number) => request<DowntimeRecordDetail>(`/downtime/records/${recordId}`),
+  getDowntimeWaits: (query: DowntimeWaitQuery = {}) => request<DowntimeWaitPage>(`/downtime/waits${queryString(query)}`),
+  updateDowntimeWait: (waitId: number, data: DowntimeWaitUpdate) =>
+    request<DowntimeWait>(`/downtime/waits/${waitId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  getDowntimeWaitStats: (query: DowntimeWaitStatsQuery) =>
+    request<DowntimeWaitStats>(`/downtime/waits/stats${queryString(query)}`),
   /** A person's record: open (no `ended_at`) or backdated and closed. 409 `record_already_open` beside an open one. */
   createDowntimeRecord: (data: DowntimeRecordCreate) =>
     request<DowntimeRecordDetail>('/downtime/records', { method: 'POST', body: JSON.stringify(data) }),

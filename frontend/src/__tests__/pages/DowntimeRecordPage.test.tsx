@@ -256,4 +256,19 @@ describe('DowntimeRecordPage', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByLabelText('And never open a record for this code again')).toBeNull();
   });
+
+  it('names the printer as its own detector', async () => {
+    renderRecord(
+      detail({
+        event_kinds: ['ai_detection'],
+        events: [
+          {
+            id: 2, kind: 'ai_detection', occurred_at: '2026-12-01T08:00:00', hms_code: '03008003',
+            hms_text: 'AI: spaghetti', archive_id: null, print_name: null, detector: 'printer', photo_id: null,
+          },
+        ],
+      }),
+    );
+    expect(await screen.findByText('Detector: The printer itself')).toBeInTheDocument();
+  });
 });

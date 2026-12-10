@@ -1,7 +1,8 @@
 /**
  * The downtime statistics: the period and the grouping go to the server, and the table shows the
  * server's rows and its farm total as they come — nothing is summed here. An unknown figure reads
- * «–»; the repair cost is a column only when the server sends figures.
+ * «–»; the repair cost is a column only when the server sends figures. Under it the waits block
+ * asks its own figures for the same grouping and period – by reason where the table is by cause.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor, within, fireEvent } from '@testing-library/react';
@@ -9,7 +10,7 @@ import { http, HttpResponse } from 'msw';
 import { render } from '../../utils';
 import { server } from '../../mocks/server';
 import { DowntimeStats } from '../../../components/downtime/DowntimeStats';
-import type { DowntimeStatsRow } from '../../../api/client';
+import type { DowntimeStatsRow, DowntimeWaitStatsRow } from '../../../api/client';
 
 function row(extra: Partial<DowntimeStatsRow>): DowntimeStatsRow {
   return {
@@ -19,12 +20,30 @@ function row(extra: Partial<DowntimeStatsRow>): DowntimeStatsRow {
 }
 
 let urls: URL[];
+let waitUrls: URL[];
 let withCost: boolean;
+
+function waitRow(extra: Partial<DowntimeWaitStatsRow>): DowntimeWaitStatsRow {
+  return { key: 1, label: 'Alpha', waits: 3, wait_hours: 2.5, stood_hours: 4.75, ...extra };
+}
 
 beforeEach(() => {
   urls = [];
+  waitUrls = [];
   withCost = true;
   server.use(
+    http.get('/api/v1/downtime/waits/stats', ({ request }) => {
+      const url = new URL(request.url);
+      waitUrls.push(url);
+      const byReason = url.searchParams.get('by') === 'reason';
+      return HttpResponse.json({
+        rows: byReason
+          ? [waitRow({ key: 'plate_not_cleared', label: 'plate_not_cleared', waits: 2, wait_hours: 1.5, stood_hours: null })]
+          : [waitRow({})],
+        // The server's total — deliberately not the rows' sum.
+        total: waitRow({ key: null, label: 'Farm', waits: 9, wait_hours: 6.25, stood_hours: 11.5 }),
+      });
+    }),
     http.get('/api/v1/downtime/stats', ({ request }) => {
       urls.push(new URL(request.url));
       const cost = (value: number) => (withCost ? value : null);
@@ -87,5 +106,33 @@ describe('DowntimeStats', () => {
     render(<DowntimeStats />);
     await screen.findByTestId('downtime-stats-row-1');
     expect(screen.queryByRole('columnheader', { name: 'Repair cost' })).not.toBeInTheDocument();
+  });
+});
+
+describe('DowntimeStats – the waits block', () => {
+  it('asks the waits for the same period, by reason where the table is by cause', async () => {
+    render(<DowntimeStats />);
+    await screen.findByTestId('downtime-wait-stats-row-1');
+    expect(waitUrls[0].searchParams.get('by')).toBe('printer');
+
+    fireEvent.change(screen.getByLabelText('Group by'), { target: { value: 'cause' } });
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-01' } });
+    await waitFor(() => {
+      const last = waitUrls[waitUrls.length - 1];
+      expect(last.searchParams.get('by')).toBe('reason');
+      expect(last.searchParams.get('date_from')).toBe('2026-11-01');
+    });
+    const plate = await screen.findByTestId('downtime-wait-stats-row-plate_not_cleared');
+    expect(within(plate).getByText('Plate not cleared')).toBeInTheDocument();
+    expect(within(plate).getByText('–')).toBeInTheDocument();
+  });
+
+  it('shows the server’s waits total as it comes', async () => {
+    render(<DowntimeStats />);
+    const total = await screen.findByTestId('downtime-wait-stats-total');
+    expect(within(total).getByText('Farm')).toBeInTheDocument();
+    expect(within(total).getByText('9')).toBeInTheDocument();
+    expect(within(total).getByText('6.25')).toBeInTheDocument();
+    expect(within(total).getByText('11.5')).toBeInTheDocument();
   });
 });

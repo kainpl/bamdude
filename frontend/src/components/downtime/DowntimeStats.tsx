@@ -4,6 +4,7 @@
  * repair (MTTR), the print hours and the print hours per failure (MTBF), and, for a caller who may
  * see the stock's money, the repair cost. Every figure is the server's (`services/downtime_stats`),
  * the farm's total included: the page never sums or re-sorts its rows. An unknown figure is «–».
+ * Under the table the waits block (`WaitStats`) shows the waits for the same period and grouping.
  */
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -14,9 +15,9 @@ import { formatMoney } from '../../utils/currency';
 import { Card, CardContent } from '../Card';
 import { Select } from '../Select';
 import { formatQuantity } from '../spare-parts/stockFormat';
+import { DATE_FIELD } from './period';
+import { WaitStats } from './WaitStats';
 
-const DATE_FIELD =
-  'h-8 px-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:outline-none focus:border-bambu-green';
 const CELL = 'px-4 py-3';
 const NUMBER = `${CELL} text-right tabular-nums`;
 
@@ -130,6 +131,8 @@ export function DowntimeStats() {
           </div>
         </CardContent>
       </Card>
+
+      <WaitStats by={by} dateFrom={from || undefined} dateTo={to || undefined} />
     </div>
   );
 }

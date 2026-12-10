@@ -4,15 +4,16 @@
  *
  * The server filters, counts and pages — this page sends the filters and shows
  * the page it gets. Selection is of rows on the current page; the bulk cause
- * goes to exactly those ids. «Statistics» is the server's figures for a period
- * and a grouping; the last tab holds the catalogue the journal names: the
- * causes and the HMS codes that open no record.
+ * goes to exactly those ids. «Waits» lists the pauses that were no incident
+ * (`WaitsJournal`). «Statistics» is the server's figures for a period and a
+ * grouping; the last tab holds the catalogue the journal names: the causes and
+ * the HMS codes that open no record.
  */
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BarChart3, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ClipboardList, FilePlus, ListTree, Tags, Timer } from 'lucide-react';
+import { BarChart3, ClipboardList, FilePlus, Hourglass, ListTree, Tags, Timer } from 'lucide-react';
 import { api, type DowntimeRecord, type DowntimeRecordQuery } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -25,22 +26,13 @@ import { ManualRecordModal } from '../components/downtime/ManualRecordModal';
 import { CausesEditor } from '../components/downtime/CausesEditor';
 import { HmsExclusionsEditor } from '../components/downtime/HmsExclusionsEditor';
 import { DowntimeStats } from '../components/downtime/DowntimeStats';
+import { Pager } from '../components/downtime/Pager';
+import { DATE_FIELD, dayAfter, dayStart } from '../components/downtime/period';
+import { WaitsJournal } from '../components/downtime/WaitsJournal';
 
 const PAGE_SIZE = 50;
-const DATE_FIELD =
-  'h-8 px-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:outline-none focus:border-bambu-green';
 type StateFilter = 'all' | 'open' | 'closed';
-type Tab = 'journal' | 'stats' | 'catalog';
-
-/** The start of a local day, and of the day after, as the server's UTC instants. */
-function dayStart(day: string): string {
-  return new Date(`${day}T00:00`).toISOString();
-}
-function dayAfter(day: string): string {
-  const next = new Date(`${day}T00:00`);
-  next.setDate(next.getDate() + 1);
-  return next.toISOString();
-}
+type Tab = 'journal' | 'waits' | 'stats' | 'catalog';
 
 function Journal() {
   const { t } = useTranslation();
@@ -118,8 +110,6 @@ function Journal() {
     if ((e.target as HTMLElement).closest('input, a, button, label')) return;
     navigate(`/maintenance/downtime/${id}`);
   };
-
-  const pagerButton = 'p-1.5 rounded text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary disabled:opacity-30';
 
   return (
     <div className="space-y-4">
@@ -272,26 +262,7 @@ function Journal() {
         </CardContent>
       </Card>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-bambu-gray">
-        <span>{t('downtime.journal.total', { count: total })}</span>
-        {lastPage > 0 && (
-          <div className="flex items-center gap-1">
-            <button type="button" onClick={() => setPage(0)} disabled={page <= 0} className={pagerButton} aria-label={t('downtime.journal.pages.first')} data-hint={t('downtime.journal.pages.first')}>
-              <ChevronsLeft className="w-4 h-4" />
-            </button>
-            <button type="button" onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page <= 0} className={pagerButton} aria-label={t('downtime.journal.pages.previous')} data-hint={t('downtime.journal.pages.previous')}>
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="px-2">{page + 1} / {lastPage + 1}</span>
-            <button type="button" onClick={() => setPage((p) => Math.min(lastPage, p + 1))} disabled={page >= lastPage} className={pagerButton} aria-label={t('downtime.journal.pages.next')} data-hint={t('downtime.journal.pages.next')}>
-              <ChevronRight className="w-4 h-4" />
-            </button>
-            <button type="button" onClick={() => setPage(lastPage)} disabled={page >= lastPage} className={pagerButton} aria-label={t('downtime.journal.pages.last')} data-hint={t('downtime.journal.pages.last')}>
-              <ChevronsRight className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-      </div>
+      <Pager totalLabel={t('downtime.journal.total', { count: total })} page={page} lastPage={lastPage} onPage={setPage} />
 
       {bulkOpen && (
         <BulkCauseModal
@@ -331,6 +302,7 @@ export function DowntimePage() {
   const [tab, setTab] = useState<Tab>('journal');
   const tabs: { id: Tab; label: string; icon: typeof ClipboardList }[] = [
     { id: 'journal', label: t('downtime.tabs.journal'), icon: ClipboardList },
+    { id: 'waits', label: t('downtime.tabs.waits'), icon: Hourglass },
     { id: 'stats', label: t('downtime.tabs.stats'), icon: BarChart3 },
     { id: 'catalog', label: t('downtime.tabs.catalog'), icon: ListTree },
   ];
@@ -365,6 +337,8 @@ export function DowntimePage() {
 
       {tab === 'journal' ? (
         <Journal />
+      ) : tab === 'waits' ? (
+        <WaitsJournal />
       ) : tab === 'stats' ? (
         <DowntimeStats />
       ) : (

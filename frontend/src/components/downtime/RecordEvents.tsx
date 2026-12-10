@@ -67,7 +67,13 @@ export function RecordEvents({ recordId, events, timeFormat, dateFormat, onOpenP
                       {t('downtime.events.openPrint')}
                     </Link>
                   )}
-                  {event.detector && <p className="text-bambu-gray">{t('downtime.events.detector', { name: event.detector })}</p>}
+                  {event.detector && (
+                    <p className="text-bambu-gray">
+                      {t('downtime.events.detector', {
+                        name: t(`downtime.events.detectors.${event.detector}`, { defaultValue: event.detector }),
+                      })}
+                    </p>
+                  )}
                 </div>
                 {event.photo_id != null && (
                   <button

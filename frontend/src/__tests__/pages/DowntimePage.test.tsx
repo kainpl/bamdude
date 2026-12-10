@@ -147,4 +147,15 @@ describe('DowntimePage – the journal', () => {
 
     await waitFor(() => expect(window.location.pathname).toBe('/maintenance/downtime/77'));
   });
+
+  it('puts the waits between the journal and the statistics', async () => {
+    render(<DowntimePage />);
+    await screen.findByTestId('downtime-row-1');
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Journal',
+      'Waits',
+      'Statistics',
+      'Causes and HMS codes',
+    ]);
+  });
 });
