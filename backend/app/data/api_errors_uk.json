@@ -1295,6 +1295,7 @@
   "The print was not started: {}": "Друк не розпочато: {}",
   "The printer did not answer the K-profile request": "Принтер не відповів на запит K-профілів",
   "The printer did not answer, so its recordings could not be listed. Check that it is on the network and try again.": "Принтер не відповів, тож його записи не вдалося перелічити. Перевірте, що він у мережі, і спробуйте ще раз.",
+  "The printer does not ask for this maintenance now": "Принтер зараз не просить цього обслуговування",
   "the printer is busy and cannot switch AMS type": "принтер зайнятий і не може змінити тип AMS",
   "The printer is busy on other job": "Принтер зайнятий іншим завданням",
   "The printer is waiting for a plate answer about this print. Answer on the printer card: Repeat print runs it again": "Принтер чекає відповіді про стіл щодо цього друку. Дайте відповідь на картці принтера: «Повторити друк» запустить його знову",

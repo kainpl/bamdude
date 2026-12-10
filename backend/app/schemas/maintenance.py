@@ -116,6 +116,14 @@ class MaintenanceHistoryResponse(MaintenanceHistoryBase):
         from_attributes = True
 
 
+class PrinterReminderOut(BaseModel):
+    """A maintenance reminder the printer reports now (its HMS code), and the tasks it concerns."""
+
+    code: str
+    text: str | None
+    task_ids: list[int]
+
+
 # Combined status response for frontend
 class MaintenanceStatus(BaseModel):
     """Maintenance status for a printer with calculated values."""
@@ -144,6 +152,8 @@ class MaintenanceStatus(BaseModel):
     is_due: bool  # hours_until_due <= 0 OR days_until_due <= 0
     is_warning: bool  # within 10% of interval
     last_performed_at: datetime | None
+    # The printer's own reminders that concern this task, if it is enabled (Extended maintenance).
+    printer_asks: list[PrinterReminderOut] = []
 
 
 class PrinterMaintenanceOverview(BaseModel):
@@ -158,6 +168,8 @@ class PrinterMaintenanceOverview(BaseModel):
     maintenance_items: list[MaintenanceStatus]
     due_count: int
     warning_count: int
+    # Every reminder the printer reports now, naming its enabled tasks it concerns (Extended maintenance).
+    printer_reminders: list[PrinterReminderOut] = []
 
 
 class PerformMaintenanceRequest(BaseModel):

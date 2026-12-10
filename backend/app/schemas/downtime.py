@@ -23,6 +23,8 @@ class DowntimeRecordCreate(BaseModel):
     ended_at: datetime | None = None
     cause_id: int | None = None
     description: str | None = Field(default=None, max_length=4000)
+    # The printer's own maintenance reminder the record is opened from (its HMS code): the first event.
+    reminder_code: str | None = Field(default=None, max_length=32)
 
 
 class DowntimeRecordUpdate(IgnoresNullForRequiredColumns):

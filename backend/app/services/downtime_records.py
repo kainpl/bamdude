@@ -227,8 +227,12 @@ async def open_manual(
     cause_id: int | None,
     description: str | None,
     performer: Performer,
+    reminder: Trigger | None = None,
 ) -> DowntimeRecord:
-    """A person's record — open (``ended_at`` None) or closed at creation (backdated)."""
+    """A person's record — open (``ended_at`` None) or closed at creation (backdated).
+
+    ``reminder`` — the printer's own maintenance reminder the record was opened from: its first event.
+    """
     start = _utc(started_at)
     end = _utc(ended_at) if ended_at is not None else None
     if end is not None and end < start:
@@ -266,6 +270,17 @@ async def open_manual(
             raise RecordAlreadyOpen(current.id) from None
     else:
         db.add(record)
+        await db.flush()
+    if reminder is not None:
+        db.add(
+            DowntimeEvent(
+                record_id=record.id,
+                kind=reminder.kind,
+                occurred_at=_utc(reminder.at),
+                hms_code=reminder.hms_code,
+                hms_text=reminder.hms_text,
+            )
+        )
         await db.flush()
     return record
 

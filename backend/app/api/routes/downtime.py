@@ -46,9 +46,15 @@ from backend.app.schemas.downtime import (
     DowntimeRecordUpdate,
     DowntimeTasks,
 )
-from backend.app.services import downtime_photos, downtime_records, spare_parts_catalog, spare_parts_stock
+from backend.app.services import (
+    downtime_photos,
+    downtime_records,
+    printer_reminders,
+    spare_parts_catalog,
+    spare_parts_stock,
+)
 from backend.app.services.downtime_hms import catalogue_text, normalise_pattern
-from backend.app.services.downtime_records import UNSET, RecordAlreadyOpen
+from backend.app.services.downtime_records import UNSET, RecordAlreadyOpen, Trigger
 from backend.app.services.maintenance_reset import Performer, announce_reset
 from backend.app.services.preview_artifacts import disk
 
@@ -363,8 +369,13 @@ async def open_record(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = RequirePermission(Permission.MAINTENANCE_UPDATE),
 ):
-    """A person's record: open now (no end) or backdated. Beside an open one only a closed one fits."""
+    """A person's record: open now (no end) or backdated. Beside an open one only a closed one fits.
+
+    ``reminder_code`` — opened from the printer's own maintenance reminder, which must be one the
+    printer reports now; it becomes the record's first event.
+    """
     await _usable_cause(db, data.cause_id)
+    reminder = await _reminder_trigger(db, data) if data.reminder_code else None
     try:
         record = await downtime_records.open_manual(
             db,
@@ -374,6 +385,7 @@ async def open_record(
             cause_id=data.cause_id,
             description=data.description,
             performer=await _performer(request, db, current_user),
+            reminder=reminder,
         )
     except RecordAlreadyOpen as exc:
         raise HTTPException(
@@ -390,6 +402,21 @@ async def open_record(
         raise HTTPException(status_code=422, detail=str(exc)) from None
     await db.commit()
     return await _record_detail(db, record)
+
+
+async def _reminder_trigger(db: AsyncSession, data: DowntimeRecordCreate) -> Trigger:
+    """The printer's reminder ``data.reminder_code`` as a record's event, in the system language
+    (as the maintenance page showed it); 422 when the printer does not report it now."""
+    from backend.app.api.routes.settings import get_setting
+
+    printer = await db.get(Printer, data.printer_id)
+    if printer is None:
+        raise HTTPException(status_code=404, detail="Printer not found")
+    lang = await get_setting(db, "language") or "en"
+    for reminder in printer_reminders.reminders_of(printer, lang):
+        if reminder.code == data.reminder_code:
+            return Trigger(kind="printer_reminder", at=data.started_at, hms_code=reminder.code, hms_text=reminder.text)
+    raise HTTPException(status_code=422, detail="The printer does not ask for this maintenance now")
 
 
 @router.patch("/records/{record_id}")

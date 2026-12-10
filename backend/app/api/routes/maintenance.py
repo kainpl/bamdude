@@ -28,8 +28,10 @@ from backend.app.schemas.maintenance import (
     PrinterMaintenanceOverview,
     PrinterMaintenanceResponse,
     PrinterMaintenanceUpdate,
+    PrinterReminderOut,
 )
 from backend.app.schemas.printer_location import PrinterLocationOut
+from backend.app.services import downtime_records, printer_reminders
 from backend.app.services.content_delete_rows import delete_maintenance_history, detach_maintenance_history
 from backend.app.services.maintenance_reset import Performer, announce_reset, record_reset
 from backend.app.services.notification_service import notification_service
@@ -709,12 +711,45 @@ async def _get_or_create_maintenance_item(
     return item, True
 
 
+async def _reminder_language(db: AsyncSession) -> str | None:
+    """The system language while Extended maintenance is on; None — no printer reminders — while it is off."""
+    if not await downtime_records.is_enabled(db):
+        return None
+    from backend.app.api.routes.settings import get_setting
+
+    return await get_setting(db, "language") or "en"
+
+
+def _fill_reminders(overview: PrinterMaintenanceOverview, printer: Printer, lang: str) -> None:
+    """The printer's own reminders onto the printer and onto its enabled tasks they concern."""
+    reminders = []
+    asks: dict[int, list[PrinterReminderOut]] = {}
+    for reminder in printer_reminders.reminders_of(printer, lang):
+        tasks = [
+            status
+            for status in overview.maintenance_items
+            if status.enabled and (status.maintenance_type_code or "") in reminder.type_codes
+        ]
+        out = PrinterReminderOut(code=reminder.code, text=reminder.text, task_ids=[status.id for status in tasks])
+        reminders.append(out)
+        for status in tasks:
+            asks.setdefault(id(status), []).append(out)
+    overview.printer_reminders = reminders
+    for status in overview.maintenance_items:
+        status.printer_asks = asks.get(id(status), [])
+
+
 async def _get_printer_maintenance_internal(
     printer_id: int,
     db: AsyncSession,
     commit: bool = True,
+    reminder_lang: str | None = None,
 ) -> PrinterMaintenanceOverview:
-    """Internal helper to get maintenance overview for a specific printer."""
+    """Internal helper to get maintenance overview for a specific printer.
+
+    ``reminder_lang`` — the printer's own reminders are filled in that language (the routes pass
+    :func:`_reminder_language`); None leaves them out.
+    """
     await ensure_default_types(db)
 
     # Get printer
@@ -758,6 +793,8 @@ async def _get_printer_maintenance_internal(
         for status in overview.maintenance_items:
             if status.id == 0:
                 status.id = created_ids[status.maintenance_type_id]
+    if reminder_lang is not None:
+        _fill_reminders(overview, printer, reminder_lang)
     if commit:
         await db.commit()
     return overview
@@ -911,7 +948,9 @@ async def get_printer_maintenance(
     _: User | None = RequirePermission(Permission.MAINTENANCE_READ),
 ):
     """Get maintenance overview for a specific printer."""
-    return await _get_printer_maintenance_internal(printer_id, db, commit=True)
+    return await _get_printer_maintenance_internal(
+        printer_id, db, commit=True, reminder_lang=await _reminder_language(db)
+    )
 
 
 @router.get("/overview", response_model=list[PrinterMaintenanceOverview])
@@ -929,11 +968,12 @@ async def get_all_maintenance_overview(
         ).order_by(Printer.name, Printer.id)
     )
     printers = result.scalars().all()
+    reminder_lang = await _reminder_language(db)
 
     overviews = []
     for printer in printers:
         # Don't commit after each printer, commit once at the end
-        overview = await _get_printer_maintenance_internal(printer.id, db, commit=False)
+        overview = await _get_printer_maintenance_internal(printer.id, db, commit=False, reminder_lang=reminder_lang)
         overviews.append(overview)
 
     # Commit any new maintenance items created
