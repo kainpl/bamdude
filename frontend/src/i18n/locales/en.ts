@@ -6049,6 +6049,7 @@ export default {
     turnAllPlugsOffMessage: 'This turns off all enabled smart plugs ({{count}}). Printers that are running may be affected!',
     sliceEngineBrowser: 'In the browser',
     sliceEngineBrowserHint: 'Slicing runs in this browser, on your device.',
+    brokerHostnamePlaceholder: 'mqtt.example.com or 192.168.1.100',
   },
 
   // Notifications (for push notifications)
@@ -6989,7 +6990,9 @@ export default {
       changes: 'Changes only',
       noDifferences: 'No differences found',
       noFieldsMatch: 'No fields match your search',
-      field: 'Field'
+      field: 'Field',
+      multiline_one: '[{{count}} line of G-code/script]',
+      multiline_other: '[{{count}} lines of G-code/script]',
     },
     templates: {
       title: 'Quick Templates',
@@ -14808,7 +14811,8 @@ export default {
     hours: '{{value}}h',
     minutes: '{{minutes}}m',
     hoursMinutes: '{{hours}}h {{minutes}}m',
-    kwh: '{{value}} kWh'
+    kwh: '{{value}} kWh',
+    millimetres: '{{value}} mm',
   },
 
   // Permission categories and actions (for group editor)
@@ -15294,6 +15298,12 @@ export default {
     orderedSpools: '{{spools}} ordered',
     atRateShort: 'at {{rate}}g/day',
     daysShort: '{{days}}d',
+    rateShort: '{{rate}}g/d',
+    dayUnit_one: 'day',
+    dayUnit_other: 'days',
+    safetyStockMark: 'SS',
+    stockoutMark: 'OUT',
+    arrivalMark: '+{{weight}} arrives (d{{day}})',
   },
   // Farm forecast (spec 2026-09-06) — the queue/order ETA simulation's own strings.
   farmForecast: {

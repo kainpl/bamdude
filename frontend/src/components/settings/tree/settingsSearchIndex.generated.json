@@ -1124,6 +1124,7 @@
   ],
   "card-mqtt": [
     "settings.brokerHostname",
+    "settings.brokerHostnamePlaceholder",
     "settings.connected",
     "settings.credentials.destinationChanged",
     "settings.credentials.saveConnection",

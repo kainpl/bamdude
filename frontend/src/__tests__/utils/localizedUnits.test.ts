@@ -10,7 +10,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import i18n from '../../i18n';
 import { formatDuration, hourOfDayLabel, weekdayShortLabels } from '../../utils/date';
-import { formatWeight } from '../../utils/weight';
+import { formatInventoryWeight, formatWeight } from '../../utils/weight';
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, options);
 const NBSP = ' ';
@@ -37,6 +37,18 @@ describe('formatWeight', () => {
     expect(formatWeight(512.4, t)).toBe(`512${NBSP}г`);
     expect(formatWeight(5500, t)).toBe(`5.5${NBSP}кг`);
     expect(formatWeight(2_000_000, t)).toBe(`2${NBSP}т`);
+  });
+});
+
+describe('formatInventoryWeight', () => {
+  // The inventory and the forecast: the short symbol, no space, so narrow columns keep their width.
+  it('writes the short symbol of the interface language', async () => {
+    expect(formatInventoryWeight(750, t)).toBe('750g');
+    expect(formatInventoryWeight(12_350, t)).toBe('12.35kg');
+    await i18n.changeLanguage('uk');
+    expect(formatInventoryWeight(750, t)).toBe('750г');
+    expect(formatInventoryWeight(12_350, t)).toBe('12.35кг');
+    expect(formatInventoryWeight(1500, t, true)).toBe('1.5кг');
   });
 });
 

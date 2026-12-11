@@ -6155,6 +6155,7 @@ export default {
     turnAllPlugsOffMessage: 'Буде вимкнено всі активні розумні розетки ({{count}}). Це може зачепити принтери, що працюють!',
     sliceEngineBrowser: 'У браузері',
     sliceEngineBrowserHint: 'Нарізка виконується в цьому браузері, на вашому пристрої.',
+    brokerHostnamePlaceholder: 'mqtt.example.com або 192.168.1.100',
   },
 
   // Notifications (for push notifications)
@@ -7099,7 +7100,11 @@ export default {
       changes: 'Тільки зміни',
       noDifferences: 'Відмінностей не знайдено',
       noFieldsMatch: 'Жодне поле не відповідає вашому пошуку',
-      field: 'Поле'
+      field: 'Поле',
+      multiline_one: '[{{count}} рядок G-code/скрипту]',
+      multiline_few: '[{{count}} рядки G-code/скрипту]',
+      multiline_many: '[{{count}} рядків G-code/скрипту]',
+      multiline_other: '[{{count}} рядка G-code/скрипту]',
     },
     templates: {
       title: 'Швидкі шаблони',
@@ -15123,7 +15128,8 @@ export default {
     hours: '{{value}}\u00a0год',
     minutes: '{{minutes}}\u00a0хв',
     hoursMinutes: '{{hours}}\u00a0год {{minutes}}\u00a0хв',
-    kwh: '{{value}}\u00a0кВт·год'
+    kwh: '{{value}}\u00a0кВт·год',
+    millimetres: '{{value}}\u00a0мм',
   },
 
   // Permission categories and actions (for group editor)
@@ -15615,9 +15621,17 @@ export default {
     // Дозволи
     noReadAccess: 'У вас немає дозволу переглядати прогнози запасів.',
     noWriteAccess: 'У вас немає дозволу змінювати налаштування прогнозу.',
-    orderedSpools: 'замовлено {{spools}}',
+    orderedSpools: 'Замовлено: {{spools}}',
     atRateShort: 'за темпу {{rate}}г/день',
     daysShort: '{{days}}д',
+    rateShort: '{{rate}}г/д',
+    dayUnit_one: 'день',
+    dayUnit_few: 'дні',
+    dayUnit_many: 'днів',
+    dayUnit_other: 'дня',
+    safetyStockMark: 'ЗБ',
+    stockoutMark: 'ВИЧЕРПАНО',
+    arrivalMark: '+{{weight}} надійде (день {{day}})',
   },
   // Прогноз ферми (spec 2026-09-06) — рядки симуляції ETA черги/замовлень.
   farmForecast: {

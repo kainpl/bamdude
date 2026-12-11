@@ -15,10 +15,12 @@ interface ColumnConfigModalProps {
   onClose: () => void;
   columns: ColumnConfig[];
   defaultColumns: ColumnConfig[];
+  /** The column's name in the interface language – the same words as its table header. */
+  columnLabel: (id: string) => string;
   onSave: (columns: ColumnConfig[]) => void;
 }
 
-export function ColumnConfigModal({ isOpen, onClose, columns, defaultColumns, onSave }: ColumnConfigModalProps) {
+export function ColumnConfigModal({ isOpen, onClose, columns, defaultColumns, columnLabel, onSave }: ColumnConfigModalProps) {
   const { t } = useTranslation();
   const [localColumns, setLocalColumns] = useState<ColumnConfig[]>(columns);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
@@ -126,13 +128,11 @@ export function ColumnConfigModal({ isOpen, onClose, columns, defaultColumns, on
 
               {/* Column Name — prefer the verbose "_full" label for the
                   settings dialog so e.g. "Використано" (table header) maps
-                  to "Останнє використання" here. Falls back to the short
-                  label when there's no "_full" variant. */}
+                  to "Останнє використання" here. Falls back to the column's
+                  header when there's no "_full" variant – never to the
+                  English label a stored configuration carries. */}
               <span className="flex-1 font-medium text-sm text-white">
-                {t(
-                  `inventory.columns.${column.id}_full`,
-                  t(`inventory.columns.${column.id}`, column.label),
-                )}
+                {t(`inventory.columns.${column.id}_full`, columnLabel(column.id))}
               </span>
 
               {/* Move Buttons */}

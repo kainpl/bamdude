@@ -25,12 +25,23 @@ export function formatWeight(grams: number, t?: TranslateFunction): string {
  * Individual spools stay in grams. Aggregates switch to kilograms only once
  * five-digit gram values become harder to scan; precision then steps down as
  * the total grows. Keep forecast stock on this formatter too: both surfaces
- * describe the same physical inventory.
+ * describe the same physical inventory. The unit is the interface language's
+ * short symbol, written without a space ("750g", "750г").
  */
-export function formatInventoryWeight(grams: number, useKg = false): string {
-  if (useKg && grams >= 1000) return `${(grams / 1000).toFixed(1)}kg`;
-  if (grams >= 100_000) return `${(grams / 1000).toFixed(1)}kg`;
-  if (grams >= 10_000) return `${(grams / 1000).toFixed(2)}kg`;
-  if (grams >= 5_000) return `${(grams / 1000).toFixed(3)}kg`;
-  return `${Math.round(grams)}g`;
+export function formatInventoryWeight(grams: number, t: TranslateFunction, useKg = false): string {
+  if (useKg && grams >= 1000) return kilogramsShort((grams / 1000).toFixed(1), t);
+  if (grams >= 100_000) return kilogramsShort((grams / 1000).toFixed(1), t);
+  if (grams >= 10_000) return kilogramsShort((grams / 1000).toFixed(2), t);
+  if (grams >= 5_000) return kilogramsShort((grams / 1000).toFixed(3), t);
+  return gramsShort(Math.round(grams), t);
+}
+
+/** Grams with the interface language's short symbol and no space: "750g", "750г". */
+export function gramsShort(value: number | string, t: TranslateFunction): string {
+  return `${value}${t('common.gramShort')}`;
+}
+
+/** Kilograms with the interface language's short symbol and no space: "1.2kg", "1.2кг". */
+export function kilogramsShort(value: number | string, t: TranslateFunction): string {
+  return `${value}${t('common.kilogramShort')}`;
 }

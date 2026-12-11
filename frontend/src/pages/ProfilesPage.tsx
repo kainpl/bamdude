@@ -1054,7 +1054,7 @@ function DiffModal({
       // Count lines and show summary
       const lines = str.split('\\n').length;
       if (lines > 1) {
-        return `[${lines} lines of G-code/script]`;
+        return t('profiles.diff.multiline', { count: lines });
       }
       if (str.length > 100) {
         return str.substring(0, 100) + '…';

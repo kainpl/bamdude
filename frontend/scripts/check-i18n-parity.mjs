@@ -273,8 +273,6 @@ const HARDCODED_ALLOWED = new Set([
   'Basic, Matte, Silk...',
   'eyJ...',
   'openid email profile',
-  // ForecastPanel's lead-time formula
-  'max(g:',
 ]);
 
 function isTechnicalText(value) {

@@ -4,7 +4,7 @@ import { buildFilamentBackground } from '../components/filamentSwatchHelpers';
 import { SpoolTableSkeleton } from '../components/SpoolTableSkeleton';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { formatInventoryWeight as formatWeight } from '../utils/weight';
+import { formatInventoryWeight as formatWeight, gramsShort } from '../utils/weight';
 import {
   Plus, Trash2, Archive, RotateCcw, Edit2, Package,
   Search,
@@ -344,9 +344,9 @@ function formatLastDriedDetails(spool: InventorySpool, t: TFn): string {
 }
 
 function formatInventoryDate(dateStr: string | null, dateFormat: DateFormat = 'system'): string {
-  if (!dateStr) return '-';
+  if (!dateStr) return '–';
   const date = parseUTCDate(dateStr);
-  if (!date) return '-';
+  if (!date) return '–';
   return formatDateInput(date, dateFormat);
 }
 
@@ -435,7 +435,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     <span className="text-sm text-bambu-gray">{formatInventoryDate(spool.created_at, dateFormat)}</span>
   ),
   purchase_date: ({ spool, dateFormat }) => (
-    <span className="text-sm text-bambu-gray">{spool.purchase_date ? formatInventoryDate(spool.purchase_date, dateFormat) : '-'}</span>
+    <span className="text-sm text-bambu-gray">{spool.purchase_date ? formatInventoryDate(spool.purchase_date, dateFormat) : '–'}</span>
   ),
   encode_time: ({ spool, dateFormat }) => (
     <span className="text-sm text-bambu-gray">{formatInventoryDate(spool.encode_time, dateFormat)}</span>
@@ -444,7 +444,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     <span className="text-sm text-bambu-gray">{spool.last_used ? formatInventoryDate(spool.last_used, dateFormat) : t('common.never')}</span>
   ),
   last_dried: ({ spool, dateFormat, t }) => {
-    if (!spool.last_dried_at) return <span className="text-sm text-bambu-gray">-</span>;
+    if (!spool.last_dried_at) return <span className="text-sm text-bambu-gray">–</span>;
     const details = formatLastDriedDetails(spool, t);
     return (
       <div className="text-sm text-bambu-gray">
@@ -466,10 +466,10 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     <span className="text-sm text-white">{spool.material}</span>
   ),
   subtype: ({ spool }) => (
-    <span className="text-sm text-bambu-gray">{spool.subtype || '-'}</span>
+    <span className="text-sm text-bambu-gray">{spool.subtype || '–'}</span>
   ),
   color_name: ({ spool }) => (
-    <span className="text-sm text-bambu-gray">{resolveSpoolColorName(spool.color_name, spool.rgba, spool.color_name_is_synthesized) || '-'}</span>
+    <span className="text-sm text-bambu-gray">{resolveSpoolColorName(spool.color_name, spool.rgba, spool.color_name_is_synthesized) || '–'}</span>
   ),
   // Merged cell for when both "rgba" swatch and "color_name" are visible —
   // see toRenderColumns(). Settings panel keeps the two separate entries so
@@ -482,21 +482,21 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
         data-hint={spool.rgba ? `#${spool.rgba.substring(0, 6)}` : undefined}
       />
       <span className="text-sm text-bambu-gray truncate">
-        {resolveSpoolColorName(spool.color_name, spool.rgba, spool.color_name_is_synthesized) || '-'}
+        {resolveSpoolColorName(spool.color_name, spool.rgba, spool.color_name_is_synthesized) || '–'}
       </span>
     </div>
   ),
   brand: ({ spool }) => (
-    <span className="text-sm text-bambu-gray">{spool.brand || '-'}</span>
+    <span className="text-sm text-bambu-gray">{spool.brand || '–'}</span>
   ),
   slicer_filament: ({ spool }) => (
     <span className="text-sm text-bambu-gray" data-hint={spool.slicer_filament || undefined}>
-      {spool.slicer_filament_name || spool.slicer_filament || '-'}
+      {spool.slicer_filament_name || spool.slicer_filament || '–'}
     </span>
   ),
   location: ({ spool, assignmentMap, t }) => {
     const assignment = assignmentMap[spool.id];
-    if (!assignment) return <span className="text-sm text-bambu-gray">-</span>;
+    if (!assignment) return <span className="text-sm text-bambu-gray">–</span>;
     const printerLabel = assignment.printer_name || t('common.printerNumber', { id: assignment.printer_id });
     const isExternal = assignment.ams_id === 254 || assignment.ams_id === 255;
     const isHt = !isExternal && isAmsHtUnit(assignment.ams_id);
@@ -508,7 +508,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     );
   },
   storage_location: ({ spool }) => {
-    if (!spool.storage_location) return <span className="text-sm text-bambu-gray">-</span>;
+    if (!spool.storage_location) return <span className="text-sm text-bambu-gray">–</span>;
     return (
       <span className="inline-flex flex-wrap items-center gap-1">
         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400">
@@ -525,7 +525,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
   battery: ({ spool }) => spool.location_id != null
     ? <StorageConditionCell locationId={spool.location_id} category="battery" /> : '–',
   purchase_location: ({ spool }) => {
-    if (!spool.purchase_location) return <span className="text-sm text-bambu-gray">-</span>;
+    if (!spool.purchase_location) return <span className="text-sm text-bambu-gray">–</span>;
     return (
       <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-400">
         {spool.purchase_location}
@@ -535,38 +535,38 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
   material_number: ({ spool }) => (
     spool.material_number
       ? <span className="text-sm font-mono text-white">{spool.material_number}</span>
-      : <span className="text-sm text-bambu-gray">-</span>
+      : <span className="text-sm text-bambu-gray">–</span>
   ),
-  label_weight: ({ spool }) => (
-    <span className="text-sm text-white">{formatWeight(spool.label_weight)}</span>
+  label_weight: ({ spool, t }) => (
+    <span className="text-sm text-white">{formatWeight(spool.label_weight, t)}</span>
   ),
-  net: ({ remaining }) => (
-    <span className="text-sm text-white">{formatWeight(remaining)}</span>
+  net: ({ remaining, t }) => (
+    <span className="text-sm text-white">{formatWeight(remaining, t)}</span>
   ),
-  gross: ({ spool, remaining }) => (
-    <span className="text-sm text-bambu-gray">{formatWeight(remaining + spool.core_weight)}</span>
+  gross: ({ spool, remaining, t }) => (
+    <span className="text-sm text-bambu-gray">{formatWeight(remaining + spool.core_weight, t)}</span>
   ),
   added_full: ({ spool, t }) => (
     <span className="text-sm text-bambu-gray">{spool.added_full == null ? '–' : spool.added_full ? t('common.yes') : t('common.no')}</span>
   ),
-  used: ({ spool }) => (
-    <span className="text-sm text-bambu-gray">{spool.weight_used > 0 ? formatWeight(spool.weight_used) : '-'}</span>
+  used: ({ spool, t }) => (
+    <span className="text-sm text-bambu-gray">{spool.weight_used > 0 ? formatWeight(spool.weight_used, t) : '–'}</span>
   ),
   printed_total: () => (
-    <span className="text-sm text-bambu-gray/50">-</span>
+    <span className="text-sm text-bambu-gray/50">–</span>
   ),
   printed_since_weight: () => (
-    <span className="text-sm text-bambu-gray/50">-</span>
+    <span className="text-sm text-bambu-gray/50">–</span>
   ),
   note: ({ spool }) => (
-    <span className="text-sm text-bambu-gray max-w-[150px] truncate block" data-hint={spool.note || undefined}>{spool.note || '-'}</span>
+    <span className="text-sm text-bambu-gray max-w-[150px] truncate block" data-hint={spool.note || undefined}>{spool.note || '–'}</span>
   ),
   pa_k: ({ spool }) => {
     // Server-driven list rows are slim: `k_profiles` is null and the scalar
     // `k_profile_count` (SpoolListItem, task 1) carries the presence answer;
     // Spoolman/legacy shapes keep the array.
     const count = (spool as Partial<SpoolListItem>).k_profile_count ?? spool.k_profiles?.length ?? 0;
-    if (count === 0) return <span className="text-sm text-bambu-gray">-</span>;
+    if (count === 0) return <span className="text-sm text-bambu-gray">–</span>;
     return (
       <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-bambu-green/20 text-bambu-green">
         K
@@ -575,7 +575,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
   },
   tag_id: ({ spool }) => {
     const tag = spool.tag_uid || spool.tray_uuid;
-    if (!tag) return <span className="text-sm text-bambu-gray/50">-</span>;
+    if (!tag) return <span className="text-sm text-bambu-gray/50">–</span>;
     return (
       <span className="text-sm text-bambu-gray font-mono" data-hint={tag}>
         {tag.length > 12 ? `${tag.slice(0, 6)}...${tag.slice(-4)}` : tag}
@@ -583,10 +583,10 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     );
   },
   data_origin: ({ spool }) => (
-    <span className="text-sm text-bambu-gray">{spool.data_origin || '-'}</span>
+    <span className="text-sm text-bambu-gray">{spool.data_origin || '–'}</span>
   ),
   tag_type: ({ spool }) => (
-    <span className="text-sm text-bambu-gray">{spool.tag_type || '-'}</span>
+    <span className="text-sm text-bambu-gray">{spool.tag_type || '–'}</span>
   ),
   stock: ({ spool, t }) => {
     if (!spool.slicer_filament) {
@@ -596,9 +596,9 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
         </span>
       );
     }
-    return <span className="text-sm text-bambu-gray">-</span>;
+    return <span className="text-sm text-bambu-gray">–</span>;
   },
-  remaining: ({ remaining, pct }) => (
+  remaining: ({ remaining, pct, t }) => (
     <div className="flex items-center gap-2">
       <div className="flex-1 h-2 bg-bambu-dark-tertiary rounded-full overflow-hidden">
         <div
@@ -606,12 +606,12 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
           style={{ width: `${Math.min(pct, 100)}%` }}
         />
       </div>
-      <span className="text-xs text-bambu-gray min-w-[40px] text-right">{formatWeight(remaining)}</span>
+      <span className="text-xs text-bambu-gray min-w-[40px] text-right">{formatWeight(remaining, t)}</span>
     </div>
   ),
   spool_name: ({ spool, catalogMap }) => {
     const entry = spool.core_weight_catalog_id != null ? catalogMap[spool.core_weight_catalog_id] : undefined;
-    return <span className="text-sm text-bambu-gray">{entry?.name || '-'}</span>;
+    return <span className="text-sm text-bambu-gray">{entry?.name || '–'}</span>;
   },
   cost_per_kg: ({ spool, currencySymbol, t }) => {
     // The rate a print is charged: a Spoolman spool without a price of its
@@ -619,14 +619,14 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     const { rate, fromFilament } = shownCostPerKg(spool);
     return (
       <span className="text-sm text-bambu-gray">
-        {rate != null ? `${currencySymbol}${rate.toFixed(2)}` : '-'}
+        {rate != null ? `${currencySymbol}${rate.toFixed(2)}` : '–'}
         {fromFilament && <span className="ml-1 text-xs opacity-70">{t('inventory.costFromFilament')}</span>}
       </span>
     );
   },
   weight_check: ({ spool, remaining, onSyncWeight, isGroup, t }) => {
     const scaleWeight = spool.last_scale_weight;
-    if (scaleWeight == null) return <span className="text-sm text-bambu-gray/50" data-hint={t('inventory.noScaleMeasurement')}>-</span>;
+    if (scaleWeight == null) return <span className="text-sm text-bambu-gray/50" data-hint={t('inventory.noScaleMeasurement')}>–</span>;
 
     const coreWeight = spool.core_weight || 0;
     const calculatedWeight = remaining + coreWeight;
@@ -656,7 +656,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
         className={`flex items-center gap-1 text-sm font-medium ${isMatch ? 'text-green-700 dark:text-green-400' : 'text-yellow-700 dark:text-yellow-400'}`}
         data-hint={tooltip}
       >
-        <span>{Math.round(scaleWeight)}g</span>
+        <span>{gramsShort(Math.round(scaleWeight), t)}</span>
         {isMatch ? (
           <Check className="w-3 h-3" />
         ) : (
@@ -681,13 +681,13 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
       </div>
     );
   },
-  filament_diameter: ({ spool }) => (
+  filament_diameter: ({ spool, t }) => (
     <span className="text-sm text-bambu-gray font-mono">
-      {spool.filament_diameter ? `${spool.filament_diameter} mm` : '-'}
+      {spool.filament_diameter ? t('units.millimetres', { value: spool.filament_diameter }) : '–'}
     </span>
   ),
   lot: ({ spool }) => (
-    <span className="text-sm text-bambu-gray font-mono">{spool.lot ?? '-'}</span>
+    <span className="text-sm text-bambu-gray font-mono">{spool.lot ?? '–'}</span>
   ),
 };
 
@@ -2495,7 +2495,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
               <Package className="w-4 h-4 text-bambu-green" />
               <span className="text-xs text-bambu-gray font-medium uppercase tracking-wide">{t('inventory.totalInventory')}</span>
             </div>
-            <div className="text-xl font-bold text-white">{formatWeight(stats.totalWeight, true)}</div>
+            <div className="text-xl font-bold text-white">{formatWeight(stats.totalWeight, t, true)}</div>
             <div className="text-xs text-bambu-gray mt-1">{stats.totalSpools} {stats.totalSpools !== 1 ? t('inventory.spools') : t('inventory.spool')}</div>
           </div>
 
@@ -2511,7 +2511,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
                   key={mat}
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${MATERIAL_COLORS[mat] || 'bg-bambu-dark-tertiary text-bambu-gray'}`}
                 >
-                  {mat} <span className="opacity-70">{formatWeight(data.weight, true)}</span>
+                  {mat} <span className="opacity-70">{formatWeight(data.weight, t, true)}</span>
                 </span>
               ))}
             </div>
@@ -2537,7 +2537,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
                 </button>
               )}
             </div>
-            <div className="text-xl font-bold text-white">{formatWeight(stats.totalConsumed, true)}</div>
+            <div className="text-xl font-bold text-white">{formatWeight(stats.totalConsumed, t, true)}</div>
             <div className="text-xs text-bambu-gray mt-1">{t('inventory.sinceTracking')}</div>
           </div>
 
@@ -3418,6 +3418,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
         onClose={() => setShowColumnModal(false)}
         columns={columnConfig}
         defaultColumns={DEFAULT_COLUMNS}
+        columnLabel={(id) => columnHeaders[id]?.(t) ?? id}
         onSave={handleColumnConfigSave}
       />
 
@@ -3487,7 +3488,7 @@ function SpoolCard({
     >
       <div className="h-14 flex items-center justify-center" style={{ backgroundColor: colorStyle }}>
         <span className="bg-white/90 text-gray-800 px-3 py-0.5 rounded-full text-sm font-medium">
-          {resolveSpoolColorName(spool.color_name, spool.rgba, spool.color_name_is_synthesized) || '-'}
+          {resolveSpoolColorName(spool.color_name, spool.rgba, spool.color_name_is_synthesized) || '–'}
         </span>
       </div>
       <div className="p-4 space-y-3">
@@ -3496,7 +3497,7 @@ function SpoolCard({
             <h3 className="font-semibold text-white">
               {spool.material}{spool.subtype ? ` ${spool.subtype}` : ''}
             </h3>
-            <p className="text-sm text-bambu-gray">{spool.brand || '-'}</p>
+            <p className="text-sm text-bambu-gray">{spool.brand || '–'}</p>
           </div>
           <div className="flex items-center gap-1">
             {onCopy && (
@@ -3537,7 +3538,7 @@ function SpoolCard({
               />
             </div>
             <span className="text-xs text-bambu-gray min-w-[40px] text-right">
-              {formatWeight(remaining)}
+              {formatWeight(remaining, t)}
             </span>
           </div>
         </div>
@@ -3552,12 +3553,12 @@ function SpoolCard({
           )}
           <div>
             <span className="text-bambu-gray/60">{t('inventory.labelWeight')}: </span>
-            <span className="text-bambu-gray">{formatWeight(spool.label_weight)}</span>
+            <span className="text-bambu-gray">{formatWeight(spool.label_weight, t)}</span>
           </div>
           <div>
             <span className="text-bambu-gray/60">{t('inventory.weightUsed')}: </span>
             <span className="text-bambu-gray">
-              {spool.weight_used > 0 ? formatWeight(spool.weight_used) : '-'}
+              {spool.weight_used > 0 ? formatWeight(spool.weight_used, t) : '–'}
             </span>
           </div>
         </div>
@@ -3663,7 +3664,7 @@ function SpoolCardGroup({
       >
         <div className="h-10 flex items-center px-4 gap-3" style={{ backgroundColor: colorStyle }}>
           <span className="bg-white/90 text-gray-800 px-3 py-0.5 rounded-full text-sm font-medium">
-            {resolveSpoolColorName(rep.color_name, rep.rgba, rep.color_name_is_synthesized) || '-'}
+            {resolveSpoolColorName(rep.color_name, rep.rgba, rep.color_name_is_synthesized) || '–'}
           </span>
         </div>
         <div className="px-4 py-3 flex items-center justify-between">
@@ -3671,12 +3672,12 @@ function SpoolCardGroup({
             <ChevronDown className={`w-4 h-4 text-bambu-gray transition-transform ${isExpanded ? '' : '-rotate-90'}`} />
             <div>
               <h3 className="font-semibold text-white">{rep.material}{rep.subtype ? ` ${rep.subtype}` : ''}</h3>
-              <p className="text-sm text-bambu-gray">{rep.brand || '-'}</p>
+              <p className="text-sm text-bambu-gray">{rep.brand || '–'}</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-sm text-bambu-gray" data-hint={t('inventory.remaining')}>
-              {formatWeight(groupRemaining)}
+              {formatWeight(groupRemaining, t)}
             </span>
             <span className="text-xs font-medium bg-bambu-green/20 text-bambu-green px-2 py-0.5 rounded-full">
               {t('inventory.groupedSpools', { count: item.ids.length })}

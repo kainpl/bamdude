@@ -2926,7 +2926,7 @@ export function FileManagerPage() {
         }
         showToast(t('fileManager.toast.thumbnailGenerated'), 'success');
       } else {
-        showToast(t('fileManager.toast.failedToGenerateThumbnail', { error: result.results[0]?.error || 'Unknown error' }), 'error');
+        showToast(t('fileManager.toast.failedToGenerateThumbnail', { error: result.results[0]?.error || t('common.unknownError') }), 'error');
       }
     },
     onError: (error: Error) => showToast(error.message, 'error'),

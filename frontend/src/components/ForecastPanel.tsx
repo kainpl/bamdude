@@ -13,7 +13,8 @@ import {
 } from 'recharts';
 import { api, ApiError } from '../api/client';
 import { getSwatchStyle } from '../utils/colors';
-import { formatInventoryWeight } from '../utils/weight';
+import { formatInventoryWeight, gramsShort, kilogramsShort } from '../utils/weight';
+import type { TranslateFunction } from '../utils/date';
 import type {
   SkuForecastRow,
   ForecastListParams,
@@ -44,6 +45,11 @@ import { Select } from './Select';
 // ≈g hint) — the spec's explicit carve-out.
 
 type MarginUnit = 'days' | 'g' | 'kg';
+
+/** A chart's weight: kilograms with one decimal from 1 kg up, grams below. */
+function chartWeight(grams: number, t: TranslateFunction): string {
+  return grams >= 1000 ? kilogramsShort((grams / 1000).toFixed(1), t) : gramsShort(grams, t);
+}
 type SortKey = 'material' | 'spools' | 'used' | 'days_left' | 'stock' | 'empty_by' | 'reorder_by'
   | 'reserved' | 'free';
 type SpoolSortKey = 'id' | 'remaining' | 'used' | 'label';
@@ -577,7 +583,7 @@ export function ForecastPanel({ spoolmanMode = false }: { spoolmanMode?: boolean
             <p className="px-4 py-2 text-xs text-bambu-gray border-t border-bambu-dark-tertiary/50">
               {t('forecast.unmatchedReserved')}:{' '}
               {(forecastQuery.data?.unmatched_reserved ?? [])
-                .map((u) => `${u.material}${u.colour ? ` ${u.colour}` : ''} ${Math.round(u.grams)}g`)
+                .map((u) => `${u.material}${u.colour ? ` ${u.colour}` : ''} ${gramsShort(Math.round(u.grams), t)}`)
                 .join(' · ')}
             </p>
           )}
@@ -808,7 +814,7 @@ function UsageChart({ series: served, days: maxDays, onDaysChange }: {
             tick={{ fill: '#6B7280', fontSize: 10 }}
             axisLine={false}
             tickLine={false}
-            tickFormatter={(v: number) => v >= 1000 ? `${(v / 1000).toFixed(1)}kg` : `${v}g`}
+            tickFormatter={(v: number) => chartWeight(v, t)}
             width={48}
           />
           <Tooltip
@@ -824,7 +830,7 @@ function UsageChart({ series: served, days: maxDays, onDaysChange }: {
                         <div key={String(p.dataKey)} style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#E5E7EB', marginBottom: 2 }}>
                         <span className="inline-block w-2 h-2 rounded-sm border border-white/30" style={s?.swatch} />
                         <span>{s?.label ?? String(p.dataKey)}</span>
-                        <span style={{ color: '#9CA3AF', marginLeft: 4 }}>{p.value}g{isUsage ? t('forecast.perDayUnit') : ''}</span>
+                        <span style={{ color: '#9CA3AF', marginLeft: 4 }}>{gramsShort(p.value, t)}{isUsage ? t('forecast.perDayUnit') : ''}</span>
                       </div>
                     );
                   })}
@@ -897,13 +903,13 @@ function GlobalLeadTimeSetting({ value, onSave }: { value: number; onSave: (v: n
             className="w-14 px-1.5 py-0.5 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded text-sm text-white focus:outline-none focus:border-bambu-green"
             autoFocus
           />
-          <span className="text-bambu-gray">d</span>
+          <span className="text-bambu-gray">{t('common.days')}</span>
           <button type="submit" className="px-2 py-0.5 bg-bambu-green text-white text-xs rounded hover:bg-bambu-green/80">{t('forecast.save')}</button>
           <button type="button" onClick={() => setEditing(false)} className="text-xs text-bambu-gray hover:text-white">✕</button>
         </form>
       ) : (
         <div className="flex items-center gap-1.5">
-          <span className="font-semibold text-white">{value}d</span>
+          <span className="font-semibold text-white">{t('forecast.daysShort', { days: value })}</span>
           <button onClick={() => { setInput(String(value)); setEditing(true); }} className="p-0.5 text-bambu-gray hover:text-white rounded transition-colors">
             <Edit2 className="w-3 h-3" />
           </button>
@@ -1089,7 +1095,7 @@ function ForecastRow({
                 style={{ width: `${Math.min(remainPct, 100)}%` }}
               />
             </div>
-            <span className="text-xs text-bambu-gray min-w-[40px] text-right">{formatInventoryWeight(row.total_remaining_g)}</span>
+            <span className="text-xs text-bambu-gray min-w-[40px] text-right">{formatInventoryWeight(row.total_remaining_g, t)}</span>
           </div>
         </td>
 
@@ -1097,7 +1103,7 @@ function ForecastRow({
         <td className="px-4 py-3">
           {row.reserved_g > 0 ? (
             <div className="flex flex-col">
-              <span className="text-sm text-white">{Math.round(row.reserved_g)}g</span>
+              <span className="text-sm text-white">{gramsShort(Math.round(row.reserved_g), t)}</span>
               {row.over_committed ? (
                 <span className="text-[11px] font-medium text-red-600 dark:text-red-400">
                   {t('forecast.overCommitted')}
@@ -1114,7 +1120,7 @@ function ForecastRow({
         {/* Rate */}
         <td className="px-4 py-3">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-sm text-white">{row.rate_g_day !== null ? `${row.rate_g_day.toFixed(1)}g/d` : '–'}</span>
+            <span className="text-sm text-white">{row.rate_g_day !== null ? t('forecast.rateShort', { rate: row.rate_g_day.toFixed(1) }) : '–'}</span>
             {tierBadge}
           </div>
         </td>
@@ -1122,7 +1128,7 @@ function ForecastRow({
         {/* Days left */}
         <td className="px-4 py-3">
           <span className={`text-sm font-semibold ${daysColor}`}>
-            {row.days_remaining !== null ? `${row.days_remaining}d` : <span className="text-bambu-gray font-normal">–</span>}
+            {row.days_remaining !== null ? t('forecast.daysShort', { days: row.days_remaining }) : <span className="text-bambu-gray font-normal">–</span>}
           </span>
         </td>
 
@@ -1188,12 +1194,12 @@ function ForecastRow({
               <div className={`grid gap-2 ${canWrite ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'}`}>
                 <LogisticStat
                   label={t('forecast.effectiveLeadTime')}
-                  value={`${row.eff_lead_time_days}d`}
+                  value={t('forecast.daysShort', { days: row.eff_lead_time_days })}
                   hint={t('forecast.effectiveLeadTimeHint', { global: globalLeadTime, sku: settings?.lead_time_days ?? 0 })}
                 />
                 <LogisticStat
                   label={t('forecast.reorderPoint')}
-                  value={`${Math.round(row.reorder_point_g ?? 0)}g`}
+                  value={gramsShort(Math.round(row.reorder_point_g ?? 0), t)}
                   hint={t('forecast.reorderPointHint')}
                 />
                 {canWrite && (
@@ -1289,17 +1295,17 @@ function ForecastRow({
                                         style={{ width: `${Math.min(pct, 100)}%` }}
                                       />
                                     </div>
-                                    <span className="text-sm text-white">{Math.round(remaining)}g</span>
+                                    <span className="text-sm text-white">{gramsShort(Math.round(remaining), t)}</span>
                                   </div>
                                 </td>
                                 <td className="px-4 py-2">
                                   {/* Per-spool "consumed" stays consistent with the
                                       dashboard's "Total Consumed" — baseline-aware
                                       so "Reset usage to 0" zeroes this cell too (#1390). */}
-                                  <span className="text-sm text-bambu-gray">{Math.round(Math.max(0, s.weight_used - (s.weight_used_baseline ?? 0)))}g</span>
+                                  <span className="text-sm text-bambu-gray">{gramsShort(Math.round(Math.max(0, s.weight_used - (s.weight_used_baseline ?? 0))), t)}</span>
                                 </td>
                                 <td className="px-4 py-2">
-                                  <span className="text-sm text-bambu-gray">{s.label_weight}g</span>
+                                  <span className="text-sm text-bambu-gray">{gramsShort(s.label_weight, t)}</span>
                                 </td>
                               </tr>
                             );
@@ -1425,9 +1431,9 @@ function SafetyMarginField({
       ) : (
         <div className="flex items-center gap-2">
           <span className="text-lg font-semibold text-white">{value}</span>
-          <span className="text-xs text-bambu-gray">{unitLabel(unit)}</span>
+          <span className="text-xs text-bambu-gray">{unit === 'days' ? t('forecast.dayUnit', { count: value }) : unitLabel(unit)}</span>
           {displayG !== null && unit === 'days' && (
-            <span className="text-lg font-semibold text-white">≈ {displayG}{t('common.gramShort')}</span>
+            <span className="text-lg font-semibold text-white">≈ {gramsShort(displayG, t)}</span>
           )}
           {unit !== 'days' && dailyRateG !== null && dailyRateG > 0 && (
             <span className="text-lg font-semibold text-white">≈ {t('forecast.daysShort', { days: Math.round(marginGrams(value, unit, dailyRateG) / dailyRateG) })}</span>
@@ -1708,12 +1714,12 @@ function ShoppingListPanel({
                     {/* Weight */}
                     <td className="px-4 py-2.5">
                       <span className="text-sm text-white">
-                        {totalWeightG >= 1000 ? `${(totalWeightG / 1000).toFixed(1)}kg` : `${totalWeightG}g`}
+                        {chartWeight(totalWeightG, t)}
                       </span>
                     </td>
                     {/* Lead time */}
                     <td className="px-4 py-2.5">
-                      <span className="text-sm text-bambu-gray">{lt > 0 ? `${lt}d` : '–'}</span>
+                      <span className="text-sm text-bambu-gray">{lt > 0 ? t('forecast.daysShort', { days: lt }) : '–'}</span>
                     </td>
                     {/* Expected restock */}
                     <td className="px-4 py-2.5">
@@ -1905,27 +1911,27 @@ function CartLogisticsRow({
           <div className="grid grid-cols-5 gap-2 mb-3">
             <div className="bg-bambu-dark-tertiary/40 rounded-lg px-2.5 py-2 text-center">
               <div className="text-xs text-bambu-gray mb-0.5">{t('forecast.stock')}</div>
-              <div className="text-sm font-semibold text-white">{row !== null ? `${Math.round(row.total_remaining_g)}g` : '–'}</div>
+              <div className="text-sm font-semibold text-white">{row !== null ? gramsShort(Math.round(row.total_remaining_g), t) : '–'}</div>
             </div>
             <div className="bg-bambu-dark-tertiary/40 rounded-lg px-2.5 py-2 text-center">
               <div className="text-xs text-bambu-gray mb-0.5">{t('forecast.leadTime')}</div>
               <div className="text-sm font-semibold text-white">{t('forecast.daysShort', { days: arrivalDay ?? 0 })}</div>
-              <div className="text-[10px] text-bambu-gray/60">max(g:{globalLeadTime}, sku:{skuLeadTime})</div>
+              <div className="text-[10px] text-bambu-gray/60">{t('forecast.effectiveLeadTimeHint', { global: globalLeadTime, sku: skuLeadTime })}</div>
             </div>
             <div className="bg-bambu-dark-tertiary/40 rounded-lg px-2.5 py-2 text-center">
               <div className="text-xs text-bambu-gray mb-0.5">{t('forecast.safetyMarginLabel')}</div>
-              <div className="text-sm font-semibold text-white">{safetyG !== null ? `${Math.round(safetyG)}g` : '–'}</div>
+              <div className="text-sm font-semibold text-white">{safetyG !== null ? gramsShort(Math.round(safetyG), t) : '–'}</div>
             </div>
             <div className={`rounded-lg px-2.5 py-2 text-center ${hasBreak ? 'bg-red-100 dark:bg-red-500/15' : 'bg-bambu-dark-tertiary/40'}`}>
               <div className="text-xs text-bambu-gray mb-0.5">{t('forecast.daysLeft')}</div>
               <div className={`text-sm font-semibold ${hasBreak ? 'text-red-700 dark:text-red-400' : 'text-green-700 dark:text-green-400'}`}>
-                {row?.days_remaining ?? '–'}d
+                {row?.days_remaining != null ? t('forecast.daysShort', { days: row.days_remaining }) : '–'}
               </div>
             </div>
             {arrivalG !== null && (
               <div className="bg-bambu-green/15 rounded-lg px-2.5 py-2 text-center">
                 <div className="text-xs text-bambu-gray mb-0.5">{t('forecast.onArrival')}</div>
-                <div className="text-sm font-semibold text-bambu-green">{Math.round(arrivalG)}g</div>
+                <div className="text-sm font-semibold text-bambu-green">{gramsShort(Math.round(arrivalG), t)}</div>
                 <div className="text-[10px] text-bambu-gray/60">+{t('forecast.spoolCount', { count: item.quantity_spools })}</div>
               </div>
             )}
@@ -1953,7 +1959,7 @@ function CartLogisticsRow({
                 tick={{ fill: '#6B7280', fontSize: 9 }}
                 axisLine={false}
                 tickLine={false}
-                tickFormatter={(v: number) => v >= 1000 ? `${(v / 1000).toFixed(1)}kg` : `${v}g`}
+                tickFormatter={(v: number) => chartWeight(v, t)}
                 width={44}
               />
               <Tooltip
@@ -1961,7 +1967,7 @@ function CartLogisticsRow({
                 labelStyle={{ color: '#9CA3AF' }}
                 formatter={(value, name) => {
                   if (typeof value !== 'number') return '';
-                  if (name === 'stock') return `${value}g – ${t('forecast.stock')}`;
+                  if (name === 'stock') return `${gramsShort(value, t)} – ${t('forecast.stock')}`;
                   return `${value}`;
                 }}
               />
@@ -1983,7 +1989,7 @@ function CartLogisticsRow({
                   stroke="#F59E0B"
                   strokeDasharray="5 3"
                   strokeOpacity={0.8}
-                  label={{ value: 'ROP', position: 'insideTopRight', fill: '#F59E0B', fontSize: 9 }}
+                  label={{ value: t('forecast.ropLabel'), position: 'insideTopRight', fill: '#F59E0B', fontSize: 9 }}
                 />
               )}
               {/* Safety stock floor */}
@@ -1993,7 +1999,7 @@ function CartLogisticsRow({
                   stroke="#6B7280"
                   strokeDasharray="3 3"
                   strokeOpacity={0.6}
-                  label={{ value: 'SS', position: 'insideTopRight', fill: '#6B7280', fontSize: 9 }}
+                  label={{ value: t('forecast.safetyStockMark'), position: 'insideTopRight', fill: '#6B7280', fontSize: 9 }}
                 />
               )}
               {/* Arrival / lead-time-end vertical line — the doubled series date */}
@@ -2004,7 +2010,7 @@ function CartLogisticsRow({
                   strokeWidth={1.5}
                   strokeDasharray="4 3"
                   strokeOpacity={0.9}
-                  label={{ value: `+${arrivalG !== null && arrivalG >= 1000 ? `${(arrivalG / 1000).toFixed(1)}kg` : `${Math.round(arrivalG ?? 0)}g`} arrives (d${arrivalDay})`, position: 'insideTopLeft', fill: '#3B82F6', fontSize: 9 }}
+                  label={{ value: t('forecast.arrivalMark', { weight: chartWeight(Math.round(arrivalG ?? 0), t), day: arrivalDay }), position: 'insideTopLeft', fill: '#3B82F6', fontSize: 9 }}
                 />
               )}
               {/* Stock break — the served break day's x position */}
@@ -2014,7 +2020,7 @@ function CartLogisticsRow({
                   stroke="#EF4444"
                   strokeWidth={1.5}
                   strokeOpacity={0.9}
-                  label={{ value: 'OUT', position: 'insideTopLeft', fill: '#EF4444', fontSize: 9 }}
+                  label={{ value: t('forecast.stockoutMark'), position: 'insideTopLeft', fill: '#EF4444', fontSize: 9 }}
                 />
               )}
             </AreaChart>
