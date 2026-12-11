@@ -8,15 +8,22 @@ dash they have; released migrations are frozen and are not read.
 
 A string that holds both dashes side by side is a character set (separators a
 name is split on), not text, and keeps the em dash so old names still split.
+
+Text is read as it is shown, not as it is spelt: ``"\\u2014"`` in a Python
+string or a JSON file is the same long dash on screen.
 """
 
 from __future__ import annotations
 
 import ast
+import json
+import re
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app"
 EM, EN = "—", "–"
+# Any way a source can spell the dash: a file without one is not parsed.
+_EM_IN_SOURCE = re.compile(r"—|\\u2014|\\U00002014|\\N\{EM DASH\}", re.IGNORECASE)
 _LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 # Developer documentation kept as data, not text a person is shown.
 _NOT_INTERFACE_DATA = {"content_delete_json_reference_policy.json"}
@@ -51,7 +58,7 @@ def _python_offenders() -> list[str]:
         if rel.parts[0] == "migrations":
             continue
         source = path.read_text(encoding="utf-8")
-        if EM not in source:
+        if not _EM_IN_SOURCE.search(source):
             continue
         tree = ast.parse(source, filename=str(path))
         skipped = _skipped(tree)
@@ -67,7 +74,12 @@ def _data_offenders() -> list[str]:
     data = APP / "data"
     files = [p for p in data.glob("*.json") if p.name not in _NOT_INTERFACE_DATA]
     files += list((data / "hms" / "uk").glob("*.json"))
-    return [str(p.relative_to(APP)) for p in files if EM in p.read_text(encoding="utf-8")]
+    # Parsed, so an escaped dash reads as the dash it is.
+    return [
+        str(p.relative_to(APP))
+        for p in files
+        if EM in json.dumps(json.loads(p.read_text(encoding="utf-8")), ensure_ascii=False)
+    ]
 
 
 def test_python_strings_a_person_reads_use_the_en_dash():
@@ -76,3 +88,10 @@ def test_python_strings_a_person_reads_use_the_en_dash():
 
 def test_interface_data_files_use_the_en_dash():
     assert not _data_offenders(), _data_offenders()
+
+
+def test_an_escaped_dash_is_read_as_the_dash_it_shows():
+    assert _EM_IN_SOURCE.search('x = "one \\u2014 two"')
+    assert _EM_IN_SOURCE.search('x = "one \\N{EM DASH} two"')
+    assert EM in ast.literal_eval('"one \\u2014 two"')
+    assert EM in json.dumps(json.loads('{"a": "one \\u2014 two"}'), ensure_ascii=False)

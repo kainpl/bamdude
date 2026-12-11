@@ -7,6 +7,9 @@
  * `src/` (the locale files included), outside the tests. Comments are trivia,
  * not nodes, and keep whatever dash they have; a regular expression is a
  * pattern, not text, and may match either dash.
+ *
+ * The text is read as it is shown, not as it is spelt: `'—'` in a string
+ * and `&mdash;` in JSX are the same long dash on screen.
  */
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -14,7 +17,11 @@ import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
 
 const SRC = join(process.cwd(), 'src');
-const EM = '—';
+// Any way the source can spell the dash: a file without one is not parsed.
+const EM_IN_SOURCE = /—|\\u2014|\\u\{2014\}|&mdash;|&#8212;|&#x2014;/i;
+// The dash in the text a node shows: string escapes are already decoded in
+// `.text`, JSX text and attribute strings keep their HTML entities.
+const EM_SHOWN = /—|&mdash;|&#8212;|&#x2014;/i;
 const TEXT_KINDS = new Set([
   ts.SyntaxKind.StringLiteral,
   ts.SyntaxKind.NoSubstitutionTemplateLiteral,
@@ -36,21 +43,27 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+/** Lines of `text` whose shown text holds the em dash. */
+function offendingLines(path: string, text: string): number[] {
+  if (!EM_IN_SOURCE.test(text)) return [];
+  const kind = path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kind);
+  const lines: number[] = [];
+  const visit = (node: ts.Node) => {
+    if (TEXT_KINDS.has(node.kind) && EM_SHOWN.test((node as ts.LiteralLikeNode).text)) {
+      lines.push(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1);
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return lines;
+}
+
 function offenders(): string[] {
   const found: string[] = [];
   for (const path of walk(SRC)) {
-    const text = readFileSync(path, 'utf8');
-    if (!text.includes(EM)) continue;
-    const kind = path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kind);
-    const visit = (node: ts.Node) => {
-      if (TEXT_KINDS.has(node.kind) && node.getText(source).includes(EM)) {
-        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
-        found.push(`${relative(SRC, path).split(sep).join('/')}:${line + 1}`);
-      }
-      node.forEachChild(visit);
-    };
-    visit(source);
+    const where = relative(SRC, path).split(sep).join('/');
+    for (const line of offendingLines(path, readFileSync(path, 'utf8'))) found.push(`${where}:${line}`);
   }
   return found;
 }
@@ -58,5 +71,25 @@ function offenders(): string[] {
 describe('interface text', () => {
   it('uses the en dash, never the em dash', () => {
     expect(offenders()).toEqual([]);
+  });
+
+  it('reads the dash as it is shown, however the source spells it', () => {
+    const spelt = [
+      "const a = 'one — two';",
+      "const b = 'one \\u2014 two';",
+      'const c = `one \\u{2014} ${x} two`;',
+      'const d = <p>one &mdash; two</p>;',
+      'const e = <p title="one &#8212; two" />;',
+    ].join('\n');
+    expect(offendingLines('sample.tsx', spelt)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('leaves comments, patterns and the en dash alone', () => {
+    const fine = [
+      '// one — two',
+      "const a = 'one – two';",
+      'const b = /—|\\u2014/;',
+    ].join('\n');
+    expect(offendingLines('sample.ts', fine)).toEqual([]);
   });
 });
