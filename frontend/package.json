@@ -18,7 +18,9 @@
     "test:ui": "vitest --ui",
     "i18n:check": "node scripts/check-i18n-parity.mjs",
     "check:knip": "knip",
-    "settings:index": "node scripts/settings-search-index.mjs"
+    "settings:index": "node scripts/settings-search-index.mjs",
+    "viewport-lab": "node scripts/viewport-lab/server.mjs",
+    "test:viewport-lab": "node --test \"scripts/viewport-lab/test/*.test.mjs\""
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

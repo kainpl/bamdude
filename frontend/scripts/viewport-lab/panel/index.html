@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Viewport Lab</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/__lab/panel.css" />
+    <script type="module" src="/__lab/panel.mjs"></script>
+  </head>
+  <body>
+    <header id="bar">
+      <div class="row">
+        <strong class="brand" title="Viewport Lab – F9 hides this bar">Viewport Lab</strong>
+        <span id="presets" class="group"></span>
+        <select id="common" title="Common sizes"></select>
+        <span class="group size">
+          <input id="width" type="number" min="200" max="7680" step="1" title="Width, CSS px" />
+          <span>×</span>
+          <input id="height" type="number" min="200" max="4320" step="1" title="Height, CSS px" />
+          <button id="rotate" type="button" title="Swap width and height">⟲</button>
+          <span id="actual" class="warn"></span>
+        </span>
+        <label class="group" title="Scale the frame down to fit this window"
+          ><input id="fit" type="checkbox" /> Fit <span id="scale" class="muted"></span
+        ></label>
+        <button id="reload" type="button" title="Reload the frame">↻</button>
+        <span class="spacer"></span>
+        <span id="finger" class="group"></span>
+        <button id="hide" type="button" title="Hide the bar (F9)">Hide</button>
+      </div>
+      <div class="row ruler-row">
+        <span class="axis">Width</span>
+        <button id="prev" type="button" title="Previous threshold">◀</button>
+        <div id="ruler-width" class="ruler"></div>
+        <button id="next" type="button" title="Next threshold">▶</button>
+        <span id="picked" class="group picked"></span>
+        <span class="group sweep">
+          <button id="sweep" type="button" title="Walk the width down to 320 px and back">▶ Sweep</button>
+          <select id="speed" title="Sweep speed">
+            <option value="50">50 px/s</option>
+            <option value="100">100 px/s</option>
+            <option value="200">200 px/s</option>
+            <option value="400">400 px/s</option>
+          </select>
+        </span>
+      </div>
+      <div id="height-row" class="row ruler-row" hidden>
+        <span class="axis">Height</span>
+        <div id="ruler-height" class="ruler"></div>
+      </div>
+    </header>
+    <button id="show" type="button" title="Show the bar (F9)" hidden>Lab ▾</button>
+    <main id="stage">
+      <div id="box">
+        <iframe id="frame" title="BamDude"></iframe>
+        <div class="handle right" data-drag="x" title="Drag to resize"></div>
+        <div class="handle bottom" data-drag="y" title="Drag to resize"></div>
+        <div class="handle corner" data-drag="xy" title="Drag to resize"></div>
+        <div id="shield" hidden></div>
+      </div>
+    </main>
+  </body>
+</html>

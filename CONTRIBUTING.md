@@ -396,6 +396,12 @@ npm run test:run      # once
 npm run test:coverage
 ```
 
+To see the interface at other screen sizes, run **Viewport Lab** beside
+`npm run dev`: `npm run viewport-lab`, then open `http://127.0.0.1:5199/__lab/`.
+It shows your running BamDude in a frame of any size, with the app's own
+breakpoints on a ruler and Chrome's touch emulation; see
+[`frontend/scripts/viewport-lab/README.md`](frontend/scripts/viewport-lab/README.md).
+
 Tests live in `frontend/src/__tests__/`, mirroring `src/`. Several of them scan
 source files to enforce a rule (the `*Ownership.test.ts` family); see
 [House rules](#house-rules).
