@@ -3089,6 +3089,15 @@ _CLI_ERROR_LINE_RE = re.compile(r"\[error\]\s*(?:run\s+\d+:\s*)?(.+?)\s*$", re.M
 _INPUT_PRESET_INVALID_PLACEHOLDER = "The input preset file is invalid and can not be parsed."
 
 
+def _is_arrange_failure(error_text: str) -> bool:
+    """Did the slicer fail in its arrange pass (upstream #3945)?
+
+    Bambu Studio exits 235 with "An error occurred when auto-arranging object(s)." and logs
+    ``arrange failed: ...`` when it finds no bed position for an object; either half is enough.
+    """
+    return "auto-arranging object" in error_text or "arrange failed" in error_text
+
+
 def _slicer_rejection_message(error_text: str) -> str | None:
     """Extract the slicer's own rejection reason from a sidecar error string,
     or ``None`` when the failure isn't a content rejection.
@@ -3391,6 +3400,27 @@ async def _run_slicer_with_fallback(
     # it), and a user who did not tick the box must not switch it off.
     arrange = cross_class_arrange or request.auto_arrange
 
+    # The arrange added for a class crossing can fail on its own (upstream #3945): the X2D's second
+    # extruder stops 20.5 mm short of the left edge, so a 240 mm object from an A1 has no room in the
+    # area both extruders reach and the CLI gives up "auto-arranging object(s)", while the object's own
+    # position slices and prints. That slice is retried as laid out. An arrange the user ticked is
+    # theirs, so its failure is reported.
+    arrange_forced = cross_class_arrange and not request.auto_arrange
+
+    async def _keep_layout_if_arrange_fails(slice_call, **kwargs):
+        try:
+            return await slice_call(**kwargs)
+        except SlicerApiServerError as exc:
+            if not (arrange_forced and kwargs.get("arrange") and _is_arrange_failure(str(exc))):
+                raise
+            logger.warning(
+                "Automatic arrange for the %s -> %s re-slice failed (%s); slicing the original layout",
+                source_model,
+                target_model,
+                exc,
+            )
+            return await slice_call(**{**kwargs, "arrange": False})
+
     # SliceModal submits a filament pick per slot, but each plate uses only a
     # subset. A heterogeneous unused-slot default trips BS's loaded-filament
     # temp-spread validator (exit 194) even though the plate's G-code never
@@ -3428,7 +3458,8 @@ async def _run_slicer_with_fallback(
                 # (walls, infill, …) drive the slice. primary_bytes is already
                 # sentinel-sanitised above, the same bytes the crash-fallback
                 # uses. The resolved presets go unused here.
-                result = await service.slice_without_profiles(
+                result = await _keep_layout_if_arrange_fails(
+                    service.slice_without_profiles,
                     model_bytes=primary_bytes,
                     model_filename=model_filename,
                     plate=request.plate,
@@ -3471,7 +3502,8 @@ async def _run_slicer_with_fallback(
 
                 for plate_num in range(1, plate_count + 1):
                     plate_cb = _wrap_progress_for_plate(plate_num, plate_count)
-                    per_plate = await service.slice_with_profiles(
+                    per_plate = await _keep_layout_if_arrange_fails(
+                        service.slice_with_profiles,
                         model_bytes=primary_bytes,
                         model_filename=model_filename,
                         printer_profile_json=presets["printer"],
@@ -3498,7 +3530,8 @@ async def _run_slicer_with_fallback(
                     filament_used_mm=sum(r.filament_used_mm for _, r in per_plate_results),
                 )
             else:
-                result = await service.slice_with_profiles(
+                result = await _keep_layout_if_arrange_fails(
+                    service.slice_with_profiles,
                     model_bytes=primary_bytes,
                     model_filename=model_filename,
                     printer_profile_json=presets["printer"],

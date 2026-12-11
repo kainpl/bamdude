@@ -43,6 +43,7 @@
 - **Files go to the printer in binary mode.** An upload never asked the printer's FTP for binary mode, so a file went in the default text mode, or the one a folder listing left behind, and a server that applies it rewrites the line-end bytes of a 3MF or firmware file. Uploads now ask for binary mode first, as downloads always did; the printers known today stored the bytes unchanged either way.
 - **A slicer with a clock a little behind binds to a virtual printer.** A virtual printer's certificate was valid only from the second it was made, and it is made anew at every start, so a slicer whose clock ran a minute behind refused it right after a restart and reported only «-1». New certificates start a day back, a printer's never before its CA; an existing CA is kept, so nothing needs importing again.
 - **Slicing a file with its mesh inside the model no longer takes gigabytes.** Working out which filaments a plate uses read the file's main model as a whole tree in memory, about 18 times its size – 1.9 GB for a 104 MB mesh kept there. It is now scanned as it is, and paint on such a mesh still counts.
+- **A re-slice for a printer of the other nozzle class keeps the layout when arranging finds no room.** Slicing a file for a printer with one nozzle more or fewer than the one it was made for always arranges it anew; when no position fits – a 240 mm part on the X2D, whose second nozzle does not reach the leftmost 20.5 mm – the slice failed. It is now sliced as laid out. An arrange you ticked yourself still reports its failure.
 
 ## [0.7.5] - 2026-12-06
 
