@@ -924,7 +924,7 @@ function ArchiveCard({
         {archive.duplicate_count > 0 && duplicateSequence === 0 && (
           <span
             className="absolute top-2 right-12 px-2 py-1 rounded text-xs bg-purple-500/80 text-white flex items-center gap-1"
-            data-hint={`${archive.duplicate_count} reprint${archive.duplicate_count === 1 ? '' : 's'}`}
+            data-hint={t('archives.reprintCount', { count: archive.duplicate_count })}
           >
             <GitBranch className="w-3 h-3" />
             +{archive.duplicate_count}
@@ -2312,7 +2312,7 @@ function ArchiveListRow({
             {archive.duplicate_count > 0 && duplicateSequence === 0 && (
               <span
                 className="px-1.5 py-0.5 rounded text-[10px] leading-tight bg-purple-500/80 text-white flex-shrink-0 flex items-center gap-1"
-                data-hint={`${archive.duplicate_count} reprint${archive.duplicate_count === 1 ? '' : 's'}`}
+                data-hint={t('archives.reprintCount', { count: archive.duplicate_count })}
               >
                 <GitBranch className="w-3 h-3" />
                 +{archive.duplicate_count}

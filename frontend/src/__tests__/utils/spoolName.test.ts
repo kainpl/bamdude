@@ -2,6 +2,8 @@
 import { describe, it, expect } from 'vitest';
 
 import { __resetColorCatalogForTests, setColorCatalog } from '../../utils/colors';
+import en from '../../i18n/locales/en';
+import uk from '../../i18n/locales/uk';
 
 import type { InventorySpool } from '../../api/client';
 import {
@@ -160,6 +162,21 @@ describe('SPOOL_PLACEHOLDERS registry', () => {
       const value = ph.format(spool);
       expect(typeof value).toBe('string');
     }
+  });
+
+  it('names every placeholder in both languages, in the label editor’s words', () => {
+    // Settings › Filament shows a placeholder through a key built at run time,
+    // which the key test cannot see: the locales must hold each one.
+    const lookup = (tree: unknown, key: string) =>
+      key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], tree);
+    const missing = SPOOL_PLACEHOLDERS.flatMap((ph) =>
+      [en, uk].flatMap((locale, i) =>
+        ['label', 'description']
+          .map((field) => `${i ? 'uk' : 'en'}:labelEditor.placeholders.${ph.key}.${field}`)
+          .filter((path) => typeof lookup(locale, path.slice(3)) !== 'string'),
+      ),
+    );
+    expect(missing).toEqual([]);
   });
 });
 

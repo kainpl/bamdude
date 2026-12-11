@@ -9550,7 +9550,7 @@ export function EditPrinterModal({
                 </Select>
               </div>
               <div>
-                <label className="block text-sm text-bambu-gray mb-1">Location / Group</label>
+                <label className="block text-sm text-bambu-gray mb-1">{t('printers.modal.locationGroup')}</label>
                 <PrinterLocationSelect
                   value={form.location_id}
                   onChange={(id) => setForm({ ...form, location_id: id })}

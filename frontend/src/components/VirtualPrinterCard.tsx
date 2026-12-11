@@ -893,7 +893,7 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
                 <option value="">{t('virtualPrinter.bindIp.placeholder')}</option>
                 {networkInterfaces?.map((iface) => (
                   <option key={iface.ip} value={iface.ip}>
-                    {iface.name} ({iface.ip}){iface.is_alias ? ' [alias]' : ''} - {iface.subnet}
+                    {iface.name} ({iface.ip}){iface.is_alias ? ` [${t('virtualPrinter.bindIp.alias')}]` : ''} - {iface.subnet}
                   </option>
                 ))}
               </Select>

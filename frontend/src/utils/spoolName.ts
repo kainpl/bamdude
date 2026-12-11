@@ -41,10 +41,10 @@ export interface SpoolNameFields {
   material_number?: string | null;
 }
 
+// A placeholder's name and description are shown from the locales,
+// `labelEditor.placeholders.<key>` – the vocabulary the label editor shares.
 export interface SpoolPlaceholder {
   key: string;
-  label: string;
-  description: string;
   example: string;
   format: (s: SpoolNameFields) => string;
 }
@@ -61,36 +61,26 @@ const remainingGrams = (s: SpoolNameFields): number =>
 export const SPOOL_PLACEHOLDERS: SpoolPlaceholder[] = [
   {
     key: 'id',
-    label: 'DB ID',
-    description: 'Internal database row ID – stable across renames, useful as a search anchor',
     example: '42',
     format: (s) => String(s.id ?? ''),
   },
   {
     key: 'brand',
-    label: 'Brand',
-    description: 'Manufacturer name',
     example: 'Polymaker',
     format: (s) => s.brand ?? '',
   },
   {
     key: 'material',
-    label: 'Material',
-    description: 'PLA, PETG, ABS, …',
     example: 'PLA',
     format: (s) => s.material ?? '',
   },
   {
     key: 'subtype',
-    label: 'Subtype',
-    description: 'Basic, Matte, Silk, …',
     example: 'Matte',
     format: (s) => s.subtype ?? '',
   },
   {
     key: 'color_name',
-    label: 'Color',
-    description: 'Human-readable colour name',
     example: 'Jade White',
     // A name synthesised from the subtype (Spoolman) is not a colour — printed
     // here it doubled the subtype ("PLA Silk+ Silk+"). The swatch's catalogue
@@ -101,50 +91,36 @@ export const SPOOL_PLACEHOLDERS: SpoolPlaceholder[] = [
   },
   {
     key: 'slicer_filament_name',
-    label: 'Slicer preset',
-    description: 'Filament preset name as shown in the slicer',
     example: 'Polymaker PolyTerra PLA @Bambu Lab X1C',
     format: (s) => s.slicer_filament_name ?? '',
   },
   {
     key: 'note',
-    label: 'Note',
-    description: 'Free-form user note',
     example: 'Kitchen shelf',
     format: (s) => s.note ?? '',
   },
   {
     key: 'label_weight_g',
-    label: 'Label weight (g)',
-    description: 'Nominal weight of a full spool in grams',
     example: '1000',
     format: (s) => String(s.label_weight ?? 0),
   },
   {
     key: 'label_weight_kg',
-    label: 'Label weight (kg)',
-    description: 'Nominal weight of a full spool in kilograms',
     example: '1',
     format: (s) => formatKg(s.label_weight ?? 0),
   },
   {
     key: 'remaining_g',
-    label: 'Remaining (g)',
-    description: 'Label weight minus used, grams',
     example: '750',
     format: (s) => String(remainingGrams(s)),
   },
   {
     key: 'remaining_kg',
-    label: 'Remaining (kg)',
-    description: 'Label weight minus used, kilograms',
     example: '0.75',
     format: (s) => formatKg(remainingGrams(s)),
   },
   {
     key: 'remaining_pct',
-    label: 'Remaining (%)',
-    description: 'Remaining weight as a percentage of the label weight',
     example: '75%',
     format: (s) => {
       const lw = s.label_weight ?? 0;
@@ -154,43 +130,31 @@ export const SPOOL_PLACEHOLDERS: SpoolPlaceholder[] = [
   },
   {
     key: 'color_hex',
-    label: 'Color hex',
-    description: '#RRGGBB (alpha dropped)',
     example: '#FF3300',
     format: (s) => (s.rgba ? `#${s.rgba.substring(0, 6).toUpperCase()}` : ''),
   },
   {
     key: 'cost_per_kg',
-    label: 'Cost per kg',
-    description: 'Cost per kilogram (bare number, no currency symbol)',
     example: '25',
     format: (s) => (s.cost_per_kg != null ? String(s.cost_per_kg) : ''),
   },
   {
     key: 'purchase_date',
-    label: 'Purchase date',
-    description: 'User-entered acquisition date (YYYY-MM-DD)',
     example: '2026-04-15',
     format: (s) => (s.purchase_date ? s.purchase_date.slice(0, 10) : ''),
   },
   {
     key: 'filament_diameter',
-    label: 'Filament diameter',
-    description: '1.75 or 2.85 (bare number, no unit)',
     example: '1.75',
     format: (s) => s.filament_diameter ?? '',
   },
   {
     key: 'lot',
-    label: 'Lot',
-    description: 'Position inside a purchase bundle / batch',
     example: '3',
     format: (s) => (s.lot != null ? String(s.lot) : ''),
   },
   {
     key: 'material_number',
-    label: 'Material number',
-    description: 'Your own article code for the filament',
     example: '15',
     format: (s) => s.material_number ?? '',
   },

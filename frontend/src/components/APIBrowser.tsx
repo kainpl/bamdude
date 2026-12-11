@@ -485,6 +485,7 @@ export function APIBrowser({ apiKey = '' }: APIBrowserProps) {
         if (!res.ok) throw new Error(t('apiBrowser.fetchSchemaFailed'));
         const data = await res.json();
         setSchema(data);
+        setError(null);
       } catch (err) {
         setError(err instanceof Error ? err.message : t('common.unknownError'));
       } finally {

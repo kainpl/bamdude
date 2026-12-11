@@ -440,8 +440,8 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
   encode_time: ({ spool, dateFormat }) => (
     <span className="text-sm text-bambu-gray">{formatInventoryDate(spool.encode_time, dateFormat)}</span>
   ),
-  last_used_time: ({ spool, dateFormat }) => (
-    <span className="text-sm text-bambu-gray">{spool.last_used ? formatInventoryDate(spool.last_used, dateFormat) : 'Never'}</span>
+  last_used_time: ({ spool, dateFormat, t }) => (
+    <span className="text-sm text-bambu-gray">{spool.last_used ? formatInventoryDate(spool.last_used, dateFormat) : t('common.never')}</span>
   ),
   last_dried: ({ spool, dateFormat, t }) => {
     if (!spool.last_dried_at) return <span className="text-sm text-bambu-gray">-</span>;
@@ -546,8 +546,8 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
   gross: ({ spool, remaining }) => (
     <span className="text-sm text-bambu-gray">{formatWeight(remaining + spool.core_weight)}</span>
   ),
-  added_full: ({ spool }) => (
-    <span className="text-sm text-bambu-gray">{spool.added_full == null ? '-' : spool.added_full ? 'Yes' : 'No'}</span>
+  added_full: ({ spool, t }) => (
+    <span className="text-sm text-bambu-gray">{spool.added_full == null ? '–' : spool.added_full ? t('common.yes') : t('common.no')}</span>
   ),
   used: ({ spool }) => (
     <span className="text-sm text-bambu-gray">{spool.weight_used > 0 ? formatWeight(spool.weight_used) : '-'}</span>

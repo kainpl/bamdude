@@ -147,7 +147,7 @@ export function SpoolDisplayNameSettings() {
               )}
             </div>
             <div className="text-white font-medium break-all">
-              {previewText || <span className="italic text-bambu-gray">&lt;empty&gt;</span>}
+              {previewText || <span className="italic text-bambu-gray">{t('settings.spoolDisplayName.previewEmpty')}</span>}
             </div>
           </div>
 
@@ -162,12 +162,12 @@ export function SpoolDisplayNameSettings() {
                   key={ph.key}
                   type="button"
                   onClick={() => insertPlaceholder(ph.key)}
-                  data-hint={ph.description}
+                  data-hint={t(`labelEditor.placeholders.${ph.key}.description`)}
                   className="text-left px-3 py-2 rounded-lg bg-bambu-dark border border-bambu-dark-tertiary hover:border-bambu-green transition-colors group"
                 >
                   <div className="flex items-baseline justify-between gap-2">
                     <code className="text-xs text-bambu-green font-mono">{`{${ph.key}}`}</code>
-                    <span className="text-xs text-bambu-gray truncate">{ph.label}</span>
+                    <span className="text-xs text-bambu-gray truncate">{t(`labelEditor.placeholders.${ph.key}.label`)}</span>
                   </div>
                   <div className="text-xs text-bambu-gray truncate mt-0.5">
                     <span className="text-white/70">{ph.format(previewSpool) || '–'}</span>

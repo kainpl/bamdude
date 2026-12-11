@@ -953,6 +953,8 @@ export default {
     scrollToTop: 'Нагору',
     printerNumber: 'Принтер {{id}}',
     fileNumber: 'Файл №{{id}}',
+    never: 'Ніколи',
+    kilogramShort: 'кг',
   },
 
   amsHistory: {
@@ -2595,6 +2597,10 @@ export default {
       tagsToRemove: 'Теги, які буде видалено:',
       processing: 'Обробка…',
     },
+    reprintCount_one: '{{count}} повторний друк',
+    reprintCount_few: '{{count}} повторні друки',
+    reprintCount_many: '{{count}} повторних друків',
+    reprintCount_other: '{{count}} повторного друку',
   },
 
   // Queue page
@@ -4905,7 +4911,8 @@ export default {
       save: 'Зберегти шаблон',
       resetDefault: 'Скинути до типового',
       saved: 'Шаблон збережено',
-      saveFailed: 'Не вдалось зберегти шаблон'
+      saveFailed: 'Не вдалось зберегти шаблон',
+      previewEmpty: '<порожньо>',
     },
     spoolSortOrder: {
       title: 'Порядок котушок',
@@ -6144,8 +6151,8 @@ export default {
     testAllPassed: 'Усі провайдери пройшли перевірку ({{count}})',
     testAllPartly: 'Пройшли перевірку: {{success}} з {{tested}}',
     testAllFailed: 'Не вдалося перевірити провайдерів: {{message}}',
-    turnAllPlugsMessage: 'Буде увімкнено всі ввімкнені розумні розетки ({{count}}).',
-    turnAllPlugsOffMessage: 'Буде вимкнено всі ввімкнені розумні розетки ({{count}}). Це може зачепити принтери, що працюють!',
+    turnAllPlugsMessage: 'Буде увімкнено всі активні розумні розетки ({{count}}).',
+    turnAllPlugsOffMessage: 'Буде вимкнено всі активні розумні розетки ({{count}}). Це може зачепити принтери, що працюють!',
     sliceEngineBrowser: 'У браузері',
     sliceEngineBrowserHint: 'Нарізка виконується в цьому браузері, на вашому пристрої.',
   },
@@ -6422,6 +6429,12 @@ export default {
     },
     sortFiles: 'Сортування файлів',
     goToParentFolder: 'До батьківської теки',
+    selectedCount: 'Вибрано: {{count}}',
+    itemsShown: 'Показано {{shown}} з {{total}}',
+    itemCount_one: '{{count}} елемент',
+    itemCount_few: '{{count}} елементи',
+    itemCount_many: '{{count}} елементів',
+    itemCount_other: '{{count}} елемента',
   },
 
   // Confirmations
@@ -13551,6 +13564,7 @@ export default {
     hasNote: 'Є примітка',
     notePrefix: 'Примітка: {{note}}',
     copyProfile: 'Копіювати профіль',
+    unnamed: 'Без назви',
   },
 
   // Virtual Printer
@@ -13789,7 +13803,8 @@ export default {
     bindIp: {
       title: 'Інтерфейс прив\'язки',
       placeholder: 'Виберіть інтерфейс...',
-      hint: 'Мережевий інтерфейс для прив\'язки цього віртуального принтера. Повинен бути унікальним для кожного принтера.'
+      hint: 'Мережевий інтерфейс для прив\'язки цього віртуального принтера. Повинен бути унікальним для кожного принтера.',
+      alias: 'псевдонім',
     },
     proxy: {
       accessCodeHint: 'У режимі проксі використовуйте код доступу цільового принтера в слайсері. З\'єднання прозоро пересилається на реальний принтер.'
@@ -15600,6 +15615,9 @@ export default {
     // Дозволи
     noReadAccess: 'У вас немає дозволу переглядати прогнози запасів.',
     noWriteAccess: 'У вас немає дозволу змінювати налаштування прогнозу.',
+    orderedSpools: 'замовлено {{spools}}',
+    atRateShort: 'за темпу {{rate}}г/день',
+    daysShort: '{{days}}д',
   },
   // Прогноз ферми (spec 2026-09-06) — рядки симуляції ETA черги/замовлень.
   farmForecast: {

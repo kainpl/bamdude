@@ -1385,6 +1385,8 @@ function SafetyMarginField({
   saveLabel?: string; cancelLabel?: string; safetyMarginLabel?: string;
 }) {
   const { t } = useTranslation();
+  const unitLabel = (u: MarginUnit) =>
+    u === 'days' ? t('common.days') : u === 'kg' ? t('common.kilogramShort') : t('common.gramShort');
   const displayG = unit === 'days' && dailyRateG === null ? null : Math.round(marginGrams(value, unit, dailyRateG));
   const approxDays = dailyRateG !== null && dailyRateG > 0 && unit !== 'days'
     ? Math.round(marginGrams(value, unit, dailyRateG) / dailyRateG)
@@ -1413,9 +1415,9 @@ function SafetyMarginField({
           />
           {/* Unit toggle */}
           <div className="flex bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded overflow-hidden text-xs">
-            <button type="button" onClick={() => onUnitChange('days')} className={`px-2 py-1 transition-colors ${unit === 'days' ? 'bg-bambu-green text-white' : 'text-bambu-gray hover:text-white'}`}>days</button>
-            <button type="button" onClick={() => onUnitChange('g')} className={`px-2 py-1 transition-colors ${unit === 'g' ? 'bg-bambu-green text-white' : 'text-bambu-gray hover:text-white'}`}>g</button>
-            <button type="button" onClick={() => onUnitChange('kg')} className={`px-2 py-1 transition-colors ${unit === 'kg' ? 'bg-bambu-green text-white' : 'text-bambu-gray hover:text-white'}`}>kg</button>
+            <button type="button" onClick={() => onUnitChange('days')} className={`px-2 py-1 transition-colors ${unit === 'days' ? 'bg-bambu-green text-white' : 'text-bambu-gray hover:text-white'}`}>{unitLabel('days')}</button>
+            <button type="button" onClick={() => onUnitChange('g')} className={`px-2 py-1 transition-colors ${unit === 'g' ? 'bg-bambu-green text-white' : 'text-bambu-gray hover:text-white'}`}>{unitLabel('g')}</button>
+            <button type="button" onClick={() => onUnitChange('kg')} className={`px-2 py-1 transition-colors ${unit === 'kg' ? 'bg-bambu-green text-white' : 'text-bambu-gray hover:text-white'}`}>{unitLabel('kg')}</button>
           </div>
           <button type="submit" disabled={isPending} className="px-2 py-1 bg-bambu-green text-white text-xs rounded hover:bg-bambu-green/80 disabled:opacity-50">{saveLabel}</button>
           <button type="button" onClick={onCancel} disabled={isPending} className="px-2 py-1 text-xs text-bambu-gray hover:text-white">{cancelLabel}</button>
@@ -1423,12 +1425,12 @@ function SafetyMarginField({
       ) : (
         <div className="flex items-center gap-2">
           <span className="text-lg font-semibold text-white">{value}</span>
-          <span className="text-xs text-bambu-gray">{unit}</span>
+          <span className="text-xs text-bambu-gray">{unitLabel(unit)}</span>
           {displayG !== null && unit === 'days' && (
-            <span className="text-lg font-semibold text-white">≈ {displayG}g</span>
+            <span className="text-lg font-semibold text-white">≈ {displayG}{t('common.gramShort')}</span>
           )}
           {unit !== 'days' && dailyRateG !== null && dailyRateG > 0 && (
-            <span className="text-lg font-semibold text-white">≈ {Math.round(marginGrams(value, unit, dailyRateG) / dailyRateG)}d</span>
+            <span className="text-lg font-semibold text-white">≈ {t('forecast.daysShort', { days: Math.round(marginGrams(value, unit, dailyRateG) / dailyRateG) })}</span>
           )}
           <button onClick={onEdit} className="p-1 text-bambu-gray hover:text-white rounded transition-colors"><Edit2 className="w-3 h-3" /></button>
         </div>
@@ -1859,7 +1861,7 @@ function CartLogisticsRow({
             : <Check className="w-4 h-4 text-bambu-green/60 flex-shrink-0" />
           }
           <span className="text-sm font-medium text-white truncate">{label}</span>
-          <span className="text-xs text-bambu-gray flex-shrink-0">{t('forecast.spoolCount', { count: item.quantity_spools })} ordered</span>
+          <span className="text-xs text-bambu-gray flex-shrink-0">{t('forecast.orderedSpools', { spools: t('forecast.spoolCount', { count: item.quantity_spools }) })}</span>
         </div>
         {canWrite && (
           <button onClick={onRemove} className="p-1 text-bambu-gray hover:text-red-600 dark:hover:text-red-400 transition-colors flex-shrink-0">
@@ -1907,7 +1909,7 @@ function CartLogisticsRow({
             </div>
             <div className="bg-bambu-dark-tertiary/40 rounded-lg px-2.5 py-2 text-center">
               <div className="text-xs text-bambu-gray mb-0.5">{t('forecast.leadTime')}</div>
-              <div className="text-sm font-semibold text-white">{arrivalDay ?? 0}d</div>
+              <div className="text-sm font-semibold text-white">{t('forecast.daysShort', { days: arrivalDay ?? 0 })}</div>
               <div className="text-[10px] text-bambu-gray/60">max(g:{globalLeadTime}, sku:{skuLeadTime})</div>
             </div>
             <div className="bg-bambu-dark-tertiary/40 rounded-lg px-2.5 py-2 text-center">
@@ -2125,7 +2127,7 @@ function AddToCartModal({
               <div className="flex items-center gap-2 px-3 py-2 bg-bambu-dark-tertiary/50 rounded-lg">
                 <span className="text-xs text-bambu-gray">≈</span>
                 <span className="text-sm font-semibold text-bambu-green">{t('forecast.spoolCount', { count: spoolsForDuration ?? 0 })}</span>
-                <span className="text-xs text-bambu-gray">at {f.rate_g_day.toFixed(1)}g/day</span>
+                <span className="text-xs text-bambu-gray">{t('forecast.atRateShort', { rate: f.rate_g_day.toFixed(1) })}</span>
               </div>
             ) : (
               <div className="text-xs text-yellow-700 dark:text-yellow-400 px-1">{t('forecast.noUsageQty')}</div>

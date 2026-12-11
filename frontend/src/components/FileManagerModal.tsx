@@ -984,10 +984,10 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
             {(selectedFiles.size > 0 || listingAuthoritative || showingLastListing) && (
               <div className="text-sm text-bambu-gray">
                 {selectedFiles.size > 0
-                  ? `${selectedFiles.size} selected${selectionStale ? ` · ${t('printerFiles.selectionUnconfirmed')}` : ''}`
+                  ? `${t('printerFiles.selectedCount', { count: selectedFiles.size })}${selectionStale ? ` · ${t('printerFiles.selectionUnconfirmed')}` : ''}`
                   : searchQuery
-                    ? `${visibleFiles.length} of ${data?.files.length ?? 0} items`
-                    : `${data?.files.length ?? 0} items`
+                    ? t('printerFiles.itemsShown', { shown: visibleFiles.length, total: data?.files.length ?? 0 })
+                    : t('printerFiles.itemCount', { count: data?.files.length ?? 0 })
                 }
               </div>
             )}

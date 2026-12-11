@@ -134,7 +134,7 @@ export function LinkSpoolModal({ isOpen, onClose, tagUid, trayUuid, printerId, a
                 </div>
                 <div className="text-xs text-bambu-gray truncate">
                   {spool.filament_vendor ? `${spool.filament_vendor} · ` : ''}
-                  {spool.filament_material || 'Unknown'} &middot; #{spool.id}
+                  {spool.filament_material || t('common.unknown')} &middot; #{spool.id}
                 </div>
               </div>
               <span className="text-xs text-bambu-gray">

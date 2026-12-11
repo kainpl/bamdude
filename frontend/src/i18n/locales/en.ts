@@ -941,6 +941,8 @@ export default {
     scrollToTop: 'Scroll to top',
     printerNumber: 'Printer {{id}}',
     fileNumber: 'File #{{id}}',
+    never: 'Never',
+    kilogramShort: 'kg',
   },
 
   amsHistory: {
@@ -2561,6 +2563,8 @@ export default {
       tagsToRemove: 'Tags to remove:',
       processing: 'Processing…',
     },
+    reprintCount_one: '{{count}} reprint',
+    reprintCount_other: '{{count}} reprints',
   },
 
   // Queue page
@@ -4825,7 +4829,8 @@ export default {
       save: 'Save template',
       resetDefault: 'Reset to default',
       saved: 'Template saved',
-      saveFailed: 'Failed to save template'
+      saveFailed: 'Failed to save template',
+      previewEmpty: '<empty>',
     },
     spoolSortOrder: {
       title: 'Spool order',
@@ -6316,6 +6321,10 @@ export default {
     },
     sortFiles: 'Sort files',
     goToParentFolder: 'Go to parent folder',
+    selectedCount: '{{count}} selected',
+    itemsShown: '{{shown}} of {{total}} items',
+    itemCount_one: '{{count}} item',
+    itemCount_other: '{{count}} items',
   },
 
   // Confirmations
@@ -13246,6 +13255,7 @@ export default {
     hasNote: 'Has note',
     notePrefix: 'Note: {{note}}',
     copyProfile: 'Copy profile',
+    unnamed: 'Unnamed',
   },
 
   // Virtual Printer
@@ -13484,7 +13494,8 @@ export default {
     bindIp: {
       title: 'Bind Interface',
       placeholder: 'Select interface...',
-      hint: 'Network interface for this virtual printer to bind to. Must be unique per printer.'
+      hint: 'Network interface for this virtual printer to bind to. Must be unique per printer.',
+      alias: 'alias',
     },
     proxy: {
       accessCodeHint: 'In proxy mode, use your target printer\'s access code in the slicer. The connection is forwarded transparently to the real printer.'
@@ -15280,6 +15291,9 @@ export default {
     // Permissions
     noReadAccess: 'You do not have permission to view inventory forecasts.',
     noWriteAccess: 'You do not have permission to modify forecast settings.',
+    orderedSpools: '{{spools}} ordered',
+    atRateShort: 'at {{rate}}g/day',
+    daysShort: '{{days}}d',
   },
   // Farm forecast (spec 2026-09-06) — the queue/order ETA simulation's own strings.
   farmForecast: {

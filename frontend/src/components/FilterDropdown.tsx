@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 interface FilterDropdownOption {
   value: string;
@@ -27,6 +28,7 @@ export function FilterDropdown({
   options,
   onChange,
 }: FilterDropdownProps) {
+  const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const selectedOption = options.find(o => o.value === value);
 
@@ -37,7 +39,7 @@ export function FilterDropdown({
         className="flex items-center gap-2 pl-3 pr-2 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-sm text-white hover:border-bambu-gray-dark transition-colors"
       >
         <span className="text-bambu-gray">{label}:</span>
-        <span>{selectedOption?.label || 'All'}</span>
+        <span>{selectedOption?.label || t('common.all')}</span>
         <ChevronDown className={`w-4 h-4 text-bambu-gray transition-transform ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 

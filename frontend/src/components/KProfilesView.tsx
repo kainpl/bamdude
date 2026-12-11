@@ -151,7 +151,7 @@ function KProfileCard({ profile, onEdit, onCopy, selectionMode, isSelected, onTo
             </span>
           )}
           <span className="text-white text-sm truncate flex-1" data-hint={profile.name}>
-            {profile.name || 'Unnamed'}
+            {profile.name || t('kProfiles.unnamed')}
           </span>
           {note && (
             <span data-hint={t('kProfiles.hasNote')}>
