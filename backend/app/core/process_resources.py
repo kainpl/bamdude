@@ -4,6 +4,7 @@ Imports are deliberately eager: diagnostics must not first load code at EMFILE.
 The optional resource module is absent on Windows.
 """
 
+import ctypes
 import logging
 import os
 import sys
@@ -18,6 +19,8 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 _FD_KIND_LIMIT = 4096
+# linux/prctl.h
+PR_SET_THP_DISABLE = 41
 
 
 def raise_nofile_limit() -> None:
@@ -54,6 +57,33 @@ def raise_nofile_limit() -> None:
                 logger.info("Could not apply descriptor fallback (%s)", type(exc).__name__)
     finally:
         logger.info("Descriptor limit result=%s soft=%s hard=%s", result, soft, hard)
+
+
+def disable_transparent_huge_pages() -> bool:
+    """Opt this process, and the children it starts afterwards, out of transparent huge pages.
+
+    Under the kernel's THP mode "always" (WSL2 and many distributions) a 2 MB region the
+    allocator has only partly used is backed by a whole huge page, and memory Python has freed
+    stays resident: a long-running server grew 65-95 MiB a day until the host was switched to
+    "madvise" (upstream Bambuddy #3834). PR_SET_THP_DISABLE does that for this process alone,
+    needs no privilege and is inherited across fork and exec, so it runs before the first child
+    process. A refusal is harmless: the process keeps the host's setting. Returns whether the
+    kernel accepted it.
+    """
+    if not sys.platform.startswith("linux"):
+        logger.info("Transparent huge pages result=unsupported")
+        return False
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        refused = libc.prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0) != 0
+    except (OSError, AttributeError) as exc:
+        logger.info("Transparent huge pages result=unavailable (%s)", type(exc).__name__)
+        return False
+    if refused:
+        logger.info("Transparent huge pages result=refused errno=%d", ctypes.get_errno())
+        return False
+    logger.info("Transparent huge pages result=disabled")
+    return True
 
 
 def _fd_kind(target: str) -> str:

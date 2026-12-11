@@ -14452,6 +14452,8 @@ async def lifespan(app: FastAPI):
     # once per process, and a server that has started must never be (core/process_gc.py).
     process_gc.prepare_startup_heap()
     process_resources.raise_nofile_limit()
+    # Before the first child process, which inherits it (upstream #3834).
+    process_resources.disable_transparent_huge_pages()
     _protect_uvicorn_log_handlers()
     farm_startup_guard.start(Path(app_settings.data_dir))
     from backend.app.core.auth_runtime import auth_runtime

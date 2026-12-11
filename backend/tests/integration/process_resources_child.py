@@ -20,11 +20,17 @@ def startup():
     initial_soft = 1024 if original[1] == resource.RLIM_INFINITY else min(1024, original[1])
     resource.setrlimit(resource.RLIMIT_NOFILE, (initial_soft, original[1]))
     before = resource.getrlimit(resource.RLIMIT_NOFILE)
+    import ctypes
+
+    # THP is inherited: clear whatever the launching process may have set.
+    ctypes.CDLL(None).prctl(41, 0, 0, 0, 0)
     import backend.app.main as main
 
     marks = []
     prepare = main.process_gc.prepare_startup_heap
     raise_limit = main.process_resources.raise_nofile_limit
+    disable_thp = main.process_resources.disable_transparent_huge_pages
+    thp_accepted = None
 
     def heap():
         marks.append("heap")
@@ -35,17 +41,26 @@ def startup():
         marks.append("limits")
         raise_limit()
 
+    def thp():
+        nonlocal thp_accepted
+        assert marks == ["heap", "limits"]
+        marks.append("thp")
+        thp_accepted = disable_thp()
+        return thp_accepted
+
     main.process_gc.prepare_startup_heap = heap
     main.process_resources.raise_nofile_limit = limits
+    main.process_resources.disable_transparent_huge_pages = thp
     inherited = None
+    child_thp = None
 
     class BoundaryReached(Exception):
         pass
 
     @asynccontextmanager
     async def first_child(_app):
-        nonlocal inherited
-        assert marks == ["heap", "limits"]
+        nonlocal inherited, child_thp
+        assert marks == ["heap", "limits", "thp"]
         marks.append("child")
         inherited = json.loads(
             subprocess.check_output(
@@ -53,6 +68,16 @@ def startup():
                     sys.executable,
                     "-c",
                     "import json,resource;print(json.dumps(resource.getrlimit(resource.RLIMIT_NOFILE)))",
+                ]
+            )
+        )
+        child_thp = json.loads(
+            subprocess.check_output(
+                [
+                    sys.executable,
+                    "-c",
+                    "import json;print(json.dumps([l.split()[1] for l in open('/proc/self/status')"
+                    " if l.startswith('THP_enabled:')]))",
                 ]
             )
         )
@@ -72,7 +97,10 @@ def startup():
     after = resource.getrlimit(resource.RLIMIT_NOFILE)
     expected_soft = 65536 if before[1] == resource.RLIM_INFINITY else min(65536, before[1])
     assert after == (expected_soft, before[1])
-    assert inherited == list(after) and marks == ["heap", "limits", "child"]
+    assert inherited == list(after) and marks == ["heap", "limits", "thp", "child"]
+    # The first child inherits the opt-out, where the kernel accepted and reports it.
+    if thp_accepted and child_thp:
+        assert child_thp == ["0"]
     return {
         "uid": os.getuid(),
         "original": original,
@@ -80,6 +108,8 @@ def startup():
         "after": after,
         "child": inherited,
         "marks": marks,
+        "thp_accepted": thp_accepted,
+        "child_thp": child_thp,
         "farm_standin": True,
     }
 

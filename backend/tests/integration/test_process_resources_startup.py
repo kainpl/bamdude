@@ -35,7 +35,7 @@ def test_resource_contract_in_owned_child(tmp_path, mode):
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-6000:]
     result = json.loads(next(line[7:] for line in done.stdout.splitlines() if line.startswith("RESULT=")))
     if mode == "startup":
-        assert result["marks"] == ["heap", "limits", "child"]
+        assert result["marks"] == ["heap", "limits", "thp", "child"]
     elif mode == "sticky":
         assert result["old_client_collected"] and result["old_socketpair_released"]
         assert result["new_client_connected"] and result["old_queue_not_replayed"]

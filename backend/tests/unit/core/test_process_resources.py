@@ -181,3 +181,79 @@ def test_collector_does_not_import_code_on_first_call(monkeypatch):
         guard.setattr(builtins, "__import__", tracked_import)
         info = resources.collect_fd_info()
     assert not imports and info["count"] == 10
+
+
+# --- transparent huge pages (upstream #3834) ---------------------------------
+
+
+@pytest.fixture
+def libc(monkeypatch):
+    fake = Mock()
+    fake.prctl.return_value = 0
+    monkeypatch.setattr(resources.sys, "platform", "linux")
+    monkeypatch.setattr(resources.ctypes, "CDLL", lambda *a, **k: fake)
+    return fake
+
+
+def test_thp_is_disabled_for_the_process_on_linux(libc, caplog):
+    caplog.set_level("INFO", logger=resources.__name__)
+    assert resources.disable_transparent_huge_pages() is True
+    libc.prctl.assert_called_once_with(resources.PR_SET_THP_DISABLE, 1, 0, 0, 0)
+    assert "Transparent huge pages result=disabled" in caplog.text
+
+
+def test_thp_constant_matches_linux_prctl_h():
+    assert resources.PR_SET_THP_DISABLE == 41
+
+
+def test_thp_refusal_is_reported_not_raised(libc, caplog):
+    caplog.set_level("INFO", logger=resources.__name__)
+    libc.prctl.return_value = -1
+    assert resources.disable_transparent_huge_pages() is False
+    assert "Transparent huge pages result=refused" in caplog.text
+
+
+@pytest.mark.parametrize("error", [OSError("no libc"), AttributeError("prctl")])
+def test_thp_without_libc_does_not_stop_startup(monkeypatch, caplog, error):
+    caplog.set_level("INFO", logger=resources.__name__)
+    monkeypatch.setattr(resources.sys, "platform", "linux")
+
+    def no_libc(*a, **k):
+        raise error
+
+    monkeypatch.setattr(resources.ctypes, "CDLL", no_libc)
+    assert resources.disable_transparent_huge_pages() is False
+    assert "Transparent huge pages result=unavailable" in caplog.text
+    assert "no libc" not in caplog.text
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_thp_is_left_alone_off_linux(libc, monkeypatch, platform):
+    monkeypatch.setattr(resources.sys, "platform", platform)
+    assert resources.disable_transparent_huge_pages() is False
+    libc.prctl.assert_not_called()
+
+
+@pytest.mark.skipif(not resources.sys.platform.startswith("linux"), reason="Linux only")
+def test_real_kernel_turns_thp_off_in_a_child():
+    """The real call, measured in a disposable child: /proc/self/status says THP_enabled 0."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[4]
+    code = (
+        "import ctypes\n"
+        "ctypes.CDLL(None).prctl(41, 0, 0, 0, 0)\n"
+        "from backend.app.core.process_resources import disable_transparent_huge_pages\n"
+        "print(disable_transparent_huge_pages())\n"
+        "print([l.split()[1] for l in open('/proc/self/status') if l.startswith('THP_enabled:')])"
+    )
+    probe = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=60)
+    assert probe.returncode == 0, probe.stderr[-2000:]
+    accepted, reported = probe.stdout.strip().splitlines()[-2:]
+    if accepted != "True":
+        pytest.skip("kernel refused PR_SET_THP_DISABLE")
+    if reported == "[]":
+        pytest.skip("kernel does not report THP_enabled")
+    assert reported == "['0']"

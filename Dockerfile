@@ -180,6 +180,10 @@ ENV PYTHONUNBUFFERED=1
 ENV DATA_DIR=/app/data
 ENV LOG_DIR=/app/logs
 ENV PORT=8000
+# glibc gives each thread that allocates its own 64 MB arena (up to 8 per CPU)
+# and rarely returns freed memory from them, so a long-running server grew by
+# tens of MiB a day (upstream Bambuddy #3834). Two arenas keep it flat.
+ENV MALLOC_ARENA_MAX=2
 # Pin matplotlib's cache (used lazily by the STL thumbnail generator) to a
 # uid-agnostic writable dir. HOME=/app is root-owned and not writable by the
 # PUID:PGID the entrypoint drops to, so matplotlib logged "Permission denied"

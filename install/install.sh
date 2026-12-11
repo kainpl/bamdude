@@ -1092,6 +1092,8 @@ EnvironmentFile=$INSTALL_PATH/.env
 Environment="DATA_DIR=$DATA_DIR"
 Environment="LOG_DIR=$LOG_DIR"
 Environment="TZ=$TIMEZONE"
+# Fewer glibc arenas keep a long-running process from growing (upstream #3834)
+Environment="MALLOC_ARENA_MAX=2"
 
 # --loop asyncio: uvicorn[standard] auto-selects uvloop, whose SSL layer can
 # silently truncate VP FTP uploads on a ragged EOF (#1896). Match the Dockerfile.
