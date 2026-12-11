@@ -56,6 +56,10 @@ async def resume(data: FarmResumeRequest, creds: RequestCredentials = Depends(re
             await ws_manager.broadcast({"type": "farm_startup_changed"})
         except Exception:
             logging.getLogger(__name__).exception("Farm startup: release invalidation failed")
+        # «Extended maintenance»: the printers that stood for the hold stand no more (spec downtime-waits §5.8).
+        from backend.app.services import downtime_triggers
+
+        await downtime_triggers.farm_released()
         # The pause held every interrupted dispatch back; now each is checked once more,
         # by its own facts (post-rebuild I-R3). Nothing physical is sent from here.
         try:

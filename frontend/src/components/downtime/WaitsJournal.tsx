@@ -32,6 +32,7 @@ const WAIT_REASONS: DowntimeWaitReason[] = [
   'plate_check',
   'printer_message',
   'plate_not_cleared',
+  'farm_startup_hold',
   'unknown',
 ];
 

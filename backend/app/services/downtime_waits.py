@@ -1,9 +1,10 @@
 """The downtime waits journal's one writer («Extended maintenance», spec downtime-waits).
 
 A wait is a stretch a printer that had work stood waiting for a person: paused mid-print — a
-runout, an open door, a pause in the file, a person's pause, BamDude's own plate check — or
-holding its next job behind a plate nobody cleared. It is no incident: the failure figures never
-see it, but the statistics count the time the printer stood.
+runout, an open door, a pause in the file, a person's pause, BamDude's own plate check — holding
+its next job behind a plate nobody cleared, or holding work it could take while the farm stands on
+its startup hold. It is no incident: the failure figures never see it, but the statistics count the
+time the printer stood.
 
 **Every pause is an incident or a wait, never both.** No wait opens while the printer has an open
 downtime record, and opening a record — or joining an open one — closes the printer's open wait
@@ -16,7 +17,9 @@ opens nothing. A wait shorter than :data:`MIN_SECONDS` is deleted when it closes
 two-second «check the nozzle» pause after a refill, or a wait an incident replaced at once. A
 plate wait of the same print that closed at most :data:`PLATE_RESUME_SECONDS` ago, with no record
 in between, goes on rather than a new one: a restart of BamDude or a short drop of the connection
-made the queue say «offline» for a pass or two.
+made the queue say «offline» for a pass or two. A plate wait of a print whose end BamDude did not
+see (the reconcile closed it on the first status after a connect, :func:`note_unseen_end`) starts at
+that end, approximate.
 
 Switched off (``extended_maintenance_enabled``) nothing opens, and an open wait still closes. A
 person only marks a wait «not counted» and writes a note: the bounds and the reason are the
@@ -51,11 +54,14 @@ REASONS: tuple[str, ...] = (
     "printer_message",
     "unknown",
     "plate_not_cleared",
+    "farm_startup_hold",
 )
 #: The printer holds its next job behind a plate nobody cleared.
 PLATE = "plate_not_cleared"
+#: The printer holds work it could take while the farm stands on its startup hold (2026-12-11).
+FARM_HOLD = "farm_startup_hold"
 #: The reasons of a pause mid-print.
-PAUSE_REASONS: frozenset[str] = frozenset(REASONS) - {PLATE}
+PAUSE_REASONS: frozenset[str] = frozenset(REASONS) - {PLATE, FARM_HOLD}
 #: A wait shorter than this is deleted when it closes.
 MIN_SECONDS = 60
 #: A plate wait of the same print that closed this recently goes on instead of a new one (owner,
@@ -63,6 +69,10 @@ MIN_SECONDS = 60
 PLATE_RESUME_SECONDS = 300
 #: ``hms_errors.classify_pause_reason`` keys of the printer's own detection — an incident.
 PRINTER_DETECTION = frozenset({"ai_first_layer_defect", "ai_spaghetti", "foreign_object"})
+
+#: The ends of prints BamDude did not see, by printer: ``(archive_id, ended_at)`` — the reconcile's,
+#: spent by the next queue pass (:func:`take_unseen_ends`).
+_unseen_ends: dict[int, tuple[int, datetime]] = {}
 
 #: BamDude's own plate-check pauses (the hint planted before its pause command).
 _PLATE_CHECK_HINTS = frozenset({"plate_objects", "plate_check_unavailable"})
@@ -243,16 +253,35 @@ async def rest_of_pause(db: AsyncSession, printer_id: int, *, at: datetime) -> D
     )
 
 
-async def plate_held(db: AsyncSession) -> set[int]:
-    """The printers with an open plate wait."""
+async def held(db: AsyncSession, reasons: Collection[str]) -> set[int]:
+    """The printers with an open wait of one of ``reasons``."""
     rows = await db.execute(
         select(DowntimeWait.printer_id).where(
             DowntimeWait.ended_at.is_(None),
-            DowntimeWait.reason == PLATE,
+            DowntimeWait.reason.in_(tuple(reasons)),
             DowntimeWait.printer_id.is_not(None),
         )
     )
     return set(rows.scalars().all())
+
+
+async def plate_held(db: AsyncSession) -> set[int]:
+    """The printers with an open plate wait."""
+    return await held(db, {PLATE})
+
+
+def note_unseen_end(printer_id: int, archive_id: int, ended_at: datetime) -> None:
+    """The reconcile closed ``archive_id`` as ended at ``ended_at`` — while BamDude was stopped or the
+    printer out of reach — and armed its plate. The next queue pass that opens this print's plate wait starts it there."""
+    _unseen_ends[printer_id] = (archive_id, _utc(ended_at))
+
+
+def take_unseen_ends() -> dict[int, tuple[int, datetime]]:
+    """The noted ends, spent: each is read by one queue pass. A pass that opens no plate wait of that
+    print drops it — a job that comes later waits from when it came."""
+    taken = dict(_unseen_ends)
+    _unseen_ends.clear()
+    return taken
 
 
 async def _resume_plate(db: AsyncSession, printer_id: int, archive_id: int | None, *, at: datetime) -> bool:
@@ -285,16 +314,61 @@ async def _resume_plate(db: AsyncSession, printer_id: int, archive_id: int | Non
     return True
 
 
-async def settle_plate(db: AsyncSession, waiting: Mapping[int, int | None], *, at: datetime) -> None:
+async def settle_plate(
+    db: AsyncSession,
+    waiting: Mapping[int, int | None],
+    *,
+    at: datetime,
+    unseen_ends: Mapping[int, tuple[int, datetime]] | None = None,
+) -> None:
     """The plate waits follow ``waiting`` — the printers a job waits for behind an uncleared plate,
     each with the print whose plate it holds: each without an open plate wait has its last one go on
-    (:func:`_resume_plate`) or opens one (when it may), every other printer's plate wait closes."""
-    held = await plate_held(db)
+    (:func:`_resume_plate`) or opens one (when it may), every other printer's plate wait closes. A
+    new one of a print in ``unseen_ends`` (:func:`take_unseen_ends`) starts at that print's end,
+    approximate: nothing changed while nobody watched."""
+    open_now = await plate_held(db)
     for printer_id, archive_id in sorted(waiting.items()):
-        if printer_id not in held and not await _resume_plate(db, printer_id, archive_id, at=at):
-            await open_wait(db, printer_id, reason=PLATE, at=at, archive_id=archive_id)
-    for printer_id in sorted(held - set(waiting)):
+        if printer_id in open_now or await _resume_plate(db, printer_id, archive_id, at=at):
+            continue
+        start, approximate = _utc(at), False
+        unseen = (unseen_ends or {}).get(printer_id)
+        if (
+            unseen is not None
+            and archive_id is not None
+            and unseen[0] == archive_id
+            and unseen[1] < start
+            and not await downtime_records.covers(db, printer_id, unseen[1], start)
+        ):
+            start, approximate = unseen[1], True
+        await open_wait(db, printer_id, reason=PLATE, at=start, archive_id=archive_id, start_approximate=approximate)
+    for printer_id in sorted(open_now - set(waiting)):
         await close_open(db, printer_id, at=at, reasons={PLATE})
+
+
+async def settle_queue_waits(
+    db: AsyncSession,
+    *,
+    plate: Mapping[int, int | None],
+    farm_hold: Collection[int],
+    at: datetime,
+    unseen_ends: Mapping[int, tuple[int, datetime]] | None = None,
+) -> None:
+    """A queue pass's waits: the plate waits follow ``plate`` (:func:`settle_plate`) and the farm-hold
+    waits follow ``farm_hold`` — the printers with work they could take while the farm stands on its
+    startup hold. A hold wait no longer seen closes first, so a printer that turned to its plate gets
+    its plate wait in the same pass; a new one opens last, behind any other open wait."""
+    for printer_id in sorted(await held(db, {FARM_HOLD}) - set(farm_hold)):
+        await close_open(db, printer_id, at=at, reasons={FARM_HOLD})
+    await settle_plate(db, plate, at=at, unseen_ends=unseen_ends)
+    open_now = await held(db, {FARM_HOLD})
+    for printer_id in sorted(set(farm_hold) - open_now):
+        await open_wait(db, printer_id, reason=FARM_HOLD, at=at)
+
+
+async def close_farm_hold(db: AsyncSession, *, at: datetime) -> None:
+    """A person released the farm's startup hold at ``at``: every farm-hold wait closes then."""
+    for printer_id in sorted(await held(db, {FARM_HOLD})):
+        await close_open(db, printer_id, at=at, reasons={FARM_HOLD})
 
 
 async def edit(db: AsyncSession, wait: DowntimeWait, *, not_counted=UNSET, note=UNSET) -> DowntimeWait:

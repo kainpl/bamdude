@@ -99,7 +99,14 @@ describe('WaitsJournal', () => {
     items = [wait(1, { start_approximate: true })];
     render(<WaitsJournal />);
     const row = await screen.findByTestId('downtime-wait-row-1');
-    expect(getByHint('BamDude was not watching then: this is when it saw it', row)).toHaveTextContent('~');
+    expect(getByHint('BamDude was not watching then: this time is its estimate', row)).toHaveTextContent('~');
+  });
+
+  it('names a wait for the farm’s startup pause', async () => {
+    items = [wait(1, { reason: 'farm_startup_hold' })];
+    render(<WaitsJournal />);
+    const row = await screen.findByTestId('downtime-wait-row-1');
+    expect(within(row).getByText('New starts paused after restart')).toBeInTheDocument();
   });
 
   it('dims a wait not counted and says so', async () => {

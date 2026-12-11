@@ -620,7 +620,13 @@ async def _reconcile_complete_archive(
         if record_lives is not None and not record_lives():
             return None
         if archive.printer_id is not None and not swap_owed:
-            await printer_manager.arm_awaiting_plate_clear(archive.printer_id, archive.id)
+            armed = await printer_manager.arm_awaiting_plate_clear(archive.printer_id, archive.id)
+            if armed and status == "completed" and archive.started_at is not None and archive.print_time_seconds:
+                # The print ended while nobody watched, at the end its estimate gives: a job
+                # waiting behind this plate has waited since then (spec downtime-waits §2.6, §5.4).
+                from backend.app.services import downtime_waits
+
+                downtime_waits.note_unseen_end(archive.printer_id, archive.id, archive.completed_at)
 
         # The row's close, its header and the queue's other rows are a lane writer (G03 B, A18): the printer's
         # queues read here, then the archive's guard and the lanes before the authoritative reads again, one commit.

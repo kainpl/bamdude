@@ -10482,7 +10482,8 @@ export type DowntimeWaitReason =
   | 'plate_check'
   | 'printer_message'
   | 'unknown'
-  | 'plate_not_cleared';
+  | 'plate_not_cleared'
+  | 'farm_startup_hold';
 
 /** A pause that was no incident: the printer stood for a person. */
 export interface DowntimeWait {

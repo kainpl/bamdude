@@ -110,6 +110,24 @@ async def test_authenticated_status_and_cas_release(async_client, held, monkeypa
     assert not held.allowed()
 
 
+async def test_the_release_closes_the_farm_hold_waits_once(async_client, held, monkeypatch):
+    """A person's release ends the printers' wait for the hold at once (spec downtime-waits §5.8)."""
+    from backend.app.services import downtime_triggers
+
+    released = AsyncMock()
+    monkeypatch.setattr(downtime_triggers, "farm_released", released)
+    state = held.status()
+    body = {"expected_boot_id": state["boot_id"], "expected_hold_id": state["hold_id"]}
+
+    response = await async_client.post("/api/v1/system/farm-startup/resume", json=body)
+    assert response.json()["result"] == "released"
+    released.assert_awaited_once_with()
+
+    response = await async_client.post("/api/v1/system/farm-startup/resume", json=body)
+    assert response.json()["result"] == "already_released"
+    released.assert_awaited_once_with()
+
+
 async def test_read_only_observer_sees_hold_but_cannot_release(async_client, db_session, held):
     user = User(username="farm_observer", password_hash="unused", role="user", is_active=True)
     db_session.add(user)
