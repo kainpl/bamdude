@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from backend.app.core.auth import RequireAdmin, RequirePermission
 from backend.app.core.permissions import Permission
 from backend.app.models.user import User
-from backend.app.services.local_backup import local_backup_service
+from backend.app.services.local_backup import folder_work, local_backup_service
 
 logger = logging.getLogger(__name__)
 
@@ -84,9 +84,13 @@ async def trigger_backup(
 async def list_backups(
     _: User | None = RequirePermission(Permission.SETTINGS_READ),
 ):
-    """List existing backup files."""
+    """List existing backup files.
+
+    Off the event loop, like every touch of the backup folder here: it may be a
+    share that does not answer, and the backup card asks every 30 seconds.
+    """
     settings = await local_backup_service._load_settings()
-    return local_backup_service.list_backups(settings["path"])
+    return await local_backup_service.list_backups_off_loop(settings["path"])
 
 
 @router.get("/backups/{filename}/download", dependencies=[RequireAdmin()])
@@ -94,9 +98,9 @@ async def download_backup(
     filename: str = Path(..., description="Backup filename to download"),
     _: User | None = RequirePermission(Permission.SETTINGS_BACKUP),
 ):
-    """Download a specific backup file."""
+    """Download a specific backup file. FileResponse reads it off the loop itself."""
     settings = await local_backup_service._load_settings()
-    file_path = local_backup_service.resolve_backup_file(settings["path"], filename)
+    file_path = await folder_work(local_backup_service.resolve_backup_file, settings["path"], filename)
     if file_path is None:
         return JSONResponse(status_code=404, content={"success": False, "message": "Backup not found"})
     return FileResponse(
@@ -113,34 +117,45 @@ async def restore_backup(
     request: Request = None,
     confirmation: RestoreConfirmation | None = Body(None),
 ):
-    """Restore from a scheduled backup file on the server."""
-    import io
+    """Restore from a scheduled backup file on the server.
 
+    The ZIP is read from the file, as an upload is: never whole into memory (a
+    farm's backup is gigabytes) and never on the event loop. Opening it is the
+    first touch of the folder after the lookup, so a share that does not answer
+    holds this request before the restore takes the backup lock.
+    """
     from fastapi import UploadFile
 
     settings = await local_backup_service._load_settings()
-    file_path = local_backup_service.resolve_backup_file(settings["path"], filename)
+    file_path = await folder_work(local_backup_service.resolve_backup_file, settings["path"], filename)
     if file_path is None:
         return JSONResponse(status_code=404, content={"success": False, "message": "Backup not found"})
 
     from backend.app.api.routes.settings import restore_backup as settings_restore_backup
     from backend.app.core.database import async_session
 
-    content = file_path.read_bytes()
-    upload = UploadFile(filename=filename, file=io.BytesIO(content))
-
-    async with async_session() as db:
-        return await settings_restore_backup(
-            file=upload,
-            db=db,
-            request=request,
-            accept_calibration_residual=confirmation.accept_calibration_residual
-            if isinstance(confirmation, RestoreConfirmation)
-            else False,
-            calibration_receipt=confirmation.calibration_receipt
-            if isinstance(confirmation, RestoreConfirmation)
-            else None,
-        )
+    try:
+        stream = await folder_work(file_path.open, "rb")
+    except FileNotFoundError:
+        return JSONResponse(status_code=404, content={"success": False, "message": "Backup not found"})
+    try:
+        # A file object of its own is no in-memory spool: UploadFile seeks it off the loop, and the restore
+        # reads it in its own file work.
+        upload = UploadFile(filename=filename, file=stream)
+        async with async_session() as db:
+            return await settings_restore_backup(
+                file=upload,
+                db=db,
+                request=request,
+                accept_calibration_residual=confirmation.accept_calibration_residual
+                if isinstance(confirmation, RestoreConfirmation)
+                else False,
+                calibration_receipt=confirmation.calibration_receipt
+                if isinstance(confirmation, RestoreConfirmation)
+                else None,
+            )
+    finally:
+        await folder_work(stream.close)
 
 
 @router.delete("/backups/{filename}", dependencies=[RequireAdmin()])
@@ -150,4 +165,4 @@ async def delete_backup(
 ):
     """Delete a specific backup file."""
     settings = await local_backup_service._load_settings()
-    return local_backup_service.delete_backup(settings["path"], filename)
+    return await folder_work(local_backup_service.delete_backup, settings["path"], filename)

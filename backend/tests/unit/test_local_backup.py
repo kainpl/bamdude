@@ -184,6 +184,53 @@ class TestPruneBackups:
         remaining = sorted(p.name for p in tmp_path.iterdir())
         assert len(remaining) == 2
 
+    def test_prune_removes_half_written_backups(self, tmp_path):
+        """Audit 1.4.0 C53: a crash leaves the ZIP being written beside the backups, under a name nothing else
+        would ever delete."""
+        service = LocalBackupService()
+        whole = tmp_path / "bamdude-backup-20260412-000001.zip"
+        whole.write_text("whole")
+        fragment = tmp_path / ".bamdude-backup-20260412-000002.zip.k3j9x2.tmp"
+        fragment.write_text("half")
+        other = tmp_path / ".someone-else.zip.tmp"
+        other.write_text("keep me")
+        service._prune_backups(tmp_path, retention=5)
+        assert not fragment.exists()
+        assert whole.exists() and other.exists()
+
+    def test_the_fragment_is_what_the_zip_writer_leaves(self, tmp_path):
+        from backend.app.core.db_portable import _staged_output
+        from backend.app.services.local_backup import _is_backup_filename, _is_backup_fragment
+
+        with _staged_output(tmp_path / "bamdude-backup-20260412-000001.zip") as staging:
+            assert staging.parent == tmp_path
+            assert _is_backup_fragment(staging.name) and not _is_backup_filename(staging.name)
+            staging.write_bytes(b"zip")
+
+    def test_a_backup_gone_since_the_listing_does_not_stop_the_prune(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        service = LocalBackupService()
+        for i in range(4):
+            (tmp_path / f"bamdude-backup-20260412-{i:06d}.zip").write_text(f"backup{i}")
+            os.utime(tmp_path / f"bamdude-backup-20260412-{i:06d}.zip", (1_000_000 + i, 1_000_000 + i))
+        real_stat = Path.stat
+
+        def stat(self, *args, **kwargs):
+            if self.name == "bamdude-backup-20260412-000003.zip":
+                raise FileNotFoundError(self)  # deleted between the listing and the stat
+            return real_stat(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", stat)
+        service._prune_backups(tmp_path, retention=2)
+        monkeypatch.undo()
+        remaining = sorted(p.name for p in tmp_path.iterdir())
+        assert remaining == [
+            "bamdude-backup-20260412-000001.zip",
+            "bamdude-backup-20260412-000002.zip",
+            "bamdude-backup-20260412-000003.zip",
+        ]
+
 
 class TestResolveBackupFile:
     """Tests for backup file resolution with path traversal protection."""
@@ -310,6 +357,24 @@ class TestListBackups:
         (tmp_path / "bamdude-backup-20260412-120000.zip").write_bytes(b"x" * 1024)
         result = service.list_backups(str(tmp_path))
         assert result[0]["size"] == 1024
+
+    def test_a_backup_gone_since_the_listing_is_left_out(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        service = LocalBackupService()
+        (tmp_path / "bamdude-backup-20260412-120000.zip").write_text("a")
+        (tmp_path / "bamdude-backup-20260412-130000.zip").write_text("b")
+        (tmp_path / ".bamdude-backup-20260412-140000.zip.k3j9x2.tmp").write_text("half")
+        real_stat = Path.stat
+
+        def stat(self, *args, **kwargs):
+            if self.name == "bamdude-backup-20260412-130000.zip":
+                raise FileNotFoundError(self)  # a prune or a delete got there first
+            return real_stat(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", stat)
+        result = service.list_backups(str(tmp_path))
+        assert [r["filename"] for r in result] == ["bamdude-backup-20260412-120000.zip"]
 
 
 class TestGetStatus:
@@ -655,8 +720,8 @@ class TestStartDoesNotWaitOnTheBackupFolder:
         assert service._next_run - now > timedelta(days=6)
 
 
-class TestReadOnItsOwnThread:
-    """Review r3 note: the folder read's answer may come back after nobody waits for it."""
+class TestFolderWork:
+    """Review r3 note: the folder work's answer may come back after nobody waits for it."""
 
     @staticmethod
     def _slow_read():
@@ -675,9 +740,9 @@ class TestReadOnItsOwnThread:
     async def _start_then_cancel(read, readers):
         import asyncio
 
-        from backend.app.services.local_backup import _read_on_its_own_thread
+        from backend.app.services.local_backup import folder_work
 
-        task = asyncio.create_task(_read_on_its_own_thread(read))
+        task = asyncio.create_task(folder_work(read))
         while not readers:
             await asyncio.sleep(0.01)
         task.cancel()  # the scheduler stopped
@@ -711,3 +776,145 @@ class TestReadOnItsOwnThread:
         readers[0].join(5)
         assert not readers[0].is_alive()
         assert thread_errors == []
+
+
+class TestTheBackupFolderIsTouchedOffTheLoop:
+    """Audit 1.4.0 C53: the backup folder may be a share that does not answer. Every touch of it runs on a
+    thread of its own; on the event loop one stuck call froze the whole server."""
+
+    NAME = "bamdude-backup-20260412-000001.zip"
+
+    @pytest.mark.asyncio
+    async def test_a_run_makes_the_folder_and_prunes_off_the_loop(self, tmp_path, monkeypatch):
+        import threading
+        from pathlib import Path
+
+        service = LocalBackupService()
+        backup_dir = tmp_path / "nas"
+        seen: dict[str, threading.Thread] = {}
+        real_mkdir, real_prune = Path.mkdir, service._prune_backups
+
+        def mkdir(self, *args, **kwargs):
+            if self == backup_dir:
+                seen["mkdir"] = threading.current_thread()
+            return real_mkdir(self, *args, **kwargs)
+
+        def prune(folder, retention):
+            seen["prune"] = threading.current_thread()
+            return real_prune(folder, retention)
+
+        async def create_backup_zip(output_path=None):
+            (output_path / self.NAME).write_bytes(b"zip")
+            return output_path / self.NAME, self.NAME
+
+        monkeypatch.setattr(Path, "mkdir", mkdir)
+        monkeypatch.setattr(service, "_prune_backups", prune)
+        monkeypatch.setattr("backend.app.api.routes.settings.create_backup_zip", create_backup_zip)
+        result = await service.run_backup({"path": str(backup_dir), "retention": 5})
+        assert result["success"] is True
+        assert set(seen) == {"mkdir", "prune"}
+        assert threading.current_thread() not in seen.values()
+
+    @pytest.mark.asyncio
+    async def test_one_listing_per_folder_at_a_time(self, tmp_path):
+        import asyncio
+        import threading
+
+        service = LocalBackupService()
+        release, readers = threading.Event(), []
+
+        def hung_share(path_setting):
+            readers.append(threading.current_thread())
+            release.wait(10)  # the NAS answers late
+            return [{"filename": self.NAME}]
+
+        with patch.object(service, "list_backups", side_effect=hung_share):
+            first = asyncio.create_task(service.list_backups_off_loop(str(tmp_path)))
+            second = asyncio.create_task(service.list_backups_off_loop(str(tmp_path)))
+            while not readers:
+                await asyncio.sleep(0.01)
+            first.cancel()  # its request went away: the others still wait for the same listing
+            await asyncio.gather(first, return_exceptions=True)
+            third = asyncio.create_task(service.list_backups_off_loop(str(tmp_path)))
+            await asyncio.sleep(0.05)
+            assert len(readers) == 1 and readers[0] is not threading.current_thread()
+            release.set()
+            assert await second == [{"filename": self.NAME}]
+            assert await third == [{"filename": self.NAME}]
+        # Once it has answered, the next ask reads the folder again.
+        with patch.object(service, "list_backups", return_value=[]) as again:
+            assert await service.list_backups_off_loop(str(tmp_path)) == []
+            again.assert_called_once()
+
+    @pytest.fixture
+    def routes(self, tmp_path, monkeypatch):
+        from backend.app.api.routes import local_backup as routes
+        from backend.app.services.local_backup import local_backup_service
+
+        settings = {"enabled": False, "schedule": "daily", "time": "03:00", "retention": 5, "path": str(tmp_path)}
+        monkeypatch.setattr(local_backup_service, "_load_settings", AsyncMock(return_value=settings))
+        (tmp_path / self.NAME).write_bytes(b"PK-zip")
+        return routes
+
+    @pytest.mark.asyncio
+    async def test_the_routes_list_download_and_delete_off_the_loop(self, routes, tmp_path, monkeypatch):
+        import threading
+
+        from backend.app.services.local_backup import local_backup_service
+
+        threads: list[threading.Thread] = []
+        for method in ("list_backups", "resolve_backup_file", "delete_backup"):
+            real = getattr(local_backup_service, method)
+
+            def spy(*args, _real=real, **kwargs):
+                threads.append(threading.current_thread())
+                return _real(*args, **kwargs)
+
+            monkeypatch.setattr(local_backup_service, method, spy)
+        listed = await routes.list_backups(_=None)
+        assert [b["filename"] for b in listed] == [self.NAME]
+        response = await routes.download_backup(filename=self.NAME, _=None)
+        assert response.path == tmp_path / self.NAME
+        assert (await routes.delete_backup(filename=self.NAME, _=None))["success"] is True
+        assert not (tmp_path / self.NAME).exists()
+        assert len(threads) == 3
+        assert threading.current_thread() not in threads
+
+    @pytest.mark.asyncio
+    async def test_a_restore_reads_the_zip_from_its_file(self, routes, tmp_path, monkeypatch):
+        import io
+        from contextlib import asynccontextmanager
+        from pathlib import Path
+
+        seen = {}
+
+        async def settings_restore(file, db, request, accept_calibration_residual, calibration_receipt):
+            await file.seek(0)
+            seen["stream"], seen["head"] = file.file, file.file.read(2)
+            seen["open_meanwhile"] = not file.file.closed
+            return {"success": True}
+
+        @asynccontextmanager
+        async def no_session():
+            yield None
+
+        def whole_into_memory(self):
+            raise AssertionError(f"read whole into memory: {self}")
+
+        monkeypatch.setattr("backend.app.api.routes.settings.restore_backup", settings_restore)
+        monkeypatch.setattr("backend.app.core.database.async_session", no_session)
+        monkeypatch.setattr(Path, "read_bytes", whole_into_memory)
+        result = await routes.restore_backup(filename=self.NAME, _=None, request=None, confirmation=None)
+        assert result == {"success": True}
+        assert not isinstance(seen["stream"], io.BytesIO)
+        assert Path(seen["stream"].name) == tmp_path / self.NAME
+        assert seen["head"] == b"PK" and seen["open_meanwhile"]
+        assert seen["stream"].closed  # the route closes its file once the restore is over
+
+    @pytest.mark.asyncio
+    async def test_a_restore_of_a_backup_gone_meanwhile_is_not_found(self, routes, tmp_path, monkeypatch):
+        from backend.app.services.local_backup import local_backup_service
+
+        monkeypatch.setattr(local_backup_service, "resolve_backup_file", lambda *_: tmp_path / "gone.zip")
+        response = await routes.restore_backup(filename=self.NAME, _=None, request=None, confirmation=None)
+        assert response.status_code == 404

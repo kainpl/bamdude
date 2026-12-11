@@ -81,6 +81,12 @@ def _is_backup_filename(name: str) -> bool:
     return (name.startswith(_NEW_PREFIX) or name.startswith(_LEGACY_PREFIX)) and name.endswith(".zip")
 
 
+def _is_backup_fragment(name: str) -> bool:
+    """A backup ZIP still being written, or left half-written by a crash: ``db_portable._staged_output`` writes
+    ``.<backup name>.XXXX.tmp`` beside the backup and renames it only once it is whole."""
+    return name.startswith("." + _NEW_PREFIX) and name.endswith(".tmp")
+
+
 def _default_backup_dir() -> Path:
     return app_settings.base_dir / "backups"
 
@@ -94,32 +100,44 @@ def _settle(done: asyncio.Future, result, error: BaseException | None) -> None:
         done.set_result(result)
 
 
-async def _read_on_its_own_thread(read, *args):
-    """Run a blocking read of the backup folder on a daemon thread of its own.
+def _start_folder_work(work, *args, **kwargs) -> asyncio.Future:
+    """Start blocking work on the backup folder on a daemon thread of its own; the future settles with its result.
 
     The folder can be a share that does not answer (a NAS that is off), and a
-    read stuck in the kernel there does not come back. On the loop's default
-    executor (``asyncio.to_thread``) it would hold the process's exit, which
-    joins those threads: every stop would wait for the share, then for the
-    supervisor's kill. A daemon thread is never waited for (``version_lag``
-    reads a share the same way).
+    call stuck in the kernel there does not come back. On the event loop it
+    would freeze the whole server; on the loop's default executor
+    (``asyncio.to_thread``) it would hold the process's exit, which joins those
+    threads: every stop would wait for the share, then for the supervisor's
+    kill. A daemon thread is never waited for (``version_lag`` reads a share
+    the same way).
     """
     loop = asyncio.get_running_loop()
     done: asyncio.Future = loop.create_future()
 
-    def work() -> None:
+    def run() -> None:
         result, error = None, None
         try:
-            result = read(*args)
-        except BaseException as exc:  # noqa: BLE001 — handed to the waiting plan
+            result = work(*args, **kwargs)
+        except BaseException as exc:  # noqa: BLE001 — handed to whoever waits
             error = exc
         try:
             loop.call_soon_threadsafe(_settle, done, result, error)
         except RuntimeError:
             pass  # the loop is gone: nobody waits any more
 
-    threading.Thread(target=work, name="local-backup-folder-read", daemon=True).start()
-    return await done
+    threading.Thread(target=run, name="local-backup-folder", daemon=True).start()
+    return done
+
+
+async def folder_work(work, *args, **kwargs):
+    """Run blocking work on the backup folder (list, read, write, delete) off the event loop, on a daemon thread
+    of its own (``_start_folder_work``). Every touch of the folder goes through here."""
+    return await _start_folder_work(work, *args, **kwargs)
+
+
+def _retrieve(future: asyncio.Future) -> None:
+    if not future.cancelled():
+        future.exception()  # an error nobody waited for is not "never retrieved"
 
 
 class LocalBackupService:
@@ -137,6 +155,9 @@ class LocalBackupService:
         self._planned_for: tuple[str, str, str] | None = None
         # Plans started so far: of plans that overlap, the one started last stands.
         self._plans_started = 0
+        # The folder listing under way, per path setting: the backup card asks every 30 s, and a share that does
+        # not answer must not gather a stuck thread per ask.
+        self._listings: dict[str, asyncio.Future] = {}
 
     async def start_scheduler(self):
         """Start the background scheduler loop."""
@@ -172,7 +193,7 @@ class LocalBackupService:
         """Load settings and plan the first run from the last backup on disk."""
         try:
             settings = await self._load_settings()
-            last = await _read_on_its_own_thread(self._newest_backup_at, settings["path"])
+            last = await folder_work(self._newest_backup_at, settings["path"])
             if last is not None and self._last_backup_at is None:
                 # The status lives in memory; after a restart the newest backup
                 # in the folder is the last one that worked (a file gets its
@@ -194,7 +215,7 @@ class LocalBackupService:
         """
         self._plans_started += 1
         this_plan = self._plans_started
-        last = await _read_on_its_own_thread(self._newest_backup_at, settings["path"])
+        last = await folder_work(self._newest_backup_at, settings["path"])
         if this_plan != self._plans_started:
             # Another plan started while this one waited on the folder (Run Now's,
             # after its backup was written): it read the folder later and stands.
@@ -341,7 +362,7 @@ class LocalBackupService:
             backup_dir = self._resolve_backup_dir(settings["path"])
 
             try:
-                backup_dir.mkdir(parents=True, exist_ok=True)
+                await folder_work(backup_dir.mkdir, parents=True, exist_ok=True)
 
                 from backend.app.api.routes.settings import create_backup_zip
 
@@ -363,7 +384,7 @@ class LocalBackupService:
                 return {"success": False, "message": diagnosis["message"], "diagnosis": diagnosis}
 
             retention = max(1, settings["retention"])
-            self._prune_backups(backup_dir, retention)
+            await folder_work(self._prune_backups, backup_dir, retention)
 
             self._last_backup_at = datetime.now(timezone.utc).isoformat()
             self._last_status = "success"
@@ -386,18 +407,35 @@ class LocalBackupService:
             self._running = False
 
     def _prune_backups(self, backup_dir: Path, retention: int):
-        """Delete oldest backups exceeding the retention count."""
-        backups = sorted(
-            (p for p in backup_dir.iterdir() if _is_backup_filename(p.name)),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        for old_backup in backups[retention:]:
+        """Delete the oldest backups beyond the retention count, and what crashes left half-written. Blocking.
+
+        A half-written ZIP (``_is_backup_fragment``) never gets a backup's name, so nothing else would ever delete
+        it. This runs once a backup is written, and only one local backup runs at a time (``_running``); the
+        backup download is written elsewhere (a temporary file of the system), so a fragment still here belongs
+        to no backup under way (upstream Bambuddy e0c344780).
+        """
+        backups, fragments = [], []
+        for entry in backup_dir.iterdir():
+            if _is_backup_fragment(entry.name):
+                fragments.append(entry)
+            elif _is_backup_filename(entry.name):
+                try:
+                    backups.append((entry.stat().st_mtime, entry))
+                except OSError:
+                    continue  # deleted since the listing: nothing to prune
+        backups.sort(key=lambda pair: pair[0], reverse=True)
+        for old_backup in [entry for _, entry in backups[retention:]]:
             try:
                 old_backup.unlink()
                 logger.info("Pruned old backup: %s", old_backup.name)
             except OSError as e:
                 logger.warning("Could not delete old backup %s: %s", old_backup.name, e)
+        for fragment in fragments:
+            try:
+                fragment.unlink()
+                logger.info("Removed a half-written backup: %s", fragment.name)
+            except OSError as e:
+                logger.warning("Could not delete the half-written backup %s: %s", fragment.name, e)
 
     def get_status(self) -> dict:
         """Return current scheduler status."""
@@ -424,26 +462,39 @@ class LocalBackupService:
         return target
 
     def list_backups(self, path_setting: str) -> list[dict]:
-        """List backup ZIP files in the backup directory."""
+        """List backup ZIP files in the backup directory. Blocking: on the event loop use ``list_backups_off_loop``."""
         backup_dir = self._resolve_backup_dir(path_setting)
         if not backup_dir.exists():
             return []
 
-        backups: list[dict] = []
-        for f in sorted(
-            (p for p in backup_dir.iterdir() if _is_backup_filename(p.name)),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        ):
-            stat = f.stat()
-            backups.append(
-                {
-                    "filename": f.name,
-                    "size": stat.st_size,
-                    "created_at": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
-                }
-            )
-        return backups
+        found = []
+        for entry in backup_dir.iterdir():
+            if not _is_backup_filename(entry.name):
+                continue
+            try:
+                found.append((entry.name, entry.stat()))
+            except OSError:
+                continue  # deleted since the listing (a prune, a delete): the others still count
+        found.sort(key=lambda pair: pair[1].st_mtime, reverse=True)
+        return [
+            {
+                "filename": name,
+                "size": stat.st_size,
+                "created_at": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+            }
+            for name, stat in found
+        ]
+
+    async def list_backups_off_loop(self, path_setting: str) -> list[dict]:
+        """``list_backups`` on the folder's own thread, one listing per folder at a time: an ask while one is under
+        way waits for that one, so a share that does not answer holds one thread, not one per ask."""
+        listing = self._listings.get(path_setting)
+        if listing is None or listing.done() or listing.get_loop() is not asyncio.get_running_loop():
+            listing = _start_folder_work(self.list_backups, path_setting)
+            listing.add_done_callback(_retrieve)
+            self._listings[path_setting] = listing
+        # Shielded: a request that goes away takes its wait with it, never the listing the others wait for.
+        return await asyncio.shield(listing)
 
     def delete_backup(self, path_setting: str, filename: str) -> dict:
         """Delete a specific backup file. Returns {success, message}."""
