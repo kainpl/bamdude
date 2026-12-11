@@ -42,12 +42,16 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane }: {
   const ownPicture = useQueueRowPicture(item.source_thumbnail && item.id > 0 ? item.id : null, itemPicture(row));
   const picture = cover ?? ownPicture;
   const paused = status?.state === 'PAUSE' || status?.state === 'PAUSED';
-  // Progress, time, layers and the printer's name for the job are live only while RUNNING or
-  // PAUSE: while the file is still being sent the printer reports the job it ran before.
+  // Progress, time and layers are live only while RUNNING or PAUSE: while the file is still being
+  // sent the printer reports the job it ran before.
   const live = status?.state === 'RUNNING' || paused;
   const progress = live ? Math.round(status?.progress ?? 0) : 0;
   const remaining = live && status?.remaining_time != null && status.remaining_time > 0 ? status.remaining_time * 60 : null;
-  const name = (live && (status?.subtask_name || status?.current_print)) || rowName(item);
+  // The row's own name, its archive's: the printer's name for the job is not one name but two – the
+  // status poll answers the file name the printer was sent, the live push the print's archive – and
+  // they took turns on the row. The printer's serves only a row with no name of its own.
+  const ownName = item.archive_name || item.library_file_name;
+  const name = ownName || (live && (status?.subtask_name || status?.current_print)) || rowName(item);
   const canControl = hasPermission('printers:control');
   const printerId = queue.printer_id;
 

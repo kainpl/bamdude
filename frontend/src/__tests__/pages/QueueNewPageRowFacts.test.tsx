@@ -1,6 +1,6 @@
 /**
- * What a Queue page row says about its job: the job's own name until the printer runs it,
- * and every colour its plate prints with (owner's report, 2026-12-11).
+ * What a Queue page row says about its job: the job's own name, never the printer's while it has one,
+ * and every colour its plate prints with (owner's reports, 2026-12-11 and 2026-12-12).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
@@ -60,13 +60,35 @@ describe('a print being sent to its printer', () => {
     expect(screen.getByText('LTS Respooler (V4).gcode.3mf')).toBeInTheDocument();
   });
 
-  it('takes the printer’s name for it once the printer runs it', async () => {
-    serve(
-      { printing: [job(30, 'LTS Respooler (V4).gcode.3mf', { status: 'printing', plate_id: 1 })] },
-      { connected: true, state: 'RUNNING', subtask_name: 'LTS Respooler - plate 1', progress: 5, remaining_time: 120 },
-    );
+});
+
+describe('a print the printer runs', () => {
+  // The printer reports the name of the file it was sent; the live push names the print's archive.
+  // The row keeps one name, its archive's, whichever of the two arrived last (owner's report, 2026-12-12).
+  const running = {
+    connected: true, state: 'RUNNING', subtask_name: 'LTS_Respooler_(V4)', current_print: 'LTS_Respooler_(V4)',
+    progress: 5, remaining_time: 120,
+  };
+
+  it('keeps the name of its archive, not the file name the printer reports', async () => {
+    serve({
+      printing: [job(30, 'LTS Respooler (V4).gcode.3mf', {
+        status: 'printing', plate_id: 1, archive_id: 7, archive_name: 'LTS Respooler - Motorized Filament Winder',
+      })],
+    }, running);
     render(<QueueNewPage />);
-    expect(await screen.findByText('LTS Respooler - plate 1')).toBeInTheDocument();
+    await screen.findByText('LTS Respooler - Motorized Filament Winder');
+    await waitFor(() => expect(statusServed).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByText('LTS_Respooler_(V4)')).toBeNull();
+    expect(screen.getByText('LTS Respooler - Motorized Filament Winder')).toBeInTheDocument();
+  });
+
+  it('takes the printer’s name only when the row has none of its own', async () => {
+    serve({ printing: [job(30, '', { status: 'printing', plate_id: 1, library_file_id: null })] }, running);
+    render(<QueueNewPage />);
+    expect(await screen.findByText('LTS_Respooler_(V4)')).toBeInTheDocument();
+    expect(screen.queryByText('#30')).toBeNull();
   });
 });
 
