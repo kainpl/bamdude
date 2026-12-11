@@ -546,6 +546,10 @@ async def _reconcile_complete_archive(
                         archive_snapshot=archive,
                         expected_identity=archive.recovery_identity,
                         owner_only=True,
+                        # Nobody watched this print end: a reel the printer proves ran dry
+                        # meanwhile (slot empty, mapping moved to the backup, no journaled
+                        # runout) closes at its label; the backup is charged nothing.
+                        infer_unobserved_runouts=True,
                     )
                     # Accounting can commit and roll back its session if the
                     # archive changed hands. Do not read expired ORM fields or

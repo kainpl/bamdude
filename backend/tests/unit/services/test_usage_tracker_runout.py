@@ -1602,3 +1602,115 @@ async def test_a_journal_segment_nobody_fed_is_reported_not_recorded(db_session,
     assert ordinary == {old.id: pytest.approx(50.0, abs=0.1)}
     notify.assert_awaited_once()
     assert notify.await_args.args[1] == [(0, 50.0)]
+
+
+def _pm_after_a_switch(*, mapping, exists):
+    """The printer as a reconcile finds it: a finished print, the live ``mapping`` field and each
+    AMS0 slot's own presence bit (``None`` = the sensor said nothing)."""
+    trays = [{"id": str(i), **({} if e is None else {"exists": e})} for i, e in enumerate(exists)]
+    pm = _pm(total_layers=587, ams=[{"id": "0", "tray": trays}])
+    pm.get_status.return_value.raw_data["mapping"] = mapping
+    return pm
+
+
+class TestTheReconcileClosesAReelThatRanOutUnseen:
+    """X2D, 2026-12-11: slot 1 ran dry while BamDude was off and the AMS backup took slot 2.
+
+    The reconcile booked the dispatched mapping (right) but left the empty reel 1.2 g on the books.
+    The printer itself proves the switch: its live ``mapping`` moved to the backup and slot 1 is
+    empty. That closes the reel at its label; the backup is charged nothing (the layer is unknown).
+    """
+
+    async def _book(self, db_session, tmp_path, monkeypatch, *, mapping, exists, infer=True, journal=None):
+        monkeypatch.setattr(app_settings, "base_dir", tmp_path)
+        printer = await _make_printer(db_session)
+        archive = await _make_archive(db_session, printer, tmp_path)
+        source = await _make_spool(db_session, weight_used=750.0)
+        backup = await _make_spool(db_session, weight_used=0.0)
+        await _journal(
+            db_session,
+            printer,
+            archive,
+            journal(source, backup) if journal is not None else [(EVENT_TRAY_CHANGE, None, 0, 0, source.id)],
+        )
+        _active_sessions[printer.id] = _session(
+            printer.id, ams_mapping=[0], spool_assignments={(0, 0): source.id, (0, 1): backup.id}
+        )
+        p1, p2 = _patched_3mf([{"slot_id": 1, "used_g": 248.8, "type": "PLA", "color": ""}])
+        kwargs = {"infer_unobserved_runouts": True} if infer else {}
+        with p1, p2, patch("backend.app.core.websocket.ws_manager.broadcast", AsyncMock()):
+            await on_print_complete(
+                printer.id,
+                _completed(587),
+                _pm_after_a_switch(mapping=mapping, exists=exists),
+                db_session,
+                archive_id=archive.id,
+                **kwargs,
+            )
+        await db_session.refresh(source)
+        await db_session.refresh(backup)
+        return source, backup, await _history(db_session)
+
+    @pytest.mark.asyncio
+    async def test_the_emptied_source_closes_at_its_label_and_the_backup_is_not_charged(
+        self, db_session, tmp_path, monkeypatch
+    ):
+        source, backup, history = await self._book(
+            db_session, tmp_path, monkeypatch, mapping=[1], exists=[False, True, True, True]
+        )
+        assert source.weight_used == pytest.approx(1000.0)
+        assert (source.id, 248.8, "completed") in history
+        assert (source.id, 1.2, RUNOUT_STATUS) in history
+        assert backup.weight_used == 0.0
+        assert not any(sid == backup.id for sid, _, _ in history)
+
+    @pytest.mark.asyncio
+    async def test_a_completion_that_watched_the_print_infers_nothing(self, db_session, tmp_path, monkeypatch):
+        source, _, history = await self._book(
+            db_session, tmp_path, monkeypatch, mapping=[1], exists=[False, True, True, True], infer=False
+        )
+        assert source.weight_used == pytest.approx(998.8)
+        assert not any(status == RUNOUT_STATUS for _, _, status in history)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("mapping", "exists"),
+        [
+            # A reel pulled after the print: the mapping still names its slot.
+            ([0], [False, True, True, True]),
+            # The mapping moved but the slot still holds a reel.
+            ([1], [True, True, True, True]),
+            # The slot's own sensor said nothing: unknown is not empty.
+            ([1], [None, True, True, True]),
+            # No live mapping at all (a power cycle may clear it).
+            (None, [False, True, True, True]),
+            ([65535], [False, True, True, True]),
+            # The live mapping does not line up with the dispatched one.
+            ([1, 2], [False, True, True, True]),
+        ],
+    )
+    async def test_without_the_printers_proof_the_books_stay_as_booked(
+        self, db_session, tmp_path, monkeypatch, mapping, exists
+    ):
+        source, _, history = await self._book(db_session, tmp_path, monkeypatch, mapping=mapping, exists=exists)
+        assert source.weight_used == pytest.approx(998.8)
+        assert not any(status == RUNOUT_STATUS for _, _, status in history)
+
+    @pytest.mark.asyncio
+    async def test_an_observed_runout_keeps_its_own_accounting(self, db_session, tmp_path, monkeypatch):
+        """The journal saw the runout: the split and the one correction are the live path's, unchanged."""
+        source, backup, history = await self._book(
+            db_session,
+            tmp_path,
+            monkeypatch,
+            mapping=[1],
+            exists=[False, True, True, True],
+            journal=lambda source, backup: [
+                (EVENT_TRAY_CHANGE, None, 0, 0, source.id),
+                (EVENT_RUNOUT, KIND_AUTOSWITCH, 0, 400, source.id),
+                (EVENT_TRAY_CHANGE, None, 1, 400, backup.id),
+            ],
+        )
+        assert source.weight_used == pytest.approx(1000.0)
+        assert len([1 for sid, _, status in history if sid == source.id and status == RUNOUT_STATUS]) == 1
+        assert backup.weight_used > 0

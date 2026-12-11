@@ -474,6 +474,16 @@ async def test_a_reconcile_close_deletes_its_own_sessions_row_and_asks_for_the_o
     assert await _persisted(db_session, printer.id) is None
 
 
+async def test_a_reconcile_close_asks_the_printer_for_a_reel_that_ran_out_unseen(db_session, printer_factory):
+    """Nobody watched the print end: the booking may close a reel the printer proves ran dry meanwhile."""
+    printer = await printer_factory()
+    archive = await _archive(db_session, printer.id, print_name="plate_3", filename="plate_3.gcode.3mf")
+
+    book = await _reconcile(db_session, archive)
+
+    assert book.await_args.kwargs["infer_unobserved_runouts"] is True
+
+
 @pytest.mark.parametrize("newer_owner", ["b", None])
 async def test_a_reconcile_close_leaves_a_newer_prints_row(db_session, printer_factory, newer_owner):
     """Codex USN-1: B started during A's sweep; its row (stamped, or not yet claimed) survives A's close,
