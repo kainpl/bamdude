@@ -37,3 +37,12 @@ export const COMMON = [
   { group: 'Laptops and desktops', label: 'Ultrawide QHD', width: 3440, height: 1440 },
   { group: 'Laptops and desktops', label: '4K', width: 3840, height: 2160 },
 ];
+
+/** The common size the frame is at, turned or not – the list shows it as chosen. */
+export function commonEntryFor(width, height) {
+  return (
+    COMMON.find((size) => size.width === width && size.height === height) ??
+    COMMON.find((size) => size.width === height && size.height === width) ??
+    null
+  );
+}

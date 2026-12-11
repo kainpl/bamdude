@@ -5,7 +5,7 @@
 // The panel mirrors the probe's latest report, so a rule a hot update removed
 // is gone from the ruler too.
 
-import { COMMON, PRESETS } from '/__lab/lib/sizes.mjs';
+import { COMMON, PRESETS, commonEntryFor } from '/__lab/lib/sizes.mjs';
 import { thresholdsFromCondition } from '/__lab/lib/media.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -105,10 +105,17 @@ function layout() {
       (w === state.width && h === state.height) || (h === state.width && w === state.height),
     );
   }
+  renderCommon();
   renderRuler('width');
   renderRuler('height');
   renderPicked();
   renderActual();
+}
+
+// A size of its own (typed, dragged, swept) shows the list's placeholder.
+function renderCommon() {
+  const entry = commonEntryFor(state.width, state.height);
+  $('common').value = entry ? `${entry.width}x${entry.height}` : '';
 }
 
 /** What the page inside last measured, by its own media queries. */
@@ -366,9 +373,9 @@ for (const preset of PRESETS) {
     }
     groups.get(size.group).append(new Option(`${size.width}×${size.height} · ${size.label}`, `${size.width}x${size.height}`));
   }
+  // The list shows the size the frame is at (layout → renderCommon), so it is not reset here.
   select.addEventListener('change', () => {
     const [width, height] = select.value.split('x').map(Number);
-    select.value = '';
     if (!width) return;
     stopSweep();
     setSize(width, height);
