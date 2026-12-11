@@ -134,11 +134,16 @@ def copy_file(source: Path, target: Path) -> None:
 
 
 THUMBNAILS = "thumbnails"  # the library's pictures: copied in a phase of their own (stage_library_thumbnails)
+# The archive's files of the moment: the 3MFs fetched at a print's start (archive_download, archive_download_retry)
+# and the ones behind the printer card's objects (routes/printers). They come and go while a backup runs, and a
+# restore has no use for them (upstream Bambuddy 3013e8487).
+ARCHIVE_TEMP = "temp"
 
 
 def copy_tree(source: Path, target: Path, *, exclude: Path | None = None) -> None:
-    """Copy a tree strictly: any change to it while it is copied fails the copy. ``exclude`` names one subtree
-    another phase copies on its own terms -- delegated, never silently ignored."""
+    """Copy a tree strictly: any change to it while it is copied fails the copy. ``exclude`` names the one
+    subtree it does not copy: one another phase copies on its own terms (the library's pictures) or one that
+    holds no data (the archive's downloads in progress) -- named by its caller, never silently skipped."""
     before = inventory(source, exclude=exclude)
     if not before["."][0]:
         raise ValueError(f"Expected a directory: {source}")
@@ -165,6 +170,18 @@ def copy_library(library: Path, library_copy: Path) -> None:
     copy_tree(library, library_copy, exclude=library / THUMBNAILS)
 
 
+def copy_archive(archive: Path, archive_copy: Path) -> None:
+    """The archive, strictly, without its folder of downloads in progress (ARCHIVE_TEMP): a print starting during
+    the backup no longer fails it, and leftovers no longer travel in the ZIP. The folder is made before the first
+    inventory if it is missing (the app makes it on its first download anyway), so its creation mid-copy cannot
+    change the parent. A restore leaves the archive without it; the downloads make it again."""
+    try:
+        (archive / ARCHIVE_TEMP).mkdir(exist_ok=True)  # SEC-PATH-OK: a fixed subtree name under the archive root.
+    except OSError:
+        pass  # a read-only archive: no download can be written into it during the copy either
+    copy_tree(archive, archive_copy, exclude=archive / ARCHIVE_TEMP)
+
+
 def stage_library_thumbnails(library: Path, library_copy: Path) -> None:
     """The library's pictures, last and strictly: the caller holds the library preview publications paused, so
     nothing is published into them meanwhile (Codex A-R5). A library that never had pictures has none to copy."""
@@ -179,6 +196,8 @@ def stage_files(settings, data_dir: Path, staging: Path) -> None:
         if source.exists() or source.is_symlink():
             if name == "library":
                 copy_library(source, target)  # its pictures: stage_library_thumbnails, under the publication pause
+            elif name == "archive":
+                copy_archive(source, target)  # without its downloads in progress
             else:
                 copy_tree(source, target)
         else:

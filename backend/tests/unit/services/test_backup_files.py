@@ -152,6 +152,34 @@ def test_manifest_round_trip_includes_empty_and_custom_directories(tmp_path):
     assert (restored / files.MANIFEST).read_bytes() == (staging / files.MANIFEST).read_bytes()
 
 
+@pytest.mark.parametrize("temp_exists", [True, False])
+def test_archive_downloads_in_progress_stay_out_of_the_backup(tmp_path, monkeypatch, temp_exists):
+    """A print that starts during the backup downloads its 3MF into archive/temp: that neither fails the strict copy
+    nor travels in the ZIP, and a folder named temp deeper in the archive is data like any other."""
+    live, staging = tmp_path / "live", tmp_path / "stage"
+    archive = live / "custom-archive"
+    (archive / "a/temp").mkdir(parents=True)
+    (archive / "a/temp/kept.3mf").write_bytes(b"kept")
+    (archive / "model.3mf").write_bytes(b"model-data")
+    if temp_exists:
+        (archive / "temp/7").mkdir(parents=True)
+        (archive / "temp/7/left-over.3mf").write_bytes(b"partial")
+    staging.mkdir()
+    original = files.copy_file
+
+    def download_meanwhile(source, target):
+        original(source, target)
+        (archive / "temp/8").mkdir(parents=True, exist_ok=True)
+        (archive / "temp/8/starting.3mf").write_bytes(b"new")
+        (archive / "temp/7/left-over.3mf").unlink(missing_ok=True)
+
+    monkeypatch.setattr(files, "copy_file", download_meanwhile)
+    files.stage_files(settings(live), live, staging)
+    assert (staging / "archive/model.3mf").read_bytes() == b"model-data"
+    assert (staging / "archive/a/temp/kept.3mf").read_bytes() == b"kept"
+    assert not (staging / "archive" / files.ARCHIVE_TEMP).exists()
+
+
 @pytest.mark.parametrize("damage", ["changed", "missing", "extra", "missing-directory"])
 def test_manifest_rejects_incomplete_or_changed_files(tmp_path, damage):
     model = tmp_path / "model.3mf"
