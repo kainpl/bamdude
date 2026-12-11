@@ -77,7 +77,13 @@ from backend.app.services.queue_row_basis import row_basis
 from backend.app.services.queue_source_capture import refusal, reusing_sources, swap_request
 from backend.app.services.queue_source_descriptor import source_storage_state
 from backend.app.services.queue_sources import QueueSourceError
-from backend.app.services.queue_times import plate_metadata_cached, plate_metadata_for_row, plate_picture_for_row
+from backend.app.services.queue_times import (
+    filament_badge,
+    filaments_for_row,
+    plate_metadata_cached,
+    plate_metadata_for_row,
+    plate_picture_for_row,
+)
 from backend.app.services.source_io import SourceUnavailable
 from backend.app.services.version_lag import fresh_shares, on_previous_version
 from backend.app.utils.failure_reasons import USER_CANCELLED
@@ -461,6 +467,19 @@ def _enrich_response(item: PrintQueueItem, fresh_shares: frozenset[int] = frozen
                     response.archive_name = name
                 else:
                     response.library_file_name = name
+    # The filament line is the row's OWN plate's, like its time, weight and bed above.
+    # ⚠️ The file-level columns describe the FIRST plate (the parser reads it when no
+    # plate is named), so every plate of a multi-plate file showed plate 1's colour.
+    # A row that names no plate keeps the file's description.
+    plate = item.plate_id or (descriptor.plate_fallback if descriptor is not None else None)
+    if plate is not None:
+        badge = filament_badge(
+            filaments_for_row(
+                archive=item.archive, library_file=item.library_file, plate_id=plate, descriptor=descriptor
+            )
+        )
+        if badge is not None:
+            response.filament_type, response.filament_color = badge
     if item.queue and item.queue.printer:
         printer = item.queue.printer
         response.printer_name = printer.name
