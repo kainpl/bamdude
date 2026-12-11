@@ -510,23 +510,31 @@ async function sendForm<T>(
   return response.json();
 }
 
+/** Extensions the desktop slicers open over the handoff. */
+const SLICER_URL_EXTENSIONS = ['3mf', 'stl', 'step', 'stp'];
+
 /**
  * Sanitize + extension-normalise a filename intended to be served as the
  * tail segment of a slicer-token download URL (``…/dl/<token>/<filename>``).
  *
  * Two reasons:
- * 1. The slicer (BambuStudio / OrcaSlicer) routes the request based on the
- *    final ``.3mf`` extension — extensionless library names (e.g. an STL
- *    or a user-renamed display name) silently fail to open.
+ * 1. The slicer (BambuStudio / OrcaSlicer) picks its loader from the final
+ *    extension, not from the bytes. The name has to end in the file's real
+ *    type: an STL handed over as ``x.stl.3mf`` is read as a 3MF and opens
+ *    empty (upstream #3849). A display name without an extension gets the
+ *    file's type, or ``.3mf`` when the type is not known (upstream #1413).
  * 2. URL path separators and fragment characters in the display name
  *    (``/``, ``\``, ``?``, ``#``) confuse both URL parsing and the
  *    slicer's own filename handling, so strip them out before encoding.
  *
- * Mirrors upstream Bambuddy #1416 / commit feb44a9d.
+ * Mirrors upstream Bambuddy #1416 / commit feb44a9d and #3849 / 38de0d752.
  */
-function buildSlicerUrlFilename(filename: string): string {
+function buildSlicerUrlFilename(filename: string, fileType?: string | null): string {
   const safe = filename.replace(/[/\\?#]/g, '_');
-  return safe.toLowerCase().endsWith('.3mf') ? safe : `${safe}.3mf`;
+  const lower = safe.toLowerCase();
+  const type = (fileType || '').toLowerCase();
+  if (type) return lower.endsWith(`.${type}`) ? safe : `${safe}.${type}`;
+  return SLICER_URL_EXTENSIONS.some((ext) => lower.endsWith(`.${ext}`)) ? safe : `${safe}.3mf`;
 }
 
 /** `&storage=…`, or nothing at all — an omitted storage lets the backend pick
@@ -13653,8 +13661,9 @@ export const api = {
   },
   createArchiveSlicerToken: (archiveId: number) =>
     request<{ token: string }>(`/archives/${archiveId}/slicer-token`, { method: 'POST' }),
+  // An archive's file is always a 3MF, whatever its print name ends in.
   getArchiveSlicerDownloadUrl: (archiveId: number, token: string, filename: string) =>
-    `${API_BASE}/archives/${archiveId}/dl/${token}/${encodeURIComponent(buildSlicerUrlFilename(filename))}`,
+    `${API_BASE}/archives/${archiveId}/dl/${token}/${encodeURIComponent(buildSlicerUrlFilename(filename, '3mf'))}`,
   getArchivePlates: (archiveId: number) =>
     request<ArchivePlatesResponse>(`/archives/${archiveId}/plates`),
   getArchiveFilamentRequirements: (
@@ -17174,8 +17183,8 @@ export const api = {
   getLibraryFileViewMeshUrl: (id: number) => `${API_BASE}/library/files/${id}/view-mesh`,
   createLibrarySlicerToken: (fileId: number) =>
     request<{ token: string }>(`/library/files/${fileId}/slicer-token`, { method: 'POST' }),
-  getLibrarySlicerDownloadUrl: (fileId: number, token: string, filename: string) =>
-    `${API_BASE}/library/files/${fileId}/dl/${token}/${encodeURIComponent(buildSlicerUrlFilename(filename))}`,
+  getLibrarySlicerDownloadUrl: (fileId: number, token: string, filename: string, fileType?: string | null) =>
+    `${API_BASE}/library/files/${fileId}/dl/${token}/${encodeURIComponent(buildSlicerUrlFilename(filename, fileType))}`,
   downloadLibraryFile: async (id: number, filename?: string): Promise<void> => {
     const headers: Record<string, string> = {};
     if (authToken) {

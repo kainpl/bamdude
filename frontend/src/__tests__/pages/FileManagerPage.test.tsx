@@ -1263,8 +1263,9 @@ describe('FileManagerPage', () => {
       await user.click(await screen.findByText('Open in Slicer'));
 
       await waitFor(() => {
+        // The STL keeps its own extension on the way to the slicer (upstream #3849).
         expect(openInSlicer).toHaveBeenCalledWith(
-          expect.stringContaining('/library/files/2/'),
+          expect.stringMatching(/\/library\/files\/2\/dl\/test-token\/bracket\.stl$/),
           'orcaslicer',
         );
       });

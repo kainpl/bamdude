@@ -176,6 +176,52 @@ describe('API Client Auth Header', () => {
   });
 });
 
+describe('Slicer download URLs', () => {
+  // The slicer picks its loader from the URL's last name, not from the bytes.
+  it('keeps an STL or STEP extension instead of adding .3mf (upstream #3849)', () => {
+    expect(api.getLibrarySlicerDownloadUrl(12, 'token-abc', 'bracket.stl', 'stl')).toBe(
+      '/api/v1/library/files/12/dl/token-abc/bracket.stl'
+    );
+    expect(api.getLibrarySlicerDownloadUrl(12, 'token-abc', 'Housing.STEP', 'step')).toBe(
+      '/api/v1/library/files/12/dl/token-abc/Housing.STEP'
+    );
+    // Without a type, a name the slicer can already read is left alone.
+    expect(api.getLibrarySlicerDownloadUrl(12, 'token-abc', 'bracket.stl')).toBe(
+      '/api/v1/library/files/12/dl/token-abc/bracket.stl'
+    );
+  });
+
+  it("gives a display name without an extension the file's own type (upstream #3849)", () => {
+    expect(api.getLibrarySlicerDownloadUrl(12, 'token-abc', 'Bracket v2', 'stl')).toBe(
+      '/api/v1/library/files/12/dl/token-abc/Bracket%20v2.stl'
+    );
+    expect(api.getLibrarySlicerDownloadUrl(12, 'token-abc', 'Statue', '3mf')).toBe(
+      '/api/v1/library/files/12/dl/token-abc/Statue.3mf'
+    );
+    // No type and no extension: a 3MF, as before (upstream #1413).
+    expect(api.getLibrarySlicerDownloadUrl(12, 'token-abc', 'Statue')).toBe(
+      '/api/v1/library/files/12/dl/token-abc/Statue.3mf'
+    );
+  });
+
+  it('still strips path and fragment characters from the name', () => {
+    expect(api.getLibrarySlicerDownloadUrl(12, 'token-abc', 'folder/model?bad#name', 'stl')).toBe(
+      '/api/v1/library/files/12/dl/token-abc/folder_model_bad_name.stl'
+    );
+  });
+
+  it("hands an archive over as a 3MF, whatever its print name ends in", () => {
+    // An archive's file is always the printed 3MF; a print named after its
+    // STL must not reach the slicer as one.
+    expect(api.getArchiveSlicerDownloadUrl(7, 'token-abc', 'bracket.stl')).toBe(
+      '/api/v1/archives/7/dl/token-abc/bracket.stl.3mf'
+    );
+    expect(api.getArchiveSlicerDownloadUrl(7, 'token-abc', 'Benchy.3mf')).toBe(
+      '/api/v1/archives/7/dl/token-abc/Benchy.3mf'
+    );
+  });
+});
+
 describe('FormData requests include auth header', () => {
   it('uploadProjectAttachment includes Authorization header', async () => {
     // Mock fetch directly for FormData requests (MSW can be flaky with

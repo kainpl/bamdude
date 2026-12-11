@@ -507,6 +507,9 @@ describe('ModelViewerModal', () => {
     });
 
     it('promotes OrcaSlicer for an STL when Bambu Studio is preferred (upstream e2493132)', async () => {
+      server.use(
+        http.post('/api/v1/library/files/:id/slicer-token', () => HttpResponse.json({ token: 'tok' })),
+      );
       // Bambu Studio refuses anything but .3mf over its link handler; OrcaSlicer
       // does not. The file can open — just not in the preferred slicer.
       render(
@@ -523,6 +526,27 @@ describe('ModelViewerModal', () => {
       expect(screen.queryByRole('button', { name: 'More slicer options' })).not.toBeInTheDocument();
       fireEvent.click(primary);
       await waitFor(() => expect(openInSlicer).toHaveBeenCalledWith(expect.any(String), 'orcaslicer'));
+      // The slicer picks its loader from the URL's name: an STL must not be
+      // handed over as Model.stl.3mf (upstream #3849).
+      expect(vi.mocked(openInSlicer).mock.calls[0][0]).toMatch(/\/dl\/tok\/Model\.stl$/);
+    });
+
+    it('hands an STL whose display name has no extension over as .stl (upstream #3849)', async () => {
+      server.use(
+        http.post('/api/v1/library/files/:id/slicer-token', () => HttpResponse.json({ token: 'tok' })),
+      );
+      render(
+        <ModelViewerModal
+          libraryFileId={1}
+          title="Bracket v2"
+          fileType="stl"
+          onClose={mockOnClose}
+        />
+      );
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Open in OrcaSlicer' }));
+      await waitFor(() => expect(openInSlicer).toHaveBeenCalled());
+      expect(vi.mocked(openInSlicer).mock.calls[0][0]).toMatch(/\/dl\/tok\/Bracket%20v2\.stl$/);
     });
 
     it('shows a STEP file through its view mesh, never the original', async () => {
