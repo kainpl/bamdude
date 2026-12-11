@@ -61,18 +61,20 @@ def _utcnow() -> datetime:
 
 
 async def _with_badges(db: AsyncSession, links) -> list[ExternalLinkResponse]:
-    """The links as the sidebar reads them: each with the count its app still reports."""
+    """The links as the sidebar reads them: each with the count its app still reports, and its level."""
     fresh_since = _utcnow() - BADGE_FRESH_FOR
     badges = {
-        badge.link_id: badge.count
+        badge.link_id: badge
         for badge in (await db.execute(select(ExternalLinkBadge).where(ExternalLinkBadge.updated_at >= fresh_since)))
         .scalars()
         .all()
     }
-    return [
-        ExternalLinkResponse.model_validate(link).model_copy(update={"badge_count": badges.get(link.id)})
-        for link in links
-    ]
+    out = []
+    for link in links:
+        badge = badges.get(link.id)
+        update_ = {"badge_count": badge.count, "badge_level": badge.level} if badge else {}
+        out.append(ExternalLinkResponse.model_validate(link).model_copy(update=update_))
+    return out
 
 
 @router.get("/", response_model=list[ExternalLinkResponse])
@@ -97,8 +99,9 @@ async def set_external_link_badge(
     (``can_send_notifications``) whose owner may manage notifications — the door external
     app messages use. Every link with the same address (scheme, host, port, path) gets
     the count; none → 404. The count shows while the app keeps reporting it
-    (``BADGE_FRESH_FOR``). The key reads and changes nothing else: neither the links nor
-    their names.
+    (``BADGE_FRESH_FOR``). Beside upstream's ``url`` and ``count`` the app may name the
+    count's ``level`` (info / warning / error, default info) – the sidebar colours it by
+    that. The key reads and changes nothing else: neither the links nor their names.
     """
     wanted = same_place(data.url)
     links = [
@@ -108,7 +111,7 @@ async def set_external_link_badge(
         raise HTTPException(status_code=404, detail="No sidebar link points at this address")
     now = _utcnow()
     for link in links:
-        values = {"count": data.count, "updated_at": now}
+        values = {"count": data.count, "level": data.level, "updated_at": now}
         changed = await db.execute(
             update(ExternalLinkBadge).where(ExternalLinkBadge.link_id == link.id).values(**values)
         )

@@ -5,9 +5,9 @@
  * minimum), each by its own read. Neither summary is asked while the farm keeps no journal.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render } from '../utils';
+import { findByHint, render } from '../utils';
 import { Layout } from '../../components/Layout';
 import { server } from '../mocks/server';
 
@@ -95,6 +95,62 @@ describe('the Maintenance entry and its second level', () => {
     await waitFor(() => expect(spareParts).toHaveTextContent('3'));
   });
 
+  it('its children’s counts ask for attention – both are yellow', async () => {
+    asUser(['maintenance:read', 'spare_parts:read']);
+    extendedMaintenance(true);
+    render(<Layout />);
+
+    const records = await findByHint('Closed downtime records without a cause');
+    expect(records).toHaveTextContent('4');
+    expect(records).toHaveClass('bg-yellow-500/20');
+    const parts = await findByHint('Spare parts below the minimum');
+    expect(parts).toHaveTextContent('3');
+    expect(parts).toHaveClass('bg-yellow-500/20');
+  });
+
+  it('the overview counts the tasks to do – yellow while none is overdue, as the dot', async () => {
+    asUser(['maintenance:read']);
+    extendedMaintenance(true);
+    server.use(
+      http.get('/api/v1/maintenance/summary', () =>
+        HttpResponse.json({ total_due: 0, total_warning: 2, printers_with_issues: [] }),
+      ),
+    );
+    render(<Layout />);
+
+    const count = await findByHint('Maintenance tasks needing attention: 2 (due soon – 2)');
+    expect(count).toHaveTextContent('2');
+    expect(count).toHaveClass('bg-yellow-500/20');
+    expect(count.closest('a')).toHaveAttribute('href', '/maintenance');
+    expect(await screen.findByTestId('nav-attention-maintenance')).toHaveClass('bg-yellow-500');
+  });
+
+  it('one overdue task turns the overview’s count red, as the dot', async () => {
+    asUser(['maintenance:read']);
+    extendedMaintenance(true);
+    server.use(
+      http.get('/api/v1/maintenance/summary', () =>
+        HttpResponse.json({ total_due: 1, total_warning: 2, printers_with_issues: [] }),
+      ),
+    );
+    render(<Layout />);
+
+    const count = await findByHint('Maintenance tasks needing attention: 3 (overdue – 1, due soon – 2)');
+    expect(count).toHaveTextContent('3');
+    expect(count).toHaveClass('bg-red-500/20');
+    expect(await screen.findByTestId('nav-attention-maintenance')).toHaveClass('bg-red-500');
+  });
+
+  it('with nothing due the overview carries no count', async () => {
+    asUser(['maintenance:read']);
+    extendedMaintenance(true);
+    render(<Layout />);
+
+    const journal = await screen.findByRole('link', { name: /^Downtime and repairs/ });
+    await waitFor(() => expect(journal).toHaveTextContent('4'));
+    expect(screen.getByRole('link', { name: /^Overview/ }).querySelector('[data-nav-mark]')).toBeNull();
+  });
+
   it('switched on, the entry keeps its tasks-due dot', async () => {
     asUser(['maintenance:read']);
     extendedMaintenance(true);
@@ -106,7 +162,72 @@ describe('the Maintenance entry and its second level', () => {
     render(<Layout />);
 
     await screen.findByRole('link', { name: /^Downtime and repairs/ });
-    expect(await screen.findByTestId('nav-attention-maintenance')).toHaveClass('bg-red-500');
+    const dot = await screen.findByTestId('nav-attention-maintenance');
+    expect(dot).toHaveClass('bg-red-500');
+    // On the icon's corner, as the queue's and the printers' dots.
+    expect(dot.closest('[data-nav-icon]')).not.toBeNull();
+    expect(dot).toHaveAttribute('data-hint', 'Maintenance overdue');
+  });
+
+  it('folded, only the tasks dot on the icon stays – its children’s counts leave no dot', async () => {
+    localStorage.setItem('sidebarNavOpen', JSON.stringify({ maintenance: false }));
+    asUser(['maintenance:read', 'spare_parts:read']);
+    extendedMaintenance(true);
+    server.use(
+      http.get('/api/v1/maintenance/summary', () =>
+        HttpResponse.json({ total_due: 0, total_warning: 1, printers_with_issues: [] }),
+      ),
+    );
+    render(<Layout />);
+
+    const toggle = await screen.findByRole('button', { name: 'Maintenance' });
+    // Open it once to see the counts arrive, then fold it again.
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.getByRole('link', { name: /^Downtime and repairs/ })).toHaveTextContent('4'));
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('link', { name: /^Downtime and repairs/ })).not.toBeInTheDocument();
+
+    const dot = await screen.findByTestId('nav-attention-maintenance');
+    expect(dot).toHaveClass('bg-yellow-500');
+    expect(dot.closest('[data-nav-icon]')).not.toBeNull();
+    expect(Array.from(toggle.querySelectorAll('[data-nav-mark]'))).toEqual([dot]);
+  });
+
+  it('switched off, the single link carries its dot on the icon too', async () => {
+    asUser(['maintenance:read']);
+    extendedMaintenance(false);
+    server.use(
+      http.get('/api/v1/maintenance/summary', () =>
+        HttpResponse.json({ total_due: 0, total_warning: 3, printers_with_issues: [] }),
+      ),
+    );
+    render(<Layout />);
+
+    const dot = await screen.findByTestId('nav-attention-maintenance');
+    expect(dot).toHaveClass('bg-yellow-500');
+    expect(dot.closest('[data-nav-icon]')).not.toBeNull();
+    expect(dot).toHaveAttribute('data-hint', 'Maintenance due soon');
+  });
+
+  it('its wrench faces the other way – on the single link and on the section; the dot is not mirrored with it', async () => {
+    asUser(['maintenance:read']);
+    server.use(
+      http.get('/api/v1/maintenance/summary', () =>
+        HttpResponse.json({ total_due: 1, total_warning: 0, printers_with_issues: [] }),
+      ),
+    );
+    extendedMaintenance(false);
+    const single = render(<Layout />);
+    const link = await screen.findByRole('link', { name: /^Maintenance/ });
+    expect(link.querySelector('[data-nav-icon] svg')).toHaveClass('-scale-x-100');
+    const dot = await screen.findByTestId('nav-attention-maintenance');
+    expect(dot.closest('.-scale-x-100')).toBeNull();
+    single.unmount();
+
+    extendedMaintenance(true);
+    render(<Layout />);
+    const toggle = await screen.findByRole('button', { name: 'Maintenance' });
+    expect(toggle.querySelector('[data-nav-icon] svg')).toHaveClass('-scale-x-100');
   });
 
   it('without the catalog read there is no catalog entry', async () => {

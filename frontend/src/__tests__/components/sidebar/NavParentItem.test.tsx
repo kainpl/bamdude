@@ -46,12 +46,32 @@ describe('NavParentItem · expanded', () => {
     expect(screen.getByRole('button', { name: 'Projects' })).toHaveAttribute('data-inside', 'true');
   });
 
-  it('with the children folded, an inside parent carries the accent and a badge shows as a dot', () => {
+  it('with the children folded, an inside parent carries the accent and no mark for their counts', () => {
     localStorage.setItem('sidebarNavOpen', JSON.stringify({ projects: false }));
     mountParent({ path: '/stock', badges: { activeOrders: 4 } });
     const toggle = screen.getByRole('button', { name: 'Projects' });
     expect(toggle).toHaveClass('bg-bambu-green');
-    expect(within(toggle).getByTestId('nav-dot-projects')).toBeInTheDocument();
+    // The counts belong to the children: out of sight with them, never a dot on the parent.
+    expect(toggle.querySelector('[data-nav-mark]')).toBeNull();
+  });
+
+  it('its fold chevron is pressed to the row’s right edge, on the children’s counts’ line', () => {
+    mountParent({ badges: { activeOrders: 2 } });
+    const toggle = screen.getByRole('button', { name: 'Projects' });
+    // The same right padding as a child row (px-3), and nothing after the chevron.
+    expect(toggle).toHaveClass('pr-3');
+    expect(toggle).not.toHaveClass('pr-9');
+    expect(toggle.lastElementChild?.tagName.toLowerCase()).toBe('svg');
+    // Half the usual gap before it, so a long name («Обслуговування») fits whole.
+    expect(toggle.lastElementChild).toHaveClass('-ml-1.5');
+  });
+
+  it('folded, nothing stands between its name and the chevron', () => {
+    localStorage.setItem('sidebarNavOpen', JSON.stringify({ projects: false }));
+    mountParent({ badges: { activeOrders: 4 } });
+    const toggle = screen.getByRole('button', { name: 'Projects' });
+    const name = within(toggle).getByText('Projects');
+    expect(name.nextElementSibling).toBe(toggle.lastElementChild);
   });
 
   it('shows the count beside its child, hides a zero', () => {
@@ -63,9 +83,13 @@ describe('NavParentItem · expanded', () => {
     expect(queryByHint('Active orders')).not.toBeInTheDocument();
   });
 
-  it('caps the badge at 99+', () => {
-    mountParent({ badges: { activeOrders: 150 } });
-    expect(getByHint('Active orders')).toHaveTextContent('99+');
+  it('shows the whole count, kept at the row’s right edge so a longer one grows toward the name', () => {
+    mountParent({ badges: { activeOrders: 12345 } });
+    const pill = getByHint('Active orders');
+    expect(pill).toHaveTextContent(/^12345$/);
+    // The name gives way (it truncates), the pill is the row's last item: its right edge stays put.
+    expect(pill.nextElementSibling).toBeNull();
+    expect(pill.previousElementSibling).toHaveClass('min-w-0', 'truncate');
   });
 });
 
@@ -127,10 +151,12 @@ describe('NavParentItem · rail flyout', () => {
     expect(seen).toHaveBeenCalledTimes(1); // not stopped — the modal stack and page shortcuts still get it
   });
 
-  it('lights the icon when inside the section and shows the dot for a count', () => {
+  it('lights the icon when inside the section; its counts stay in the flyout', () => {
     mountParent({ expanded: false, path: '/customers/3', badges: { activeOrders: 2 } });
     expect(icon()).toHaveClass('bg-bambu-green');
-    expect(within(icon()).getByTestId('nav-dot-projects')).toBeInTheDocument();
+    expect(icon().querySelector('[data-nav-mark]')).toBeNull();
+    fireEvent.click(icon());
+    expect(within(flyout()!).getByRole('link', { name: /^Orders/ })).toHaveTextContent('2');
   });
 });
 

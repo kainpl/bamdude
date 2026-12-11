@@ -110,6 +110,28 @@ async def unread_count(db: AsyncSession, user_id: int) -> int:
     return int((await db.execute(stmt)).scalar_one())
 
 
+@dataclass(frozen=True)
+class UnreadSummary:
+    total: int
+    warning: int
+    error: int
+
+
+async def unread_summary(db: AsyncSession, user_id: int) -> UnreadSummary:
+    """The user's unread total and, of it, the warnings and the errors – one grouped query."""
+    stmt = (
+        select(UserNotification.severity, func.count())
+        .where(UserNotification.user_id == user_id, UserNotification.read_at.is_(None))
+        .group_by(UserNotification.severity)
+    )
+    by_severity = {severity: int(total) for severity, total in (await db.execute(stmt)).all()}
+    return UnreadSummary(
+        total=sum(by_severity.values()),
+        warning=by_severity.get("warning", 0),
+        error=by_severity.get("error", 0),
+    )
+
+
 async def _unread_counts(db: AsyncSession, user_ids: list[int]) -> dict[int, int]:
     """Unread totals for several users in ONE round trip — ``deliver``'s fan-out.
 

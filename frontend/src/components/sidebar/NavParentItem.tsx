@@ -7,36 +7,35 @@ import { ChevronDown, ChevronUp, GripVertical } from 'lucide-react';
 import { useHoverIntent } from '../../hooks/useHoverIntent';
 import { useNavOpenState } from '../../hooks/useNavOpenState';
 import { useIsAnyModalOpen } from '../modalStack';
-import { activeChildId, type NavBadgeKind, type NavChild } from './navChildren';
+import { activeChildId, NAV_BADGE_TONE, type NavBadgeKind, type NavBadges, type NavChild } from './navChildren';
+import { NavPill } from './NavMarks';
 
 export interface NavParentItemProps {
   item: { id: string; icon: ComponentType<{ className?: string }>; labelKey: string; children: readonly NavChild[] };
   /** The sidebar shows text (expanded, or the compact drawer); false = the icon rail. */
   expanded: boolean;
   showGrip: boolean;
-  badges: Partial<Record<NavBadgeKind, number>>;
+  badges: NavBadges;
   /** Drag handlers and the drop-indicator class from Layout — the parent drags as one entry. */
   liProps: LiHTMLAttributes<HTMLLIElement>;
-  /** The parent's own state dot (Maintenance: tasks due); shown open or folded, before the count dot. */
+  /**
+   * The parent's own state dot (Maintenance: tasks due), placed on the icon's corner; shown open or folded.
+   * The children's counts never reach the parent: folded or on the rail, they wait with the children.
+   */
   attention?: ReactNode;
 }
 
 /** The flyout's distance from the window edge when it has to be pushed up. */
 const FLYOUT_EDGE_GAP = 8;
 
-function NavCount({ kind, count, onAccent }: { kind: NavBadgeKind; count: number; onAccent: boolean }) {
+function NavCount({ kind, badges, onAccent }: { kind: NavBadgeKind; badges: NavBadges; onAccent: boolean }) {
   const { t } = useTranslation();
-  if (count <= 0) return null;
-  return (
-    <span
-      data-hint={t(`nav.badge.${kind}`)}
-      className={`min-w-[22px] h-5 px-1.5 inline-flex items-center justify-center rounded-md text-[11px] font-bold tabular-nums ${
-        onAccent ? 'bg-white/20 text-white' : 'bg-bambu-green/20 text-bambu-green'
-      }`}
-    >
-      {count > 99 ? '99+' : count}
-    </span>
-  );
+  // The overview's count brings its own colour and hint; every other kind is coloured by its kind.
+  const mark = kind === 'maintenanceTasks'
+    ? badges.maintenanceTasks
+    : { count: badges[kind] ?? 0, tone: NAV_BADGE_TONE[kind], hint: t(`nav.badge.${kind}`) };
+  if (!mark || mark.count <= 0) return null;
+  return <NavPill value={mark.count} tone={mark.tone} onAccent={onAccent} hint={mark.hint} testId={`nav-count-${kind}`} />;
 }
 
 /** The children as links; `onNavigate` lets the flyout close itself. */
@@ -48,7 +47,7 @@ export function NavChildLinks({
 }: {
   entries: readonly NavChild[];
   activeId: string | null;
-  badges: Partial<Record<NavBadgeKind, number>>;
+  badges: NavBadges;
   onNavigate?: () => void;
 }) {
   const { t } = useTranslation();
@@ -67,8 +66,8 @@ export function NavChildLinks({
                 active ? 'bg-bambu-green text-white' : 'text-bambu-gray-light hover:bg-bambu-dark-tertiary hover:text-white'
               }`}
             >
-              <span>{t(child.labelKey)}</span>
-              {child.badge && <NavCount kind={child.badge} count={badges[child.badge] ?? 0} onAccent={active} />}
+              <span className="min-w-0 truncate">{t(child.labelKey)}</span>
+              {child.badge && <NavCount kind={child.badge} badges={badges} onAccent={active} />}
             </Link>
           </li>
         );
@@ -96,16 +95,12 @@ function RailParent({
   badges,
   liProps,
   activeId,
-  hasCount,
-  dot,
   attention,
 }: {
   item: NavParentItemProps['item'];
   badges: NavParentItemProps['badges'];
   liProps: NavParentItemProps['liProps'];
   activeId: string | null;
-  hasCount: boolean;
-  dot: ReactNode;
   attention?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -222,15 +217,15 @@ function RailParent({
         onKeyUp={(e) => {
           if (e.key === ' ') e.preventDefault();
         }}
-        className={`relative w-full flex items-center justify-center pl-2 pr-5 py-1.5 rounded-lg transition-colors ${
+        className={`relative w-full flex items-center justify-center px-2 py-1.5 rounded-lg transition-colors ${
           inside ? 'bg-bambu-green text-white' : 'text-bambu-gray-light hover:bg-bambu-dark-tertiary hover:text-white'
         }`}
       >
-        <span className="relative">
+        {/* Centred, as every entry on the rail: the icons stand in one column. */}
+        <span className="relative" data-nav-icon>
           <Icon className="w-5 h-5 flex-shrink-0" />
-
+          {attention}
         </span>
-        <span className="absolute right-1 top-1/2 -translate-y-1/2 flex w-2.5 justify-center" data-nav-attention-slot>{attention ?? (hasCount && dot)}</span>
       </button>
       {open &&
         createPortal(
@@ -289,15 +284,7 @@ export function NavParentItem({ item, expanded, showGrip, badges, liProps, atten
   const [open, setOpen] = useNavOpenState(item.id);
   const activeId = activeChildId(item.children, pathname);
   const inside = activeId !== null;
-  const hasCount = item.children.some((child) => child.badge && (badges[child.badge] ?? 0) > 0);
   const Icon = item.icon;
-  const dot: ReactNode = (
-    <span
-      data-testid={`nav-dot-${item.id}`}
-      role="img" aria-label={t(item.labelKey)} data-hint={t(item.labelKey)}
-      className="w-2.5 h-2.5 bg-bambu-green rounded-full"
-    />
-  );
 
   if (!expanded) {
     return (
@@ -306,8 +293,6 @@ export function NavParentItem({ item, expanded, showGrip, badges, liProps, atten
         badges={badges}
         liProps={liProps}
         activeId={activeId}
-        hasCount={hasCount}
-        dot={dot}
         attention={attention}
       />
     );
@@ -322,7 +307,7 @@ export function NavParentItem({ item, expanded, showGrip, badges, liProps, atten
         aria-label={t(item.labelKey)}
         aria-expanded={open}
         data-inside={inside}
-        className={`relative w-full flex items-center gap-3 pl-4 pr-9 py-1.5 rounded-lg transition-colors group ${
+        className={`relative w-full flex items-center gap-3 pl-4 pr-3 py-1.5 rounded-lg transition-colors group ${
           folded && inside
             ? 'bg-bambu-green text-white'
             : inside
@@ -333,13 +318,16 @@ export function NavParentItem({ item, expanded, showGrip, badges, liProps, atten
         {showGrip && (
           <GripVertical className="w-4 h-4 flex-shrink-0 opacity-0 group-hover:opacity-50 cursor-grab active:cursor-grabbing -ml-1" />
         )}
-        <span className="relative">
+        <span className="relative" data-nav-icon>
           <Icon className="w-5 h-5 flex-shrink-0" />
-
+          {attention}
         </span>
         <span className="min-w-0 flex-1 truncate text-left">{t(item.labelKey)}</span>
-        {open ? <ChevronUp className="w-4 h-4 shrink-0" aria-hidden /> : <ChevronDown className="w-4 h-4 shrink-0" aria-hidden />}
-        <span className="absolute right-1 top-1/2 -translate-y-1/2 flex w-2.5 justify-center" data-nav-attention-slot>{attention ?? (folded && hasCount && dot)}</span>
+        {/* The chevron is pressed to the right edge, on the line of the children's counts, with half
+            the row's gap before it, so a long name («Обслуговування») fits whole. */}
+        {open
+          ? <ChevronUp className="w-4 h-4 shrink-0 -ml-1.5" aria-hidden />
+          : <ChevronDown className="w-4 h-4 shrink-0 -ml-1.5" aria-hidden />}
       </button>
       {open && (
         <ul className="mt-1 mb-0.5 ml-[1.6rem] pl-3 border-l border-dashed border-bambu-gray/40 space-y-0.5">

@@ -1,8 +1,7 @@
-import { useState } from 'react';
 import { Download } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useToast } from '../contexts/ToastContext';
-import { useInstallPrompt } from '../hooks/useInstallPrompt';
+import { forgetInstallPrompt, useInstallPrompt } from '../hooks/useInstallPrompt';
 
 /**
  * Sidebar-footer button that installs BamDude as a PWA.
@@ -14,16 +13,15 @@ import { useInstallPrompt } from '../hooks/useInstallPrompt';
  * no pending prompt - already installed, unsupported browser, or iOS Safari
  * (which has no programmatic install at all).
  *
- * The capture itself lives in `useInstallPrompt` because the sidebar asks the
+ * The capture itself lives in `/sw-register.js` and `useInstallPrompt` because the sidebar asks the
  * same question when laying out its icon rows.
  */
 export function InstallAppButton() {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const promptEvent = useInstallPrompt();
-  const [used, setUsed] = useState(false);
 
-  if (!promptEvent || used) {
+  if (!promptEvent) {
     return null;
   }
 
@@ -32,7 +30,7 @@ export function InstallAppButton() {
     const { outcome } = await promptEvent.userChoice;
     // A captured prompt can only be used once; hide either way until the
     // browser fires a fresh beforeinstallprompt.
-    setUsed(true);
+    forgetInstallPrompt();
     if (outcome === 'accepted') {
       showToast(t('nav.installAppSuccess'), 'success');
     }

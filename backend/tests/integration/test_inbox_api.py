@@ -59,7 +59,33 @@ async def test_list_shows_only_my_rows_newest_first_with_unread_count(async_clie
     assert body["items"][0]["group"] == "print" and body["items"][0]["severity"] == "error"
 
     r = await async_client.get("/api/v1/inbox/unread-count")
-    assert r.json() == {"unread_count": 1}
+    assert r.json() == {"unread_count": 1, "unread_warning": 0, "unread_error": 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_unread_count_names_its_warnings_and_errors(async_client, db_session):
+    # The sidebar colours its count by the worst unread severity: it needs how many of the
+    # unread are errors and how many warnings – of this user's unread rows only.
+    me = await _admin_id(db_session)
+    other = await _other_user(db_session)
+    db_session.add_all(
+        [
+            _row(me, "e1"),
+            _row(me, "e2"),
+            _row(me, "w1", severity="warning", event_type="print_paused"),
+            _row(me, "i1", severity="info", event_type="print_complete"),
+            _row(me, "e-read", read=True),
+            _row(me, "w-read", severity="warning", event_type="print_paused", read=True),
+            _row(other.id, "theirs-e"),
+            _row(other.id, "theirs-w", severity="warning", event_type="print_paused"),
+        ]
+    )
+    await db_session.commit()
+
+    r = await async_client.get("/api/v1/inbox/unread-count")
+    assert r.status_code == 200
+    assert r.json() == {"unread_count": 4, "unread_warning": 1, "unread_error": 2}
 
 
 @pytest.mark.asyncio
@@ -138,7 +164,11 @@ async def test_read_read_all_delete_and_clear_are_mine_only(async_client, db_ses
 
     r = await async_client.post("/api/v1/inbox/read-all", params={"severity": "warning"})
     assert r.json() == {"updated": 1}
-    assert (await async_client.get("/api/v1/inbox/unread-count")).json() == {"unread_count": 0}
+    assert (await async_client.get("/api/v1/inbox/unread-count")).json() == {
+        "unread_count": 0,
+        "unread_warning": 0,
+        "unread_error": 0,
+    }
     db_session.expire_all()
     theirs_warn_read_at = (
         await db_session.execute(select(UserNotification.read_at).where(UserNotification.id == theirs_warn_id))

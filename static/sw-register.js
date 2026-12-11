@@ -1,5 +1,27 @@
-// Registers the BamDude PWA service worker. Lives as a real JS file so the
-// strict `script-src 'self'` CSP covers it without `'unsafe-inline'`.
+// Registers the BamDude PWA service worker and catches the browser's offer to
+// install the app. Lives as a real JS file so the strict `script-src 'self'`
+// CSP covers it without `'unsafe-inline'`.
+//
+// The install offer (`beforeinstallprompt`) comes once per page load, as soon
+// as the browser finds the site installable – often before the app has drawn
+// the sidebar whose Install button would use it, after a reload above all; a
+// listener in the app then never hears it. This classic script runs before
+// the app's module, so the offer is held on `window.__bamdudeInstallPrompt`
+// and a change is announced as `bamdude:install-prompt`; the app reads both
+// in hooks/useInstallPrompt.ts.
+(() => {
+  const hold = (event) => {
+    window.__bamdudeInstallPrompt = event;
+    window.dispatchEvent(new Event('bamdude:install-prompt'));
+  };
+  window.addEventListener('beforeinstallprompt', (event) => {
+    // Chrome's own mini-infobar stays away: the sidebar's button is the one way in.
+    event.preventDefault();
+    hold(event);
+  });
+  window.addEventListener('appinstalled', () => hold(null));
+})();
+
 //
 // `register('/sw.js')` (absolute) — paired with the default Vite base ('/')
 // in vite.config.ts so deep-route initial loads resolve assets against the

@@ -25,7 +25,7 @@ import { useWorkshopBadges } from '../hooks/useWorkshopBadges';
 import { useDowntimeSummary } from '../hooks/useDowntimeSummary';
 import { useSparePartsSummary } from '../hooks/useSparePartsSummary';
 import { NavParentItem } from './sidebar/NavParentItem';
-import type { NavChild } from './sidebar/navChildren';
+import { levelTone, type NavBadges, type NavChild, type NavCountMark } from './sidebar/navChildren';
 import { UnknownSpoolModal } from './UnknownSpoolModal';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -37,6 +37,7 @@ import { Button } from './Button';
 import { BugReportBubble } from './BugReportBubble';
 import { isAnyModalOpen } from './modalStack';
 import { Modal } from './Modal';
+import { NavDot, NavPill, type NavDotTone } from './sidebar/NavMarks';
 import { EmbeddedCameraProvider } from '../contexts/EmbeddedCameraContext';
 
 
@@ -60,6 +61,12 @@ interface NavItem {
   // Sub-entries under a toggle (expanded) or in a flyout (icon rail). The item
   // keeps its own `to` and id — start page, number keys and the saved order read those.
   children?: NavChild[];
+}
+
+// Maintenance's wrench, mirrored about its vertical axis: its head faces the other way from Lucide's.
+// Only the glyph turns – the state dot beside it, in the icon's wrapper, keeps its corner.
+function MaintenanceIcon({ className = '' }: { className?: string }) {
+  return <Wrench className={`${className} -scale-x-100`} />;
 }
 
 // Default-order list defines both the order AND the group structure. Every
@@ -87,7 +94,7 @@ export const defaultNavItems: NavItem[] = [
   { id: 'profiles', to: '/profiles', icon: Cloud, labelKey: 'nav.profiles', group: 'resources' },
   // Care — long-term printer health
   // With «Extended maintenance» on it gains MAINTENANCE_CHILDREN (same id and `to`); off, one link.
-  { id: 'maintenance', to: '/maintenance', icon: Wrench, labelKey: 'nav.maintenance', group: 'care' },
+  { id: 'maintenance', to: '/maintenance', icon: MaintenanceIcon, labelKey: 'nav.maintenance', group: 'care' },
   { id: 'firmware', to: '/firmware', icon: Cpu, labelKey: 'nav.firmware', group: 'care' },
   // System — account-level configuration
   { id: 'notifications', to: '/notifications', icon: Bell, labelKey: 'nav.notifications', group: 'system' },
@@ -97,19 +104,35 @@ export const defaultNavItems: NavItem[] = [
 
 // Maintenance's second level while the farm keeps the downtime journal (spec maintenance-downtime §4).
 const MAINTENANCE_CHILDREN: NavChild[] = [
-  { id: 'overview', to: '/maintenance', labelKey: 'nav.maintenanceOverview', match: /^\/maintenance\/?$/ },
+  { id: 'overview', to: '/maintenance', labelKey: 'nav.maintenanceOverview', match: /^\/maintenance\/?$/, badge: 'maintenanceTasks' },
   { id: 'downtime', to: '/maintenance/downtime', labelKey: 'nav.downtime', match: /^\/maintenance\/downtime(\/|$)/, badge: 'recordsWithoutCause', permission: 'maintenance:read' },
   { id: 'spareParts', to: '/maintenance/spare-parts', labelKey: 'nav.spareParts', match: /^\/maintenance\/spare-parts(\/|$)/, badge: 'sparePartsBelowMin', permission: 'spare_parts:read' },
 ];
 
-// The state dot a sidebar entry carries at its right edge (the queue, Maintenance, Printers).
-function NavAttentionDot({ id, severity, title, stale }: { id: string; severity: 'error' | 'paused'; title: string; stale: boolean }) {
+// A count on a sidebar row: its number (or «!»), its colour and what its hint says.
+type CountMark = { value: number | '!'; tone: NavDotTone; hint: string };
+
+// The compact header's bell keeps its round badge; its colour is the sidebar count's.
+const BELL_TONE: Record<NavDotTone, string> = {
+  red: 'bg-red-500 text-white',
+  yellow: 'bg-yellow-500 text-black',
+  green: 'bg-bambu-green text-white',
+};
+
+// The state dot a sidebar entry carries on its icon's top-right corner (Printers: a plate waits to be
+// cleared; the queue; Maintenance) – the same in the open panel and on the icon rail. A sidebar
+// count never reaches the rail: whoever wants the number opens the panel.
+function NavAttentionDot({ id, severity, title, stale }: {
+  id: string; severity: 'error' | 'paused'; title: string; stale: boolean;
+}) {
   const { t } = useTranslation();
   return (
-    <span
-      data-testid={`nav-attention-${id}`} role="img" aria-label={title}
-      data-hint={`${title}${stale ? ` · ${t('queueOperator.stale')}` : ''}`}
-      className={`block h-2.5 w-2.5 rounded-full ${severity === 'error' ? 'bg-red-500' : 'bg-yellow-500'}`} />
+    <NavDot
+      tone={severity === 'error' ? 'red' : 'yellow'}
+      hint={`${title}${stale ? ` · ${t('queueOperator.stale')}` : ''}`}
+      testId={`nav-attention-${id}`}
+      className="absolute -top-0.5 -right-0.5"
+    />
   );
 }
 
@@ -381,10 +404,38 @@ export function Layout() {
     : (queueSummary?.pending_count ?? 0) + (autoQueueSummary?.pending_count ?? 0);
   // Stopped AutoQueue jobs leave the pending count; they light the queue's red dot instead, so they are not missed.
   const autoQueueFailed = autoQueueSummary?.failed_count ?? 0;
+  // The queue's count mark: green with the waiting jobs, yellow «!» when a count could not be read.
+  const queuePendingParts = [
+    canReadQueue ? t('nav.badge.queuePrinters', { count: queueSummary?.pending_count ?? 0 }) : null,
+    canReadAutoQueue ? t('nav.badge.queueAuto', { count: autoQueueSummary?.pending_count ?? 0 }) : null,
+  ].filter(Boolean);
+  const queueCountMark: CountMark | null = queueBadgeUnavailable
+    ? { value: '!', tone: 'yellow', hint: t('queue.summaryUnavailable') }
+    : (pendingQueueCount ?? 0) > 0
+      ? {
+        value: pendingQueueCount ?? 0,
+        tone: 'green',
+        hint: `${t('nav.badge.queuePending', { count: pendingQueueCount ?? 0 })}${queuePendingParts.length ? ` (${queuePendingParts.join(', ')})` : ''}`,
+      }
+      : null;
 
   // The inbox belongs to whoever holds the permission; with auth off nothing is gated.
   const inboxVisible = !authEnabled || hasPermission('notifications:inbox');
-  const { data: unreadCount = 0 } = useInboxUnreadCount(inboxVisible);
+  const { data: unread } = useInboxUnreadCount(inboxVisible);
+  const unreadCount = unread?.count ?? 0;
+  // Notifications' count, coloured by the worst unread: red with an error, yellow with a warning,
+  // green otherwise; nothing once all is read.
+  const inboxUnreadParts = [
+    unread?.error ? t('nav.badge.inboxErrors', { count: unread.error }) : null,
+    unread?.warning ? t('nav.badge.inboxWarnings', { count: unread.warning }) : null,
+  ].filter(Boolean);
+  const inboxMark: CountMark | null = unreadCount > 0
+    ? {
+      value: unreadCount,
+      tone: levelTone({ error: !!unread?.error, warning: !!unread?.warning }),
+      hint: `${t('nav.badge.inboxUnread', { count: unreadCount })}${inboxUnreadParts.length ? ` (${inboxUnreadParts.join(', ')})` : ''}`,
+    }
+    : null;
 
   // The Workshop's badges — asked only by someone who reads one of their domains
   // (orders, products, stock: the server's own gate; customers carry no badge). A
@@ -402,7 +453,24 @@ export function Layout() {
   const { data: sparePartsSummary } = useSparePartsSummary(
     extendedMaintenance && (!authEnabled || hasPermission('spare_parts:read')),
   );
-  const workshopBadges = {
+  // The overview counts the tasks to do – overdue and due soon – red with one overdue, else
+  // yellow: the colours of the section's dot. A summary that did not refresh keeps its last count.
+  const tasksOverdue = maintenanceAttention.data?.total_due ?? 0;
+  const tasksDueSoon = maintenanceAttention.data?.total_warning ?? 0;
+  const maintenanceTasksParts = [
+    tasksOverdue ? t('nav.badge.maintenanceOverdue', { count: tasksOverdue }) : null,
+    tasksDueSoon ? t('nav.badge.maintenanceDueSoon', { count: tasksDueSoon }) : null,
+  ].filter(Boolean);
+  const maintenanceTasks: NavCountMark | null = tasksOverdue + tasksDueSoon > 0
+    ? {
+      count: tasksOverdue + tasksDueSoon,
+      tone: levelTone({ error: tasksOverdue > 0, warning: tasksDueSoon > 0 }),
+      hint: `${t('nav.badge.maintenanceTasks', { count: tasksOverdue + tasksDueSoon })} (${maintenanceTasksParts.join(', ')})`
+        + (maintenanceAttention.isError ? ` · ${t('queueOperator.stale')}` : ''),
+    }
+    : null;
+  const workshopBadges: NavBadges = {
+    maintenanceTasks,
     activeOrders: navBadges?.active_orders ?? 0,
     draftProducts: navBadges?.draft_products ?? 0,
     stockBelowMin: navBadges?.stock_below_min ?? 0,
@@ -936,8 +1004,11 @@ export function Layout() {
                 aria-label={t('nav.notifications')}
               >
                 <Bell className="w-5 h-5 text-white" />
-                {unreadCount > 0 && (
-                  <span className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 flex items-center justify-center text-[10px] font-bold rounded-full bg-yellow-500 text-black">
+                {inboxMark && (
+                  <span
+                    data-testid="header-inbox-badge" data-nav-mark data-hint={inboxMark.hint}
+                    className={`absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 flex items-center justify-center text-[10px] font-bold rounded-full ${BELL_TONE[inboxMark.tone]}`}
+                  >
                     {unreadCount > 99 ? '99+' : unreadCount}
                   </span>
                 )}
@@ -1063,10 +1134,24 @@ export function Layout() {
                 if (!link) return null;
 
                 const LinkIcon = link.custom_icon ? null : getIconByName(link.icon);
-                // A count the app behind the link reports while it keeps reporting (N45).
+                // A count the app behind the link reports while it keeps reporting (N45), coloured by
+                // the level it gave (m291): an error red, a warning yellow, else green.
                 const linkBadge = link.badge_count ?? 0;
+                const linkLevel = link.badge_level === 'error'
+                  ? ` – ${t('nav.badge.appReportsError')}`
+                  : link.badge_level === 'warning' ? ` – ${t('nav.badge.appReportsWarning')}` : '';
+                const linkMark: CountMark | null = linkBadge > 0
+                  ? {
+                    value: linkBadge,
+                    tone: levelTone({ error: link.badge_level === 'error', warning: link.badge_level === 'warning' }),
+                    hint: `${t('nav.badge.externalLink', { name: link.name, count: linkBadge })}${linkLevel}`,
+                  }
+                  : null;
+                const linkShowText = isSidebarCompact || sidebarExpanded;
+                const linkActive = location.pathname === `/external/${link.id}`;
+                // On the icon rail the count is a dot of its colour on the icon; with text, a pill at the row's edge.
                 const linkIcon = (
-                  <div className="relative">
+                  <div className="relative" data-nav-icon>
                     {link.custom_icon ? (
                       <img
                         src={`/api/v1/external-links/${link.id}/icon`}
@@ -1076,15 +1161,18 @@ export function Layout() {
                     ) : (
                       LinkIcon && <LinkIcon className="w-5 h-5 flex-shrink-0" />
                     )}
-                    {linkBadge > 0 && (
-                      <span
-                        data-testid={`external-link-badge-${link.id}`}
-                        className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 flex items-center justify-center text-[10px] font-bold rounded-full bg-yellow-500 text-black"
-                      >
-                        {linkBadge > 99 ? '99+' : linkBadge}
-                      </span>
+                    {!linkShowText && linkMark && (
+                      <NavDot tone={linkMark.tone} hint={linkMark.hint} testId={`external-link-dot-${link.id}`} className="absolute -top-0.5 -right-0.5" />
                     )}
                   </div>
+                );
+                const linkLabel = linkShowText && (
+                  <>
+                    <span className="min-w-0 flex-1 truncate">{link.name}</span>
+                    {linkMark && (
+                      <NavPill value={linkMark.value} tone={linkMark.tone} onAccent={linkActive} hint={linkMark.hint} testId={`external-link-badge-${link.id}`} />
+                    )}
+                  </>
                 );
                 return (
                   <Fragment key={id}>
@@ -1095,7 +1183,7 @@ export function Layout() {
                         href={link.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className={`relative flex items-center ${isSidebarCompact || sidebarExpanded ? 'gap-3 px-4' : 'justify-center px-2'} py-1.5 rounded-lg transition-colors group text-bambu-gray-light hover:bg-bambu-dark-tertiary hover:text-white`}
+                        className={`relative flex items-center ${linkShowText ? 'gap-3 pl-4 pr-3' : 'justify-center px-2'} py-1.5 rounded-lg transition-colors group text-bambu-gray-light hover:bg-bambu-dark-tertiary hover:text-white`}
                         aria-label={!isSidebarCompact && !sidebarExpanded ? link.name : undefined}
                         data-hint={!isSidebarCompact && !sidebarExpanded ? link.name : undefined}
                       >
@@ -1103,13 +1191,13 @@ export function Layout() {
                           <GripVertical className="w-4 h-4 flex-shrink-0 opacity-0 group-hover:opacity-50 cursor-grab active:cursor-grabbing -ml-1" />
                         )}
                         {linkIcon}
-                        {(isSidebarCompact || sidebarExpanded) && <span>{link.name}</span>}
+                        {linkLabel}
                       </a>
                     ) : (
                       <NavLink
                         to={`/external/${link.id}`}
                         className={({ isActive }) =>
-                          `flex items-center ${isSidebarCompact || sidebarExpanded ? 'gap-3 px-4' : 'justify-center px-2'} py-1.5 rounded-lg transition-colors group ${
+                          `flex items-center ${linkShowText ? 'gap-3 pl-4 pr-3' : 'justify-center px-2'} py-1.5 rounded-lg transition-colors group ${
                             isActive
                               ? 'bg-bambu-green text-white'
                               : 'text-bambu-gray-light hover:bg-bambu-dark-tertiary hover:text-white'
@@ -1122,7 +1210,7 @@ export function Layout() {
                           <GripVertical className="w-4 h-4 flex-shrink-0 opacity-0 group-hover:opacity-50 cursor-grab active:cursor-grabbing -ml-1" />
                         )}
                         {linkIcon}
-                        {(isSidebarCompact || sidebarExpanded) && <span>{link.name}</span>}
+                        {linkLabel}
                       </NavLink>
                     )}
                   </li>
@@ -1134,7 +1222,7 @@ export function Layout() {
                 if (!navItem) return null;
 
                 if (navItem.children) {
-                  // Maintenance keeps its tasks-due dot when it has children (Extended maintenance).
+                  // Maintenance keeps its tasks-due dot on its icon when it has children (Extended maintenance).
                   const parentSeverity = id === 'maintenance'
                     ? maintenanceAttention.data?.total_due ? 'error' : maintenanceAttention.data?.total_warning ? 'paused' : 'none'
                     : 'none';
@@ -1170,22 +1258,33 @@ export function Layout() {
                 }
 
                 const { to, icon: Icon, labelKey } = navItem;
-                const showQueueBadge = id === 'queue' && (queueBadgeUnavailable || (pendingQueueCount ?? 0) > 0);
-                const showInboxBadge = id === 'notifications' && unreadCount > 0;
-                const badgeCount = showQueueBadge ? (queueBadgeUnavailable ? '!' : pendingQueueCount) : showInboxBadge ? unreadCount : 0;
-                const showBadge = showQueueBadge || showInboxBadge;
-                const severity = id === 'queue' ? (autoQueueFailed > 0 ? 'error' : queueStatus.data?.attention)
+                const queueAttention = queueStatus.data?.attention;
+                // A queue state that did not refresh is itself a yellow state; a known error stays red.
+                const queueStale = queueStatus.isError;
+                const severity = id === 'queue'
+                  ? queueAttention === 'error' || autoQueueFailed > 0 ? 'error'
+                    : queueAttention === 'paused' || queueStale ? 'paused' : 'none'
                   : id === 'maintenance' ? maintenanceAttention.data?.total_due ? 'error'
                     : maintenanceAttention.data?.total_warning ? 'paused' : 'none'
                   : id === 'printers' && needsClearPlate ? 'paused' : 'none';
                 const dotTitle = id === 'printers' ? t('queueOperator.plateClear')
                   : id === 'maintenance' ? t(severity === 'error' ? 'queueOperator.maintenanceDue' : 'queueOperator.maintenanceWarning')
                   : [
-                    queueStatus.data?.attention === 'error' ? t('queueOperator.queueError')
-                      : queueStatus.data?.attention === 'paused' ? t('queueOperator.queuePaused') : null,
+                    queueAttention === 'error' ? t('queueOperator.queueError') : null,
                     autoQueueFailed > 0 ? t('queueOperator.autoQueueFailed', { count: autoQueueFailed }) : null,
+                    queueAttention === 'paused' ? t('queueOperator.queuePaused') : null,
+                    queueStale ? t(queueStatus.data ? 'queueOperator.queueStatusStale' : 'queueOperator.queueStatusUnavailable') : null,
                   ].filter(Boolean).join(' · ');
-                const stale = id === 'queue' ? queueStatus.isError : id === 'maintenance' && maintenanceAttention.isError;
+                // The queue's dot names its staleness itself; Maintenance's still appends it.
+                const stale = id === 'maintenance' && maintenanceAttention.isError;
+                const showDot = severity === 'error' || severity === 'paused';
+                // A count on the row needs text. On the icon rail the queue shows its state dot alone, and
+                // Notifications its count's colour as a dot on the icon.
+                const ownMark = id === 'queue' ? queueCountMark : id === 'notifications' ? inboxMark : null;
+                const countMark = showText ? ownMark : null;
+                const railDot = !showText && id === 'notifications' ? ownMark : null;
+                // NavLink's own prefix match, for the pill's colours on the accent.
+                const rowActive = location.pathname === to || location.pathname.startsWith(`${to}/`);
 
                 return (
                   <Fragment key={id}>
@@ -1194,7 +1293,7 @@ export function Layout() {
                     <NavLink
                       to={to}
                       className={({ isActive }) =>
-                        `relative flex w-full items-center ${isSidebarCompact || sidebarExpanded ? 'gap-3 pl-4 pr-9' : 'justify-center pl-2 pr-5'} py-1.5 rounded-lg transition-colors group ${
+                        `relative flex w-full items-center ${showText ? 'gap-3 pl-4 pr-3' : 'justify-center px-2'} py-1.5 rounded-lg transition-colors group ${
                           isActive
                             ? 'bg-bambu-green text-white'
                             : 'text-bambu-gray-light hover:bg-bambu-dark-tertiary hover:text-white'
@@ -1208,20 +1307,17 @@ export function Layout() {
                       {sidebarExpanded && !isSidebarCompact && (
                         <GripVertical className="w-4 h-4 flex-shrink-0 opacity-0 group-hover:opacity-50 cursor-grab active:cursor-grabbing -ml-1" />
                       )}
-                      <div className="relative">
+                      <div className="relative" data-nav-icon>
                         <Icon className="w-5 h-5 flex-shrink-0" />
-                        {showBadge && (
-                          <span data-hint={queueBadgeUnavailable && id === 'queue' ? t('queue.summaryUnavailable') : undefined} className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 flex items-center justify-center text-[10px] font-bold rounded-full bg-yellow-500 text-black">
-                            {typeof badgeCount === 'number' && badgeCount > 99 ? '99+' : badgeCount}
-                          </span>
+                        {railDot && (
+                          <NavDot tone={railDot.tone} hint={railDot.hint} testId={`nav-dot-${id}`} className="absolute -top-0.5 -right-0.5" />
                         )}
+                        {showDot && <NavAttentionDot id={id} severity={severity} title={dotTitle} stale={stale} />}
                       </div>
-                      {(isSidebarCompact || sidebarExpanded) && <span className="min-w-0 flex-1 truncate">{t(labelKey)}</span>}
-                      <span className="absolute right-1 top-1/2 -translate-y-1/2 flex w-2.5 shrink-0 justify-center" data-nav-attention-slot>
-                        {(severity === 'error' || severity === 'paused') && (
-                          <NavAttentionDot id={id} severity={severity} title={dotTitle} stale={!!stale} />
-                        )}
-                      </span>
+                      {showText && <span className="min-w-0 flex-1 truncate">{t(labelKey)}</span>}
+                      {countMark && (
+                        <NavPill value={countMark.value} tone={countMark.tone} onAccent={rowActive} hint={countMark.hint} testId={`nav-count-${id}`} />
+                      )}
                     </NavLink>
                   </li>
                   </Fragment>
@@ -1247,7 +1343,7 @@ export function Layout() {
         )}
 
         {/* Footer */}
-        <div className="p-2 border-t border-bambu-dark-tertiary">
+        <div className="p-2 border-t border-bambu-dark-tertiary" data-testid="sidebar-footer">
           {isSidebarCompact || sidebarExpanded ? (
             <div className="flex flex-col gap-2 px-2">
               {/* One flow of footer icons, split into lines by iconRows:
@@ -1320,65 +1416,17 @@ export function Layout() {
                   )}
                 </div>
               )}
-              <InstallAppButton />
-              <a
-                href="https://github.com/kainpl/bamdude"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                aria-label={t('nav.viewOnGitHubIcon')} data-hint={t('nav.viewOnGitHubIcon')}
-              >
-                <GitHubIcon className="w-5 h-5" />
-              </a>
-              <a
-                href={DOCS_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                aria-label={t('nav.docs')} data-hint={t('nav.docs')}
-              >
-                <BookOpen className="w-5 h-5" />
-              </a>
-              <a
-                href={TELEGRAM_SUPPORT_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                aria-label={`${t('nav.telegramSupport')} - ${TELEGRAM_SUPPORT_NAME}`} data-hint={`${t('nav.telegramSupport')} - ${TELEGRAM_SUPPORT_NAME}`}
-              >
-                <TelegramIcon className="w-5 h-5" />
-              </a>
-              <button
-                onClick={() => setShowShortcuts(true)}
-                className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                aria-label={t('nav.keyboardShortcuts')} data-hint={t('nav.keyboardShortcuts')}
-              >
-                <Keyboard className="w-5 h-5" />
-              </button>
-              <button
-                onClick={toggleMode}
-                className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                aria-label={themeSwitchTitle} data-hint={themeSwitchTitle}
-              >
-                <ThemeIcon className="w-5 h-5" />
-              </button>
+              {/* The rail keeps what acts now (owner, 2026-12-11): the update, the sensors, the plugs and
+                  the logout. Install, links, shortcuts (the ? key still opens them), the theme and the
+                  password wait in the open panel. */}
               {authEnabled && user && (
-                <>
-                  <button
-                    onClick={() => setShowChangePasswordModal(true)}
-                    className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                    aria-label={t('changePassword.title')} data-hint={t('changePassword.title')}
-                  >
-                    <Key className="w-5 h-5" />
-                  </button>
-                  <button
-                    onClick={logout}
-                    className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                    aria-label={t('nav.logout', { defaultValue: 'Logout' })} data-hint={t('nav.logout', { defaultValue: 'Logout' })}
-                  >
-                    <LogOut className="w-5 h-5" />
-                  </button>
-                </>
+                <button
+                  onClick={logout}
+                  className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
+                  aria-label={t('nav.logout', { defaultValue: 'Logout' })} data-hint={t('nav.logout', { defaultValue: 'Logout' })}
+                >
+                  <LogOut className="w-5 h-5" />
+                </button>
               )}
             </div>
           )}

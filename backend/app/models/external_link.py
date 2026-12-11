@@ -45,6 +45,10 @@ class ExternalLinkBadge(Base):
     # imported database carry one and the same column (the PostgreSQL import verifier
     # compares them, and a mismatch keeps the import in repair).
     count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # How the app rates what it counts (m291): ``info`` / ``warning`` / ``error``, the levels its
+    # messages carry (POST /notifications/external-message). The sidebar colours the count by it.
+    # Upstream's report names none – that is ``info``. The server default is m291's, as above.
+    level: Mapped[str] = mapped_column(String(8), default="info", server_default="info")
     # When the app last reported, naive UTC stamped by the writer (never a server default:
     # that is local time on a PostgreSQL whose timezone is not UTC).
     updated_at: Mapped[datetime] = mapped_column(DateTime)

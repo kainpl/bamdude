@@ -146,7 +146,8 @@ async def get_unread_count(
     db: AsyncSession = Depends(get_db),
 ):
     user = _require_user(current_user)
-    return UnreadCountResponse(unread_count=await notification_inbox.unread_count(db, user.id))
+    summary = await notification_inbox.unread_summary(db, user.id)
+    return UnreadCountResponse(unread_count=summary.total, unread_warning=summary.warning, unread_error=summary.error)
 
 
 @router.post("/read-all", response_model=BulkReadResult)

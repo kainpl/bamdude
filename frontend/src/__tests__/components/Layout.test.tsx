@@ -191,14 +191,14 @@ describe('Layout', () => {
       badge_count,
     });
 
-    it('shows the count the app reports, capped at 99+, and nothing without one', async () => {
+    it('shows the whole count the app reports, and nothing without one', async () => {
       server.use(
         http.get('/api/v1/external-links/', () => HttpResponse.json([link(1, 7), link(2, 150), link(3, null), link(4, 0)])),
       );
       render(<Layout />);
 
       expect(await screen.findByTestId('external-link-badge-1')).toHaveTextContent('7');
-      expect(screen.getByTestId('external-link-badge-2')).toHaveTextContent('99+');
+      expect(screen.getByTestId('external-link-badge-2')).toHaveTextContent(/^150$/);
       expect(screen.queryByTestId('external-link-badge-3')).not.toBeInTheDocument();
       expect(screen.queryByTestId('external-link-badge-4')).not.toBeInTheDocument();
     });
@@ -242,6 +242,61 @@ describe('Layout', () => {
         // Version info is displayed in sidebar
         expect(document.body).toBeInTheDocument();
       });
+    });
+  });
+
+  describe('the footer', () => {
+    // Every footer button present: auth on, an update, a sensor, a plug in the switchbar, an install offer.
+    const everyButton = () => {
+      server.use(
+        http.get('/api/v1/auth/status', () => HttpResponse.json({ auth_enabled: true, requires_setup: false })),
+        http.get('/api/v1/auth/me', () =>
+          HttpResponse.json({
+            id: 1, username: 'admin', role: 'admin', is_active: true, is_admin: true,
+            groups: [], permissions: [], created_at: '2026-01-01T00:00:00Z',
+          }),
+        ),
+        http.get('/api/v1/updates/check', () =>
+          HttpResponse.json({ update_available: true, current_version: '0.1.6', latest_version: '0.1.7' }),
+        ),
+        http.get('/api/v1/zigbee/sensors', () => HttpResponse.json({ sensors: [{ id: 1, name: 'Room', present: true, measurements: {} }] })),
+        http.get('/api/v1/smart-plugs/', () => HttpResponse.json([{ id: 1, name: 'Plug', show_in_switchbar: true }])),
+      );
+      window.localStorage.setItem('auth_token', 'test-token');
+      const offer = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+        platforms: ['web'], prompt: () => Promise.resolve(), userChoice: Promise.resolve({ outcome: 'dismissed', platform: 'web' }),
+      });
+      window.__bamdudeInstallPrompt = offer as never;
+    };
+    const footerButtons = () =>
+      Array.from(screen.getByTestId('sidebar-footer').querySelectorAll('button, a')).map((el) => el.getAttribute('aria-label'));
+
+    afterEach(() => {
+      window.__bamdudeInstallPrompt = null;
+      localStorage.removeItem('sidebarExpanded');
+    });
+
+    it('on the icon rail keeps only the update, the sensors, the plugs and the logout', async () => {
+      everyButton();
+      localStorage.setItem('sidebarExpanded', 'false');
+      render(<Layout />);
+
+      await waitFor(() => expect(footerButtons()).toEqual([
+        'Update available: v0.1.7',
+        'Sensors',
+        'Smart Switches',
+        'Logout',
+      ]));
+    });
+
+    it('open, it keeps every button', async () => {
+      everyButton();
+      render(<Layout />);
+
+      await waitFor(() => expect(footerButtons()).toEqual(expect.arrayContaining([
+        'Sensors', 'Smart Switches', 'Install app', 'View on GitHub', 'Documentation',
+        'Keyboard shortcuts (?)', 'Change Password', 'Logout',
+      ])));
     });
   });
 
@@ -510,6 +565,7 @@ describe('Layout', () => {
       server.use(http.get('/api/v1/projects/nav-badges', () => HttpResponse.json({ active_orders: 3 })));
       render(<Layout />);
       expect(await findByHint('Active orders')).toHaveTextContent('3');
+      expect(await findByHint('Active orders')).toHaveClass('bg-bambu-green/20');
     });
 
     it('shows the draft-products count on Products', async () => {
@@ -518,6 +574,8 @@ describe('Layout', () => {
       );
       render(<Layout />);
       expect(await findByHint('Draft products')).toHaveTextContent('4');
+      // A draft waits for someone to finish it: yellow, not the green of a plain count.
+      expect(await findByHint('Draft products')).toHaveClass('bg-yellow-500/20');
     });
 
     it('shows the below-minimum count on Stock', async () => {
@@ -528,6 +586,29 @@ describe('Layout', () => {
       );
       render(<Layout />);
       expect(await findByHint('Positions below minimum')).toHaveTextContent('2');
+      expect(await findByHint('Positions below minimum')).toHaveClass('bg-yellow-500/20');
+    });
+
+    it('folded, or on the icon rail, the section carries no dot for its counts', async () => {
+      server.use(
+        http.get('/api/v1/projects/nav-badges', () =>
+          HttpResponse.json({ active_orders: 3, draft_products: 1, stock_below_min: 2 }),
+        ),
+      );
+      localStorage.setItem('sidebarNavOpen', JSON.stringify({ projects: false }));
+      const view = render(<Layout />);
+      const toggle = await screen.findByRole('button', { name: 'Projects' });
+      await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'false'));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.queryByTestId('nav-dot-projects')).not.toBeInTheDocument();
+      view.unmount();
+      localStorage.setItem('sidebarExpanded', 'false');
+      render(<Layout />);
+      expect(await screen.findByRole('button', { name: 'Projects' })).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.queryByTestId('nav-dot-projects')).not.toBeInTheDocument();
+      localStorage.removeItem('sidebarExpanded');
+      localStorage.removeItem('sidebarNavOpen');
     });
 
     it('a failed count leaves the entry and no badge', async () => {

@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -80,6 +81,8 @@ class ExternalLinkResponse(ExternalLinkBase):
     updated_at: datetime
     # Reported by the app the link points to, while it keeps reporting; None otherwise.
     badge_count: int | None = None
+    # The level the app gave that count (m291); None with no count.
+    badge_level: Literal["info", "warning", "error"] | None = None
 
     model_config = {"from_attributes": True}
 
@@ -89,6 +92,9 @@ class ExternalLinkBadgeSet(BaseModel):
 
     url: str = Field(..., min_length=1, max_length=500, description="The app's address, as the link has it")
     count: int = Field(..., ge=0, le=1_000_000)
+    # Ours, beside upstream's two fields: what the count is – plain work (info), something to look at
+    # (warning) or something wrong (error). An app that names none reports plain work.
+    level: Literal["info", "warning", "error"] = "info"
 
     @field_validator("url")
     @classmethod

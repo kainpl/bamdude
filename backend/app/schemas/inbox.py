@@ -62,6 +62,10 @@ class InboxListResponse(BaseModel):
 
 class UnreadCountResponse(BaseModel):
     unread_count: int
+    # Of those, how many are warnings and how many errors: the sidebar colours its count by the
+    # worst unread severity (red with any error, yellow with any warning, green otherwise).
+    unread_warning: int = 0
+    unread_error: int = 0
 
 
 class BulkReadResult(BaseModel):

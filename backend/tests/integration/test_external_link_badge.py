@@ -71,6 +71,12 @@ async def _counts(async_client) -> dict[int, int | None]:
     return {row["id"]: row["badge_count"] for row in response.json()}
 
 
+async def _levels(async_client) -> dict[int, str | None]:
+    response = await async_client.get(LINKS)
+    assert response.status_code == 200, response.text
+    return {row["id"]: row["badge_level"] for row in response.json()}
+
+
 async def _badge_rows(db_session) -> list[ExternalLinkBadge]:
     db_session.expire_all()
     return list((await db_session.execute(select(ExternalLinkBadge))).scalars().all())
@@ -161,6 +167,48 @@ async def test_a_count_not_reported_again_is_not_shown(async_client, db_session)
     await db_session.execute(update(ExternalLinkBadge).values(updated_at=old))
     await db_session.commit()
     assert (await _counts(async_client))[link.id] is None
+    assert (await _levels(async_client))[link.id] is None
+
+
+# --- the level of the count ---------------------------------------------------------------------------------
+
+
+async def test_the_app_names_the_level_of_its_count(async_client, db_session):
+    # The sidebar colours the count by it: info green, warning yellow, error red – the levels
+    # the same app's messages carry (POST /notifications/external-message).
+    link = await _link(db_session, "http://orders.lan:8080")
+    raw = await _sender(db_session)
+    for level in ("error", "warning", "info"):
+        response = await async_client.put(
+            BADGE, json={"url": "http://orders.lan:8080", "count": 3, "level": level}, headers={"X-API-Key": raw}
+        )
+        assert response.status_code == 200, response.text
+        assert (await _levels(async_client))[link.id] == level
+        assert (await _counts(async_client))[link.id] == 3
+
+
+async def test_a_count_without_a_level_is_info(async_client, db_session):
+    # Upstream's form, {url, count}: an app that names no level reports plain work.
+    link = await _link(db_session, "http://orders.lan:8080")
+    raw = await _sender(db_session)
+    await async_client.put(
+        BADGE, json={"url": "http://orders.lan:8080", "count": 2, "level": "error"}, headers={"X-API-Key": raw}
+    )
+    response = await async_client.put(
+        BADGE, json={"url": "http://orders.lan:8080", "count": 2}, headers={"X-API-Key": raw}
+    )
+    assert response.status_code == 200, response.text
+    assert (await _levels(async_client))[link.id] == "info"
+
+
+async def test_an_unknown_level_is_refused(async_client, db_session):
+    await _link(db_session, "http://orders.lan:8080")
+    raw = await _sender(db_session)
+    response = await async_client.put(
+        BADGE, json={"url": "http://orders.lan:8080", "count": 1, "level": "loud"}, headers={"X-API-Key": raw}
+    )
+    assert response.status_code == 422, response.text
+    assert await _badge_rows(db_session) == []
 
 
 @pytest.mark.parametrize("count", [-1, 1_000_001])

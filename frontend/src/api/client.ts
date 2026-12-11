@@ -11008,6 +11008,8 @@ export interface ExternalLink {
   updated_at: string;
   /** Count reported by the app the link points to, while it keeps reporting (N45). */
   badge_count?: number | null;
+  /** The level the app gave that count (m291): the sidebar colours it green, yellow or red. */
+  badge_level?: 'info' | 'warning' | 'error' | null;
 }
 
 export interface ExternalLinkCreate {
@@ -11162,6 +11164,13 @@ export interface InboxItem {
   extra_data: Record<string, unknown> | null;
   created_at: string;
   read_at: string | null;
+}
+
+/** The unread total and, of it, the warnings and the errors – the sidebar colours its count by them. */
+export interface InboxUnreadCount {
+  unread_count: number;
+  unread_warning?: number;
+  unread_error?: number;
 }
 
 export interface InboxListResponse {
@@ -12309,7 +12318,7 @@ export const api = {
     else if (params.per_page) qs.set('per_page', String(params.per_page));
     return request<InboxListResponse>(`/inbox/?${qs}`);
   },
-  getInboxUnreadCount: () => request<{ unread_count: number }>('/inbox/unread-count'),
+  getInboxUnreadCount: () => request<InboxUnreadCount>('/inbox/unread-count'),
   markInboxRead: (id: number) => request<InboxItem>(`/inbox/${id}/read`, { method: 'POST' }),
   markInboxAllRead: (params: InboxFilters = {}) =>
     request<{ updated: number }>(`/inbox/read-all?${inboxQuery(params)}`, { method: 'POST' }),
