@@ -572,6 +572,7 @@ export default {
       "dispatch_runtime_conflict": "A previous print context is blocking this start",
       "order_resources": "Printer excluded by this order’s restrictions",
       "printer_offline": "Printer offline",
+      "maintenance": "Printer in maintenance mode",
       "plate_not_cleared": "Plate not cleared",
       "drying": "Waiting for drying",
       "scheduled": "Scheduled start",

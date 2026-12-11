@@ -114,14 +114,16 @@ class _Service:
         return {"reachable": self.reachable, "state": self.state}
 
     async def turn_on(self, plug):
+        assert self.db is None or not self.db.in_transaction(), "the pass's transaction must end before plug I/O"
         self.turned_on.append(plug.id)
         return self.switches
 
 
 class _Db:
-    def __init__(self):
+    def __init__(self, *, is_active: bool = True):
         self.open = True
         self.commits = 0
+        self.is_active = is_active
 
     def in_transaction(self):
         return self.open
@@ -129,6 +131,11 @@ class _Db:
     async def commit(self):
         self.open = False
         self.commits += 1
+
+    async def scalar(self, _statement):
+        """``Printer.is_active``, the one row read ``_begin_power_on`` makes; a read opens a transaction."""
+        self.open = True
+        return self.is_active
 
 
 class TestTheWakeDoesNotBlockThePass:
@@ -169,7 +176,8 @@ class TestTheWakeDoesNotBlockThePass:
         assert await scheduler._begin_power_on(db, 7, _Plug(1)) == "booting"
 
         assert service.turned_on == [1]
-        assert db.commits == 1
+        # Before the plug's status read, and again after the maintenance re-read before the switch.
+        assert db.commits == 2
         wake.switched.assert_awaited_once()
         assert wake.switched.await_args.kwargs == {"scripts": "none"}
         assert scheduler._power_on_phase(7) == "booting"
@@ -222,6 +230,19 @@ class TestTheWakeDoesNotBlockThePass:
         assert await scheduler._begin_power_on(_Db(), 7, _Plug(1)) is None
         assert service.turned_on == []
         assert scheduler._power_on_wakes == {}
+
+    async def test_a_printer_put_into_maintenance_during_the_plug_read_is_not_switched_on(self, wake):
+        """Upstream #3922: the pass read the printer active; maintenance began while its plug answered."""
+        scheduler = PrintScheduler()
+        db = _Db(is_active=False)
+        service = _Service(db)
+        wake.services(service)
+
+        assert await scheduler._begin_power_on(db, 7, _Plug(1)) is None
+        assert service.turned_on == []
+        wake.switched.assert_not_awaited()
+        assert scheduler._power_on_wakes == {}
+        assert not db.in_transaction()
 
     async def test_a_connected_printer_ends_its_wake_and_its_other_plugs_follow(self, wake, monkeypatch):
         from unittest.mock import AsyncMock
@@ -350,3 +371,57 @@ class TestThePassGoesOnWhileAPrinterBoots:
 
         start.assert_awaited_once()
         assert scheduler._power_on_wakes == {}
+
+    async def test_a_printer_in_maintenance_mode_holds_its_queue_and_is_never_switched_on(
+        self, db_session, printer_factory, smart_plug_factory, scheduler, monkeypatch
+    ):
+        """Upstream #3922: parked on purpose, the printer read as merely offline and its Auto On plug woke it."""
+        from unittest.mock import AsyncMock, patch
+
+        from backend.app.models.print_queue import PrintQueueItem
+        from backend.app.models.printer_queue import PrinterQueue
+
+        printer = await printer_factory(is_active=False)
+        db_session.add(PrinterQueue(id=printer.id, printer_id=printer.id))
+        await smart_plug_factory(name="power", printer_id=printer.id)
+        item = PrintQueueItem(queue_id=printer.id, status="pending", position=1)
+        db_session.add(item)
+        await db_session.commit()
+
+        monkeypatch.setattr(print_scheduler, "asyncio", _NeverSleeps())
+        service = _Service()
+
+        async def for_plug(_plug, _db):
+            return service
+
+        monkeypatch.setattr(print_scheduler.smart_plug_manager, "get_service_for_plug", for_plug)
+        monkeypatch.setattr("backend.app.services.smart_plug_manager.plug_switched", AsyncMock())
+        connected = {"up": False}
+        start = AsyncMock(return_value=False)
+        with (
+            patch.multiple(
+                "backend.app.services.print_scheduler.printer_manager",
+                is_connected=lambda pid: connected["up"],
+                get_status=lambda pid: SimpleNamespace(state="IDLE", raw_data={}) if connected["up"] else None,
+                is_awaiting_plate_clear=lambda pid: False,
+            ),
+            patch.object(scheduler, "_start_print", start),
+            patch("backend.app.services.print_scheduler.preflight_item", AsyncMock(return_value=None)),
+            patch.object(scheduler, "_check_auto_drying", AsyncMock()),
+        ):
+            await scheduler.check_queue()
+            await db_session.refresh(item)
+            assert item.status == "pending"
+            assert item.waiting_reason_code == "maintenance"
+            assert item.waiting_reason == print_scheduler._MAINTENANCE_REASON
+            assert service.turned_on == [], "a printer in maintenance mode is never switched on"
+            assert scheduler._power_on_wakes == {}
+            start.assert_not_awaited()
+
+            # Maintenance ends; the printer is reconnected by its route. The held job starts.
+            printer.is_active = True
+            await db_session.commit()
+            connected["up"] = True
+            await scheduler.check_queue()
+
+        start.assert_awaited_once()

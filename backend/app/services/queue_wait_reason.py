@@ -18,6 +18,8 @@ WaitCode = Literal[
     "source_capture",
     "unknown",
     "order_resources",
+    # The printer is in maintenance mode: its queue holds until it ends (upstream #3922).
+    "maintenance",
 ]
 
 

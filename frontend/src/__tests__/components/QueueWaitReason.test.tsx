@@ -36,6 +36,17 @@ describe('a held print context is a distinct wait', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['en', 'Printer in maintenance mode'],
+    ['uk', 'Принтер у режимі обслуговування'],
+  ])('names the maintenance-mode hold in %s, with no diagnostics link (upstream #3922)', async (language, label) => {
+    await i18n.changeLanguage(language);
+    render(<QueueWaitReason item={{ waiting_reason: 'SERVER ENGLISH', waiting_reason_code: 'maintenance', printer_id: 17 }} />);
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.queryByText('SERVER ENGLISH')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
   it('draws attention without calling the problem filament or printing', () => {
     const printer = monitorPrinter({ state: 'IDLE' });
     printer.queue!.waiting = { code: 'dispatch_runtime_conflict', since: null, until: null };

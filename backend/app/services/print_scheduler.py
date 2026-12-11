@@ -380,6 +380,8 @@ _POWER_ON_COOLOFF_SECONDS = 600.0
 #: The row's waiting reason while a printer this tier switched on boots.
 _POWERING_ON_REASON = "Printer powering on"
 _SCHEDULED_WAIT_MESSAGE = "Scheduled start"
+#: The row's waiting reason while its printer is in maintenance mode (upstream #3922).
+_MAINTENANCE_REASON = "Printer in maintenance mode"
 
 
 @dataclass
@@ -671,6 +673,23 @@ class PrintScheduler:
             from backend.app.services.ha_sensor_manager import ha_sensor_manager
 
             ha_interlocks = await ha_sensor_manager.blocked_printers(db)
+            # Maintenance mode (upstream #3922): the printer is parked on purpose — disconnected, a person
+            # working on it. Read as merely offline, its row woke it through an Auto On plug: power on under
+            # the person's hands. Its queue holds instead, silently, and moves once maintenance ends.
+            queue_printer_ids = {item.queue.printer_id for item in items if item.queue and item.queue.printer_id}
+            in_maintenance: set[int] = set()
+            if queue_printer_ids:
+                from backend.app.models.printer import Printer
+
+                in_maintenance = set(
+                    (
+                        await db.execute(
+                            select(Printer.id).where(Printer.id.in_(queue_printer_ids), Printer.is_active.is_(False))
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
             # Why each printer sits out this pass — a claim and an obstruction
             # are opposite facts, and the summary below must not call a printer
             # this pass just dispatched to "not available" (upstream #3018).
@@ -781,6 +800,12 @@ class PrintScheduler:
                 if printer_id in ha_interlocks:
                     await self._wait(db, item, "ha_sensor", f"Sensor alert: {ha_interlocks[printer_id]}")
                     skip_reasons["ha_sensor"] = skip_reasons.get("ha_sensor", 0) + 1
+                    continue
+
+                # A printer in maintenance mode takes nothing, and is never switched on below.
+                if printer_id in in_maintenance:
+                    await self._wait(db, item, "maintenance", _MAINTENANCE_REASON)
+                    skip_reasons["maintenance"] = skip_reasons.get("maintenance", 0) + 1
                     continue
 
                 # Check scheduled time first (scheduled_time is stored in UTC from ISO string)
@@ -2912,7 +2937,7 @@ class PrintScheduler:
 
         Returns ``booting`` (switched on, or already on: the boot grace runs), ``cooling_off`` (the plug was
         unreachable or would not switch: no new attempt until the cool-off ends) or None (the farm's start
-        admission is closed: nothing switched, nothing recorded).
+        admission is closed, or the printer went into maintenance mode: nothing switched, nothing recorded).
 
         The record is registered before the first await, so a printer deleted meanwhile takes it with it
         (``printer_deletion._ID_KEYED``); a deleted record's plug is never switched. The pass's transaction is
@@ -2958,6 +2983,16 @@ class PrintScheduler:
                 return None
             if not printer_manager.printer_life_is_current(printer_id, life):
                 logger.info("Printer %s was deleted while powering on -- its plug is left alone", printer_id)
+                return None
+            # Maintenance mode may have started since the pass read it (upstream #3922). Read, then the
+            # transaction ends again before the plug's own I/O.
+            in_maintenance = await db.scalar(select(Printer.is_active).where(Printer.id == printer_id)) is False
+            if db.in_transaction():
+                await db.commit()
+            if in_maintenance:
+                if self._power_on_wakes.get(printer_id) is wake:
+                    self._power_on_wakes.pop(printer_id, None)
+                logger.info("Printer %s is in maintenance mode -- its plug is left alone", printer_id)
                 return None
             if not await service.turn_on(plug):
                 return refused("Failed to turn on smart plug '%s'", plug_name)

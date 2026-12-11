@@ -6,8 +6,10 @@ export type WaitingItem = {
   printer_id?: number | null;
 };
 
+/** The waits whose text the frontend owns; every other one is the backend's own sentence. */
+const TRANSLATED_WAITS = new Set(['dispatch_runtime_conflict', 'maintenance']);
+
 export function queueWaitText(item: WaitingItem, t: TFunction): string | null {
-  return item.waiting_reason_code === 'dispatch_runtime_conflict'
-    ? t('monitor.waits.dispatch_runtime_conflict')
-    : item.waiting_reason;
+  const code = item.waiting_reason_code;
+  return code && TRANSLATED_WAITS.has(code) ? t(`monitor.waits.${code}`) : item.waiting_reason;
 }
