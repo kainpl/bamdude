@@ -735,15 +735,13 @@ function formatErrorDetail(detail: unknown, status: number): string {
 
 /**
  * A refused backup download (`exportBackup`, `downloadLocalBackup`, both raw `fetch` for their bytes) as an
- * `ApiError`: its message is the body's `detail` — translated by the server — or its `message`, never the raw JSON
- * body; its status tells a caller a busy backup (409) from a failure.
+ * `ApiError`: its message is the body's `detail` — translated by the server — never the raw JSON body; its status
+ * tells a caller a busy backup (409) from a failure.
  */
 async function backupDownloadRefusal(response: Response): Promise<ApiError> {
-  const body = (await response.json().catch(() => null)) as { detail?: unknown; message?: unknown } | null;
+  const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
   const detail = body?.detail;
-  const message = detail !== undefined && detail !== null
-    ? formatErrorDetail(detail, response.status)
-    : typeof body?.message === 'string' && body.message ? body.message : `HTTP ${response.status}`;
+  const message = detail !== undefined && detail !== null ? formatErrorDetail(detail, response.status) : `HTTP ${response.status}`;
   const code = detail && typeof detail === 'object' && typeof (detail as { error?: unknown }).error === 'string'
     ? (detail as { error: string }).error : undefined;
   return new ApiError(message, response.status, code);

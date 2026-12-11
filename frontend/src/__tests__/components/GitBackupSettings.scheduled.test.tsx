@@ -225,21 +225,22 @@ describe('GitBackupSettings - Scheduled Local Backups', () => {
     expect(screen.queryByText(/"detail"/)).not.toBeInTheDocument();
   });
 
-  it('shows a failed download by its message, never the raw body', async () => {
+  it('shows a failed download by its refusal, never the raw body', async () => {
     server.use(
-      http.get('/api/v1/settings/backup', () => HttpResponse.json({ detail: 'No space left on device' }, { status: 500 })),
+      http.get('/api/v1/settings/backup', () =>
+        HttpResponse.json({ detail: 'Backup failed. Check server logs for details.' }, { status: 500 })),
     );
     render(<GitBackupSettings />);
     const button = await downloadBackupButton();
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
-    expect(await screen.findByText('Failed to create backup: No space left on device')).toBeInTheDocument();
+    expect(await screen.findByText('Failed to create backup: Backup failed. Check server logs for details.')).toBeInTheDocument();
   });
 
-  it('shows a refused download of an existing backup by its message', async () => {
+  it('shows a refused download of an existing backup by its refusal', async () => {
     server.use(
       http.get('/api/v1/local-backup/backups/:filename/download', () =>
-        HttpResponse.json({ success: false, message: 'Backup not found' }, { status: 404 })),
+        HttpResponse.json({ detail: 'Backup not found' }, { status: 404 })),
     );
     render(<GitBackupSettings />);
     fireEvent.click(await findByHint('Download'));
