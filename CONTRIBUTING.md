@@ -185,9 +185,9 @@ docstring** — it names the rule and the fix. Don't loosen a guard to get green
   from `t()`. A brand or product name passes as it is; anything else that must
   stay verbatim goes into `HARDCODED_ALLOWED` in
   `frontend/scripts/check-i18n-parity.mjs`, by exact value. The check does not
-  read a literal inside `{…}` (a ternary, a template string), a single lowercase
-  word, text with a `/` or `#`, or a `.ts` file — those are still yours to
-  translate.
+  read a literal inside `{…}` between tags (a ternary, a template string), a
+  single lowercase word, text with a `/`, a `#` or a dot inside a word (`e.g.`,
+  a host name), or a `.ts` file — those are still yours to translate.
 - **Backend:** JSON pairs in `backend/app/data/` — `telegram_ui_{en,uk}.json`,
   `notification_templates_{en,uk}.json`, `maintenance_types_{en,uk}.json`,
   `measurements_{en,uk}.json`, `pause_reasons_{en,uk}.json`. Looked up with
