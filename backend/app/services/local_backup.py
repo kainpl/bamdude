@@ -103,7 +103,6 @@ class LocalBackupService:
         if self._scheduler_task is not None:
             return
         logger.info("Starting local backup scheduler")
-        await self._seed_next_run()
         self._scheduler_task = asyncio.create_task(self._scheduler_loop())
 
     def stop_scheduler(self):
@@ -115,6 +114,10 @@ class LocalBackupService:
 
     async def _scheduler_loop(self):
         """Main scheduler loop - checks for due backups every minute."""
+        # The first plan reads the backup folder, which can be a share that does
+        # not answer (a NAS that is off). It runs here, in the scheduler's own
+        # task: the server's start awaits start_scheduler() and must not wait on it.
+        await self._seed_next_run()
         while True:
             try:
                 await asyncio.sleep(self._check_interval)
@@ -156,13 +159,17 @@ class LocalBackupService:
     def _newest_backup_at(self, path_setting: str) -> datetime | None:
         """When the newest backup in the backup folder was written, if any. Blocking."""
         try:
-            times = [
-                p.stat().st_mtime
-                for p in self._resolve_backup_dir(path_setting).iterdir()
-                if _is_backup_filename(p.name)
-            ]
+            entries = list(self._resolve_backup_dir(path_setting).iterdir())
         except OSError:
             return None
+        times = []
+        for entry in entries:
+            if not _is_backup_filename(entry.name):
+                continue
+            try:
+                times.append(entry.stat().st_mtime)
+            except OSError:
+                continue  # deleted or unreadable since the listing: the others still count
         return datetime.fromtimestamp(max(times), tz=timezone.utc) if times else None
 
     async def _load_settings(self) -> dict:

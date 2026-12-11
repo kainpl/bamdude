@@ -461,16 +461,37 @@ class TestSchedulerAcrossRestarts:
 
     @pytest.mark.asyncio
     async def test_a_half_written_backup_is_not_the_last_backup(self, tmp_path, monkeypatch):
-        # A backup gets its name only once it is whole (db_portable._staged_output);
-        # the staging file a crash left behind must not move the schedule.
+        # A backup gets its name only once it is whole (db_portable._staged_output, the
+        # writer create_backup_zip uses); while it is written, or left by a crash, its
+        # staging file must not move the schedule.
+        from backend.app.core.db_portable import _staged_output
+
         monkeypatch.setenv("TZ", "UTC")
-        staging = ".bamdude-backup-20260412-030100.zip.x1y2.tmp"
-        self._backup_file(tmp_path, datetime.now(timezone.utc), staging)
         service = LocalBackupService()
-        with patch.object(service, "_load_settings", AsyncMock(return_value=self._settings(tmp_path))):
-            await service._seed_next_run()
+        with _staged_output(tmp_path / "bamdude-backup-20260412-030100.zip") as staging:
+            staging.write_bytes(b"half a zip")
+            with patch.object(service, "_load_settings", AsyncMock(return_value=self._settings(tmp_path))):
+                await service._seed_next_run()
+            assert staging.exists() and staging.parent == tmp_path
         assert service._next_run - datetime.now(timezone.utc) <= timedelta(days=1)
         assert service.get_status()["last_backup_at"] is None
+
+    def test_a_backup_gone_since_the_listing_does_not_hide_the_others(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        older = datetime.now(timezone.utc) - timedelta(days=2)
+        self._backup_file(tmp_path, older)
+        self._backup_file(tmp_path, datetime.now(timezone.utc), "bamdude-backup-20260414-030100.zip")
+        real_stat = Path.stat
+
+        def stat(self, *args, **kwargs):
+            if self.name == "bamdude-backup-20260414-030100.zip":
+                raise FileNotFoundError(self)  # pruned or deleted between the listing and the stat
+            return real_stat(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", stat)
+        newest = LocalBackupService()._newest_backup_at(str(tmp_path))
+        assert newest is not None and abs(newest - older) < timedelta(seconds=1)
 
     @pytest.mark.asyncio
     async def test_a_missing_backup_folder_plans_the_next_time(self, tmp_path, monkeypatch):
@@ -517,3 +538,46 @@ class TestSchedulerAcrossRestarts:
         # A week after this backup, not two days after the one before it.
         assert service._next_run > before
         assert service._next_run - datetime.now(timezone.utc) > timedelta(days=6)
+
+
+class TestStartDoesNotWaitOnTheBackupFolder:
+    """Review r1 F1: the server's start awaits start_scheduler(); the backup folder may be a share that hangs."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("enabled", [True, False])
+    async def test_start_returns_while_the_folder_hangs(self, tmp_path, monkeypatch, enabled):
+        import asyncio
+        import threading
+
+        monkeypatch.setenv("TZ", "UTC")
+        f = tmp_path / "bamdude-backup-20260412-030100.zip"
+        f.write_bytes(b"zip")
+        settings = {"enabled": enabled, "schedule": "weekly", "time": "03:00", "retention": 5, "path": str(tmp_path)}
+        service = LocalBackupService()
+        release = threading.Event()
+        read = service._newest_backup_at
+
+        def hung_share(path_setting):
+            release.wait(30)  # the NAS does not answer
+            return read(path_setting)
+
+        with (
+            patch.object(service, "_load_settings", AsyncMock(return_value=settings)),
+            patch.object(service, "_newest_backup_at", side_effect=hung_share),
+        ):
+            try:
+                await asyncio.wait_for(service.start_scheduler(), timeout=2)
+                # The start came back; the plan is still waiting on the folder.
+                assert service.get_status()["last_backup_at"] is None
+                release.set()
+                for _ in range(200):
+                    seeded = service._next_run is not None if enabled else service.get_status()["last_backup_at"]
+                    if seeded:
+                        break
+                    await asyncio.sleep(0.01)
+                # Once the folder answers, the scheduler's own task plans as before.
+                assert service.get_status()["last_status"] == "success"
+                assert (service._next_run is not None) is enabled
+            finally:
+                release.set()
+                service.stop_scheduler()
