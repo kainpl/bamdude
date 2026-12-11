@@ -13,6 +13,11 @@ VENV_PYTHON="${VENV_PYTHON:-$INSTALL_DIR/venv/bin/python}"
 # that runs against an installation that already exists.
 REQUIRED_PYTHON_MAJOR=3
 REQUIRED_PYTHON_MINOR=12
+# Lowest Node.js the frontend builds on: react-router's own `engines`. The same
+# floor as check_node_version in install/install.sh and `engines` in
+# frontend/package.json (test_update_script_node_version.py keeps the three in step).
+REQUIRED_NODE_MAJOR=22
+REQUIRED_NODE_MINOR=22
 FRONTEND_DIR="${FRONTEND_DIR:-$INSTALL_DIR/frontend}"
 BACKUP_DIR="${BACKUP_DIR:-$INSTALL_DIR/backups}"
 BACKUP_MODE="${BACKUP_MODE:-auto}" # auto|require|skip
@@ -86,12 +91,34 @@ FRONTEND_BUILD=0
 check_owner_can_build() {
   [ -f "$FRONTEND_DIR/package.json" ] || return 0
   if as_owner npm --version >/dev/null 2>&1; then
+    check_owner_node_version
     FRONTEND_BUILD=1
     return 0
   fi
   if command -v npm >/dev/null 2>&1; then
     die "npm runs here, but not as $INSTALL_OWNER (sudo resets PATH to its secure_path, and the build needs a writable HOME), so the frontend could not be built. Nothing was changed. Install Node.js system-wide (from the distribution or NodeSource), then run the update again."
   fi
+}
+
+# The build runs on the Node.js the owner's npm runs on. One older than the
+# frontend's floor failed `npm ci` / `npm run build` only after the stop, so the
+# update rolled back with the service down; it is asked here, before anything
+# changes. Only a plain vX.Y.Z is read, as install.sh reads it: a version that
+# cannot be read stops the update too.
+check_owner_node_version() {
+  local version major minor
+  if ! version="$(as_owner node --version 2>/dev/null)"; then
+    die "npm runs as $INSTALL_OWNER, but node --version does not, so the Node.js the frontend would be built with is unknown. Nothing was changed. Install Node.js ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0 or newer system-wide (from the distribution or NodeSource), then run the update again."
+  fi
+  if [[ ! "$version" =~ ^v([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})$ ]]; then
+    die "Unrecognised Node.js version for $INSTALL_OWNER: '$version' (need ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0 or newer). Nothing was changed. Install a release of Node.js ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0 or newer system-wide, then run the update again."
+  fi
+  major=$((10#${BASH_REMATCH[1]}))
+  minor=$((10#${BASH_REMATCH[2]}))
+  if ((major < REQUIRED_NODE_MAJOR || (major == REQUIRED_NODE_MAJOR && minor < REQUIRED_NODE_MINOR))); then
+    die "Node.js $version is older than the ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0 the frontend builds on, so the update would fail after stopping the service. Nothing was changed. Install Node.js 22 system-wide (NodeSource: https://deb.nodesource.com/setup_22.x, or the distribution's nodejs 22), then run the update again."
+  fi
+  log "Node.js $version detected (>= ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0)"
 }
 
 # What the owner's git, pip and npm write must already be the owner's: an
