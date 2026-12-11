@@ -226,7 +226,7 @@ def test_the_settings_card_lists_exactly_the_routes_that_exist():
     """The card in Settings is read off its source, not off a second list kept in a test."""
     from backend.app.api.routes.webhook import router
 
-    page = Path(__file__).resolve().parents[3] / "frontend" / "src" / "pages" / "SettingsPage.tsx"
+    page = Path(__file__).resolve().parents[3] / "frontend" / "src" / "pages" / "settings" / "ApiKeysPage.tsx"
     shown = set(re.findall(r">/api/v1(/webhook/[^<]+)<", page.read_text(encoding="utf-8")))
     routes = {r.path.replace("{printer_id}", ":id") for r in router.routes}
 
