@@ -32,12 +32,13 @@ The waits (``downtime_waits``, spec downtime-waits) — every pause is an incide
   open closes, its end approximate);
 - after each queue pass the scheduler calls :func:`plate_pass`: a plate wait follows the printers
   a job waits for behind an uncleared plate; the gate's release calls :func:`plate_released`;
-- while the farm stands on its startup hold the pass judges no job, so :func:`plate_pass` reads the
-  waits from the printers themselves: a plate wait as the pass would have marked it, and a
-  ``farm_startup_hold`` wait for a printer with work it could take; a person's release of the hold
-  (``api/routes/farm_startup.resume``) calls :func:`farm_released`;
+- while a person's startup pause holds the farm the pass judges no job, so :func:`plate_pass` reads
+  the printers as it would have judged them: a plate wait as it would have marked one, and a
+  ``farm_startup_hold`` wait for a printer with work it could take; a person's release of the pause
+  (``api/routes/farm_startup.resume``) calls :func:`farm_released`. BamDude starting or stopping
+  waits for no person: no farm-hold wait opens or closes then;
 - the reconcile that closes a print BamDude did not see end notes that end
-  (``downtime_waits.note_unseen_end``): the print's plate wait starts there.
+  (``downtime_waits.note_unseen_end``): the print's plate wait, opened within minutes, starts there.
 """
 
 from __future__ import annotations
@@ -264,6 +265,88 @@ async def pause_ended(printer_id: int, *, approximate: bool) -> None:
 _STANDING = frozenset({"IDLE", "FINISH", "FAILED"})
 
 
+async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | None], set[int]]:
+    """The printers as ``check_queue`` would judge them, while the farm's startup pause keeps it from
+    judging any (spec downtime-waits §5.4, §5.8): ``(plate, farm_hold)``.
+
+    Each printer's head is its first due row (pending, due, no manual start) of its own queue —
+    neither paused, nor stopped, nor in error — as the pass takes it. A printer sits out when the
+    pass would give it no person's reason: out of service, a durable claim on it (the run before is
+    not settled yet), a sensor interlock, an order that may not use it, not connected or not
+    standing, drying, a firmware upload. Then it waits for its plate when its gate is armed, it asks
+    for a cleared plate and no automatic answer is due (an auto-eject run); else for the pause."""
+    from sqlalchemy import select
+
+    from backend.app.models.print_queue import PrintQueueItem
+    from backend.app.models.printer import Printer
+    from backend.app.models.printer_queue import PrinterQueue
+    from backend.app.services.firmware_update import upload_in_progress
+    from backend.app.services.ha_sensor_manager import ha_sensor_manager
+    from backend.app.services.order_auto_eject import automatic_predecessor
+    from backend.app.services.order_resources import allowed
+    from backend.app.services.print_scheduler import scheduler
+    from backend.app.services.printer_manager import printer_manager
+    from backend.app.services.printer_occupancy import active_claim_printer_ids, row_holds_printer
+
+    rows = (
+        await db.execute(
+            select(
+                Printer.id,
+                Printer.awaiting_plate_clear_archive_id,
+                Printer.require_plate_clear,
+                PrintQueueItem.status,
+                PrintQueueItem.manual_start,
+                PrintQueueItem.scheduled_time,
+                PrintQueueItem.project_id,
+                PrintQueueItem.project_line_id,
+            )
+            .join(PrinterQueue, PrinterQueue.printer_id == Printer.id)
+            .join(PrintQueueItem, PrintQueueItem.queue_id == PrinterQueue.id)
+            .where(
+                Printer.is_active.is_(True),
+                Printer.archived.is_(False),
+                PrinterQueue.is_paused.is_(False),
+                PrinterQueue.status.not_in(("paused", "error")),
+                PrintQueueItem.status == "pending",
+            )
+            .order_by(PrintQueueItem.queue_id, PrintQueueItem.position, PrintQueueItem.id)
+        )
+    ).all()
+    heads = {}
+    for row in rows:
+        if row.id not in heads and row_holds_printer(row, at):
+            heads[row.id] = row
+    if not heads:
+        return {}, set()
+    claimed = await active_claim_printer_ids(db)
+    interlocked = await ha_sensor_manager.blocked_printers(db)
+    plate: dict[int, int | None] = {}
+    farm_hold: set[int] = set()
+    for printer_id, head in sorted(heads.items()):
+        if printer_id in claimed or printer_id in interlocked:
+            continue
+        if not await allowed(db, head.project_id, printer_id, project_line_id=head.project_line_id):
+            continue
+        status = printer_manager.get_status(printer_id)
+        if not printer_manager.is_connected(printer_id) or getattr(status, "state", None) not in _STANDING:
+            continue
+        if scheduler.drying_holds_queue(printer_id) or upload_in_progress(printer_id):
+            continue
+        if head.require_plate_clear is not False and printer_manager.is_awaiting_plate_clear(printer_id):
+            printer = await db.get(Printer, printer_id)
+            if not (printer and await automatic_predecessor(db, printer)):
+                plate[printer_id] = head.awaiting_plate_clear_archive_id
+                continue
+        farm_hold.add(printer_id)
+    return plate, farm_hold
+
+
+def _farm_state() -> str:
+    from backend.app.services.farm_startup_guard import farm_startup_guard
+
+    return farm_startup_guard.status()["state"]
+
+
 async def plate_pass() -> None:
     """After each queue pass (``print_scheduler.run``): the plate waits follow the printers a job
     waits for behind an uncleared plate — a pending job of the printer's own, unpaused queue marked
@@ -272,74 +355,58 @@ async def plate_pass() -> None:
     either. Every other plate wait closes. With the journal off and no plate or farm-hold wait open
     the pass reads no queue: nothing can open, nothing is left to close.
 
-    While the farm stands on its startup hold (``farm_startup_guard``) the pass judged no job and
-    marked none, so the printers are read as it would have read them (spec downtime-waits §5.4,
-    §5.8): one in service, connected and standing (IDLE / FINISH / FAILED), with a job of its own
-    unpaused queue it could take (pending, due, no manual start), waits for its plate when the gate
-    is armed and the printer asks for a cleared plate — else for the hold itself. Outside the hold
-    no farm-hold wait stays open. A plate wait of a print the reconcile closed unseen starts at that
-    print's end (``downtime_waits.take_unseen_ends``, spent by this pass)."""
+    While a person's startup pause holds the farm (``farm_startup_guard`` ``held``: ready, the pause
+    awaiting its release) the pass judged no job and marked none, so the printers are read as it
+    would have judged them (:func:`_waiting_under_the_hold`): the plate waits and the
+    ``farm_startup_hold`` waits follow that. Running with no pause, no farm-hold wait stays open.
+    Starting, stopping or otherwise held by BamDude itself, the farm-hold waits are left as they are
+    and none opens — no person is waited for. A plate wait of a print the reconcile closed unseen
+    starts at that print's end (``downtime_waits.note_unseen_end``)."""
     from sqlalchemy import select
 
     from backend.app.models.print_queue import PrintQueueItem
     from backend.app.models.printer import Printer
     from backend.app.models.printer_queue import PrinterQueue
     from backend.app.services import downtime_waits
-    from backend.app.services.farm_startup_guard import farm_startup_guard
     from backend.app.services.printer_manager import printer_manager
-    from backend.app.services.printer_occupancy import row_holds_printer
 
     try:
-        unseen = downtime_waits.take_unseen_ends()
-        on_hold = not farm_startup_guard.allowed()
+        state = _farm_state()
         async with database.async_session() as db:
             if not await downtime_waits.held(
                 db, {downtime_waits.PLATE, downtime_waits.FARM_HOLD}
             ) and not await downtime_records.is_enabled(db):
                 return
             at = _now()
-            in_service = (
-                select(
-                    Printer.id,
-                    Printer.awaiting_plate_clear_archive_id,
-                    Printer.require_plate_clear,
-                    PrintQueueItem.status,
-                    PrintQueueItem.manual_start,
-                    PrintQueueItem.scheduled_time,
-                )
-                .join(PrinterQueue, PrinterQueue.printer_id == Printer.id)
-                .join(PrintQueueItem, PrintQueueItem.queue_id == PrinterQueue.id)
-                .where(
-                    Printer.is_active.is_(True),
-                    Printer.archived.is_(False),
-                    PrinterQueue.is_paused.is_(False),
-                    PrintQueueItem.status == "pending",
-                )
-            )
-            plate: dict[int, int | None] = {}
-            farm_hold: set[int] = set()
-            if not on_hold:
+            farm_hold: set[int] | None = None
+            if state == "held":
+                plate, farm_hold = await _waiting_under_the_hold(db, at)
+            else:
                 rows = (
-                    await db.execute(in_service.where(PrintQueueItem.waiting_reason_code == downtime_waits.PLATE))
+                    await db.execute(
+                        select(Printer.id, Printer.awaiting_plate_clear_archive_id)
+                        .join(PrinterQueue, PrinterQueue.printer_id == Printer.id)
+                        .join(PrintQueueItem, PrintQueueItem.queue_id == PrinterQueue.id)
+                        .where(
+                            Printer.is_active.is_(True),
+                            Printer.archived.is_(False),
+                            PrinterQueue.is_paused.is_(False),
+                            PrintQueueItem.status == "pending",
+                            PrintQueueItem.waiting_reason_code == downtime_waits.PLATE,
+                        )
+                        .distinct()
+                    )
                 ).all()
                 plate = {
-                    row.id: row.awaiting_plate_clear_archive_id
-                    for row in rows
-                    if printer_manager.is_awaiting_plate_clear(row.id)
+                    printer_id: archive_id
+                    for printer_id, archive_id in rows
+                    if printer_manager.is_awaiting_plate_clear(printer_id)
                 }
-            else:
-                rows = (await db.execute(in_service.where(PrinterQueue.status.not_in(("paused", "error"))))).all()
-                for row in rows:
-                    if row.id in plate or row.id in farm_hold or not row_holds_printer(row, at):
-                        continue
-                    status = printer_manager.get_status(row.id)
-                    if not printer_manager.is_connected(row.id) or getattr(status, "state", None) not in _STANDING:
-                        continue
-                    if row.require_plate_clear is not False and printer_manager.is_awaiting_plate_clear(row.id):
-                        plate[row.id] = row.awaiting_plate_clear_archive_id
-                    else:
-                        farm_hold.add(row.id)
-            await downtime_waits.settle_queue_waits(db, plate=plate, farm_hold=farm_hold, at=at, unseen_ends=unseen)
+                if state == "running":
+                    farm_hold = set()
+            await downtime_waits.settle_queue_waits(
+                db, plate=plate, farm_hold=farm_hold, at=at, still_held=lambda: _farm_state() == "held"
+            )
             await db.commit()
     except Exception:  # noqa: BLE001 — a trigger never breaks the path that called it
         logger.warning("Downtime plate waits were not settled", exc_info=True)

@@ -49,9 +49,10 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def farm(monkeypatch):
-    """The farm's startup hold — on until the test lifts it."""
-    state = {"held": True}
-    monkeypatch.setattr(guard_module.farm_startup_guard, "allowed", lambda: not state["held"])
+    """The farm's startup state (``farm_startup_guard.status()``): a person's pause until the test
+    changes it."""
+    state = {"state": "held"}
+    monkeypatch.setattr(guard_module.farm_startup_guard, "status", lambda: {"state": state["state"]})
     return state
 
 
@@ -113,9 +114,9 @@ async def _waits(db) -> list[DowntimeWait]:
 
 @pytest.fixture(autouse=True)
 def _no_unseen_ends_left():
-    downtime_waits.take_unseen_ends()
+    downtime_waits.forget_unseen_ends()
     yield
-    downtime_waits.take_unseen_ends()
+    downtime_waits.forget_unseen_ends()
 
 
 class TestThePlateWhileTheFarmIsHeld:
@@ -138,7 +139,7 @@ class TestThePlateWhileTheFarmIsHeld:
         await _printer_with_work(on, printer_factory, archive_factory, printers)
         await downtime_triggers.plate_pass()
 
-        farm["held"] = False
+        farm["state"] = "running"
         clock["now"] = T0 + timedelta(minutes=10)
         await downtime_triggers.plate_pass()
 
@@ -171,7 +172,7 @@ class TestThePrintEndBamDudeDidNotSee:
     ):
         printer, archive, _ = await _printer_with_work(on, printer_factory, archive_factory, printers)
         ended = T0 - timedelta(hours=2, minutes=36)
-        downtime_waits.note_unseen_end(printer.id, archive.id, ended)
+        downtime_waits.note_unseen_end(printer.id, archive.id, ended, noted_at=T0)
 
         await downtime_triggers.plate_pass()
 
@@ -179,14 +180,34 @@ class TestThePrintEndBamDudeDidNotSee:
         assert (wait.reason, wait.started_at, wait.start_approximate) == (PLATE, ended, True)
 
     @pytest.mark.asyncio
-    async def test_the_note_is_spent_on_the_first_pass(
+    async def test_a_job_seen_a_pass_later_still_waited_from_the_end(
         self, on, clock, farm, printers, printer_factory, archive_factory
     ):
-        """No job waited when BamDude came back: a job added later waits from when it came."""
+        """The reconcile notes the end before it lets the run's claim go: the job behind the plate
+        shows a pass or two later, and the note waits for it."""
         printer, archive, _ = await _printer_with_work(on, printer_factory, archive_factory, printers, job=False)
-        downtime_waits.note_unseen_end(printer.id, archive.id, T0 - timedelta(hours=3))
+        ended = T0 - timedelta(hours=3)
+        downtime_waits.note_unseen_end(printer.id, archive.id, ended, noted_at=T0)
         await downtime_triggers.plate_pass()
         assert await _waits(on) == []
+
+        on.add(PrintQueueItem(queue_id=printer.id, status="pending", position=1))
+        await on.commit()
+        clock["now"] = T0 + timedelta(minutes=1)
+        await downtime_triggers.plate_pass()
+
+        [wait] = await _waits(on)
+        assert (wait.started_at, wait.start_approximate) == (ended, True)
+        assert downtime_waits.unseen_ends() == {}
+
+    @pytest.mark.asyncio
+    async def test_a_job_that_came_later_waits_from_when_it_came(
+        self, on, clock, farm, printers, printer_factory, archive_factory
+    ):
+        """No job waited when BamDude came back: one queued a quarter of an hour later waited only since."""
+        printer, archive, _ = await _printer_with_work(on, printer_factory, archive_factory, printers, job=False)
+        downtime_waits.note_unseen_end(printer.id, archive.id, T0 - timedelta(hours=3), noted_at=T0)
+        await downtime_triggers.plate_pass()
 
         on.add(PrintQueueItem(queue_id=printer.id, status="pending", position=1))
         await on.commit()
@@ -197,12 +218,33 @@ class TestThePrintEndBamDudeDidNotSee:
         assert (wait.started_at, wait.start_approximate) == (T0 + timedelta(minutes=15), False)
 
     @pytest.mark.asyncio
+    async def test_the_backdated_start_never_overlaps_the_printers_last_wait(
+        self, on, clock, farm, printers, printer_factory, archive_factory
+    ):
+        """Paused when BamDude went down, resumed on the screen, ended unseen: the pause wait the first
+        observation closed owns its stretch; the plate wait starts where it ended."""
+        printer, archive, _ = await _printer_with_work(on, printer_factory, archive_factory, printers)
+        await downtime_waits.open_wait(on, printer.id, reason="filament_runout", at=T0 - timedelta(hours=5))
+        await downtime_waits.close_open(on, printer.id, at=T0 - timedelta(minutes=1), end_approximate=True)
+        await on.commit()
+        downtime_waits.note_unseen_end(printer.id, archive.id, T0 - timedelta(hours=3), noted_at=T0)
+
+        await downtime_triggers.plate_pass()
+
+        _pause, plate = await _waits(on)
+        assert (plate.reason, plate.started_at, plate.start_approximate) == (
+            PLATE,
+            T0 - timedelta(minutes=1),
+            True,
+        )
+
+    @pytest.mark.asyncio
     async def test_another_prints_end_is_not_this_plates(
         self, on, clock, farm, printers, printer_factory, archive_factory
     ):
         printer, archive, _ = await _printer_with_work(on, printer_factory, archive_factory, printers)
         other = await archive_factory(printer.id, print_name="Hinge", filename="hinge.gcode.3mf")
-        downtime_waits.note_unseen_end(printer.id, other.id, T0 - timedelta(hours=1))
+        downtime_waits.note_unseen_end(printer.id, other.id, T0 - timedelta(hours=1), noted_at=T0)
 
         await downtime_triggers.plate_pass()
 
@@ -215,7 +257,7 @@ class TestThePrintEndBamDudeDidNotSee:
     ):
         """The reconcile's end is capped at its own moment; a later one would be no end BamDude missed."""
         printer, archive, _ = await _printer_with_work(on, printer_factory, archive_factory, printers)
-        downtime_waits.note_unseen_end(printer.id, archive.id, T0 + timedelta(minutes=1))
+        downtime_waits.note_unseen_end(printer.id, archive.id, T0 + timedelta(minutes=1), noted_at=T0)
 
         await downtime_triggers.plate_pass()
 
@@ -280,7 +322,7 @@ class TestTheFarmHold:
         await _printer_with_work(on, printer_factory, archive_factory, printers, gate=False)
         await downtime_triggers.plate_pass()
 
-        farm["held"] = False
+        farm["state"] = "running"
         clock["now"] = T0 + timedelta(minutes=39)
         await downtime_triggers.farm_released()
 
@@ -294,7 +336,7 @@ class TestTheFarmHold:
         await _printer_with_work(on, printer_factory, archive_factory, printers, gate=False)
         await downtime_triggers.plate_pass()
 
-        farm["held"] = False
+        farm["state"] = "running"
         clock["now"] = T0 + timedelta(minutes=40)
         await downtime_triggers.plate_pass()
 
@@ -337,6 +379,132 @@ class TestTheFarmHold:
         await downtime_triggers.plate_pass()
 
         assert await _waits(db_session) == []
+
+
+class TestOnlyAPersonsPauseIsWaitedFor:
+    """BamDude starting or stopping holds new starts too; no person is waited for then (review D1)."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("state", ["starting", "stopping", "restart_required", "storage_unavailable"])
+    async def test_no_hold_wait_opens_while_bamdude_itself_holds(
+        self, on, clock, farm, printers, printer_factory, archive_factory, state
+    ):
+        farm["state"] = state
+        await _printer_with_work(on, printer_factory, archive_factory, printers, gate=False)
+
+        await downtime_triggers.plate_pass()
+
+        assert await _waits(on) == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("state", ["starting", "stopping"])
+    async def test_a_hold_wait_is_left_as_it_is_while_bamdude_starts_or_stops(
+        self, on, clock, farm, printers, printer_factory, archive_factory, state
+    ):
+        """A pause awaiting its release survives a restart: its wait goes on through the restart."""
+        await _printer_with_work(on, printer_factory, archive_factory, printers, gate=False)
+        await downtime_triggers.plate_pass()
+
+        farm["state"] = state
+        clock["now"] = T0 + timedelta(minutes=5)
+        await downtime_triggers.plate_pass()
+
+        [wait] = await _waits(on)
+        assert (wait.reason, wait.ended_at) == (FARM_HOLD, None)
+
+    @pytest.mark.asyncio
+    async def test_a_release_while_the_pass_reads_opens_none(
+        self, on, clock, farm, printers, printer_factory, archive_factory, monkeypatch
+    ):
+        """The pass saw the pause, a person released it before the pass opened anything (review D6)."""
+        await _printer_with_work(on, printer_factory, archive_factory, printers, gate=False)
+        answers = iter(["held", "running"])
+        monkeypatch.setattr(downtime_triggers, "_farm_state", lambda: next(answers))
+
+        await downtime_triggers.plate_pass()
+
+        assert await _waits(on) == []
+
+
+class TestTheHeadIsJudgedAsThePassWould:
+    """Under the pause the printers are read as ``check_queue`` would judge them (review D2, D5)."""
+
+    @pytest.mark.asyncio
+    async def test_a_printer_whose_run_is_not_settled_waits_for_nothing_yet(
+        self, on, clock, farm, printers, printer_factory, archive_factory
+    ):
+        """The run before still holds its claim until the reconcile closes it: no hold wait, then a
+        plate wait from the end the reconcile notes — never both over one stretch."""
+        printer, archive, _ = await _printer_with_work(on, printer_factory, archive_factory, printers, gate=False)
+        running = PrintQueueItem(queue_id=printer.id, status="printing", position=0, archive_id=archive.id)
+        on.add(running)
+        await on.commit()
+        await downtime_triggers.plate_pass()
+        assert await _waits(on) == []
+
+        running.status = "completed"
+        await on.commit()
+        printers.gates.add(printer.id)
+        printer.awaiting_plate_clear = True
+        printer.awaiting_plate_clear_archive_id = archive.id
+        await on.commit()
+        ended = T0 - timedelta(hours=2)
+        downtime_waits.note_unseen_end(printer.id, archive.id, ended, noted_at=T0)
+        clock["now"] = T0 + timedelta(minutes=2)
+        await downtime_triggers.plate_pass()
+
+        [wait] = await _waits(on)
+        assert (wait.reason, wait.started_at, wait.start_approximate) == (PLATE, ended, True)
+
+    @pytest.mark.asyncio
+    async def test_an_automatic_answer_is_no_plate_wait(
+        self, on, clock, farm, printers, printer_factory, archive_factory, monkeypatch
+    ):
+        """An auto-eject run's plate is answered by itself: the printer waits for the pause only."""
+        monkeypatch.setattr("backend.app.services.order_auto_eject.automatic_predecessor", AsyncMock(return_value=1))
+        await _printer_with_work(on, printer_factory, archive_factory, printers)
+
+        await downtime_triggers.plate_pass()
+
+        [wait] = await _waits(on)
+        assert wait.reason == FARM_HOLD
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("hold", ["drying", "interlock", "order", "firmware"])
+    async def test_a_printer_the_pass_holds_for_another_reason_waits_for_no_person(
+        self, on, clock, farm, printers, printer_factory, archive_factory, monkeypatch, hold
+    ):
+        from backend.app.services.print_scheduler import scheduler
+
+        printer, _, _ = await _printer_with_work(on, printer_factory, archive_factory, printers)
+        if hold == "drying":
+            monkeypatch.setattr(scheduler, "drying_holds_queue", lambda pid: pid == printer.id)
+        elif hold == "interlock":
+            from backend.app.services.ha_sensor_manager import ha_sensor_manager
+
+            monkeypatch.setattr(ha_sensor_manager, "blocked_printers", AsyncMock(return_value={printer.id: "Smoke"}))
+        elif hold == "order":
+            monkeypatch.setattr("backend.app.services.order_resources.allowed", AsyncMock(return_value=False))
+        else:
+            monkeypatch.setattr("backend.app.services.firmware_update.upload_in_progress", lambda pid: True)
+
+        await downtime_triggers.plate_pass()
+
+        assert await _waits(on) == []
+
+    @pytest.mark.asyncio
+    async def test_the_head_is_the_first_due_row(self, on, clock, farm, printers, printer_factory, archive_factory):
+        """A row set for later does not take the head; the due row behind it does."""
+        printer, _, _ = await _printer_with_work(
+            on, printer_factory, archive_factory, printers, gate=False, scheduled_time=T0 + timedelta(hours=3)
+        )
+        on.add(PrintQueueItem(queue_id=printer.id, status="pending", position=2))
+        await on.commit()
+
+        await downtime_triggers.plate_pass()
+
+        [wait] = await _waits(on)
+        assert wait.reason == FARM_HOLD
 
 
 class TestTheReconcileNotesTheEnd:
@@ -382,7 +550,7 @@ class TestTheReconcileNotesTheEnd:
         )
 
         ended = (started + timedelta(seconds=38135)).replace(tzinfo=None)
-        assert downtime_waits.take_unseen_ends() == {printer.id: (archive.id, ended)}
+        assert downtime_waits.unseen_ends() == {printer.id: (archive.id, ended)}
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -397,4 +565,4 @@ class TestTheReconcileNotesTheEnd:
             db_session, printer_factory, archive_factory, monkeypatch, status=status, print_time=print_time, armed=armed
         )
 
-        assert downtime_waits.take_unseen_ends() == {}
+        assert downtime_waits.unseen_ends() == {}

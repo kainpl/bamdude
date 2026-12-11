@@ -2594,6 +2594,11 @@ class PrintScheduler:
             printer_ids |= candidates[key]
         return printer_ids
 
+    def drying_holds_queue(self, printer_id: int) -> bool:
+        """Whether the printer's queue waits for a drying cycle (the downtime waits ask it under the
+        farm's startup pause, when no pass judges the queue)."""
+        return self._drying_holds_queue(printer_id)
+
     def _drying_holds_queue(self, printer_id: int) -> bool:
         """Whether a cycle this scheduler tracks is one the printer's queue can wait on.
 
