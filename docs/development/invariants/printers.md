@@ -10,6 +10,16 @@ Full text of the rules that [`CLAUDE.md`](../../../CLAUDE.md) keeps in short for
 
 MQTT preserves an observed idle/terminal edge through PREPARE/SLICING until RUNNING, separately from process-fresh catch-up. A stable lineage and boundary generation survive same-lifecycle reconnects; a display alias never revokes a proven start. Missing/delayed firmware ids do not reuse the completed run's id or create a second start when the new id arrives. An unproven file change cannot reset print memory, teach a replacement id, or become a new run by DB comparison alone. Catch-up keeps its detector disarmed and journal held until its own recovery generation is seeded or abandoned, and reissues only on RUNNING/PAUSE; terminal frames cancel its pending callback without discarding the accounting journal. Preserve fail-armed runout seeding. Durable archive/dispatch identities decide adoption before INSERT, never downloaded hashes. Unaccepted dispatch attempts remain owned by their dispatcher even if it closes them during proof. Commit durability is a database fact; a committed but stale callback hands recovery to a current frame instead of binding or replaying effects. The first publication closes only proved noncurrent executions and their own claims without accounting or completion effects; late consumers carry the captured archive UUID. Vault: `40-invariants/inv-print-memory-follows-observed-run.md`.
 
+## A printer status names its job by the bound run's archive, the same way over REST and the push (2026-12-12)
+
+The fields that name the job a printer runs (`current_print`, `subtask_name`, `gcode_file`) come from the bound run's archive (`print_run_binding.current_print_run`), checked against the identity the binding was stamped with. They are given only to a caller who may read that archive by its own rule: `archives:read_all`, or `archives:read_own` and the caller's own row. A key has no rows of its own. Everyone else gets nothing. The printer's own names (the file it was sent) reach no viewer.
+
+The REST status (`routes/printers._JobNames`, single and batch) and the live push (`live_projection.shape`) both answer through `live_projection.run_archive_visible` and `live_projection.job_names`. REST asks the caller's archive right as a read mask (`RequestCredentials.check`, a 403 is "no"), once per request and only when a printer has a bound run.
+
+Why: the page merges every push over the REST answer under one cache key. While REST carried the printer's names, the Printers card and the Queue row switched between `LTS_Respooler_(V4)` and `LTS Respooler - Motorized Filament Winder` (owner's report, 2026-12-12). A second name source in either shaper brings that back.
+
+The cover and `current_archive_id` keep their own rules. Guard: `test_printer_status_names_the_job.py`. Vault: `40-invariants/inv-printer-status-names-the-runs-archive.md`.
+
 ## A printer's own calibration name is ours only by our dispatch (Auto PA, 2026-12-03)
 
 `utils/print_jobs.INTERNAL_JOB_NAMES` names the printer's own runs — its calibration gcode and the jobs Bambu Studio sends under a calibration task name. Print start, adoption and completion skip them: no archive, no adoption, no start or no-archive notice. `dispatch_upload_filename` renames any user file that would look like one, so a user print is never mistaken for the printer's run.

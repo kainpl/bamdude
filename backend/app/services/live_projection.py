@@ -293,6 +293,43 @@ def _workshop(access, value):
     return value
 
 
+#: The fields in which a printer status names the job the printer runs.
+JOB_NAME_FIELDS = ("current_print", "subtask_name", "gcode_file")
+
+
+def run_archive_visible(row, run_identity, access, credential_kind="session", source_identities=None) -> bool:
+    """Whether ``access`` may be told which print the bound run is.
+
+    ``row`` is the run's archive as read and ``run_identity`` the identity the binding was
+    stamped with: a row of another identity is another print, so a delayed payload never
+    borrows a newer run's ownership to disclose its predecessor's private names. The right
+    is the archive's own read rule (``_owns``).
+    """
+    return bool(
+        row
+        and run_identity
+        and row.get("recovery_identity") == run_identity
+        and _owns(access, "archive", row, credential_kind, source_identities)
+    )
+
+
+def job_names(row) -> dict:
+    """What a printer status calls the job the printer runs: the bound run's archive ``row``,
+    for a viewer :func:`run_archive_visible` admits, else nothing.
+
+    The live push and the REST status (``routes/printers``) both answer through it. The page
+    merges the push over the REST answer under one cache key, and while the REST answer
+    carried the printer's own names (the file it was sent, ``LTS_Respooler_(V4)``) beside the
+    push's archive (``LTS Respooler - Motorized Filament Winder``), the two took turns on the
+    printer card and the queue row (owner's report, 2026-12-12). The printer's names reach no
+    viewer.
+    """
+    if not row:
+        return dict.fromkeys(JOB_NAME_FIELDS)
+    name = row.get("print_name") or row.get("filename")
+    return {"current_print": name, "subtask_name": name, "gcode_file": row.get("filename")}
+
+
 def shape(event: PreparedEvent, access: Entitlements, *, personal=False, credential_kind="session"):
     message = event.message
     kind = message.get("type")
@@ -315,14 +352,11 @@ def shape(event: PreparedEvent, access: Entitlements, *, personal=False, credent
             return None
         result = {k: deepcopy(v) for k, v in data.items() if k in STATUS_FIELDS or k in STATUS_FIELDS_WHEN_KNOWN}
         row = event.rows.get(("archive", event.run_archive))
-        visible = bool(
-            row
-            and event.run_identity
-            and row.get("recovery_identity") == event.run_identity
-            and _owns(access, "archive", row, credential_kind, event.source_printer_identities)
-        )
-        for key in ("current_print", "subtask_name", "gcode_file", "cover_url"):
-            result[key] = None
+        visible = run_archive_visible(row, event.run_identity, access, credential_kind, event.source_printer_identities)
+        # A delayed payload cannot borrow a newer run's ownership to disclose its
+        # predecessor's private names.
+        result.update(job_names(row if visible else None))
+        result["cover_url"] = None
         if "current_archive_id" in data and (
             (visible and data["current_archive_id"] == event.run_archive) or data["current_archive_id"] is None
         ):
@@ -333,14 +367,8 @@ def shape(event: PreparedEvent, access: Entitlements, *, personal=False, credent
             result["current_archive_id"] = data["current_archive_id"]
             if "current_run_listed" in data:
                 result["current_run_listed"] = data["current_run_listed"]
-        if visible:
-            # A delayed payload cannot borrow a newer run's ownership to
-            # disclose its predecessor's private names.
-            result["current_print"] = row.get("print_name") or row.get("filename")
-            result["subtask_name"] = result["current_print"]
-            result["gcode_file"] = row.get("filename")
-            if access.allows("camera:view"):
-                result["cover_url"] = f"/api/v1/printers/{pid}/camera-cover" if data.get("cover_url") else None
+        if visible and access.allows("camera:view"):
+            result["cover_url"] = f"/api/v1/printers/{pid}/camera-cover" if data.get("cover_url") else None
         if not access.allows("inventory:read"):
             for unit in result.get("ams", []):
                 for tray in unit.get("tray", []):

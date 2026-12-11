@@ -9,11 +9,11 @@ export interface CameraWallPrintStatus {
   gcode_file?: string | null;
 }
 
-/** Pick the first meaningful job label reported by the printer firmware.
+/** Pick the first meaningful job label of the status.
  *
- * The G-code field sometimes includes a printer-side directory. A camera wall
- * is not a file browser, so show only its basename and never disclose that
- * path.
+ * The server fills these fields from the running print's archive, for a viewer
+ * who may read it, and leaves them empty otherwise (``live_projection.job_names``).
+ * A file name is shown by its basename only: a camera wall is not a file browser.
  */
 export function cameraWallPrintName(status: CameraWallPrintStatus | undefined): string | null {
   for (const candidate of [status?.subtask_name, status?.current_print]) {

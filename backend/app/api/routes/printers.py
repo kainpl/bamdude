@@ -25,6 +25,7 @@ from backend.app.core.auth import (
     RequirePermission,
     request_credentials,
     require_media_permission,
+    require_ownership_permission,
     require_permission,
 )
 from backend.app.core.config import settings
@@ -1677,6 +1678,7 @@ async def get_printer_status(
     printer_id: int,
     _=RequirePermission(Permission.PRINTERS_READ),
     db: AsyncSession = Depends(get_db),
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     """Get real-time status of a printer."""
     result = await db.execute(select(Printer).where(Printer.id == printer_id))
@@ -1684,7 +1686,7 @@ async def get_printer_status(
     if not printer:
         raise HTTPException(404, "Printer not found")
 
-    return await _build_printer_status(printer, db)
+    return await _build_printer_status(printer, db, job_names=_JobNames(creds))
 
 
 @router.get("/ams-labels/batch")
@@ -1708,6 +1710,7 @@ async def get_printer_status_batch(
     _=RequirePermission(Permission.PRINTERS_READ),
     db: AsyncSession = Depends(get_db),
     request: Request = None,
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     """One bounded REST snapshot for a fleet view, including WS-unavailable clients.
 
@@ -1732,9 +1735,16 @@ async def get_printer_status_batch(
     archives, unlisted = await current_archive_ids(db, subtasks)
     waiting = await printers_with_waiting_rows(db, held)
     mappings = await print_mapping_projection.from_rows(db, unmapped)
+    names = _JobNames(creds)
     statuses = {
         p.id: await _build_printer_status(
-            p, db, archive_ids=archives, unlisted_archive_ids=unlisted, waiting_ids=waiting, print_mappings=mappings
+            p,
+            db,
+            archive_ids=archives,
+            unlisted_archive_ids=unlisted,
+            waiting_ids=waiting,
+            print_mappings=mappings,
+            job_names=names,
         )
         for p in printers
     }
@@ -1747,6 +1757,79 @@ async def get_printer_status_batch(
     return statuses
 
 
+# The archive read right, asked as a mask: a status names the job a printer runs only for a
+# caller who may read the run's archive. Built once (``RequestCredentials.check`` contract).
+_ARCHIVE_READ = require_ownership_permission(Permission.ARCHIVES_READ_ALL, Permission.ARCHIVES_READ_OWN)
+
+
+class _JobNames:
+    """What one request's status answers call the job a printer runs.
+
+    The names the live push gives the same caller (``live_projection.job_names``): the bound
+    run's archive for a caller who may read it, nothing otherwise, never the printer's own
+    names. The page merges the push over this answer under one cache key, and two names for
+    one print took turns on the screen. The caller's archive right is asked once per request,
+    and only when a printer has a bound run to name; ``creds`` ``None`` (a caller inside the
+    server) is told no name.
+    """
+
+    def __init__(self, creds: RequestCredentials | None):
+        self._creds = creds
+        self._asked = False
+        self._reader = None
+
+    async def _access(self):
+        if not self._asked:
+            self._asked = True
+            if self._creds is not None:
+                from backend.app.services.live_authority import Entitlements
+
+                try:
+                    user, read_all = await self._creds.check(_ARCHIVE_READ)
+                except HTTPException as refused:
+                    if refused.status_code != 403:
+                        raise
+                else:
+                    # A key answers (None, True) or is refused: it has no rows of its own.
+                    right = Permission.ARCHIVES_READ_ALL if read_all else Permission.ARCHIVES_READ_OWN
+                    access = Entitlements(frozenset({right.value}), None, user.id if user is not None else 0, "")
+                    self._reader = access, "session" if user is not None else "key"
+        return self._reader
+
+    async def of(self, db: AsyncSession, printer_id: int) -> dict:
+        from backend.app.services.live_projection import job_names, run_archive_visible
+        from backend.app.services.print_run_binding import current_print_run
+
+        run = current_print_run(printer_manager, printer_id)
+        if run is None:
+            return job_names(None)
+        row = (
+            (
+                await db.execute(
+                    select(
+                        PrintArchive.id,
+                        PrintArchive.recovery_identity,
+                        PrintArchive.created_by_id,
+                        PrintArchive.printer_id,
+                        PrintArchive.deleted_at,
+                        PrintArchive.print_name,
+                        PrintArchive.filename,
+                    ).where(PrintArchive.id == run.archive_id)
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if row is None or row["recovery_identity"] != run.archive_identity:
+            return job_names(None)
+        reader = await self._access()
+        if reader is None:
+            return job_names(None)
+        access, credential_kind = reader
+        row = dict(row)
+        return job_names(row if run_archive_visible(row, run.archive_identity, access, credential_kind) else None)
+
+
 async def _build_printer_status(
     printer: Printer,
     db: AsyncSession,
@@ -1755,6 +1838,7 @@ async def _build_printer_status(
     unlisted_archive_ids: set[int] | None = None,
     waiting_ids: set[int] | None = None,
     print_mappings: dict[int, list[int]] | None = None,
+    job_names: _JobNames | None = None,
 ) -> PrinterStatus:
     printer_id = printer.id
 
@@ -1897,6 +1981,8 @@ async def _build_printer_status(
     from backend.app.services.pause_forecast import next_pause
 
     layers = resolve_layer_pair(printer_manager, printer_id, state)
+    # The push's names for this caller, never the printer's own (``_JobNames``).
+    names = await (job_names or _JobNames(None)).of(db, printer_id)
     return PrinterStatus(
         id=printer_id,
         name=printer.name,
@@ -1906,9 +1992,7 @@ async def _build_printer_status(
         # other field of the status comes from.
         effective_model=effective_model_for_state(printer.model or printer_manager.get_model(printer_id), state),
         state=state.state,
-        current_print=state.current_print,
-        subtask_name=state.subtask_name,
-        gcode_file=state.gcode_file,
+        **names,
         progress=state.progress,
         remaining_time=state.remaining_time,
         layer_num=layers.layer_num,
