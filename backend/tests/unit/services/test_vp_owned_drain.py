@@ -284,6 +284,7 @@ async def test_scheduled_busy_keeps_due_slot_and_last_result(tmp_path, monkeypat
     service = LocalBackupService()
     settings = {"enabled": True, "schedule": "daily", "time": "03:00", "path": str(tmp_path), "retention": 3}
     service._next_run = datetime.now(timezone.utc) - timedelta(seconds=1)
+    service._planned_for = (settings["schedule"], settings["time"], settings["path"])  # as _plan() leaves it
     due = service._next_run
     service._last_status = "success"
     service._last_backup_at = "last-success"

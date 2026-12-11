@@ -463,6 +463,7 @@ async def test_n6_scheduled_local_backup_busy_keeps_its_slot(tmp_path, monkeypat
     now = datetime.now(timezone.utc)
     due = now - timedelta(minutes=1)
     service._next_run = due
+    service._planned_for = (conf["schedule"], conf["time"], conf["path"])  # as _plan() leaves it
     async with backup_files.exclusive_operation():
         await service._check_scheduled_backup()
     busy = (service._last_status, service._next_run)

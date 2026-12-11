@@ -7,6 +7,7 @@ on a configurable schedule with retention management.
 import asyncio
 import logging
 import os
+import threading
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -84,6 +85,43 @@ def _default_backup_dir() -> Path:
     return app_settings.base_dir / "backups"
 
 
+def _settle(done: asyncio.Future, result, error: BaseException | None) -> None:
+    if done.done():
+        return  # the plan that waited was cancelled: the scheduler stopped
+    if error is not None:
+        done.set_exception(error)
+    else:
+        done.set_result(result)
+
+
+async def _read_on_its_own_thread(read, *args):
+    """Run a blocking read of the backup folder on a daemon thread of its own.
+
+    The folder can be a share that does not answer (a NAS that is off), and a
+    read stuck in the kernel there does not come back. On the loop's default
+    executor (``asyncio.to_thread``) it would hold the process's exit, which
+    joins those threads: every stop would wait for the share, then for the
+    supervisor's kill. A daemon thread is never waited for (``version_lag``
+    reads a share the same way).
+    """
+    loop = asyncio.get_running_loop()
+    done: asyncio.Future = loop.create_future()
+
+    def work() -> None:
+        result, error = None, None
+        try:
+            result = read(*args)
+        except BaseException as exc:  # noqa: BLE001 — handed to the waiting plan
+            error = exc
+        try:
+            loop.call_soon_threadsafe(_settle, done, result, error)
+        except RuntimeError:
+            pass  # the loop is gone: nobody waits any more
+
+    threading.Thread(target=work, name="local-backup-folder-read", daemon=True).start()
+    return await done
+
+
 class LocalBackupService:
     """Manages scheduled local backup snapshots with retention."""
 
@@ -97,6 +135,8 @@ class LocalBackupService:
         self._next_run: datetime | None = None
         # The (schedule, time, folder) _next_run was worked out for: a change re-plans it.
         self._planned_for: tuple[str, str, str] | None = None
+        # Plans started so far: of plans that overlap, the one started last stands.
+        self._plans_started = 0
 
     async def start_scheduler(self):
         """Start the background scheduler loop."""
@@ -132,7 +172,7 @@ class LocalBackupService:
         """Load settings and plan the first run from the last backup on disk."""
         try:
             settings = await self._load_settings()
-            last = await asyncio.to_thread(self._newest_backup_at, settings["path"])
+            last = await _read_on_its_own_thread(self._newest_backup_at, settings["path"])
             if last is not None and self._last_backup_at is None:
                 # The status lives in memory; after a restart the newest backup
                 # in the folder is the last one that worked (a file gets its
@@ -152,7 +192,13 @@ class LocalBackupService:
         a weekly backup was always a week or more away and never ran on an
         install restarted at least once a week (upstream Bambuddy #3810).
         """
-        last = await asyncio.to_thread(self._newest_backup_at, settings["path"])
+        self._plans_started += 1
+        this_plan = self._plans_started
+        last = await _read_on_its_own_thread(self._newest_backup_at, settings["path"])
+        if this_plan != self._plans_started:
+            # Another plan started while this one waited on the folder (Run Now's,
+            # after its backup was written): it read the folder later and stands.
+            return
         self._next_run = self._calculate_next_run(settings["schedule"], settings["time"], last)
         self._planned_for = (settings["schedule"], settings["time"], settings["path"])
 

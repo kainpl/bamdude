@@ -581,3 +581,75 @@ class TestStartDoesNotWaitOnTheBackupFolder:
             finally:
                 release.set()
                 service.stop_scheduler()
+
+    @pytest.mark.asyncio
+    async def test_a_hung_folder_read_does_not_hold_the_exit(self, tmp_path, monkeypatch):
+        # Review r2 F3: a read stuck on the share outlives the scheduler's stop. On the
+        # loop's default executor the process would join it on exit and wait for the
+        # share; on a daemon thread of its own it is never waited for.
+        import asyncio
+        import threading
+
+        settings = {"enabled": True, "schedule": "daily", "time": "03:00", "retention": 5, "path": str(tmp_path)}
+        service = LocalBackupService()
+        reading, release = threading.Event(), threading.Event()
+        readers: list[threading.Thread] = []
+
+        def hung_share(path_setting):
+            readers.append(threading.current_thread())
+            reading.set()
+            release.wait(30)  # the NAS does not answer
+            return None
+
+        with (
+            patch.object(service, "_load_settings", AsyncMock(return_value=settings)),
+            patch.object(service, "_newest_backup_at", side_effect=hung_share),
+        ):
+            try:
+                await service.start_scheduler()
+                task = service._scheduler_task
+                assert await asyncio.to_thread(reading.wait, 5)
+                service.stop_scheduler()
+                await asyncio.gather(task, return_exceptions=True)
+                assert task.cancelled()
+                # The read is still stuck, and nothing will wait for it at exit.
+                assert readers[0].is_alive() and readers[0].daemon
+            finally:
+                release.set()
+                service.stop_scheduler()
+        readers[0].join(5)
+        # Its late answer lands nowhere: the stopped scheduler planned nothing.
+        await asyncio.sleep(0.05)
+        assert service._next_run is None and service._planned_for is None
+
+    @pytest.mark.asyncio
+    async def test_of_two_overlapping_plans_the_later_one_stands(self, tmp_path, monkeypatch):
+        # Review r2 P3: the first plan waits on a slow folder; a Run Now writes a backup
+        # and plans again. The first read, begun before that backup, comes back last and
+        # must not put the next run back to before it.
+        import asyncio
+        import threading
+
+        monkeypatch.setenv("TZ", "UTC")
+        now = datetime.now(timezone.utc)
+        settings = {"enabled": True, "schedule": "weekly", "time": "03:00", "retention": 5, "path": str(tmp_path)}
+        service = LocalBackupService()
+        reading, release = threading.Event(), threading.Event()
+        answers = iter([("slow", now - timedelta(days=5)), ("fast", now)])
+
+        def folder(path_setting):
+            which, newest = next(answers)
+            if which == "slow":
+                reading.set()
+                release.wait(30)  # the share is slow to answer
+            return newest
+
+        with patch.object(service, "_newest_backup_at", side_effect=folder):
+            first = asyncio.create_task(service._plan(settings))
+            assert await asyncio.to_thread(reading.wait, 5)
+            await service._plan(settings)  # Run Now's plan, after its backup
+            after_run_now = service._next_run
+            release.set()
+            await first
+        assert service._next_run == after_run_now
+        assert service._next_run - now > timedelta(days=6)
