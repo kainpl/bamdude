@@ -1415,6 +1415,14 @@ def plate_picture_entry(zf: zipfile.ZipFile, plate_id: int | None) -> str | None
 
 # paint_color attr on <triangle> elements (per-face filament painting).
 _PAINT_COLOR_ATTR_RE = re.compile(rb'paint_color="([0-9A-Fa-f]+)"')
+# The tags and attributes Pass 2 of extract_plate_extruder_set_from_3mf reads out of 3D/3dmodel.model,
+# with or without a namespace prefix (``p:path``). ``object\b`` leaves ``<objects>`` alone, ``component\b``
+# leaves ``<components>`` alone; ``\s`` before ``id`` leaves ``objectid`` alone (upstream #3792).
+_MODEL_OBJECT_TAG_RE = re.compile(rb"<(?:[\w.-]+:)?object\b([^>]*)>")
+_MODEL_COMPONENT_TAG_RE = re.compile(rb"<(?:[\w.-]+:)?component\b([^>]*)>")
+_MODEL_ID_ATTR_RE = re.compile(rb'\sid="([^"]+)"')
+_MODEL_OBJECTID_ATTR_RE = re.compile(rb'\sobjectid="([^"]+)"')
+_MODEL_PATH_ATTR_RE = re.compile(rb'\s(?:[\w.-]+:)?path="([^"]+)"')
 
 
 # BambuStudio's ``MAX_FILAMENT_COUNT`` (Model.hpp, v02.09.01.70: 32 physical +
@@ -1553,46 +1561,45 @@ def extract_plate_extruder_set_from_3mf(zf: zipfile.ZipFile, plate_id: int) -> s
                 pass
         object_extruders[obj_id] = extruders
 
-    # Pass 2: 3dmodel.model maps each <object id="N"> to its component
-    # .model file path(s). Strip xmlns prefixes so ElementTree finds the
-    # attributes without namespace gymnastics.
+    # Pass 2: 3dmodel.model maps each <object id="N"> to its component .model file path(s), or to
+    # components in this same file, or keeps the object's mesh — and its paint — inline. Read as bytes
+    # with the same kind of regex as Pass 3, never as a tree (upstream #3792): for an inline mesh this
+    # entry is the whole model, and decoding it and building an ElementTree took about 18 times its size
+    # (1.9 GB for a 104 MB mesh).
     if "3D/3dmodel.model" in zf.namelist():
         try:
-            raw = zf.read("3D/3dmodel.model").decode()
-            stripped = re.sub(r'xmlns:?\w*="[^"]*"', "", raw)
-            stripped = re.sub(r"<(/?)\w+:", r"<\1", stripped)
-            stripped = re.sub(r" \w+:(\w+=)", r" \1", stripped)
-            model_root = ET.fromstring(stripped)
-            inline_components: dict[str, list[str]] = {}
-            for obj_elem in model_root.findall(".//object"):
-                oid = obj_elem.get("id")
-                if not oid:
-                    continue
-                comps = obj_elem.find("components")
-                if comps is None:
-                    # The mesh is here, not in 3D/Objects: read its paint now.
-                    painted: set[int] = set()
-                    for paint in {t.get("paint_color") for t in obj_elem.iter("triangle")} - {None}:
-                        painted |= _painted_states(paint)
-                    if painted:
-                        inline_paint[oid] = painted
-                    continue
-                paths = []
-                for c in comps.findall("component"):
-                    p = c.get("path")
-                    if p:
-                        paths.append(p.lstrip("/"))
-                    elif c.get("objectid"):
-                        # A component in this same file.
-                        inline_components.setdefault(oid, []).append(c.get("objectid"))
-                if paths:
-                    object_model_paths[oid] = paths
-            for oid, parts in inline_components.items():
-                painted = set().union(*(inline_paint.get(part, set()) for part in parts))
-                if painted:
-                    inline_paint[oid] = inline_paint.get(oid, set()) | painted
-        except (ET.ParseError, OSError):
-            pass  # No 3dmodel — paint scan just won't apply
+            data = zf.read("3D/3dmodel.model")
+        except OSError:
+            data = b""  # No 3dmodel — paint scan just won't apply
+        inline_components: dict[str, list[str]] = {}
+        objects = list(_MODEL_OBJECT_TAG_RE.finditer(data))
+        for index, obj_match in enumerate(objects):
+            id_match = _MODEL_ID_ATTR_RE.search(obj_match.group(1))
+            if not id_match:
+                continue
+            oid = id_match.group(1).decode(errors="ignore")
+            # Objects are not nested in a 3MF: this one runs to the next.
+            body_end = objects[index + 1].start() if index + 1 < len(objects) else len(data)
+            paths = []
+            for comp in _MODEL_COMPONENT_TAG_RE.finditer(data, obj_match.end(), body_end):
+                path_match = _MODEL_PATH_ATTR_RE.search(comp.group(1))
+                if path_match:
+                    paths.append(path_match.group(1).decode(errors="ignore").lstrip("/"))
+                elif part_match := _MODEL_OBJECTID_ATTR_RE.search(comp.group(1)):
+                    # A component in this same file.
+                    inline_components.setdefault(oid, []).append(part_match.group(1).decode(errors="ignore"))
+            if paths:
+                object_model_paths[oid] = paths
+            painted: set[int] = set()
+            # Whole-triangle paints repeat ("4", "8", ...): decode each string once.
+            for paint in {m.group(1) for m in _PAINT_COLOR_ATTR_RE.finditer(data, obj_match.end(), body_end)}:
+                painted |= _painted_states(paint)
+            if painted:
+                inline_paint[oid] = painted
+        for oid, parts in inline_components.items():
+            painted = set().union(*(inline_paint.get(part, set()) for part in parts))
+            if painted:
+                inline_paint[oid] = inline_paint.get(oid, set()) | painted
 
     # Pass 3: scan paint_color attrs in each per-object .model file. Cache
     # by file path because two objects often share the same component tree.

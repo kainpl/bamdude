@@ -296,6 +296,67 @@ class TestThePlatesUsedSlots:
         assert _used(source, 1) == {1, 2}
         assert _used(source, 2) == {1, 3}
 
+    def test_prefixed_tags_and_attributes_are_read(self):
+        """A writer that prefixes the core namespace (``m:object``, ``m:triangle``) — upstream #3792."""
+        root = (
+            '<?xml version="1.0"?><m:model xmlns:m="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+            '<m:resources><m:object id="1" type="model"><m:mesh><m:triangles>'
+            '<m:triangle v1="0" v2="1" v3="2" paint_color="8"/></m:triangles></m:mesh></m:object>'
+            '<m:object id="2" type="model"><m:components><m:component p:path="/3D/Objects/object_2.model" '
+            'objectid="1"/></m:components></m:object></m:resources></m:model>'
+        )
+        source = _three_mf(
+            {
+                "Metadata/model_settings.config": _model_settings({1: 1, 2: 1}, {1: [1], 2: [2]}),
+                "3D/3dmodel.model": root,
+                "3D/Objects/object_2.model": _object_model(["0C"]),
+            }
+        )
+
+        assert _used(source, 1) == {1, 2}
+        assert _used(source, 2) == {1, 3}
+
+    def test_a_component_in_the_same_file_brings_its_paint(self):
+        """An object built from components kept in ``3D/3dmodel.model`` (``objectid``, no path)."""
+        root = (
+            f'<?xml version="1.0"?><model unit="millimeter" {_NS}><resources>'
+            '<object id="5" type="model"><mesh><triangles>'
+            '<triangle v1="0" v2="1" v3="2" paint_color="0C"/></triangles></mesh></object>'
+            '<object id="1" type="model"><components><component objectid="5"/></components></object>'
+            "</resources></model>"
+        )
+        source = _three_mf(
+            {"Metadata/model_settings.config": _model_settings({1: 2}, {1: [1]}), "3D/3dmodel.model": root}
+        )
+
+        assert _used(source, 1) == {2, 3}
+
+    def test_an_inline_mesh_is_not_held_as_a_tree(self):
+        """A 104 MB inline mesh peaked at 1.9 GB: decoded, rewritten three times and parsed whole
+        (upstream #3792). It is scanned as the bytes it is."""
+        import tracemalloc
+
+        triangles = "".join(
+            f'<triangle v1="0" v2="1" v3="2" paint_color="{paint}"/>' for paint in ["4", "8", "0C"] * 20_000
+        )
+        root = (
+            f'<?xml version="1.0"?><model unit="millimeter" {_NS}><resources><object id="1" type="model"><mesh>'
+            f"<triangles>{triangles}</triangles></mesh></object></resources></model>"
+        )
+        source = _three_mf(
+            {"Metadata/model_settings.config": _model_settings({1: 1}, {1: [1]}), "3D/3dmodel.model": root}
+        )
+        size = len(root)
+        with zipfile.ZipFile(BytesIO(source)) as zf:
+            tracemalloc.start()
+            try:
+                assert extract_plate_extruder_set_from_3mf(zf, 1) == {1, 2, 3}
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+
+        assert peak < 3 * size, (peak, size)
+
 
 class TestAnUnpaintedFileReadsAsBefore:
     """Per-object and per-part filaments — nothing here depends on paint."""
