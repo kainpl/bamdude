@@ -713,10 +713,10 @@ function AlertBanner({ row: r, onCart }: { row: SkuForecastRow; onCart: () => vo
 
 // ── Usage + Projection Chart ──────────────────────────────────────────────────
 
-const CHART_TIMEFRAMES: { label: string; value: ChartDays }[] = [
-  { label: '1W', value: 7 },
-  { label: '1M', value: 30 },
-  { label: '6M', value: 180 },
+const CHART_TIMEFRAMES: { label: (t: TranslateFunction) => string; value: ChartDays }[] = [
+  { label: (t) => t('forecast.timeframeWeek'), value: 7 },
+  { label: (t) => t('forecast.timeframeMonth'), value: 30 },
+  { label: (t) => t('forecast.timeframeHalfYear'), value: 180 },
 ];
 
 /**
@@ -783,7 +783,7 @@ function UsageChart({ series: served, days: maxDays, onDaysChange }: {
                   : 'text-bambu-gray hover:text-white'
               }`}
             >
-              {tf.label}
+              {tf.label(t)}
             </button>
           ))}
         </div>
@@ -1207,7 +1207,7 @@ function ForecastRow({
                     <SettingField
                       label={t('forecast.skuLeadTimeOverride')}
                       hint={t('forecast.skuLeadTimeHint')}
-                      unit={t('forecast.leadTime')}
+                      unit={t('forecast.dayUnit', { count: settings?.lead_time_days ?? 0 })}
                       editing={editingLead}
                       value={settings?.lead_time_days ?? 0}
                       inputValue={leadInput}
@@ -2010,7 +2010,7 @@ function CartLogisticsRow({
                   strokeWidth={1.5}
                   strokeDasharray="4 3"
                   strokeOpacity={0.9}
-                  label={{ value: t('forecast.arrivalMark', { weight: chartWeight(Math.round(arrivalG ?? 0), t), day: arrivalDay }), position: 'insideTopLeft', fill: '#3B82F6', fontSize: 9 }}
+                  label={{ value: t('forecast.arrivalMark', { weight: (arrivalG ?? 0) >= 1000 ? chartWeight(arrivalG ?? 0, t) : gramsShort(Math.round(arrivalG ?? 0), t), day: arrivalDay }), position: 'insideTopLeft', fill: '#3B82F6', fontSize: 9 }}
                 />
               )}
               {/* Stock break — the served break day's x position */}

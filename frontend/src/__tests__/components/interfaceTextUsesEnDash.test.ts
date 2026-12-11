@@ -84,9 +84,10 @@ describe('interface text', () => {
     expect(offendingLines('sample.tsx', spelt)).toEqual([1, 2, 3, 4, 5]);
   });
 
-  it('finds a file whose only long dash is an escape or an entity', () => {
-    // Each alone, so the file holds no literal dash for the prefilter to find.
+  it('finds a file whose only long dash is the character, an escape or an entity', () => {
+    // Each alone, so every spelling has to reach the prefilter by itself.
     for (const spelt of [
+      "const a = 'one — two';",
       "const b = 'one \\u2014 two';",
       'const c = `one \\u{2014} two`;',
       'const d = <p>one &mdash; two</p>;',

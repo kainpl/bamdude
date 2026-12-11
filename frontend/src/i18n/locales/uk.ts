@@ -15632,6 +15632,9 @@ export default {
     safetyStockMark: 'ЗБ',
     stockoutMark: 'ВИЧЕРПАНО',
     arrivalMark: '+{{weight}} надійде (день {{day}})',
+    timeframeWeek: '1Т',
+    timeframeMonth: '1М',
+    timeframeHalfYear: '6М',
   },
   // Прогноз ферми (spec 2026-09-06) — рядки симуляції ETA черги/замовлень.
   farmForecast: {

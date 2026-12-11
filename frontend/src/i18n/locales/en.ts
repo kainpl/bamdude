@@ -15304,6 +15304,9 @@ export default {
     safetyStockMark: 'SS',
     stockoutMark: 'OUT',
     arrivalMark: '+{{weight}} arrives (d{{day}})',
+    timeframeWeek: '1W',
+    timeframeMonth: '1M',
+    timeframeHalfYear: '6M',
   },
   // Farm forecast (spec 2026-09-06) — the queue/order ETA simulation's own strings.
   farmForecast: {
