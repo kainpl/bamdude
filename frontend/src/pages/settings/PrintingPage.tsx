@@ -413,7 +413,7 @@ export function PrintingPage() {
             </CardHeader>
             <CardContent>
               {!macros || macros.length === 0 ? (
-                <p className="text-sm text-bambu-gray">{t('settings.macros')} - none configured</p>
+                <p className="text-sm text-bambu-gray">{t('settings.noMacros')}</p>
               ) : (
                 <div className="space-y-2 max-h-[24rem] overflow-y-auto pr-1">
                   {macros.map((macro) => (
@@ -434,7 +434,7 @@ export function PrintingPage() {
                               </span>
                             )}
                             {macro.swap_mode_only && (
-                              <span className="text-xs px-1.5 py-0.5 rounded bg-purple-900/40 text-purple-400 border border-purple-800/50">Swap</span>
+                              <span className="text-xs px-1.5 py-0.5 rounded bg-purple-900/40 text-purple-400 border border-purple-800/50" data-hint={t('settings.macroSwapOnly')}>{t('settings.macroSwapBadge')}</span>
                             )}
                             {macro.action_type === 'mqtt_action' && (
                               <span
@@ -449,7 +449,7 @@ export function PrintingPage() {
                                 {t('settings.macroLayerBadge', { layer: macro.trigger_layer })}
                               </span>
                             )}
-                            {macro.action_type !== 'mqtt_action' && macro.gcode && <span className="text-xs text-bambu-gray" data-hint="Has G-code"><Code className="w-3 h-3 inline" /></span>}
+                            {macro.action_type !== 'mqtt_action' && macro.gcode && <span className="text-xs text-bambu-gray" data-hint={t('settings.macroHasGcode')}><Code className="w-3 h-3 inline" /></span>}
                             {!macro.is_custom && <span className="text-xs text-bambu-gray" data-hint={t('settings.macroBuiltIn')}><Lock className="w-3 h-3 inline" /></span>}
                           </div>
                         </div>

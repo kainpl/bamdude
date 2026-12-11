@@ -494,10 +494,10 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
       {spool.slicer_filament_name || spool.slicer_filament || '-'}
     </span>
   ),
-  location: ({ spool, assignmentMap }) => {
+  location: ({ spool, assignmentMap, t }) => {
     const assignment = assignmentMap[spool.id];
     if (!assignment) return <span className="text-sm text-bambu-gray">-</span>;
-    const printerLabel = assignment.printer_name || `Printer ${assignment.printer_id}`;
+    const printerLabel = assignment.printer_name || t('common.printerNumber', { id: assignment.printer_id });
     const isExternal = assignment.ams_id === 254 || assignment.ams_id === 255;
     const isHt = !isExternal && isAmsHtUnit(assignment.ams_id);
     const slotLabel = formatSlotLabel(assignment.ams_id, assignment.tray_id, isHt, isExternal);
@@ -624,9 +624,9 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
       </span>
     );
   },
-  weight_check: ({ spool, remaining, onSyncWeight, isGroup }) => {
+  weight_check: ({ spool, remaining, onSyncWeight, isGroup, t }) => {
     const scaleWeight = spool.last_scale_weight;
-    if (scaleWeight == null) return <span className="text-sm text-bambu-gray/50" data-hint="No scale measurement">-</span>;
+    if (scaleWeight == null) return <span className="text-sm text-bambu-gray/50" data-hint={t('inventory.noScaleMeasurement')}>-</span>;
 
     const coreWeight = spool.core_weight || 0;
     const calculatedWeight = remaining + coreWeight;
@@ -644,9 +644,12 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
     }
 
     const diffStr = difference > 0 ? `+${Math.round(difference)}` : `${Math.round(difference)}`;
-    const tooltip = isMatch
-      ? `Scale: ${Math.round(scaleWeight)}g\nCalculated: ${Math.round(calculatedWeight)}g\nDifference: ${diffStr}g (within tolerance)`
-      : `Scale: ${Math.round(scaleWeight)}g\nCalculated: ${Math.round(calculatedWeight)}g\nDifference: ${diffStr}g (mismatch!)`;
+    const tooltip = t('inventory.scaleCheckHint', {
+      scale: Math.round(scaleWeight),
+      calculated: Math.round(calculatedWeight),
+      difference: diffStr,
+      verdict: isMatch ? t('inventory.scaleWithinTolerance') : t('inventory.scaleMismatch'),
+    });
 
     return (
       <div
@@ -668,7 +671,7 @@ const columnCells: Record<string, (ctx: CellCtx) => ReactNode> = {
                   onSyncWeight(spool);
                 }}
                 className="p-1 hover:bg-bambu-green/20 rounded transition-colors text-bambu-green"
-                aria-label="Sync: trust scale weight and reset tracking" data-hint="Sync: trust scale weight and reset tracking"
+                aria-label={t('inventory.syncScaleWeight')} data-hint={t('inventory.syncScaleWeight')}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
               </button>

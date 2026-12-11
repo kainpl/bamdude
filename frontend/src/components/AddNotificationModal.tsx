@@ -332,21 +332,21 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
     switch (type) {
       case 'callmebot':
         return [
-          { key: 'phone', label: 'Phone Number', placeholder: '+1234567890', type: 'text', required: true },
-          { key: 'apikey', label: 'API Key', placeholder: 'Your CallMeBot API key', type: 'text', required: true },
+          { key: 'phone', label: t('notifications.fields.phoneNumber'), placeholder: '+1234567890', type: 'text', required: true },
+          { key: 'apikey', label: t('notifications.fields.apiKey'), placeholder: t('notifications.fields.callmebotApiKeyPlaceholder'), type: 'text', required: true },
         ];
       case 'ntfy':
         return [
-          { key: 'server', label: 'Server URL', placeholder: 'https://ntfy.sh', type: 'text', required: false },
-          { key: 'topic', label: 'Topic', placeholder: 'my-bamdude', type: 'text', required: true },
-          { key: 'auth_token', label: 'Auth Token', placeholder: 'Optional authentication', type: 'password', required: false },
+          { key: 'server', label: t('notifications.fields.serverUrl'), placeholder: 'https://ntfy.sh', type: 'text', required: false },
+          { key: 'topic', label: t('notifications.fields.topic'), placeholder: 'my-bamdude', type: 'text', required: true },
+          { key: 'auth_token', label: t('notifications.fields.authToken'), placeholder: t('notifications.fields.authTokenPlaceholder'), type: 'password', required: false },
           { key: 'auth_mode', label: t('notifications.authenticationMode'), type: 'select', required: false, options: [{value:'authenticated', label:t('notifications.authenticated')}, {value:'anonymous', label:t('notifications.anonymous')}] },
         ];
       case 'pushover':
         return [
-          { key: 'user_key', label: 'User Key', placeholder: 'Your Pushover user key', type: 'text', required: true },
-          { key: 'app_token', label: 'App Token', placeholder: 'Your Pushover app token', type: 'text', required: true },
-          { key: 'priority', label: 'Priority', placeholder: '0 (normal)', type: 'number', required: false },
+          { key: 'user_key', label: t('notifications.fields.userKey'), placeholder: t('notifications.fields.pushoverUserKeyPlaceholder'), type: 'text', required: true },
+          { key: 'app_token', label: t('notifications.fields.appToken'), placeholder: t('notifications.fields.pushoverAppTokenPlaceholder'), type: 'text', required: true },
+          { key: 'priority', label: t('notifications.fields.priority'), placeholder: t('notifications.fields.priorityPlaceholder'), type: 'number', required: false },
           // Emergency priority (2) requires retry/expire — Pushover rejects the
           // message otherwise. Only shown when priority is set to 2.
           {
@@ -368,8 +368,8 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
         ];
       case 'bark':
         return [
-          { key: 'device_key', label: t('notifications.barkDeviceKey'), placeholder: 'Your Bark device key', type: 'text', required: true },
-          { key: 'server', label: 'Server URL', placeholder: 'https://api.day.app', type: 'text', required: false },
+          { key: 'device_key', label: t('notifications.barkDeviceKey'), placeholder: t('notifications.fields.barkDeviceKeyPlaceholder'), type: 'text', required: true },
+          { key: 'server', label: t('notifications.fields.serverUrl'), placeholder: 'https://api.day.app', type: 'text', required: false },
           { key: 'group', label: t('notifications.barkGroup'), placeholder: 'BamDude', type: 'text', required: false },
           { key: 'sound', label: t('notifications.barkSound'), placeholder: 'minuet', type: 'text', required: false },
           { key: 'level', label: t('notifications.barkLevel'), type: 'select', required: false, options: [
@@ -382,8 +382,8 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
         ];
       case 'gotify':
         return [
-          { key: 'server', label: 'Server URL', placeholder: 'https://gotify.example.com', type: 'text', required: true },
-          { key: 'app_token', label: 'App Token', placeholder: 'Token of a Gotify application', type: 'password', required: true },
+          { key: 'server', label: t('notifications.fields.serverUrl'), placeholder: 'https://gotify.example.com', type: 'text', required: true },
+          { key: 'app_token', label: t('notifications.fields.appToken'), placeholder: t('notifications.fields.gotifyAppTokenPlaceholder'), type: 'password', required: true },
         ];
       case 'notify':
         return [
@@ -419,52 +419,52 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
         ];
       case 'telegram':
         return [
-          { key: 'bot_token', label: 'Bot Token', placeholder: 'Bot token from @BotFather', type: 'password', required: true },
+          { key: 'bot_token', label: t('notifications.fields.botToken'), placeholder: t('notifications.fields.botTokenPlaceholder'), type: 'password', required: true },
         ];
       case 'email':
         return [
-          { key: 'smtp_server', label: 'SMTP Server', placeholder: 'smtp.gmail.com', type: 'text', required: true },
-          { key: 'smtp_port', label: 'SMTP Port', placeholder: '587', type: 'number', required: false },
-          { key: 'security', label: 'Security', type: 'select', required: false, options: [
-            { value: 'starttls', label: 'STARTTLS (Port 587)' },
-            { value: 'ssl', label: 'SSL/TLS (Port 465)' },
-            { value: 'none', label: 'None (Port 25)' },
+          { key: 'smtp_server', label: t('notifications.fields.smtpServer'), placeholder: 'smtp.gmail.com', type: 'text', required: true },
+          { key: 'smtp_port', label: t('notifications.fields.smtpPort'), placeholder: '587', type: 'number', required: false },
+          { key: 'security', label: t('notifications.fields.security'), type: 'select', required: false, options: [
+            { value: 'starttls', label: t('notifications.fields.securityStarttls') },
+            { value: 'ssl', label: t('notifications.fields.securitySsl') },
+            { value: 'none', label: t('notifications.fields.securityNone') },
           ]},
-          { key: 'auth_enabled', label: 'Authentication', type: 'select', required: false, options: [
-            { value: 'true', label: 'Enabled' },
-            { value: 'false', label: 'Disabled' },
+          { key: 'auth_enabled', label: t('notifications.fields.authentication'), type: 'select', required: false, options: [
+            { value: 'true', label: t('common.enabled') },
+            { value: 'false', label: t('common.disabled') },
           ]},
-          { key: 'username', label: 'Username', placeholder: 'your@email.com', type: 'text', required: false },
-          { key: 'password', label: 'Password', placeholder: 'App password', type: 'password', required: false },
-          { key: 'from_email', label: 'From Email', placeholder: 'your@email.com', type: 'text', required: true },
-          { key: 'to_email', label: 'To Email', placeholder: 'recipient@email.com', type: 'text', required: true },
+          { key: 'username', label: t('notifications.fields.username'), placeholder: 'your@email.com', type: 'text', required: false },
+          { key: 'password', label: t('notifications.fields.password'), placeholder: t('notifications.fields.appPasswordPlaceholder'), type: 'password', required: false },
+          { key: 'from_email', label: t('notifications.fields.fromEmail'), placeholder: 'your@email.com', type: 'text', required: true },
+          { key: 'to_email', label: t('notifications.fields.toEmail'), placeholder: 'recipient@email.com', type: 'text', required: true },
         ];
       case 'discord':
         return [
-          { key: 'webhook_url', label: 'Webhook URL', placeholder: 'https://discord.com/api/webhooks/...', type: 'text', required: true },
+          { key: 'webhook_url', label: t('notifications.fields.webhookUrl'), placeholder: 'https://discord.com/api/webhooks/...', type: 'text', required: true },
         ];
       case 'webhook':
         return [
-          { key: 'webhook_url', label: 'Webhook URL', placeholder: 'https://example.com/webhook', type: 'text', required: true },
-          { key: 'payload_format', label: 'Payload Format', type: 'select', required: false, options: [
-            { value: 'generic', label: 'Generic JSON' },
+          { key: 'webhook_url', label: t('notifications.fields.webhookUrl'), placeholder: 'https://example.com/webhook', type: 'text', required: true },
+          { key: 'payload_format', label: t('notifications.fields.payloadFormat'), type: 'select', required: false, options: [
+            { value: 'generic', label: t('notifications.fields.payloadGeneric') },
             { value: 'slack', label: 'Slack / Mattermost' },
           ]},
-          { key: 'auth_header', label: 'Authorization', placeholder: 'Bearer token (optional)', type: 'password', required: false },
+          { key: 'auth_header', label: t('notifications.fields.authorization'), placeholder: t('notifications.fields.bearerTokenPlaceholder'), type: 'password', required: false },
           { key: 'auth_mode', label: t('notifications.authenticationMode'), type: 'select', required: false, options: [{value:'authenticated', label:t('notifications.authenticated')}, {value:'anonymous', label:t('notifications.anonymous')}] },
-          { key: 'field_title', label: 'Title Field Name', placeholder: 'title', type: 'text', required: false, showIf: (cfg: Record<string, string>) => cfg.payload_format !== 'slack' },
-          { key: 'field_message', label: 'Message Field Name', placeholder: 'message', type: 'text', required: false, showIf: (cfg: Record<string, string>) => cfg.payload_format !== 'slack' },
+          { key: 'field_title', label: t('notifications.fields.titleFieldName'), placeholder: 'title', type: 'text', required: false, showIf: (cfg: Record<string, string>) => cfg.payload_format !== 'slack' },
+          { key: 'field_message', label: t('notifications.fields.messageFieldName'), placeholder: 'message', type: 'text', required: false, showIf: (cfg: Record<string, string>) => cfg.payload_format !== 'slack' },
         ];
       case 'homeassistant':
         return [
-          { key: 'service', label: 'Home Assistant Service', placeholder: 'notify.mobile_app_myphone', type: 'text', required: false },
+          { key: 'service', label: t('notifications.fields.haService'), placeholder: 'notify.mobile_app_myphone', type: 'text', required: false },
           { key: 'data', label: t('notifications.haDataLabel'), placeholder: '{"priority": "high", "ttl": 0, "channel": "3D Printing"}', type: 'textarea', required: false },
         ];
       case 'signal':
         return [
-          { key: 'server', label: 'Signal API URL', placeholder: 'http://localhost:8080 (base URL, not /v2/send)', type: 'text', required: true },
-          { key: 'sender_number', label: 'Sender Number', placeholder: '+15551234567', type: 'text', required: true },
-          { key: 'auth_header', label: 'Authorization', placeholder: 'Bearer token (optional)', type: 'password', required: false },
+          { key: 'server', label: t('notifications.fields.signalApiUrl'), placeholder: t('notifications.fields.signalApiUrlPlaceholder'), type: 'text', required: true },
+          { key: 'sender_number', label: t('notifications.fields.senderNumber'), placeholder: '+15551234567', type: 'text', required: true },
+          { key: 'auth_header', label: t('notifications.fields.authorization'), placeholder: t('notifications.fields.bearerTokenPlaceholder'), type: 'password', required: false },
           { key: 'auth_mode', label: t('notifications.authenticationMode'), type: 'select', required: false, options: [{value:'authenticated', label:t('notifications.authenticated')}, {value:'anonymous', label:t('notifications.anonymous')}] },
         ];
       default:

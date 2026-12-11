@@ -125,7 +125,10 @@ export function GcodeViewer({
         if (!response.ok) {
           if (response.status === 404) {
             const data = await response.json().catch(() => ({}));
-            if (data.detail?.includes('sliced')) {
+            // The server answers a not-yet-sliced file with a structured
+            // detail `{error: 'not_sliced', message}` – branch on the code,
+            // never on the message, which arrives in the system language.
+            if (data?.detail?.error === 'not_sliced') {
               setNotSliced(true);
               throw new Error('not_sliced');
             }
@@ -390,11 +393,8 @@ export function GcodeViewer({
           <div className="absolute inset-0 flex items-center justify-center bg-bambu-dark/80">
             <div className="text-center max-w-sm px-4">
               <FileWarning className="w-12 h-12 text-bambu-gray mx-auto mb-3" />
-              <p className="text-white font-medium mb-2">G-code not available</p>
-              <p className="text-bambu-gray text-sm">
-                This file hasn't been sliced yet. G-code preview is only available
-                after slicing in Bambu Studio or Orca Slicer.
-              </p>
+              <p className="text-white font-medium mb-2">{t('gcodeViewer.notAvailable')}</p>
+              <p className="text-bambu-gray text-sm">{t('gcodeViewer.notSlicedHint')}</p>
             </div>
           </div>
         )}
@@ -402,7 +402,7 @@ export function GcodeViewer({
         {error && !notSliced && (
           <div className="absolute inset-0 flex items-center justify-center bg-bambu-dark/80">
             <div className="text-center text-red-700 dark:text-red-400">
-              <p className="text-sm">{error}</p>
+              <p className="text-sm">{t('gcodeViewer.loadFailed')}</p>
             </div>
           </div>
         )}

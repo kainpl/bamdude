@@ -421,7 +421,7 @@ export function ObicoSettings() {
                                 : 'text-bambu-gray';
                         return (
                           <div key={pid} className="flex justify-between gap-2">
-                            <span className="text-white">{printer?.name ?? `Printer ${pid}`}</span>
+                            <span className="text-white">{printer?.name ?? t('common.printerNumber', { id: pid })}</span>
                             <span className={`font-mono text-right ${colorClass}`}
                               data-hint={info.error ?? (verdict ? t('failureDetection.framesCheckedHint') : undefined)}>
                               {verdict

@@ -247,7 +247,7 @@ export function ConfigureAmsSlotModal({
   // resolves the versioned setting_id, temps and type from the catalog.
   const configureMutation = useMutation({
     mutationFn: async () => {
-      if (!selectedPresetId) throw new Error('No filament family selected');
+      if (!selectedPresetId) throw new Error(t('configureAmsSlot.noFamilySelected'));
       const fam = (familiesData || []).find(f => f.filament_id === selectedPresetId);
       // The K value and the profile's ids travel in the same payload and had
       // the same exposure, so they read the ref too.

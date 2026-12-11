@@ -119,7 +119,7 @@ describe('FileManagerModal downloads', () => {
     fireEvent.click(checkbox('d.gcode'));
     fireEvent.click(checkbox('b.gcode'), { shiftKey: true });
     expect(screen.getByText('3 selected')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Deselect All'));
+    fireEvent.click(screen.getByText('Deselect all'));
 
     // The filter leaves one file on screen: a Shift-click cannot reach the hidden ones,
     // and "select all" takes only what is shown.
@@ -128,8 +128,8 @@ describe('FileManagerModal downloads', () => {
     await waitFor(() => expect(screen.queryByText('b.gcode')).not.toBeInTheDocument());
     fireEvent.click(checkbox('e.gcode'), { shiftKey: true });
     expect(screen.getByText('2 selected')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Deselect All'));
-    fireEvent.click(screen.getByText('Select All'));
+    fireEvent.click(screen.getByText('Deselect all'));
+    fireEvent.click(screen.getByText('Select all'));
     expect(screen.getByText('1 selected')).toBeInTheDocument();
   });
 

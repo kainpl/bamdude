@@ -45,10 +45,10 @@ export function CalibrationRunningPage({ session, onCancel }: Props) {
         </div>
         {layer != null && totalLayers != null && (
           <div className="text-xs text-bambu-gray">
-            Layer {layer} / {totalLayers}
+            {t('filamentCali.running.layer', { layer, total: totalLayers })}
           </div>
         )}
-        <div className="text-xs text-bambu-gray">Session #{session.id}</div>
+        <div className="text-xs text-bambu-gray">{t('filamentCali.running.session', { id: session.id })}</div>
       </div>
 
       <p className="text-sm text-bambu-gray">{t('filamentCali.running.inProgress')}</p>

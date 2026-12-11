@@ -16,9 +16,10 @@ import uk from '../../i18n/locales/uk';
  * printing the key, which looks like a label until somebody reads it.
  *
  * Keys built at runtime (`t(\`a.b.${x}\`)`) are out of reach here by
- * construction; only literals are checked.
+ * construction; only literals are checked, in either quote, through `t(` or
+ * `i18n.t(` (the second is how code outside a component asks).
  */
-const KEY = /(?<![\w$.])t\(\s*'([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)'/g;
+const KEY = /(?:(?<![\w$.])|(?<![\w$])i18n\.)t\(\s*(['"])([a-zA-Z][a-zA-Z0-9_-]*(?:\.[a-zA-Z0-9_-]+)+)\1/g;
 
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -34,7 +35,7 @@ function usedKeys(): string[] {
   const found = new Set<string>();
   for (const file of sourceFiles(path.resolve(__dirname, '../../'))) {
     const text = fs.readFileSync(file, 'utf8');
-    for (const match of text.matchAll(KEY)) found.add(match[1]);
+    for (const match of text.matchAll(KEY)) found.add(match[2]);
   }
   return [...found].sort();
 }
@@ -79,61 +80,8 @@ function pluralFormsFor(bundle: unknown, key: string): string[] {
   return PLURAL_SUFFIXES.filter((suffix) => typeof parent[`${leaf}_${suffix}`] === 'string');
 }
 
-/**
- * Keys that were already rendering as themselves when this guard was written.
- *
- * Not an exemption — a list of known damage, so NEW drift fails loudly while
- * the rest get fixed as their features are touched. Deleting an entry is the
- * whole point; adding one needs a reason.
- *
- * Twenty entries left in one go when ``resolves`` learned about plural
- * suffixes: they were never damage, only keys the old lookup could not spell.
- * Parking them here hid the real question — whether every locale carries every
- * form — behind a list that read like a backlog.
- */
-const KNOWN_MISSING = new Set([
-  'common.copied',
-  'common.copy',
-  'common.saved',
-  'common.target',
-  'inventory.deleteFailed',
-  'inventory.kProfileSaveFailed',
-  'inventory.restoreFailed',
-  'inventory.restoreSpoolNotFound',
-  'inventory.spoolmanCatalogLoadFailed',
-  'inventory.spoolmanSpools',
-  'inventory.spoolmanUnreachable',
-  'inventory.tagClearFailed',
-  'inventory.unassignFailed',
-  'inventory.unassignSuccess',
-  'printers.connection.ethernet',
-  'printers.networkLabel',
-  'settings.preheatOverride_',
-  'settings.toast.saveFailed',
-  'smartPlugs.addSmartPlug.placeholders.searchEnergySensors',
-  'smartPlugs.addSmartPlug.placeholders.searchEntities',
-  'smartPlugs.addSmartPlug.placeholders.searchPowerSensors',
-  'virtualPrinter.howItWorks.proxyStep1',
-  'virtualPrinter.howItWorks.proxyStep2',
-  'virtualPrinter.howItWorks.proxyStep3',
-  'virtualPrinter.howItWorks.proxyStep4',
-  'virtualPrinter.howItWorks.proxyStep5',
-  'virtualPrinter.howItWorks.step4',
-  'virtualPrinter.howItWorks.step5',
-  'virtualPrinter.howItWorks.step6',
-  'virtualPrinter.howItWorks.titleProxy',
-  'zigbee.removedForced',
-  'zigbee.removedLeft',
-]);
-
 describe('translation keys', () => {
   const keys = usedKeys();
-
-  it('the known-damage list is still accurate', () => {
-    // An entry that has since been fixed should be deleted from the list rather
-    // than left to hide the next regression at the same key.
-    expect([...KNOWN_MISSING].filter((key) => resolves(en, key) && resolves(uk, key))).toEqual([]);
-  });
 
   it('finds the keys at all', () => {
     // A guard on the guard: a regex that matched nothing would make every
@@ -141,12 +89,18 @@ describe('translation keys', () => {
     expect(keys.length).toBeGreaterThan(500);
   });
 
+  it('reads the keys asked outside a component too', () => {
+    // `appQueryClient.ts` has no hook to ask with and calls `i18n.t(...)`; a
+    // reader of bare `t(` alone would never see it.
+    expect(keys).toContain('common.toast.refreshFailed');
+  });
+
   it('every key the code asks for exists in English', () => {
-    expect(keys.filter((key) => !resolves(en, key) && !KNOWN_MISSING.has(key))).toEqual([]);
+    expect(keys.filter((key) => !resolves(en, key))).toEqual([]);
   });
 
   it('every key the code asks for exists in Ukrainian', () => {
-    expect(keys.filter((key) => !resolves(uk, key) && !KNOWN_MISSING.has(key))).toEqual([]);
+    expect(keys.filter((key) => !resolves(uk, key))).toEqual([]);
   });
 
   it('every pluralised key carries all four Ukrainian forms', () => {

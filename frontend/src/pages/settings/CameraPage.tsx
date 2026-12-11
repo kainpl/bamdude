@@ -75,7 +75,7 @@ export function CameraPage() {
       showToast(t('settings.toast.cameraSettingsSaved'), 'success');
     },
     onError: (error: Error) => {
-      showToast(`Failed to update printer: ${error.message}`, 'error');
+      showToast(t('settings.toast.printerUpdateFailed', { message: error.message }), 'error');
     },
   });
 

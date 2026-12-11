@@ -95,7 +95,7 @@ export function RichTextEditor({ content, onChange, placeholder }: RichTextEdito
   );
 
   const setLink = () => {
-    const url = window.prompt('Enter URL:');
+    const url = window.prompt(t('richTextEditor.enterUrl'));
     if (url) {
       editor.chain().focus().setLink({ href: url }).run();
     }

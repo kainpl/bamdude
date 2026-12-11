@@ -127,7 +127,7 @@ export function ZigbeeCoordinatorCard({ onAdoptSensor }: Props = {}) {
       // "forced" is not a failure, but it is not silence either: the device
       // never heard the leave request and will try to rejoin when powered on.
       showToast(
-        result.outcome === 'forced' ? t('zigbee.removedForced') : t('zigbee.removedLeft'),
+        result.outcome === 'forced' ? t('settings.zigbee.removedForced') : t('settings.zigbee.removedLeft'),
         result.outcome === 'forced' ? 'info' : 'success',
       );
     },

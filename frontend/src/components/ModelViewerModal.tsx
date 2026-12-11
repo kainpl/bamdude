@@ -708,7 +708,7 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
                           {plate.has_thumbnail && plate.thumbnail_url ? (
                             <img
                               src={withMediaToken(plate.thumbnail_url)}
-                              alt={`Plate ${plate.index}`}
+                              alt={t('modelViewer.plateNumber', { number: plate.index })}
                               className={`${splitFullscreen ? 'w-8 h-8' : 'w-10 h-10'} rounded object-cover bg-bambu-dark-tertiary`}
                             />
                           ) : (
@@ -928,7 +928,7 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
                       {plate.has_thumbnail && plate.thumbnail_url ? (
                         <img
                           src={withMediaToken(plate.thumbnail_url)}
-                          alt={`Plate ${plate.index}`}
+                          alt={t('modelViewer.plateNumber', { number: plate.index })}
                           className="w-10 h-10 rounded object-cover bg-bambu-dark-tertiary"
                         />
                       ) : (

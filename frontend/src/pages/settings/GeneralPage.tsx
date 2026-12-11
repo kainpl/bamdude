@@ -167,7 +167,7 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
       const data = await api.getStorageUsage({ refresh: true });
       queryClient.setQueryData(['storage-usage'], data);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to refresh storage usage';
+      const message = error instanceof Error ? error.message : t('settings.toast.storageRefreshFailed');
       showToast(message, 'error');
     } finally {
       setStorageUsageRefreshing(false);
@@ -974,7 +974,7 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
                     <div className="flex items-start justify-between">
                       <div>
                         <p className="text-bambu-green font-medium">
-                          Update available: v{updateCheck.latest_version}
+                          {t('nav.updateAvailable', { version: updateCheck.latest_version })}
                         </p>
                         {updateCheck.release_name && updateCheck.release_name !== updateCheck.latest_version && (
                           <p className="text-sm text-bambu-gray">{updateCheck.release_name}</p>
@@ -1473,7 +1473,7 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
           header={
             <div className="min-w-0">
               <h2 id={releaseNotesHeadingId} className="text-lg font-semibold text-white">
-                Release Notes - v{updateCheck.latest_version}
+                {t('settings.releaseNotes')} – v{updateCheck.latest_version}
               </h2>
               {updateCheck.release_name && updateCheck.release_name !== updateCheck.latest_version && (
                 <p className="text-sm text-bambu-gray">{updateCheck.release_name}</p>
@@ -1497,7 +1497,7 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
               >
                 <Button variant="secondary" className="w-full">
                   <ExternalLink className="w-4 h-4" />
-                  View on GitHub
+                  {t('nav.viewOnGitHubIcon')}
                 </Button>
               </a>
             )}
@@ -1505,7 +1505,7 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
               onClick={() => setShowReleaseNotes(false)}
               className="flex-1"
             >
-              Close
+              {t('common.close')}
             </Button>
           </div>
         </Modal>

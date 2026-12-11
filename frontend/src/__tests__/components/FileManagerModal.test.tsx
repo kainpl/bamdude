@@ -268,7 +268,7 @@ describe('FileManagerModal', () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByText('Select All')).toBeInTheDocument();
+        expect(screen.getByText('Select all')).toBeInTheDocument();
       });
     });
   });
@@ -335,7 +335,7 @@ describe('FileManagerModal', () => {
       expect(sortSelect).toBeInTheDocument();
 
       // Check that options exist
-      expect(screen.getByText('Name (A-Z)')).toBeInTheDocument();
+      expect(screen.getByText('Name (A–Z)')).toBeInTheDocument();
     });
   });
 

@@ -60,15 +60,15 @@ type ViewMode = (typeof VIEW_MODES)[number];
 
 /** Feature rows for the legend, in the order the slicer lists them. */
 const LEGEND_ENTRIES: Array<{ type: number; key: string; fallback: string }> = [
-  { type: ToolpathType.wall, key: 'gcodeViewer.feature.wall', fallback: 'Walls' },
-  { type: ToolpathType.sparseInfill, key: 'gcodeViewer.feature.sparseInfill', fallback: 'Sparse infill' },
-  { type: ToolpathType.solidInfill, key: 'gcodeViewer.feature.solidInfill', fallback: 'Solid infill' },
-  { type: ToolpathType.bridge, key: 'gcodeViewer.feature.bridge', fallback: 'Bridge / overhang' },
-  { type: ToolpathType.support, key: 'gcodeViewer.feature.support', fallback: 'Support' },
-  { type: ToolpathType.skirt, key: 'gcodeViewer.feature.skirt', fallback: 'Skirt / brim' },
-  { type: ToolpathType.gapFill, key: 'gcodeViewer.feature.gapFill', fallback: 'Gap fill' },
-  { type: ToolpathType.ironing, key: 'gcodeViewer.feature.ironing', fallback: 'Ironing' },
-  { type: ToolpathType.primeTower, key: 'gcodeViewer.feature.primeTower', fallback: 'Prime tower' },
+  { type: ToolpathType.wall, key: 'gcodeMetrics.features.walls', fallback: 'Walls' },
+  { type: ToolpathType.sparseInfill, key: 'gcodeMetrics.features.infill', fallback: 'Sparse infill' },
+  { type: ToolpathType.solidInfill, key: 'gcodeMetrics.features.solid', fallback: 'Solid infill' },
+  { type: ToolpathType.bridge, key: 'gcodeMetrics.features.bridge', fallback: 'Bridge / overhang' },
+  { type: ToolpathType.support, key: 'gcodeMetrics.features.support', fallback: 'Support' },
+  { type: ToolpathType.skirt, key: 'gcodeMetrics.features.brim', fallback: 'Skirt / brim' },
+  { type: ToolpathType.gapFill, key: 'gcodeMetrics.features.gap', fallback: 'Gap fill' },
+  { type: ToolpathType.ironing, key: 'gcodeMetrics.features.ironing', fallback: 'Ironing' },
+  { type: ToolpathType.primeTower, key: 'gcodeMetrics.features.prime', fallback: 'Prime tower' },
 ];
 
 /**

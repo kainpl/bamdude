@@ -79,13 +79,13 @@ export function AddExternalLinkModal({ link, onClose }: AddExternalLinkModalProp
       // Validate file type
       const validTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/svg+xml', 'image/webp', 'image/x-icon'];
       if (!validTypes.includes(file.type)) {
-        setError('Please select a valid image file (PNG, JPG, GIF, SVG, WebP, or ICO)');
+        setError(t('externalLinks.invalidImageType'));
         return;
       }
 
       // Validate file size (max 1MB)
       if (file.size > 1024 * 1024) {
-        setError('Image file must be less than 1MB');
+        setError(t('externalLinks.imageTooLarge'));
         return;
       }
 
@@ -115,18 +115,18 @@ export function AddExternalLinkModal({ link, onClose }: AddExternalLinkModalProp
     setError(null);
 
     if (!name.trim()) {
-      setError('Name is required');
+      setError(t('externalLinks.nameRequired'));
       return;
     }
 
     if (!url.trim()) {
-      setError('URL is required');
+      setError(t('externalLinks.urlRequired'));
       return;
     }
 
     // Validate URL
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      setError('URL must start with http:// or https://');
+      setError(t('externalLinks.urlInvalidScheme'));
       return;
     }
 
@@ -151,7 +151,7 @@ export function AddExternalLinkModal({ link, onClose }: AddExternalLinkModalProp
   return (
     <Modal
       onClose={onClose}
-      title={isEditing ? 'Edit Link' : 'Add External Link'}
+      title={isEditing ? t('externalLinks.editLink') : t('externalLinks.addExternalLink')}
       icon={
         <div className="p-2 rounded-full bg-bambu-green/20 text-bambu-green">
           {useCustomIcon && customIconPreview ? (
@@ -173,12 +173,12 @@ export function AddExternalLinkModal({ link, onClose }: AddExternalLinkModalProp
 
         {/* Name */}
         <div>
-          <label className="block text-sm text-bambu-gray mb-1">Name *</label>
+          <label className="block text-sm text-bambu-gray mb-1">{t('externalLinks.name')} *</label>
           <input
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="My Link"
+            placeholder={t('externalLinks.namePlaceholder')}
             maxLength={50}
             className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
           />
@@ -233,12 +233,12 @@ export function AddExternalLinkModal({ link, onClose }: AddExternalLinkModalProp
 
         {/* Icon Section */}
         <div className="space-y-3">
-          <label className="block text-sm text-bambu-gray">Icon</label>
+          <label className="block text-sm text-bambu-gray">{t('externalLinks.icon')}</label>
 
           {/* Custom Icon Upload */}
           <div className="p-3 rounded-lg bg-bambu-dark border border-bambu-dark-tertiary">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-sm text-white">Custom Icon</span>
+              <span className="text-sm text-white">{t('externalLinks.customIcon')}</span>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -248,12 +248,12 @@ export function AddExternalLinkModal({ link, onClose }: AddExternalLinkModalProp
               />
               {useCustomIcon && customIconPreview ? (
                 <div className="flex items-center gap-2">
-                  <img src={customIconPreview} alt="Custom icon" className="w-8 h-8 rounded border border-bambu-dark-tertiary" />
+                  <img src={customIconPreview} alt={t('externalLinks.customIcon')} className="w-8 h-8 rounded border border-bambu-dark-tertiary" />
                   <button
                     type="button"
                     onClick={handleRemoveCustomIcon}
                     className="p-1 text-red-700 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 transition-colors"
-                    aria-label="Remove custom icon" data-hint="Remove custom icon"
+                    aria-label={t('externalLinks.removeCustomIcon')} data-hint={t('externalLinks.removeCustomIcon')}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -266,19 +266,19 @@ export function AddExternalLinkModal({ link, onClose }: AddExternalLinkModalProp
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <Upload className="w-4 h-4" />
-                  Upload
+                  {t('common.upload')}
                 </Button>
               )}
             </div>
             <p className="text-xs text-bambu-gray">
-              PNG, JPG, GIF, SVG, WebP, or ICO. Max 1MB.
+              {t('externalLinks.iconFormatsHint')}
             </p>
           </div>
 
           {/* Preset Icon Picker */}
           {!useCustomIcon && (
             <div>
-              <span className="text-sm text-bambu-gray block mb-2">Or choose a preset icon</span>
+              <span className="text-sm text-bambu-gray block mb-2">{t('externalLinks.choosePresetIcon')}</span>
               <IconPicker value={icon} onChange={setIcon} />
             </div>
           )}
@@ -292,7 +292,7 @@ export function AddExternalLinkModal({ link, onClose }: AddExternalLinkModalProp
             onClick={onClose}
             className="flex-1"
           >
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button
             type="submit"
@@ -304,7 +304,7 @@ export function AddExternalLinkModal({ link, onClose }: AddExternalLinkModalProp
             ) : (
               <Save className="w-4 h-4" />
             )}
-            {isEditing ? 'Save' : 'Add'}
+            {isEditing ? t('common.save') : t('common.add')}
           </Button>
         </div>
       </form>

@@ -70,7 +70,7 @@ export function TelegramChatCard({ chat, onEdit }: TelegramChatCardProps) {
             <div className="flex items-center gap-2">
               <div className={`w-2 h-2 rounded-full ${chat.is_active ? 'bg-green-500' : isPending ? 'bg-yellow-500' : 'bg-red-500'}`} />
               <span className="text-white font-medium text-sm">
-                {chat.label || `Chat ${chat.chat_id}`}
+                {chat.label || t('telegram.chatNumber', { id: chat.chat_id })}
               </span>
               {isPending && (
                 <span className="text-xs text-yellow-700 dark:text-yellow-400 bg-yellow-400/10 px-1.5 py-0.5 rounded">
@@ -101,9 +101,9 @@ export function TelegramChatCard({ chat, onEdit }: TelegramChatCardProps) {
           </div>
 
           <div className="space-y-1 text-xs text-bambu-gray">
-            <div>Chat ID: <span className="text-white font-mono">{chat.chat_id}</span></div>
+            <div>{t('telegram.chatIdLabel')}: <span className="text-white font-mono">{chat.chat_id}</span></div>
             <div>
-              {t('telegram.user')}: <span className="text-white">{chat.username || '\u2014'}</span>
+              {t('telegram.user')}: <span className="text-white">{chat.username || '–'}</span>
             </div>
             <div>
               {t('telegram.role')}: <span className="text-white">{chat.group_name || t('telegram.notAssigned')}</span>

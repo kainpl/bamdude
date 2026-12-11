@@ -62,8 +62,8 @@ interface CategoryMeta {
 // Order mirrors the order the backend applies them in. Labels reuse the keys
 // the backup checkbox group already ships in all locales.
 const CATEGORIES: CategoryMeta[] = [
-  { id: 'archives', labelKey: 'backup.printArchives', icon: <Archive className="w-4 h-4" /> },
-  { id: 'spools', labelKey: 'backup.spoolInventory', icon: <Palette className="w-4 h-4" /> },
+  { id: 'archives', labelKey: 'backup.backupArchives', icon: <Archive className="w-4 h-4" /> },
+  { id: 'spools', labelKey: 'backup.backupSpools', icon: <Palette className="w-4 h-4" /> },
   { id: 'settings', labelKey: 'backup.appSettings', icon: <SettingsIcon className="w-4 h-4" /> },
   { id: 'kprofiles', labelKey: 'backup.kProfiles', icon: <Thermometer className="w-4 h-4" /> },
 ];

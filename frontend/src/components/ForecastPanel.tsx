@@ -1107,7 +1107,7 @@ function ForecastRow({
               )}
             </div>
           ) : (
-            <span className="text-sm text-bambu-gray">&mdash;</span>
+            <span className="text-sm text-bambu-gray">&ndash;</span>
           )}
         </td>
 

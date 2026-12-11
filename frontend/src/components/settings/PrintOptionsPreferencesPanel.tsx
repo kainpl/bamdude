@@ -269,7 +269,7 @@ function summariseOptions(
   if (data.print_options.mesh_mode_fast_check) enabled.push(t('printModal.meshModeFastCheck'));
   if (data.print_options.gcode_injection) enabled.push(t('printModal.gcodeInjection'));
   if (data.print_options.preheat_override && data.print_options.preheat_override !== 'inherit') {
-    enabled.push(`${t('settings.preheatTitle')}: ${t('settings.preheatOverride_' + data.print_options.preheat_override)}`);
+    enabled.push(`${t('settings.preheatTitle')}: ${t(`settings.preheatOverride_${data.print_options.preheat_override}`)}`);
   }
   if (data.swap_macros.execute && data.swap_macros.events.length > 0) {
     enabled.push(`${t('printModal.swapMacros')} (${data.swap_macros.events.length})`);

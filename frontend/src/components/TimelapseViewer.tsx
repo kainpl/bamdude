@@ -1,5 +1,6 @@
 import { useId, useState, useRef, useEffect } from 'react';
 import { Download, Film, Play, Pause, SkipBack, SkipForward, Pencil } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from './Button';
 import { Modal } from './Modal';
 import { TimelapseEditorModal } from './TimelapseEditorModal';
@@ -25,6 +26,7 @@ export function TimelapseViewer({
   onClose,
   onEdit,
 }: TimelapseViewerProps) {
+  const { t } = useTranslation();
   const headingId = useId();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isPlaying, setIsPlaying] = useState(true);
@@ -112,12 +114,12 @@ export function TimelapseViewer({
               {archiveId && (
                 <Button variant="secondary" size="sm" onClick={() => setShowEditor(true)}>
                   <Pencil className="w-4 h-4" />
-                  Edit
+                  {t('common.edit')}
                 </Button>
               )}
               <Button variant="secondary" size="sm" onClick={handleDownload}>
                 <Download className="w-4 h-4" />
-                Download
+                {t('common.download')}
               </Button>
             </div>
           </div>
@@ -169,13 +171,14 @@ export function TimelapseViewer({
                 <button
                   onClick={skipBackward}
                   className="p-2 hover:bg-bambu-dark-tertiary rounded-lg transition-colors"
-                  aria-label="Skip back 5s" data-hint="Skip back 5s"
+                  aria-label={t('timelapseViewer.skipBack')} data-hint={t('timelapseViewer.skipBack')}
                 >
                   <SkipBack className="w-5 h-5 text-bambu-gray" />
                 </button>
                 <button
                   onClick={togglePlay}
                   className="p-2 bg-bambu-green hover:bg-bambu-green-dark rounded-lg transition-colors"
+                  aria-label={isPlaying ? t('timelapseEditor.pause') : t('timelapseEditor.play')}
                 >
                   {isPlaying ? (
                     <Pause className="w-5 h-5 text-white" />
@@ -186,7 +189,7 @@ export function TimelapseViewer({
                 <button
                   onClick={skipForward}
                   className="p-2 hover:bg-bambu-dark-tertiary rounded-lg transition-colors"
-                  aria-label="Skip forward 5s" data-hint="Skip forward 5s"
+                  aria-label={t('timelapseViewer.skipForward')} data-hint={t('timelapseViewer.skipForward')}
                 >
                   <SkipForward className="w-5 h-5 text-bambu-gray" />
                 </button>
@@ -194,7 +197,7 @@ export function TimelapseViewer({
 
               {/* Right: Speed control */}
               <div className="flex items-center gap-2">
-                <span className="text-sm text-bambu-gray">Speed:</span>
+                <span className="text-sm text-bambu-gray">{t('timelapseEditor.speed')}:</span>
                 <div className="flex flex-wrap gap-1">
                   {SPEED_OPTIONS.map((speed) => (
                     <button

@@ -24,7 +24,8 @@ export default {
   "gap": "Заповнення щілин",
   "ironing": "Прасування",
   "prime": "Башта очищення",
-  "other": "Інше"
+  "other": "Інше",
+  walls: 'Стінки',
 },
   "coloring": "Розфарбування",
   "speed": "Задана швидкість",
@@ -821,6 +822,7 @@ export default {
       system: 'Система',
       external: 'Посилання',
     },
+    openMenu: 'Відкрити меню',
   },
 
   // Common
@@ -942,6 +944,15 @@ export default {
     toast: {
       refreshFailed: 'Не вдалося оновити – показано останні завантажені дані',
     },
+    copied: 'Скопійовано',
+    copy: 'Копіювати',
+    saved: 'Збережено',
+    target: 'Задано',
+    selectAll: 'Вибрати все',
+    deselectAll: 'Зняти вибір',
+    scrollToTop: 'Нагору',
+    printerNumber: 'Принтер {{id}}',
+    fileNumber: 'Файл №{{id}}',
   },
 
   amsHistory: {
@@ -1624,7 +1635,8 @@ export default {
     // Connection status
     connection: {
       connected: 'Підключено',
-      offline: 'Офлайн'
+      offline: 'Офлайн',
+      ethernet: 'Ethernet',
     },
     // Бейдж AI-детекції збоїв на картці принтера
     ai: {
@@ -1681,7 +1693,16 @@ export default {
       feedLeft: 'Ліве сопло',
       feedRight: 'Праве сопло',
       feedAlreadyLoaded: 'Уже завантажено',
-      switchNotReady: 'Перемикач тракту філаменту ще не налаштовано. Призначте кожній AMS вхід на принтері й спробуйте ще раз.'
+      switchNotReady: 'Перемикач тракту філаменту ще не налаштовано. Призначте кожній AMS вхід на принтері й спробуйте ще раз.',
+      humidityHint: 'Вологість: {{value}}% – {{status}}',
+      temperatureHint: 'Температура: {{value}}°C – {{status}}',
+      clickForHistory: '(натисніть, щоб побачити історію)',
+      status: {
+        good: 'Добре',
+        fair: 'Задовільно',
+        bad: 'Погано',
+        unknown: 'Невідомо',
+      },
     },
     bedJog: {
       title: 'Перемістити стіл',
@@ -1743,7 +1764,8 @@ export default {
       requirePlateClearHint: 'Черга чекатиме підтвердження що стіл очищено перед наступним друком',
       fromPrinterSettings: 'З налаштувань принтера',
       modelOptional: 'Модель (необов\'язково)',
-      saveChanges: 'Зберегти зміни'
+      saveChanges: 'Зберегти зміни',
+      series: 'Серія {{name}}',
     },
     // Skip objects
     skipObjects: {
@@ -1935,7 +1957,8 @@ export default {
       calibrating: 'Калібрування...',
       calibrateEmptyPlate: 'Калібрувати',
       adding: 'Додавання...',
-      addReference: 'Додати зразок ({{count}}/{{max}})'
+      addReference: 'Додати зразок ({{count}}/{{max}})',
+      referenceAlt: 'Еталон {{n}}',
     },
     // Speed
     speed: {
@@ -2088,7 +2111,16 @@ export default {
     dropNoGcodeInside: '{{filename}} не нарізаний – усередині модель, а не готовий G-code. Спершу наріжте його.',
     dropWrongFormat: '{{filename}} надрукувати не можна – приймаються лише нарізані файли .gcode.3mf.',
     dropToPrint: 'Перетягніть для друку',
-    dropToQueue: 'Відпустіть, щоб поставити в чергу'
+    dropToQueue: 'Відпустіть, щоб поставити в чергу',
+    networkLabel: 'Мережа',
+    nozzleSlotEmpty: 'Слот {{slot}} – порожній',
+    noPrintersWithPlugs: 'Немає принтерів із розумними розетками',
+    plugOn: 'Увімк.',
+    plugOff: 'Вимк.',
+    autoOff: 'Автовимкнення',
+    autoOffDone: 'Автовимкнення виконано',
+    unknownModel: 'Невідома модель',
+    startedBy: 'Запущено користувачем {{user}}',
   },
 
   // Archives page
@@ -2517,7 +2549,52 @@ export default {
       actual: 'Фактично',
       accuracy: 'Точність',
       sortBy: 'Сортувати за'
-    }
+    },
+    photoGallery: {
+      photoOf: 'Фото {{current}} з {{total}}',
+      photoAlt: 'Фото {{number}}',
+      thumbnailAlt: 'Мініатюра {{number}}',
+      deleteTitle: 'Видалити фото',
+      deleteConfirm: 'Видалити це фото? Цю дію не можна скасувати.',
+    },
+    qrCode: {
+      title: 'QR-код',
+      scanHint: 'Скануйте, щоб відкрити цей архів',
+      download: 'Завантажити QR-код',
+    },
+    batchTag: {
+      failedOnArchive: 'Не вдалося оновити архів {{id}}: {{error}}',
+      tagCount_one: '{{count}} тег',
+      tagCount_few: '{{count}} теги',
+      tagCount_many: '{{count}} тегів',
+      tagCount_other: '{{count}} тега',
+      addedToast_one: 'Додано {{tags}} до {{count}} архіву',
+      addedToast_few: 'Додано {{tags}} до {{count}} архівів',
+      addedToast_many: 'Додано {{tags}} до {{count}} архівів',
+      addedToast_other: 'Додано {{tags}} до {{count}} архіву',
+      removedToast_one: 'Видалено {{tags}} з {{count}} архіву',
+      removedToast_few: 'Видалено {{tags}} з {{count}} архівів',
+      removedToast_many: 'Видалено {{tags}} з {{count}} архівів',
+      removedToast_other: 'Видалено {{tags}} з {{count}} архіву',
+      updateFailed: 'Не вдалося оновити теги',
+      addTags: 'Додати теги',
+      removeTags: 'Видалити теги',
+      addDescription_one: 'Додати теги до {{count}} вибраного архіву',
+      addDescription_few: 'Додати теги до {{count}} вибраних архівів',
+      addDescription_many: 'Додати теги до {{count}} вибраних архівів',
+      addDescription_other: 'Додати теги до {{count}} вибраного архіву',
+      removeDescription_one: 'Видалити теги з {{count}} вибраного архіву',
+      removeDescription_few: 'Видалити теги з {{count}} вибраних архівів',
+      removeDescription_many: 'Видалити теги з {{count}} вибраних архівів',
+      removeDescription_other: 'Видалити теги з {{count}} вибраного архіву',
+      newTagPlaceholder: 'Введіть новий тег…',
+      addTag: 'Додати тег',
+      unselectTag: 'Прибрати зі списку',
+      existingTags: 'Наявні теги:',
+      tagsToAdd: 'Теги, які буде додано:',
+      tagsToRemove: 'Теги, які буде видалено:',
+      processing: 'Обробка…',
+    },
   },
 
   // Queue page
@@ -5559,7 +5636,13 @@ export default {
       testFailed: 'Тест не вдався',
       cameraConnected: 'Камеру підключено',
       cameraConnectedAt: 'Камеру підключено ({{resolution}})',
-      noPermissionUpdate: 'У вас немає дозволу змінювати налаштування'
+      noPermissionUpdate: 'У вас немає дозволу змінювати налаштування',
+      saveFailed: 'Не вдалося зберегти налаштування',
+      emailRequiredAdvancedAuth: 'Коли ввімкнено розширену автентифікацію, email обов’язковий',
+      apiKeyCreateFailed: 'Не вдалося створити API ключ: {{message}}',
+      apiKeyDeleteFailed: 'Не вдалося видалити API ключ: {{message}}',
+      printerUpdateFailed: 'Не вдалося оновити принтер: {{message}}',
+      storageRefreshFailed: 'Не вдалося оновити дані про використання сховища',
     },
     testConnection: 'Тест підключення',
     catalog: {
@@ -5957,7 +6040,9 @@ export default {
       newBackupCodes: 'Нові резервні коди',
       linkedAccounts: 'Прив\'язані SSO-акаунти',
       linkedAccountsDesc: 'Ці зовнішні провайдери автентифікації прив\'язані до вашого акаунта.',
-      oidcUnlinked: 'Акаунт відв\'язано.'
+      oidcUnlinked: 'Акаунт відв\'язано.',
+      qrAlt: 'QR-код TOTP',
+      codeOrBackupPlaceholder: '000000 або XXXXXXXX',
     },
     sessionPolicy: {
       title: 'Політика сесій',
@@ -6027,7 +6112,42 @@ export default {
         clearSecret: 'Видалити секрет і вимкнути провайдер',
         secretPlaceholder: 'новий secret'
       }
-    }
+    },
+    spoolmanSyncResult: {
+      success_one: 'Синхронізовано {{count}} котушку',
+      success_few: 'Синхронізовано {{count}} котушки',
+      success_many: 'Синхронізовано {{count}} котушок',
+      success_other: 'Синхронізовано {{count}} котушки',
+      withErrors_one: 'Синхронізовано {{count}} котушку, {{errors}}',
+      withErrors_few: 'Синхронізовано {{count}} котушки, {{errors}}',
+      withErrors_many: 'Синхронізовано {{count}} котушок, {{errors}}',
+      withErrors_other: 'Синхронізовано {{count}} котушки, {{errors}}',
+      errorCount_one: '{{count}} помилка',
+      errorCount_few: '{{count}} помилки',
+      errorCount_many: '{{count}} помилок',
+      errorCount_other: '{{count}} помилки',
+      skipped_one: 'Пропущено {{count}} котушку',
+      skipped_few: 'Пропущено {{count}} котушки',
+      skipped_many: 'Пропущено {{count}} котушок',
+      skipped_other: 'Пропущено {{count}} котушки',
+      showLess: 'Згорнути',
+      showAll: 'Показати всі',
+      andMore: '...і ще {{count}}',
+      errors: 'Помилки:',
+    },
+    userArchiveCount: 'Архіви: {{count}}',
+    userQueueItemCount: 'Завдання в черзі: {{count}}',
+    userLibraryFileCount: 'Файли бібліотеки: {{count}}',
+    noMacros: 'Макросів ще немає',
+    macroSwapBadge: 'Swap',
+    macroHasGcode: 'Містить G-code',
+    testAllPassed: 'Усі провайдери пройшли перевірку ({{count}})',
+    testAllPartly: 'Пройшли перевірку: {{success}} з {{tested}}',
+    testAllFailed: 'Не вдалося перевірити провайдерів: {{message}}',
+    turnAllPlugsMessage: 'Буде увімкнено всі ввімкнені розумні розетки ({{count}}).',
+    turnAllPlugsOffMessage: 'Буде вимкнено всі ввімкнені розумні розетки ({{count}}). Це може зачепити принтери, що працюють!',
+    sliceEngineBrowser: 'У браузері',
+    sliceEngineBrowserHint: 'Нарізка виконується в цьому браузері, на вашому пристрої.',
   },
 
   // Notifications (for push notifications)
@@ -6117,7 +6237,8 @@ export default {
     stopLogging: 'Зупинити запис',
     clearLog: 'Очистити журнал',
     download: 'Завантажити',
-    all: 'Усі'
+    all: 'Усі',
+    autoScroll: 'Автопрокручування',
   },
 
   // Printer File Manager modal (printer internal storage)
@@ -6284,7 +6405,23 @@ export default {
       importDoneSimple: 'Імпортовано {{imported}} з {{total}}',
       importFailed: 'Помилка імпорту: {{error}}',
       importNothingEligible: 'Жоден з вибраних файлів не підходить (потрібно .3mf або .gcode)'
-    }
+    },
+    sort: {
+      nameAsc: 'Назва (А–Я)',
+      nameDesc: 'Назва (Я–А)',
+      sizeAsc: 'Розмір (спочатку менші)',
+      sizeDesc: 'Розмір (спочатку більші)',
+      dateAsc: 'Дата (спочатку старіші)',
+      dateDesc: 'Дата (спочатку новіші)',
+    },
+    dirs: {
+      root: 'Корінь',
+      cache: 'Кеш',
+      models: 'Моделі',
+      timelapse: 'Таймлапси',
+    },
+    sortFiles: 'Сортування файлів',
+    goToParentFolder: 'До батьківської теки',
   },
 
   // Confirmations
@@ -6584,7 +6721,7 @@ export default {
     builder: {
       title: 'Оверлей для стріму',
       description:
-        'Зберіть URL оверлея \u2014 повноекранний вигляд з камери, поверх якого малюються живі дані друку, для OBS, настінного екрана чи будь-якого джерела «Браузер». Оберіть потрібні поля й скопіюйте адресу.',
+        'Зберіть URL оверлея – повноекранний вигляд з камери, поверх якого малюються живі дані друку, для OBS, настінного екрана чи будь-якого джерела «Браузер». Оберіть потрібні поля й скопіюйте адресу.',
       printer: 'Принтер',
       size: 'Розмір тексту',
       sizeSmall: 'Малий',
@@ -6594,7 +6731,7 @@ export default {
       fpsHint: 'Камери A1 і P1 дають близько 5 fps, скільки б ви не просили.',
       token: 'Токен оверлея (необовʼязково)',
       tokenHint:
-        'Потрібен лише коли ввімкнено вхід: у OBS немає власної сесії. Вставте токен оверлея для стріму або створіть його тут. Він зберігається тільки на цій сторінці \u2014 у браузері не записується \u2014 і відкриває оверлей кожного принтера, який може бачити його власник, а не лише обраного тут.',
+        'Потрібен лише коли ввімкнено вхід: у OBS немає власної сесії. Вставте токен оверлея для стріму або створіть його тут. Він зберігається тільки на цій сторінці – у браузері не записується – і відкриває оверлей кожного принтера, який може бачити його власник, а не лише обраного тут.',
       showToken: 'Показати токен',
       hideToken: 'Сховати токен',
       createToken: 'Створити токен',
@@ -6605,7 +6742,7 @@ export default {
         'Створює токен оверлея для стріму для вашого облікового запису й підставляє його в адресу. Він зʼявиться вище серед ваших токенів, де його можна відкликати.',
       tokenCreatedHint:
         'Новий токен уже в адресі нижче. Скопіюйте адресу зараз: щойно ви залишите цю сторінку, показати токен знову буде неможливо.',
-      rememberedHint: 'Ваш вибір запамʼятовується в цьому браузері. Токен \u2014 ніколи.',
+      rememberedHint: 'Ваш вибір запамʼятовується в цьому браузері. Токен – ніколи.',
       resetChoices: 'Скинути вибір',
       resetChoicesHint: 'Повернути типові значення. Токен лишається.',
       importLabel: 'Імпортувати адресу оверлея',
@@ -6613,9 +6750,9 @@ export default {
       imported: 'Адресу імпортовано',
       importFailed: 'Це не адреса оверлея для стріму.',
       importHint:
-        'Вставте адресу з наявної сцени, щоб її відредагувати. Читаються лише її налаштування: зібрана тут адреса завжди вказує на цей сервер, а токен з неї береться як є \u2014 він не перевіряється, не зберігається й нікуди не надсилається.',
+        'Вставте адресу з наявної сцени, щоб її відредагувати. Читаються лише її налаштування: зібрана тут адреса завжди вказує на цей сервер, а токен з неї береться як є – він не перевіряється, не зберігається й нікуди не надсилається.',
       tokenWarning:
-        'В URL є токен \u2014 будь-хто, хто його прочитає, зможе дивитися стрім і бачити назву файла. Відкличте токен, щоб це припинити.',
+        'В URL є токен – будь-хто, хто його прочитає, зможе дивитися стрім і бачити назву файла. Відкличте токен, щоб це припинити.',
       fields: 'Які поля показувати',
       fieldPrinter: 'Назва принтера',
       fieldModel: 'Модель принтера',
@@ -6649,7 +6786,7 @@ export default {
       customColoursHint:
         'Смуга прогресу йде від початкового кольору ліворуч до кінцевого праворуч. Оберіть той самий колір двічі, щоб смуга була однотонною.',
       chamberHint:
-        'Температура камери зʼявляється лише на моделях зі справжнім датчиком \u2014 P1 та A1 віддають беззмістовне значення, тож там її не показуємо.',
+        'Температура камери зʼявляється лише на моделях зі справжнім датчиком – P1 та A1 віддають беззмістовне значення, тож там її не показуємо.',
       urlTitle: 'URL оверлея',
       open: 'Відкрити',
       showPreview: 'Показати попередній перегляд',
@@ -11456,7 +11593,9 @@ export default {
     disableWeightSync: 'Вимкнути синхронізацію оцінки ваги AMS',
     disableWeightSyncDesc: 'Не оновлювати залишкову ємність за оцінками AMS. Використовуйте, якщо надаєте перевагу відстеженню Spoolman замість відсоткових оцінок AMS. Нові котушки все ще використовуватимуть оцінку AMS як початкову вагу.',
     reportPartialUsage: 'Звітувати часткове використання для невдалих друків',
-    reportPartialUsageDesc: 'Коли друк не вдається або скасовується, звітувати про використаний філамент на основі прогресу шарів.'
+    reportPartialUsageDesc: 'Коли друк не вдається або скасовується, звітувати про використаний філамент на основі прогресу шарів.',
+    linkSlotInfo: 'AMS {{amsId}} T{{trayId}} · Принтер #{{printerId}}',
+    tagValue: 'Мітка: {{tag}}',
   },
 
   // In-app bug report (floating red bubble)
@@ -12373,7 +12512,23 @@ export default {
         hint: 'Одне зображення на наліпку у справжньому розмірі; для кількох – ZIP. Папір у зображення не входить.',
         error: 'Не вдалося зберегти зображення: {{msg}}',
       },
-    }
+    },
+    deleteFailed: 'Не вдалося видалити котушку',
+    kProfileSaveFailed: 'Не вдалося зберегти K-профілі котушки',
+    restoreFailed: 'Не вдалося відновити котушку',
+    restoreSpoolNotFound: 'Котушку не знайдено',
+    spoolmanCatalogLoadFailed: 'Не вдалося завантажити каталог філаментів Spoolman',
+    spoolmanSpools: 'Котушки Spoolman',
+    spoolmanUnreachable: 'Spoolman недоступний',
+    tagClearFailed: 'Не вдалося очистити RFID мітку',
+    unassignFailed: 'Не вдалося зняти призначення котушки',
+    unassignSuccess: 'Призначення котушки знято',
+    copySpoolUuid: 'Копіювати UUID котушки',
+    noScaleMeasurement: 'Немає вимірювання вагами',
+    syncScaleWeight: 'Синхронізувати: взяти вагу з ваг і скинути облік',
+    scaleCheckHint: 'Ваги: {{scale}} г\nРозраховано: {{calculated}} г\nРізниця: {{difference}} г ({{verdict}})',
+    scaleWithinTolerance: 'у межах допуску',
+    scaleMismatch: 'розбіжність!',
   },
 
   // Timelapse
@@ -12595,6 +12750,7 @@ export default {
         high_flow: 'Високий потік',
         tpu_high_flow: 'Високий потік TPU',
         e3d_high_flow: 'Високий потік E3D',
+        hybrid: 'Гібридний',
       },
     },
     towerFinish: {
@@ -12664,6 +12820,8 @@ export default {
       inProgress: 'Друк калібровки',
       cancelConfirm: 'Скасувати калібровку і зупинити друк?',
       cancel: 'Скасувати калібровку',
+      layer: 'Шар {{layer}} / {{total}}',
+      session: 'Сесія №{{id}}',
     },
     manualSave: {
       heading: 'Обери найрівнішу лінію',
@@ -12942,7 +13100,11 @@ export default {
     printJob: 'Завдання друку',
     fileOfTotal: 'Файл {{current}} з {{total}}',
 
-    forceColorMatch: 'Примусова відповідність кольору'
+    forceColorMatch: 'Примусова відповідність кольору',
+    printerSelector: {
+      auto: 'Авто',
+    },
+    trayNumber: 'Слот {{id}}',
   },
 
   // Backup
@@ -13385,7 +13547,10 @@ export default {
       noDelete: 'У вас немає дозволу видаляти K-профілі',
       noExport: 'У вас немає дозволу експортувати профілі',
       noImport: 'У вас немає дозволу імпортувати профілі'
-    }
+    },
+    hasNote: 'Є примітка',
+    notePrefix: 'Примітка: {{note}}',
+    copyProfile: 'Копіювати профіль',
   },
 
   // Virtual Printer
@@ -13733,6 +13898,8 @@ export default {
     filamentSlot: 'Філамент {{n}}',
     topLayer: 'Верхній шар',
     bottomLayer: 'Нижній шар',
+    notAvailable: 'G-код недоступний',
+    notSlicedHint: 'Цей файл ще не нарізано. Перегляд G-коду доступний лише після нарізки в Bambu Studio або Orca Slicer.',
   },
 
   // Maintenance type descriptions (built-in)
@@ -13971,7 +14138,10 @@ export default {
       connectionFailed: 'Помилка підключення',
       placeholders: {
         plugName: 'Розетка вітальні',
-        mqttStateOnValue: 'ON, true, 1'
+        mqttStateOnValue: 'ON, true, 1',
+        searchEntities: 'Пошук сутностей...',
+        searchPowerSensors: 'Пошук датчиків потужності...',
+        searchEnergySensors: 'Пошук датчиків енергії...',
       }
     },
     // SmartPlugCard
@@ -14152,7 +14322,17 @@ export default {
     testConnection: 'Тест з\'єднання',
     connectionSuccess: 'З\'єднання успішне',
     noSwitchesInSwitchbar: 'Немає перемикачів у панелі',
-    enableSwitchbarHint: 'Увімкніть "Показати в панелі" в Налаштування > Розумні розетки'
+    enableSwitchbarHint: 'Увімкніть "Показати в панелі" в Налаштування > Розумні розетки',
+    sameAsPowerTopic: 'Та сама тема, що й для потужності, або інша',
+    sameAsEnergyTopic: 'Та сама тема, що й для енергії, або інша',
+    waiting: 'Очікування',
+    bulk: {
+      turnedOn: 'Увімкнено розеток: {{count}}',
+      turnedOff: 'Вимкнено розеток: {{count}}',
+      partlyOn: 'Увімкнено розеток: {{success}}, не вдалося: {{failed}}',
+      partlyOff: 'Вимкнено розеток: {{success}}, не вдалося: {{failed}}',
+      failed: 'Не вдалося: {{message}}',
+    },
   },
 
   // Завантаження поточного логу й добові архіви під LogViewer на /system.
@@ -14624,7 +14804,50 @@ export default {
       default: '3 - За замовч.',
       high: '4 - Високий',
       urgent: '5 - Терміново'
-    }
+    },
+    clearLogsFailed: 'Не вдалося очистити журнал: {{message}}',
+    fields: {
+      phoneNumber: 'Номер телефону',
+      apiKey: 'API-ключ',
+      callmebotApiKeyPlaceholder: 'Ваш API-ключ CallMeBot',
+      serverUrl: 'URL сервера',
+      topic: 'Тема',
+      authToken: 'Токен автентифікації',
+      authTokenPlaceholder: 'Необов’язкова автентифікація',
+      userKey: 'Ключ користувача',
+      pushoverUserKeyPlaceholder: 'Ваш ключ користувача Pushover',
+      appToken: 'Токен застосунку',
+      pushoverAppTokenPlaceholder: 'Ваш токен застосунку Pushover',
+      priority: 'Пріоритет',
+      priorityPlaceholder: '0 (звичайний)',
+      barkDeviceKeyPlaceholder: 'Ваш ключ пристрою Bark',
+      gotifyAppTokenPlaceholder: 'Токен застосунку Gotify',
+      botToken: 'Токен бота',
+      botTokenPlaceholder: 'Токен бота від @BotFather',
+      smtpServer: 'SMTP-сервер',
+      smtpPort: 'SMTP-порт',
+      security: 'Безпека',
+      securityStarttls: 'STARTTLS (порт 587)',
+      securitySsl: 'SSL/TLS (порт 465)',
+      securityNone: 'Без шифрування (порт 25)',
+      authentication: 'Автентифікація',
+      username: 'Ім’я користувача',
+      password: 'Пароль',
+      appPasswordPlaceholder: 'Пароль застосунку',
+      fromEmail: 'Email відправника',
+      toEmail: 'Email отримувача',
+      webhookUrl: 'URL вебхука',
+      payloadFormat: 'Формат даних',
+      payloadGeneric: 'Звичайний JSON',
+      authorization: 'Авторизація',
+      bearerTokenPlaceholder: 'Bearer-токен (необов’язково)',
+      titleFieldName: 'Назва поля заголовка',
+      messageFieldName: 'Назва поля повідомлення',
+      haService: 'Служба Home Assistant',
+      signalApiUrl: 'URL API Signal',
+      signalApiUrlPlaceholder: 'http://localhost:8080 (базовий URL, не /v2/send)',
+      senderNumber: 'Номер відправника',
+    },
   },
 
   // Rich Text Editor
@@ -14638,7 +14861,8 @@ export default {
     alignCenter: 'Вирівняти по центру',
     alignRight: 'Вирівняти праворуч',
     addLink: 'Додати посилання',
-    removeLink: 'Видалити посилання'
+    removeLink: 'Видалити посилання',
+    enterUrl: 'Введіть URL посилання:',
   },
 
   // External Links
@@ -14651,7 +14875,21 @@ export default {
     deleteLink: 'Видалити посилання',
     deleteLinkConfirm: 'Ви впевнені, що хочете видалити "{{name}}"? Цю дію неможливо скасувати.',
     openInNewTab: 'Відкрити в новій вкладці',
-    navGroup: 'Група бічної панелі'
+    navGroup: 'Група бічної панелі',
+    editLink: 'Редагувати посилання',
+    addExternalLink: 'Додати зовнішнє посилання',
+    invalidImageType: 'Виберіть файл зображення: PNG, JPG, GIF, SVG, WebP або ICO',
+    imageTooLarge: 'Зображення має бути меншим за 1 МБ',
+    nameRequired: 'Назва обов’язкова',
+    urlRequired: 'URL обов’язковий',
+    urlInvalidScheme: 'URL має починатися з http:// або https://',
+    name: 'Назва',
+    namePlaceholder: 'Моє посилання',
+    icon: 'Значок',
+    customIcon: 'Власний значок',
+    removeCustomIcon: 'Прибрати власний значок',
+    iconFormatsHint: 'PNG, JPG, GIF, SVG, WebP або ICO, до 1 МБ.',
+    choosePresetIcon: 'Або виберіть готовий значок',
   },
 
   // Keyboard Shortcuts Modal
@@ -14722,7 +14960,8 @@ export default {
     resetBlockedPrinting: 'На принтері виконується завдання. Скиньте слот після його завершення.',
     cancel: 'Скасувати',
     configuring: 'Налаштування...',
-    configureSlot: 'Налаштувати слот'
+    configureSlot: 'Налаштувати слот',
+    noFamilySelected: 'Профіль філаменту не вибрано',
   },
 
   // Git Backup Settings
@@ -14996,7 +15235,9 @@ export default {
     dailyDigestProviderOff: 'Щоденний дайджест вимкнено на боті - це налаштування чату не діє, доки на боті дайджест не ввімкнуть.',
     cancel: 'Скасувати',
     save: 'Зберегти',
-    add: 'Додати'
+    add: 'Додати',
+    chatIdLabel: 'ID чату',
+    chatNumber: 'Чат {{id}}',
   },
   failureDetection: {
     evidence: {
@@ -15639,4 +15880,61 @@ export default {
         "submission_pending": "План надсилається у чергу. Завершіть або скасуйте надсилання, потім оновіть цифри."
     }
 },
+  app: {
+    crash: {
+      title: 'Щось пішло не так',
+      stackTrace: 'Стек викликів',
+      reload: 'Перезавантажити',
+    },
+  },
+  compareArchivesModal: {
+    title: 'Порівняння архівів ({{count}})',
+    loadFailed: 'Не вдалося завантажити порівняння',
+    setting: 'Параметр',
+    differencesFound_one: 'Знайдено {{count}} відмінність',
+    differencesFound_few: 'Знайдено {{count}} відмінності',
+    differencesFound_many: 'Знайдено {{count}} відмінностей',
+    differencesFound_other: 'Знайдено {{count}} відмінності',
+    versus: 'проти',
+    andMore: '...і ще {{count}}',
+    successFailureAnalysis: 'Аналіз успішних і невдалих друків',
+    successfulCount: 'Успішних: {{count}}',
+    failedCount: 'Невдалих: {{count}}',
+    noCorrelations: 'Чіткого зв’язку між параметрами та результатами не знайдено.',
+    needBothOutcomes: 'Для аналізу зв’язків потрібні і успішні, і невдалі друки.',
+  },
+  apiBrowser: {
+    validationError: 'Помилка перевірки',
+    missingRequiredParams: 'Не вказано обов’язкові параметри: {{params}}',
+    networkError: 'Помилка мережі',
+    valuePlaceholder: 'значення',
+    pathParameters: 'Параметри шляху',
+    queryParameters: 'Параметри запиту',
+    selectOption: '– Виберіть –',
+    requestBody: 'Тіло запиту',
+    requestBodyPlaceholder: 'Тіло запиту в JSON…',
+    execute: 'Виконати',
+    fillIn: 'Заповніть: {{params}}',
+    response: 'Відповідь',
+    copyResponse: 'Копіювати відповідь',
+    fetchSchemaFailed: 'Не вдалося отримати схему OpenAPI',
+    loadSchemaFailed: 'Не вдалося завантажити схему API',
+    searchEndpoints: 'Пошук ендпоінтів…',
+    expandAll: 'Розгорнути всі',
+    collapseAll: 'Згорнути всі',
+    otherTag: 'Інше',
+    endpoints_one: '{{count}} ендпоінт',
+    endpoints_few: '{{count}} ендпоінти',
+    endpoints_many: '{{count}} ендпоінтів',
+    endpoints_other: '{{count}} ендпоінта',
+    inCategories_one: 'у {{count}} категорії',
+    inCategories_few: 'у {{count}} категоріях',
+    inCategories_many: 'у {{count}} категоріях',
+    inCategories_other: 'у {{count}} категорії',
+    endpointSummary: '{{endpoints}} {{inCategories}}',
+  },
+  timelapseViewer: {
+    skipBack: 'Назад на 5 с',
+    skipForward: 'Вперед на 5 с',
+  },
 };

@@ -1982,7 +1982,7 @@ export function PrintModal({
           const backupOn = printerStatusForWarning?.ams_auto_switch_filament === true;
           const groupByTray = groupTraysForBackup(loadedFilaments, backupOn);
           const assignments = spoolAssignmentsByPrinter.get(printerId);
-          const printerName = printers?.find((p) => p.id === printerId)?.name ?? `Printer ${printerId}`;
+          const printerName = printers?.find((p) => p.id === printerId)?.name ?? t('common.printerNumber', { id: printerId });
 
           if (!assignments) continue;
 
@@ -2011,7 +2011,7 @@ export function PrintModal({
           for (const [globalTrayId, requiredGrams] of gramsByTray) {
             const group =
               groupByTray.get(globalTrayId) ??
-              privateBackupGroup(globalTrayId, slotLabelByTray.get(globalTrayId) ?? `Tray ${globalTrayId}`);
+              privateBackupGroup(globalTrayId, slotLabelByTray.get(globalTrayId) ?? t('printModal.trayNumber', { id: globalTrayId }));
             const pooled = demandByGroup.get(group.key);
             if (pooled) pooled.requiredGrams += requiredGrams;
             else demandByGroup.set(group.key, { group, requiredGrams });
@@ -2207,7 +2207,7 @@ export function PrintModal({
 
         progressCounter += entries.length;
         setSubmitProgress({ current: progressCounter, total: totalCount });
-        const printerName = printers?.find(p => p.id === printerId)?.name || `Printer ${printerId}`;
+        const printerName = printers?.find(p => p.id === printerId)?.name || t('common.printerNumber', { id: printerId });
         try {
           const added = await addNextQueueBlockMutation.mutateAsync({
             items: entries.map(({ plateId }) => getQueueData(printerId, plateId)),
@@ -2353,7 +2353,7 @@ export function PrintModal({
           // The job changed or started while it was being edited and nothing was saved
           // (`queue_item_changed`): the queue is read again so the operator sees what it is now.
           if (error instanceof ApiError && error.code === 'queue_item_changed') invalidateQueueViews(queryClient);
-          const printerName = printers?.find(p => p.id === printerId)?.name || `Printer ${printerId}`;
+          const printerName = printers?.find(p => p.id === printerId)?.name || t('common.printerNumber', { id: printerId });
           const plateName = plate ? (plate.name || t('printModal.plateNFallback', { index: plate.index })) : '';
           const label = plateName ? `${printerName} (${plateName})` : printerName;
           failures.push({ label, error });

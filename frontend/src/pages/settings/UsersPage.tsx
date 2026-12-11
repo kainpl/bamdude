@@ -185,7 +185,7 @@ export function UsersPage({ sub, accessPrinterId }: { sub: UsersSubPage; accessP
 
     // Email is required when advanced auth is enabled
     if (advancedAuthEnabled && !userFormData.email) {
-      showToast('Email is required when advanced authentication is enabled', 'error');
+      showToast(t('settings.toast.emailRequiredAdvancedAuth'), 'error');
       return;
     }
 
@@ -1011,13 +1011,13 @@ export function UsersPage({ sub, accessPrinterId }: { sub: UsersSubPage; accessP
                 <p className="text-white">{t('settings.userHasCreated')}</p>
                 <ul className="list-disc list-inside text-bambu-gray space-y-1">
                   {deleteUserItemCounts.archives > 0 && (
-                    <li>{deleteUserItemCounts.archives} archive{deleteUserItemCounts.archives !== 1 ? 's' : ''}</li>
+                    <li>{t('settings.userArchiveCount', { count: deleteUserItemCounts.archives })}</li>
                   )}
                   {deleteUserItemCounts.queue_items > 0 && (
-                    <li>{deleteUserItemCounts.queue_items} queue item{deleteUserItemCounts.queue_items !== 1 ? 's' : ''}</li>
+                    <li>{t('settings.userQueueItemCount', { count: deleteUserItemCounts.queue_items })}</li>
                   )}
                   {deleteUserItemCounts.library_files > 0 && (
-                    <li>{deleteUserItemCounts.library_files} library file{deleteUserItemCounts.library_files !== 1 ? 's' : ''}</li>
+                    <li>{t('settings.userLibraryFileCount', { count: deleteUserItemCounts.library_files })}</li>
                   )}
                 </ul>
                 {deleteUserItemCounts.auto_queue_items > 0 && <p className="text-bambu-gray text-sm">{t('settings.userAutoQueueCount', { count: deleteUserItemCounts.auto_queue_items })}</p>}
@@ -1155,7 +1155,7 @@ export function UsersPage({ sub, accessPrinterId }: { sub: UsersSubPage; accessP
                     setShowChangePasswordModal(false);
                     setChangePasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
                   } catch (error: unknown) {
-                    const message = error instanceof Error ? error.message : 'Failed to change password';
+                    const message = error instanceof Error ? error.message : t('changePassword.failed');
                     showToast(message, 'error');
                   } finally {
                     setChangePasswordLoading(false);

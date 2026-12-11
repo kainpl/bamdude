@@ -24,7 +24,8 @@ export default {
   "gap": "Gap fill",
   "ironing": "Ironing",
   "prime": "Prime tower",
-  "other": "Other"
+  "other": "Other",
+  walls: 'Walls',
 },
   "coloring": "Colour by",
   "speed": "Commanded speed",
@@ -809,6 +810,7 @@ export default {
       system: 'System',
       external: 'Links',
     },
+    openMenu: 'Open menu',
   },
 
   // Common
@@ -930,6 +932,15 @@ export default {
     toast: {
       refreshFailed: 'Could not refresh – showing the last loaded data',
     },
+    copied: 'Copied',
+    copy: 'Copy',
+    saved: 'Saved',
+    target: 'Target',
+    selectAll: 'Select all',
+    deselectAll: 'Deselect all',
+    scrollToTop: 'Scroll to top',
+    printerNumber: 'Printer {{id}}',
+    fileNumber: 'File #{{id}}',
   },
 
   amsHistory: {
@@ -1600,7 +1611,8 @@ export default {
     // Connection status
     connection: {
       connected: 'Connected',
-      offline: 'Offline'
+      offline: 'Offline',
+      ethernet: 'Ethernet',
     },
     // AI failure detection badge on the printer card
     ai: {
@@ -1655,7 +1667,16 @@ export default {
       feedLeft: 'Left nozzle',
       feedRight: 'Right nozzle',
       feedAlreadyLoaded: 'Already loaded',
-      switchNotReady: 'The Filament Track Switch is not set up yet. Assign every AMS to an inlet on the printer, then try again.'
+      switchNotReady: 'The Filament Track Switch is not set up yet. Assign every AMS to an inlet on the printer, then try again.',
+      humidityHint: 'Humidity: {{value}}% – {{status}}',
+      temperatureHint: 'Temperature: {{value}}°C – {{status}}',
+      clickForHistory: '(click for history)',
+      status: {
+        good: 'Good',
+        fair: 'Fair',
+        bad: 'Bad',
+        unknown: 'Unknown',
+      },
     },
     bedJog: {
       title: 'Move build plate',
@@ -1717,7 +1738,8 @@ export default {
       requirePlateClearHint: 'Queue waits for user to confirm plate is cleared before starting next print',
       fromPrinterSettings: 'From printer settings',
       modelOptional: 'Model (optional)',
-      saveChanges: 'Save Changes'
+      saveChanges: 'Save Changes',
+      series: '{{name}} series',
     },
     // Skip objects
     skipObjects: {
@@ -1909,7 +1931,8 @@ export default {
       calibrating: 'Calibrating...',
       calibrateEmptyPlate: 'Calibrate',
       adding: 'Adding...',
-      addReference: 'Add Reference ({{count}}/{{max}})'
+      addReference: 'Add Reference ({{count}}/{{max}})',
+      referenceAlt: 'Reference {{n}}',
     },
     // Speed
     speed: {
@@ -2067,7 +2090,16 @@ export default {
     dropNoGcodeInside: '{{filename}} has not been sliced – it holds a model, not printable G-code. Slice it first.',
     dropWrongFormat: '{{filename}} cannot be printed – only sliced .gcode.3mf files can.',
     dropToPrint: 'Drop to print',
-    dropToQueue: 'Drop to queue'
+    dropToQueue: 'Drop to queue',
+    networkLabel: 'Network',
+    nozzleSlotEmpty: 'Slot {{slot}} – empty',
+    noPrintersWithPlugs: 'No printers with smart plugs',
+    plugOn: 'On',
+    plugOff: 'Off',
+    autoOff: 'Auto-off',
+    autoOffDone: 'Auto-off done',
+    unknownModel: 'Unknown model',
+    startedBy: 'Started by {{user}}',
   },
 
   // Archives page
@@ -2493,7 +2525,42 @@ export default {
       actual: 'Actual',
       accuracy: 'Accuracy',
       sortBy: 'Sort by'
-    }
+    },
+    photoGallery: {
+      photoOf: 'Photo {{current}} of {{total}}',
+      photoAlt: 'Photo {{number}}',
+      thumbnailAlt: 'Thumbnail {{number}}',
+      deleteTitle: 'Delete photo',
+      deleteConfirm: 'Delete this photo? This cannot be undone.',
+    },
+    qrCode: {
+      title: 'QR code',
+      scanHint: 'Scan to open this archive',
+      download: 'Download QR code',
+    },
+    batchTag: {
+      failedOnArchive: 'Could not update archive {{id}}: {{error}}',
+      tagCount_one: '{{count}} tag',
+      tagCount_other: '{{count}} tags',
+      addedToast_one: 'Added {{tags}} to {{count}} archive',
+      addedToast_other: 'Added {{tags}} to {{count}} archives',
+      removedToast_one: 'Removed {{tags}} from {{count}} archive',
+      removedToast_other: 'Removed {{tags}} from {{count}} archives',
+      updateFailed: 'Could not update the tags',
+      addTags: 'Add tags',
+      removeTags: 'Remove tags',
+      addDescription_one: 'Add tags to {{count}} selected archive',
+      addDescription_other: 'Add tags to {{count}} selected archives',
+      removeDescription_one: 'Remove tags from {{count}} selected archive',
+      removeDescription_other: 'Remove tags from {{count}} selected archives',
+      newTagPlaceholder: 'Enter a new tag…',
+      addTag: 'Add tag',
+      unselectTag: 'Remove from the list',
+      existingTags: 'Existing tags:',
+      tagsToAdd: 'Tags to add:',
+      tagsToRemove: 'Tags to remove:',
+      processing: 'Processing…',
+    },
   },
 
   // Queue page
@@ -5479,7 +5546,13 @@ export default {
       testFailed: 'Test failed',
       cameraConnected: 'Camera connected',
       cameraConnectedAt: 'Camera connected ({{resolution}})',
-      noPermissionUpdate: "You don't have permission to change settings"
+      noPermissionUpdate: "You don't have permission to change settings",
+      saveFailed: 'Could not save the settings',
+      emailRequiredAdvancedAuth: 'Email is required when advanced authentication is enabled',
+      apiKeyCreateFailed: 'Could not create the API key: {{message}}',
+      apiKeyDeleteFailed: 'Could not delete the API key: {{message}}',
+      printerUpdateFailed: 'Could not update the printer: {{message}}',
+      storageRefreshFailed: 'Could not refresh the storage usage',
     },
     testConnection: 'Test Connection',
     catalog: {
@@ -5871,7 +5944,9 @@ export default {
       newBackupCodes: 'New backup codes',
       linkedAccounts: 'Linked SSO Accounts',
       linkedAccountsDesc: 'These external identity providers are linked to your account.',
-      oidcUnlinked: 'Account unlinked.'
+      oidcUnlinked: 'Account unlinked.',
+      qrAlt: 'TOTP QR code',
+      codeOrBackupPlaceholder: '000000 or XXXXXXXX',
     },
     sessionPolicy: {
       title: 'Session Policy',
@@ -5941,7 +6016,34 @@ export default {
         clearSecret: 'Remove secret and disable provider',
         secretPlaceholder: 'new secret'
       }
-    }
+    },
+    spoolmanSyncResult: {
+      success_one: 'Synced {{count}} spool successfully',
+      success_other: 'Synced {{count}} spools successfully',
+      withErrors_one: 'Synced {{count}} spool with {{errors}}',
+      withErrors_other: 'Synced {{count}} spools with {{errors}}',
+      errorCount_one: '{{count}} error',
+      errorCount_other: '{{count}} errors',
+      skipped_one: '{{count}} spool skipped',
+      skipped_other: '{{count}} spools skipped',
+      showLess: 'Show less',
+      showAll: 'Show all',
+      andMore: '...and {{count}} more',
+      errors: 'Errors:',
+    },
+    userArchiveCount: 'Archives: {{count}}',
+    userQueueItemCount: 'Queue jobs: {{count}}',
+    userLibraryFileCount: 'Library files: {{count}}',
+    noMacros: 'No macros yet',
+    macroSwapBadge: 'Swap',
+    macroHasGcode: 'Has G-code',
+    testAllPassed: 'All providers passed the test ({{count}})',
+    testAllPartly: 'Providers passed: {{success}} of {{tested}}',
+    testAllFailed: 'Could not test the providers: {{message}}',
+    turnAllPlugsMessage: 'This turns on all enabled smart plugs ({{count}}).',
+    turnAllPlugsOffMessage: 'This turns off all enabled smart plugs ({{count}}). Printers that are running may be affected!',
+    sliceEngineBrowser: 'In the browser',
+    sliceEngineBrowserHint: 'Slicing runs in this browser, on your device.',
   },
 
   // Notifications (for push notifications)
@@ -6029,7 +6131,8 @@ export default {
     stopLogging: 'Stop Logging',
     clearLog: 'Clear Log',
     download: 'Download',
-    all: 'All'
+    all: 'All',
+    autoScroll: 'Auto-scroll',
   },
 
   // Printer File Manager modal (printer internal storage)
@@ -6196,7 +6299,23 @@ export default {
       importDoneSimple: 'Imported {{imported}} of {{total}}',
       importFailed: 'Import failed: {{error}}',
       importNothingEligible: 'No selected file is eligible for library import (.3mf / .gcode only)'
-    }
+    },
+    sort: {
+      nameAsc: 'Name (A–Z)',
+      nameDesc: 'Name (Z–A)',
+      sizeAsc: 'Size (smallest)',
+      sizeDesc: 'Size (largest)',
+      dateAsc: 'Date (oldest)',
+      dateDesc: 'Date (newest)',
+    },
+    dirs: {
+      root: 'Root',
+      cache: 'Cache',
+      models: 'Models',
+      timelapse: 'Timelapse',
+    },
+    sortFiles: 'Sort files',
+    goToParentFolder: 'Go to parent folder',
   },
 
   // Confirmations
@@ -6497,7 +6616,7 @@ export default {
     builder: {
       title: 'Streaming Overlay',
       description:
-        'Build the URL for a streaming overlay \u2014 a full-screen camera view with live print data drawn over it, for OBS, a wall display, or any browser source. Pick the fields you want and copy the URL.',
+        'Build the URL for a streaming overlay – a full-screen camera view with live print data drawn over it, for OBS, a wall display, or any browser source. Pick the fields you want and copy the URL.',
       printer: 'Printer',
       size: 'Text size',
       sizeSmall: 'Small',
@@ -6507,7 +6626,7 @@ export default {
       fpsHint: 'A1 and P1 cameras top out around 5 fps whatever you ask for.',
       token: 'Streaming Overlay token (optional)',
       tokenHint:
-        'Only needed when login is enabled: OBS has no session of its own. Paste a Streaming Overlay token or create one here. It is kept in this page only \u2014 never saved in the browser \u2014 and it opens the overlay of every printer its owner may view, not only the one chosen here.',
+        'Only needed when login is enabled: OBS has no session of its own. Paste a Streaming Overlay token or create one here. It is kept in this page only – never saved in the browser – and it opens the overlay of every printer its owner may view, not only the one chosen here.',
       showToken: 'Show token',
       hideToken: 'Hide token',
       createToken: 'Create token',
@@ -6526,9 +6645,9 @@ export default {
       imported: 'Address imported',
       importFailed: 'That is not a stream overlay address.',
       importHint:
-        'Paste an address from an existing scene to edit it. Only its settings are read: the address built here always points at this server, and a token in it is used as it is \u2014 it is not checked, saved or sent anywhere.',
+        'Paste an address from an existing scene to edit it. Only its settings are read: the address built here always points at this server, and a token in it is used as it is – it is not checked, saved or sent anywhere.',
       tokenWarning:
-        'This URL contains a token \u2014 anyone who can read it can watch the stream and see the file name. Revoke the token to cut it off.',
+        'This URL contains a token – anyone who can read it can watch the stream and see the file name. Revoke the token to cut it off.',
       fields: 'Fields to show',
       fieldPrinter: 'Printer name',
       fieldModel: 'Printer model',
@@ -6562,7 +6681,7 @@ export default {
       customColoursHint:
         'The progress bar runs from the start colour on the left to the end colour on the right. Pick the same colour twice for a plain bar.',
       chamberHint:
-        'Chamber temperature only appears on models with a real chamber sensor \u2014 P1 and A1 printers report a meaningless value, so it is left out there.',
+        'Chamber temperature only appears on models with a real chamber sensor – P1 and A1 printers report a meaningless value, so it is left out there.',
       urlTitle: 'Overlay URL',
       open: 'Open',
       showPreview: 'Show preview',
@@ -11178,7 +11297,9 @@ export default {
     disableWeightSync: 'Disable AMS Estimated Weight Sync',
     disableWeightSyncDesc: "Don't update remaining capacity from AMS estimates. Use this if you prefer Spoolman's usage tracking over AMS percentage-based estimates. New spools will still use the AMS estimate as their initial weight.",
     reportPartialUsage: 'Report Partial Usage for Failed Prints',
-    reportPartialUsageDesc: 'When a print fails or is cancelled, report the estimated filament used up to that point based on layer progress.'
+    reportPartialUsageDesc: 'When a print fails or is cancelled, report the estimated filament used up to that point based on layer progress.',
+    linkSlotInfo: 'AMS {{amsId}} T{{trayId}} · Printer #{{printerId}}',
+    tagValue: 'Tag: {{tag}}',
   },
 
   // In-app bug report (floating red bubble)
@@ -12081,7 +12202,23 @@ export default {
         hint: 'One picture per label at its true size – a ZIP when there are several. The paper is not part of a picture.',
         error: 'Could not save the pictures: {{msg}}',
       },
-    }
+    },
+    deleteFailed: 'Could not delete the spool',
+    kProfileSaveFailed: "Could not save the spool's K-profiles",
+    restoreFailed: 'Could not restore the spool',
+    restoreSpoolNotFound: 'Spool not found',
+    spoolmanCatalogLoadFailed: 'Could not load the Spoolman filament catalog',
+    spoolmanSpools: 'Spoolman spools',
+    spoolmanUnreachable: 'Spoolman is unreachable',
+    tagClearFailed: 'Could not clear the RFID tag',
+    unassignFailed: 'Could not unassign the spool',
+    unassignSuccess: 'Spool unassigned',
+    copySpoolUuid: 'Copy spool UUID',
+    noScaleMeasurement: 'No scale measurement',
+    syncScaleWeight: 'Sync: trust the scale weight and reset tracking',
+    scaleCheckHint: 'Scale: {{scale}}g\nCalculated: {{calculated}}g\nDifference: {{difference}}g ({{verdict}})',
+    scaleWithinTolerance: 'within tolerance',
+    scaleMismatch: 'mismatch!',
   },
 
   // Timelapse
@@ -12305,6 +12442,7 @@ export default {
         high_flow: 'High Flow',
         tpu_high_flow: 'TPU High Flow',
         e3d_high_flow: 'E3D High Flow',
+        hybrid: 'Hybrid',
       },
     },
     towerFinish: {
@@ -12374,6 +12512,8 @@ export default {
       inProgress: 'Calibration in progress',
       cancelConfirm: 'Cancel calibration and stop the print?',
       cancel: 'Cancel calibration',
+      layer: 'Layer {{layer}} / {{total}}',
+      session: 'Session #{{id}}',
     },
     manualSave: {
       heading: 'Pick the best-looking line',
@@ -12649,7 +12789,11 @@ export default {
     printJob: 'Print Job',
     fileOfTotal: 'File {{current}} of {{total}}',
 
-    forceColorMatch: 'Force color match'
+    forceColorMatch: 'Force color match',
+    printerSelector: {
+      auto: 'Auto',
+    },
+    trayNumber: 'Tray {{id}}',
   },
 
   // Backup
@@ -13098,7 +13242,10 @@ export default {
       noDelete: 'You do not have permission to delete K-profiles',
       noExport: 'You do not have permission to export profiles',
       noImport: 'You do not have permission to import profiles'
-    }
+    },
+    hasNote: 'Has note',
+    notePrefix: 'Note: {{note}}',
+    copyProfile: 'Copy profile',
   },
 
   // Virtual Printer
@@ -13442,6 +13589,8 @@ export default {
     filamentSlot: 'Filament {{n}}',
     topLayer: 'Top layer',
     bottomLayer: 'Bottom layer',
+    notAvailable: 'G-code not available',
+    notSlicedHint: "This file hasn't been sliced yet. G-code preview is only available after slicing in Bambu Studio or Orca Slicer.",
   },
 
   // Maintenance type descriptions (built-in)
@@ -13680,7 +13829,10 @@ export default {
       connectionFailed: 'Connection failed',
       placeholders: {
         plugName: 'Living Room Plug',
-        mqttStateOnValue: 'ON, true, 1'
+        mqttStateOnValue: 'ON, true, 1',
+        searchEntities: 'Search entities...',
+        searchPowerSensors: 'Search power sensors...',
+        searchEnergySensors: 'Search energy sensors...',
       }
     },
     // SmartPlugCard
@@ -13861,7 +14013,17 @@ export default {
     testConnection: 'Test Connection',
     connectionSuccess: 'Connection successful',
     noSwitchesInSwitchbar: 'No switches in switchbar',
-    enableSwitchbarHint: 'Enable "Show in Switchbar" in Settings > Smart Plugs'
+    enableSwitchbarHint: 'Enable "Show in Switchbar" in Settings > Smart Plugs',
+    sameAsPowerTopic: 'Same as power topic, or different',
+    sameAsEnergyTopic: 'Same as energy topic, or different',
+    waiting: 'Waiting',
+    bulk: {
+      turnedOn: 'Plugs turned on: {{count}}',
+      turnedOff: 'Plugs turned off: {{count}}',
+      partlyOn: 'Plugs turned on: {{success}}, failed: {{failed}}',
+      partlyOff: 'Plugs turned off: {{success}}, failed: {{failed}}',
+      failed: 'Failed: {{message}}',
+    },
   },
 
   // Current log download and daily archives, below LogViewer on /system.
@@ -14331,7 +14493,50 @@ export default {
       default: '3 - Default',
       high: '4 - High',
       urgent: '5 - Urgent'
-    }
+    },
+    clearLogsFailed: 'Could not clear the logs: {{message}}',
+    fields: {
+      phoneNumber: 'Phone number',
+      apiKey: 'API key',
+      callmebotApiKeyPlaceholder: 'Your CallMeBot API key',
+      serverUrl: 'Server URL',
+      topic: 'Topic',
+      authToken: 'Auth token',
+      authTokenPlaceholder: 'Optional authentication',
+      userKey: 'User key',
+      pushoverUserKeyPlaceholder: 'Your Pushover user key',
+      appToken: 'App token',
+      pushoverAppTokenPlaceholder: 'Your Pushover app token',
+      priority: 'Priority',
+      priorityPlaceholder: '0 (normal)',
+      barkDeviceKeyPlaceholder: 'Your Bark device key',
+      gotifyAppTokenPlaceholder: 'Token of a Gotify application',
+      botToken: 'Bot token',
+      botTokenPlaceholder: 'Bot token from @BotFather',
+      smtpServer: 'SMTP server',
+      smtpPort: 'SMTP port',
+      security: 'Security',
+      securityStarttls: 'STARTTLS (port 587)',
+      securitySsl: 'SSL/TLS (port 465)',
+      securityNone: 'None (port 25)',
+      authentication: 'Authentication',
+      username: 'Username',
+      password: 'Password',
+      appPasswordPlaceholder: 'App password',
+      fromEmail: 'From email',
+      toEmail: 'To email',
+      webhookUrl: 'Webhook URL',
+      payloadFormat: 'Payload format',
+      payloadGeneric: 'Generic JSON',
+      authorization: 'Authorization',
+      bearerTokenPlaceholder: 'Bearer token (optional)',
+      titleFieldName: 'Title field name',
+      messageFieldName: 'Message field name',
+      haService: 'Home Assistant service',
+      signalApiUrl: 'Signal API URL',
+      signalApiUrlPlaceholder: 'http://localhost:8080 (base URL, not /v2/send)',
+      senderNumber: 'Sender number',
+    },
   },
 
   // Rich Text Editor
@@ -14345,7 +14550,8 @@ export default {
     alignCenter: 'Align Center',
     alignRight: 'Align Right',
     addLink: 'Add Link',
-    removeLink: 'Remove Link'
+    removeLink: 'Remove Link',
+    enterUrl: 'Enter the link URL:',
   },
 
   // External Links
@@ -14358,7 +14564,21 @@ export default {
     deleteLink: 'Delete Link',
     deleteLinkConfirm: 'Are you sure you want to delete "{{name}}"? This action cannot be undone.',
     openInNewTab: 'Open in new tab',
-    navGroup: 'Sidebar group'
+    navGroup: 'Sidebar group',
+    editLink: 'Edit link',
+    addExternalLink: 'Add external link',
+    invalidImageType: 'Choose an image file: PNG, JPG, GIF, SVG, WebP or ICO',
+    imageTooLarge: 'The image must be smaller than 1 MB',
+    nameRequired: 'Name is required',
+    urlRequired: 'URL is required',
+    urlInvalidScheme: 'URL must start with http:// or https://',
+    name: 'Name',
+    namePlaceholder: 'My link',
+    icon: 'Icon',
+    customIcon: 'Custom icon',
+    removeCustomIcon: 'Remove custom icon',
+    iconFormatsHint: 'PNG, JPG, GIF, SVG, WebP or ICO, up to 1 MB.',
+    choosePresetIcon: 'Or choose a preset icon',
   },
 
   // Keyboard Shortcuts Modal
@@ -14429,7 +14649,8 @@ export default {
     resetBlockedPrinting: 'A job is on the printer. Reset the slot after it ends.',
     cancel: 'Cancel',
     configuring: 'Configuring...',
-    configureSlot: 'Configure Slot'
+    configureSlot: 'Configure Slot',
+    noFamilySelected: 'No filament profile selected',
   },
 
   // Git Backup Settings
@@ -14703,7 +14924,9 @@ export default {
     dailyDigestProviderOff: 'Daily digest is disabled on the bot - this opt-in won\'t take effect until the bot\'s digest is enabled.',
     cancel: 'Cancel',
     save: 'Save',
-    add: 'Add'
+    add: 'Add',
+    chatIdLabel: 'Chat ID',
+    chatNumber: 'Chat {{id}}',
   },
   failureDetection: {
     evidence: {
@@ -15329,4 +15552,55 @@ export default {
         "submission_pending": "A plan is being submitted. Finish or cancel that submission, then reload the count."
     }
 },
+  app: {
+    crash: {
+      title: 'Something went wrong',
+      stackTrace: 'Stack trace',
+      reload: 'Reload',
+    },
+  },
+  compareArchivesModal: {
+    title: 'Compare Archives ({{count}})',
+    loadFailed: 'Could not load the comparison',
+    setting: 'Setting',
+    differencesFound_one: '{{count}} difference found',
+    differencesFound_other: '{{count}} differences found',
+    versus: 'vs',
+    andMore: '...and {{count}} more',
+    successFailureAnalysis: 'Success/failure analysis',
+    successfulCount: 'Successful: {{count}}',
+    failedCount: 'Failed: {{count}}',
+    noCorrelations: 'No clear correlations found between settings and outcomes.',
+    needBothOutcomes: 'Need both successful and failed prints for correlation analysis.',
+  },
+  apiBrowser: {
+    validationError: 'Validation error',
+    missingRequiredParams: 'Missing required parameters: {{params}}',
+    networkError: 'Network error',
+    valuePlaceholder: 'value',
+    pathParameters: 'Path parameters',
+    queryParameters: 'Query parameters',
+    selectOption: '– Select –',
+    requestBody: 'Request body',
+    requestBodyPlaceholder: 'JSON request body…',
+    execute: 'Execute',
+    fillIn: 'Fill in: {{params}}',
+    response: 'Response',
+    copyResponse: 'Copy response',
+    fetchSchemaFailed: 'Could not fetch the OpenAPI schema',
+    loadSchemaFailed: 'Could not load the API schema',
+    searchEndpoints: 'Search endpoints…',
+    expandAll: 'Expand all',
+    collapseAll: 'Collapse all',
+    otherTag: 'Other',
+    endpoints_one: '{{count}} endpoint',
+    endpoints_other: '{{count}} endpoints',
+    inCategories_one: 'in {{count}} category',
+    inCategories_other: 'in {{count}} categories',
+    endpointSummary: '{{endpoints}} {{inCategories}}',
+  },
+  timelapseViewer: {
+    skipBack: 'Back 5 s',
+    skipForward: 'Forward 5 s',
+  },
 };

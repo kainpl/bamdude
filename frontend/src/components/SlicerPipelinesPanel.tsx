@@ -24,11 +24,11 @@ import { usePresetCatalogue } from './slicing-setup/usePresetCatalogue';
 // nothing about it is a pipeline any more. Renaming the internals would cost a
 // data migration for no behavioural gain — see models/slicer_pipeline.py.
 
-const SOURCE_LABEL: Record<PresetSource, string> = {
-  orca_cloud: 'Orca Cloud',
-  cloud: 'Bambu Cloud',
-  local: 'Imported',
-  standard: 'Standard',
+const SOURCE_LABEL_KEY: Record<PresetSource, string> = {
+  orca_cloud: 'slice.tier.orcaCloud',
+  cloud: 'slice.tier.cloud',
+  local: 'slice.tier.local',
+  standard: 'slice.tier.standard',
 };
 
 export function SlicerPipelinesPanel() {
@@ -401,6 +401,7 @@ function PresetLine({
   presetRef: PresetRef;
   name: string | null;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="text-bambu-gray truncate">
       <span className="font-medium text-bambu-gray/80">{label}:</span>{' '}
@@ -408,7 +409,7 @@ function PresetLine({
         <span className="text-white">{name}</span>
       ) : (
         <span className="text-amber-700 dark:text-amber-400">
-          [{SOURCE_LABEL[presetRef.source]} #{presetRef.id}]
+          [{t(SOURCE_LABEL_KEY[presetRef.source])} #{presetRef.id}]
         </span>
       )}
     </div>

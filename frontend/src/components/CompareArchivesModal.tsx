@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { Check, AlertTriangle, Loader2 } from 'lucide-react';
 import { api } from '../api/client';
 import type { ArchiveComparison } from '../api/client';
+import { archiveStatusLabel } from '../utils/archiveStatus';
 import { Button } from './Button';
 import { Modal } from './Modal';
 
@@ -11,13 +13,14 @@ interface CompareArchivesModalProps {
 }
 
 export function CompareArchivesModal({ archiveIds, onClose }: CompareArchivesModalProps) {
+  const { t } = useTranslation();
   const { data: comparison, isLoading, error } = useQuery({
     queryKey: ['archive-comparison', archiveIds],
     queryFn: () => api.compareArchives(archiveIds),
   });
 
   return (
-    <Modal onClose={onClose} title={`Compare Archives (${archiveIds.length})`} size="4xl" bodyClassName="flex flex-col">
+    <Modal onClose={onClose} title={t('compareArchivesModal.title', { count: archiveIds.length })} size="4xl" bodyClassName="flex flex-col">
       {/* Content */}
       <div className="flex-1 overflow-auto p-4 bg-bambu-dark-secondary">
         {isLoading ? (
@@ -27,9 +30,9 @@ export function CompareArchivesModal({ archiveIds, onClose }: CompareArchivesMod
         ) : error ? (
           <div className="text-center py-12 text-red-700 dark:text-red-400">
             <AlertTriangle className="w-12 h-12 mx-auto mb-4 opacity-50" />
-            <p>Failed to load comparison</p>
+            <p>{t('compareArchivesModal.loadFailed')}</p>
             <p className="text-sm text-bambu-gray mt-2">
-              {error instanceof Error ? error.message : 'Unknown error'}
+              {error instanceof Error ? error.message : t('common.unknownError')}
             </p>
           </div>
         ) : comparison ? (
@@ -40,7 +43,7 @@ export function CompareArchivesModal({ archiveIds, onClose }: CompareArchivesMod
       {/* Footer */}
       <div className="p-4 border-t border-bambu-dark-tertiary">
         <Button variant="secondary" onClick={onClose} className="w-full">
-          Close
+          {t('common.close')}
         </Button>
       </div>
     </Modal>
@@ -48,6 +51,7 @@ export function CompareArchivesModal({ archiveIds, onClose }: CompareArchivesMod
 }
 
 function ComparisonContent({ comparison }: { comparison: ArchiveComparison }) {
+  const { t } = useTranslation();
   return (
     <div className="space-y-4">
       {/* Archive Headers */}
@@ -56,7 +60,7 @@ function ComparisonContent({ comparison }: { comparison: ArchiveComparison }) {
           <thead>
             <tr>
               <th className="text-left text-sm text-bambu-gray font-medium pb-2 pr-4 min-w-[150px]">
-                Setting
+                {t('compareArchivesModal.setting')}
               </th>
               {comparison.archives.map((archive) => (
                 <th
@@ -70,7 +74,7 @@ function ComparisonContent({ comparison }: { comparison: ArchiveComparison }) {
                     archive.status === 'completed' ? 'text-status-ok' :
                     archive.status === 'failed' ? 'text-status-error' : 'text-bambu-gray'
                   }`}>
-                    {archive.status}
+                    {archiveStatusLabel(t, archive.status)}
                   </div>
                 </th>
               ))}
@@ -111,17 +115,17 @@ function ComparisonContent({ comparison }: { comparison: ArchiveComparison }) {
         <div className="p-4 bg-yellow-50 border border-yellow-300 dark:bg-yellow-500/10 dark:border-yellow-500/30 rounded-lg">
           <h4 className="text-sm font-medium text-yellow-700 dark:text-yellow-400 mb-2 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4" />
-            {comparison.differences.length} Difference{comparison.differences.length > 1 ? 's' : ''} Found
+            {t('compareArchivesModal.differencesFound', { count: comparison.differences.length })}
           </h4>
           <ul className="text-sm text-white/80 space-y-1">
             {comparison.differences.slice(0, 5).map((diff) => (
               <li key={diff.field}>
-                <span className="text-yellow-700 dark:text-yellow-400">{diff.label}</span>: {diff.values.join(' vs ')} {diff.unit || ''}
+                <span className="text-yellow-700 dark:text-yellow-400">{diff.label}</span>: {diff.values.join(` ${t('compareArchivesModal.versus')} `)} {diff.unit || ''}
               </li>
             ))}
             {comparison.differences.length > 5 && (
               <li className="text-bambu-gray">
-                ...and {comparison.differences.length - 5} more
+                {t('compareArchivesModal.andMore', { count: comparison.differences.length - 5 })}
               </li>
             )}
           </ul>
@@ -133,14 +137,14 @@ function ComparisonContent({ comparison }: { comparison: ArchiveComparison }) {
         <div className="p-4 bg-bambu-dark rounded-lg">
           <h4 className="text-sm font-medium text-white mb-3 flex items-center gap-2">
             <Check className="w-4 h-4 text-bambu-green" />
-            Success/Failure Analysis
+            {t('compareArchivesModal.successFailureAnalysis')}
           </h4>
           <div className="flex items-center gap-4 text-sm mb-3">
             <span className="text-bambu-green">
-              {comparison.success_correlation.successful_count} successful
+              {t('compareArchivesModal.successfulCount', { count: comparison.success_correlation.successful_count })}
             </span>
             <span className="text-red-700 dark:text-red-400">
-              {comparison.success_correlation.failed_count} failed
+              {t('compareArchivesModal.failedCount', { count: comparison.success_correlation.failed_count })}
             </span>
           </div>
           {comparison.success_correlation.insights && comparison.success_correlation.insights.length > 0 ? (
@@ -153,12 +157,12 @@ function ComparisonContent({ comparison }: { comparison: ArchiveComparison }) {
               ))}
             </div>
           ) : (
-            <p className="text-sm text-bambu-gray">No clear correlations found between settings and outcomes.</p>
+            <p className="text-sm text-bambu-gray">{t('compareArchivesModal.noCorrelations')}</p>
           )}
         </div>
       ) : (
         <div className="p-4 bg-bambu-dark rounded-lg text-sm text-bambu-gray">
-          <p>{comparison.success_correlation.message || 'Need both successful and failed prints for correlation analysis.'}</p>
+          <p>{comparison.success_correlation.message || t('compareArchivesModal.needBothOutcomes')}</p>
         </div>
       )}
     </div>

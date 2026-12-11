@@ -212,6 +212,12 @@ function SetupRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+// The error boundary is a class component and cannot call useTranslation.
+function CrashText({ textKey }: { textKey: string }) {
+  const { t } = useTranslation();
+  return <>{t(textKey)}</>;
+}
+
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { hasError: boolean; error: Error | null }
@@ -230,10 +236,10 @@ class ErrorBoundary extends React.Component<
       return (
         <div className="min-h-screen flex items-center justify-center bg-bambu-dark p-4">
           <div className="max-w-lg w-full bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-xl p-4 text-center">
-            <h1 className="text-xl font-bold text-white mb-2">Something went wrong</h1>
+            <h1 className="text-xl font-bold text-white mb-2"><CrashText textKey="app.crash.title" /></h1>
             <p className="text-bambu-gray text-sm mb-4">{this.state.error?.message}</p>
             <details className="text-left mb-4">
-              <summary className="text-xs text-bambu-gray cursor-pointer">Stack trace</summary>
+              <summary className="text-xs text-bambu-gray cursor-pointer"><CrashText textKey="app.crash.stackTrace" /></summary>
               <pre className="mt-2 text-xs text-red-700 dark:text-red-400 overflow-auto max-h-48 p-2 bg-bambu-dark rounded">
                 {this.state.error?.stack}
               </pre>
@@ -245,7 +251,7 @@ class ErrorBoundary extends React.Component<
                 window.location.href = '/';
               }}
             >
-              Reload
+              <CrashText textKey="app.crash.reload" />
             </button>
           </div>
         </div>

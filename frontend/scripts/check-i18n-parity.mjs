@@ -15,6 +15,12 @@
 //        _one counterpart in uk (so they're not orphan forms).
 //      - uk must NOT introduce an _one / _other key that en does not have
 //        (that would mean uk invented a new pluralisable key).
+//   4. No hardcoded English UI text in .tsx files: JSX text, the props whose
+//      text is shown (title, placeholder, aria-label, alt, label, our
+//      data-hint and the text props of our modals) and showToast() messages
+//      go through t(). Ported from upstream (#3638). Whether every key the
+//      code asks for exists is checked by
+//      src/__tests__/i18n/keysResolve.test.ts, in both locales.
 // Malformed input (missing `export default`, parse errors, non-string leaves,
 // unsupported property kinds) fails loudly instead of silently passing.
 // Exits 1 with a diagnostic report on any failure, else exits 0.
@@ -215,6 +221,120 @@ export function compareLocales(locales) {
   return { failed: reports.length > 0, reports };
 }
 
+// Check 4 (upstream #3638): no hardcoded English in the UI.
+//
+// Text that is the same in every language is not flagged: brand, product and
+// technical names, strings without a word in them, and values that look
+// technical (paths, URLs, hosts, identifiers, example values). Anything else
+// that must stay verbatim goes into HARDCODED_ALLOWED by exact value — a short
+// list on purpose: a word a person reads belongs in the locales.
+function isTheSameInEveryLanguage(value) {
+  if (!value) return true;
+  if (/^[\s\W_]+$/.test(value)) return true; // pure punctuation/whitespace
+  if (value.length <= 2) return true; // a single character or a 2-char abbreviation
+  if (/^[A-Z][A-Z0-9_]+$/.test(value)) return true; // ALL_CAPS_TOKEN
+  if (/^v?\d+(\.\d+)+/.test(value)) return true; // version-like
+  if (/^#?[0-9a-fA-F]{6}$|^#[0-9a-fA-F]{3,8}$/.test(value)) return true; // hex colour
+  if (/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(value)) return true; // e-mail
+  if (/^https?:\/\//.test(value)) return true; // URL
+  // Brand, product and technical names written the same in every language.
+  if (
+    /^(BamDude|Bambu|Bambu Lab|Bambu Cloud|Bambu Studio|Orca|OrcaSlicer|Orca Slicer|MakerWorld|Printables|Thingiverse|Manyfold|Spoolman|Obico|OctoEverywhere|Tailscale|Zigbee|Zigbee2MQTT|Home Assistant|Tasmota|Shelly|WLED|Niimbot|Telegram|MarkdownV2|Discord|ntfy|Pushover|Gotify|Webhook|GitHub|GitLab|Gitea|Forgejo|Python|Ethernet|Wi-Fi|WiFi|MQTT|FTP|FTPS|HTTPS?|JSON|YAML|RTSP|TLS|SSL|OIDC|SSO|LDAP|TOTP|2FA|MFA|API|AMS|AMS 2 Pro|AMS-HT|AMS Lite|CRC|SHA-?256|kWh|dBm|MB|GB|KB|RGBA?|HSL|UTC|ISO|UI|G-code|gcode|GCODE|3MF|STL|STEP|PETG|PLA|ABS|PA|TPU|PEI|PA-CF|PVA|HIPS|ASA|PC|cm³|°C|°F|Esc|X1 Carbon|H2D Pro|A1 Mini|Swagger UI)$/.test(
+      value,
+    )
+  )
+    return true;
+  return false;
+}
+
+// Upstream's five, our hover hint (data-hint), and the text props of our own
+// Modal and ConfirmModal.
+const SHOWN_PROPS = new Set([
+  'title',
+  'placeholder',
+  'aria-label',
+  'alt',
+  'label',
+  'data-hint',
+  'message',
+  'confirmText',
+  'cancelText',
+  'ariaLabel',
+]);
+const HARDCODED_ALLOWED = new Set([
+  // brand names in placeholders
+  'Google',
+  'Polymaker',
+  // example values in placeholders: a payload, a colour list, filament subtypes, a token, OIDC scopes
+  '{"state": "ON"}',
+  '{"state": "OFF"}',
+  'RRGGBB,RRGGBB,RRGGBBAA',
+  'Basic',
+  'Basic, Matte, Silk...',
+  'eyJ...',
+  'openid email profile',
+  // ForecastPanel's lead-time formula
+  'max(g:',
+]);
+
+function isTechnicalText(value) {
+  // HTML entities and the punctuation around a unit ("GB)", "kWh ·") carry no words
+  const v = value.replace(/&[a-z]+;/g, ' ').replace(/^[\s\W]+|[\s\W]+$/g, '');
+  if (!/[A-Za-z]{2,}/.test(v)) return true; // numbers, symbols, single letters
+  if (isTheSameInEveryLanguage(v)) return true;
+  if (/[/_@={}#\\]|https?:|\w\.\w|\d\.\d|^[a-z0-9.-]+$|^-{1,2}[a-z]/.test(v)) return true;
+  return false;
+}
+
+// Input:  sources = Array<{ file, text }> (only .tsx files are scanned)
+// Output: sorted "file:line: kind "value"" strings
+export function findHardcodedStrings(sources, allowed = HARDCODED_ALLOWED) {
+  const found = [];
+  for (const { file, text } of sources) {
+    if (!file.endsWith('.tsx')) continue;
+    const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const report = (node, kind, raw) => {
+      const value = raw.replace(/\s+/g, ' ').trim();
+      if (!value || isTechnicalText(value) || allowed.has(value)) return;
+      const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+      found.push(`${file}:${line}: ${kind} "${value}"`);
+    };
+    const literal = (node) =>
+      node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null;
+    const visit = (node) => {
+      if (ts.isJsxText(node)) {
+        report(node, 'text', node.text);
+      } else if (ts.isJsxAttribute(node) && SHOWN_PROPS.has(node.name.getText(sf)) && node.initializer) {
+        const init = node.initializer;
+        const value = literal(init) ?? (ts.isJsxExpression(init) ? literal(init.expression) : null);
+        if (value !== null) report(node, node.name.getText(sf), value);
+      } else if (ts.isCallExpression(node) && node.expression.getText(sf) === 'showToast') {
+        const arg = node.arguments[0];
+        if (arg && ts.isTemplateExpression(arg)) {
+          // `Failed: ${e}` -> "Failed: …" (the interpolations would read as technical)
+          report(node, 'showToast', arg.head.text + arg.templateSpans.map((s) => `…${s.literal.text}`).join(''));
+        } else if (literal(arg) !== null) report(node, 'showToast', literal(arg));
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+  return found.sort();
+}
+
+// The app's own sources: tests and the locales are not interface text.
+function collectSources(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== '__tests__' && entry.name !== 'i18n') collectSources(p, out);
+    } else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+      out.push({ file: path.relative(frontendDir, p).split(path.sep).join('/'), text: fs.readFileSync(p, 'utf8') });
+    }
+  }
+  return out;
+}
+
 // BamDude ships en + uk only; both are strict. Any other file in locales/
 // is a configuration error — fail loudly rather than silently ignoring it,
 // so nobody accidentally adds a third locale without updating the policy.
@@ -249,6 +369,15 @@ if (isMainModule) {
 
   const MAX_REPORT = 20;
   const { reports } = compareLocales(locales);
+  const sources = collectSources(path.join(frontendDir, 'src'));
+  const scannedTsx = sources.filter((s) => s.file.endsWith('.tsx')).length;
+  const hardcoded = findHardcodedStrings(sources);
+  if (hardcoded.length) {
+    reports.push({
+      label: 'hardcoded UI text, use t() (or HARDCODED_ALLOWED if it is the same in every language)',
+      items: hardcoded,
+    });
+  }
 
   if (reports.length) {
     console.error('\n=== i18n parity failures ===');
@@ -263,6 +392,13 @@ if (isMainModule) {
   for (const [code, map] of Object.entries(locales)) {
     const tier = code === 'en' ? 'ref' : 'strict';
     console.log(`  ${code.padEnd(4)} ${String(map.size).padEnd(6)} [${tier}]`);
+  }
+  // The proof the text check read anything: a walk that found no file would
+  // pass with nothing checked.
+  console.log(`\nInterface text: ${scannedTsx} .tsx files read, ${hardcoded.length} hardcoded.`);
+  if (scannedTsx < 100) {
+    console.error(`\n❌ Only ${scannedTsx} .tsx files found under src/ – the text check read almost nothing.`);
+    process.exit(1);
   }
 
   if (reports.length > 0) {

@@ -114,7 +114,7 @@ export function PrinterQueueWidget({ printerId, printerModel, printerState, awai
           <div className="min-w-0 flex-1">
             <p className="text-xs text-bambu-gray">{heading}</p>
             <p className="text-sm text-white truncate" data-hint={displayItem?.archive_name || displayItem?.library_file_name || undefined}>
-              {displayItem?.archive_name || displayItem?.library_file_name || `File #${displayItem?.archive_id || displayItem?.library_file_id}`}
+              {displayItem?.archive_name || displayItem?.library_file_name || t('common.fileNumber', { id: displayItem?.archive_id || displayItem?.library_file_id })}
             </p>
             <ModelCompatChip fileModel={displayItem?.sliced_for_model} targetModel={printerModel} />
           </div>
@@ -176,7 +176,7 @@ export function PrinterQueueWidget({ printerId, printerModel, printerState, awai
           <div className="min-w-0 flex-1">
             <p className="text-xs text-bambu-gray">{heading}</p>
             <p className="text-sm text-white truncate" data-hint={nextItem?.archive_name || nextItem?.library_file_name || undefined}>
-              {nextItem?.archive_name || nextItem?.library_file_name || `File #${nextItem?.archive_id || nextItem?.library_file_id}`}
+              {nextItem?.archive_name || nextItem?.library_file_name || t('common.fileNumber', { id: nextItem?.archive_id || nextItem?.library_file_id })}
             </p>
             <ModelCompatChip fileModel={nextItem?.sliced_for_model} targetModel={printerModel} />
           </div>

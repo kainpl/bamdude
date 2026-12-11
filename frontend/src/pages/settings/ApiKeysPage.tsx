@@ -84,7 +84,7 @@ export function ApiKeysPage({ onOpenCard }: { onOpenCard: (cardId: string) => vo
       showToast(t('settings.toast.apiKeyCreated'));
     },
     onError: (error: Error) => {
-      showToast(`Failed to create API key: ${error.message}`, 'error');
+      showToast(t('settings.toast.apiKeyCreateFailed', { message: error.message }), 'error');
     },
   });
 
@@ -101,7 +101,7 @@ export function ApiKeysPage({ onOpenCard }: { onOpenCard: (cardId: string) => vo
       showToast(t('settings.toast.apiKeyDeleted'));
     },
     onError: (error: Error) => {
-      showToast(`Failed to delete API key: ${error.message}`, 'error');
+      showToast(t('settings.toast.apiKeyDeleteFailed', { message: error.message }), 'error');
     },
   });
 

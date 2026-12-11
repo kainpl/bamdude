@@ -970,11 +970,11 @@ export function CalibrationPresetPage({
               value={nozzleVolType}
               onChange={(e) => setNozzleVolType(e.target.value as NozzleVolumeType)}
             >
-              <option value="standard">Standard</option>
-              <option value="high_flow">High Flow</option>
-              <option value="tpu_high_flow">TPU High Flow</option>
-              <option value="e3d_high_flow">E3D High Flow</option>
-              <option value="hybrid">Hybrid</option>
+              <option value="standard">{t('filamentCali.autoSave.flow.standard')}</option>
+              <option value="high_flow">{t('filamentCali.autoSave.flow.high_flow')}</option>
+              <option value="tpu_high_flow">{t('filamentCali.autoSave.flow.tpu_high_flow')}</option>
+              <option value="e3d_high_flow">{t('filamentCali.autoSave.flow.e3d_high_flow')}</option>
+              <option value="hybrid">{t('filamentCali.autoSave.flow.hybrid')}</option>
             </Select>
           </label>
         </div>

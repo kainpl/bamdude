@@ -220,7 +220,7 @@ export function AddTelegramChatModal({ chat, providerId, onClose }: AddTelegramC
 
         {/* Chat ID */}
         <div>
-          <label className="block text-sm text-bambu-gray mb-1">Chat ID *</label>
+          <label className="block text-sm text-bambu-gray mb-1">{t('telegram.chatIdLabel')} *</label>
           <input
             type="text"
             value={chatId}

@@ -457,7 +457,7 @@ function NozzleSlotHoverCard({ slot, index, activeStatus, filamentName, children
           <div className="w-44 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg shadow-xl overflow-hidden backdrop-blur-sm">
             {isEmpty ? (
               <div className="px-3 py-2 text-xs text-bambu-gray text-center whitespace-nowrap">
-                Slot {index + 1} - Empty
+                {t('printers.nozzleSlotEmpty', { slot: index + 1 })}
               </div>
             ) : (
               <div className="p-2.5 space-y-1.5">
@@ -1037,6 +1037,7 @@ interface HumidityIndicatorProps {
 }
 
 function HumidityIndicator({ humidity, goodThreshold = 40, fairThreshold = 60, onClick, compact }: HumidityIndicatorProps) {
+  const { t } = useTranslation();
   const humidityValue = typeof humidity === 'string' ? parseInt(humidity, 10) : humidity;
   const good = typeof goodThreshold === 'number' ? goodThreshold : 40;
   const fair = typeof fairThreshold === 'number' ? fairThreshold : 60;
@@ -1048,16 +1049,16 @@ function HumidityIndicator({ humidity, goodThreshold = 40, fairThreshold = 60, o
 
   if (isNaN(humidityValue)) {
     textColor = '#C3C2C1';
-    statusText = 'Unknown';
+    statusText = t('printers.ams.status.unknown');
   } else if (humidityValue <= good) {
     textColor = '#22a352'; // Green - Good
-    statusText = 'Good';
+    statusText = t('printers.ams.status.good');
   } else if (humidityValue <= fair) {
     textColor = '#d4a017'; // Gold - Fair
-    statusText = 'Fair';
+    statusText = t('printers.ams.status.fair');
   } else {
     textColor = '#c62828'; // Red - Bad
-    statusText = 'Bad';
+    statusText = t('printers.ams.status.bad');
   }
 
   // Fill level based on status: Good=Empty (dry), Fair=Half, Bad=Full (wet)
@@ -1077,7 +1078,7 @@ function HumidityIndicator({ humidity, goodThreshold = 40, fairThreshold = 60, o
       type="button"
       onClick={onClick}
       className={`flex items-center gap-1 ${onClick ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
-      data-hint={`Humidity: ${humidityValue}% - ${statusText}${onClick ? ' (click for history)' : ''}`}
+      data-hint={`${t('printers.ams.humidityHint', { value: humidityValue, status: statusText })}${onClick ? ` ${t('printers.ams.clickForHistory')}` : ''}`}
     >
       <DropComponent className={compact ? "w-2.5 h-3" : "w-3 h-4"} />
       <span className={`font-medium tabular-nums ${compact ? 'text-[length:var(--pc-t10,10px)]' : 'text-xs'}`} style={{ color: textColor }}>{humidityValue}%</span>
@@ -1095,6 +1096,7 @@ interface TemperatureIndicatorProps {
 }
 
 function TemperatureIndicator({ temp, goodThreshold = 28, fairThreshold = 35, onClick, compact }: TemperatureIndicatorProps) {
+  const { t } = useTranslation();
   // Ensure thresholds are numbers
   const good = typeof goodThreshold === 'number' ? goodThreshold : 28;
   const fair = typeof fairThreshold === 'number' ? fairThreshold : 35;
@@ -1105,15 +1107,15 @@ function TemperatureIndicator({ temp, goodThreshold = 28, fairThreshold = 35, on
 
   if (temp <= good) {
     textColor = '#22a352'; // Green - good (same as humidity)
-    statusText = 'Good';
+    statusText = t('printers.ams.status.good');
     ThermoComponent = ThermometerEmpty;
   } else if (temp <= fair) {
     textColor = '#d4a017'; // Gold - fair (same as humidity)
-    statusText = 'Fair';
+    statusText = t('printers.ams.status.fair');
     ThermoComponent = ThermometerHalf;
   } else {
     textColor = '#c62828'; // Red - bad (same as humidity)
-    statusText = 'Bad';
+    statusText = t('printers.ams.status.bad');
     ThermoComponent = ThermometerFull;
   }
 
@@ -1122,7 +1124,7 @@ function TemperatureIndicator({ temp, goodThreshold = 28, fairThreshold = 35, on
       type="button"
       onClick={onClick}
       className={`flex items-center gap-1 ${onClick ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
-      data-hint={`Temperature: ${temp}°C - ${statusText}${onClick ? ' (click for history)' : ''}`}
+      data-hint={`${t('printers.ams.temperatureHint', { value: temp, status: statusText })}${onClick ? ` ${t('printers.ams.clickForHistory')}` : ''}`}
     >
       <ThermoComponent className={compact ? "w-2.5 h-3" : "w-3 h-4"} />
       <span className={`tabular-nums text-right whitespace-nowrap ${compact ? 'text-[length:var(--pc-t10,10px)] min-w-[calc(var(--pc-i4,1rem)*2)]' : 'w-12'}`} style={{ color: textColor }}>{temp}°C</span>
@@ -2814,7 +2816,7 @@ const PrinterCard = memo(function PrinterCard({
   // green CTA decision already runs; nothing new on the wire.
   const nextQueued = pendingQueue?.[0];
   const nextQueuedName = nextQueued
-    ? nextQueued.archive_name || nextQueued.library_file_name || `File #${nextQueued.archive_id || nextQueued.library_file_id}`
+    ? nextQueued.archive_name || nextQueued.library_file_name || t('common.fileNumber', { id: nextQueued.archive_id || nextQueued.library_file_id })
     : '';
   const queueStrip = compact && status?.connected && nextQueued && pendingQueue ? (
     <div className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs text-bambu-gray-light">
@@ -3789,7 +3791,7 @@ const PrinterCard = memo(function PrinterCard({
                    300 px card. */
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-1">
-                    <span className="shrink-0 text-sm leading-none text-bambu-gray">{printer.model || 'Unknown Model'}</span>
+                    <span className="shrink-0 text-sm leading-none text-bambu-gray">{printer.model || t('printers.unknownModel')}</span>
                     <span className="shrink-0 text-sm leading-none text-bambu-gray/50" aria-hidden="true">|</span>
                     <h3 className="min-w-0 truncate text-base font-semibold leading-none text-white">
                       {hmsErrors.length > 0 ? (
@@ -3926,7 +3928,7 @@ const PrinterCard = memo(function PrinterCard({
                       SWAP
                     </span>
                   )}
-                  {printer.model || 'Unknown Model'}
+                  {printer.model || t('printers.unknownModel')}
                   {viewMode === 'expanded' && (() => {
                     // Every nozzle, not [0]: a dual-nozzle machine showed only
                     // its left one. Index 0 = left/primary, 1 = right.
@@ -4537,7 +4539,7 @@ const PrinterCard = memo(function PrinterCard({
                     setDeleteArchives(true);
                   }}
                 >
-                  Delete
+                  {t('common.delete')}
                 </Button>
               </div>
             </div>
@@ -4754,7 +4756,7 @@ const PrinterCard = memo(function PrinterCard({
                               </span>
                             )}
                             {currentPrintUser && (
-                              <span className="flex items-center gap-1" data-hint={`Started by ${currentPrintUser}`}>
+                              <span className="flex items-center gap-1" data-hint={t('printers.startedBy', { user: currentPrintUser })}>
                                 <User className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                                 {currentPrintUser}
                               </span>
@@ -6925,7 +6927,7 @@ const PrinterCard = memo(function PrinterCard({
                   data-hint={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : undefined}
                 >
                   <Power className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
-                  On
+                  {t('printers.plugOn')}
                 </button>
                 <button
                   onClick={() => setShowPowerOffConfirm(true)}
@@ -6940,14 +6942,14 @@ const PrinterCard = memo(function PrinterCard({
                   data-hint={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : undefined}
                 >
                   <PowerOff className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
-                  Off
+                  {t('printers.plugOff')}
                 </button>
               </div>
 
               {/* Auto-off toggle */}
               <div className="flex items-center gap-2 flex-shrink-0">
                 <span className={`text-xs hidden sm:inline ${smartPlug.auto_off_executed ? 'text-bambu-green' : 'text-bambu-gray'}`}>
-                  {smartPlug.auto_off_executed ? 'Auto-off done' : 'Auto-off'}
+                  {smartPlug.auto_off_executed ? t('printers.autoOffDone') : t('printers.autoOff')}
                 </span>
                 <button
                   onClick={() => toggleAutoOffMutation.mutate(!smartPlug.auto_off)}
@@ -7374,7 +7376,7 @@ const PrinterCard = memo(function PrinterCard({
                     <div key={ref.index} className="relative group">
                       <img
                         src={api.getPlateReferenceThumbnailUrl(printer.id, ref.index)}
-                        alt={ref.label || `Reference ${ref.index + 1}`}
+                        alt={ref.label || t('printers.plateDetection.referenceAlt', { n: ref.index + 1 })}
                         className="w-full aspect-video object-cover rounded border border-bambu-dark-tertiary"
                       />
                       {/* Delete button */}
@@ -8808,34 +8810,34 @@ export function AddPrinterModal({
                   onChange={(e) => setForm({ ...form, model: e.target.value })}
                 >
                   <option value="">{t('printers.modal.selectModel')}</option>
-                  <optgroup label="H3 Series">
+                  <optgroup label={t('printers.modal.series', { name: 'H3' })}>
                     <option value="H3C">H3C</option>
                   </optgroup>
-                  <optgroup label="H2 Series">
+                  <optgroup label={t('printers.modal.series', { name: 'H2' })}>
                     <option value="H2C">H2C</option>
                     <option value="H2D">H2D</option>
                     <option value="H2D Pro">H2D Pro</option>
                     <option value="H2S">H2S</option>
                   </optgroup>
-                  <optgroup label="X2 Series">
+                  <optgroup label={t('printers.modal.series', { name: 'X2' })}>
                     <option value="X2D">X2D</option>
                   </optgroup>
-                  <optgroup label="X1 Series">
+                  <optgroup label={t('printers.modal.series', { name: 'X1' })}>
                     <option value="X1E">X1E</option>
                     <option value="X1C">X1 Carbon</option>
                     <option value="X1">X1</option>
                   </optgroup>
-                  <optgroup label="P Series">
+                  <optgroup label={t('printers.modal.series', { name: 'P' })}>
                     <option value="P3C">P3C</option>
                     <option value="P2S">P2S</option>
                     <option value="P1S">P1S</option>
                     <option value="P1P">P1P</option>
                   </optgroup>
-                  <optgroup label="A1 Series">
+                  <optgroup label={t('printers.modal.series', { name: 'A1' })}>
                     <option value="A1">A1</option>
                     <option value="A1 Mini">A1 Mini</option>
                   </optgroup>
-                  <optgroup label="A2 Series">
+                  <optgroup label={t('printers.modal.series', { name: 'A2' })}>
                     <option value="A2L">A2L</option>
                   </optgroup>
                 </Select>
@@ -9515,34 +9517,34 @@ export function EditPrinterModal({
                   onChange={(e) => setForm({ ...form, model: e.target.value })}
                 >
                   <option value="">{t('printers.modal.selectModel')}</option>
-                  <optgroup label="H3 Series">
+                  <optgroup label={t('printers.modal.series', { name: 'H3' })}>
                     <option value="H3C">H3C</option>
                   </optgroup>
-                  <optgroup label="H2 Series">
+                  <optgroup label={t('printers.modal.series', { name: 'H2' })}>
                     <option value="H2C">H2C</option>
                     <option value="H2D">H2D</option>
                     <option value="H2D Pro">H2D Pro</option>
                     <option value="H2S">H2S</option>
                   </optgroup>
-                  <optgroup label="X2 Series">
+                  <optgroup label={t('printers.modal.series', { name: 'X2' })}>
                     <option value="X2D">X2D</option>
                   </optgroup>
-                  <optgroup label="X1 Series">
+                  <optgroup label={t('printers.modal.series', { name: 'X1' })}>
                     <option value="X1E">X1E</option>
                     <option value="X1C">X1 Carbon</option>
                     <option value="X1">X1</option>
                   </optgroup>
-                  <optgroup label="P Series">
+                  <optgroup label={t('printers.modal.series', { name: 'P' })}>
                     <option value="P3C">P3C</option>
                     <option value="P2S">P2S</option>
                     <option value="P1S">P1S</option>
                     <option value="P1P">P1P</option>
                   </optgroup>
-                  <optgroup label="A1 Series">
+                  <optgroup label={t('printers.modal.series', { name: 'A1' })}>
                     <option value="A1">A1</option>
                     <option value="A1 Mini">A1 Mini</option>
                   </optgroup>
-                  <optgroup label="A2 Series">
+                  <optgroup label={t('printers.modal.series', { name: 'A2' })}>
                     <option value="A2L">A2L</option>
                   </optgroup>
                 </Select>
@@ -11062,7 +11064,7 @@ export function PrintersPage() {
                 ))}
                 {printers?.filter((p) => smartPlugByPrinter[p.id]).length === 0 && (
                   <div className="px-3 py-2 text-sm text-bambu-gray">
-                    No printers with smart plugs
+                    {t('printers.noPrintersWithPlugs')}
                   </div>
                 )}
               </div>

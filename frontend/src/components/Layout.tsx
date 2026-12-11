@@ -978,7 +978,7 @@ export function Layout() {
           <button
             onClick={() => setMobileDrawerOpen(true)}
             className="p-2 -ml-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors"
-            aria-label="Open menu"
+            aria-label={t('nav.openMenu')}
           >
             <Menu className="w-6 h-6 text-white" />
           </button>

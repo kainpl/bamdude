@@ -87,13 +87,17 @@ export function PlugsPage() {
       queryClient.invalidateQueries({ queryKey: ['smart-plugs'] });
       queryClient.invalidateQueries({ queryKey: ['smart-plugs-energy'] });
       if (data.failed === 0) {
-        showToast(`All ${data.success} plugs turned ${action}`, 'success');
+        showToast(action === 'on'
+          ? t('smartPlugs.bulk.turnedOn', { count: data.success })
+          : t('smartPlugs.bulk.turnedOff', { count: data.success }), 'success');
       } else {
-        showToast(`${data.success} plugs turned ${action}, ${data.failed} failed`, 'error');
+        showToast(action === 'on'
+          ? t('smartPlugs.bulk.partlyOn', { success: data.success, failed: data.failed })
+          : t('smartPlugs.bulk.partlyOff', { success: data.success, failed: data.failed }), 'error');
       }
     },
     onError: (error: Error) => {
-      showToast(`Failed: ${error.message}`, 'error');
+      showToast(t('smartPlugs.bulk.failed', { message: error.message }), 'error');
     },
   });
 
@@ -329,9 +333,11 @@ export function PlugsPage() {
       )}
       {showBulkPlugConfirm && (
         <ConfirmModal
-          title={`Turn All Plugs ${showBulkPlugConfirm === 'on' ? 'On' : 'Off'}`}
-          message={`This will turn ${showBulkPlugConfirm === 'on' ? 'ON' : 'OFF'} all ${smartPlugs?.filter(p => p.enabled).length || 0} enabled smart plugs. ${showBulkPlugConfirm === 'off' ? 'Any running printers may be affected!' : ''}`}
-          confirmText={`Turn All ${showBulkPlugConfirm === 'on' ? 'On' : 'Off'}`}
+          title={showBulkPlugConfirm === 'on' ? t('settings.turnAllPlugsOn') : t('settings.turnAllPlugsOff')}
+          message={showBulkPlugConfirm === 'on'
+            ? t('settings.turnAllPlugsMessage', { count: smartPlugs?.filter(p => p.enabled).length || 0 })
+            : t('settings.turnAllPlugsOffMessage', { count: smartPlugs?.filter(p => p.enabled).length || 0 })}
+          confirmText={showBulkPlugConfirm === 'on' ? t('settings.turnAllPlugsOn') : t('settings.turnAllPlugsOff')}
           variant={showBulkPlugConfirm === 'off' ? 'danger' : 'warning'}
           onConfirm={() => {
             const action = showBulkPlugConfirm;

@@ -2903,7 +2903,7 @@ export function FileManagerPage() {
         else if (!stepAnswered) showToast(t('fileManager.toast.noStlMissingThumbnails'), 'info');
       } else {
         const first = result.results[0];
-        const error = first?.error_code ? t(thumbnailReasonKey(first.error_code)) : first?.error || 'Unknown error';
+        const error = first?.error_code ? t(thumbnailReasonKey(first.error_code)) : first?.error || t('common.unknownError');
         showToast(t('fileManager.toast.failedToGenerateThumbnails', { error }), 'error');
       }
     },

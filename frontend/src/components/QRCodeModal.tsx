@@ -1,4 +1,5 @@
 import { Download } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from './Button';
 import { Modal } from './Modal';
 import { api } from '../api/client';
@@ -10,6 +11,7 @@ interface QRCodeModalProps {
 }
 
 export function QRCodeModal({ archiveId, archiveName, onClose }: QRCodeModalProps) {
+  const { t } = useTranslation();
   const qrCodeUrl = api.getArchiveQRCodeUrl(archiveId, 300);
 
   const handleDownload = () => {
@@ -20,7 +22,7 @@ export function QRCodeModal({ archiveId, archiveName, onClose }: QRCodeModalProp
   };
 
   return (
-    <Modal onClose={onClose} title="QR Code" size="sm">
+    <Modal onClose={onClose} title={t('archives.qrCode.title')} size="sm">
       {/* Content */}
       <div className="p-4 flex flex-col items-center">
         <p className="text-sm text-bambu-gray mb-4 text-center truncate max-w-full">
@@ -29,16 +31,16 @@ export function QRCodeModal({ archiveId, archiveName, onClose }: QRCodeModalProp
         <div className="bg-white p-4 rounded-lg mb-4">
           <img
             src={qrCodeUrl}
-            alt="QR Code"
+            alt={t('archives.qrCode.title')}
             className="w-64 h-64"
           />
         </div>
         <p className="text-xs text-bambu-gray mb-4 text-center">
-          Scan to open this archive
+          {t('archives.qrCode.scanHint')}
         </p>
         <Button onClick={handleDownload} className="w-full">
           <Download className="w-4 h-4" />
-          Download QR Code
+          {t('archives.qrCode.download')}
         </Button>
       </div>
     </Modal>

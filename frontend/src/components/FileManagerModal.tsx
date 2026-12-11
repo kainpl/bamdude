@@ -303,13 +303,13 @@ function getFileIcon(filename: string, isDirectory: boolean) {
 
 type SortOption = 'name-asc' | 'name-desc' | 'size-asc' | 'size-desc' | 'date-asc' | 'date-desc';
 
-const SORT_OPTIONS: { value: SortOption; label: string }[] = [
-  { value: 'name-asc', label: 'Name (A-Z)' },
-  { value: 'name-desc', label: 'Name (Z-A)' },
-  { value: 'size-asc', label: 'Size (smallest)' },
-  { value: 'size-desc', label: 'Size (largest)' },
-  { value: 'date-asc', label: 'Date (oldest)' },
-  { value: 'date-desc', label: 'Date (newest)' },
+const SORT_OPTIONS: { value: SortOption; labelKey: string }[] = [
+  { value: 'name-asc', labelKey: 'printerFiles.sort.nameAsc' },
+  { value: 'name-desc', labelKey: 'printerFiles.sort.nameDesc' },
+  { value: 'size-asc', labelKey: 'printerFiles.sort.sizeAsc' },
+  { value: 'size-desc', labelKey: 'printerFiles.sort.sizeDesc' },
+  { value: 'date-asc', labelKey: 'printerFiles.sort.dateAsc' },
+  { value: 'date-desc', labelKey: 'printerFiles.sort.dateDesc' },
 ];
 
 function listingWarningState(isError: boolean, status: PrinterListingStatus | undefined) {
@@ -710,10 +710,10 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
   const quickDirs = isInternal
     ? []
     : [
-        { path: '/', label: 'Root' },
-        { path: '/cache', label: 'Cache' },
-        { path: '/model', label: 'Models' },
-        { path: '/timelapse', label: 'Timelapse' },
+        { path: '/', label: t('printerFiles.dirs.root') },
+        { path: '/cache', label: t('printerFiles.dirs.cache') },
+        { path: '/model', label: t('printerFiles.dirs.models') },
+        { path: '/timelapse', label: t('printerFiles.dirs.timelapse') },
       ];
 
   return (
@@ -833,12 +833,12 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
               size="sm"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortOption)}
-              data-hint="Sort files"
-              aria-label="Sort files"
+              data-hint={t('printerFiles.sortFiles')}
+              aria-label={t('printerFiles.sortFiles')}
             >
               {SORT_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
-                  {option.label}
+                  {t(option.labelKey)}
                 </option>
               ))}
             </Select>
@@ -863,8 +863,8 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
               onClick={navigateUp}
               disabled={currentPath === '/'}
               className="p-1 rounded hover:bg-bambu-dark-tertiary disabled:opacity-50 disabled:cursor-not-allowed"
-              data-hint="Go to parent folder"
-              aria-label="Go to parent folder"
+              data-hint={t('printerFiles.goToParentFolder')}
+              aria-label={t('printerFiles.goToParentFolder')}
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -1000,7 +1000,7 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
                     className="flex items-center gap-1 text-xs text-bambu-gray hover:text-white transition-colors"
                   >
                     <MinusSquare className="w-4 h-4" />
-                    Deselect All
+                    {t('common.deselectAll')}
                   </button>
                 ) : (
                   <button
@@ -1008,7 +1008,7 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
                     className="flex items-center gap-1 text-xs text-bambu-gray hover:text-white transition-colors"
                   >
                     <CheckSquare className="w-4 h-4" />
-                    Select All
+                    {t('common.selectAll')}
                   </button>
                 )}
               </div>

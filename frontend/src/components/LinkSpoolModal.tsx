@@ -80,7 +80,7 @@ export function LinkSpoolModal({ isOpen, onClose, tagUid, trayUuid, printerId, a
             {t('spoolman.selectSpool')}
           </h3>
           <p className="text-xs text-bambu-gray mt-1">
-            AMS {amsId} T{trayId} &middot; Printer #{printerId}
+            {t('spoolman.linkSlotInfo', { amsId, trayId, printerId })}
           </p>
         </div>
       }
@@ -101,7 +101,7 @@ export function LinkSpoolModal({ isOpen, onClose, tagUid, trayUuid, printerId, a
         </div>
         {(trayUuid || tagUid) && (
           <p className="text-xs text-bambu-gray mt-2 font-mono truncate" data-hint={trayUuid || tagUid}>
-            Tag: {trayUuid || tagUid}
+            {t('spoolman.tagValue', { tag: trayUuid || tagUid })}
           </p>
         )}
       </div>
