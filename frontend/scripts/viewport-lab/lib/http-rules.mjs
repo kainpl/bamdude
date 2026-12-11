@@ -7,6 +7,23 @@
 
 export const PROBE_TAG = '<script type="module" src="/__lab/probe.mjs"></script>';
 
+const LAB_NAMES = ['127.0.0.1', 'localhost'];
+
+/**
+ * Whether a request's Host names the lab itself: 127.0.0.1 or localhost at its
+ * port. ⚠️ Anything else is refused, before the lab or the app sees it: a site
+ * whose name is rebound to 127.0.0.1 (DNS rebinding) keeps that name in Host,
+ * and the proxy, which sends the target its own host name, would otherwise
+ * carry it past Vite's own Host check to BamDude.
+ * @param {string | undefined} host the request's Host header
+ * @param {number} port the port the request came in on
+ */
+export function isLabHost(host, port) {
+  const name = String(host ?? '').toLowerCase();
+  // A browser leaves port 80 out of Host.
+  return LAB_NAMES.some((lab) => name === `${lab}:${port}` || (port === 80 && name === lab));
+}
+
 /**
  * Response headers of the app with framing by the lab's own origin allowed.
  * @param {Record<string, string | string[] | undefined>} headers Node's lower-cased response headers

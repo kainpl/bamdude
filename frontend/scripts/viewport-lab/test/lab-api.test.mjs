@@ -6,7 +6,7 @@ import { createLabController } from '../lib/lab-api.mjs';
 import { createLabServer } from '../server.mjs';
 
 const LAB = 'http://127.0.0.1:5199';
-const FROM_LAB = { 'sec-fetch-site': 'same-origin' };
+const FROM_LAB = { origin: LAB, 'sec-fetch-site': 'same-origin' };
 
 function stubWindow() {
   const closers = [];
@@ -79,7 +79,24 @@ test('another site cannot ask the lab to open a window', async () => {
   try {
     assert.equal((await lab.call('POST', 'window', {}, { 'sec-fetch-site': 'cross-site' })).status, 403);
     assert.equal((await lab.call('POST', 'window', {}, { origin: 'https://example.com' })).status, 403);
+    // A page rebound to 127.0.0.1 (DNS rebinding) is same-origin to the browser,
+    // but its Origin names its own host – and a POST always carries an Origin.
+    assert.equal((await lab.call('POST', 'window', {}, { 'sec-fetch-site': 'same-origin' })).status, 403);
+    const rebound = { origin: 'http://evil.example:5199', 'sec-fetch-site': 'same-origin' };
+    assert.equal((await lab.call('POST', 'window', {}, rebound)).status, 403);
+    assert.equal((await lab.call('POST', 'window', {}, { origin: 'http://127.0.0.1:5198' })).status, 403);
+    assert.equal((await lab.call('POST', 'window', {}, { origin: 'null' })).status, 403);
     assert.equal(lab.opened.length, 0);
+  } finally {
+    await lab.stop();
+  }
+});
+
+test('the lab opened as localhost may ask too', async () => {
+  const lab = await labWith({ chrome: '/usr/bin/chromium', window: stubWindow() });
+  try {
+    assert.equal((await lab.call('POST', 'window', {}, { origin: 'http://localhost:5199' })).status, 200);
+    assert.equal(lab.opened.length, 1);
   } finally {
     await lab.stop();
   }

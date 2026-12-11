@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { LabWindow } from './chrome.mjs';
+import { isLabHost } from './http-rules.mjs';
 
 const NO_CHROME = 'No Chrome, Edge or Chromium found – run the lab with --chrome <path>';
 
@@ -31,8 +32,20 @@ async function readJson(req) {
   }
 }
 
-const fromTheLab = (req, labOrigin) =>
-  req.headers['sec-fetch-site'] === 'same-origin' || req.headers.origin === labOrigin;
+// A POST always carries an Origin, and it must be the lab's own (127.0.0.1 or
+// localhost at its port). Sec-Fetch-Site alone is not enough: to the browser a
+// page whose name is rebound to 127.0.0.1 (DNS rebinding) is same-origin with
+// itself, but its Origin keeps its own name.
+function fromTheLab(req, labOrigin) {
+  let origin;
+  try {
+    origin = new URL(req.headers.origin);
+  } catch {
+    return false;
+  }
+  const lab = new URL(labOrigin);
+  return origin.protocol === 'http:' && isLabHost(origin.host, Number(lab.port || 80));
+}
 
 /**
  * @param {{ chrome: string | null, profile: string, labOrigin: string, openWindow?: typeof LabWindow.open }} options

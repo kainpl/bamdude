@@ -19,7 +19,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { findChrome, profileDir } from './lib/chrome.mjs';
-import { injectProbe, labRedirect, rewriteAppHeaders, SW_KILL_SWITCH } from './lib/http-rules.mjs';
+import { injectProbe, isLabHost, labRedirect, rewriteAppHeaders, SW_KILL_SWITCH } from './lib/http-rules.mjs';
 import { createLabController } from './lib/lab-api.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -171,6 +171,11 @@ function proxyUpgrade(req, socket, head, target) {
  */
 export function createLabServer({ target, controller }) {
   const server = http.createServer(async (req, res) => {
+    if (!isLabHost(req.headers.host, req.socket.localPort)) {
+      res.writeHead(421, { 'content-type': 'text/plain; charset=utf-8', connection: 'close' });
+      res.end(`Viewport Lab answers only at http://127.0.0.1:${req.socket.localPort}/ or http://localhost:${req.socket.localPort}/`);
+      return;
+    }
     try {
       const url = new URL(req.url, 'http://lab.invalid');
       if (url.pathname === '/__lab') {
@@ -209,7 +214,14 @@ export function createLabServer({ target, controller }) {
       } else res.destroy();
     }
   });
-  server.on('upgrade', (req, socket, head) => proxyUpgrade(req, socket, head, target));
+  server.on('upgrade', (req, socket, head) => {
+    if (!isLabHost(req.headers.host, socket.localPort)) {
+      socket.on('error', () => {});
+      socket.end('HTTP/1.1 421 Misdirected Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    proxyUpgrade(req, socket, head, target);
+  });
   return server;
 }
 

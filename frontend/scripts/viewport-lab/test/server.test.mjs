@@ -13,11 +13,13 @@ const close = (server) => new Promise((resolve) => server.close(resolve));
 
 let target;
 let targetPort;
+let targetRequests = 0;
 let lab;
 let labPort;
 
 before(async () => {
   target = http.createServer((req, res) => {
+    targetRequests += 1;
     if (req.url === '/') {
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
@@ -114,7 +116,7 @@ test('the lab serves its own panel and refuses files it does not list', async ()
 test('a WebSocket upgrade is piped both ways', async () => {
   const socket = net.connect(labPort, '127.0.0.1');
   await new Promise((resolve) => socket.once('connect', resolve));
-  socket.write('GET /api/v1/ws HTTP/1.1\r\nHost: lab\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n');
+  socket.write(`GET /api/v1/ws HTTP/1.1\r\nHost: 127.0.0.1:${labPort}\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n`);
   let received = '';
   socket.on('data', (chunk) => {
     received += chunk.toString('utf8');
@@ -131,6 +133,51 @@ test('a WebSocket upgrade is piped both ways', async () => {
   });
   assert.match(received, /^HTTP\/1\.1 101/);
   socket.destroy();
+});
+
+test('a request under another host name is refused before the lab or the app sees it (DNS rebinding)', async () => {
+  const seen = targetRequests;
+  for (const path of ['/', '/headers', '/__lab/', '/__lab/api/state', '/sw.js']) {
+    const { res } = await get(labPort, path, { host: `evil.example:${labPort}` });
+    assert.equal(res.statusCode, 421, path);
+  }
+  const typed = { host: 'evil.example', 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'none' };
+  assert.equal((await get(labPort, '/printers', typed)).res.statusCode, 421);
+  assert.equal(targetRequests, seen);
+});
+
+test('the lab answers under its own names, 127.0.0.1 and localhost', async () => {
+  assert.equal((await get(labPort, '/__lab/')).res.statusCode, 200);
+  assert.equal((await get(labPort, '/__lab/', { host: `localhost:${labPort}` })).res.statusCode, 200);
+  assert.equal((await get(labPort, '/headers', { host: `localhost:${labPort}` })).res.statusCode, 200);
+});
+
+test('a WebSocket upgrade under another host name is refused and never reaches the app', async () => {
+  let upgrades = 0;
+  const count = () => {
+    upgrades += 1;
+  };
+  target.on('upgrade', count);
+  try {
+    const socket = net.connect(labPort, '127.0.0.1');
+    await new Promise((resolve) => socket.once('connect', resolve));
+    socket.write(`GET /api/v1/ws HTTP/1.1\r\nHost: evil.example:${labPort}\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n`);
+    const received = await new Promise((resolve, reject) => {
+      let text = '';
+      const timer = setTimeout(() => reject(new Error(`still open: ${JSON.stringify(text)}`)), 3000);
+      socket.on('data', (chunk) => {
+        text += chunk.toString('utf8');
+      });
+      socket.on('close', () => {
+        clearTimeout(timer);
+        resolve(text);
+      });
+    });
+    assert.match(received, /^HTTP\/1\.1 421 /);
+    assert.equal(upgrades, 0);
+  } finally {
+    target.off('upgrade', count);
+  }
 });
 
 test('a target that is not running is a readable page naming it, and the lab keeps serving', async () => {

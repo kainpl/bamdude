@@ -1,10 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { injectProbe, labRedirect, rewriteAppHeaders, PROBE_TAG } from '../lib/http-rules.mjs';
+import { injectProbe, isLabHost, labRedirect, rewriteAppHeaders, PROBE_TAG } from '../lib/http-rules.mjs';
 
 const BACKEND_CSP =
   "default-src 'self'; script-src 'self' 'nonce-abc'; frame-src 'self' http: https:; frame-ancestors 'none';";
+
+test('the lab answers only under its own names, at its own port', () => {
+  assert.equal(isLabHost('127.0.0.1:5199', 5199), true);
+  assert.equal(isLabHost('localhost:5199', 5199), true);
+  assert.equal(isLabHost('LocalHost:5199', 5199), true);
+  // A site rebound to 127.0.0.1 (DNS rebinding) keeps its own name in Host.
+  assert.equal(isLabHost('evil.example:5199', 5199), false);
+  assert.equal(isLabHost('127.0.0.1.nip.io:5199', 5199), false);
+  assert.equal(isLabHost('127.0.0.1:5198', 5199), false);
+  assert.equal(isLabHost('127.0.0.1', 5199), false);
+  assert.equal(isLabHost(undefined, 5199), false);
+  assert.equal(isLabHost('', 5199), false);
+  // Port 80 is left out of Host by the browser.
+  assert.equal(isLabHost('127.0.0.1', 80), true);
+});
 
 test('the app may be framed by the lab, and only the framing rule changes', () => {
   const out = rewriteAppHeaders({

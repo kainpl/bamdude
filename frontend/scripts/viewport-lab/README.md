@@ -84,6 +84,13 @@ refuses to be framed (`frame-ancestors 'none'`); the lab relaxes that to
 headers do not change. `/sw.js` on the lab's port is a service worker that
 removes itself, so BamDude's offline cache never settles on the lab's origin.
 
+The lab listens on 127.0.0.1 only and answers only under its own names,
+`127.0.0.1:<port>` and `localhost:<port>`; any other Host is refused (421), a
+WebSocket too. A site whose name is rebound to 127.0.0.1 (DNS rebinding)
+therefore cannot reach the lab or, through it, BamDude – the proxy sends the
+target its own host name, so Vite's Host check would not catch it. The lab's
+own API (lab window, Finger) also needs the lab's Origin on every POST.
+
 A different port is a different origin: sign in once on the lab's address.
 
 ```bash
