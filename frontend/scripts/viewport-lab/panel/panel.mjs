@@ -19,19 +19,23 @@ const frame = $('frame');
 const params = new URLSearchParams(location.search);
 const windowToken = params.get('window');
 
-const saved = (() => {
+const readStore = (storage) => {
   try {
-    return JSON.parse(localStorage.getItem(STORE)) || {};
+    return JSON.parse(storage.getItem(STORE)) || {};
   } catch {
     return {};
   }
-})();
+};
+// Each tab keeps its own size (sessionStorage outlives its reloads), so a lab
+// tab the app opened (the Monitor) leaves this one's alone; a new tab starts
+// from the last size saved in any.
+const saved = { ...readStore(localStorage), ...readStore(sessionStorage) };
 const clampInt = (value, lo, hi, fallback) => {
   const n = Math.round(Number(value));
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
 };
-// The lab window opens with the size of the tab that opened it (?width=&height=);
-// it has a profile, and so a localStorage, of its own.
+// A lab window or a lab tab the app opened starts at the size it was given
+// (?width=&height=); the lab window has a profile, and so storage, of its own.
 const state = {
   width: clampInt(params.get('width') ?? saved.width, MIN, MAX_W, 390),
   height: clampInt(params.get('height') ?? saved.height, MIN, MAX_H, 844),
@@ -39,11 +43,11 @@ const state = {
   hidden: Boolean(saved.hidden),
   speed: [50, 100, 200, 400].includes(saved.speed) ? saved.speed : 100,
 };
-const save = () =>
-  localStorage.setItem(
-    STORE,
-    JSON.stringify({ width: state.width, height: state.height, fit: state.fit, hidden: state.hidden, speed: state.speed }),
-  );
+const save = () => {
+  const json = JSON.stringify({ width: state.width, height: state.height, fit: state.fit, hidden: state.hidden, speed: state.speed });
+  localStorage.setItem(STORE, json);
+  sessionStorage.setItem(STORE, json);
+};
 // Taken once: from here on the size is this window's own.
 if (params.has('width') || params.has('height')) {
   params.delete('width');

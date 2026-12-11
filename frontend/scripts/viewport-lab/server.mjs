@@ -33,6 +33,7 @@ const LAB_FILES = {
   '/__lab/probe.mjs': ['probe.mjs', 'text/javascript; charset=utf-8'],
   '/__lab/lib/media.mjs': ['lib/media.mjs', 'text/javascript; charset=utf-8'],
   '/__lab/lib/sizes.mjs': ['lib/sizes.mjs', 'text/javascript; charset=utf-8'],
+  '/__lab/lib/popups.mjs': ['lib/popups.mjs', 'text/javascript; charset=utf-8'],
 };
 
 const USAGE = `Usage: npm run viewport-lab -- [--target <url>] [--port <n>] [--chrome <path>]

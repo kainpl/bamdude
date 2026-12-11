@@ -106,6 +106,7 @@ test('the lab serves its own panel and refuses files it does not list', async ()
   assert.match(panel.res.headers['content-type'], /text\/html/);
   assert.equal((await get(labPort, '/__lab/probe.mjs')).res.statusCode, 200);
   assert.equal((await get(labPort, '/__lab/lib/media.mjs')).res.statusCode, 200);
+  assert.equal((await get(labPort, '/__lab/lib/popups.mjs')).res.statusCode, 200);
   assert.equal((await get(labPort, '/__lab/../server.mjs')).res.statusCode, 404);
   assert.equal((await get(labPort, '/__lab/server.mjs')).res.statusCode, 404);
 });

@@ -6,7 +6,10 @@
 // A module script runs after parsing but before the app's own modules, which
 // come after it in document order — early enough to wrap `matchMedia`.
 //
-// Opened outside the lab (a window the app opened), it does nothing.
+// A window the app opens on one of its own pages opens as a lab tab beside
+// this one (lib/popups.mjs). Opened outside the lab, the probe does nothing.
+
+import { labTab } from '/__lab/lib/popups.mjs';
 
 if (window.parent !== window) {
   const origin = location.origin;
@@ -27,6 +30,12 @@ if (window.parent !== window) {
   };
   const schedule = () => {
     if (!timer) timer = setTimeout(flush, 150);
+  };
+
+  const nativeOpen = window.open.bind(window);
+  window.open = function open(url, target, features) {
+    const tab = labTab(url, target, features, location.href);
+    return tab ? nativeOpen(tab.url, target || '_blank', tab.features) : nativeOpen(url, target, features);
   };
 
   const nativeMatchMedia = window.matchMedia.bind(window);

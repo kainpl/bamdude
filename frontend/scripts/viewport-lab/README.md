@@ -47,8 +47,13 @@ Pass options after `--`: `npm run viewport-lab -- --target http://localhost:8000
 - **F9** (or **Hide**) hides the bar; the small **Lab ▾** tab brings it back.
 - The address holds the frame's page (`/__lab/?path=/printers`), so a reload
   keeps it. Opening `http://127.0.0.1:5199/printers` directly opens the lab
-  on that page; windows the app itself opens (the camera) stay plain app
-  windows.
+  on that page.
+- **Windows the app opens** on its own pages – the Monitor, a camera – open
+  as a lab tab beside this one, at the size the app asked for (the Monitor at
+  1600×1000), so they can be tried at other sizes too. An empty window the app
+  writes into (label printing), another site and a download open as the app
+  asked. A link the app opens in a new tab (`target="_blank"`) opens without
+  the panel. Each lab tab keeps its own size.
 
 ## Exact widths on a scaled screen
 
