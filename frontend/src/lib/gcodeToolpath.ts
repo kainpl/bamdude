@@ -625,8 +625,10 @@ export function layersByFilament(layers: ToolpathLayer[]): ToolpathLayer[] {
     const paths = layer.paths.slice();
     for (let i = 0; i < paths.length; i += RECORD_STRIDE) {
       if (paths[i + 3] !== ToolpathType.travel) {
-        // +1 so filament 0 does not collide with the travel index.
-        paths[i + 3] = Math.min(paths[i + 7] + 1, MAX_TOOL);
+        // +1 so filament 0 does not collide with the travel index. The tool is
+        // already within MAX_TOOL when parsed, so the 16th filament is type 16:
+        // capping here too drew it in the 15th's colour and hid it with it.
+        paths[i + 3] = paths[i + 7] + 1;
       }
     }
     return { ...layer, paths };

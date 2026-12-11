@@ -45,6 +45,7 @@
 - **Slicing a file with its mesh inside the model no longer takes gigabytes.** Working out which filaments a plate uses read the file's main model as a whole tree in memory, about 18 times its size – 1.9 GB for a 104 MB mesh kept there. It is now scanned as it is, and paint on such a mesh still counts.
 - **A re-slice for a printer of the other nozzle class keeps the layout when arranging finds no room.** Slicing a file for a printer with one nozzle more or fewer than the one it was made for always arranges it anew; when no position fits – a 240 mm part on the X2D, whose second nozzle does not reach the leftmost 20.5 mm – the slice failed. It is now sliced as laid out. An arrange you ticked yourself still reports its failure.
 - **Open in Slicer hands an STL or STEP over under its own extension.** The link given to the desktop slicer always ended in `.3mf`, so OrcaSlicer read `bracket.stl` as `bracket.stl.3mf`, a 3MF, and opened nothing. A library file now goes under its own extension, from the 3D preview and from the file's menu; a name without one gets the file's type, and an archive still goes as the 3MF it is.
+- **Filament 16 has its own colour and switch in the G-code preview.** Coloured by filament, the preview drew the 16th filament in the 15th's colour, and hiding either one in the legend hid both. Each now has its own.
 
 ## [0.7.5] - 2026-12-06
 
