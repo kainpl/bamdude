@@ -348,10 +348,11 @@ def filaments_for_row(
 
     ⚠️ Both file-reading branches go through the **revision-keyed cache**, and for
     this reader that is not an optimisation but a correctness-of-cost matter: its
-    only caller asks it once per PENDING ROW of every active order, on a polled
-    page, so a quantity-20 line queued from one file meant twenty opens of the same
-    ZIP per request. The cache makes it one per (object, plate) — and for a
-    captured object that entry is valid for ever, the key being content-addressed.
+    callers ask it once per row on polled pages (every PENDING ROW of every active
+    order, every row of the Queue page), so a quantity-20 line queued from one file
+    meant twenty opens of the same ZIP per request. The cache makes it one per
+    (object, plate) — and for a captured object that entry is valid for ever, the
+    key being content-addressed.
     """
     if descriptor is not None:
         return plate_filaments_cached(descriptor.path, plate_id or descriptor.plate_fallback)
@@ -362,3 +363,31 @@ def filaments_for_row(
         filaments = plate_filaments(library_file.file_metadata, plate_id or 0)
         return filaments or None
     return None
+
+
+def filament_badge(filaments: list[dict] | None) -> tuple[str | None, str | None] | None:
+    """``(types, colours)`` of the filaments a plate uses: a queue card's filament line.
+
+    The parser's own rule for an archive (``ThreeMFParser``): only filaments with a
+    positive usage, each type and each colour once, in the order listed; types
+    joined ``", "``, colours ``","``. Both readers' keys are taken — the 3MF on disk
+    says ``used_g``, a library row's stored plate ``used_grams``.
+
+    ``None`` when the plate names no filament in use, so the caller keeps the
+    description it had rather than blanking it.
+    """
+    types: list[str] = []
+    colors: list[str] = []
+    for filament in filaments or ():
+        grams = filament.get("used_g", filament.get("used_grams"))
+        if type(grams) not in (int, float) or not grams > 0:
+            continue
+        kind = str(filament.get("type") or "").strip()
+        color = str(filament.get("color") or "").strip()
+        if kind and kind not in types:
+            types.append(kind)
+        if color and color not in colors:
+            colors.append(color)
+    if not types and not colors:
+        return None
+    return ", ".join(types) or None, ",".join(colors) or None

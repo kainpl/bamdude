@@ -237,7 +237,8 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
   const orderOpen = (item.project_status ?? 'active') === 'active';
   const keepOrder = keepsOrderOnCopy(item.project_id, hasPermission, orderOpen);
   const bed = getBedTypeInfo(item.bed_type);
-  const color = displayHex(item.filament_color);
+  // Every colour the row's plate prints with: the server lists them comma-separated.
+  const colors = [...new Set((item.filament_color ?? '').split(',').map((part) => displayHex(part.trim())).filter(Boolean))];
   const scheduled = item.scheduled_time ? Date.parse(item.scheduled_time) : NaN;
   const pill: 'queued' | 'held' = row.held || row.blocked ? 'held' : 'queued';
 
@@ -288,8 +289,15 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
           {(item.filament_used_grams ?? 0) > 0 && (
             <Meta icon={<Weight className="h-3 w-3" />}>{t('queueNew.grams', { grams: Math.round(item.filament_used_grams ?? 0) })}</Meta>
           )}
-          {(item.filament_type || color) && (
-            <Meta icon={color ? <span className="h-2.5 w-2.5 rounded-full border border-bambu-gray/60" style={{ backgroundColor: color }} /> : undefined}>
+          {(item.filament_type || colors.length > 0) && (
+            <Meta icon={colors.length > 0 ? (
+              <span className="inline-flex items-center gap-0.5">
+                {colors.map((color) => (
+                  <span key={color} className="h-2.5 w-2.5 rounded-full border border-bambu-gray/60"
+                    style={{ backgroundColor: color }} data-hint={color} />
+                ))}
+              </span>
+            ) : undefined}>
               {item.filament_type}
             </Meta>
           )}
