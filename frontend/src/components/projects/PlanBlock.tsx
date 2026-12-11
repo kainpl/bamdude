@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Calculator, Loader2, Send } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
@@ -795,14 +795,35 @@ export function PlanBlock({
 
   const navigationGuard = <WorkingPlanNavigationGuard orderId={order.id} dirty={working.dirty || working.saving || splitOff ||
     !!editBase.current && workingSignature(canonicalEntries) !== workingSignature(working.state?.entries)} onLeaveGuard={onLeaveGuard} />;
+  // ⚠️ An entry's plate is named from its PRODUCT's plate list, not only from the
+  // plan's rows. A working draft's rows are its own entries, so a proposal's new
+  // plate, a baseline entry already submitted and a closed order's retained draft
+  // have no row to take a name from – and "Unavailable source" there is false.
+  // `['product-plates', id]` is the key `PlanLine` fills, so on an open order
+  // this is a cache read.
+  const captionProducts = useMemo(
+    () => [...new Set(order.lines.map(line => line.product_id))].filter(id => id > 0), [order.lines]);
+  const captionPlates = useQueries({ queries: captionProducts.map(id => ({
+    queryKey: ['product-plates', id],
+    queryFn: () => api.getProductPlates(id),
+    enabled: active || (working.state?.revision ?? 0) > 0,
+  })) });
   const entryCaption = (entry: { line_id: number; plate_id: number }) => {
     const line = receivedPlan?.lines.find(line => line.line_id === entry.line_id);
     const row = line?.rows.flatMap(row => [row, ...row.alternatives]).find(row => row.plate_id === entry.plate_id);
     const unavailable = line?.rows.some(group => group.issue === 'line_unavailable'
       && [group, ...group.alternatives].some(plate => plate.plate_id === entry.plate_id));
-    const name = line && line.product_id > 0 && !unavailable
-      ? line.product_name ?? t('workingPlan.unavailableLine') : t('workingPlan.unavailableLine');
-    return [name, row?.filename || t('workingPlan.unavailableSource')].join(' · ');
+    const orderLine = order.lines.find(current => current.id === entry.line_id);
+    // A closed order reads no plan; its lines are still the order's own.
+    const name = !receivedPlan ? orderLine?.product_name ?? t('workingPlan.unavailableLine')
+      : line && line.product_id > 0 && !unavailable
+        ? line.product_name ?? t('workingPlan.unavailableLine') : t('workingPlan.unavailableLine');
+    const plates = orderLine ? captionPlates[captionProducts.indexOf(orderLine.product_id)] : undefined;
+    const plate = plates?.data?.find(candidate => candidate.id === entry.plate_id);
+    const file = plate ? plate.filename ?? t('products.plates.hiddenFile')
+      : row?.filename || (plates?.isPending ? t('common.loading') : t('workingPlan.unavailableSource'));
+    const index = (plate ?? row)?.plate_index;
+    return [name, file, index ? t('orders.plan.row.plate', { n: index }) : null].filter(Boolean).join(' · ');
   };
 
   // ⚠️ `plan-block` marks THE BLOCK, on every branch — it answers "is the plan

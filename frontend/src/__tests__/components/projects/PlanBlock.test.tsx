@@ -627,6 +627,40 @@ describe('PlanBlock', () => {
     expect(api.registerPlanSubmission).not.toHaveBeenCalled();
   });
 
+  it('names a proposal’s plates from the product when the submitted draft has no rows left', async () => {
+    // Everything was submitted: the draft is empty, so the working plan has no
+    // row to take a name from. Only plate 999 is really gone from the product.
+    const state = { ...await api.getWorkingPlan(1), revision: 3, entries: [], epoch: 1, saved_epoch: 0 };
+    vi.mocked(api.getWorkingPlan).mockResolvedValue(state);
+    vi.mocked(api.getProductPlates).mockResolvedValue([...plates, { ...spare, filename: null, hidden: true }]);
+    vi.spyOn(api, 'replanWorkingPlan').mockResolvedValue({
+      proposal_token: 'reviewed', inputs_token: 'inputs', previous_entries: [], previous_count: 0, count: 4,
+      removed_issue_entry_count: 0,
+      entries: [100, 200, 300, 999].map(plate_id => ({ entry_id: `auto-10-${plate_id}`, line_id: 10, plate_id, count: 1,
+        target: { kind: 'auto' as const }, manual: false, protected_count: 0 })),
+    });
+    render(<PlanBlock order={order} canEdit />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Plan the remainder' }));
+    const proposal = await screen.findByTestId('working-plan-proposal');
+    fireEvent.click(within(proposal).getByText('Review proposed entries'));
+    await waitFor(() => expect(within(proposal).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      'Flask · big.3mf · plate 1: 1 (manual: 0)',
+      'Flask · small.3mf: 1 (manual: 0)',
+      'Flask · File you cannot open · plate 2: 1 (manual: 0)',
+      'Flask · Unavailable source: 1 (manual: 0)',
+    ]));
+  });
+
+  it('names a closed order’s retained draft from the order’s own lines', async () => {
+    vi.mocked(api.getWorkingPlan).mockResolvedValue({ ...await api.getWorkingPlan(1), revision: 2,
+      entries: [{ entry_id: 'kept', line_id: 10, plate_id: 100, count: 2,
+        target: { kind: 'auto' as const }, manual: true, protected_count: 2 }] });
+    render(<PlanBlock order={{ ...order, status: 'completed' } as Order} canEdit />);
+    fireEvent.click(await screen.findByText('View retained working draft'));
+    expect(await screen.findByText('Flask · big.3mf · plate 1: 2')).toBeInTheDocument();
+    expect(api.getOrderPlan).not.toHaveBeenCalled();
+  });
+
   it('replaces acknowledged local overlays with a foreign working revision even while metadata still has old counts', async () => {
     let state: import('../../../api/client').WorkingPlan = { ...await api.getWorkingPlan(1), revision: 1,
       entries: [{ entry_id: 'row-10-100', line_id: 10, plate_id: 100, count: 20,
