@@ -1418,8 +1418,11 @@ _PAINT_COLOR_ATTR_RE = re.compile(rb'paint_color="([0-9A-Fa-f]+)"')
 # The tags and attributes Pass 2 of extract_plate_extruder_set_from_3mf reads out of 3D/3dmodel.model,
 # with or without a namespace prefix (``p:path``). ``object\b`` leaves ``<objects>`` alone, ``component\b``
 # leaves ``<components>`` alone; ``\s`` before ``id`` leaves ``objectid`` alone (upstream #3792).
-_MODEL_OBJECT_TAG_RE = re.compile(rb"<(?:[\w.-]+:)?object\b([^>]*)>")
-_MODEL_COMPONENT_TAG_RE = re.compile(rb"<(?:[\w.-]+:)?component\b([^>]*)>")
+# ⚠️ ``[^<>]``, not upstream's ``[^>]``: the file is the uploader's, and a tag that never closes made every
+# later ``<object`` scan to the end of the entry — quadratic. An attribute value holds no raw ``<`` in XML,
+# so a tag's attributes end at the next tag at the latest and the scan stays linear.
+_MODEL_OBJECT_TAG_RE = re.compile(rb"<(?:[\w.-]+:)?object\b([^<>]*)>")
+_MODEL_COMPONENT_TAG_RE = re.compile(rb"<(?:[\w.-]+:)?component\b([^<>]*)>")
 _MODEL_ID_ATTR_RE = re.compile(rb'\sid="([^"]+)"')
 _MODEL_OBJECTID_ATTR_RE = re.compile(rb'\sobjectid="([^"]+)"')
 _MODEL_PATH_ATTR_RE = re.compile(rb'\s(?:[\w.-]+:)?path="([^"]+)"')

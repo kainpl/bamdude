@@ -357,6 +357,20 @@ class TestThePlatesUsedSlots:
 
         assert peak < 3 * size, (peak, size)
 
+    def test_tags_that_never_close_do_not_make_the_scan_quadratic(self):
+        """The file is the uploader's: ``<object`` after ``<object`` with no ``>`` once made each match
+        attempt run to the end of the entry. Linear, 10 000 of each take milliseconds; quadratic, about 20 s."""
+        import time
+
+        root = b"<model><resources>" + b'<object id="1"' * 10_000 + b"<component objectid=" * 10_000
+        source = _three_mf(
+            {"Metadata/model_settings.config": _model_settings({1: 1}, {1: [1]}), "3D/3dmodel.model": root}
+        )
+
+        started = time.monotonic()
+        assert _used(source, 1) == {1}
+        assert time.monotonic() - started < 2
+
 
 class TestAnUnpaintedFileReadsAsBefore:
     """Per-object and per-part filaments — nothing here depends on paint."""
