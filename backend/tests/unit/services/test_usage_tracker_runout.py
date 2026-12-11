@@ -1747,6 +1747,44 @@ class TestTheReconcileClosesAReelThatRanOutUnseen:
         assert [sid for sid, _, status in history if status == RUNOUT_STATUS] == [source.id]
         assert fresh.weight_used < 1000.0
 
+    @pytest.mark.asyncio
+    async def test_the_reel_closed_is_the_reel_this_booking_charged(self, db_session, tmp_path, monkeypatch):
+        """A link corrected mid-print on a print with no boundary rows: the booking charged the corrected
+        reel, while the journal's START still names the old one. The reel that closes is the charged one."""
+        from datetime import timedelta
+
+        from backend.app.models.spool_assignment import SpoolAssignment
+
+        monkeypatch.setattr(app_settings, "base_dir", tmp_path)
+        printer = await _make_printer(db_session)
+        archive = await _make_archive(db_session, printer, tmp_path)
+        linked_at_start = await _make_spool(db_session, weight_used=750.0)
+        corrected = await _make_spool(db_session, weight_used=600.0)
+        db_session.add(SpoolAssignment(printer_id=printer.id, ams_id=0, tray_id=0, spool_id=corrected.id))
+        await db_session.commit()
+        await _journal(db_session, printer, archive, [(EVENT_START, None, 0, 0, linked_at_start.id)])
+        _active_sessions[printer.id] = _session(
+            printer.id,
+            ams_mapping=[0],
+            spool_assignments={(0, 0): linked_at_start.id},
+            started_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        )
+        p1, p2 = _patched_3mf([{"slot_id": 1, "used_g": 248.8, "type": "PLA", "color": ""}])
+        with p1, p2, patch("backend.app.core.websocket.ws_manager.broadcast", AsyncMock()):
+            await on_print_complete(
+                printer.id,
+                _completed(587),
+                _pm_after_a_switch(mapping=[1], exists=[False, True, True, True]),
+                db_session,
+                archive_id=archive.id,
+                infer_unobserved_runouts=True,
+            )
+        await db_session.refresh(linked_at_start)
+        await db_session.refresh(corrected)
+        assert corrected.weight_used == pytest.approx(1000.0)
+        assert linked_at_start.weight_used == pytest.approx(750.0)
+        assert [sid for sid, _, status in await _history(db_session) if status == RUNOUT_STATUS] == [corrected.id]
+
 
 def _event(event_id, event, tray, spool_id=None, kind=None):
     return SimpleNamespace(

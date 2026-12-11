@@ -548,7 +548,7 @@ async def _reconcile_complete_archive(
                         owner_only=True,
                         # Nobody watched this print end: a reel the printer proves ran dry
                         # meanwhile (slot empty, mapping moved to the backup, no journaled
-                        # runout) closes at its label; the backup is charged nothing.
+                        # runout) closes at its label; the inference gives the backup no share.
                         infer_unobserved_runouts=True,
                     )
                     # Accounting can commit and roll back its session if the
