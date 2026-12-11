@@ -413,6 +413,44 @@ class TestOnlyAPersonsPauseIsWaitedFor:
         assert (wait.reason, wait.ended_at) == (FARM_HOLD, None)
 
     @pytest.mark.asyncio
+    async def test_a_hold_wait_goes_on_when_the_printer_is_back_within_minutes(
+        self, on, clock, farm, printers, printer_factory, archive_factory
+    ):
+        """BamDude restarted under the pause: the first pass does not see the printer yet, the next
+        does. The pause did not end — the wait goes on as one row."""
+        printer, _, _ = await _printer_with_work(on, printer_factory, archive_factory, printers, gate=False)
+        await downtime_triggers.plate_pass()
+        printers.states[printer.id] = None
+        clock["now"] = T0 + timedelta(minutes=10)
+        await downtime_triggers.plate_pass()
+        printers.states[printer.id] = "IDLE"
+        clock["now"] = T0 + timedelta(minutes=12)
+        await downtime_triggers.plate_pass()
+
+        [wait] = await _waits(on)
+        assert (wait.reason, wait.started_at, wait.ended_at) == (FARM_HOLD, T0, None)
+
+    @pytest.mark.asyncio
+    async def test_a_printer_away_longer_starts_a_new_hold_wait(
+        self, on, clock, farm, printers, printer_factory, archive_factory
+    ):
+        printer, _, _ = await _printer_with_work(on, printer_factory, archive_factory, printers, gate=False)
+        await downtime_triggers.plate_pass()
+        printers.states[printer.id] = None
+        clock["now"] = T0 + timedelta(minutes=10)
+        await downtime_triggers.plate_pass()
+        printers.states[printer.id] = "IDLE"
+        clock["now"] = T0 + timedelta(minutes=20)
+        await downtime_triggers.plate_pass()
+
+        first, second = await _waits(on)
+        assert (first.ended_at, second.started_at, second.ended_at) == (
+            T0 + timedelta(minutes=10),
+            T0 + timedelta(minutes=20),
+            None,
+        )
+
+    @pytest.mark.asyncio
     async def test_a_release_while_the_pass_reads_opens_none(
         self, on, clock, farm, printers, printer_factory, archive_factory, monkeypatch
     ):
@@ -470,23 +508,80 @@ class TestTheHeadIsJudgedAsThePassWould:
         assert wait.reason == FARM_HOLD
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("hold", ["drying", "interlock", "order", "firmware"])
+    @pytest.mark.parametrize("gate", [True, False], ids=["plate", "no-plate"])
+    @pytest.mark.parametrize("hold", ["interlock", "order"])
     async def test_a_printer_the_pass_holds_for_another_reason_waits_for_no_person(
-        self, on, clock, farm, printers, printer_factory, archive_factory, monkeypatch, hold
+        self, on, clock, farm, printers, printer_factory, archive_factory, monkeypatch, hold, gate
     ):
-        from backend.app.services.print_scheduler import scheduler
-
-        printer, _, _ = await _printer_with_work(on, printer_factory, archive_factory, printers)
-        if hold == "drying":
-            monkeypatch.setattr(scheduler, "drying_holds_queue", lambda pid: pid == printer.id)
-        elif hold == "interlock":
+        printer, _, _ = await _printer_with_work(on, printer_factory, archive_factory, printers, gate=gate)
+        if hold == "interlock":
             from backend.app.services.ha_sensor_manager import ha_sensor_manager
 
             monkeypatch.setattr(ha_sensor_manager, "blocked_printers", AsyncMock(return_value={printer.id: "Smoke"}))
-        elif hold == "order":
-            monkeypatch.setattr("backend.app.services.order_resources.allowed", AsyncMock(return_value=False))
         else:
-            monkeypatch.setattr("backend.app.services.firmware_update.upload_in_progress", lambda pid: True)
+            monkeypatch.setattr("backend.app.services.order_resources.allowed", AsyncMock(return_value=False))
+
+        await downtime_triggers.plate_pass()
+
+        assert await _waits(on) == []
+
+    @pytest.mark.asyncio
+    async def test_a_drying_cycle_behind_the_plate_is_no_plate_wait(
+        self, on, clock, farm, printers, printer_factory, archive_factory, monkeypatch
+    ):
+        """The pass says «drying» for a printer held behind its plate while a cycle holds its queue."""
+        from backend.app.services.print_scheduler import scheduler
+
+        printer, _, _ = await _printer_with_work(on, printer_factory, archive_factory, printers)
+        monkeypatch.setattr(scheduler, "drying_holds_queue", lambda pid: pid == printer.id)
+
+        await downtime_triggers.plate_pass()
+
+        assert await _waits(on) == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("block", [True, False], ids=["drying-blocks", "drying-does-not-block"])
+    async def test_drying_holds_an_idle_printer_only_when_it_blocks_the_queue(
+        self, on, clock, farm, printers, printer_factory, archive_factory, monkeypatch, block
+    ):
+        """Idle, a drying printer takes the job unless ``queue_drying_block`` holds it (off by default):
+        then it stands for the pause like any other."""
+        from backend.app.services.print_scheduler import scheduler
+
+        printer, _, _ = await _printer_with_work(on, printer_factory, archive_factory, printers, gate=False)
+        monkeypatch.setattr(scheduler, "drying_holds_queue", lambda pid: pid == printer.id)
+        monkeypatch.setattr(
+            scheduler, "drying_held_printer_ids", AsyncMock(return_value={printer.id} if block else set())
+        )
+
+        await downtime_triggers.plate_pass()
+
+        assert [wait.reason for wait in await _waits(on)] == ([] if block else [FARM_HOLD])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("gate", [True, False], ids=["plate", "no-plate"])
+    async def test_a_firmware_upload_keeps_the_plate_and_takes_no_work(
+        self, on, clock, farm, printers, printer_factory, archive_factory, monkeypatch, gate
+    ):
+        """The pass still marks the plate of a printer under a firmware upload; with no plate to clear
+        the printer could take nothing meanwhile — no wait."""
+        await _printer_with_work(on, printer_factory, archive_factory, printers, gate=gate)
+        monkeypatch.setattr("backend.app.services.firmware_update.upload_in_progress", lambda pid: True)
+
+        await downtime_triggers.plate_pass()
+
+        assert [wait.reason for wait in await _waits(on)] == ([PLATE] if gate else [])
+
+    @pytest.mark.asyncio
+    async def test_a_previous_runs_context_is_no_hold_wait(
+        self, on, clock, farm, printers, printer_factory, archive_factory, monkeypatch
+    ):
+        """A run binding left over blocks the start after the release too: no person is waited for."""
+        printer, _, _ = await _printer_with_work(on, printer_factory, archive_factory, printers, gate=False)
+        monkeypatch.setattr(
+            "backend.app.services.print_run_binding.prepared_print_run_conflicts",
+            lambda manager, pid: pid == printer.id,
+        )
 
         await downtime_triggers.plate_pass()
 

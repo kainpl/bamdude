@@ -272,18 +272,21 @@ async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | Non
     Each printer's head is its first due row (pending, due, no manual start) of its own queue —
     neither paused, nor stopped, nor in error — as the pass takes it. A printer sits out when the
     pass would give it no person's reason: out of service, a durable claim on it (the run before is
-    not settled yet), a sensor interlock, an order that may not use it, not connected or not
-    standing, drying, a firmware upload. Then it waits for its plate when its gate is armed, it asks
-    for a cleared plate and no automatic answer is due (an auto-eject run); else for the pause."""
+    not settled yet), a sensor interlock, an order that may not use it, not connected. Then, as the
+    pass decides: not idle (``scheduler.printer_is_idle``, an auto-eject run's automatic answer
+    counted idle), it waits for its plate when the gate is armed, it asks for a cleared plate, it
+    stands and no drying cycle holds its queue — else for nothing; idle, it waits for the pause
+    unless a previous run's context blocks the start or a drying cycle holds its queue with
+    ``queue_drying_block`` on (``scheduler.drying_held_printer_ids``)."""
     from sqlalchemy import select
 
     from backend.app.models.print_queue import PrintQueueItem
     from backend.app.models.printer import Printer
     from backend.app.models.printer_queue import PrinterQueue
-    from backend.app.services.firmware_update import upload_in_progress
     from backend.app.services.ha_sensor_manager import ha_sensor_manager
     from backend.app.services.order_auto_eject import automatic_predecessor
     from backend.app.services.order_resources import allowed
+    from backend.app.services.print_run_binding import prepared_print_run_conflicts
     from backend.app.services.print_scheduler import scheduler
     from backend.app.services.printer_manager import printer_manager
     from backend.app.services.printer_occupancy import active_claim_printer_ids, row_holds_printer
@@ -320,6 +323,7 @@ async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | Non
         return {}, set()
     claimed = await active_claim_printer_ids(db)
     interlocked = await ha_sensor_manager.blocked_printers(db)
+    drying_held = await scheduler.drying_held_printer_ids(db)
     plate: dict[int, int | None] = {}
     farm_hold: set[int] = set()
     for printer_id, head in sorted(heads.items()):
@@ -327,16 +331,25 @@ async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | Non
             continue
         if not await allowed(db, head.project_id, printer_id, project_line_id=head.project_line_id):
             continue
-        status = printer_manager.get_status(printer_id)
-        if not printer_manager.is_connected(printer_id) or getattr(status, "state", None) not in _STANDING:
+        if not printer_manager.is_connected(printer_id):
             continue
-        if scheduler.drying_holds_queue(printer_id) or upload_in_progress(printer_id):
-            continue
-        if head.require_plate_clear is not False and printer_manager.is_awaiting_plate_clear(printer_id):
+        require_plate_clear = head.require_plate_clear is not False
+        idle = scheduler.printer_is_idle(printer_id, require_plate_clear=require_plate_clear)
+        if not idle and printer_manager.is_awaiting_plate_clear(printer_id):
             printer = await db.get(Printer, printer_id)
-            if not (printer and await automatic_predecessor(db, printer)):
+            idle = bool(printer and await automatic_predecessor(db, printer))
+        if not idle:
+            status = printer_manager.get_status(printer_id)
+            if (
+                not scheduler.drying_holds_queue(printer_id)
+                and require_plate_clear
+                and printer_manager.is_awaiting_plate_clear(printer_id)
+                and getattr(status, "state", None) in _STANDING
+            ):
                 plate[printer_id] = head.awaiting_plate_clear_archive_id
-                continue
+            continue
+        if prepared_print_run_conflicts(printer_manager, printer_id) or printer_id in drying_held:
+            continue
         farm_hold.add(printer_id)
     return plate, farm_hold
 

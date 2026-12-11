@@ -2594,6 +2594,11 @@ class PrintScheduler:
             printer_ids |= candidates[key]
         return printer_ids
 
+    def printer_is_idle(self, printer_id: int, *, require_plate_clear: bool) -> bool:
+        """:meth:`_is_printer_idle`, for the downtime waits: under the farm's startup pause no pass
+        judges the queue, and they judge each printer as this pass would."""
+        return self._is_printer_idle(printer_id, require_plate_clear=require_plate_clear)
+
     def drying_holds_queue(self, printer_id: int) -> bool:
         """Whether the printer's queue waits for a drying cycle (the downtime waits ask it under the
         farm's startup pause, when no pass judges the queue)."""

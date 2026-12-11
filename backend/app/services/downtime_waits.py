@@ -15,9 +15,9 @@ incident (:func:`pause_reason` gives None for it). A record a person ends — cl
 partial unique index ``ix_downtime_waits_one_open``; a racing second INSERT is refused by it and
 opens nothing. A wait shorter than :data:`MIN_SECONDS` is deleted when it closes — the A1 mini's
 two-second «check the nozzle» pause after a refill, or a wait an incident replaced at once. A
-plate wait of the same print that closed at most :data:`PLATE_RESUME_SECONDS` ago, with no record
-in between, goes on rather than a new one: a restart of BamDude or a short drop of the connection
-made the queue say «offline» for a pass or two. A plate wait of a print whose end BamDude did not
+plate wait of the same print — or a farm-hold wait — that closed at most :data:`PLATE_RESUME_SECONDS`
+ago, with no record in between, goes on rather than a new one: a restart of BamDude or a short drop
+of the connection made the queue say «offline» for a pass or two. A plate wait of a print whose end BamDude did not
 see (the reconcile closed it on the first status after a connect, :func:`note_unseen_end`), opened
 within :data:`UNSEEN_END_SECONDS`, starts at that end, approximate — never over the printer's last
 wait or a record.
@@ -65,8 +65,9 @@ FARM_HOLD = "farm_startup_hold"
 PAUSE_REASONS: frozenset[str] = frozenset(REASONS) - {PLATE, FARM_HOLD}
 #: A wait shorter than this is deleted when it closes.
 MIN_SECONDS = 60
-#: A plate wait of the same print that closed this recently goes on instead of a new one (owner,
-#: 2026-12-10): BamDude's restart or a short drop of the connection is no end of the wait.
+#: A plate wait of the same print (owner, 2026-12-10) or a farm-hold wait (2026-12-11) that closed this
+#: recently goes on instead of a new one: BamDude's restart or a short drop of the connection is no
+#: end of the wait.
 PLATE_RESUME_SECONDS = 300
 #: ``hms_errors.classify_pause_reason`` keys of the printer's own detection — an incident.
 PRINTER_DETECTION = frozenset({"ai_first_layer_defect", "ai_spaghetti", "foreign_object"})
@@ -316,10 +317,11 @@ async def _last_wait_end(db: AsyncSession, printer_id: int) -> datetime | None:
     )
 
 
-async def _resume_plate(db: AsyncSession, printer_id: int, archive_id: int | None, *, at: datetime) -> bool:
-    """The printer's last wait goes on when it is this print's plate wait, closed at most
-    :data:`PLATE_RESUME_SECONDS` before ``at`` with no downtime record in the gap (an incident owns
-    its time). True — it goes on, or a racing writer's open wait stands; False — open a new one."""
+async def _resume_wait(db: AsyncSession, printer_id: int, reason: str, archive_id: int | None, *, at: datetime) -> bool:
+    """The printer's last wait goes on when it is a ``reason`` wait (a plate wait: of this print),
+    closed at most :data:`PLATE_RESUME_SECONDS` before ``at`` with no downtime record in the gap (an
+    incident owns its time). True — it goes on, or a racing writer's open wait stands; False — open
+    a new one."""
     at = _utc(at)
     if not await downtime_records.is_enabled(db) or await downtime_records.open_record_id(db, printer_id):
         return False
@@ -329,7 +331,7 @@ async def _resume_plate(db: AsyncSession, printer_id: int, archive_id: int | Non
         .order_by(DowntimeWait.started_at.desc(), DowntimeWait.id.desc())
         .limit(1)
     )
-    if last is None or last.ended_at is None or last.reason != PLATE or last.archive_id != archive_id:
+    if last is None or last.ended_at is None or last.reason != reason or last.archive_id != archive_id:
         return False
     if not 0 <= (at - last.ended_at).total_seconds() <= PLATE_RESUME_SECONDS:
         return False
@@ -355,7 +357,7 @@ async def settle_plate(db: AsyncSession, waiting: Mapping[int, int | None], *, a
     record."""
     open_now = await plate_held(db)
     for printer_id, archive_id in sorted(waiting.items()):
-        if printer_id in open_now or await _resume_plate(db, printer_id, archive_id, at=at):
+        if printer_id in open_now or await _resume_wait(db, printer_id, PLATE, archive_id, at=at):
             continue
         start, approximate = _utc(at), False
         ended = _spend_unseen_end(printer_id, archive_id, at)
@@ -391,7 +393,8 @@ async def settle_queue_waits(
         return
     open_now = await held(db, {FARM_HOLD})
     for printer_id in sorted(set(farm_hold) - open_now):
-        await open_wait(db, printer_id, reason=FARM_HOLD, at=at)
+        if not await _resume_wait(db, printer_id, FARM_HOLD, None, at=at):
+            await open_wait(db, printer_id, reason=FARM_HOLD, at=at)
 
 
 async def close_farm_hold(db: AsyncSession, *, at: datetime) -> None:
