@@ -1156,39 +1156,30 @@ class UnobservedRunout:
     slot_occupied: bool = False
 
 
-def unobserved_autoswitch_runouts(
+def unobserved_autoswitch_trays(
     *,
-    printer_id: int,
-    archive_id: int,
     journal_events: list,
     dispatched_mapping: list | None,
     raw_data: dict | None,
     layout: TrayLayout | None,
-    spool_assignments: dict[tuple[int, int], int] | None,
-) -> list[UnobservedRunout]:
-    """Reels that ran dry while nobody watched, as the printer proves it — for the reconcile only.
+) -> list[tuple[int, int]]:
+    """``(source, backup)`` trays whose reel the printer proves ran dry while nobody watched.
 
     BamDude was away when a reel ran out and the AMS backup took over: nothing was journaled, and the
     reconcile booked the print by the dispatched mapping, leaving the empty reel with its last grams on
-    the books (X2D, 2026-12-11). For a slot the print was DISPATCHED to, the printer still tells it, and
-    all three must hold:
+    the books (X2D, 2026-12-11). For a tray the print was DISPATCHED to, the printer still tells it, and
+    all of it must hold:
 
-    * the slot's own sensor (``slot_presence_by_tray``) says it is empty now — unknown is not empty;
-    * the live ``mapping`` names another tray for that filament: AMS backup rewrites the field when it
-      switches mid-print, while a reel pulled after the print leaves it naming the slot;
+    * the tray's own sensor (``slot_presence_by_tray``) says it is empty now — unknown is not empty;
+    * the live ``mapping`` names another tray for that filament, and that tray's sensor says it holds a
+      reel: AMS backup rewrites the field when it switches mid-print, while a reel pulled after the
+      print leaves it naming the tray (and a value decoded into a numbering the dispatch did not use
+      names no present reel);
     * the journal holds no runout for that tray, nor a tray-less one: an observed runout owns it.
 
-    The result only closes the reel at its label (``apply_runout_zero_corrections``). It is never a
-    segmentation boundary: the layer of the switch is unknown, so the print stays charged as dispatched
-    and the backup is charged nothing — any split would be a guess.
+    Read from the printer as the reconcile found it; :func:`unobserved_autoswitch_runouts` names the reels.
     """
-    from backend.app.models.print_usage_event import (
-        EVENT_RUNOUT,
-        EVENT_SPOOL_LOADED,
-        EVENT_START,
-        EVENT_TRAY_CHANGE,
-        KIND_AUTOSWITCH,
-    )
+    from backend.app.models.print_usage_event import EVENT_RUNOUT
     from backend.app.services.print_usage_journal import slot_presence_by_tray
 
     if not dispatched_mapping or not isinstance(raw_data, dict):
@@ -1200,17 +1191,58 @@ def unobserved_autoswitch_runouts(
         return []
     observed = {e.global_tray_id for e in journal_events if e.event == EVENT_RUNOUT}
     presence = slot_presence_by_tray(raw_data)
-    next_id = max((e.id for e in journal_events if e.id is not None), default=0) + 1
-    runouts: list[UnobservedRunout] = []
+    proven: list[tuple[int, int]] = []
     for source, now in zip(dispatched_mapping, live_mapping, strict=True):
         if not isinstance(source, int) or source < 0 or now < 0 or now == source:
             continue
-        if presence.get(source) is not False or source in observed:
+        if presence.get(source) is not False or presence.get(now) is not True or source in observed:
             continue
-        if any(r.global_tray_id == source for r in runouts):
-            continue
-        # Who fed the slot: the journal's own lineage, else the assignment at print start.
-        spool_id = next(
+        if all(source != done for done, _ in proven):
+            proven.append((source, now))
+    return proven
+
+
+def unobserved_autoswitch_runouts(
+    *,
+    printer_id: int,
+    archive_id: int,
+    trays: list[tuple[int, int]],
+    journal_events: list,
+    charged: list[dict],
+    layout: TrayLayout | None,
+    spool_assignments: dict[tuple[int, int], int] | None,
+) -> list[UnobservedRunout]:
+    """The runouts of :func:`unobserved_autoswitch_trays` — for the reconcile's zero-point only.
+
+    The reel of a tray is, in order: the reel an open runout tail of the tray froze (a reel assigned
+    during the tail never ran dry, as ``record_runout`` holds); the one reel this booking charged to
+    the tray (a live relink after the start wins there, and the reel closed must be the reel charged);
+    the journal's own lineage; the assignment at print start. No reel named — nothing closes.
+
+    The result only closes the reel at its label (``apply_runout_zero_corrections``). It is never a
+    segmentation boundary: the layer of the switch is unknown, so the print stays charged as dispatched
+    and this charges the backup nothing — any share would be a guess.
+    """
+    from backend.app.models.print_usage_event import (
+        EVENT_RUNOUT,
+        EVENT_SPOOL_LOADED,
+        EVENT_START,
+        EVENT_TRAY_CHANGE,
+        KIND_AUTOSWITCH,
+    )
+    from backend.app.services.print_usage_journal import open_tail_episode
+
+    next_id = max((e.id for e in journal_events if e.id is not None), default=0) + 1
+    runouts: list[UnobservedRunout] = []
+    for source, now in trays:
+        key = slot_key(source, layout)
+        tail = open_tail_episode(journal_events, source)
+        on_tray = {
+            r.get("spool_id")
+            for r in charged
+            if r.get("spool_id") and (r.get("ams_id"), r.get("tray_id")) == key and r.get("status") != RUNOUT_STATUS
+        }
+        lineage = next(
             (
                 e.spool_id
                 for e in reversed(journal_events)
@@ -1219,7 +1251,13 @@ def unobserved_autoswitch_runouts(
                 and e.spool_id
             ),
             None,
-        ) or (spool_assignments or {}).get(slot_key(source, layout))
+        )
+        if tail is not None:
+            spool_id = tail.start.spool_id
+        elif len(on_tray) == 1:
+            spool_id = next(iter(on_tray))
+        else:
+            spool_id = lineage or (spool_assignments or {}).get(key)
         if not spool_id:
             continue
         logger.info(
@@ -1950,16 +1988,13 @@ async def _on_print_complete(
             logger.exception("[UsageTracker] Journal load failed for archive %s", archive_id)
     # Read now, from the printer as the reconcile found it; only the zero-point below consumes it.
     # A journal that failed to load proves no absence of a runout.
-    unobserved_runouts: list[UnobservedRunout] = []
+    unobserved_trays: list[tuple[int, int]] = []
     if infer_unobserved_runouts and journal_loaded and status == "completed":
-        unobserved_runouts = unobserved_autoswitch_runouts(
-            printer_id=printer_id,
-            archive_id=archive_id,
+        unobserved_trays = unobserved_autoswitch_trays(
             journal_events=journal_events,
             dispatched_mapping=ams_mapping,
             raw_data=state.raw_data if state else None,
             layout=_printer_layout(printer_manager, printer_id),
-            spool_assignments=session.spool_assignments if session else None,
         )
     # "Live assignment wins" is suspended only when the journal holds
     # BOUNDARY events (runout / spool_loaded / a runout tail) — those own mid-print changes.
@@ -2213,6 +2248,19 @@ async def _on_print_complete(
     try:
         if archive_id:
             await _lock_usage_archive(db, archive_id, expected_identity)
+        unobserved_runouts = (
+            unobserved_autoswitch_runouts(
+                printer_id=printer_id,
+                archive_id=archive_id,
+                trays=unobserved_trays,
+                journal_events=journal_events,
+                charged=results,
+                layout=_printer_layout(printer_manager, printer_id),
+                spool_assignments=session.spool_assignments if session else None,
+            )
+            if unobserved_trays
+            else []
+        )
         correction_results = await apply_runout_zero_corrections(
             db, printer_id, journal_events + unobserved_runouts, default_filament_cost
         )

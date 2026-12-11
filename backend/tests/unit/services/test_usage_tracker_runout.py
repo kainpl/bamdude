@@ -7,6 +7,7 @@ spools, and only then closes unambiguous runouts out to exactly label_weight.
 
 import zipfile
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -17,6 +18,7 @@ from backend.app.models.print_usage_event import (
     EVENT_RUNOUT,
     EVENT_SPOOL_LOADED,
     EVENT_START,
+    EVENT_TAIL_START,
     EVENT_TRAY_CHANGE,
     KIND_AMBIGUOUS,
     KIND_AUTOSWITCH,
@@ -27,7 +29,14 @@ from backend.app.models.print_usage_event import (
 from backend.app.models.settings import Settings
 from backend.app.models.spool import Spool
 from backend.app.models.spool_usage_history import SpoolUsageHistory
-from backend.app.services.usage_tracker import RUNOUT_STATUS, PrintSession, _active_sessions, on_print_complete
+from backend.app.services.usage_tracker import (
+    RUNOUT_STATUS,
+    PrintSession,
+    _active_sessions,
+    on_print_complete,
+    unobserved_autoswitch_runouts,
+    unobserved_autoswitch_trays,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -1618,7 +1627,7 @@ class TestTheReconcileClosesAReelThatRanOutUnseen:
 
     The reconcile booked the dispatched mapping (right) but left the empty reel 1.2 g on the books.
     The printer itself proves the switch: its live ``mapping`` moved to the backup and slot 1 is
-    empty. That closes the reel at its label; the backup is charged nothing (the layer is unknown).
+    empty. That closes the reel at its label; the backup gets no share (the layer is unknown).
     """
 
     async def _book(self, db_session, tmp_path, monkeypatch, *, mapping, exists, infer=True, journal=None):
@@ -1627,11 +1636,12 @@ class TestTheReconcileClosesAReelThatRanOutUnseen:
         archive = await _make_archive(db_session, printer, tmp_path)
         source = await _make_spool(db_session, weight_used=750.0)
         backup = await _make_spool(db_session, weight_used=0.0)
+        fresh = await _make_spool(db_session, weight_used=0.0)
         await _journal(
             db_session,
             printer,
             archive,
-            journal(source, backup) if journal is not None else [(EVENT_TRAY_CHANGE, None, 0, 0, source.id)],
+            journal(source, backup, fresh) if journal is not None else [(EVENT_TRAY_CHANGE, None, 0, 0, source.id)],
         )
         _active_sessions[printer.id] = _session(
             printer.id, ams_mapping=[0], spool_assignments={(0, 0): source.id, (0, 1): backup.id}
@@ -1647,15 +1657,15 @@ class TestTheReconcileClosesAReelThatRanOutUnseen:
                 archive_id=archive.id,
                 **kwargs,
             )
-        await db_session.refresh(source)
-        await db_session.refresh(backup)
-        return source, backup, await _history(db_session)
+        for spool in (source, backup, fresh):
+            await db_session.refresh(spool)
+        return source, backup, fresh, await _history(db_session)
 
     @pytest.mark.asyncio
     async def test_the_emptied_source_closes_at_its_label_and_the_backup_is_not_charged(
         self, db_session, tmp_path, monkeypatch
     ):
-        source, backup, history = await self._book(
+        source, backup, _, history = await self._book(
             db_session, tmp_path, monkeypatch, mapping=[1], exists=[False, True, True, True]
         )
         assert source.weight_used == pytest.approx(1000.0)
@@ -1666,7 +1676,7 @@ class TestTheReconcileClosesAReelThatRanOutUnseen:
 
     @pytest.mark.asyncio
     async def test_a_completion_that_watched_the_print_infers_nothing(self, db_session, tmp_path, monkeypatch):
-        source, _, history = await self._book(
+        source, _, _, history = await self._book(
             db_session, tmp_path, monkeypatch, mapping=[1], exists=[False, True, True, True], infer=False
         )
         assert source.weight_used == pytest.approx(998.8)
@@ -1687,25 +1697,28 @@ class TestTheReconcileClosesAReelThatRanOutUnseen:
             ([65535], [False, True, True, True]),
             # The live mapping does not line up with the dispatched one.
             ([1, 2], [False, True, True, True]),
+            # The tray the mapping names holds no reel, or says nothing: no backup took over.
+            ([1], [False, False, True, True]),
+            ([1], [False, None, True, True]),
         ],
     )
     async def test_without_the_printers_proof_the_books_stay_as_booked(
         self, db_session, tmp_path, monkeypatch, mapping, exists
     ):
-        source, _, history = await self._book(db_session, tmp_path, monkeypatch, mapping=mapping, exists=exists)
+        source, _, _, history = await self._book(db_session, tmp_path, monkeypatch, mapping=mapping, exists=exists)
         assert source.weight_used == pytest.approx(998.8)
         assert not any(status == RUNOUT_STATUS for _, _, status in history)
 
     @pytest.mark.asyncio
     async def test_an_observed_runout_keeps_its_own_accounting(self, db_session, tmp_path, monkeypatch):
         """The journal saw the runout: the split and the one correction are the live path's, unchanged."""
-        source, backup, history = await self._book(
+        source, backup, _, history = await self._book(
             db_session,
             tmp_path,
             monkeypatch,
             mapping=[1],
             exists=[False, True, True, True],
-            journal=lambda source, backup: [
+            journal=lambda source, backup, _fresh: [
                 (EVENT_TRAY_CHANGE, None, 0, 0, source.id),
                 (EVENT_RUNOUT, KIND_AUTOSWITCH, 0, 400, source.id),
                 (EVENT_TRAY_CHANGE, None, 1, 400, backup.id),
@@ -1714,3 +1727,108 @@ class TestTheReconcileClosesAReelThatRanOutUnseen:
         assert source.weight_used == pytest.approx(1000.0)
         assert len([1 for sid, _, status in history if sid == source.id and status == RUNOUT_STATUS]) == 1
         assert backup.weight_used > 0
+
+    @pytest.mark.asyncio
+    async def test_a_reel_loaded_into_an_open_tail_is_not_the_one_that_ran_out(self, db_session, tmp_path, monkeypatch):
+        """The tube still fed the old reel when a new one went into the slot (F-R3): the old one ran dry."""
+        source, _, fresh, history = await self._book(
+            db_session,
+            tmp_path,
+            monkeypatch,
+            mapping=[1],
+            exists=[False, True, True, True],
+            journal=lambda source, _backup, fresh: [
+                (EVENT_TRAY_CHANGE, None, 0, 0, source.id),
+                (EVENT_TAIL_START, None, 0, 300, source.id),
+                (EVENT_SPOOL_LOADED, None, 0, 320, fresh.id),
+            ],
+        )
+        assert source.weight_used == pytest.approx(1000.0)
+        assert [sid for sid, _, status in history if status == RUNOUT_STATUS] == [source.id]
+        assert fresh.weight_used < 1000.0
+
+
+def _event(event_id, event, tray, spool_id=None, kind=None):
+    return SimpleNamespace(
+        id=event_id, event=event, kind=kind, global_tray_id=tray, spool_id=spool_id, layer_num=0, archive_id=1
+    )
+
+
+def _switched_raw(mapping=(1,), exists=(False, True, True, True)):
+    return _pm_after_a_switch(mapping=list(mapping), exists=list(exists)).get_status.return_value.raw_data
+
+
+class TestTheUnseenSwitchIsReadFromThePrinter:
+    """``unobserved_autoswitch_trays`` — the printer's proof, read as the reconcile found it."""
+
+    def test_an_emptied_tray_the_mapping_left_for_a_loaded_one_is_proven(self):
+        events = [_event(1, EVENT_TRAY_CHANGE, 0, 7)]
+        assert unobserved_autoswitch_trays(
+            journal_events=events, dispatched_mapping=[0], raw_data=_switched_raw(), layout=None
+        ) == [(0, 1)]
+
+    def test_a_runout_the_journal_saw_on_the_tray_owns_it(self):
+        events = [_event(1, EVENT_TRAY_CHANGE, 0, 7), _event(2, EVENT_RUNOUT, 0, 7, kind=KIND_PAUSE)]
+        assert (
+            unobserved_autoswitch_trays(
+                journal_events=events, dispatched_mapping=[0], raw_data=_switched_raw(), layout=None
+            )
+            == []
+        )
+
+    def test_a_runout_of_no_tray_leaves_every_tray_unproven(self):
+        events = [_event(1, EVENT_TRAY_CHANGE, 0, 7), _event(2, EVENT_RUNOUT, None, None, kind=KIND_AMBIGUOUS)]
+        assert (
+            unobserved_autoswitch_trays(
+                journal_events=events, dispatched_mapping=[0], raw_data=_switched_raw(), layout=None
+            )
+            == []
+        )
+
+
+class TestTheReelThatRanOutUnseen:
+    """``unobserved_autoswitch_runouts`` — which reel closes, in its order."""
+
+    def _runouts(self, *, events, charged=(), assignments=None):
+        return unobserved_autoswitch_runouts(
+            printer_id=1,
+            archive_id=1,
+            trays=[(0, 1)],
+            journal_events=events,
+            charged=list(charged),
+            layout=None,
+            spool_assignments=assignments,
+        )
+
+    def test_an_open_tail_names_the_reel_it_froze(self):
+        events = [
+            _event(1, EVENT_TRAY_CHANGE, 0, 7),
+            _event(2, EVENT_TAIL_START, 0, 7),
+            _event(3, EVENT_SPOOL_LOADED, 0, 8),
+        ]
+        charged = [{"spool_id": 9, "ams_id": 0, "tray_id": 0}]
+        assert [r.spool_id for r in self._runouts(events=events, charged=charged)] == [7]
+
+    def test_the_one_reel_this_booking_charged_to_the_tray_comes_next(self):
+        events = [_event(1, EVENT_TRAY_CHANGE, 0, 7)]
+        charged = [
+            {"spool_id": 9, "ams_id": 0, "tray_id": 0},
+            {"spool_id": 4, "ams_id": 0, "tray_id": 1},
+            {"spool_id": 3, "ams_id": 0, "tray_id": 0, "status": RUNOUT_STATUS},
+        ]
+        assert [r.spool_id for r in self._runouts(events=events, charged=charged)] == [9]
+
+    def test_two_reels_charged_to_the_tray_fall_back_to_the_journal(self):
+        events = [_event(1, EVENT_TRAY_CHANGE, 0, 7)]
+        charged = [{"spool_id": 9, "ams_id": 0, "tray_id": 0}, {"spool_id": 10, "ams_id": 0, "tray_id": 0}]
+        assert [r.spool_id for r in self._runouts(events=events, charged=charged)] == [7]
+
+    def test_with_nothing_else_the_start_assignment_names_it(self):
+        assert [r.spool_id for r in self._runouts(events=[], assignments={(0, 0): 5})] == [5]
+
+    def test_no_reel_named_closes_nothing(self):
+        assert self._runouts(events=[], assignments={(0, 1): 5}) == []
+
+    def test_the_runout_is_the_zero_points_input_only(self):
+        (runout,) = self._runouts(events=[_event(4, EVENT_TRAY_CHANGE, 0, 7)])
+        assert (runout.event, runout.kind, runout.global_tray_id, runout.id) == (EVENT_RUNOUT, KIND_AUTOSWITCH, 0, 5)
