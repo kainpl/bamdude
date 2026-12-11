@@ -388,6 +388,27 @@ class TestGetStatus:
         assert status["last_status"] is None
         assert status["next_run"] is None
 
+    @pytest.mark.asyncio
+    async def test_a_scoped_status_reads_the_key_the_card_reads(self, monkeypatch):
+        """Audit 1.4.0 C53 review r1: a reader without admin rights saw no outcome of the last backup at all: the
+        route asked the status for a key it never had."""
+        from types import SimpleNamespace
+
+        from backend.app.api.routes import local_backup as routes
+        from backend.app.services.local_backup import local_backup_service
+
+        settings = {"enabled": True, "schedule": "daily", "time": "03:00", "retention": 5, "path": ""}
+        monkeypatch.setattr(local_backup_service, "_load_settings", AsyncMock(return_value=settings))
+        monkeypatch.setattr(local_backup_service, "_last_status", "failed")
+        monkeypatch.setattr(local_backup_service, "_last_backup_at", "2026-12-11T01:00:00+00:00")
+        scoped = await routes.get_status(current_user=SimpleNamespace(is_admin=False))
+        assert scoped == {
+            "enabled": True,
+            "is_running": False,
+            "last_backup_at": "2026-12-11T01:00:00+00:00",
+            "last_status": "failed",
+        }
+
 
 class TestRunBackupDiagnosis:
     """A failed run must report WHY, not "[Errno 30] Read-only file system" (#2544)."""
@@ -437,6 +458,21 @@ class TestRunBackupDiagnosis:
         assert result["success"] is False
         assert "diagnosis" not in result
         assert result["message"].startswith("Backup failed:")
+
+    @pytest.mark.asyncio
+    async def test_a_run_while_one_runs_is_busy(self, tmp_path, monkeypatch):
+        """Audit 1.4.0 C53 review r1: Run Now during a scheduled backup is refused as busy, as the backup lock's
+        refusal is, so the card says so in its language, and the scheduler keeps its slot."""
+        from backend.app.services.local_backup import LocalBackupService
+
+        service = LocalBackupService()
+        service._running = True
+        create = AsyncMock()
+        monkeypatch.setattr("backend.app.api.routes.settings.create_backup_zip", create)
+        result = await service.run_backup({"path": str(tmp_path), "retention": 5})
+        assert result["success"] is False and result["busy"] is True
+        create.assert_not_awaited()
+        assert service._running is True  # the refusal leaves the running backup's flag alone
 
 
 def _at(now: datetime, schedule: str, time: str, last: datetime | None) -> datetime:
@@ -816,7 +852,12 @@ class TestTheBackupFolderIsTouchedOffTheLoop:
         assert threading.current_thread() not in seen.values()
 
     @pytest.mark.asyncio
-    async def test_one_listing_per_folder_at_a_time(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("blocking", "off_loop"), [("list_backups", "list_backups_off_loop"), ("check_path", "check_path_off_loop")]
+    )
+    async def test_one_read_of_a_kind_per_folder_at_a_time(self, tmp_path, blocking, off_loop):
+        """The listing (the card asks every 30 seconds) and the path probe (whenever the card is opened) each hold
+        one thread of their own per folder, however often they are asked while the share does not answer."""
         import asyncio
         import threading
 
@@ -828,23 +869,49 @@ class TestTheBackupFolderIsTouchedOffTheLoop:
             release.wait(10)  # the NAS answers late
             return [{"filename": self.NAME}]
 
-        with patch.object(service, "list_backups", side_effect=hung_share):
-            first = asyncio.create_task(service.list_backups_off_loop(str(tmp_path)))
-            second = asyncio.create_task(service.list_backups_off_loop(str(tmp_path)))
+        ask = getattr(service, off_loop)
+        with patch.object(service, blocking, side_effect=hung_share):
+            first = asyncio.create_task(ask(str(tmp_path)))
+            second = asyncio.create_task(ask(str(tmp_path)))
             while not readers:
                 await asyncio.sleep(0.01)
-            first.cancel()  # its request went away: the others still wait for the same listing
+            first.cancel()  # its request went away: the others still wait for the same read
             await asyncio.gather(first, return_exceptions=True)
-            third = asyncio.create_task(service.list_backups_off_loop(str(tmp_path)))
+            third = asyncio.create_task(ask(str(tmp_path)))
             await asyncio.sleep(0.05)
             assert len(readers) == 1 and readers[0] is not threading.current_thread()
             release.set()
             assert await second == [{"filename": self.NAME}]
             assert await third == [{"filename": self.NAME}]
         # Once it has answered, the next ask reads the folder again.
-        with patch.object(service, "list_backups", return_value=[]) as again:
-            assert await service.list_backups_off_loop(str(tmp_path)) == []
+        with patch.object(service, blocking, return_value=[]) as again:
+            assert await ask(str(tmp_path)) == []
             again.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_a_listing_under_way_does_not_answer_a_probe(self, tmp_path):
+        import asyncio
+        import threading
+
+        service = LocalBackupService()
+        release, readers = threading.Event(), []
+
+        def hung_listing(path_setting):
+            readers.append(threading.current_thread())
+            release.wait(10)
+            return []
+
+        with (
+            patch.object(service, "list_backups", side_effect=hung_listing),
+            patch.object(service, "check_path", return_value={"ok": True}) as probe,
+        ):
+            listing = asyncio.create_task(service.list_backups_off_loop(str(tmp_path)))
+            while not readers:
+                await asyncio.sleep(0.01)
+            assert await service.check_path_off_loop(str(tmp_path)) == {"ok": True}
+            probe.assert_called_once_with(str(tmp_path))
+            release.set()
+            assert await listing == []
 
     @pytest.fixture
     def routes(self, tmp_path, monkeypatch):
@@ -881,6 +948,37 @@ class TestTheBackupFolderIsTouchedOffTheLoop:
         assert threading.current_thread() not in threads
 
     @pytest.mark.asyncio
+    async def test_the_path_check_probes_off_the_loop_and_off_the_pool(self, routes, tmp_path, monkeypatch):
+        """Audit 1.4.0 C53 review r1: the probe ran on the shared thread pool, which every probe of a share that
+        does not answer would hold a thread of."""
+        import asyncio
+        import threading
+
+        from backend.app.services.local_backup import local_backup_service
+
+        threads: list[threading.Thread] = []
+
+        def probe(path_setting):
+            threads.append(threading.current_thread())
+            return {"ok": True, "path": path_setting}
+
+        def pool(*_args, **_kwargs):
+            raise AssertionError("the probe went to the shared thread pool")
+
+        monkeypatch.setattr(local_backup_service, "check_path", probe)
+        monkeypatch.setattr(asyncio, "to_thread", pool)
+        assert await routes.check_path(_=None) == {"ok": True, "path": str(tmp_path)}
+        assert len(threads) == 1 and threads[0].name == "local-backup-folder"
+
+    @pytest.mark.asyncio
+    async def test_a_download_of_a_backup_not_there_is_refused_as_not_found(self, routes):
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as refused:
+            await routes.download_backup(filename="bamdude-backup-20200101-000000.zip", _=None)
+        assert (refused.value.status_code, refused.value.detail) == (404, "Backup not found")
+
+    @pytest.mark.asyncio
     async def test_a_restore_reads_the_zip_from_its_file(self, routes, tmp_path, monkeypatch):
         import io
         from contextlib import asynccontextmanager
@@ -913,8 +1011,12 @@ class TestTheBackupFolderIsTouchedOffTheLoop:
 
     @pytest.mark.asyncio
     async def test_a_restore_of_a_backup_gone_meanwhile_is_not_found(self, routes, tmp_path, monkeypatch):
+        from fastapi import HTTPException
+
         from backend.app.services.local_backup import local_backup_service
 
         monkeypatch.setattr(local_backup_service, "resolve_backup_file", lambda *_: tmp_path / "gone.zip")
-        response = await routes.restore_backup(filename=self.NAME, _=None, request=None, confirmation=None)
-        assert response.status_code == 404
+        # Raised, not a body of its own: the boundary answers it in the system language (review r1).
+        with pytest.raises(HTTPException) as refused:
+            await routes.restore_backup(filename=self.NAME, _=None, request=None, confirmation=None)
+        assert (refused.value.status_code, refused.value.detail) == (404, "Backup not found")

@@ -1,10 +1,9 @@
 """API routes for scheduled local backups (upstream Bambuddy #884)."""
 
-import asyncio
 import logging
 
-from fastapi import APIRouter, Body, Path, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Body, HTTPException, Path, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from backend.app.core.auth import RequireAdmin, RequirePermission
@@ -37,7 +36,7 @@ async def get_status(
             "enabled": settings["enabled"],
             "is_running": status.get("is_running", False),
             "last_backup_at": status.get("last_backup_at"),
-            "last_backup_status": status.get("last_backup_status"),
+            "last_status": status.get("last_status"),
         }
     return {
         **status,
@@ -64,12 +63,14 @@ async def check_path(
     share outside the systemd unit's ReadWritePaths, say — otherwise only shows
     up as a failed backup hours later (#2544).
 
-    Off the event loop: the probe does real I/O and the whole point is that the
-    path may be a network mount, where a ``mkdir`` on a stale handle blocks
-    uninterruptibly. Blocking here would stall MQTT, websockets and dispatch.
+    Off the event loop and off the shared thread pool: the probe does real I/O
+    and the whole point is that the path may be a network mount, where a
+    ``mkdir`` on a stale handle blocks uninterruptibly. Blocking here would stall
+    MQTT, websockets and dispatch; a pool thread held by every probe of a share
+    that does not answer would stall everything else that runs on the pool.
     """
     settings = await local_backup_service._load_settings()
-    return await asyncio.to_thread(local_backup_service.check_path, settings["path"])
+    return await local_backup_service.check_path_off_loop(settings["path"])
 
 
 @router.post("/run", dependencies=[RequireAdmin()])
@@ -102,7 +103,7 @@ async def download_backup(
     settings = await local_backup_service._load_settings()
     file_path = await folder_work(local_backup_service.resolve_backup_file, settings["path"], filename)
     if file_path is None:
-        return JSONResponse(status_code=404, content={"success": False, "message": "Backup not found"})
+        raise HTTPException(404, "Backup not found")
     return FileResponse(
         path=file_path,
         filename=filename,
@@ -129,7 +130,7 @@ async def restore_backup(
     settings = await local_backup_service._load_settings()
     file_path = await folder_work(local_backup_service.resolve_backup_file, settings["path"], filename)
     if file_path is None:
-        return JSONResponse(status_code=404, content={"success": False, "message": "Backup not found"})
+        raise HTTPException(404, "Backup not found")
 
     from backend.app.api.routes.settings import restore_backup as settings_restore_backup
     from backend.app.core.database import async_session
@@ -137,7 +138,7 @@ async def restore_backup(
     try:
         stream = await folder_work(file_path.open, "rb")
     except FileNotFoundError:
-        return JSONResponse(status_code=404, content={"success": False, "message": "Backup not found"})
+        raise HTTPException(404, "Backup not found") from None
     try:
         # A file object of its own is no in-memory spool: UploadFile seeks it off the loop, and the restore
         # reads it in its own file work.

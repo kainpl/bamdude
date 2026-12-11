@@ -157,7 +157,8 @@ class LocalBackupService:
         self._plans_started = 0
         # The folder listing under way, per path setting: the backup card asks every 30 s, and a share that does
         # not answer must not gather a stuck thread per ask.
-        self._listings: dict[str, asyncio.Future] = {}
+        # The folder reads under way, by (what, folder): see ``_shared_folder_read``.
+        self._folder_reads: dict[tuple[str, str], asyncio.Future] = {}
 
     async def start_scheduler(self):
         """Start the background scheduler loop."""
@@ -344,15 +345,17 @@ class LocalBackupService:
 
         Called when the path is saved and when the backup card is opened, so a
         directory the service cannot write to is caught there and then instead
-        of at 03:00 for a week (#2544). Blocking — callers on the event loop
-        must wrap it in ``asyncio.to_thread``.
+        of at 03:00 for a week (#2544). Blocking: on the event loop use
+        ``check_path_off_loop``.
         """
         return probe_backup_dir(self._resolve_backup_dir(path_setting))
 
     async def run_backup(self, settings: dict | None = None) -> dict:
         """Run a backup now. Returns {success, message, filename}."""
         if self._running:
-            return {"success": False, "message": "Backup already in progress"}
+            # Busy, like the backup lock's refusal below: the card says so in its language, the scheduler keeps
+            # the slot.
+            return {"success": False, "message": "Backup already in progress", "busy": True}
 
         self._running = True
         try:
@@ -485,16 +488,25 @@ class LocalBackupService:
             for name, stat in found
         ]
 
+    async def _shared_folder_read(self, what: str, path_setting: str, read):
+        """``read(path_setting)`` on the folder's own thread, one of a kind per folder at a time: an ask while one
+        is under way waits for that one, so a share that does not answer holds one thread, not one per ask."""
+        key = (what, path_setting)
+        pending = self._folder_reads.get(key)
+        if pending is None or pending.done() or pending.get_loop() is not asyncio.get_running_loop():
+            pending = _start_folder_work(read, path_setting)
+            pending.add_done_callback(_retrieve)
+            self._folder_reads[key] = pending
+        # Shielded: a request that goes away takes its wait with it, never the read the others wait for.
+        return await asyncio.shield(pending)
+
     async def list_backups_off_loop(self, path_setting: str) -> list[dict]:
-        """``list_backups`` on the folder's own thread, one listing per folder at a time: an ask while one is under
-        way waits for that one, so a share that does not answer holds one thread, not one per ask."""
-        listing = self._listings.get(path_setting)
-        if listing is None or listing.done() or listing.get_loop() is not asyncio.get_running_loop():
-            listing = _start_folder_work(self.list_backups, path_setting)
-            listing.add_done_callback(_retrieve)
-            self._listings[path_setting] = listing
-        # Shielded: a request that goes away takes its wait with it, never the listing the others wait for.
-        return await asyncio.shield(listing)
+        """``list_backups`` off the loop, one listing per folder at a time (the card asks every 30 seconds)."""
+        return await self._shared_folder_read("list", path_setting, self.list_backups)
+
+    async def check_path_off_loop(self, path_setting: str) -> dict:
+        """``check_path`` off the loop, one probe per folder at a time (the card probes whenever it is opened)."""
+        return await self._shared_folder_read("probe", path_setting, self.check_path)
 
     def delete_backup(self, path_setting: str, filename: str) -> dict:
         """Delete a specific backup file. Returns {success, message}."""

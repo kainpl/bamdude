@@ -1546,10 +1546,7 @@ async def create_backup(
         raise HTTPException(409, "A backup or restore is already running") from exc
     except Exception as e:
         logger.error("Backup failed: %s", e, exc_info=True)
-        return JSONResponse(
-            status_code=500,
-            content={"success": False, "message": "Backup failed. Check server logs for details."},
-        )
+        return json_error(500, "Backup failed. Check server logs for details.")
 
 
 @router.post("/restore", dependencies=[RequireAdmin()])

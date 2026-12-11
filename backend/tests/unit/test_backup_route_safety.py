@@ -505,6 +505,24 @@ async def test_api_backup_and_restore_refuse_running_operation(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_failed_backup_download_is_refused_in_the_system_language(monkeypatch):
+    """Audit 1.4.0 C53 review r1: the backup card shows the refusal's text, so the 500 is a ``detail`` the boundary
+    translates, never an English ``message`` of its own."""
+    import json
+
+    from backend.app import i18n
+
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("injected failure")
+
+    monkeypatch.setattr(route, "create_backup_zip", broken)
+    monkeypatch.setattr(i18n, "_current_language", "uk")
+    response = await route.create_backup(db=AsyncMock(), _=None)
+    assert response.status_code == 500
+    assert json.loads(response.body) == {"detail": "Не вдалося створити резервну копію. Подробиці – у журналі сервера."}
+
+
+@pytest.mark.asyncio
 async def test_unreadable_source_fails_backup_instead_of_publishing_partial_zip(tmp_path, monkeypatch):
     from backend.app.services import backup_files
 
