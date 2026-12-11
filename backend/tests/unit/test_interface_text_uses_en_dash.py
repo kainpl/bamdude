@@ -51,10 +51,10 @@ def _skipped(tree: ast.AST) -> set[int]:
     return skipped
 
 
-def _python_offenders() -> list[str]:
+def _python_offenders(app: Path = APP) -> list[str]:
     found = []
-    for path in APP.rglob("*.py"):
-        rel = path.relative_to(APP)
+    for path in app.rglob("*.py"):
+        rel = path.relative_to(app)
         if rel.parts[0] == "migrations":
             continue
         source = path.read_text(encoding="utf-8")
@@ -70,13 +70,13 @@ def _python_offenders() -> list[str]:
     return found
 
 
-def _data_offenders() -> list[str]:
-    data = APP / "data"
+def _data_offenders(app: Path = APP) -> list[str]:
+    data = app / "data"
     files = [p for p in data.glob("*.json") if p.name not in _NOT_INTERFACE_DATA]
     files += list((data / "hms" / "uk").glob("*.json"))
     # Parsed, so an escaped dash reads as the dash it is.
     return [
-        str(p.relative_to(APP))
+        str(p.relative_to(app))
         for p in files
         if EM in json.dumps(json.loads(p.read_text(encoding="utf-8")), ensure_ascii=False)
     ]
@@ -90,8 +90,14 @@ def test_interface_data_files_use_the_en_dash():
     assert not _data_offenders(), _data_offenders()
 
 
-def test_an_escaped_dash_is_read_as_the_dash_it_shows():
-    assert _EM_IN_SOURCE.search('x = "one \\u2014 two"')
-    assert _EM_IN_SOURCE.search('x = "one \\N{EM DASH} two"')
-    assert EM in ast.literal_eval('"one \\u2014 two"')
-    assert EM in json.dumps(json.loads('{"a": "one \\u2014 two"}'), ensure_ascii=False)
+def test_an_escaped_dash_is_read_as_the_dash_it_shows(tmp_path):
+    # The guards themselves, on a tree whose only long dashes are escapes.
+    (tmp_path / "services").mkdir()
+    (tmp_path / "services" / "texts.py").write_text(
+        'A = "one \\u2014 two"\nB = "one \\N{EM DASH} two"\n', encoding="utf-8"
+    )
+    (tmp_path / "data" / "hms" / "uk").mkdir(parents=True)
+    (tmp_path / "data" / "texts.json").write_text('{"a": "one \\u2014 two"}', encoding="utf-8")
+    rel = str(Path("services") / "texts.py")
+    assert _python_offenders(tmp_path) == [f"{rel}:1", f"{rel}:2"]
+    assert _data_offenders(tmp_path) == [str(Path("data") / "texts.json")]

@@ -8,7 +8,7 @@
  * not nodes, and keep whatever dash they have; a regular expression is a
  * pattern, not text, and may match either dash.
  *
- * The text is read as it is shown, not as it is spelt: `'—'` in a string
+ * The text is read as it is shown, not as it is spelt: `'\u2014'` in a string
  * and `&mdash;` in JSX are the same long dash on screen.
  */
 import { describe, it, expect } from 'vitest';
@@ -82,6 +82,18 @@ describe('interface text', () => {
       'const e = <p title="one &#8212; two" />;',
     ].join('\n');
     expect(offendingLines('sample.tsx', spelt)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('finds a file whose only long dash is an escape or an entity', () => {
+    // Each alone, so the file holds no literal dash for the prefilter to find.
+    for (const spelt of [
+      "const b = 'one \\u2014 two';",
+      'const c = `one \\u{2014} two`;',
+      'const d = <p>one &mdash; two</p>;',
+      'const e = <p title="one &#x2014; two" />;',
+    ]) {
+      expect(offendingLines('sample.tsx', spelt)).toEqual([1]);
+    }
   });
 
   it('leaves comments, patterns and the en dash alone', () => {
