@@ -34,6 +34,11 @@ class Control:
     def settimeout(self, value):
         self._timeout = value
 
+    def sendcmd(self, command):
+        # Binary mode before the transfer (upstream #3853); what this file checks is what follows it.
+        assert command == "TYPE I", command
+        return "200 Type set to I."
+
     def transfercmd(self, _command):
         return socket.create_connection(("127.0.0.1", self.port))
 

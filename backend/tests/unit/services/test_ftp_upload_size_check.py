@@ -73,6 +73,26 @@ class TestTheAcknowledgedUpload:
         assert _client(server_size=None).upload_file(local_file, "/plate.3mf") is True
 
 
+class TestBinaryMode:
+    """The manual STOR asks for binary mode first, as ``storbinary()`` would (upstream #3853)."""
+
+    def test_type_i_goes_before_the_transfer(self, local_file: Path) -> None:
+        client = _client(server_size=len(PAYLOAD))
+        ftp = client._ftp
+
+        assert client.upload_file(local_file, "/plate.3mf") is True
+        names = [(name, args) for name, args, _kwargs in ftp.method_calls if name in ("sendcmd", "transfercmd")]
+        assert names[:2] == [("sendcmd", ("TYPE I",)), ("transfercmd", ("STOR /plate.3mf",))]
+
+    def test_upload_bytes_asks_for_it_too(self) -> None:
+        client = _client(server_size=len(PAYLOAD))
+        ftp = client._ftp
+
+        client.upload_bytes(PAYLOAD, "/plate.bin")
+        names = [(name, args) for name, args, _kwargs in ftp.method_calls if name in ("sendcmd", "transfercmd")]
+        assert names[:2] == [("sendcmd", ("TYPE I",)), ("transfercmd", ("STOR /plate.bin",))]
+
+
 class TestWhenTheConfirmationNeverArrives:
     """No 226 read. The old code proceeded on the reasoning that "the data was
     sent on our side and the printer may still have written the file" — which is
@@ -115,11 +135,12 @@ class TestWhenTheConfirmationNeverArrives:
         client = _client(server_size=None, voidresp=completion_error)
         client.printer_model = "H2D"
         ftp = client._ftp
-        ftp.sendcmd.side_effect = size_replies
+        # The first reply is the binary-mode request's, before the transfer (upstream #3853).
+        ftp.sendcmd.side_effect = ["200 Type set to I.", *size_replies]
         ftp.size.side_effect = lambda path: ftplib.FTP.size(ftp, path)
 
         assert client.upload_file(local_file, "/plate.3mf") is accepted
-        assert ftp.sendcmd.call_args_list == [call("SIZE /plate.3mf")] * 2
+        assert ftp.sendcmd.call_args_list == [call("TYPE I")] + [call("SIZE /plate.3mf")] * 2
         if accepted:
             assert client.failure is None
         else:

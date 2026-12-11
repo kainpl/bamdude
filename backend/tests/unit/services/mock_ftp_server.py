@@ -831,8 +831,14 @@ class _ControlSession:
         finally:
             self._close_data(conn)
 
+        data = bytes(received)
+        if self._type == "A":
+            # RFC 959 ASCII type: the network's CR LF becomes the server's own line end, LF on a printer's
+            # Linux. A binary file stored without TYPE I loses bytes here, as on a server that applies the
+            # type (upstream #3853) — and on any host, unlike a server that maps it to ``os.linesep``.
+            data = data.replace(b"\r\n", b"\n")
         try:
-            local.write_bytes(bytes(received))
+            local.write_bytes(data)
         except OSError as exc:
             self._respond(451, f"{argument}: {exc}")
             return

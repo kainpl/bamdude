@@ -1362,6 +1362,11 @@ class BambuFTPClient:
             with open(local_path, "rb") as f:
                 logger.debug("FTP STOR command starting for %s", remote_path)
                 t0 = time.monotonic()
+                # storbinary() sends TYPE I; this manual transfer has to as well, or the file goes in the
+                # FTP default type, ASCII (or the TYPE A an earlier LIST left on the session), and a server
+                # that applies it rewrites the line-ending bytes of a 3MF or firmware file (upstream #3853).
+                # sendcmd, not voidcmd: a 4xx/5xx still raises, and voidresp() stays the A1's problem only.
+                self._ftp.sendcmd("TYPE I")
                 conn = self._ftp.transfercmd(f"STOR {remote_path}")
                 logger.info(
                     "FTP data channel ready in %.1fs (PASV + TLS handshake)",
@@ -1568,7 +1573,9 @@ class BambuFTPClient:
             return False
 
         try:
-            # Use manual transfer instead of storbinary() for A1 compatibility
+            # Use manual transfer instead of storbinary() for A1 compatibility — and so ask for binary
+            # mode by hand, as storbinary() would (upstream #3853, see upload_file).
+            self._ftp.sendcmd("TYPE I")
             conn = self._ftp.transfercmd(f"STOR {remote_path}")
             conn.setblocking(True)
             conn.settimeout(self.timeout)
