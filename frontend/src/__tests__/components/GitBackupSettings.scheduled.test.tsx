@@ -289,6 +289,22 @@ describe('GitBackupSettings - Scheduled Local Backups', () => {
     expect(screen.queryByText('An English sentence of the server')).not.toBeInTheDocument();
   });
 
+  it('says a folder error that knows no more than the error once, around the error itself', async () => {
+    server.use(
+      http.get('/api/v1/local-backup/status', () => HttpResponse.json({
+        ...mockLocalBackupStatus,
+        last_backup_at: '2026-12-11T01:00:00+00:00',
+        last_status: 'failed',
+        last_message: 'An English sentence of the server',
+        last_failure: { code: 'error', detail: '[Errno 5] Input/output error', path: '/mnt/nas' },
+      })),
+    );
+    render(<GitBackupSettings />);
+    expect(await screen.findByText('Backup failed: [Errno 5] Input/output error')).toBeInTheDocument();
+    expect(screen.queryByText('[Errno 5] Input/output error')).not.toBeInTheDocument();
+    expect(screen.queryByText('An English sentence of the server')).not.toBeInTheDocument();
+  });
+
   it('names the last outcome in the interface language', async () => {
     server.use(
       http.get('/api/v1/local-backup/status', () => HttpResponse.json({

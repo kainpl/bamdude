@@ -355,6 +355,8 @@
   "Could not load WLED presets": "Не вдалося завантажити пресети WLED",
   "Could not parse URL: {}": "Не вдалося розібрати URL: {}",
   "Could not read markdown file": "Не вдалося прочитати markdown-файл",
+  "Could not read the backup folder: {}": "Не вдалося прочитати теку резервних копій: {}",
+  "Could not read the backup: {}": "Не вдалося прочитати резервну копію: {}",
   "Could not read {} from the printer": "Не вдалося прочитати {} з принтера",
   "Could not remove {}: {}": "Не вдалося видалити {}: {}",
   "Couldn't read plate count from the source 3MF for cross-class slice-all. The source may be malformed or missing Metadata/model_settings.config.": "Не вдалося прочитати кількість плит із вихідного 3MF для міжкласового слайсингу всіх плит. Можливо, вихідний файл пошкоджено або в ньому немає Metadata/model_settings.config.",

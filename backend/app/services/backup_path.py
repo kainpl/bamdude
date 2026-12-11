@@ -177,8 +177,9 @@ def probe_backup_dir(backup_dir: Path) -> dict:
     ``warning`` code for a directory that is writable but not persistent.
 
     Blocking on purpose — it does real filesystem I/O, on a path that may be a
-    hung network mount. Callers on the event loop MUST run it through
-    ``asyncio.to_thread``.
+    hung network mount. Callers on the event loop MUST go through
+    ``LocalBackupService.check_path_off_loop``: the folder's own thread, one
+    probe per folder at a time, never the shared ``asyncio.to_thread`` pool.
     """
     try:
         backup_dir.mkdir(parents=True, exist_ok=True)

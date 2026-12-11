@@ -1077,6 +1077,59 @@ class TestTheBackupFolderIsTouchedOffTheLoop:
         )
 
     @pytest.mark.asyncio
+    async def test_a_folder_that_answers_with_an_error_is_a_refusal_not_a_bare_500(self, routes, monkeypatch):
+        """Audit 1.4.0 C53 review r3 (L1): no permission or a share's I/O error is a refusal the boundary words,
+        with the error's own text, never Starlette's plain-text 500 the card shows as "HTTP 500"."""
+        import errno
+        from pathlib import Path
+
+        from fastapi import HTTPException
+
+        from backend.app.services.local_backup import local_backup_service
+
+        def eio(*_args, **_kwargs):
+            raise OSError(errno.EIO, "Input/output error")
+
+        eio_text = "[Errno 5] Input/output error"
+        refused = {}
+        monkeypatch.setattr(local_backup_service, "resolve_backup_file", eio)
+        monkeypatch.setattr(local_backup_service, "delete_backup", eio)
+        for name, call in (
+            ("download", routes.download_backup(filename=self.NAME, _=None)),
+            ("restore", routes.restore_backup(filename=self.NAME, _=None, request=None, confirmation=None)),
+            ("delete", routes.delete_backup(filename=self.NAME, _=None)),
+        ):
+            with pytest.raises(HTTPException) as caught:
+                await call
+            refused[name] = (caught.value.status_code, caught.value.detail)
+        assert refused == dict.fromkeys(
+            ("download", "restore", "delete"), (500, f"Could not read the backup folder: {eio_text}")
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_backup_the_service_may_not_read_is_refused_with_its_error(self, routes, monkeypatch):
+        """Listed, since the listing needs only the folder, but another user's 0600 file: its open is refused."""
+        import errno
+        from pathlib import Path
+
+        from fastapi import HTTPException
+
+        real_open = Path.open
+
+        def no_permission(self, *args, **kwargs):
+            if self.name == TestTheBackupFolderIsTouchedOffTheLoop.NAME:
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return real_open(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", no_permission)
+        with pytest.raises(HTTPException) as caught:
+            await routes.restore_backup(filename=self.NAME, _=None, request=None, confirmation=None)
+        assert (caught.value.status_code, caught.value.detail) == (
+            500,
+            "Could not read the backup: [Errno 13] Permission denied",
+        )
+
+    @pytest.mark.asyncio
     async def test_a_download_of_a_backup_not_there_is_refused_as_not_found(self, routes):
         from fastapi import HTTPException
 
