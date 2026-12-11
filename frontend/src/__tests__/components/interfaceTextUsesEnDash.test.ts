@@ -91,6 +91,7 @@ describe('interface text', () => {
       'const c = `one \\u{2014} two`;',
       'const d = <p>one &mdash; two</p>;',
       'const e = <p title="one &#x2014; two" />;',
+      'const f = <p>one &#8212; two</p>;',
     ]) {
       expect(offendingLines('sample.tsx', spelt)).toEqual([1]);
     }
