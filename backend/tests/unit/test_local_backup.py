@@ -653,3 +653,61 @@ class TestStartDoesNotWaitOnTheBackupFolder:
             await first
         assert service._next_run == after_run_now
         assert service._next_run - now > timedelta(days=6)
+
+
+class TestReadOnItsOwnThread:
+    """Review r3 note: the folder read's answer may come back after nobody waits for it."""
+
+    @staticmethod
+    def _slow_read():
+        import threading
+
+        release, readers = threading.Event(), []
+
+        def read():
+            readers.append(threading.current_thread())
+            release.wait(10)  # the share answers late
+            return "late"
+
+        return read, release, readers
+
+    @staticmethod
+    async def _start_then_cancel(read, readers):
+        import asyncio
+
+        from backend.app.services.local_backup import _read_on_its_own_thread
+
+        task = asyncio.create_task(_read_on_its_own_thread(read))
+        while not readers:
+            await asyncio.sleep(0.01)
+        task.cancel()  # the scheduler stopped
+        await asyncio.gather(task, return_exceptions=True)
+
+    def test_an_answer_after_the_plan_was_cancelled_lands_nowhere(self):
+        import asyncio
+
+        read, release, readers = self._slow_read()
+        loop_errors = []
+
+        async def scenario():
+            asyncio.get_running_loop().set_exception_handler(lambda _loop, context: loop_errors.append(context))
+            await self._start_then_cancel(read, readers)
+            release.set()
+            readers[0].join(5)
+            await asyncio.sleep(0.05)  # the late answer's callback runs on the loop
+
+        asyncio.run(scenario())
+        assert loop_errors == []
+
+    def test_an_answer_after_the_loop_closed_lands_nowhere(self, monkeypatch):
+        import asyncio
+        import threading
+
+        read, release, readers = self._slow_read()
+        thread_errors = []
+        monkeypatch.setattr(threading, "excepthook", lambda args: thread_errors.append(args.exc_value))
+        asyncio.run(self._start_then_cancel(read, readers))  # the loop is closed when this returns
+        release.set()
+        readers[0].join(5)
+        assert not readers[0].is_alive()
+        assert thread_errors == []
