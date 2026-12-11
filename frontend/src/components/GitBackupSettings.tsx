@@ -187,7 +187,9 @@ function GitBackupSettingsContent() {
       anchor.remove();
       URL.revokeObjectURL(url);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Failed to download backup', 'error');
+      showToast(t('backup.scheduledLocalBackup.downloadFailed', {
+        message: error instanceof Error ? error.message : t('common.unknownError'),
+      }), 'error');
     }
   };
   useEffect(() => {
@@ -1060,7 +1062,8 @@ function GitBackupSettingsContent() {
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={!canCreateBackup || isExporting || isRestoring}
+                // A local backup holds the same lock: a download now would only be refused (upstream 0be75e14a).
+                disabled={!canCreateBackup || isExporting || isRestoring || localBackupStatus?.is_running === true}
                 onClick={async () => {
                   setIsExporting(true);
                   setOperationStatus(t('backup.preparingBackup'));
@@ -1077,7 +1080,11 @@ function GitBackupSettingsContent() {
                     if (residualObjects) showToast(t('backup.schemaResidualBackup', { count: residualObjects }), 'warning');
                     else showToast(t('backup.backupDownloaded'));
                   } catch (e) {
-                    showToast(t('backup.failedToCreateBackup', { message: e instanceof Error ? e.message : 'Unknown error' }), 'error');
+                    if (e instanceof ApiError && e.status === 409) {
+                      showToast(t('backup.scheduledLocalBackup.busy'), 'warning');
+                    } else {
+                      showToast(t('backup.failedToCreateBackup', { message: e instanceof Error ? e.message : t('common.unknownError') }), 'error');
+                    }
                   } finally {
                     setIsExporting(false);
                     setOperationStatus('');
@@ -1378,19 +1385,21 @@ function GitBackupSettingsContent() {
             {/* Run-now button */}
             <Button
               variant="secondary"
-              disabled={!canCreateBackup || localBackupStatus?.is_running}
+              disabled={!canCreateBackup || localBackupStatus?.is_running || isExporting || isRestoring}
               onClick={async () => {
                 try {
                   const result = await api.triggerLocalBackup();
                   if (result.success) {
                     showToast(t('backup.scheduledLocalBackup.runSuccess', { filename: result.filename ?? '' }), 'success');
+                  } else if (result.busy) {
+                    showToast(t('backup.scheduledLocalBackup.busy'), 'warning');
                   } else {
                     showToast(result.message, 'error');
                   }
                   refetchLocalStatus();
                   refetchLocalBackups();
                 } catch (e) {
-                  showToast(e instanceof Error ? e.message : 'Failed', 'error');
+                  showToast(e instanceof Error ? e.message : t('common.unknownError'), 'error');
                 }
               }}
             >

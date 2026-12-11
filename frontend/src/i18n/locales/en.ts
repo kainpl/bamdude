@@ -12800,7 +12800,9 @@ export default {
       restore: 'Restore from this backup',
       delete: 'Delete this backup',
       deleteConfirmTitle: 'Delete Backup',
-      deleteConfirmMessage: 'Delete "{{filename}}"? This cannot be undone.'
+      deleteConfirmMessage: 'Delete "{{filename}}"? This cannot be undone.',
+      busy: 'A backup or restore is already running. Try again once it has finished.',
+      downloadFailed: 'Could not download the backup: {{message}}'
     },
     // Diagnosis of an unwritable backup directory (#2544). `code` from the API
     // selects the message; `remedy` is rendered verbatim as a snippet.

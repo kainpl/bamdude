@@ -198,6 +198,64 @@ describe('GitBackupSettings - Scheduled Local Backups', () => {
     });
   });
 
+  // Audit 1.4.0 C53 (upstream 0be75e14a): the backup lock is shared, and a refusal is never shown as its raw body.
+  const downloadBackupButton = async () => {
+    const row = (await screen.findByText('Download Backup')).parentElement!.parentElement!;
+    return within(row).getByRole('button', { name: 'Download' });
+  };
+
+  it('disables Download Backup while a local backup runs', async () => {
+    server.use(
+      http.get('/api/v1/local-backup/status', () => HttpResponse.json({ ...mockLocalBackupStatus, is_running: true })),
+    );
+    render(<GitBackupSettings />);
+    await waitFor(async () => expect(await downloadBackupButton()).toBeDisabled());
+  });
+
+  it('says a download refused as busy is busy, never the raw body', async () => {
+    server.use(
+      http.get('/api/v1/settings/backup', () =>
+        HttpResponse.json({ detail: 'A backup or restore is already running' }, { status: 409 })),
+    );
+    render(<GitBackupSettings />);
+    const button = await downloadBackupButton();
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByText('A backup or restore is already running. Try again once it has finished.')).toBeInTheDocument();
+    expect(screen.queryByText(/"detail"/)).not.toBeInTheDocument();
+  });
+
+  it('shows a failed download by its message, never the raw body', async () => {
+    server.use(
+      http.get('/api/v1/settings/backup', () => HttpResponse.json({ detail: 'No space left on device' }, { status: 500 })),
+    );
+    render(<GitBackupSettings />);
+    const button = await downloadBackupButton();
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByText('Failed to create backup: No space left on device')).toBeInTheDocument();
+  });
+
+  it('shows a refused download of an existing backup by its message', async () => {
+    server.use(
+      http.get('/api/v1/local-backup/backups/:filename/download', () =>
+        HttpResponse.json({ success: false, message: 'Backup not found' }, { status: 404 })),
+    );
+    render(<GitBackupSettings />);
+    fireEvent.click(await findByHint('Download'));
+    expect(await screen.findByText('Could not download the backup: Backup not found')).toBeInTheDocument();
+  });
+
+  it('says Run Now met a running backup or restore', async () => {
+    server.use(
+      http.post('/api/v1/local-backup/run', () =>
+        HttpResponse.json({ success: false, message: 'A backup or restore is already running', busy: true })),
+    );
+    render(<GitBackupSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /Run backup now/ }));
+    expect(await screen.findByText('A backup or restore is already running. Try again once it has finished.')).toBeInTheDocument();
+  });
+
   it('hides schedule controls when disabled', async () => {
     server.use(
       http.get('/api/v1/local-backup/status', () =>

@@ -734,6 +734,22 @@ function formatErrorDetail(detail: unknown, status: number): string {
 }
 
 /**
+ * A refused backup download (`exportBackup`, `downloadLocalBackup`, both raw `fetch` for their bytes) as an
+ * `ApiError`: its message is the body's `detail` — translated by the server — or its `message`, never the raw JSON
+ * body; its status tells a caller a busy backup (409) from a failure.
+ */
+async function backupDownloadRefusal(response: Response): Promise<ApiError> {
+  const body = (await response.json().catch(() => null)) as { detail?: unknown; message?: unknown } | null;
+  const detail = body?.detail;
+  const message = detail !== undefined && detail !== null
+    ? formatErrorDetail(detail, response.status)
+    : typeof body?.message === 'string' && body.message ? body.message : `HTTP ${response.status}`;
+  const code = detail && typeof detail === 'object' && typeof (detail as { error?: unknown }).error === 'string'
+    ? (detail as { error: string }).error : undefined;
+  return new ApiError(message, response.status, code);
+}
+
+/**
  * The refusal path shared by `request()` and `sendForm()`.
  *
  * Returns only when the caller should RE-SEND the same call with `__isRetry`
@@ -9058,6 +9074,8 @@ export interface LocalBackupRunResponse {
   success: boolean;
   message: string;
   filename?: string;
+  /** Another backup or a restore held the backup lock: nothing ran. */
+  busy?: boolean;
 }
 
 export interface LocalBackupDeleteResponse {
@@ -13768,11 +13786,8 @@ export const api = {
     }
     const response = await fetch(url, { headers });
 
-    // Check for errors
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(errorText || `Backup failed with status ${response.status}`);
-    }
+    // A refusal (409 while a backup or restore runs) says why in its JSON body: never show the body itself.
+    if (!response.ok) throw await backupDownloadRefusal(response);
 
     // Get filename from Content-Disposition header
     const contentDisposition = response.headers.get('Content-Disposition');
@@ -17428,9 +17443,7 @@ export const api = {
       `${API_BASE}/local-backup/backups/${encodeURIComponent(filename)}/download`,
       { headers },
     );
-    if (!response.ok) {
-      throw new Error((await response.text()) || `Backup download failed with status ${response.status}`);
-    }
+    if (!response.ok) throw await backupDownloadRefusal(response);
     return response.blob();
   },
   restoreLocalBackup: (filename: string, calibrationReceipt?: string) =>
