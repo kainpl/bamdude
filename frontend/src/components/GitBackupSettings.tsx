@@ -36,6 +36,7 @@ import type {
   LocalBackupStatus,
   LocalBackupFile,
   LocalBackupPathCheck,
+  LocalBackupFailure,
 } from '../api/client';
 import { Card, CardContent, CardHeader } from './Card';
 import { Button } from './Button';
@@ -100,6 +101,25 @@ function StatusBadge({ status }: StatusBadgeProps) {
       {t(`backup.statusLabels.${status}`, { defaultValue: status.charAt(0).toUpperCase() + status.slice(1) })}
     </span>
   );
+}
+
+/**
+ * Why a local backup failed, in the interface language. A folder diagnosis says what is wrong with the folder in the
+ * path check's own words (and the toast names the folder); any other failure, and the diagnosis that knows no more
+ * than the error, wraps the error's own text. Without a failure (a server that did not say) the English message.
+ */
+function localBackupFailureText(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  failure: LocalBackupFailure | null | undefined,
+  fallback: string,
+  short = false,
+): string {
+  if (!failure) return fallback;
+  if (failure.code === 'backup_failed' || failure.code === 'error') {
+    return t('backup.scheduledLocalBackup.failed', { detail: failure.detail });
+  }
+  if (short) return t('backup.pathCheck.title', { path: failure.path ?? '' });
+  return t(`backup.pathCheck.${failure.code}`, { path: failure.path ?? '', defaultValue: fallback });
 }
 
 export function GitBackupSettings() {
@@ -1195,7 +1215,7 @@ function GitBackupSettingsContent() {
                     refetchLocalStatus();
                     showToast(t('common.saved'), 'success');
                   } catch (e) {
-                    showToast(e instanceof Error ? e.message : 'Failed', 'error');
+                    showToast(e instanceof Error ? e.message : t('common.unknownError'), 'error');
                   }
                 }}
               />
@@ -1216,7 +1236,7 @@ function GitBackupSettingsContent() {
                           await api.updateSettings({ local_backup_schedule: e.target.value });
                           refetchLocalStatus();
                         } catch (err) {
-                          showToast(err instanceof Error ? err.message : 'Failed', 'error');
+                          showToast(err instanceof Error ? err.message : t('common.unknownError'), 'error');
                         }
                       }}
                     >
@@ -1238,7 +1258,7 @@ function GitBackupSettingsContent() {
                             await api.updateSettings({ local_backup_time: e.target.value });
                             refetchLocalStatus();
                           } catch (err) {
-                            showToast(err instanceof Error ? err.message : 'Failed', 'error');
+                            showToast(err instanceof Error ? err.message : t('common.unknownError'), 'error');
                           }
                         }}
                         className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:outline-none focus:border-bambu-green"
@@ -1265,7 +1285,7 @@ function GitBackupSettingsContent() {
                           await api.updateSettings({ local_backup_retention: v });
                           refetchLocalStatus();
                         } catch (err) {
-                          showToast(err instanceof Error ? err.message : 'Failed', 'error');
+                          showToast(err instanceof Error ? err.message : t('common.unknownError'), 'error');
                         }
                       }}
                       className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:outline-none focus:border-bambu-green"
@@ -1288,7 +1308,7 @@ function GitBackupSettingsContent() {
                           refetchLocalBackups();
                           refetchLocalPathCheck();
                         } catch (err) {
-                          showToast(err instanceof Error ? err.message : 'Failed', 'error');
+                          showToast(err instanceof Error ? err.message : t('common.unknownError'), 'error');
                         }
                       }}
                       className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:outline-none focus:border-bambu-green"
@@ -1322,6 +1342,9 @@ function GitBackupSettingsContent() {
                                 {localBackupPathCheck.remedy}
                               </pre>
                             </>
+                          )}
+                          {localBackupPathCheck.detail && (
+                            <p className="mt-2 text-xs text-bambu-gray/70 break-words">{localBackupPathCheck.detail}</p>
                           )}
                         </div>
                       </div>
@@ -1363,7 +1386,7 @@ function GitBackupSettingsContent() {
                       {formatDateTime(localBackupStatus?.last_backup_at ?? null, timeFormat, dateFormat)}
                       {localBackupStatus?.last_status && (
                         <span className={`ml-2 text-xs ${localBackupStatus.last_status === 'success' ? 'text-status-ok' : 'text-status-error'}`}>
-                          ({localBackupStatus.last_status})
+                          ({t(`backup.scheduledLocalBackup.lastStatus.${localBackupStatus.last_status}`)})
                         </span>
                       )}
                     </div>
@@ -1371,7 +1394,12 @@ function GitBackupSettingsContent() {
                         failure, including the ones the path probe can't
                         predict — mid-run ENOSPC, a DB lock (#2544). */}
                     {localBackupStatus?.last_status === 'failed' && localBackupStatus.last_message && (
-                      <p className="text-xs text-status-error/80 mt-1 break-words">{localBackupStatus.last_message}</p>
+                      <p className="text-xs text-status-error/80 mt-1 break-words">
+                        {localBackupFailureText(t, localBackupStatus.last_failure, localBackupStatus.last_message)}
+                      </p>
+                    )}
+                    {localBackupStatus?.last_status === 'failed' && localBackupStatus.last_failure?.path && localBackupStatus.last_failure.code !== 'error' && (
+                      <p className="text-xs text-status-error/60 mt-1 break-words">{localBackupStatus.last_failure.detail}</p>
                     )}
                   </div>
                   <div>
@@ -1394,7 +1422,7 @@ function GitBackupSettingsContent() {
                   } else if (result.busy) {
                     showToast(t('backup.scheduledLocalBackup.busy'), 'warning');
                   } else {
-                    showToast(result.message, 'error');
+                    showToast(localBackupFailureText(t, result.failure, result.message, true), 'error');
                   }
                   refetchLocalStatus();
                   refetchLocalBackups();
@@ -1487,15 +1515,12 @@ function GitBackupSettingsContent() {
             const filename = scheduledDeleteFile;
             setScheduledDeleteFile(null);
             try {
-              const result = await api.deleteLocalBackup(filename);
-              if (result.success) {
-                showToast(result.message, 'success');
-                refetchLocalBackups();
-              } else {
-                showToast(result.message, 'error');
-              }
+              // A refusal is an error the server words in the system language.
+              await api.deleteLocalBackup(filename);
+              showToast(t('backup.scheduledLocalBackup.deleted'), 'success');
+              refetchLocalBackups();
             } catch (e) {
-              showToast(e instanceof Error ? e.message : 'Failed', 'error');
+              showToast(e instanceof Error ? e.message : t('common.unknownError'), 'error');
             }
           }}
           onCancel={() => setScheduledDeleteFile(null)}

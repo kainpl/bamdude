@@ -9044,6 +9044,8 @@ export interface LocalBackupStatus {
   last_backup_at: string | null;
   last_status: 'success' | 'failed' | null;
   last_message: string | null;
+  /** Why the last backup failed, for the card to say in its language; null after a success. */
+  last_failure?: LocalBackupFailure | null;
   next_run: string | null;
   timezone: string;        // IANA zone the HH:MM picker is interpreted in (#1602)
 }
@@ -9068,12 +9070,24 @@ export interface LocalBackupPathCheck {
   warning: string | null;
 }
 
+/**
+ * Why a local backup failed. `code` is a folder diagnosis (the path check's codes) or `backup_failed`; `detail` is
+ * the error's own text (translated by the server when it is one of BamDude's sentences); `path` names the folder
+ * when the folder was the reason.
+ */
+export interface LocalBackupFailure {
+  code: string;
+  detail: string;
+  path: string | null;
+}
+
 export interface LocalBackupRunResponse {
   success: boolean;
   message: string;
   filename?: string;
   /** Another backup or a restore held the backup lock: nothing ran. */
   busy?: boolean;
+  failure?: LocalBackupFailure;
 }
 
 export interface LocalBackupDeleteResponse {

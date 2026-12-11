@@ -257,6 +257,76 @@ describe('GitBackupSettings - Scheduled Local Backups', () => {
     expect(await screen.findByText('A backup or restore is already running. Try again once it has finished.')).toBeInTheDocument();
   });
 
+  // Audit 1.4.0 C53: the card says what went wrong in the interface language, never the server's English sentence.
+  it.each([
+    [{ code: 'sandboxed', detail: "[Errno 30] Read-only file system: '/mnt/nas'", path: '/mnt/nas' }, 'BamDude cannot write backups to /mnt/nas'],
+    [{ code: 'backup_failed', detail: 'Source directory changed while copying: /data/archive', path: null }, 'Backup failed: Source directory changed while copying: /data/archive'],
+  ])('says why Run Now failed by its code (%#)', async (failure, shown) => {
+    server.use(
+      http.post('/api/v1/local-backup/run', () =>
+        HttpResponse.json({ success: false, message: 'An English sentence of the server', failure })),
+    );
+    render(<GitBackupSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /Run backup now/ }));
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText('An English sentence of the server')).not.toBeInTheDocument();
+  });
+
+  it('says why the last backup failed by its code, with the error itself', async () => {
+    server.use(
+      http.get('/api/v1/local-backup/status', () => HttpResponse.json({
+        ...mockLocalBackupStatus,
+        last_backup_at: '2026-12-11T01:00:00+00:00',
+        last_status: 'failed',
+        last_message: 'An English sentence of the server',
+        last_failure: { code: 'no_space', detail: '[Errno 28] No space left on device', path: '/mnt/nas' },
+      })),
+    );
+    render(<GitBackupSettings />);
+    expect(await screen.findByText('The filesystem holding this directory is full.')).toBeInTheDocument();
+    expect(screen.getByText('[Errno 28] No space left on device')).toBeInTheDocument();
+    expect(screen.getByText('(failed)')).toBeInTheDocument();
+    expect(screen.queryByText('An English sentence of the server')).not.toBeInTheDocument();
+  });
+
+  it('names the last outcome in the interface language', async () => {
+    server.use(
+      http.get('/api/v1/local-backup/status', () => HttpResponse.json({
+        ...mockLocalBackupStatus, last_backup_at: '2026-12-11T01:00:00+00:00', last_status: 'success',
+      })),
+    );
+    render(<GitBackupSettings />);
+    expect(await screen.findByText('(succeeded)')).toBeInTheDocument();
+  });
+
+  it('shows the path check error itself under its explanation', async () => {
+    server.use(
+      http.get('/api/v1/local-backup/path-check', () => HttpResponse.json({
+        writable: false, path: '/mnt/nas', code: 'error', detail: '[Errno 5] Input/output error', remedy: null,
+        message: 'BamDude cannot write to /mnt/nas: [Errno 5] Input/output error',
+      })),
+    );
+    render(<GitBackupSettings />);
+    expect(await screen.findByText('[Errno 5] Input/output error')).toBeInTheDocument();
+  });
+
+  it('says a backup was deleted in the interface language, and a refused delete by its refusal', async () => {
+    let refuse = false;
+    server.use(
+      http.delete('/api/v1/local-backup/backups/:filename', () => refuse
+        ? HttpResponse.json({ detail: 'Backup not found' }, { status: 404 })
+        : HttpResponse.json({ success: true, message: 'An English sentence of the server' })),
+    );
+    render(<GitBackupSettings />);
+    for (const expected of ['Backup deleted', 'Backup not found']) {
+      fireEvent.click(await findByHint('Delete this backup'));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+      expect(await screen.findByText(expected)).toBeInTheDocument();
+      refuse = true;
+    }
+    expect(screen.queryByText('An English sentence of the server')).not.toBeInTheDocument();
+  });
+
   it('hides schedule controls when disabled', async () => {
     server.use(
       http.get('/api/v1/local-backup/status', () =>
