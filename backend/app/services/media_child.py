@@ -141,6 +141,10 @@ class _Watcher:
             self._read_stdout(process)
             self.returncode = process.wait()
             errors.join()
+            # Both readers are done: the pipes close here, not in the collector (a ResourceWarning each).
+            for stream in (process.stdout, process.stderr):
+                with contextlib.suppress(OSError):
+                    stream.close()
         finally:
             with _live_lock:
                 _live.discard(self)
