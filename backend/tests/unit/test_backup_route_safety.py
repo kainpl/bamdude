@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 import sqlite3
 import tempfile
 import threading
@@ -484,8 +485,15 @@ async def test_copy_failure_aborts_before_database_swap(tmp_path, monkeypatch):
     replace = AsyncMock()
     monkeypatch.setattr("backend.app.core.db_portable.import_sqlite_to_postgres", replace)
     session = AsyncMock()
+    from backend.app import i18n
+
+    # The card shows a failed restore's refusal: one the boundary words in the system language (audit 1.4.0 C53).
+    monkeypatch.setattr(i18n, "_current_language", "uk")
     response = await route.restore_backup(file=upload(tmp_path), db=session, _=None)
     assert response.status_code == 500
+    assert json.loads(response.body) == {
+        "detail": "Не вдалося відновити резервну копію. Подробиці – у журналі сервера."
+    }
     replace.assert_not_awaited()
     session.close.assert_not_awaited()
 
@@ -508,8 +516,6 @@ async def test_api_backup_and_restore_refuse_running_operation(tmp_path):
 async def test_a_failed_backup_download_is_refused_in_the_system_language(monkeypatch):
     """Audit 1.4.0 C53 review r1: the backup card shows the refusal's text, so the 500 is a ``detail`` the boundary
     translates, never an English ``message`` of its own."""
-    import json
-
     from backend.app import i18n
 
     async def broken(*_args, **_kwargs):

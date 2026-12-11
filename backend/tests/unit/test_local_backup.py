@@ -306,6 +306,24 @@ class TestDeleteBackup:
         result = service.delete_backup(str(tmp_path), "../important.zip")
         assert result["success"] is False
 
+    def test_a_refusal_names_its_reason(self, tmp_path, monkeypatch):
+        """The route refuses by the reason, never by the English message (audit 1.4.0 C53)."""
+        from pathlib import Path
+
+        service = LocalBackupService()
+        assert service.delete_backup(str(tmp_path), "../important.zip")["reason"] == "invalid_name"
+        assert service.delete_backup(str(tmp_path), "bamdude-backup-20260412-120000.zip")["reason"] == "not_found"
+        (tmp_path / "notes.txt").write_text("x")
+        assert service.delete_backup(str(tmp_path), "notes.txt")["reason"] == "invalid_file"
+        (tmp_path / "bamdude-backup-20260412-120000.zip").write_text("data")
+
+        def locked(self, *args, **kwargs):
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(Path, "unlink", locked)
+        refused = service.delete_backup(str(tmp_path), "bamdude-backup-20260412-120000.zip")
+        assert (refused["reason"], refused["error"]) == ("unlink_failed", "[Errno 13] Permission denied")
+
 
 class TestListBackups:
     """Tests for backup listing."""
@@ -436,6 +454,10 @@ class TestRunBackupDiagnosis:
         assert "ProtectSystem=strict" in result["message"]
         assert service._last_status == "failed"
         assert service._last_message == result["message"]
+        # The card says it in its language by the code (audit 1.4.0 C53): the run's answer and the status alike.
+        failure = {"code": "sandboxed", "detail": result["diagnosis"]["detail"], "path": str(backup_dir)}
+        assert result["failure"] == failure
+        assert service.get_status()["last_failure"] == failure
 
     @pytest.mark.asyncio
     async def test_an_error_about_something_else_is_not_blamed_on_the_path(self, tmp_path, monkeypatch):
@@ -458,6 +480,26 @@ class TestRunBackupDiagnosis:
         assert result["success"] is False
         assert "diagnosis" not in result
         assert result["message"].startswith("Backup failed:")
+        detail = str(OSError(errno.EACCES, "Permission denied", str(tmp_path / "elsewhere" / ".mfa_encryption_key")))
+        assert result["failure"] == {"code": "backup_failed", "detail": detail, "path": None}
+        assert service.get_status()["last_failure"] == result["failure"]
+
+    @pytest.mark.asyncio
+    async def test_a_backup_that_works_forgets_why_the_last_one_failed(self, tmp_path, monkeypatch):
+        from backend.app.services.local_backup import LocalBackupService
+
+        service = LocalBackupService()
+        service._last_failure = {"code": "backup_failed", "detail": "earlier", "path": None}
+        name = "bamdude-backup-20261211-030000.zip"
+
+        async def create_backup_zip(output_path=None):
+            (output_path / name).write_bytes(b"zip")
+            return output_path / name, name
+
+        monkeypatch.setattr("backend.app.api.routes.settings.create_backup_zip", create_backup_zip)
+        result = await service.run_backup({"path": str(tmp_path), "retention": 5})
+        assert result["success"] is True and "failure" not in result
+        assert service.get_status()["last_failure"] is None
 
     @pytest.mark.asyncio
     async def test_a_run_while_one_runs_is_busy(self, tmp_path, monkeypatch):
@@ -969,6 +1011,70 @@ class TestTheBackupFolderIsTouchedOffTheLoop:
         monkeypatch.setattr(asyncio, "to_thread", pool)
         assert await routes.check_path(_=None) == {"ok": True, "path": str(tmp_path)}
         assert len(threads) == 1 and threads[0].name == "local-backup-folder"
+
+    @pytest.mark.asyncio
+    async def test_a_failure_detail_is_translated_at_the_boundary(self, routes, monkeypatch):
+        """Audit 1.4.0 C53: the backup card shows why a backup failed. One of our own sentences (the strict copy's)
+        goes out in the system language, by the same catalog as a refusal; an OS error's text as it is."""
+        from types import SimpleNamespace
+
+        from backend.app import i18n
+        from backend.app.services.local_backup import local_backup_service
+
+        ours = {
+            "code": "backup_failed",
+            "detail": "Source directory changed while copying: /data/archive",
+            "path": None,
+        }
+        os_error = {"code": "sandboxed", "detail": "[Errno 30] Read-only file system: '/mnt/nas'", "path": "/mnt/nas"}
+        monkeypatch.setattr(i18n, "_current_language", "uk")
+        monkeypatch.setattr(local_backup_service, "_last_failure", ours)
+        status = await routes.get_status(current_user=SimpleNamespace(is_admin=True))
+        assert status["last_failure"] == {**ours, "detail": "Тека-джерело змінилася під час копіювання: /data/archive"}
+        assert local_backup_service.get_status()["last_failure"] == ours  # what is kept stays English
+        monkeypatch.setattr(local_backup_service, "_last_failure", os_error)
+        assert (await routes.get_status(current_user=SimpleNamespace(is_admin=True)))["last_failure"] == os_error
+        # A non-admin view carries no reason at all: it names the folder (G01 A).
+        assert "last_failure" not in await routes.get_status(current_user=SimpleNamespace(is_admin=False))
+
+        run = AsyncMock(return_value={"success": False, "message": "Backup failed: x", "failure": ours})
+        monkeypatch.setattr(local_backup_service, "run_backup", run)
+        answered = await routes.trigger_backup(_=None)
+        assert answered["failure"]["detail"] == "Тека-джерело змінилася під час копіювання: /data/archive"
+        assert answered["message"] == "Backup failed: x"
+
+    @pytest.mark.asyncio
+    async def test_a_refused_delete_is_raised_for_the_boundary(self, routes, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        from fastapi import HTTPException
+
+        refused = {}
+        for filename in ("bamdude-backup-20200101-000000.zip", "..%2Fsecret.zip", "notes.txt"):
+            with pytest.raises(HTTPException) as caught:
+                await routes.delete_backup(filename=filename, _=None)
+            refused[filename] = (caught.value.status_code, caught.value.detail)
+        (tmp_path / "notes.txt").write_text("x")
+        with pytest.raises(HTTPException) as caught:
+            await routes.delete_backup(filename="notes.txt", _=None)
+        refused["notes.txt (there)"] = (caught.value.status_code, caught.value.detail)
+
+        def locked(self, *args, **kwargs):
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(Path, "unlink", locked)
+        with pytest.raises(HTTPException) as caught:
+            await routes.delete_backup(filename=self.NAME, _=None)
+        assert refused == {
+            "bamdude-backup-20200101-000000.zip": (404, "Backup not found"),
+            "..%2Fsecret.zip": (400, "Not a backup file"),
+            "notes.txt": (404, "Backup not found"),
+            "notes.txt (there)": (400, "Not a backup file"),
+        }
+        assert (caught.value.status_code, caught.value.detail) == (
+            500,
+            "Could not delete the backup: [Errno 13] Permission denied",
+        )
 
     @pytest.mark.asyncio
     async def test_a_download_of_a_backup_not_there_is_refused_as_not_found(self, routes):

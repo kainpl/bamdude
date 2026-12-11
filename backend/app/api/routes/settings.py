@@ -2041,10 +2041,7 @@ async def _restore_backup(
             )
         except Exception:
             logger.exception("Restore failed; restart BamDude before resuming work")
-            return JSONResponse(
-                status_code=500,
-                content={"success": False, "message": "Restore failed. Check server logs for details."},
-            )
+            return json_error(500, "Restore failed. Check server logs for details.")
 
 
 @router.post("/optimize-db")

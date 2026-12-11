@@ -8,12 +8,22 @@ from pydantic import BaseModel
 
 from backend.app.core.auth import RequireAdmin, RequirePermission
 from backend.app.core.permissions import Permission
+from backend.app.i18n import current_language
+from backend.app.i18n.api_errors import translate_sentence
 from backend.app.models.user import User
 from backend.app.services.local_backup import folder_work, local_backup_service
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/local-backup", tags=["local-backup"])
+
+
+def _in_the_system_language(failure: dict | None) -> dict | None:
+    """A backup failure as the card shows it: its ``detail`` — an error's own text — is translated when it is one of
+    our sentences (the strict copy's, say); an OS error's text goes out as it is. At the boundary, like a refusal."""
+    if not failure or not failure.get("detail"):
+        return failure
+    return {**failure, "detail": translate_sentence(failure["detail"], current_language())}
 
 
 class RestoreConfirmation(BaseModel):
@@ -40,6 +50,7 @@ async def get_status(
         }
     return {
         **status,
+        "last_failure": _in_the_system_language(status.get("last_failure")),
         "enabled": settings["enabled"],
         "schedule": settings["schedule"],
         "time": settings["time"],
@@ -78,7 +89,10 @@ async def trigger_backup(
     _: User | None = RequirePermission(Permission.SETTINGS_BACKUP),
 ):
     """Trigger a local backup immediately."""
-    return await local_backup_service.run_backup()
+    result = await local_backup_service.run_backup()
+    if "failure" in result:
+        result = {**result, "failure": _in_the_system_language(result["failure"])}
+    return result
 
 
 @router.get("/backups", dependencies=[RequireAdmin()])
@@ -164,6 +178,14 @@ async def delete_backup(
     filename: str = Path(..., description="Backup filename to delete"),
     _: User | None = RequirePermission(Permission.SETTINGS_BACKUP),
 ):
-    """Delete a specific backup file."""
+    """Delete a specific backup file. A refusal is raised, so the card shows it in the system language."""
     settings = await local_backup_service._load_settings()
-    return await folder_work(local_backup_service.delete_backup, settings["path"], filename)
+    result = await folder_work(local_backup_service.delete_backup, settings["path"], filename)
+    reason = result.get("reason")
+    if reason == "not_found":
+        raise HTTPException(404, "Backup not found")
+    if reason in ("invalid_name", "invalid_file"):
+        raise HTTPException(400, "Not a backup file")
+    if reason == "unlink_failed":
+        raise HTTPException(500, f"Could not delete the backup: {result['error']}")
+    return result

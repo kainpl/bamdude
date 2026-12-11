@@ -135,6 +135,18 @@ async def folder_work(work, *args, **kwargs):
     return await _start_folder_work(work, *args, **kwargs)
 
 
+# The failure code of a backup that failed for any reason but its folder (whose diagnosis codes are
+# ``backup_path``'s, the ones the path check answers with).
+BACKUP_FAILED = "backup_failed"
+
+
+def _failure(code: str, detail: str, path: str | None = None) -> dict:
+    """Why a local backup failed, for the backup card to say in its language: a ``code`` it translates (a folder
+    diagnosis, or ``BACKUP_FAILED``), the error's own ``detail`` and the folder's ``path`` when the folder was the
+    reason. ``message`` beside it stays the English sentence the log and API clients read."""
+    return {"code": code, "detail": detail, "path": path}
+
+
 def _retrieve(future: asyncio.Future) -> None:
     if not future.cancelled():
         future.exception()  # an error nobody waited for is not "never retrieved"
@@ -150,14 +162,15 @@ class LocalBackupService:
         self._last_backup_at: str | None = None
         self._last_status: str | None = None
         self._last_message: str | None = None
+        # Why the last backup failed, for the card to say in its language: see ``_failure``.
+        self._last_failure: dict | None = None
         self._next_run: datetime | None = None
         # The (schedule, time, folder) _next_run was worked out for: a change re-plans it.
         self._planned_for: tuple[str, str, str] | None = None
         # Plans started so far: of plans that overlap, the one started last stands.
         self._plans_started = 0
-        # The folder listing under way, per path setting: the backup card asks every 30 s, and a share that does
-        # not answer must not gather a stuck thread per ask.
-        # The folder reads under way, by (what, folder): see ``_shared_folder_read``.
+        # The folder reads under way, by (what, folder): the backup card lists every 30 s and probes whenever it
+        # opens, and a share that does not answer must not gather a stuck thread per ask (``_shared_folder_read``).
         self._folder_reads: dict[tuple[str, str], asyncio.Future] = {}
 
     async def start_scheduler(self):
@@ -380,11 +393,13 @@ class LocalBackupService:
                 if not _error_is_about(e, backup_dir):
                     raise
                 diagnosis = classify_backup_dir_error(e, backup_dir)
+                failure = _failure(diagnosis["code"], diagnosis["detail"], diagnosis["path"])
                 self._last_backup_at = datetime.now(timezone.utc).isoformat()
                 self._last_status = "failed"
                 self._last_message = diagnosis["message"]
+                self._last_failure = failure
                 logger.error("Local backup failed: %s (%s)", diagnosis["message"], diagnosis["detail"])
-                return {"success": False, "message": diagnosis["message"], "diagnosis": diagnosis}
+                return {"success": False, "message": diagnosis["message"], "diagnosis": diagnosis, "failure": failure}
 
             retention = max(1, settings["retention"])
             await folder_work(self._prune_backups, backup_dir, retention)
@@ -392,6 +407,7 @@ class LocalBackupService:
             self._last_backup_at = datetime.now(timezone.utc).isoformat()
             self._last_status = "success"
             self._last_message = filename
+            self._last_failure = None
             logger.info("Local backup created: %s", zip_path)
             # A new backup file moves the next run, a Run Now one too (upstream #3810).
             if settings.get("enabled"):
@@ -401,11 +417,13 @@ class LocalBackupService:
         except BackupBusyError:
             return {"success": False, "message": "A backup or restore is already running", "busy": True}
         except Exception as e:
+            failure = _failure(BACKUP_FAILED, str(e))
             self._last_backup_at = datetime.now(timezone.utc).isoformat()
             self._last_status = "failed"
             self._last_message = str(e)
+            self._last_failure = failure
             logger.error("Local backup failed: %s", e, exc_info=True)
-            return {"success": False, "message": f"Backup failed: {e}"}
+            return {"success": False, "message": f"Backup failed: {e}", "failure": failure}
         finally:
             self._running = False
 
@@ -447,6 +465,7 @@ class LocalBackupService:
             "last_backup_at": self._last_backup_at,
             "last_status": self._last_status,
             "last_message": self._last_message,
+            "last_failure": self._last_failure,
             "next_run": self._next_run.isoformat() if self._next_run else None,
         }
 
@@ -509,9 +528,10 @@ class LocalBackupService:
         return await self._shared_folder_read("probe", path_setting, self.check_path)
 
     def delete_backup(self, path_setting: str, filename: str) -> dict:
-        """Delete a specific backup file. Returns {success, message}."""
+        """Delete a specific backup file. Returns {success, message}; a refusal also names its ``reason``
+        (``invalid_name``, ``not_found``, ``invalid_file``, ``unlink_failed``) for the route to refuse by."""
         if "/" in filename or "\\" in filename or ".." in filename:
-            return {"success": False, "message": "Invalid filename"}
+            return {"success": False, "message": "Invalid filename", "reason": "invalid_name"}
 
         backup_dir = self._resolve_backup_dir(path_setting)
         target = (
@@ -519,15 +539,15 @@ class LocalBackupService:
         )  # SEC-PATH-OK: filename is rejected for / \ .. and target.name re-checked against _is_backup_filename just above
 
         if not target.exists():
-            return {"success": False, "message": "Backup not found"}
+            return {"success": False, "message": "Backup not found", "reason": "not_found"}
         if not _is_backup_filename(target.name):
-            return {"success": False, "message": "Invalid backup file"}
+            return {"success": False, "message": "Invalid backup file", "reason": "invalid_file"}
 
         try:
             target.unlink()
             return {"success": True, "message": "Backup deleted"}
         except OSError as e:
-            return {"success": False, "message": f"Could not delete: {e}"}
+            return {"success": False, "message": f"Could not delete: {e}", "reason": "unlink_failed", "error": str(e)}
 
 
 local_backup_service = LocalBackupService()
