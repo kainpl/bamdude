@@ -5,7 +5,7 @@
 // The panel mirrors the probe's latest report, so a rule a hot update removed
 // is gone from the ruler too.
 
-import { COMMON, PRESETS, SCALES, commonEntryFor, savedScale } from '/__lab/lib/sizes.mjs';
+import { COMMON, PRESETS, commonEntryFor } from '/__lab/lib/sizes.mjs';
 import { thresholdsFromCondition } from '/__lab/lib/media.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -35,15 +35,14 @@ const clampInt = (value, lo, hi, fallback) => {
 const state = {
   width: clampInt(params.get('width') ?? saved.width, MIN, MAX_W, 390),
   height: clampInt(params.get('height') ?? saved.height, MIN, MAX_H, 844),
-  /** 'fit' or one of SCALES */
-  scale: savedScale(saved),
+  fit: saved.fit ?? true,
   hidden: Boolean(saved.hidden),
   speed: [50, 100, 200, 400].includes(saved.speed) ? saved.speed : 100,
 };
 const save = () =>
   localStorage.setItem(
     STORE,
-    JSON.stringify({ width: state.width, height: state.height, scale: state.scale, hidden: state.hidden, speed: state.speed }),
+    JSON.stringify({ width: state.width, height: state.height, fit: state.fit, hidden: state.hidden, speed: state.speed }),
   );
 // Taken once: from here on the size is this window's own.
 if (params.has('width') || params.has('height')) {
@@ -61,17 +60,13 @@ let sweep = null;
 
 // ---- size and scale ---------------------------------------------------------
 
-/** The scale at which the frame fits this window, never above 100 %. */
-function fitScale() {
+function currentScale() {
+  if (dragScale) return dragScale;
+  if (!state.fit) return 1;
   const stage = $('stage');
   // The stage's padding and the resize handles that stick out of the frame.
   const room = 42;
   return Math.min(1, (stage.clientWidth - room) / state.width, (stage.clientHeight - room) / state.height);
-}
-
-function currentScale() {
-  if (dragScale) return dragScale;
-  return state.scale === 'fit' ? fitScale() : state.scale;
 }
 
 // ⚠️ At a screen scale of 125 % or 150 % a frame 767 CSS px wide cannot sit on
@@ -98,7 +93,8 @@ function layout() {
   box.style.height = `${state.height * scale}px`;
   $('width').value = state.width;
   $('height').value = state.height;
-  renderScale(scale);
+  $('fit').checked = state.fit;
+  $('scale').textContent = `${Math.round(scale * 100)} %`;
   document.title = `Viewport Lab · ${state.width}×${state.height}`;
   for (const button of $('presets').children) {
     const { width, height } = button.dataset;
@@ -114,14 +110,6 @@ function layout() {
   renderRuler('height');
   renderPicked();
   renderActual();
-}
-
-// Fit names the scale it comes to, chosen or not (while dragging, the one held).
-function renderScale(scale) {
-  const select = $('scale');
-  const fit = state.scale === 'fit' ? scale : fitScale();
-  select.options[0].textContent = `Fit · ${Math.round(fit * 100)} %`;
-  select.value = String(state.scale);
 }
 
 // A size of its own (typed, dragged, swept) shows the list's placeholder.
@@ -400,16 +388,11 @@ $('rotate').addEventListener('click', () => {
   stopSweep();
   setSize(state.height, state.width);
 });
-{
-  const select = $('scale');
-  select.append(new Option('Fit', 'fit'));
-  for (const scale of SCALES) select.append(new Option(`${Math.round(scale * 100)} %`, String(scale)));
-  select.addEventListener('change', () => {
-    state.scale = select.value === 'fit' ? 'fit' : Number(select.value);
-    save();
-    layout();
-  });
-}
+$('fit').addEventListener('change', (e) => {
+  state.fit = e.target.checked;
+  save();
+  layout();
+});
 $('reload').addEventListener('click', () => frame.contentWindow?.location.reload());
 $('hide').addEventListener('click', () => setHidden(true));
 $('show').addEventListener('click', () => setHidden(false));

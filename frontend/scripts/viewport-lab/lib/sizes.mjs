@@ -46,13 +46,3 @@ export function commonEntryFor(width, height) {
     null
   );
 }
-
-// How big the panel draws the frame. The page inside keeps its size at any scale.
-export const SCALES = [1, 0.75, 2 / 3, 0.5, 1 / 3, 0.25];
-
-/** The saved scale: 'fit' or one of SCALES; an older save's `fit: false` was 100 %. */
-export function savedScale(saved) {
-  if (SCALES.includes(saved.scale)) return saved.scale;
-  if (saved.scale === undefined && saved.fit === false) return 1;
-  return 'fit';
-}

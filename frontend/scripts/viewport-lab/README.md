@@ -23,12 +23,9 @@ Pass options after `--`: `npm run viewport-lab -- --target http://localhost:8000
 ## What it does
 
 - **Sizes.** Presets, a list of common phone, tablet and desktop sizes, any
-  width × height, rotate. Drag the frame's right or bottom edge, or its
-  corner, to resize.
-- **Scale.** How big the frame is drawn: **Fit** scales a frame larger than
-  the window down to fit it (the list shows the percentage it came to), or a
-  fixed 100, 75, 67, 50, 33 or 25 %, where a frame larger than the window
-  scrolls. The page inside keeps its size at any scale.
+  width × height, rotate. **Fit** scales a frame larger than the window down
+  to fit it (the percentage is shown); off, the frame is 100 % and the stage
+  scrolls. Drag the frame's right or bottom edge, or its corner, to resize.
 - **Thresholds.** The ruler shows every width at which the app changes, read
   from the running app: each `@media` condition in its styles and each query
   its code gives `matchMedia` (hooks like `useIsMobile`). Nothing is listed in
