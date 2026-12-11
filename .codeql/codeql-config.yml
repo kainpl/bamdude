@@ -75,6 +75,14 @@ query-filters:
   - exclude:
       id: py/catch-base-exception
 
+  # Incomplete URL substring sanitization: test assertions that
+  # a mocked HTTP client, a log line or an error message named the
+  # right host (e.g. `"gitea.example.com" in result["message"]`),
+  # and bambu_cloud.py looking for Cloudflare's challenge page in a
+  # response body. None of them decides where a request goes.
+  - exclude:
+      id: py/incomplete-url-substring-sanitization
+
   # ── JavaScript Accepted Risk ─────────────────────────────────
 
   # XSS through DOM: False positives —
