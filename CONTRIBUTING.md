@@ -179,7 +179,12 @@ docstring** — it names the rule and the fix. Don't loosen a guard to get green
   `useTranslation()` from `react-i18next`. `npm run i18n:check` fails CI on a
   key missing from either file, a placeholder mismatch, or a plural-form
   mismatch (Ukrainian has four plural categories — `_one`/`_few`/`_many`/`_other`
-  — where English has two).
+  — where English has two). It also fails on English written straight into a
+  `.tsx` — JSX text, a shown prop (`title`, `placeholder`, `aria-label`, `alt`,
+  `label`, `data-hint`, a modal's `message`) or a `showToast()` message: take it
+  from `t()`. A brand or product name passes as it is; anything else that must
+  stay verbatim goes into `HARDCODED_ALLOWED` in
+  `frontend/scripts/check-i18n-parity.mjs`, by exact value.
 - **Backend:** JSON pairs in `backend/app/data/` — `telegram_ui_{en,uk}.json`,
   `notification_templates_{en,uk}.json`, `maintenance_types_{en,uk}.json`,
   `measurements_{en,uk}.json`, `pause_reasons_{en,uk}.json`. Looked up with
