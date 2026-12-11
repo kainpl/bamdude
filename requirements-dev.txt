@@ -40,6 +40,7 @@ setuptools>=84.1.0
 pre-commit>=4.0.0
 # Transitive of pre-commit -> virtualenv: virtualenv before 21.14.10 and
 # filelock before 4.2.1 carry the advisories pip-audit flags on 21.7.0 / 3.32.0
-# (wheel seeding, activation-script quoting; lock-file modes and paths).
+# (wheel seeding, activation-script quoting; lock-file modes and paths), and
+# filelock 4.2.x 30 more (OSV, 2026-12-12), none in 4.3.0.
 virtualenv>=21.14.10
-filelock>=4.2.1
+filelock>=4.3.0
