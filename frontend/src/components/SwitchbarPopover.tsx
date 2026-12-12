@@ -7,6 +7,7 @@ import type { SmartPlug } from '../api/client';
 import { ConfirmModal } from './ConfirmModal';
 import { ZigbeeStatusBadge } from './zigbee/ZigbeeStatusBadge';
 import { useAuth } from '../contexts/AuthContext';
+import { refusedBy } from '../utils/refusedControl';
 
 interface SwitchbarPopoverProps {
   onClose: () => void;
@@ -122,25 +123,27 @@ function SwitchItem({ plug, onPinnedChange }: { plug: SmartPlug; onPinnedChange?
           <div className="flex gap-1">
             <button
               onClick={() => setConfirmAction('on')}
-              disabled={!isReachable || isPending || !canControl}
+              disabled={!isReachable || isPending}
               className={`p-1.5 rounded transition-colors ${
                 isOn
                   ? 'bg-bambu-green text-white'
                   : 'bg-bambu-dark text-bambu-gray hover:text-white'
-              } disabled:opacity-50 disabled:cursor-not-allowed`}
-              aria-label={t('smartPlugs.turnOn')} data-hint={canControl ? t('smartPlugs.turnOn') : t('smartPlugs.permission.noControl')}
+              } disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:cursor-not-allowed`}
+              aria-label={t('smartPlugs.turnOn')} data-hint={t('smartPlugs.turnOn')}
+              {...refusedBy(canControl ? null : t('smartPlugs.permission.noControl'))}
             >
               {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Power className="w-4 h-4" />}
             </button>
             <button
               onClick={() => setConfirmAction('off')}
-              disabled={!isReachable || isPending || !canControl}
+              disabled={!isReachable || isPending}
               className={`p-1.5 rounded transition-colors ${
                 !isOn && isReachable
                   ? 'bg-bambu-dark-tertiary text-white'
                   : 'bg-bambu-dark text-bambu-gray hover:text-white'
-              } disabled:opacity-50 disabled:cursor-not-allowed`}
-              aria-label={t('smartPlugs.turnOff')} data-hint={canControl ? t('smartPlugs.turnOff') : t('smartPlugs.permission.noControl')}
+              } disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:cursor-not-allowed`}
+              aria-label={t('smartPlugs.turnOff')} data-hint={t('smartPlugs.turnOff')}
+              {...refusedBy(canControl ? null : t('smartPlugs.permission.noControl'))}
             >
               {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <PowerOff className="w-4 h-4" />}
             </button>

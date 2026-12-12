@@ -15,6 +15,7 @@ import { AddSmartPlugModal } from '../../components/AddSmartPlugModal';
 import { ConfirmModal } from '../../components/ConfirmModal';
 import { useToast } from '../../contexts/ToastContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { refusedBy } from '../../utils/refusedControl';
 import { useState } from 'react';
 import { summarizePlugEnergy } from '../../utils/plugEnergySummary';
 import { useSettingsDraft } from './settingsDraftContext';
@@ -128,8 +129,9 @@ export function PlugsPage() {
                     size="sm"
                     className="whitespace-nowrap"
                     onClick={() => setShowBulkPlugConfirm('on')}
-                    disabled={bulkPlugActionMutation.isPending || !canControl}
-                    data-hint={canControl ? t('settings.turnAllPlugsOn') : t('smartPlugs.permission.noControl')}
+                    disabled={bulkPlugActionMutation.isPending}
+                    data-hint={t('settings.turnAllPlugsOn')}
+                    {...refusedBy(canControl ? null : t('smartPlugs.permission.noControl'))}
                   >
                     {bulkPlugActionMutation.isPending ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -143,8 +145,9 @@ export function PlugsPage() {
                     size="sm"
                     className="whitespace-nowrap"
                     onClick={() => setShowBulkPlugConfirm('off')}
-                    disabled={bulkPlugActionMutation.isPending || !canControl}
-                    data-hint={canControl ? t('settings.turnAllPlugsOff') : t('smartPlugs.permission.noControl')}
+                    disabled={bulkPlugActionMutation.isPending}
+                    data-hint={t('settings.turnAllPlugsOff')}
+                    {...refusedBy(canControl ? null : t('smartPlugs.permission.noControl'))}
                   >
                     {bulkPlugActionMutation.isPending ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -161,8 +164,7 @@ export function PlugsPage() {
                   setEditingPlug(null);
                   setShowPlugModal(true);
                 }}
-                disabled={!canCreate}
-                data-hint={canCreate ? undefined : t('smartPlugs.permission.noCreate')}
+                {...refusedBy(canCreate ? null : t('smartPlugs.permission.noCreate'))}
               >
                 <Plus className="w-4 h-4" />
                 {t('settings.addSmartPlug')}
@@ -318,8 +320,7 @@ export function PlugsPage() {
                           setEditingPlug(null);
                           setShowPlugModal(true);
                         }}
-                        disabled={!canCreate}
-                        data-hint={canCreate ? undefined : t('smartPlugs.permission.noCreate')}
+                        {...refusedBy(canCreate ? null : t('smartPlugs.permission.noCreate'))}
                       >
                         <Plus className="w-4 h-4" />
                         {t('settings.addFirstSmartPlug')}

@@ -38,6 +38,7 @@ vi.mock('../../contexts/AuthContext', async (importOriginal) => {
 });
 
 import { render, getByHint, queryAllByHint } from '../utils';
+import { expectRefused } from '../helpers/refusedControl';
 import { SmartPlugCard } from '../../components/SmartPlugCard';
 import { SwitchbarPopover } from '../../components/SwitchbarPopover';
 import { PlugsPage } from '../../pages/settings/PlugsPage';
@@ -120,8 +121,7 @@ describe('SmartPlugCard permissions', () => {
     const off = await screen.findByRole('button', { name: 'Off' });
     const on = screen.getByRole('button', { name: 'On' });
     for (const button of [on, off]) {
-      expect(button).toBeDisabled();
-      expect(button).toHaveAttribute('data-hint', NO_CONTROL);
+      expectRefused(button, NO_CONTROL);
       expect(button).not.toHaveAttribute('title');
       await user.click(button);
     }
@@ -146,9 +146,10 @@ describe('SmartPlugCard permissions', () => {
     const fieldset = toggles[0].closest('fieldset') as HTMLFieldSetElement;
     expect(fieldset).toBeDisabled();
     expect(fieldset).toHaveAttribute('data-hint', NO_UPDATE);
+    expect(fieldset).toHaveAccessibleDescription(NO_UPDATE);
     const edit = screen.getByRole('button', { name: 'Edit' });
-    expect(edit).toBeDisabled();
-    expect(edit).toHaveAttribute('data-hint', NO_UPDATE);
+    expectRefused(edit, NO_UPDATE);
+    await user.click(edit);
     // Delete is its own permission and stays available.
     expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
     expect(update).not.toHaveBeenCalled();
@@ -160,7 +161,7 @@ describe('SmartPlugCard permissions', () => {
     await renderCard();
 
     const del = getByHint(NO_DELETE);
-    expect(del).toBeDisabled();
+    expectRefused(del, NO_DELETE);
     expect(del).toHaveAccessibleName('Delete');
     await user.click(del);
     expect(screen.queryByText(/are you sure/i)).not.toBeInTheDocument();
@@ -185,7 +186,7 @@ describe('SwitchbarPopover permissions', () => {
       return found;
     });
     for (const button of buttons) {
-      expect(button).toBeDisabled();
+      expectRefused(button, NO_CONTROL);
       await user.click(button);
     }
     expect(control).not.toHaveBeenCalled();
@@ -229,13 +230,11 @@ describe('Settings › Smart Plugs buttons', () => {
 
     for (const name of ['All On', 'All Off']) {
       const button = screen.getByRole('button', { name });
-      expect(button).toBeDisabled();
-      expect(button).toHaveAttribute('data-hint', NO_CONTROL);
+      expectRefused(button, NO_CONTROL);
       await user.click(button);
     }
     const add = screen.getByRole('button', { name: 'Add Smart Plug' });
-    expect(add).toBeDisabled();
-    expect(add).toHaveAttribute('data-hint', NO_CREATE);
+    expectRefused(add, NO_CREATE);
     await user.click(add);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(control).not.toHaveBeenCalled();
@@ -247,8 +246,7 @@ describe('Settings › Smart Plugs buttons', () => {
     renderPlugsPage();
 
     const add = await screen.findByRole('button', { name: 'Add Your First Smart Plug' });
-    expect(add).toBeDisabled();
-    expect(add).toHaveAttribute('data-hint', NO_CREATE);
+    expectRefused(add, NO_CREATE);
   });
 
   it('offers them with the permissions', async () => {

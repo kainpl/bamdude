@@ -41,6 +41,7 @@ vi.mock('../../contexts/AuthContext', async (importOriginal) => {
 });
 
 import { render } from '../utils';
+import { expectRefused } from '../helpers/refusedControl';
 import { PrintersPage } from '../../pages/PrintersPage';
 
 const NO_CONTROL = 'You do not have permission to control smart plugs';
@@ -127,7 +128,7 @@ afterEach(() => {
   localStorage.removeItem('hideDisconnectedPrinters');
 });
 
-const autoOffToggle = () => screen.findByRole('button', { name: /auto power-off after print|permission to change smart plugs/i });
+const autoOffToggle = () => screen.findByRole('button', { name: 'Auto power-off after print' });
 
 describe('the auto-off toggle on a printer card', () => {
   it('follows smart_plugs:update — a control-only user is refused', async () => {
@@ -136,9 +137,9 @@ describe('the auto-off toggle on a printer card', () => {
     const user = userEvent.setup();
     render(<PrintersPage />);
 
+    // Its name stays the toggle's; the refusal is its description and hint.
     const toggle = await autoOffToggle();
-    expect(toggle).toBeDisabled();
-    expect(toggle).toHaveAttribute('data-hint', NO_UPDATE);
+    expectRefused(toggle, NO_UPDATE);
     await user.click(toggle);
     expect(update).not.toHaveBeenCalled();
   });
@@ -157,6 +158,21 @@ describe('the auto-off toggle on a printer card', () => {
   });
 });
 
+describe('the plug On / Off on a printer card', () => {
+  it('are refused without smart_plugs:control – focusable, saying why – and send nothing', async () => {
+    serve();
+    const user = userEvent.setup();
+    render(<PrintersPage />);
+
+    // The plug reads ON, so Off is the one its state would offer.
+    const off = await screen.findByRole('button', { name: 'Off' });
+    expectRefused(off, NO_CONTROL);
+    await user.click(off);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(control).not.toHaveBeenCalled();
+  });
+});
+
 describe('the Home Assistant entity buttons on a printer card', () => {
   it('are disabled without smart_plugs:control and send nothing', async () => {
     serve();
@@ -164,8 +180,7 @@ describe('the Home Assistant entity buttons on a printer card', () => {
     render(<PrintersPage />);
 
     const button = await screen.findByRole('button', { name: /Lights/ });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAttribute('data-hint', NO_CONTROL);
+    expectRefused(button, NO_CONTROL);
     await user.click(button);
     expect(control).not.toHaveBeenCalled();
   });
@@ -200,8 +215,7 @@ describe('the power-on menu for hidden offline printers', () => {
     render(<PrintersPage />);
 
     const menu = await openActions(user);
-    expect(menu).toBeDisabled();
-    expect(menu).toHaveAttribute('data-hint', NO_CONTROL);
+    expectRefused(menu, NO_CONTROL);
     await user.click(menu);
     expect(menu).toHaveAttribute('aria-expanded', 'false');
   });

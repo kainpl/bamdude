@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { NumberInput } from './NumberInput';
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import { Plug, Power, PowerOff, Loader2, Trash2, Settings2, Thermometer, Clock, Wifi, WifiOff, Edit2, Bell, Calendar, LayoutGrid, ExternalLink, Home, Radio, Eye, Globe, SlidersHorizontal, AlertTriangle } from 'lucide-react';
@@ -10,6 +10,7 @@ import { Button } from './Button';
 import { ConfirmModal } from './ConfirmModal';
 import { DeviceReportingModal } from './zigbee/DeviceReportingModal';
 import { useAuth } from '../contexts/AuthContext';
+import { refusedBy } from '../utils/refusedControl';
 
 // What temperature-based auto-off can wait for (upstream #3464), in display order.
 const TEMP_SOURCES: { value: SmartPlugTempSource; labelKey: string; descriptionKey: string }[] = [
@@ -35,6 +36,7 @@ export function SmartPlugCard({ plug, onEdit }: SmartPlugCardProps) {
   const canControl = hasPermission('smart_plugs:control');
   const canUpdate = hasPermission('smart_plugs:update');
   const canDelete = hasPermission('smart_plugs:delete');
+  const noUpdateId = useId();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [configuring, setConfiguring] = useState(false);
   const [showPowerOnConfirm, setShowPowerOnConfirm] = useState(false);
@@ -216,20 +218,20 @@ export function SmartPlugCard({ plug, onEdit }: SmartPlugCardProps) {
                 <button
                   type="button"
                   onClick={() => onEdit(plug)}
-                  disabled={!canUpdate}
-                  data-hint={canUpdate ? t('smartPlugs.edit') : t('smartPlugs.permission.noUpdate')}
+                  data-hint={t('smartPlugs.edit')}
                   aria-label={t('smartPlugs.edit')}
-                  className="p-1.5 rounded text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-bambu-gray disabled:hover:bg-transparent"
+                  className="p-1.5 rounded text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-colors aria-disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:hover:text-bambu-gray aria-disabled:hover:bg-transparent"
+                  {...refusedBy(canUpdate ? null : t('smartPlugs.permission.noUpdate'))}
                 >
                   <Edit2 className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowDeleteConfirm(true)}
-                  disabled={!canDelete}
-                  data-hint={canDelete ? t('smartPlugs.delete') : t('smartPlugs.permission.noDelete')}
+                  data-hint={t('smartPlugs.delete')}
                   aria-label={t('smartPlugs.delete')}
-                  className="p-1.5 rounded text-bambu-gray hover:text-red-500 hover:bg-bambu-dark-tertiary transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-bambu-gray disabled:hover:bg-transparent"
+                  className="p-1.5 rounded text-bambu-gray hover:text-red-500 hover:bg-bambu-dark-tertiary transition-colors aria-disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:hover:text-bambu-gray aria-disabled:hover:bg-transparent"
+                  {...refusedBy(canDelete ? null : t('smartPlugs.permission.noDelete'))}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -366,10 +368,10 @@ export function SmartPlugCard({ plug, onEdit }: SmartPlugCardProps) {
               <Button
                 size="sm"
                 variant={isOn ? 'primary' : 'secondary'}
-                disabled={!isReachable || isPending || !canControl}
+                disabled={!isReachable || isPending}
                 onClick={() => setShowPowerOnConfirm(true)}
-                data-hint={canControl ? undefined : t('smartPlugs.permission.noControl')}
                 className="flex-1"
+                {...refusedBy(canControl ? null : t('smartPlugs.permission.noControl'))}
               >
                 {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Power className="w-4 h-4" />}
                 {t('smartPlugs.on')}
@@ -377,10 +379,10 @@ export function SmartPlugCard({ plug, onEdit }: SmartPlugCardProps) {
               <Button
                 size="sm"
                 variant={!isOn ? 'primary' : 'secondary'}
-                disabled={!isReachable || isPending || !canControl}
+                disabled={!isReachable || isPending}
                 onClick={() => setShowPowerOffConfirm(true)}
-                data-hint={canControl ? undefined : t('smartPlugs.permission.noControl')}
                 className="flex-1"
+                {...refusedBy(canControl ? null : t('smartPlugs.permission.noControl'))}
               >
                 {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <PowerOff className="w-4 h-4" />}
                 {t('smartPlugs.off')}
@@ -422,7 +424,7 @@ export function SmartPlugCard({ plug, onEdit }: SmartPlugCardProps) {
           {isExpanded && (
             <div className="pt-3 border-t border-bambu-dark-tertiary space-y-4">
               {!canUpdate && (
-                <p className="text-xs text-bambu-gray" data-testid="smart-plug-no-update">
+                <p id={noUpdateId} className="text-xs text-bambu-gray" data-testid="smart-plug-no-update">
                   {t('smartPlugs.permission.noUpdate')}
                 </p>
               )}
@@ -431,6 +433,7 @@ export function SmartPlugCard({ plug, onEdit }: SmartPlugCardProps) {
               <fieldset
                 disabled={!canUpdate}
                 data-hint={canUpdate ? undefined : t('smartPlugs.permission.noUpdate')}
+                aria-describedby={canUpdate ? undefined : noUpdateId}
                 className="space-y-4 min-w-0 disabled:opacity-50"
               >
               {/* Show in Switchbar Toggle */}

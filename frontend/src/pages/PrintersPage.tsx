@@ -22,6 +22,7 @@ import { shownView } from '../utils/viewModes';
 import { readStoredCardSize, storeCardSize } from '../utils/cardSize';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { formatFileSize } from '../utils/file';
+import { refusedBy } from '../utils/refusedControl';
 import { compareLocationNames } from '../utils/locationOrder';
 import { compareCurrentJobEta, compareFreeAt, forecastById, type EtaStatus } from '../utils/etaSort';
 import { buildLocationIndex } from '../utils/locationTree';
@@ -6916,7 +6917,7 @@ const PrinterCard = memo(function PrinterCard({
                 </button>
                 <button
                   onClick={() => setShowPowerOnConfirm(true)}
-                  disabled={powerControlMutation.isPending || plugStatus?.state === 'ON' || !hasPermission('smart_plugs:control')}
+                  disabled={powerControlMutation.isPending || plugStatus?.state === 'ON'}
                   className={`px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 ${
                     !hasPermission('smart_plugs:control')
                       ? 'bg-bambu-dark text-bambu-gray/50 cursor-not-allowed'
@@ -6924,14 +6925,14 @@ const PrinterCard = memo(function PrinterCard({
                         ? 'bg-bambu-green text-white'
                         : 'bg-bambu-dark text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary'
                   }`}
-                  data-hint={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : undefined}
+                  {...refusedBy(hasPermission('smart_plugs:control') ? null : t('printers.permission.noSmartPlugControl'))}
                 >
                   <Power className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                   {t('printers.plugOn')}
                 </button>
                 <button
                   onClick={() => setShowPowerOffConfirm(true)}
-                  disabled={powerControlMutation.isPending || plugStatus?.state === 'OFF' || !hasPermission('smart_plugs:control')}
+                  disabled={powerControlMutation.isPending || plugStatus?.state === 'OFF'}
                   className={`px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 ${
                     !hasPermission('smart_plugs:control')
                       ? 'bg-bambu-dark text-bambu-gray/50 cursor-not-allowed'
@@ -6939,7 +6940,7 @@ const PrinterCard = memo(function PrinterCard({
                         ? 'bg-red-500/30 text-red-400'
                         : 'bg-bambu-dark text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary'
                   }`}
-                  data-hint={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : undefined}
+                  {...refusedBy(hasPermission('smart_plugs:control') ? null : t('printers.permission.noSmartPlugControl'))}
                 >
                   <PowerOff className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                   {t('printers.plugOff')}
@@ -6955,8 +6956,8 @@ const PrinterCard = memo(function PrinterCard({
                     any other edit, not smart_plugs:control. */}
                 <button
                   onClick={() => toggleAutoOffMutation.mutate(!smartPlug.auto_off)}
-                  disabled={toggleAutoOffMutation.isPending || smartPlug.auto_off_executed || !hasPermission('smart_plugs:update')}
-                  aria-label={!hasPermission('smart_plugs:update') ? t('smartPlugs.permission.noUpdate') : (smartPlug.auto_off_executed ? t('printers.autoOffExecuted') : t('printers.autoOffAfterPrint'))} data-hint={!hasPermission('smart_plugs:update') ? t('smartPlugs.permission.noUpdate') : (smartPlug.auto_off_executed ? t('printers.autoOffExecuted') : t('printers.autoOffAfterPrint'))}
+                  disabled={toggleAutoOffMutation.isPending || smartPlug.auto_off_executed}
+                  aria-label={smartPlug.auto_off_executed ? t('printers.autoOffExecuted') : t('printers.autoOffAfterPrint')} data-hint={smartPlug.auto_off_executed ? t('printers.autoOffExecuted') : t('printers.autoOffAfterPrint')}
                   className={`relative w-9 h-5 rounded-full transition-colors flex-shrink-0 ${
                     !hasPermission('smart_plugs:update')
                       ? 'bg-bambu-dark-tertiary/50 cursor-not-allowed'
@@ -6964,6 +6965,7 @@ const PrinterCard = memo(function PrinterCard({
                         ? 'bg-bambu-green/50 cursor-not-allowed'
                         : smartPlug.auto_off ? 'bg-bambu-green' : 'bg-bambu-dark-tertiary'
                   }`}
+                  {...refusedBy(hasPermission('smart_plugs:update') ? null : t('smartPlugs.permission.noUpdate'))}
                 >
                   <span
                     className={`absolute top-[2px] left-[2px] w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)] bg-white rounded-full transition-transform ${
@@ -6993,15 +6995,14 @@ const PrinterCard = memo(function PrinterCard({
                           }
                         }}
                         // Runs through the plug's /control, which needs smart_plugs:control.
-                        disabled={runScriptMutation.isPending || !hasPermission('smart_plugs:control')}
+                        disabled={runScriptMutation.isPending}
                         data-hint={
-                          !hasPermission('smart_plugs:control')
-                            ? t('printers.permission.noSmartPlugControl')
-                            : isScript
-                              ? t('printers.haRunEntity', { entity: script.ha_entity_id })
-                              : t('printers.haToggleEntity', { entity: script.ha_entity_id })
+                          isScript
+                            ? t('printers.haRunEntity', { entity: script.ha_entity_id })
+                            : t('printers.haToggleEntity', { entity: script.ha_entity_id })
                         }
-                        className="px-2 py-0.5 text-xs bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400 hover:bg-blue-500/30 rounded transition-colors flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="px-2 py-0.5 text-xs bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400 hover:bg-blue-500/30 rounded transition-colors flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
+                        {...refusedBy(hasPermission('smart_plugs:control') ? null : t('printers.permission.noSmartPlugControl'))}
                       >
                         <Play className="w-[var(--pc-i25,0.625rem)] h-[var(--pc-i25,0.625rem)]" />
                         {script.name}
@@ -11043,8 +11044,7 @@ export function PrintersPage() {
             onClick={() => setShowPowerDropdown(!showPowerDropdown)}
             // Every entry switches a plug on, which the server refuses without
             // smart_plugs:control.
-            disabled={!hasPermission('smart_plugs:control')}
-            data-hint={hasPermission('smart_plugs:control') ? undefined : t('printers.permission.noSmartPlugControl')}
+            {...refusedBy(hasPermission('smart_plugs:control') ? null : t('printers.permission.noSmartPlugControl'))}
             aria-expanded={showPowerDropdown && (inMenu || !compactToolbar)}
             aria-controls={showPowerDropdown && (inMenu || !compactToolbar) ? powerDropdownId : undefined}
             className={`!h-8 !min-h-8 ${inMenu ? 'w-full justify-between' : ''}`}
