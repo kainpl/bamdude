@@ -566,6 +566,17 @@ async def _reconcile_complete_archive(
                 if record_lives is not None and not record_lives():
                     return None
                 logger.exception("reconcile: usage booking failed for archive %s", analysis_archive_id)
+            # The print's filament is booked: its grams and the print go to the printer's maintenance
+            # counters (N47). The archive's mark leaves a print its live end already counted alone. A
+            # failed or cancelled print closed unseen adds nothing: no booking measured its grams.
+            try:
+                from backend.app.services import printer_counters
+
+                # A savepoint: the mark and the counters are written together or not at all.
+                async with db.begin_nested():
+                    await printer_counters.count_finished_print(db, analysis_archive_id, printer_id=analysis_printer_id)
+            except Exception:
+                logger.exception("reconcile: printer counters not updated for archive %s", analysis_archive_id)
 
         # The metadata as it is NOW, under the print's lock: an attach may have
         # finished the swap declaration during the awaits above, and the copy

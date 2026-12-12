@@ -41,6 +41,20 @@ def configure_broker_tls(client: mqtt.Client, *, verify: bool) -> None:
         client.tls_insecure_set(True)
 
 
+def maintenance_alert_value(item) -> tuple[float | None, str]:
+    """What has passed since a maintenance item was last done, and its unit for the alert.
+
+    Calendar ``days``; successful ``prints`` or ``g`` of filament for a counted interval (N47,
+    upstream #3086); print ``hours`` otherwise.
+    """
+    interval_type = getattr(item, "interval_type", None) or "hours"
+    if interval_type == "days":
+        return item.days_since_maintenance, "days"
+    if interval_type in ("prints", "grams"):
+        return item.count_since_maintenance, "prints" if interval_type == "prints" else "g"
+    return item.hours_since_maintenance, "hours"
+
+
 class MQTTRelayService:
     """Publishes BamDude events to an external MQTT broker."""
 
@@ -678,7 +692,8 @@ class MQTTRelayService:
         """Publish maintenance alert triggered event.
 
         ``current_value`` is what has passed since the item was last done and ``threshold`` its
-        interval, both in ``unit`` ("hours" of printing or calendar "days").
+        interval, both in ``unit``: "hours" of printing, calendar "days", successful "prints" or
+        "g" of filament (N47).
         """
         if not self.enabled or not self.connected:
             return
@@ -706,14 +721,14 @@ class MQTTRelayService:
             return
         for item in items:
             try:
-                in_days = (getattr(item, "interval_type", None) or "hours") == "days"
+                current_value, unit = maintenance_alert_value(item)
                 await self.on_maintenance_alert(
                     printer_id=printer_id,
                     printer_name=printer_name,
                     maintenance_type=item.maintenance_type_name,
-                    current_value=item.days_since_maintenance if in_days else item.hours_since_maintenance,
+                    current_value=current_value,
                     threshold=item.interval_hours,
-                    unit="days" if in_days else "hours",
+                    unit=unit,
                 )
             except Exception as e:  # noqa: BLE001 -- a relay failure never costs the caller its work
                 logger.debug("MQTT relay: maintenance alert not published: %s", e)

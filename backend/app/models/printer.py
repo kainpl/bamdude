@@ -154,6 +154,12 @@ class Printer(Base):
     # switches presets. Acted on only by ``services/wled.py``.
     wled_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     runtime_seconds: Mapped[int] = mapped_column(default=0)  # Accumulated active runtime (RUNNING state only; #1521)
+    # Successful prints and the grams of filament every print used, counted up once per print
+    # when its filament is booked (m294, upstream #3086). Maintenance counts from them as from
+    # print hours: deleting an archive takes nothing back. Written only by
+    # ``services/printer_counters.py``.
+    print_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    filament_grams_total: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
     last_runtime_update: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )  # Last time runtime was updated

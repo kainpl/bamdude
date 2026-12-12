@@ -15,6 +15,12 @@ if TYPE_CHECKING:
 
 router = Router()
 
+# A task counted in prints or grams of filament (N47): its two lines and the placeholder they fill.
+_COUNTED_LINES = {
+    "prints": ("maintenance.prints_since", "maintenance.prints_until", "prints"),
+    "grams": ("maintenance.grams_since", "maintenance.grams_until", "grams"),
+}
+
 
 @router.callback_query(F.data.startswith("maint:list:"))
 async def cb_maintenance_list(
@@ -86,7 +92,16 @@ async def cb_maintenance_list(
         name = escape_md(item.maintenance_type_name)
         lines.append(f"{status} *{name}*")
 
-        if item.interval_type == "days":
+        if item.interval_type in _COUNTED_LINES:
+            # Counted from the printer's print and filament counters (N47).
+            since_key, until_key, placeholder = _COUNTED_LINES[item.interval_type]
+            if item.count_since_maintenance is not None:
+                since = f"{item.count_since_maintenance:.0f}"
+                lines.append(f"  {escape_md(t(lang, NS, since_key, **{placeholder: since}))}")
+            if item.count_until_due is not None:
+                until = f"{item.count_until_due:.0f}"
+                lines.append(f"  {escape_md(t(lang, NS, until_key, **{placeholder: until}))}")
+        elif item.interval_type == "days":
             if item.days_since_maintenance is not None:
                 lines.append(
                     f"  {escape_md(t(lang, NS, 'maintenance.days_since', days=f'{item.days_since_maintenance:.0f}'))}"

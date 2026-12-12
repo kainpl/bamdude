@@ -203,6 +203,9 @@ class PrintArchive(Base):
     # never 0. Written only by ``services/wear_cost.py``; never recomputed.
     wear_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
     wear_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # This print is in its printer's print and filament counters (m294): set once, with the
+    # counters, by ``services/printer_counters.py`` -- a repeated end counts nothing twice.
+    printer_counted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
 
     # Swap mode compatibility (processed for plate swapper)
     swap_compatible: Mapped[bool] = mapped_column(Boolean, default=False)

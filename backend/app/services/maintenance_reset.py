@@ -8,7 +8,8 @@ already drifted: the bot stamped ``performed_at``, the route left it to the serv
 
 :func:`record_reset` writes the history row with the names as they are now (N09: they
 outlive the printer, the task, the user and the chat) and moves ``last_performed_at`` /
-``last_performed_hours``. It flushes and never commits: the caller owns the transaction,
+``last_performed_hours`` and the print and filament counters ``last_performed_prints`` /
+``last_performed_grams`` (N47). It flushes and never commits: the caller owns the transaction,
 and after its commit sends :func:`announce_reset`.
 """
 
@@ -68,20 +69,29 @@ async def record_reset(
     performer: Performer,
     notes: str | None = None,
     hours: float | None = None,
+    prints: int | None = None,
+    grams: float | None = None,
     at: datetime | None = None,
     downtime_record_id: int | None = None,
 ) -> MaintenanceHistory:
-    """Reset ``item`` (its ``maintenance_type`` loaded): one history row, the counter moved.
+    """Reset ``item`` (its ``maintenance_type`` loaded): one history row, the counters moved.
 
-    ``hours`` None reads the printer's hours now; ``at`` dates a reset done in the past (a naive
-    value is UTC), None is now — the counter moves only when the reset is not older than the
-    item's last one. ``downtime_record_id`` names the downtime record the reset was done in
-    («Extended maintenance»). Flushes; the caller commits.
+    ``hours`` None reads the printer's hours now, and ``prints`` / ``grams`` None its print and
+    filament counters now (N47); ``at`` dates a reset done in the past (a naive value is UTC), None
+    is now — the counters move only when the reset is not older than the item's last one.
+    ``downtime_record_id`` names the downtime record the reset was done in («Extended
+    maintenance»). Flushes; the caller commits.
     """
     if hours is None:
         from backend.app.api.routes.maintenance import get_printer_total_hours
 
         hours = await get_printer_total_hours(db, item.printer_id)
+    if prints is None or grams is None:
+        from backend.app.services.printer_counters import counters_of
+
+        now_prints, now_grams = await counters_of(db, item.printer_id) or (0, 0.0)
+        prints = now_prints if prints is None else prints
+        grams = now_grams if grams is None else grams
     printer_name = await db.scalar(select(Printer.name).where(Printer.id == item.printer_id))
     when = datetime.now(timezone.utc) if at is None else at if at.tzinfo else at.replace(tzinfo=timezone.utc)
     history = MaintenanceHistory(
@@ -101,6 +111,8 @@ async def record_reset(
     if at is None or item.last_performed_at is None or _naive_utc(when) >= _naive_utc(item.last_performed_at):
         item.last_performed_at = when
         item.last_performed_hours = hours
+        item.last_performed_prints = prints
+        item.last_performed_grams = grams
     await db.flush()
     return history
 

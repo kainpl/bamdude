@@ -83,13 +83,13 @@ async def test_a_read_that_lost_the_race_answers_with_the_other_readers_rows(db_
     real = routes._get_or_create_maintenance_item
     raced: list[int] = []
 
-    async def lose_the_race(db, printer_id, type_id):
+    async def lose_the_race(db, printer_id, type_id, **kwargs):
         if not raced:
             raced.append(type_id)
             await _another_reader_creates(
                 db, printer_id, type_id, custom_interval_hours=3.0, custom_interval_type="days", enabled=False
             )
-        return await real(db, printer_id, type_id)
+        return await real(db, printer_id, type_id, **kwargs)
 
     monkeypatch.setattr(routes, "_get_or_create_maintenance_item", lose_the_race)
 
@@ -133,10 +133,10 @@ async def test_assign_that_lost_a_double_click_race_is_a_400_not_a_500(
     maint_type = await _custom_type(db_session)
     real = routes._get_or_create_maintenance_item
 
-    async def lose_the_race(db, printer_id, type_id):
+    async def lose_the_race(db, printer_id, type_id, **kwargs):
         # Both requests passed the "already assigned" check; the other one inserted first.
         await _another_reader_creates(db, printer_id, type_id)
-        return await real(db, printer_id, type_id)
+        return await real(db, printer_id, type_id, **kwargs)
 
     monkeypatch.setattr(routes, "_get_or_create_maintenance_item", lose_the_race)
 

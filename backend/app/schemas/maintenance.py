@@ -7,14 +7,17 @@ from pydantic import BaseModel, Field, field_validator
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 from backend.app.schemas.printer_location import PrinterLocationOut
 
+# "hours" = print hours, "days" = calendar days, "prints" = successful prints, "grams" = grams of
+# filament printed (N47, upstream #3086).
+INTERVAL_TYPE_PATTERN = "^(hours|days|prints|grams)$"
+
 
 # Maintenance Type schemas
 class MaintenanceTypeBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     description: str | None = None
     default_interval_hours: float = Field(default=100.0, ge=1.0)
-    # "hours" = print hours, "days" = calendar days
-    interval_type: str = Field(default="hours", pattern="^(hours|days)$")
+    interval_type: str = Field(default="hours", pattern=INTERVAL_TYPE_PATTERN)
     icon: str | None = None
     wiki_url: str | None = None  # Documentation link for custom types
     printer_models: list[str] = Field(default=["*"])
@@ -30,7 +33,7 @@ class MaintenanceTypeUpdate(IgnoresNullForRequiredColumns):
     name: str | None = None
     description: str | None = None
     default_interval_hours: float | None = Field(default=None, ge=1.0)
-    interval_type: str | None = Field(default=None, pattern="^(hours|days)$")
+    interval_type: str | None = Field(default=None, pattern=INTERVAL_TYPE_PATTERN)
     icon: str | None = None
     wiki_url: str | None = None
     printer_models: list[str] | None = None
@@ -70,7 +73,7 @@ class PrinterMaintenanceUpdate(IgnoresNullForRequiredColumns):
     __orm_table__ = "printer_maintenance"
 
     custom_interval_hours: float | None = None
-    custom_interval_type: str | None = Field(default=None, pattern="^(hours|days)$")
+    custom_interval_type: str | None = Field(default=None, pattern=INTERVAL_TYPE_PATTERN)
     enabled: bool | None = None
 
 
@@ -140,7 +143,7 @@ class MaintenanceStatus(BaseModel):
     enabled: bool
     # Interval configuration
     interval_hours: float  # custom or default (hours for print-based, days for time-based)
-    interval_type: str  # "hours" or "days"
+    interval_type: str  # "hours", "days", "prints" or "grams"
     # For print-hour based maintenance
     current_hours: float  # total print hours for printer
     hours_since_maintenance: float  # current - last_performed
@@ -148,6 +151,10 @@ class MaintenanceStatus(BaseModel):
     # For time-based maintenance
     days_since_maintenance: float | None  # days since last performed
     days_until_due: float | None  # for days type
+    # For the counted types (N47): successful prints, or grams of filament, since the task was last
+    # done, and what is left of the interval.
+    count_since_maintenance: float | None = None
+    count_until_due: float | None = None
     # Status flags
     is_due: bool  # hours_until_due <= 0 OR days_until_due <= 0
     is_warning: bool  # within 10% of interval

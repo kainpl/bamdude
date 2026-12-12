@@ -481,6 +481,11 @@ async def get_printer_total_hours(db: AsyncSession, printer_id: int) -> float:
     return runtime_hours + offset
 
 
+# Interval types counted from the printer's print and filament counters rather than a clock (N47,
+# upstream #3086): ``prints`` (successful prints) and ``grams`` (grams of filament).
+COUNTED_INTERVAL_TYPES = ("prints", "grams")
+
+
 async def _printer_models_present(db: AsyncSession) -> set[str]:
     """The short model names of the printers this install has."""
     models = (await db.execute(select(Printer.model).distinct())).scalars().all()
@@ -684,19 +689,25 @@ async def _find_maintenance_item(db: AsyncSession, printer_id: int, type_id: int
 
 
 async def _get_or_create_maintenance_item(
-    db: AsyncSession, printer_id: int, type_id: int
+    db: AsyncSession, printer_id: int, type_id: int, *, counters: tuple[int, float] = (0, 0.0)
 ) -> tuple[PrinterMaintenance, bool]:
     """The printer's row for this type and whether this call created it.
 
     The insert runs in a savepoint: two reads of a new printer (two tabs, or the page and the check after a
     finished print) each used to create the row. The unique index refuses the second insert; only the
     savepoint is rolled back and the row the other reader created is taken instead.
+
+    ``counters`` is where a task counted in prints or grams starts (N47): a system task materialized
+    on a read starts at 0, as it does at hour 0 and as its virtual default reads; an assigned custom
+    task starts at the printer's counters now.
     """
     item = PrinterMaintenance(
         printer_id=printer_id,
         maintenance_type_id=type_id,
         enabled=True,
         last_performed_hours=0.0,
+        last_performed_prints=counters[0],
+        last_performed_grams=counters[1],
     )
     try:
         async with db.begin_nested():
@@ -822,6 +833,8 @@ def _maintenance_overview(printer, total_hours, all_types, existing_items, now):
             interval_type = getattr(item, "custom_interval_type", None) or default_interval_type
             enabled = item.enabled
             last_performed_hours = item.last_performed_hours
+            last_performed_prints = item.last_performed_prints or 0
+            last_performed_grams = item.last_performed_grams or 0.0
             last_performed_at = item.last_performed_at
             item_id = item.id
         else:
@@ -852,6 +865,8 @@ def _maintenance_overview(printer, total_hours, all_types, existing_items, now):
             interval_type = default_interval_type
             enabled = True
             last_performed_hours = 0.0
+            last_performed_prints = 0
+            last_performed_grams = 0.0
             last_performed_at = None
 
         # A model's own task never performed counts from when the printer was added, not from
@@ -864,7 +879,25 @@ def _maintenance_overview(printer, total_hours, all_types, existing_items, now):
             clock_start = getattr(printer, "created_at", None)
 
         # Calculate status based on interval type
-        if interval_type == "days":
+        count_since: float | None = None
+        count_until: float | None = None
+        if interval_type in COUNTED_INTERVAL_TYPES:
+            # Counted from the printer's counters at the last reset (N47): prints, or grams of
+            # filament, since then -- earlier ones are not this task's.
+            if interval_type == "prints":
+                count_since = float((printer.print_count or 0) - last_performed_prints)
+            else:
+                count_since = (printer.filament_grams_total or 0.0) - last_performed_grams
+            count_until = interval - count_since
+            is_due = count_until <= 0
+            is_warning = count_until <= (interval * 0.1) and not is_due
+            hours_since = total_hours - last_performed_hours
+            hours_until = 0  # Not applicable for a counted interval
+            days_since = None
+            days_until = None
+            if last_performed_at and last_performed_at.tzinfo is None:
+                last_performed_at = last_performed_at.replace(tzinfo=timezone.utc)
+        elif interval_type == "days":
             # Time-based: calculate days since last performed
             if clock_start:
                 # DB stores naive datetimes; treat as UTC for comparison
@@ -923,6 +956,8 @@ def _maintenance_overview(printer, total_hours, all_types, existing_items, now):
                 hours_until_due=hours_until,
                 days_since_maintenance=days_since if interval_type == "days" else None,
                 days_until_due=days_until if interval_type == "days" else None,
+                count_since_maintenance=count_since,
+                count_until_due=count_until,
                 is_due=is_due,
                 is_warning=is_warning,
                 last_performed_at=last_performed_at,
@@ -1041,7 +1076,10 @@ async def assign_maintenance_type(
 
     # Create the assignment. A concurrent assign (a double click) passed the check above too; the unique
     # index refuses this one, and it gets the same answer as a late one.
-    item, created = await _get_or_create_maintenance_item(db, printer_id, type_id)
+    # A task assigned now counts the prints and grams from now on, not the printer's earlier ones (N47).
+    item, created = await _get_or_create_maintenance_item(
+        db, printer_id, type_id, counters=(printer.print_count or 0, printer.filament_grams_total or 0.0)
+    )
     if not created:
         raise HTTPException(status_code=400, detail="Maintenance type already assigned to this printer")
     await db.commit()
@@ -1145,6 +1183,8 @@ async def perform_maintenance(
         hours_until_due=hours_until if interval_type == "hours" else 0,
         days_since_maintenance=0 if interval_type == "days" else None,
         days_until_due=interval if interval_type == "days" else None,
+        count_since_maintenance=0.0 if interval_type in COUNTED_INTERVAL_TYPES else None,
+        count_until_due=interval if interval_type in COUNTED_INTERVAL_TYPES else None,
         is_due=False,
         is_warning=False,
         last_performed_at=item.last_performed_at,

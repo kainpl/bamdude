@@ -79,6 +79,10 @@ class DowntimeRecord(Base):
     auto_ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     hours_at_start: Mapped[float | None] = mapped_column(Float, nullable=True)
     hours_at_end: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: The printer's print and filament counters at the end (m294), beside ``hours_at_end``: a
+    #: task completed in the record later resets to them.
+    prints_at_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    grams_at_end: Mapped[float | None] = mapped_column(Float, nullable=True)
     cause_id: Mapped[int | None] = mapped_column(ForeignKey("downtime_causes.id"), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: A person said this was no downtime: kept, counted nowhere.

@@ -94,6 +94,19 @@ async def _hours(db: AsyncSession, printer_id: int | None) -> float | None:
     return await get_printer_total_hours(db, printer_id)
 
 
+async def _counters(db: AsyncSession, printer_id: int | None) -> tuple[int | None, float | None]:
+    from backend.app.services.printer_counters import counters_of
+
+    return await counters_of(db, printer_id) or (None, None)
+
+
+async def _stamp_end(db: AsyncSession, record: DowntimeRecord, printer_id: int | None) -> None:
+    """The printer's hours and print and filament counters at the record's end: a task completed in
+    the record later resets to them (N47)."""
+    record.hours_at_end = await _hours(db, printer_id)
+    record.prints_at_end, record.grams_at_end = await _counters(db, printer_id)
+
+
 def _stamp(record: DowntimeRecord, performer: Performer) -> None:
     record.handled_by_user_id = performer.user_id
     record.handled_by_chat_id = performer.chat_id
@@ -230,7 +243,7 @@ async def close_open(db: AsyncSession, printer_id: int, *, at: datetime) -> Down
     end = max(_utc(at), record.started_at)
     record.ended_at = end
     record.auto_ended_at = end
-    record.hours_at_end = await _hours(db, printer_id)
+    await _stamp_end(db, record, printer_id)
     await db.flush()
     return record
 
@@ -268,6 +281,7 @@ async def open_manual(
             await _attach_reminder(db, current, reminder)
             raise RecordAlreadyOpen(current.id)
     hours = await _hours(db, printer_id)
+    prints, grams = await _counters(db, printer_id) if end is not None else (None, None)
     record = DowntimeRecord(
         printer_id=printer_id,
         printer_name=printer_name,
@@ -275,6 +289,8 @@ async def open_manual(
         ended_at=end,
         hours_at_start=hours,
         hours_at_end=hours if end is not None else None,
+        prints_at_end=prints,
+        grams_at_end=grams,
         cause_id=cause_id,
         description=description,
         opened_by="person",
@@ -388,7 +404,7 @@ async def close_by_person(
     if end < record.started_at:
         raise ValueError("A downtime cannot end before it starts")
     record.ended_at = end
-    record.hours_at_end = await _hours(db, record.printer_id)
+    await _stamp_end(db, record, record.printer_id)
     _stamp(record, performer)
     await db.flush()
     await _rest_is_a_wait(db, record)
@@ -402,7 +418,7 @@ async def mark_not_downtime(db: AsyncSession, record: DowntimeRecord, *, value: 
     record.not_downtime = value
     if value and record.ended_at is None:
         record.ended_at = max(_now(), record.started_at)
-        record.hours_at_end = await _hours(db, record.printer_id)
+        await _stamp_end(db, record, record.printer_id)
         await db.flush()
         await _rest_is_a_wait(db, record)
     added = None
@@ -489,9 +505,21 @@ async def complete_tasks(
     )
     closed = record.ended_at is not None
     hours = record.hours_at_end if closed else None
+    # A record closed before the counters had a snapshot (NULL) resets to them as they are now.
+    prints = record.prints_at_end if closed else None
+    grams = record.grams_at_end if closed else None
     at = record.ended_at if closed else None
     return [
-        await record_reset(db, item, performer=performer, hours=hours, at=at, downtime_record_id=record.id)
+        await record_reset(
+            db,
+            item,
+            performer=performer,
+            hours=hours,
+            prints=prints,
+            grams=grams,
+            at=at,
+            downtime_record_id=record.id,
+        )
         for item in items
         if item.id not in done
     ]
@@ -538,6 +566,6 @@ async def forget_printer(db: AsyncSession, printer_id: int, *, at: datetime) -> 
         end = max(_utc(at), record.started_at)
         record.ended_at = end
         record.auto_ended_at = end
-        record.hours_at_end = await _hours(db, printer_id)
+        await _stamp_end(db, record, printer_id)
     await db.execute(update(DowntimeRecord).where(DowntimeRecord.printer_id == printer_id).values(printer_id=None))
     await db.flush()

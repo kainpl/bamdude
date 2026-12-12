@@ -11066,15 +11066,12 @@ async def _on_print_complete_impl(
             service = ArchiveService(db)
             status = data.get("status", "completed")
 
-            # Back-fill created_by_id on reprint when NULL (#730 follow-up,
-            # audit A.21). Reprint reuses the source archive row instead of
-            # creating a new one, so an archive that was auto-created from a
-            # printer-initiated print (created_by_id=NULL) would otherwise
-            # stay unattributed forever — Print Log credited the reprinter
-            # via _print_user_info but the Statistics per-user filter reads
-            # archive.created_by_id and stayed unassigned. When we have a
-            # print-session user AND the archive has no attribution yet,
-            # credit the current user. Never overwrite existing attribution.
+            # Back-fill created_by_id when NULL (#730 follow-up, audit A.21): an
+            # archive auto-created for a printer-initiated print has no author, and
+            # the Statistics per-user filter reads archive.created_by_id. When we
+            # have a print-session user AND the archive has no attribution yet,
+            # credit the current user. Never overwrite existing attribution. (A
+            # reprint is a new archive row of its own, ``_run_reprint_archive``.)
             _print_user_id = _print_user_info.get("user_id") if _print_user_info else None
             # Auto-detect failure reason via curated short-code map (see
             # _HMS_FAILURE_REASONS). Module-based heuristics mislabel H2D
@@ -11244,6 +11241,17 @@ async def _on_print_complete_impl(
             await calibration_archive_prune.usage_closed(archive_id)
         except Exception as e:
             logger.warning("Calibration archive %s: usage fact not recorded: %s", archive_id, e)
+
+    # The print's filament is booked now: its grams, and a completed print itself, go to the
+    # printer's maintenance counters -- once, whichever end of this print gets here first (N47).
+    try:
+        from backend.app.services import printer_counters
+
+        async with async_session() as db:
+            if await printer_counters.count_finished_print(db, archive_id, printer_id=printer_id):
+                await db.commit()
+    except Exception as e:
+        logger.warning("Printer %s counters: archive %s not counted: %s", printer_id, archive_id, e)
 
     # Run slow operations as background tasks to avoid blocking the event loop
     # These operations can take 5-10+ seconds and would freeze the UI if awaited
@@ -11714,7 +11722,10 @@ async def _on_print_complete_impl(
 
     async def _background_maintenance_check():
         """Check for maintenance due in background."""
-        if print_status != "completed":
+        # Every print that ran adds print hours and grams, whatever its outcome (N47).
+        from backend.app.services.printer_counters import FINISHED_STATUSES
+
+        if print_status not in FINISHED_STATUSES:
             return
         try:
             logger.info("[MAINT-BG] Starting maintenance check for printer %s", printer_id)
