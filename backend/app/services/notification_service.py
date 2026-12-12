@@ -1709,9 +1709,11 @@ class NotificationService:
 
         config = json.loads(provider.config) if isinstance(provider.config, str) else provider.config
 
-        # A channel may opt out of camera frames altogether (its own setting, not
-        # an event toggle). NULL -- a row from before the column -- reads as on.
-        if provider.attach_photo is False:
+        # A channel may opt out of camera frames altogether, or for some events only
+        # (``photo_skip_events``, upstream #2877) -- its own settings, not event
+        # toggles. NULL -- a row from before the column -- reads as on / none skipped.
+        # Every photo below, uploaded or linked, comes from ``image_data``.
+        if provider.attach_photo is False or event_type in (provider.photo_skip_events or ()):
             image_data = None
 
         try:

@@ -139,6 +139,9 @@ class NotificationProvider(Base):
     # Whether this channel is sent camera frames at all (m239). A transport
     # option of the channel -- never an event toggle; NULL reads as on.
     attach_photo = Column(Boolean, default=True, server_default=true())
+    # The events sent without that frame although attach_photo is on (m296), as event types
+    # ("print_progress", ...). An opt-out list: NULL or empty keeps every event's photo.
+    photo_skip_events = Column(JSON, nullable=True)
 
     # Daily digest (batch notifications into a single daily summary)
     daily_digest_enabled = Column(Boolean, default=False)
