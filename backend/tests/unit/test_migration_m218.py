@@ -19,6 +19,7 @@ _FROZEN = json.loads(
 )
 _DATA = Path(__file__).resolve().parents[2] / "app/data"
 _WHEN = datetime(2020, 1, 2, 3, 4, 5)
+_REPLACED = {(event, old): new for event, old, new in migration._BODY_REPLACEMENTS}
 
 
 def _current(variant):
@@ -72,7 +73,10 @@ async def test_old_defaults_upgrade_once_and_render_without_empty_credential_lab
     first = await _rows(db_session)
     current = _current(variant)
     for event, name, title, body, flag, created, updated in first:
-        assert body == current[event]["body_template"]
+        # m218 is released and frozen with the dash of its time; today's defaults took the en dash
+        # later (2905800f2), and a released migration keeps its own text.
+        assert body == _REPLACED[(event, _FROZEN[variant][event]["body_template"])]
+        assert body.replace("\u2014", "\u2013") == current[event]["body_template"]
         assert (name, title, flag, created, updated) == (
             "Kept name",
             "Kept title {username}",
