@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Save, Loader2, Search, Check, Minus, Shield, AlertTriangle } from 'lucide-react';
 import { api } from '../api/client';
+import { ADMIN_ONLY_PERMISSIONS } from '../utils/adminOnlyPermissions';
 import type { Permission, PermissionCategory } from '../api/client';
 import { Button } from '../components/Button';
 import { LoadingBlock } from '../components/LoadingBlock';
@@ -298,6 +299,11 @@ export function GroupEditPage() {
                         {perm.value === 'websocket:connect' && (
                           <span className="text-xs text-bambu-gray/60">
                             {t('groups.editor.websocketHint')}
+                          </span>
+                        )}
+                        {ADMIN_ONLY_PERMISSIONS.has(perm.value) && (
+                          <span className="text-xs text-bambu-gray/60">
+                            {t('groups.editor.adminOnlyHint')}
                           </span>
                         )}
                       </span>

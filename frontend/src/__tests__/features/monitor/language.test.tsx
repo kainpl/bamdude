@@ -1,7 +1,8 @@
 /**
  * The monitor follows the farm's language (settings.language, named by the
- * snapshot) unless the window picked its own; picking the farm's language goes
- * back to following it. The old v1 settings saved their default 'uk' with every
+ * snapshot) unless the window picked its own, or the browser's person chose an
+ * interface language of their own; picking the language it follows goes back
+ * to following it. The old v1 settings saved their default 'uk' with every
  * save, so that `lang` is nobody's choice and is dropped.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -50,6 +51,21 @@ describe('monitor language', () => {
     expect(JSON.parse(localStorage.getItem('bamdude-monitor-v2')!).lang).toBe('en');
     await user.click(screen.getByText('EN'));
     expect(await screen.findByRole('button', { name: 'Принтери' })).toBeInTheDocument();
+    expect(new URL(window.location.href).searchParams.has('lang')).toBe(false);
+  });
+
+  it('follows the interface language this browser’s person chose before the farm’s', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('bamdude_interface_language', 'en');
+    farm('uk');
+    render(<MonitorApp />);
+    expect(await screen.findByRole('button', { name: 'Printers' })).toBeInTheDocument();
+    expect(screen.getByText('EN')).toBeInTheDocument();
+    await user.click(screen.getByText('EN'));
+    expect(await screen.findByRole('button', { name: 'Принтери' })).toBeInTheDocument();
+    expect(new URL(window.location.href).searchParams.get('lang')).toBe('uk');
+    await user.click(screen.getByText('UK'));
+    expect(await screen.findByRole('button', { name: 'Printers' })).toBeInTheDocument();
     expect(new URL(window.location.href).searchParams.has('lang')).toBe(false);
   });
 });

@@ -216,6 +216,36 @@ describe('GroupEditPage', () => {
     });
   });
 
+  describe('admin-only rights', () => {
+    it('marks the rights only an administrator can use', async () => {
+      server.use(
+        http.get('/api/v1/groups/permissions', () =>
+          HttpResponse.json({
+            categories: [
+              {
+                name: 'Users',
+                permissions: [
+                  { value: 'users:read', label: 'Read Users' },
+                  { value: 'users:create', label: 'Create Users' },
+                  { value: 'users:update', label: 'Update Users' },
+                ],
+              },
+            ],
+            all_permissions: ['users:read', 'users:create', 'users:update'],
+          }),
+        ),
+      );
+      render(<GroupEditPage />);
+
+      const create = await screen.findByText('Create Users');
+      const hint = /Takes effect only for administrators/;
+      expect(create.parentElement).toHaveTextContent(hint);
+      expect(screen.getByText('Read Users').parentElement).not.toHaveTextContent(hint);
+      expect(screen.getByText('Update Users').parentElement).not.toHaveTextContent(hint);
+      expect(screen.getAllByText(hint)).toHaveLength(1);
+    });
+  });
+
   describe('cache invalidation after save (#1083)', () => {
     it('primes the single-group detail cache with the update response body', async () => {
       // Regression for #1083: before the fix, onSuccess only invalidated the

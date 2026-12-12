@@ -14612,8 +14612,9 @@ async def spool_being_deleted_handler(request, exc):
     return json_error(409, {"error": "spool_being_deleted", "message": "This spool is being deleted"})
 
 
-# Every ``HTTPException`` answers in the system language: the English sentence
-# raised at the site is looked up in ``data/api_errors_uk.json`` on the way out.
+# Every ``HTTPException`` answers in the reader's language (the interface's own choice,
+# ``X-BamDude-Language``, else the system language): the English sentence raised at the
+# site is looked up in ``data/api_errors_uk.json`` on the way out.
 # See ``backend/app/i18n/api_errors.py`` for what is deliberately never translated.
 install_api_error_translation(app)
 

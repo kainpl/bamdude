@@ -1,4 +1,4 @@
-"""API refusals answered in the system language — translated once, at the boundary.
+"""API refusals answered in the reader's language — translated once, at the boundary.
 
 The API refuses with an English sentence in ``detail`` (``HTTPException(409,
 detail="...")``), written where the refusal is decided — some seven hundred of
@@ -13,11 +13,14 @@ never as a bare key. An f-string is a template with ``{}`` where the value goes
 (``"Printer {} not found"``), matched back against the formatted sentence with a
 regex; the Ukrainian side may reorder the values with ``{0}``/``{1}``.
 
-The language is the **system** language (``settings.language`` via the warm
-``current_language()`` cache), the same authority the interface, notifications
-and Telegram follow — never ``Accept-Language``. A third-party client on a
-Ukrainian server therefore gets Ukrainian, exactly as it already gets Ukrainian
-notifications.
+The language is the one BamDude's own interface names for the request, else the
+**system** language (``settings.language`` via the warm ``current_language()``
+cache). A person may choose an interface language of their own in a browser;
+the interface then sends it as ``X-BamDude-Language`` on its API calls, and only
+then (``refusal_language``). A language with no catalog is ignored. Never
+``Accept-Language``: a third-party client on a Ukrainian server therefore gets
+Ukrainian, exactly as it already gets Ukrainian notifications. Notifications,
+Telegram and everything else the server writes stay in the system language.
 
 ⚠️ A handful of sentences are *read by the frontend*, not shown: the auth
 refresh logic in ``api/client.ts`` decides "refresh or log out" by the 401 text.
@@ -36,6 +39,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from contextvars import ContextVar
 from functools import lru_cache
 from typing import Any
 
@@ -44,6 +48,7 @@ from fastapi.exception_handlers import http_exception_handler
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from backend.app.i18n import DATA_DIR, FALLBACK_LANG, current_language
 
@@ -71,6 +76,11 @@ MACHINE_READ: frozenset[str] = frozenset(
 
 _INDEXED = re.compile(r"\{(\d+)\}")
 _CODE = re.compile(r"^[a-z0-9_]+$")
+
+# The interface language BamDude's own frontend names for one request (N53).
+LANGUAGE_HEADER = b"x-bamdude-language"
+_LANGUAGE_NAME = re.compile(r"^[a-z]{2}$")
+_request_language: ContextVar[str | None] = ContextVar("bamdude_request_language", default=None)
 
 
 def is_code(text: str) -> bool:
@@ -121,8 +131,28 @@ def _catalog(lang: str) -> tuple[dict[str, str], tuple[tuple[re.Pattern[str], st
     return exact, tuple(templates)
 
 
+@lru_cache(maxsize=8)
+def _answers_in(lang: str) -> bool:
+    """English always; another language only when its catalog is there to answer in."""
+    return lang == FALLBACK_LANG or (DATA_DIR / f"api_errors_{lang}.json").is_file()
+
+
+def requested_language(raw: str | None) -> str | None:
+    """The language a request names, when it is one refusals can be answered in; else ``None``."""
+    lang = (raw or "").strip().lower()
+    if not _LANGUAGE_NAME.match(lang):  # two letters only: the name becomes a file name
+        return None
+    return lang if _answers_in(lang) else None
+
+
+def refusal_language() -> str:
+    """The language this request's refusal is answered in: the interface's own choice, else the system's."""
+    return _request_language.get() or current_language()
+
+
 def reload_catalog() -> None:
     """Forget the loaded catalogs (tests swap the file; the app never needs this)."""
+    _answers_in.cache_clear()
     _catalog.cache_clear()
 
 
@@ -151,18 +181,18 @@ def translate_detail(detail: Any, lang: str) -> Any:
 
 
 def json_error(status_code: int, detail: Any) -> JSONResponse:
-    """A hand-built refusal (``return JSONResponse(...)`` instead of ``raise``) that still speaks the system language.
+    """A hand-built refusal (``return JSONResponse(...)`` instead of ``raise``) that still speaks the reader's language.
 
     A few routes answer with a response object because they must *commit* first
     (a stale cover reference is cleaned up before the 404 goes out) or because
     they were written that way; those never reach the exception handler, so
     they translate here instead.
     """
-    return JSONResponse(status_code=status_code, content={"detail": translate_detail(detail, current_language())})
+    return JSONResponse(status_code=status_code, content={"detail": translate_detail(detail, refusal_language())})
 
 
 async def _handle(request: Request, exc: StarletteHTTPException) -> Response:
-    lang = current_language()
+    lang = refusal_language()
     if lang != FALLBACK_LANG:
         translated = translate_detail(exc.detail, lang)
         if translated is not exc.detail:
@@ -170,6 +200,29 @@ async def _handle(request: Request, exc: StarletteHTTPException) -> Response:
     return await http_exception_handler(request, exc)
 
 
+class RequestLanguage:
+    """Pure ASGI: remembers the interface language a request names for the refusal handler and ``json_error``.
+
+    The handler runs inside the app, and ``json_error`` has no request at hand, so the
+    language travels in a context variable set for exactly this request.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        named = next((value for name, value in scope.get("headers") or () if name == LANGUAGE_HEADER), None)
+        token = _request_language.set(requested_language(named.decode("latin-1") if named is not None else None))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _request_language.reset(token)
+
+
 def install(app: FastAPI) -> None:
     """Replace FastAPI's default ``HTTPException`` handler with the translating one. Same body, same headers."""
     app.add_exception_handler(StarletteHTTPException, _handle)
+    app.add_middleware(RequestLanguage)

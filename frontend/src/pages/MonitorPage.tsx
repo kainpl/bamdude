@@ -8,6 +8,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
 import { ApiError } from '../api/client';
 import { monitorLanguage, readMonitorConfig, readMonitorToken } from '../features/monitor/location';
+import { getInterfaceLanguage } from '../i18n/languages';
 import { useMonitorForecast, useMonitorSnapshot } from '../features/monitor/useMonitorSnapshot';
 import { MonitorTile } from '../features/monitor/MonitorTile';
 import { MonitorDetails } from '../features/monitor/MonitorDetails';
@@ -66,14 +67,15 @@ export default function MonitorPage() {
   const offlineCount = printers.filter(p => !p.connected).length;
   const printingCount = printers.filter(p => p.state === 'RUNNING' && p.connected).length;
   const patch = (value: Partial<MonitorConfig>) => setConfig(old => ({ ...old, ...value }));
-  // The window's own choice, else the farm's language (settings.language) the snapshot names;
-  // until the first snapshot, the language the app was last shown in.
-  const farmLanguage = monitorLanguage(data.data?.language);
-  const language: MonitorLanguage = config.lang ?? farmLanguage ?? (i18n.language?.startsWith('uk') ? 'uk' : 'en');
-  // Picking the farm's language is no choice of the window's: it goes back to following the farm.
+  // The window's own choice, else the interface language this browser's person chose, else the
+  // farm's language (settings.language) the snapshot names; until the first snapshot, the
+  // language the app was last shown in.
+  const followed = monitorLanguage(getInterfaceLanguage()) ?? monitorLanguage(data.data?.language);
+  const language: MonitorLanguage = config.lang ?? followed ?? (i18n.language?.startsWith('uk') ? 'uk' : 'en');
+  // Picking the language it follows anyway is no choice of the window's: it goes back to following.
   const switchLanguage = () => {
     const next: MonitorLanguage = language === 'uk' ? 'en' : 'uk';
-    patch({ lang: next === farmLanguage ? undefined : next });
+    patch({ lang: next === followed ? undefined : next });
   };
 
   useEffect(() => {

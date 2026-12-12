@@ -4785,8 +4785,8 @@ export default {
     appearance: 'Appearance',
     smartPlugs: 'Smart Plugs',
     updates: 'Updates',
-    language: 'Language',
-    languageDescription: 'Select your preferred language',
+    language: 'System language',
+    languageDescription: 'The language of notifications, the Telegram bot and server messages, and of the interface in every browser where no one chose their own. Each person can choose the interface language of their browser with the globe button in the sidebar.',
     defaultView: 'Default View',
     defaultViewDescription: 'Page to show when opening the app',
     currentVersion: 'Current Version',
@@ -6451,6 +6451,14 @@ export default {
     }
   },
 
+  // The interface language of one browser (sidebar globe button)
+  languageMenu: {
+    label: 'Language',
+    followSystem: 'As the system',
+    followSystemNamed: 'As the system ({{language}})',
+    description: 'For this browser only; the system language does not change.',
+  },
+
   // Password change
   changePassword: {
     title: 'Change Password',
@@ -6573,7 +6581,8 @@ export default {
       clearAll: 'Clear All',
       permissionsSelected: '{{count}} selected',
       noResults: 'No permissions match your search',
-      websocketHint: 'Required for live updates. Without it, the interface falls back to periodic polling.'
+      websocketHint: 'Required for live updates. Without it, the interface falls back to periodic polling.',
+      adminOnlyHint: 'Takes effect only for administrators, so that no one can make themselves an administrator.'
     }
   },
 

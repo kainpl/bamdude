@@ -5,6 +5,7 @@ import LanguageDetector from 'i18next-browser-languagedetector';
 // Import translations directly for bundling
 import en from './locales/en';
 import uk from './locales/uk';
+import { getInterfaceLanguage } from './languages';
 
 const resources = {
   en: { translation: en },
@@ -25,6 +26,9 @@ i18n
   .use(initReactI18next)
   .init({
     resources,
+    // A language this browser's person chose wins over detection; without one
+    // the app follows the system language once it is read (App.tsx LanguageSync).
+    lng: getInterfaceLanguage() ?? undefined,
     fallbackLng: 'en',
     supportedLngs: ['en', 'uk'],
 
@@ -47,9 +51,3 @@ i18n
   });
 
 export default i18n;
-
-// Helper to get available languages
-export const availableLanguages = [
-  { code: 'en', name: 'English', nativeName: 'English' },
-  { code: 'uk', name: 'Ukrainian', nativeName: 'Українська' },
-];

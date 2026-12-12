@@ -203,4 +203,68 @@ describe('AuthContext', () => {
       expect(getAuthToken()).toBe('valid-token');
     });
   });
+
+  describe('rights the backend honours only for admins', () => {
+    const adminOnly = [
+      'users:create', 'users:delete',
+      'groups:create', 'groups:update', 'groups:delete',
+      'settings:restore', 'git:restore',
+    ] as Permission[];
+
+    beforeEach(() => {
+      setAuthToken('valid-token');
+      server.use(
+        http.get('*/api/v1/auth/status', () =>
+          HttpResponse.json({ auth_enabled: true, requires_setup: false }),
+        ),
+      );
+    });
+
+    afterEach(() => {
+      setAuthToken(null);
+      localStorage.removeItem('auth_token');
+    });
+
+    function meWith(isAdmin: boolean) {
+      server.use(
+        http.get('*/api/v1/auth/me', () =>
+          HttpResponse.json({
+            id: 2,
+            username: 'manager',
+            is_active: true,
+            is_admin: isAdmin,
+            permissions: [...adminOnly, 'users:read', 'users:update', 'groups:read'],
+            groups: [],
+          }),
+        ),
+      );
+    }
+
+    it('denies them to a non-admin who holds them, keeping the rest', async () => {
+      meWith(false);
+      const { result } = renderHook(() => useAuth(), { wrapper: createWrapper() });
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+
+      for (const perm of adminOnly) {
+        expect(result.current.hasPermission(perm)).toBe(false);
+      }
+      expect(result.current.hasAnyPermission('users:create', 'groups:delete')).toBe(false);
+      expect(result.current.hasAllPermissions('users:read', 'groups:update')).toBe(false);
+      expect(result.current.hasPermission('users:read')).toBe(true);
+      // users:update also manages other users' saved print options, which needs no admin.
+      expect(result.current.hasPermission('users:update')).toBe(true);
+      expect(result.current.hasAnyPermission('users:create', 'groups:read')).toBe(true);
+      expect(result.current.hasAllPermissions('users:read', 'groups:read')).toBe(true);
+    });
+
+    it('grants them to an admin', async () => {
+      meWith(true);
+      const { result } = renderHook(() => useAuth(), { wrapper: createWrapper() });
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+
+      for (const perm of adminOnly) {
+        expect(result.current.hasPermission(perm)).toBe(true);
+      }
+    });
+  });
 });

@@ -3,6 +3,7 @@ import { WorkingPlanNavigationProvider } from './components/projects/WorkingPlan
 import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, useLocation } from 'react-router';
 import { QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { getInterfaceLanguage } from './i18n/languages';
 import { LoadingBlock } from './components/LoadingBlock';
 import { api } from './api/client';
 import { Layout } from './components/Layout';
@@ -74,16 +75,15 @@ function StreamTokenSync() {
 }
 
 /**
- * Pulls the authoritative system language from the server on first mount
- * after auth and forces i18n to match.  Server-side `settings.language`
- * is the source of truth because it also drives backend outputs
- * (notification templates, maintenance-type names, Telegram bot),
- * and the farm operator configures it once for the whole install —
- * individual browsers shouldn't override that via auto-detection.
+ * Pulls the system language from the server on first mount after auth and
+ * makes the interface follow it. Server-side `settings.language` also drives
+ * backend outputs (notification templates, maintenance-type names, Telegram
+ * bot), and the farm operator sets it once for the whole install, so a
+ * browser's auto-detected language never overrides it.
  *
- * User-driven picks in Settings UI still write to the server (that's
- * the intentional override path); this effect only corrects cases
- * where the browser auto-detected a different language than configured.
+ * A person may choose the interface language of their own browser (the
+ * sidebar's globe button, `i18n/languages`): that choice is applied at i18n
+ * init and this sync leaves it alone. It never writes the system language.
  */
 function LanguageSync({ children }: { children: React.ReactNode }) {
   const { i18n } = useTranslation();
@@ -92,6 +92,7 @@ function LanguageSync({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (syncedRef.current) return;
     syncedRef.current = true;
+    if (getInterfaceLanguage()) return; // this browser's own choice wins
     (async () => {
       try {
         const settings = await api.getUiPreferences();

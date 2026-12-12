@@ -180,3 +180,42 @@ def test_the_real_app_has_the_translating_handler_installed():
     from backend.app.main import app
 
     assert app.exception_handlers[StarletteHTTPException] is api_errors._handle
+    assert any(middleware.cls is api_errors.RequestLanguage for middleware in app.user_middleware)
+
+
+# --- the interface's own language (X-BamDude-Language) ------------------------
+
+
+def test_the_interface_language_wins_over_an_english_system():
+    set_language_cache("en")
+    response = TestClient(_app()).get("/missing", headers={"X-BamDude-Language": "uk"})
+    assert response.json() == {"detail": "Принтер не знайдено"}
+
+
+def test_english_chosen_in_the_interface_wins_over_a_ukrainian_system(ukrainian):
+    response = TestClient(_app()).get("/missing", headers={"X-BamDude-Language": "en"})
+    assert response.json() == {"detail": "Printer not found"}
+
+
+def test_a_hand_built_refusal_follows_the_interface_language_too():
+    set_language_cache("en")
+    response = TestClient(_app()).get("/hand-built", headers={"X-BamDude-Language": "UK "})
+    assert response.json() == {"detail": "Принтер 7 не знайдено"}
+
+
+@pytest.mark.parametrize("named", ["de", "ukr", "../api_errors_uk", "u", ""])
+def test_a_language_with_no_catalog_falls_back_to_the_system(ukrainian, named):
+    response = TestClient(_app()).get("/missing", headers={"X-BamDude-Language": named})
+    assert response.json() == {"detail": "Принтер не знайдено"}
+
+
+def test_accept_language_is_never_read():
+    set_language_cache("en")
+    response = TestClient(_app()).get("/missing", headers={"Accept-Language": "uk"})
+    assert response.json() == {"detail": "Printer not found"}
+
+
+def test_the_choice_belongs_to_its_own_request(ukrainian):
+    client = TestClient(_app())
+    assert client.get("/missing", headers={"X-BamDude-Language": "en"}).json() == {"detail": "Printer not found"}
+    assert client.get("/missing").json() == {"detail": "Принтер не знайдено"}

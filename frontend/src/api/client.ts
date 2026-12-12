@@ -15,6 +15,7 @@ import type { MonitorSnapshot, MonitorView } from '../features/monitor/types';
 import type { PrintOptions as PrintDialogOptions } from '../components/PrintModal/types';
 import { isMonitorKioskLocation } from '../features/monitor/location';
 import { createPrinterStatusBatcher } from './printerStatusBatch';
+import { getInterfaceLanguage } from '../i18n/languages';
 import { createIdBatcher } from '../utils/idBatch';
 import { bumpPresetContext } from '../utils/presetContext';
 import { farmRead, farmReadBudget } from './farmReadBudget';
@@ -487,8 +488,10 @@ async function sendForm<T>(
   // response carries `uploaded_at` — and "every request carries it" is the only
   // version of this rule that cannot be forgotten on the next new endpoint.
   // No `Content-Type`: the browser sets it, boundary and all.
+  const interfaceLanguage = getInterfaceLanguage();
   const headers: Record<string, string> = {
     ...(clientTimeZone ? { 'X-Client-Timezone': clientTimeZone } : {}),
+    ...(interfaceLanguage ? { 'X-BamDude-Language': interfaceLanguage } : {}),
   };
   if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
   const response = await fetch(`${API_BASE}${endpoint}`, {
@@ -948,6 +951,7 @@ async function request<T>(
     options.signal?.throwIfAborted();
   }
 
+  const interfaceLanguage = getInterfaceLanguage();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     // Whose "today" the server should answer with. Anything the server does on
@@ -958,6 +962,9 @@ async function request<T>(
     // each new query, which is the kind of thing that gets remembered for the
     // first three.
     ...(clientTimeZone ? { 'X-Client-Timezone': clientTimeZone } : {}),
+    // The interface language this browser's person chose, so a refusal comes
+    // back in it; without a choice the server answers in the system language.
+    ...(interfaceLanguage ? { 'X-BamDude-Language': interfaceLanguage } : {}),
     ...options.headers as Record<string, string>,
   };
 

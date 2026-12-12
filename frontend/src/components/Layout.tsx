@@ -11,6 +11,7 @@ import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 import { InstallAppButton } from './InstallAppButton';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { SwitchbarPopover } from './SwitchbarPopover';
+import { LanguageMenu } from './LanguageMenu';
 import { SensorsPopover } from './zigbee/SensorsPopover';
 import { iconRows } from '../utils/iconRows';
 import { useQuery, useQueries } from '@tanstack/react-query';
@@ -942,6 +943,7 @@ export function Layout() {
     <button key="theme" onClick={toggleMode} className={iconClass} aria-label={themeSwitchTitle} data-hint={themeSwitchTitle}>
       <ThemeIcon className="w-5 h-5" />
     </button>,
+    <LanguageMenu key="language" className={iconClass} />,
     authEnabled && user ? (
       <button key="password" onClick={() => setShowChangePasswordModal(true)} className={iconClass} aria-label={t('changePassword.title')} data-hint={t('changePassword.title')}>
         <Key className="w-5 h-5" />

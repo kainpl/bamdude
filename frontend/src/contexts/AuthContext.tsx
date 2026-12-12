@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, getAuthToken, setAuthToken } from '../api/client';
+import { ADMIN_ONLY_PERMISSIONS } from '../utils/adminOnlyPermissions';
 import type { Permission, UserResponse } from '../api/client';
 
 export interface AuthContextType {
@@ -254,17 +255,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Permission check functions
   const hasPermission = useCallback((permission: Permission): boolean => {
     if (isAdmin) return true; // Admins have all permissions
+    if (ADMIN_ONLY_PERMISSIONS.has(permission)) return false; // the backend refuses non-admins
     return permissionSet.has(permission);
   }, [isAdmin, permissionSet]);
 
   const hasAnyPermission = useCallback((...permissions: Permission[]): boolean => {
     if (isAdmin) return true;
-    return permissions.some(p => permissionSet.has(p));
+    return permissions.some(p => !ADMIN_ONLY_PERMISSIONS.has(p) && permissionSet.has(p));
   }, [isAdmin, permissionSet]);
 
   const hasAllPermissions = useCallback((...permissions: Permission[]): boolean => {
     if (isAdmin) return true;
-    return permissions.every(p => permissionSet.has(p));
+    return permissions.every(p => !ADMIN_ONLY_PERMISSIONS.has(p) && permissionSet.has(p));
   }, [isAdmin, permissionSet]);
 
   // Ownership-based permission check

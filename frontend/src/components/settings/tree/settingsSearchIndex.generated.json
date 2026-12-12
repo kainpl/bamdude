@@ -2090,6 +2090,7 @@
     "settings.addUser",
     "settings.admin",
     "settings.deleteUserTitle",
+    "settings.editUser",
     "settings.noUsersFound",
     "settings.users"
   ],

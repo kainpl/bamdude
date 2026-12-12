@@ -18,7 +18,7 @@ import { LastNextRunCards } from '../../components/LastNextRunCards';
 import { ExternalLinksSettings } from '../../components/ExternalLinksSettings';
 import { Toggle } from '../../components/Toggle';
 import { defaultNavItems, getDefaultView, setDefaultView } from '../../components/Layout';
-import { availableLanguages } from '../../i18n';
+import { availableLanguages, getInterfaceLanguage } from '../../i18n/languages';
 import { useToast } from '../../contexts/ToastContext';
 import { useTheme, type ThemeStyle, type DarkBackground, type LightBackground, type ThemeAccent } from '../../contexts/ThemeContext';
 import { useState, useEffect, useId } from 'react';
@@ -317,7 +317,7 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
                 </label>
                 <Select
                   className="w-full"
-                  value={i18n.language}
+                  value={settings?.language ?? i18n.language}
                   onChange={(e) => {
                     const newLang = e.target.value;
                     // Block server persist if the user lacks settings:update —
@@ -327,7 +327,9 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
                       showToast(t('settings.toast.noPermissionUpdate'), 'error');
                       return;
                     }
-                    i18n.changeLanguage(newLang);
+                    // The interface follows the system language only in a browser
+                    // whose person chose no language of their own.
+                    if (!getInterfaceLanguage()) i18n.changeLanguage(newLang);
                     updateMutation.mutate({ language: newLang });
                   }}
                 >

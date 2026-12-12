@@ -4867,8 +4867,8 @@ export default {
     appearance: 'Зовнішній вигляд',
     smartPlugs: 'Розумні розетки',
     updates: 'Оновлення',
-    language: 'Мова',
-    languageDescription: 'Виберіть бажану мову',
+    language: 'Мова системи',
+    languageDescription: 'Мова сповіщень, Telegram-бота й повідомлень сервера, а також інтерфейсу в кожному браузері, де ніхто не вибрав власну. Кожен може вибрати мову інтерфейсу свого браузера кнопкою з глобусом на бічній панелі.',
     defaultView: 'Вигляд за замовчуванням',
     defaultViewDescription: 'Сторінка, яка відображається при відкритті додатку',
     currentVersion: 'Поточна версія',
@@ -6561,6 +6561,14 @@ export default {
     }
   },
 
+  // The interface language of one browser (sidebar globe button)
+  languageMenu: {
+    label: 'Мова',
+    followSystem: 'Як у системі',
+    followSystemNamed: 'Як у системі ({{language}})',
+    description: 'Лише для цього браузера; мова системи не змінюється.',
+  },
+
   // Password change
   changePassword: {
     title: 'Змінити пароль',
@@ -6683,7 +6691,8 @@ export default {
       clearAll: 'Очистити все',
       permissionsSelected: '{{count}} вибрано',
       noResults: 'Немає дозволів, що відповідають пошуку',
-      websocketHint: 'Потрібно для оновлень у реальному часі. Без цього дозволу інтерфейс переходить на періодичне опитування.'
+      websocketHint: 'Потрібно для оновлень у реальному часі. Без цього дозволу інтерфейс переходить на періодичне опитування.',
+      adminOnlyHint: 'Діє лише для адміністраторів, щоб ніхто не міг сам зробити себе адміністратором.'
     }
   },
 

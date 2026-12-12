@@ -497,8 +497,9 @@ export function UsersPage({ sub, accessPrinterId }: { sub: UsersSubPage; accessP
                               </div>
                             </div>
                             <div className="flex items-center gap-1 ml-4">
-                              {hasPermission('users:update') && (
-                                <Button size="sm" variant="ghost" onClick={() => startEditUser(userItem)}>
+                              {/* Editing a user is admin-only on the server, though users:update is not. */}
+                              {isAdmin && hasPermission('users:update') && (
+                                <Button size="sm" variant="ghost" aria-label={`${t('settings.editUser')}: ${userItem.username}`} onClick={() => startEditUser(userItem)}>
                                   <Edit2 className="w-4 h-4" />
                                 </Button>
                               )}

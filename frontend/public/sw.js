@@ -77,6 +77,10 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+function isLoginPage(url) {
+  return url.origin === self.location.origin && (url.pathname === '/login' || url.pathname === '/login/');
+}
+
 // Fetch event - network-first for API, cache-first for static
 self.addEventListener('fetch', (event) => {
   const { request } = event;
@@ -100,6 +104,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // The OIDC callback and the login document are loaded by the browser itself:
+  // Firefox keeps the identity provider's public address space on a page a
+  // worker served and then blocks the code exchange with a BamDude on a
+  // private address (Firefox bug 2095857).
+  if (request.mode === 'navigate') {
+    if (isLoginPage(url) || url.pathname.replace(/\/$/, '') === '/api/v1/auth/oidc/callback') {
+      return;
+    }
+  }
+
   // Skip camera stream/snapshot requests - Safari has issues with streaming through SW
   if (url.pathname.includes('/camera/stream') || url.pathname.includes('/camera/snapshot')) {
     return;
@@ -107,6 +121,11 @@ self.addEventListener('fetch', (event) => {
 
   // API requests - network first, no cache (real-time data is critical)
   if (url.pathname.startsWith('/api/')) {
+    // A worker fetch for a sibling request can close the shared HTTP/2
+    // connection while the login page is exchanging its one-time code.
+    if (request.referrer && isLoginPage(new URL(request.referrer))) {
+      return;
+    }
     event.respondWith(
       fetch(request).catch(() => {
         // Return offline response for API failures
