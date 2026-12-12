@@ -373,20 +373,65 @@ def user_restricted(user: Any) -> bool:
     return any(g.restrict_printers for g in user.groups)
 
 
-async def hold_departing_author(db: AsyncSession, user: Any) -> int:
-    """A limited person is being deleted: their waiting Auto Queue jobs would read as "no author —
-    every printer" and spread over the farm, so they wait for an administrator to start them
-    (``manual_start``) — decided here, at the deletion, never from a NULL author later (N62 r1 B03).
-    Flushes; returns how many were held.
+async def departing_author_rows(db: AsyncSession, user: Any) -> dict[int, int]:
+    """The deletion's footprint in the printer queues (N52 C03): the person's pending printer rows
+    :func:`hold_departing_author` will hold, ``{row id: queue id}`` — read BEFORE the deletion takes
+    their lanes. Empty unless the person is limited to some filaments: a printer row is already on
+    its printer, so a printer limit alone needs no hold there."""
+    from backend.app.core.filament_scope import user_filament_scope  # noqa: PLC0415
+    from backend.app.models.print_queue import PrintQueueItem  # noqa: PLC0415
 
-    The rows are written one by one after ``lock_auto_rows`` has locked the whole set ascending
-    and re-read it (G03 B, A20): a row that left ``pending`` or changed author meanwhile is not
-    touched. No row changes its queue or position, so no lane is claimed."""
+    if (await user_filament_scope(db, user)).unrestricted:
+        return {}
+    rows = await db.execute(
+        select(PrintQueueItem.id, PrintQueueItem.queue_id).where(
+            PrintQueueItem.created_by_id == user.id, PrintQueueItem.status == "pending"
+        )
+    )
+    return dict(rows.tuples().all())
+
+
+async def hold_departing_author(db: AsyncSession, user: Any, *, printer_rows: dict[int, int]) -> int:
+    """A limited person is being deleted: their waiting jobs would read as "no author — every
+    printer, every filament" and spread over the farm, so they wait for an administrator to start
+    them (``manual_start``) — decided here, at the deletion, never from a NULL author later (N62 r1
+    B03, N52 B07). Flushes; returns how many were held.
+
+    * Auto Queue rows — when the person is limited to some printers OR some filaments. They are
+      written one by one after ``lock_auto_rows`` has locked the whole set ascending and re-read it
+      (G03 B, A20): a row that left ``pending`` or changed author meanwhile is not touched.
+    * Printer-queue rows — when the person is limited to some filaments (the printer stays, its
+      spools change). ``printer_rows`` is :func:`departing_author_rows` as the caller read it before
+      taking those rows' lanes, which it holds now (C03, "the lane comes first"): the footprint is
+      read again here and a row it did not plan is the 409 ``queue_selection_changed``, nothing
+      written; the planned rows are locked by id AND queue (``lock_named_rows``), then the Auto
+      Queue rows. No row changes its queue or position."""
+    from backend.app.core.filament_scope import user_filament_scope  # noqa: PLC0415
     from backend.app.models.auto_queue import AutoQueueItem  # noqa: PLC0415
     from backend.app.services.queue_counters import lock_auto_rows  # noqa: PLC0415
 
-    if await user_scope(db, user) is None:
+    filament_limited = not (await user_filament_scope(db, user)).unrestricted
+    if await user_scope(db, user) is None and not filament_limited:
         return 0
+    held = 0
+    if filament_limited:
+        from backend.app.models.print_queue import PrintQueueItem  # noqa: PLC0415
+        from backend.app.services.queue_cancel_scope import selection_changed  # noqa: PLC0415
+        from backend.app.services.queue_ops import lock_named_rows  # noqa: PLC0415
+
+        planned = dict(printer_rows)
+        if not set((await departing_author_rows(db, user)).items()) <= set(planned.items()):
+            raise selection_changed()
+        locked_rows = await lock_named_rows(db, planned)
+        for row_id in sorted(locked_rows):
+            printer_row: PrintQueueItem = locked_rows[row_id]
+            if (
+                printer_row.status == "pending"
+                and printer_row.created_by_id == user.id
+                and not printer_row.manual_start
+            ):
+                printer_row.manual_start = True
+                held += 1
     ids = list(
         (
             await db.execute(
@@ -396,7 +441,6 @@ async def hold_departing_author(db: AsyncSession, user: Any) -> int:
             )
         ).scalars()
     )
-    held = 0
     locked: dict[int, AutoQueueItem] = await lock_auto_rows(db, ids)
     for row_id in sorted(locked):
         row: AutoQueueItem = locked[row_id]

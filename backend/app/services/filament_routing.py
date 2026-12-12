@@ -3,9 +3,17 @@
 import hashlib
 import json
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
+from backend.app.core.filament_scope import (
+    ID_ERASED,
+    FilamentScope,
+    channel_allowed,
+    channel_filament,
+    describe_filaments,
+    source_allowed,
+)
 from backend.app.services.printer_feed_snapshot import FeedSource, PrinterFeedSnapshot
 from backend.app.utils.direct_rack import MANUAL_FEED, PRELOAD, hotend_matches, hotend_spec_matches, retracts_itself
 from backend.app.utils.filament_types import (
@@ -203,6 +211,10 @@ def effective_slots(requirements: "PrintRequirements", policy: RoutingPolicy) ->
             override_type = routing_filament_type(override["type"], override.get("tray_info_idx"))
             if not filament_types_compatible(override_type, slot["type"]):
                 slot["tray_info_idx"] = override.get("tray_info_idx")
+                # N52 §5.1: the override named another material and no id — the channel's
+                # filament scope is judged by that material alone (``core/filament_scope``).
+                if not slot["tray_info_idx"]:
+                    slot[ID_ERASED] = True
             slot["type"] = override_type
         if override.get("tray_info_idx"):
             slot["tray_info_idx"] = override["tray_info_idx"]
@@ -264,10 +276,21 @@ def feed_preconditions(
 
 
 def channel_refusal(
-    requirements: "PrintRequirements", slot: dict, snapshot: PrinterFeedSnapshot
+    requirements: "PrintRequirements",
+    slot: dict,
+    snapshot: PrinterFeedSnapshot,
+    *,
+    filament_scope: FilamentScope,
 ) -> RoutingResult | None:
-    """What refuses one channel whatever is loaded: its nozzle diameter, or a forced colour it cannot name."""
+    """What refuses one channel whatever is loaded: the filament its author may not use (N52), its
+    nozzle diameter, or a forced colour it cannot name.
+
+    ``filament_scope`` has no default (spec N52 §6.1): a caller that forgot it fails, it does not
+    open the door."""
     sid = slot["slot_id"]
+    if not channel_allowed(filament_scope, slot):
+        # No spool can change this: it waits for the rules or another file.
+        return _not_allowed((slot,))
     nozzle = slot_nozzle(slot)
     # A direct rack: the diameter is asked of the hotend each source leads to
     # (``source_fits``), not of one head — the head holds whichever was last fetched.
@@ -281,6 +304,39 @@ def channel_refusal(
     if slot["strict"] and normalized_color(slot.get("color")) is None:
         return RoutingResult("unknown", "color_unavailable", slots=(sid,))
     return None
+
+
+def _not_allowed(slots) -> RoutingResult:
+    return RoutingResult(
+        "incompatible",
+        "filament_not_allowed",
+        slots=tuple(slot["slot_id"] for slot in slots),
+        params={
+            "slot": slots[0]["slot_id"],
+            "filament": describe_filaments(channel_filament(slot) for slot in slots),
+        },
+    )
+
+
+def filament_refusal(
+    requirements: "PrintRequirements", policy: RoutingPolicy, *, filament_scope: FilamentScope
+) -> RoutingResult | None:
+    """The job's channels against its author's filament scope alone, before any feed (N52 §6.3,
+    §6.5): ``filament_not_allowed`` naming every channel the scope does not allow, or None. The
+    doors refuse with it (``filament_intake.ensure_job_allowed``) and the print dialog shows it
+    as a verdict no spool changes. A file that names no filament (raw G-code) has no channel to
+    refuse — the dispatcher judges what the printer could take for it (§6.2)."""
+    if filament_scope.unrestricted:
+        return None
+    # Only the overrides of channels this plate prints: a request's overrides span its plates
+    # (#2551), and one naming another plate's channel must not leave this one unjudged.
+    used = {filament["slot_id"] for filament in requirements.used_filaments}
+    narrowed = replace(
+        policy, filament_overrides=tuple(o for o in policy.filament_overrides if o.get("slot_id") in used)
+    )
+    slots = effective_slots(requirements, narrowed) or []
+    refused = [slot for slot in slots if not channel_allowed(filament_scope, slot)]
+    return _not_allowed(refused) if refused else None
 
 
 def rack_preconditions(requirements: "PrintRequirements", snapshot: PrinterFeedSnapshot) -> RoutingResult | None:
@@ -593,6 +649,7 @@ def source_fits(
     allowed: frozenset[int] | None,
     pin: dict | None,
     left_tpu_check: bool,
+    filament_scope: FilamentScope,
     explain: bool = False,
 ) -> tuple[bool, str | None, bool]:
     """Whether one feed source can serve one channel — the ONE copy of the rule.
@@ -613,6 +670,11 @@ def source_fits(
     (``FeedSource.rule_variant`` / ``rule_color``). ``left_tpu_check`` is
     ``requires_left_tpu_firmware_check(model)`` answered by the caller once:
     its first call reads a file, which the publish boundary may not.
+
+    ``filament_scope`` (N52, no default) is asked LAST, after every physical check: a spool
+    refused for it is one that would otherwise have fitted, so ``source_not_allowed`` is
+    never said of a spool that is wrong anyway. It judges the ACTUAL spool
+    (``core/filament_scope.source_allowed``), never the advertised profile.
     """
     # A source this channel may not take (not the pinned slot, not one of its
     # backup twins) is no candidate whatever else is true of it — and its
@@ -664,6 +726,8 @@ def source_fits(
         return False, ("color_mismatch" if color else "color_unavailable"), color is None
     if pin and not _pin_holds(pin, slot, source, policy):
         return False, "mapping_review_required", False
+    if not source_allowed(filament_scope, source):
+        return False, "source_not_allowed", False
     return True, None, False
 
 
@@ -676,12 +740,16 @@ def resolve_filament_routing(
     exact_model: bool = True,
     source_priority: dict[int, tuple] | None = None,
     allow_backup_twins: bool = True,
+    filament_scope: FilamentScope,
 ) -> RoutingResult:
     """A complete, injective plan for the job on this feed, or a typed refusal.
 
     ``allow_backup_twins=False`` for a row without a routing intent: its pins
     are re-read from ``item.ams_mapping``, and a twin written there would
     become its pin for good.
+
+    ``filament_scope`` — the filaments the job's author may use (N52, ``core/filament_scope``);
+    no default, so a caller that forgot it fails instead of routing without it.
     """
     refusal = feed_preconditions(requirements, policy, snapshot, exact_model=exact_model) or rack_preconditions(
         requirements, snapshot
@@ -732,7 +800,7 @@ def resolve_filament_routing(
         # presets are ids this install has never seen and never will. Anything
         # that makes routing depend on resolving them strands those plates.
         target_type = slot["type"]
-        refusal = channel_refusal(requirements, slot, snapshot)
+        refusal = channel_refusal(requirements, slot, snapshot, filament_scope=filament_scope)
         if refusal is not None:
             return refusal
         colors[sid] = normalized_color(slot.get("color"))
@@ -751,6 +819,9 @@ def resolve_filament_routing(
         # the refusal names them ("load PrintTool n, or pin the slot").
         held_tools: set[int] = set()
         held_reason = None
+        # N52: the spools that would have fitted but the author may not use — the channel's
+        # sentence when nothing else fits (spec §6.1), never a reason that hides a physical one.
+        not_allowed: list[FeedSource] = []
         for source in snapshot.sources:
             fits, why, unsure = source_fits(
                 slot,
@@ -762,9 +833,12 @@ def resolve_filament_routing(
                 allowed=allowed,
                 pin=pin,
                 left_tpu_check=left_tpu_check,
+                filament_scope=filament_scope,
             )
             unknown |= unsure
-            if why is not None:
+            if why == "source_not_allowed":
+                not_allowed.append(source)
+            elif why is not None:
                 reason = why
             if why in ("rack_manual_feed_only", "rack_feed_blocked") and source.rack_addr is not None:
                 held_tools.add(source.rack_addr + 1)
@@ -781,6 +855,9 @@ def resolve_filament_routing(
                 # A fitting tray exists, only a hand can feed it: that is the sentence,
                 # not whichever other tray was turned down last.
                 reason = held_reason
+            elif not_allowed:
+                # A fitting tray exists, only the author's filament scope refuses it (N52).
+                reason = "source_not_allowed"
             unknown |= (
                 (not snapshot.ams_known and policy.feed_policy != "external_only")
                 or (not snapshot.external_known and policy.feed_policy != "ams_only")
@@ -789,6 +866,8 @@ def resolve_filament_routing(
             params = _refusal_params(sid, target_type, slot.get("tray_info_idx"), snapshot)
             if held_tools:
                 params["print_tools"] = ", ".join(map(str, sorted(held_tools)))
+            if reason == "source_not_allowed":
+                params["blocked"] = describe_filaments((s.material, s.variant) for s in not_allowed)
             return RoutingResult("unknown" if unknown else "incompatible", reason, slots=(sid,), params=params)
         options[sid] = candidates
     # Most constrained first. Search complete assignments; a flexible channel

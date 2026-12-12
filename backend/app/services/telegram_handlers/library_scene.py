@@ -351,8 +351,10 @@ async def cb_library_print_now(callback: CallbackQuery, state: FSMContext, tg_ch
         )
 
         await callback.answer(f"\u2705 {t(lang, NS, 'library.print_dispatched')}")
-    except Exception:
-        await callback.answer(t(lang, NS, "library.failed"), show_alert=True)
+    except Exception as exc:
+        # The claim's refusals (a filament the chat may not print with, N52 N1) are the queue's
+        # own ``{"code", "params", "message"}`` -- the operator reads which one it was.
+        await callback.answer(refusal_text(exc, lang, "library.failed"), show_alert=True)
 
     from backend.app.services.telegram_handlers.start import cmd_start
 
@@ -451,6 +453,15 @@ async def cb_library_add_queue(callback: CallbackQuery, state: FSMContext, tg_ch
                 )
                 owner = principal.user if principal is not None else None
                 options = await saved_queue_options(session, owner, printer_id, staged.receipt.swap_fact.value)
+                # The chat may print every filament the job asks for (N52 §6.3): its group's rule
+                # intersected with its linked person's, read under the rechecked authority.
+                from backend.app.core.filament_scope import writer_filament_scope
+                from backend.app.services.filament_intake import ensure_job_allowed
+                from backend.app.services.filament_policy import choices_policy
+
+                ensure_job_allowed(
+                    await writer_filament_scope(session, authority), requirements, choices_policy(options)
+                )
                 session.add(
                     PrintQueueItem(
                         queue_source_id=source.id,

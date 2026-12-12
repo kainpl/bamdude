@@ -31,6 +31,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.filament_scope import writer_filament_scope
 from backend.app.models.archive import PrintArchive
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.library import LibraryFile
@@ -40,8 +41,8 @@ from backend.app.schemas.auto_queue import AutoQueueItemCreate
 from backend.app.schemas.calibration_mode import mode_to_bool
 from backend.app.schemas.order_print_options import OrderPrintOptions
 from backend.app.services import archive_listing, queue_sources
-from backend.app.services.filament_intake import routing_detail
-from backend.app.services.filament_policy import feed_policy
+from backend.app.services.filament_intake import ensure_job_allowed, routing_detail
+from backend.app.services.filament_policy import choices_policy, feed_policy
 from backend.app.services.filament_requirements import PrintRequirementsCache
 from backend.app.services.order_filing import line_filer, resolve_link
 from backend.app.services.queue_add_effects import announce_queue_add
@@ -160,6 +161,11 @@ async def add_items_to_auto_queue(
         used_slots = {f["slot_id"] for _, req in resolved for f in req.used_filaments}
         if any(o.slot_id not in used_slots for o in data.filament_overrides or []):
             raise HTTPException(422, routing_detail("override_slot_not_used"))
+        # N52 §6.3: every plate against the writer's filament scope, before anything is published.
+        scope = await writer_filament_scope(db, authority, current_user)
+        policy = choices_policy(data.model_dump())
+        for _, req in resolved:
+            ensure_job_allowed(scope, req, policy)
         created_ids = await _publish_items(
             data,
             staged,

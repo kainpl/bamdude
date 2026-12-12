@@ -4886,6 +4886,17 @@ async def _enqueue_order_plan(
     # expire every instance loaded above it.
     resolved: list[_ResolvedPlate] = []
     requirements_cache = PrintRequirementsCache()
+    # N52 §6.3: the writers commit per plate, so every plate is judged against the writer's
+    # filament scope here, before the first of them writes — a refused third plate leaves no
+    # first two behind. The writers judge again at their own doors.
+    from backend.app.core.filament_scope import writer_filament_scope
+    from backend.app.services.filament_intake import ensure_job_allowed
+    from backend.app.services.filament_policy import choices_policy
+    from backend.app.services.publication_authority import actor_for_writer
+
+    filament_scope = await writer_filament_scope(
+        db, actor_for_writer(current_user, consumption=publication), current_user
+    )
     for item in data.items:
         line = lines_by_id[item.line_id]
         plates = plates_by_product.get(line.product_id, {})
@@ -4901,6 +4912,7 @@ async def _enqueue_order_plan(
             plate_id=plate.plate_index,
             product_plate_id=plate.id,
         )
+        ensure_job_allowed(filament_scope, requirements, choices_policy({}))
         resolved.append(
             _ResolvedPlate(
                 line_id=line.id,

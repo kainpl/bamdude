@@ -25,6 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from backend.app.core.filament_scope import writer_filament_scope
 from backend.app.core.permissions import Permission
 from backend.app.models.archive import PrintArchive
 from backend.app.models.library import LibraryFile, owner_scope_sees
@@ -36,6 +37,7 @@ from backend.app.schemas.calibration_mode import mode_to_bool
 from backend.app.schemas.print_queue import PrintQueueItemCreate
 from backend.app.services import archive_listing, queue_sources
 from backend.app.services.filament_intake import (
+    ensure_job_allowed,
     item_descriptor,
     require_source_requirements,
     resolve_source_path,
@@ -85,6 +87,15 @@ async def _check_captured_model(db: AsyncSession, printer_id: int | None, file_m
         raise HTTPException(
             400, f"File was sliced for {file_model} and cannot be dispatched to a {printer_model} printer"
         )
+
+
+async def _ensure_filaments_allowed(db, authority, current_user, requirements, data) -> None:
+    """N52 §6.3: the writer may print every filament the job asks for — 403 in the routing
+    refusal shape otherwise. A file that names no filament (raw G-code) has nothing to judge here."""
+    if requirements is None:
+        return
+    scope = await writer_filament_scope(db, authority, current_user)
+    ensure_job_allowed(scope, requirements, choices_policy(data.model_dump()))
 
 
 async def add_items_to_printer_queue(
@@ -240,6 +251,7 @@ async def add_items_to_printer_queue(
                 raise HTTPException(422, routing_detail("override_slot_not_used"))
             data = data.model_copy(update={"plate_id": requirements.resolved_plate_id})
             await _check_captured_model(db, queue.printer_id, requirements.model)
+            await _ensure_filaments_allowed(db, authority, current_user, requirements, data)
         created_ids = await _publish_items(
             data,
             staged,
@@ -361,6 +373,7 @@ async def _add_items_from_queue_source(
                     400,
                     f"File was sliced for {requirements.model} and cannot be dispatched to a {printer_model} printer",
                 )
+        await _ensure_filaments_allowed(db, authority, current_user, requirements, data)
 
     effective_project_id, _ = await resolve_link(db, data.project_id, data.project_line_id)
 
@@ -896,6 +909,7 @@ async def add_next_block_to_printer_queue(
                     raise HTTPException(422, routing_detail("override_slot_not_used"))
                 data = data.model_copy(update={"plate_id": requirements.resolved_plate_id})
                 await _check_captured_model(db, queue.printer_id, requirements.model)
+                await _ensure_filaments_allowed(db, authority, current_user, requirements, data)
             swap_columns = swap_request(
                 staged.receipt.swap_fact.value,
                 execute=data.execute_swap_macros,
@@ -1043,6 +1057,7 @@ async def _add_next_block_from_queue_source(
                                 400,
                                 f"File was sliced for {requirements.model} and cannot be dispatched to a {printer_model} printer",
                             )
+                    await _ensure_filaments_allowed(db, authority, current_user, requirements, data)
                 resolved.append((data, requirements, effective_project_id))
     except HTTPException:
         raise

@@ -595,8 +595,17 @@ async def cb_qadd_confirm(callback: CallbackQuery, state: FSMContext, tg_chat: T
         staged = await capture_staged(plan)
         positions: list[int] = []
         async with async_session() as db:
+            from backend.app.core.filament_scope import writer_filament_scope
+
+            # The chat may print every filament the job asks for (N52 §6.3): a 403 in the
+            # queue's refusal shape, which the handler below shows as it is.
             routing, plate_id = await prepare_routing(
-                db, printer_id=printer_id, library_file_id=file_id, library_file=library_file, staged=staged
+                db,
+                printer_id=printer_id,
+                library_file_id=file_id,
+                library_file=library_file,
+                staged=staged,
+                filament_scope=await writer_filament_scope(db, authority),
             )
             if routing:
                 from backend.app.models.printer import Printer

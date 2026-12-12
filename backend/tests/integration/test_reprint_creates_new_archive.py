@@ -179,7 +179,7 @@ async def run_reprint(
     queue = PrinterQueue(printer_id=printer_id)
     db_session.add(queue)
     await db_session.flush()
-    routing, plate = await prepare_routing(db_session, printer_id=printer_id, archive_id=source_id)
+    routing, plate = await prepare_routing(db_session, printer_id=printer_id, archive_id=source_id, filament_scope=None)
     claim = PrintQueueItem(
         queue_id=queue.id,
         archive_id=source_id,

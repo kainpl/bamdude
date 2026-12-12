@@ -15,7 +15,7 @@
   "backend/app/services/swap_job_refresh.py::refresh",
   "backend/app/services/version_migration.py::_write"
  ],
- "_machine_fields": "G03 B1 (A13): lock / via / outside / after_commit / candidates are read by backend/tests/queue_writers/guard.py; see its docstring. Added over the r6 classification (research-artifacts/g03-b-spec-r6-2026-11-20/classification.json) by reading each case in the code.",
+ "_machine_fields": "G03 B1 (A13): lock / via / outside / after_commit / candidates are read by backend/tests/queue_writers/guard.py; see its docstring. N52 C04: filament (door / carried / no person) is required of every builder of a job row, its callers and every write of a requirement or author column. Added over the r6 classification (research-artifacts/g03-b-spec-r6-2026-11-20/classification.json) by reading each case in the code.",
  "_r5_changes": [
   "R21: raw-SQL sites now take their table from the DML verb (UPDATE <t> / DELETE FROM <t> / INSERT INTO <t>); 10 r4 sites were tables only read, DDL or literals (m002 x2, m018 x1, m019 seed x4, m062 x2, m066 x1) and are gone; 3 sites changed table (m002 lines 178/190 -> printer_queues, m066 line 83 -> auto_queue_items).",
   "r5: recreate_table(conn, '<target>', ...) is a site (raw-sql, verb recreate): m007::upgrade and m019::upgrade are new functions (class migration); m018::upgrade keeps its entry through its recreate_table call.",
@@ -50,6 +50,7 @@
  },
  "backend/app/api/routes/auto_queue.py::assign_now": {
   "class": "shared (A17 addressed failure / waiting write) + lane (via _assign, C5a)",
+  "filament": "carried: the AutoQueue row's created_by_id; _assign judges that author's scope (a deleted author's held job: no person, N6)",
   "lock": "shared",
   "owner": "request session",
   "r3": "missing",
@@ -226,6 +227,7 @@
  },
  "backend/app/api/routes/print_queue.py::clone_batch_endpoint": {
   "class": "lane:reusing_sources(queue_ids) + L2a recount",
+  "filament": "door: the cloner, who becomes the copies' author (queue_ops._ensure_clone_allowed)",
   "lock": "lane",
   "outside": {
    "helper-call:queue_counters.update_queue_counters": "L2a: the queue's counters recounted after the lane scope (one header statement)"
@@ -240,6 +242,7 @@
  },
  "backend/app/api/routes/print_queue.py::clone_item_endpoint": {
   "class": "lane:reusing_sources(queue_ids) + L2a recount",
+  "filament": "door: the cloner, who becomes the copy's author (queue_ops._ensure_clone_allowed)",
   "lock": "lane",
   "outside": {
    "helper-call:queue_counters.update_queue_counters": "L2a: the queue's counters recounted after the lane scope (one header statement)"
@@ -268,6 +271,7 @@
  },
  "backend/app/api/routes/print_queue.py::move_to_auto": {
   "class": "lane (queue_auto_transfer)",
+  "filament": "carried: queue_auto_transfer keeps created_by_id; the router judges that author",
   "lock": "lane",
   "owner": "transfer's own session",
   "r3": "listed",
@@ -346,6 +350,7 @@
  },
  "backend/app/api/routes/print_queue.py::start_queue_item": {
   "class": "lane:queue_claim_scope (A7 /start)",
+  "filament": "carried: the row's author; an authorless row takes the person who starts it (coalesce), whose scope the dispatcher's preflight judges",
   "fk": {
    "print_queue.created_by_id": "free (A30)"
   },
@@ -516,22 +521,19 @@
  "backend/app/api/routes/users.py::delete_user": {
   "class": "lane (library_delete_scope plan)",
   "lock": "lane",
-  "outside": {
-   "helper-call:printer_scope.hold_departing_author": "N62 r1 B03: the account-only path (no content plan, so no lane scope) — the helper locks the author's AutoQueue rows ascending itself (A20) and only sets manual_start"
-  },
   "owner": "user_content_delete",
   "r3": "missing",
-  "rule": "unchanged (its plan holds every lane its rows name)",
+  "rule": "unchanged (its plan holds every lane its rows name); N52 C03: the account-only path reads the author's waiting printer rows, ends the read and holds their lanes (claim_lanes) around the whole deletion, so hold_departing_author runs inside them",
   "via": [
    "user_content_delete.delete_content"
   ]
  },
  "backend/app/core/printer_scope.py::hold_departing_author": {
-  "class": "shared (A20: rows locked ascending and re-read, written one by one)",
-  "lock": "shared",
-  "owner": "the user deletion's request session",
+  "class": "helper (lane)",
+  "lock": "helper",
+  "owner": "delete_user's account-only path, under its claim_lanes (N52 C03)",
   "r3": "missing",
-  "rule": "N62 r1 B03: a deleted limited author's pending AutoQueue jobs get manual_start; no row changes queue or position, so no lane"
+  "rule": "N62 r1 B03 + N52 B07/C03: a deleted limited author's pending jobs get manual_start -- printer rows (filament limit) locked by id AND queue in the lanes the caller read and holds, the footprint re-read under them (409 queue_selection_changed); then AutoQueue rows locked ascending and re-read (A20); no row changes queue or position"
  },
  "backend/app/core/printer_scope.py::set_request_scope": {
   "candidates": {
@@ -618,6 +620,7 @@
  },
  "backend/app/main.py::mark_queue_printing_for_printer": {
   "class": "lane:claim_lanes",
+  "filament": "no person: adopts a run the printer reports (an external print or a claim's archive) -- nothing is dispatched",
   "lock": "lane",
   "owner": "own session",
   "r3": "listed",
@@ -730,6 +733,7 @@
  },
  "backend/app/services/archive.py::ArchiveService._backfill_job_plates": {
   "class": "L2e (SKIP LOCKED plate back-fill)",
+  "filament": "no person: fills the plate a row naming this archive already prints (NULL meant the archive's plate) -- the requirements do not change",
   "lock": "L2e",
   "owner": "_attach_3mf_to_archive_locked (before the path lock, A29.2)",
   "r3": "missing",
@@ -747,6 +751,7 @@
  },
  "backend/app/services/auto_queue_add.py::_publish_items": {
   "class": "shared-new",
+  "filament": "door: add_items_to_auto_queue judges the writer before the publication (N52 §6.3)",
   "lock": "shared-new",
   "owner": "publication transaction",
   "r3": "missing",
@@ -754,6 +759,7 @@
  },
  "backend/app/services/auto_queue_add.py::_publish_items.attach": {
   "class": "shared-new",
+  "filament": "door: add_items_to_auto_queue judges the writer before the publication (N52 §6.3)",
   "lock": "shared-new",
   "owner": "publication transaction",
   "r3": "missing",
@@ -761,6 +767,7 @@
  },
  "backend/app/services/auto_queue_add.py::build_auto_queue_rows": {
   "class": "shared-new",
+  "filament": "carried: the caller's current_user -- a door's writer (auto_queue_add), the converted row's author (queue_rebalance._write_group, C01), the wizard's applier (version_migration)",
   "fk": {
    "auto_queue_items.archive_id": "free (publication) / null (rebalance companions)",
    "auto_queue_items.created_by_id": "free (A30: the lifetime guard is FOR NO KEY UPDATE)",
@@ -784,6 +791,7 @@
  },
  "backend/app/services/auto_queue_eligibility.py::write_router_rows": {
   "class": "shared (A17 step 3, L3)",
+  "filament": "no person: the router's waiting facts on rows it read (no requirement or author column)",
   "lock": "shared",
   "owner": "own short transaction, committed here",
   "r3": "missing",
@@ -851,6 +859,7 @@
  },
  "backend/app/services/auto_queue_scheduler.py::AutoQueueScheduler._assign": {
   "class": "lane:queue_claim_scope",
+  "filament": "carried: the AutoQueue row's created_by_id onto the printer row; the author's scope judges the plan and the feed signature",
   "fk": {
    "auto_queue_items.assigned_to_item_id": "own",
    "print_queue.archive_id": "held (A17: after the order row)",
@@ -876,6 +885,7 @@
  },
  "backend/app/services/auto_queue_scheduler.py::AutoQueueScheduler.tick": {
   "class": "shared (A17: addressed writes, each its own short transaction) + lane (via _assign, one transaction per placement)",
+  "filament": "carried: as _assign -- each row's author",
   "lock": "shared",
   "owner": "tick session, short transactions",
   "r3": "listed",
@@ -883,6 +893,7 @@
  },
  "backend/app/services/background_dispatch.py::BackgroundDispatchService._enqueue_claimed_job": {
   "class": "lane (direct claim)",
+  "filament": "door: claim_printer_for_direct_print judges the writer (authority, else requested_by_user_id) before anything is sent (N1)",
   "lock": "lane",
   "owner": "own session",
   "r3": "listed",
@@ -935,6 +946,7 @@
    "orm-attr:PrintQueueItem[queue_id]@archive": "other: a PrintArchive"
   },
   "class": "L2b dispatcher-owned",
+  "filament": "no person: links the archive created at print start to the run's claim row",
   "fk": {
    "print_queue.archive_id": "own (X inserted here)",
    "print_queue.queue_id": "free — it is print_archives.queue_id (F1)"
@@ -946,6 +958,7 @@
  },
  "backend/app/services/background_dispatch.py::BackgroundDispatchService._run_print_library_file.remove_transient_source": {
   "class": "L2b dispatcher-owned",
+  "filament": "no person: cuts the link of a transient upload deleted after dispatch",
   "fk": {
    "print_queue.library_file_id": "null"
   },
@@ -960,6 +973,7 @@
    "orm-attr:PrintQueueItem[queue_id]@archive": "other: a PrintArchive"
   },
   "class": "L2b dispatcher-owned",
+  "filament": "no person: links the run's new archive to its claim row",
   "fk": {
    "print_queue.archive_id": "own (X inserted here)",
    "print_queue.queue_id": "free — it is print_archives.queue_id (F1)"
@@ -971,6 +985,7 @@
  },
  "backend/app/services/background_dispatch.py::_record_dispatched_mapping": {
   "class": "L2b",
+  "filament": "no person: records the mapping sent -- the plan the author's scope already judged",
   "lock": "L2b",
   "owner": "own session",
   "r3": "listed",
@@ -978,6 +993,7 @@
  },
  "backend/app/services/background_dispatch.py::enqueue_calibration_print": {
   "class": "lane:queue_claim_scope (A7 calibration insert, A25, F5)",
+  "filament": "no person: a wizard calibration is outside the scope (N52 П1, §6.2)",
   "fk": {
    "print_queue.created_by_id": "free (A30)",
    "print_queue.library_file_id": "free",
@@ -991,6 +1007,7 @@
  },
  "backend/app/services/calibration_service.py::CalibrationService._run_calibration_print": {
   "class": "lane (via enqueue_calibration_print)",
+  "filament": "no person: a wizard calibration is outside the scope (N52 П1, §6.2)",
   "lock": "lane",
   "owner": "caller session",
   "r3": "missing",
@@ -1021,6 +1038,7 @@
    "helper-call:queue_ops._bump_block_to_top_unlocked": "branch: the lost-CAS commit (A11 release) ends in return"
   },
   "class": "lane:claim_lanes(archives) (A10)",
+  "filament": "no person: the claim's deferral (status, reason, token) -- no requirement or author column",
   "fk": {
    "print_queue.archive_id": "held (A10, A27)",
    "print_queue.library_file_id": "held (A10, A27; early row)"
@@ -1227,6 +1245,7 @@
  },
  "backend/app/services/print_claims.py::observe_claim": {
   "class": "helper (lane)",
+  "filament": "no person: adopts an observed run; an external claim (origin external) has nobody to judge",
   "fk": {
    "print_queue.archive_id": "free"
   },
@@ -1248,6 +1267,7 @@
  },
  "backend/app/services/print_execution.py::_publish_start_locked": {
   "class": "lane:claim_lanes(archives)",
+  "filament": "no person: adopts an observed run through observe_claim",
   "lock": "lane",
   "owner": "own session",
   "r3": "listed",
@@ -1383,6 +1403,7 @@
    "helper-call:queue_counters.update_queue_counters": "branch: the earlier commit (budget spent) ends in return"
   },
   "class": "lane:queue_claim_scope",
+  "filament": "no person: the claim's status columns; the preflight that follows judges the row's author",
   "lock": "lane",
   "owner": "own session",
   "r3": "listed",
@@ -1615,6 +1636,7 @@
  },
  "backend/app/services/queue_add.py::_add_items_from_queue_source": {
   "class": "lane:queue_scope_lock",
+  "filament": "door: the writer (_ensure_filaments_allowed), before the copy is published",
   "fk": {
    "print_queue.archive_id": "free",
    "print_queue.created_by_id": "free",
@@ -1631,6 +1653,7 @@
  },
  "backend/app/services/queue_add.py::_add_next_block_from_queue_source": {
   "class": "lane:queue_scope_lock",
+  "filament": "door: the writer (_ensure_filaments_allowed), before the copy is published",
   "lock": "lane",
   "owner": "request session",
   "r3": "listed",
@@ -1638,6 +1661,7 @@
  },
  "backend/app/services/queue_add.py::_new_rows_for_data": {
   "class": "helper",
+  "filament": "carried: the door's writer, judged by its caller before the publication",
   "fk": {
    "print_queue.archive_id": "free",
    "print_queue.created_by_id": "free",
@@ -1655,6 +1679,7 @@
  },
  "backend/app/services/queue_add.py::_publish_items": {
   "class": "lane:queue_scope_lock",
+  "filament": "door: add_items_to_printer_queue judges the writer before the publication",
   "fk": {
    "print_queue.archive_id": "free",
    "print_queue.created_by_id": "free",
@@ -1671,6 +1696,7 @@
  },
  "backend/app/services/queue_add.py::_publish_items.attach": {
   "class": "lane:queue_scope_lock",
+  "filament": "door: add_items_to_printer_queue judges the writer before the publication",
   "fk": {
    "print_queue.archive_id": "free",
    "print_queue.created_by_id": "free",
@@ -1687,6 +1713,7 @@
  },
  "backend/app/services/queue_add.py::add_items_to_printer_queue": {
   "class": "helper",
+  "filament": "door: the writer (_ensure_filaments_allowed) -- a session's person, a key's owner, a receipt's actor, a chat",
   "lock": "helper",
   "owner": "-",
   "r3": "listed",
@@ -1694,6 +1721,7 @@
  },
  "backend/app/services/queue_add.py::add_next_block_to_printer_queue": {
   "class": "helper",
+  "filament": "door: the writer (_ensure_filaments_allowed) -- a session's person, a key's owner, a receipt's actor",
   "lock": "helper",
   "owner": "-",
   "r3": "listed",
@@ -1701,6 +1729,7 @@
  },
  "backend/app/services/queue_add.py::add_next_block_to_printer_queue.attach": {
   "class": "lane:queue_scope_lock",
+  "filament": "door: add_next_block_to_printer_queue judges the writer before the publication",
   "lock": "lane",
   "owner": "publication",
   "r3": "listed",
@@ -1719,6 +1748,7 @@
    "session-delete:?@item": "target"
   },
   "class": "lane:claim_lanes",
+  "filament": "carried: created_by_id moves with the job; the router judges that author (N7)",
   "fk": {
    "auto_queue_items.** (any FK)": "archive_id / library_file_id: SKIP LOCKED (_navigation_links); the rest free",
    "auto_queue_items.assigned_to_item_id": "null",
@@ -1733,6 +1763,7 @@
  },
  "backend/app/services/queue_batch.py::claim_printer_for_direct_print": {
   "class": "lane:queue_claim_scope",
+  "filament": "door: the writer, before the publication (N1); origin external has no person",
   "fk": {
    "print_queue.** (any FK)": "free",
    "print_queue.created_by_id": "free",
@@ -1749,6 +1780,7 @@
  },
  "backend/app/services/queue_batch.py::claim_printer_for_direct_print.attach": {
   "class": "lane",
+  "filament": "door: claim_printer_for_direct_print judges the writer before the publication (N1)",
   "lock": "lane",
   "owner": "publication",
   "r3": "listed",
@@ -1759,6 +1791,7 @@
  },
  "backend/app/services/queue_batch.py::claim_printer_for_direct_print.build": {
   "class": "lane:queue_claim_scope",
+  "filament": "door: claim_printer_for_direct_print judges the writer before the publication (N1)",
   "fk": {
    "print_queue.** (any FK)": "free",
    "print_queue.created_by_id": "free",
@@ -1772,6 +1805,7 @@
  },
  "backend/app/services/queue_batch.py::enqueue_batch_copies.attach": {
   "class": "lane:queue_scope_lock",
+  "filament": "door: enqueue_batch_copies judges the writer (authority, else created_by_id's person) before the publication",
   "fk": {
    "print_queue.archive_id": "free",
    "print_queue.created_by_id": "free",
@@ -1885,6 +1919,7 @@
  },
  "backend/app/services/queue_ops.py::_as_new_work": {
   "class": "helper",
+  "filament": "carried: the cloner the caller judged (_ensure_clone_allowed); 'source' keeps the author, whom the background judges",
   "fk": {
    "print_queue.created_by_id": "free (A30)",
    "print_queue.project_id": "free",
@@ -1911,6 +1946,7 @@
  },
  "backend/app/services/queue_ops.py::_copy_item_fields": {
   "class": "helper",
+  "filament": "carried: created_by_id from the caller (clone: the cloner, judged; 'source': the source's author)",
   "fk": {
    "print_queue.archive_id": "held (A27 + H3: the candidate's parent before the source row)",
    "print_queue.created_by_id": "free (A30)",
@@ -1952,6 +1988,7 @@
  },
  "backend/app/services/queue_ops.py::clone_batch": {
   "class": "lane:reusing_sources(queue_ids)",
+  "filament": "door: the cloner when it becomes the author (_ensure_clone_allowed); 'source' keeps the author, whom the background judges",
   "lock": "lane",
   "owner": "request session",
   "r3": "listed-wrong",
@@ -1959,6 +1996,7 @@
  },
  "backend/app/services/queue_ops.py::clone_item": {
   "class": "lane:reusing_sources(queue_ids)",
+  "filament": "door: the cloner when it becomes the author (_ensure_clone_allowed); 'source' keeps the author, whom the background judges",
   "lock": "lane",
   "owner": "request session",
   "r3": "listed-wrong",
@@ -1994,6 +2032,7 @@
  },
  "backend/app/services/queue_ops.py::set_status": {
   "class": "helper -> lane (A7)",
+  "filament": "no person: status columns only",
   "lock": "helper",
   "owner": "caller",
   "r3": "listed",
@@ -2001,6 +2040,7 @@
  },
  "backend/app/services/queue_ops.py::set_status_for_batch": {
   "class": "helper (lane)",
+  "filament": "no person: status columns only",
   "lock": "helper",
   "owner": "caller",
   "r3": "listed",
@@ -2008,6 +2048,7 @@
  },
  "backend/app/services/queue_rebalance.py::_apply": {
   "class": "shared",
+  "filament": "carried: the converted row's author, through _write_group (C01)",
   "lock": "shared",
   "owner": "rebalance pass",
   "r3": "missing",
@@ -2022,6 +2063,7 @@
  },
  "backend/app/services/queue_rebalance.py::_write_group": {
   "class": "shared + shared-new",
+  "filament": "carried: the converted row's created_by_id to every companion (C01) -- never the presser, never nobody",
   "fk": {
    "auto_queue_items.archive_id": "null (the conversion writes NULL)",
    "auto_queue_items.library_file_id": "held (A28: F FOR KEY SHARE before the order row and the AutoQueue row, in _apply)",
@@ -2034,6 +2076,7 @@
  },
  "backend/app/services/queue_source_link.py::apply_link": {
   "class": "helper (lane)",
+  "filament": "no person: re-links the source's provenance; the job prints its own snapshot",
   "fk": {
    "print_queue.archive_id": "held (A27: the caller's lock_plans takes the parent FOR KEY SHARE before the job row) / null",
    "print_queue.library_file_id": "held (A27: lock_plans, library rows first) / null"
@@ -2063,6 +2106,7 @@
    "core-update:PrintQueueItem|AutoQueueItem[library_file_id]": "A19: prelocked by its plan scope -- archive_delete_scope's recheck (lock_auto_rows) or library_delete_scope"
   },
   "class": "helper",
+  "filament": "no person: cuts the link to a purged source; the snapshot is unchanged",
   "fk": {
    "auto_queue_items.archive_id": "null",
    "auto_queue_items.library_file_id": "null",
@@ -2137,6 +2181,7 @@
    "orm-attr:AutoQueueItem|PrintQueueItem[source_snapshot]@row": "target"
   },
   "class": "lane:claim_lanes(archive)",
+  "filament": "no person: refreshes a swap declaration on the same bytes",
   "lock": "lane",
   "owner": "own session",
   "r3": "listed",
@@ -2158,6 +2203,7 @@
  },
  "backend/app/services/telegram_handlers/library_scene.py::cb_library_add_queue.attach": {
   "class": "lane:queue_scope_lock",
+  "filament": "door: the chat's scope (its group ∩ its linked person), judged in this transaction after the rechecked authority",
   "fk": {
    "print_queue.** (any FK)": "free",
    "print_queue.created_by_id": "free",
@@ -2203,6 +2249,7 @@
  },
  "backend/app/services/telegram_handlers/queue_scene.py::cb_qadd_confirm.attach": {
   "class": "lane:queue_scope_lock",
+  "filament": "door: the chat's scope, judged by prepare_routing before the publication",
   "fk": {
    "print_queue.** (any FK)": "free",
    "print_queue.created_by_id": "free",
@@ -2234,6 +2281,7 @@
  },
  "backend/app/services/version_migration.py::_add_for_line": {
   "class": "helper (lane)",
+  "filament": "carried: the wizard's applier is the new rows' author; the background judges them (N5)",
   "lock": "helper",
   "owner": "version_migration.apply (publication attach)",
   "r3": "n/a",
@@ -2241,6 +2289,7 @@
  },
  "backend/app/services/version_migration.py::_move_auto_row": {
   "class": "helper (lane)",
+  "filament": "carried: the job keeps its author; the router judges the new bytes (§6.3)",
   "fk": {
    "auto_queue_items.library_file_id": "free under the publication (storage guard held; the target file is the published one)",
    "auto_queue_items.queue_source_id": "free (publication: own blob)"
@@ -2252,6 +2301,7 @@
  },
  "backend/app/services/version_migration.py::_move_printer_row": {
   "class": "helper (lane)",
+  "filament": "carried: the job keeps its author; the dispatcher's preflight judges the new bytes (§6.3)",
   "fk": {
    "print_queue.library_file_id": "free under the publication (storage guard held; the target file is the published one)",
    "print_queue.queue_source_id": "free (publication: own blob)"
@@ -2263,6 +2313,7 @@
  },
  "backend/app/services/version_migration.py::_to_auto": {
   "class": "helper (lane)",
+  "filament": "carried: the converted row's own author (Creator)",
   "fk": {
    "auto_queue_items.assigned_to_item_id": "null",
    "print_queue.source_auto_item_id": "null"
@@ -2277,6 +2328,7 @@
    "session-delete:?@row": "target"
   },
   "class": "helper (lane)",
+  "filament": "carried: each moved row keeps its author; new rows are the applier's (N5)",
   "lock": "helper",
   "owner": "version_migration.apply (publication attach)",
   "r3": "n/a",
@@ -2284,6 +2336,7 @@
  },
  "backend/app/services/version_migration.py::apply.write": {
   "class": "lane:queue_claim_scope",
+  "filament": "carried: each moved row keeps its author; new rows are the applier's (N5)",
   "lock": "lane",
   "owner": "queue_sources.publish attach (one transaction, one commit)",
   "r3": "n/a",
@@ -2291,6 +2344,7 @@
  },
  "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._add_to_auto_queue.attach": {
   "class": "shared-new",
+  "filament": "no person: the Virtual Printer (N7)",
   "fk": {
    "auto_queue_items.archive_id": "free",
    "auto_queue_items.library_file_id": "free",
@@ -2303,6 +2357,7 @@
  },
  "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._add_to_print_queue.attach": {
   "class": "lane:queue_scope_lock",
+  "filament": "no person: the Virtual Printer (N7)",
   "fk": {
    "print_queue.archive_id": "free",
    "print_queue.library_file_id": "free",
@@ -2323,6 +2378,7 @@
  },
  "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._restamp_recent_auto_item": {
   "class": "shared (A20: rows locked, CAS names the incarnation)",
+  "filament": "no person: the Virtual Printer re-stamps its own row",
   "lock": "shared",
   "owner": "own session",
   "r3": "missing",
@@ -2330,6 +2386,7 @@
  },
  "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._restamp_recent_queue_item": {
   "class": "lane:claim_lanes (A7 VP stamp)",
+  "filament": "no person: the Virtual Printer re-stamps its own row",
   "lock": "lane",
   "owner": "fresh session",
   "r3": "listed",

@@ -8430,6 +8430,12 @@ export interface PrinterRoutingChannel {
   omitted_sources: number;
   notices?: RoutingNotice[];
 }
+/** A filament the job's author may not print with (N52): final whatever the farm shows. */
+export interface FilamentRefusal {
+  code: string;
+  message: string;
+  params?: Record<string, unknown>;
+}
 export interface PrinterRoutingPreview {
   targets: {
     printer_id: number;
@@ -8441,6 +8447,10 @@ export interface PrinterRoutingPreview {
     dual_nozzle?: boolean;
     direct_rack?: boolean;
     notices?: RoutingNotice[];
+    /** The plate against the asker's filament access, before any feed — no override. */
+    filament_refusal?: FilamentRefusal | null;
+    /** Trays of this printer the asker may not use: the slot picker disables them. */
+    blocked_sources?: number[];
   }[];
 }
 export interface RoutingPreview {
@@ -8451,6 +8461,8 @@ export interface RoutingPreview {
     plate_id: number | null;
     status: 'ok' | 'unavailable';
     reason: { code: string; message: string } | null;
+    /** The plate against the asker's filament access, before any feed — no override. */
+    filament_refusal?: FilamentRefusal | null;
     model: string | null;
     target_model?: string | null;
     filaments: { slot_id: number; type: string; color: string | null; nozzle_id: number | null; used_grams: number }[];
@@ -11138,9 +11150,21 @@ export interface Group {
   restrict_printers: boolean;
   printer_ids: number[];
   location_ids: number[];
+  /** N52: the group limits its members to the filaments its rules allow (or don't block). */
+  restrict_filaments: boolean;
+  filament_rule_mode: FilamentRuleMode;
+  filament_rules: FilamentRule[];
   created_at: string;
   updated_at: string;
 }
+
+/** N52: a group's filament rule — a material ("PETG") or a slicer filament id ("GFG03"). */
+export interface FilamentRule {
+  match: 'material' | 'filament_id';
+  value: string;
+}
+
+export type FilamentRuleMode = 'allow' | 'block';
 
 export interface GroupDetail extends Group {
   users: Array<{ id: number; username: string; is_active: boolean }>;
@@ -11153,6 +11177,9 @@ export interface GroupCreate {
   restrict_printers?: boolean;
   printer_ids?: number[];
   location_ids?: number[];
+  restrict_filaments?: boolean;
+  filament_rule_mode?: FilamentRuleMode;
+  filament_rules?: FilamentRule[];
 }
 
 export interface GroupUpdate {
@@ -11163,6 +11190,10 @@ export interface GroupUpdate {
   restrict_printers?: boolean;
   printer_ids?: number[];
   location_ids?: number[];
+  /** N52. Leave out to keep; a list replaces the whole set of rules. */
+  restrict_filaments?: boolean;
+  filament_rule_mode?: FilamentRuleMode;
+  filament_rules?: FilamentRule[];
 }
 
 /** N62: who reaches one printer — every limited group that reaches it, and how. */

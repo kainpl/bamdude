@@ -11,6 +11,7 @@ from backend.app.models.printer import Printer
 from backend.app.models.printer_queue import PrinterQueue
 from backend.app.services.filament_intake import (
     enrich_family_filament_types,
+    ensure_job_allowed,
     item_descriptor,
     item_source,
     require_source_requirements,
@@ -34,8 +35,15 @@ async def prepare_routing(
     library_file=None,
     staged=None,
     descriptor=None,
+    filament_scope,
 ):
     """Routing intent for one source, read from the bytes the job will print.
+
+    ``filament_scope`` — keyword-only, no default (N52 §6.3): the scope of the person a door
+    writes for, and the job is refused 403 when one of its channels is outside it — a direct print
+    too, in its claim (``queue_batch.claim_printer_for_direct_print``, by its writer). ``None`` is a
+    caller that is no door and says so (a Virtual Printer job, which has no person; the version
+    wizard, whose jobs keep their author).
 
     Three ways to name those bytes, and they are mutually exclusive:
 
@@ -81,6 +89,8 @@ async def prepare_routing(
     used = {f["slot_id"] for f in req.used_filaments}
     if any(o["slot_id"] not in used for o in policy.filament_overrides):
         raise HTTPException(422, routing_detail("override_slot_not_used"))
+    if filament_scope is not None:
+        ensure_job_allowed(filament_scope, req, policy)
     return serialize_policy(
         policy,
         archive_id=archive_id,
@@ -101,11 +111,17 @@ async def prepare_routing(
     ), req.resolved_plate_id
 
 
-async def routing_update(db, item, changes, cache=None, *, snapshot=None):
+async def routing_update(db, item, changes, cache=None, *, snapshot=None, filament_scope):
     """Return model columns; a schedule-only edit leaves semantic auto intent intact.
 
     ``snapshot`` (``queue_edit_apply.CheckedFacts``): the target's header and printer as the edit's checks read
-    them -- taken from there instead of a later read (G03 B, A6)."""
+    them -- taken from there instead of a later read (G03 B, A6).
+
+    ``filament_scope`` — keyword-only, no default (N52 §6.3): the editing person's. It judges only
+    an edit that changes what the job asks for -- its overrides or its plate (C02) -- and refuses
+    403 when a channel is outside it; moving, rescheduling or re-pinning somebody else's job is not
+    judged by the editor (the author's scope goes on judging it in the background). ``None``: no
+    person (the Virtual Printer)."""
     changes = dict(changes)
     relevant = CHOICE_FIELDS | {"ams_mapping", "use_ams", "queue_id", "plate_id"}
     if not relevant.intersection(changes):
@@ -139,6 +155,9 @@ async def routing_update(db, item, changes, cache=None, *, snapshot=None):
     queue_id = changes.get("queue_id") or item.queue_id
     queue = snapshot.queue(queue_id) if snapshot is not None else await db.get(PrinterQueue, queue_id)
     descriptor = await item_descriptor(db, item)
+    asks_changed = ("plate_id" in changes and changes["plate_id"] != item.plate_id) or (
+        "filament_overrides" in changes and choices_policy(choices).filament_overrides != previous.filament_overrides
+    )
     routing, plate = await prepare_routing(
         db,
         printer_id=queue.printer_id,
@@ -151,6 +170,7 @@ async def routing_update(db, item, changes, cache=None, *, snapshot=None):
         # having captured it: moving such a job to another plate or printer used
         # to be impossible once its library row had been trashed.
         descriptor=descriptor,
+        filament_scope=filament_scope if asks_changed else None,
     )
     if routing:
         stored = json.loads(routing)

@@ -56,6 +56,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
+from backend.app.core.filament_scope import author_filament_scope
 from backend.app.i18n import current_language, t
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.print_queue import PrintQueueItem
@@ -75,7 +76,7 @@ from backend.app.services.filament_intake import read_item_requirements, routing
 from backend.app.services.filament_policy import auto_policy
 from backend.app.services.filament_preflight import feed_signature
 from backend.app.services.filament_requirements import PrintRequirementsCache
-from backend.app.services.filament_routing import resolve_filament_routing
+from backend.app.services.filament_routing import filament_refusal, resolve_filament_routing
 from backend.app.services.offline_feed import offline_shortfall
 from backend.app.services.print_scheduler import scheduler
 from backend.app.services.printer_location_service import load_tree, path_of, subtree_ids
@@ -450,8 +451,12 @@ async def find_eligible_printer(
     exclusion_reasons: dict[int, str] | None = None,
     deferred_printers: set[int] | None = None,
     pick_order: PickOrder | None = None,
+    author_scopes=None,
 ) -> EligiblePrinter:
     """The best printer for ``item`` now, or why there is none.
+
+    ``author_scopes`` (``core.filament_scope.AuthorScopes``) — the pass's memo of authors'
+    filament scopes (N52 §6.4); without one the author's scope is read here.
 
     ``offline_feeds`` (an ``offline_feed.OfflineFeedCache``) lets a switched-off
     printer be described by what it lacks instead of as "offline": it is the
@@ -501,6 +506,27 @@ async def find_eligible_printer(
         )
         return EligiblePrinter(reason=reason, facts=(fact("no_eligible_printer", message=reason),))
     policy = auto_policy(item)
+    # The author's filament scope (N52 §6.4). A channel it does not allow is the same refusal on
+    # every printer — one fact, not one line per machine; no spool changes it.
+    scope = (
+        await author_scopes.of(item.created_by_id)
+        if author_scopes is not None
+        else await author_filament_scope(db, item.created_by_id)
+    )
+    refused = filament_refusal(req, policy, filament_scope=scope)
+    if refused is not None:
+        reason = routing_detail(refused.reason, **refused.params)["message"]
+        return EligiblePrinter(
+            reason=reason,
+            requirements=req,
+            facts=(
+                fact(
+                    refused.reason,
+                    params=routing_params(refused.reason, req, policy, None, refused.slots),
+                    message=reason,
+                ),
+            ),
+        )
     candidates, facts = [], []
     # Printers whose queue a drying cycle holds («Wait for drying to complete»):
     # the job would sit there until the cycle ends, so an equally fit printer
@@ -552,7 +578,7 @@ async def find_eligible_printer(
         snapshot = printer_manager.get_feed_snapshot(printer.id)
         if not snapshot.connected and offline_feeds is not None:
             feed = await offline_feeds.get(db, printer.id)
-            missing = offline_shortfall(req, policy, feed)
+            missing = offline_shortfall(req, policy, feed, filament_scope=scope)
             if missing:
                 loaded = ", ".join(dict.fromkeys(s.material for s in feed.sources))
                 refuse(
@@ -568,7 +594,7 @@ async def find_eligible_printer(
                 )
                 continue
         result = resolve_filament_routing(
-            req, policy, snapshot, exact_model=verdict == "exact", prefer_lowest=prefer_lowest
+            req, policy, snapshot, exact_model=verdict == "exact", prefer_lowest=prefer_lowest, filament_scope=scope
         )
         if result.plan is None:
             # With the facts: this line names ONE printer, so its trays can be
@@ -617,7 +643,7 @@ async def find_eligible_printer(
             printer,
             plan=plan,
             requirements=req,
-            snapshot_signature=feed_signature(policy, snapshot),
+            snapshot_signature=feed_signature(policy, snapshot, filament_scope=scope),
             queue_identity=headers.get(printer.id),
         )
     facts.sort(key=lambda item: (item.printer_id or 0, item.code, repr(item.params)))

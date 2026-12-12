@@ -391,7 +391,7 @@ class TestAcceptanceR1:
 
         seen = {}
 
-        async def preview(db, data, user, *, printer_scope=None):
+        async def preview(db, data, user, *, printer_scope=None, filament_scope=None):
             seen["scope"] = printer_scope
             return {"groups": []}
 

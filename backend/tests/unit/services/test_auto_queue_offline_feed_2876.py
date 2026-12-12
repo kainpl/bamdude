@@ -30,6 +30,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.app.core.filament_scope import ALL_FILAMENTS
 from backend.app.services.filament_requirements import PrintRequirements
 from backend.app.services.filament_routing import RoutingPolicy
 from backend.app.services.offline_feed import OfflineFeed, OfflineSource, feed_from, offline_shortfall
@@ -74,7 +75,7 @@ class TestWhatAnOffPrinterHolds:
         # A spool saying PLA whose family is PLA Aero is written as PLA-AERO:
         # the material column alone is not what routing will compare.
         feed = feed_from(_reading([_tray(0)]), {(0, 0): (("PLA", "PLA-AERO"), "FFFFFFFF")})
-        assert offline_shortfall(_req(("PLA-AERO", None)), RoutingPolicy(), feed) == []
+        assert offline_shortfall(_req(("PLA-AERO", None)), RoutingPolicy(), feed, filament_scope=ALL_FILAMENTS) == []
 
     def test_an_unbound_slot_is_the_last_reading(self):
         feed = feed_from(_reading([_tray(0, "PLA", "00FF00FF"), _tray(1)]), {})
@@ -88,8 +89,10 @@ class TestWhatAnOffPrinterHolds:
 
     def test_support_abs_from_the_last_report_is_not_ordinary_abs(self):
         feed = feed_from(_reading([], vt=[_tray(255, "ABS", "FFFFFFFF", tray_info_idx="GFS06")]), {})
-        assert offline_shortfall(_req(("ABS-S", None)), RoutingPolicy(), feed) == []
-        assert offline_shortfall(_req(("ABS", None)), RoutingPolicy(), feed) == [{"slot": 1, "wanted": "ABS"}]
+        assert offline_shortfall(_req(("ABS-S", None)), RoutingPolicy(), feed, filament_scope=ALL_FILAMENTS) == []
+        assert offline_shortfall(_req(("ABS", None)), RoutingPolicy(), feed, filament_scope=ALL_FILAMENTS) == [
+            {"slot": 1, "wanted": "ABS"}
+        ]
 
     def test_an_ht_slot_matches_its_assignment_whatever_id_it_reports(self):
         reading = {"ams": [{"id": "128", "tray": [_tray(4, "PLA", "FFFFFFFF")]}], "vt_tray": []}
@@ -114,12 +117,19 @@ class TestWhatAnOffPrinterHolds:
 
 class TestWhenItIsPassedOver:
     def test_no_known_source_of_the_material(self):
-        missing = offline_shortfall(_req(("PETG", "FF0000FF")), RoutingPolicy(), _feed(("ams", "PLA", "FF0000FF")))
+        missing = offline_shortfall(
+            _req(("PETG", "FF0000FF")), RoutingPolicy(), _feed(("ams", "PLA", "FF0000FF")), filament_scope=ALL_FILAMENTS
+        )
         assert missing == [{"slot": 1, "wanted": "PETG"}]
 
     def test_base_type_equivalence_is_routings_own(self):
         # PA-CF / PA12-CF / PAHT-CF are one group for routing, so for this too.
-        assert offline_shortfall(_req(("PA12-CF", None)), RoutingPolicy(), _feed(("ams", "PA-CF", None))) == []
+        assert (
+            offline_shortfall(
+                _req(("PA12-CF", None)), RoutingPolicy(), _feed(("ams", "PA-CF", None)), filament_scope=ALL_FILAMENTS
+            )
+            == []
+        )
 
     def test_a_bound_spool_under_a_declared_colour_is_not_ruled_out_for_that_colour(self):
         """П3 offline (owner, 2026-09-30): a printer told a canonical colour for
@@ -128,8 +138,13 @@ class TestWhenItIsPassedOver:
         reading = {"ams": [], "vt_tray": []}
         black = _req(("PETG", "000000FF"))
         forced = RoutingPolicy(force_color_match=True)
-        assert offline_shortfall(black, forced, feed_from(reading, bound))
-        assert offline_shortfall(black, forced, feed_from(reading, bound, declared_color="000000FF")) == []
+        assert offline_shortfall(black, forced, feed_from(reading, bound), filament_scope=ALL_FILAMENTS)
+        assert (
+            offline_shortfall(
+                black, forced, feed_from(reading, bound, declared_color="000000FF"), filament_scope=ALL_FILAMENTS
+            )
+            == []
+        )
 
     def test_an_rfid_spool_is_never_given_the_declared_colour(self):
         """The projection never masks an RFID spool, so neither may the wake step."""
@@ -142,56 +157,74 @@ class TestWhenItIsPassedOver:
         forced = RoutingPolicy(force_color_match=True)
         assert rfid_slots(reading) == frozenset({(0, 0)})
         fed = feed_from(reading, bound, declared_color="000000FF", rfid_keys=rfid_slots(reading))
-        assert offline_shortfall(black, forced, fed)
+        assert offline_shortfall(black, forced, fed, filament_scope=ALL_FILAMENTS)
 
     def test_a_forced_colour_that_is_not_loaded(self):
         policy = RoutingPolicy(force_color_match=True)
-        missing = offline_shortfall(_req(("PLA", "FF0000FF")), policy, _feed(("ams", "PLA", "00FF00FF")))
+        missing = offline_shortfall(
+            _req(("PLA", "FF0000FF")), policy, _feed(("ams", "PLA", "00FF00FF")), filament_scope=ALL_FILAMENTS
+        )
         assert missing == [{"slot": 1, "wanted": "PLA (#FF0000)"}]
 
     def test_a_preferred_colour_is_not_a_reason(self):
-        assert offline_shortfall(_req(("PLA", "FF0000FF")), RoutingPolicy(), _feed(("ams", "PLA", "00FF00FF"))) == []
+        assert (
+            offline_shortfall(
+                _req(("PLA", "FF0000FF")),
+                RoutingPolicy(),
+                _feed(("ams", "PLA", "00FF00FF")),
+                filament_scope=ALL_FILAMENTS,
+            )
+            == []
+        )
 
     def test_an_override_speaks_for_its_channel(self):
         policy = RoutingPolicy(filament_overrides=({"slot_id": 1, "type": "PETG", "color": "0000FFFF"},))
-        assert offline_shortfall(_req(("PLA", None)), policy, _feed(("ams", "PLA", None))) == [
-            {"slot": 1, "wanted": "PETG"}
-        ]
+        assert offline_shortfall(
+            _req(("PLA", None)), policy, _feed(("ams", "PLA", None)), filament_scope=ALL_FILAMENTS
+        ) == [{"slot": 1, "wanted": "PETG"}]
 
     def test_the_feed_policy_limits_which_holders_count(self):
         feed = _feed(("external", "PETG", None))
-        assert offline_shortfall(_req(("PETG", None)), RoutingPolicy(feed_policy="ams_only"), feed) == [
-            {"slot": 1, "wanted": "PETG"}
-        ]
-        assert offline_shortfall(_req(("PETG", None)), RoutingPolicy(), feed) == []
+        assert offline_shortfall(
+            _req(("PETG", None)), RoutingPolicy(feed_policy="ams_only"), feed, filament_scope=ALL_FILAMENTS
+        ) == [{"slot": 1, "wanted": "PETG"}]
+        assert offline_shortfall(_req(("PETG", None)), RoutingPolicy(), feed, filament_scope=ALL_FILAMENTS) == []
 
 
 class TestWhenItIsWokenAnyway:
     def test_an_unknown_slot(self):
         feed = OfflineFeed(sources=(OfflineSource("ams", "PLA", None),), ams_known=False, external_known=True)
-        assert offline_shortfall(_req(("PETG", None)), RoutingPolicy(), feed) == []
+        assert offline_shortfall(_req(("PETG", None)), RoutingPolicy(), feed, filament_scope=ALL_FILAMENTS) == []
 
     def test_only_the_holders_the_policy_uses_must_be_known(self):
         feed = OfflineFeed(sources=(OfflineSource("ams", "PLA", None),), ams_known=True, external_known=False)
-        assert offline_shortfall(_req(("PETG", None)), RoutingPolicy(feed_policy="ams_only"), feed) == [
-            {"slot": 1, "wanted": "PETG"}
-        ]
-        assert offline_shortfall(_req(("PETG", None)), RoutingPolicy(), feed) == []
+        assert offline_shortfall(
+            _req(("PETG", None)), RoutingPolicy(feed_policy="ams_only"), feed, filament_scope=ALL_FILAMENTS
+        ) == [{"slot": 1, "wanted": "PETG"}]
+        assert offline_shortfall(_req(("PETG", None)), RoutingPolicy(), feed, filament_scope=ALL_FILAMENTS) == []
 
     @pytest.mark.parametrize(
         "policy",
         [RoutingPolicy(review_required=True), RoutingPolicy(mode="pinned")],
     )
     def test_a_job_routing_itself_cannot_judge(self, policy):
-        assert offline_shortfall(_req(("PETG", None)), policy, _feed(("ams", "PLA", None))) == []
+        assert (
+            offline_shortfall(_req(("PETG", None)), policy, _feed(("ams", "PLA", None)), filament_scope=ALL_FILAMENTS)
+            == []
+        )
 
     def test_unreadable_requirements(self):
         req = PrintRequirements(status="unavailable", reason="source_unreadable")
-        assert offline_shortfall(req, RoutingPolicy(), _feed(("ams", "PLA", None))) == []
+        assert offline_shortfall(req, RoutingPolicy(), _feed(("ams", "PLA", None)), filament_scope=ALL_FILAMENTS) == []
 
     def test_a_forced_colour_the_file_does_not_name(self):
         policy = RoutingPolicy(force_color_match=True)
-        assert offline_shortfall(_req(("PLA", None)), policy, _feed(("ams", "PLA", "00FF00FF"))) == []
+        assert (
+            offline_shortfall(
+                _req(("PLA", None)), policy, _feed(("ams", "PLA", "00FF00FF")), filament_scope=ALL_FILAMENTS
+            )
+            == []
+        )
 
 
 class TestTheReadingOutlivesTheClient:

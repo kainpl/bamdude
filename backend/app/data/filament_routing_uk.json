@@ -56,6 +56,9 @@
   "feed_state_unavailable": "Очікування актуальної конфігурації AMS і зовнішньої подачі.",
   "feed_settle_timeout": "Принтер не встиг повідомити стан філаменту, тож друк не запущено.",
   "pinned_source_empty": "Обраний для друку лоток порожній, і жоден лоток резервування AMS не може його замінити.",
+  "filament_not_allowed": "Автору завдання не дозволено друкувати цим філаментом.",
+  "source_not_allowed": "Котушка, що підійшла б, не дозволена автору завдання.",
+  "unlisted_source_not_allowed": "Файл не називає філаментів, а принтер може взяти котушку, яка автору завдання не дозволена.",
   "planned_source_empty": "Лоток, з якого мав іти друк, лишився порожнім, тож друк не запущено.",
   "printer_reconnected": "Принтер перепідключився перед самим стартом, тож друк не запущено.",
   "source_copy_busy": "Черга вже копіює файли. Спробуйте через мить.",
@@ -69,7 +72,9 @@
     "wanted_and_loaded": "Канал {slot} потребує {wanted}; у лотках: {loaded}.",
     "wanted_nothing_loaded": "Канал {slot} потребує {wanted}; лотки порожні.",
     "wanted_only": "Канал {slot} потребує {wanted}.",
-    "print_tools": "PrintTool: {print_tools}."
+    "print_tools": "PrintTool: {print_tools}.",
+    "filament": "Філамент: {filament}.",
+    "blocked": "Не дозволено: {blocked}."
   },
   "auto_eject_conflict": "Автоскидання фінішним G-code несумісне зі Swap Mode принтера",
   "plate_calibration_required": "Потрібна калібровка перевірки стола",

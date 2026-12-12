@@ -436,24 +436,38 @@ async def delete_user(
     if delete_items:
         result = await delete_content(db, target, _admin, current_user, creds, _check_delete_target)
         return JSONResponse(result, status_code=200)
-    proof = await guard_accounts(db, [_admin._auth_capture, target], require_active=False)
-    actor = await validate_captured(
-        db, _admin._auth_capture, required_permissions=(Permission.USERS_DELETE.value,), proof=proof
-    )
-    if not actor.user.is_admin:
-        raise HTTPException(403, "Administrator required")
-    await _check_delete_target(db, user, current_user)
-    await stage_end_sessions(db, target, "account_deleted")
-    # N62: a limited author's waiting Auto Queue jobs wait for an administrator once they have no
-    # author — without this they would read as "nobody's" and route over the whole farm.
-    from backend.app.core.printer_scope import hold_departing_author
+    from types import SimpleNamespace
 
-    await hold_departing_author(db, user)
-    await detach_account_rows(db, target)
-    # The explicit user-edge policy already removed the association rows;
-    # a loaded groups collection must not DELETE those rows a second time.
-    await db.execute(delete(User).where(User.account_identity == target.account_identity))
-    await db.commit()
+    from backend.app.core.printer_scope import departing_author_rows, hold_departing_author
+    from backend.app.services.queue_ops import claim_lanes
+
+    # N52 C03, the lane first: a filament-limited author's waiting printer rows are held below, and
+    # they live in their queues' lanes -- which come before SQLite's writer, and the accounts' guard
+    # takes the writer. So their queues are read here, the read ends (A7), and the lanes are held
+    # around the whole deletion, committed inside; the person is read again under them.
+    planned = await departing_author_rows(db, user)
+    actor = SimpleNamespace(id=current_user.id) if current_user is not None else None
+    await db.rollback()  # the read ends before the lanes (A7)
+    async with claim_lanes(db, sorted(set(planned.values()))):
+        user = await db.scalar(select(User).where(User.id == user_id).options(selectinload(User.groups)))
+        if user is None:
+            raise HTTPException(404, "User not found")
+        proof = await guard_accounts(db, [_admin._auth_capture, target], require_active=False)
+        principal = await validate_captured(
+            db, _admin._auth_capture, required_permissions=(Permission.USERS_DELETE.value,), proof=proof
+        )
+        if not principal.user.is_admin:
+            raise HTTPException(403, "Administrator required")
+        await _check_delete_target(db, user, actor)
+        await stage_end_sessions(db, target, "account_deleted")
+        # N62 / N52: a limited author's waiting jobs wait for an administrator once they have no
+        # author — without this they would read as "nobody's": every printer, every filament.
+        await hold_departing_author(db, user, printer_rows=planned)
+        await detach_account_rows(db, target)
+        # The explicit user-edge policy already removed the association rows;
+        # a loaded groups collection must not DELETE those rows a second time.
+        await db.execute(delete(User).where(User.account_identity == target.account_identity))
+        await db.commit()
 
 
 async def _check_delete_target(db, user, current_user):

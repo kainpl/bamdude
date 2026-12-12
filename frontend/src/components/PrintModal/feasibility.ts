@@ -1,7 +1,11 @@
 import type { PrinterRoutingChannel, PrinterRoutingPreview, RoutingPreview } from '../../api/client';
 
-/** Backend assignment verdict, shared by the button and silent submission. */
-export type FeasibilityState = 'unknown' | 'no_target' | 'blocked_now' | 'blocked_target' | 'ok';
+/**
+ * Backend assignment verdict, shared by the button and silent submission.
+ * `not_allowed`: the job asks for a filament its author may not print with — no
+ * spool changes that, so, like `blocked_target`, it has no override (N52).
+ */
+export type FeasibilityState = 'unknown' | 'no_target' | 'blocked_now' | 'blocked_target' | 'not_allowed' | 'ok';
 
 /**
  * Local fallback vocabulary, checked against the backend by a drift guard.
@@ -13,7 +17,10 @@ export type FeasibilityCode =
   | 'color_mismatch'
   | 'nozzle_mismatch'
   | 'distinct_sources_required'
-  | 'model_mismatch';
+  | 'model_mismatch'
+  | 'filament_not_allowed'
+  | 'source_not_allowed'
+  | 'unlisted_source_not_allowed';
 
 export interface FeasibilityReason {
   code: FeasibilityCode;
@@ -50,6 +57,8 @@ export function checkedSlotStatus(channel: PrinterRoutingChannel) {
 /** The full backend assignment is authoritative; a populated UI array is not. */
 export function targetFeasibility(target: PrinterRoutingPreview['targets'][number] | undefined): FeasibilityVerdict {
   if (!target) return UNKNOWN;
+  // Before the feed: an offline or unknown printer does not soften it.
+  if (target.filament_refusal) return notAllowed(target.filament_refusal);
   const reason = target.reason ? { code: target.reason.code as FeasibilityCode, message: target.reason.message } : undefined;
   if (target.status === 'unknown') return reason ? { state: 'unknown', reason } : UNKNOWN;
   if (target.status === 'compatible') return FEASIBLE;
@@ -60,12 +69,19 @@ export function targetFeasibility(target: PrinterRoutingPreview['targets'][numbe
 }
 
 /**
- * Worst wins: wrong target > absent target > cannot print now > unknown > fine.
+ * Worst wins: a filament not allowed > wrong target > absent target > cannot
+ * print now > unknown > fine.
  * A submission writes one row per (plate, printer),
  * so one pair that cannot print is a row that will sit there — and an unknown
  * beside a proven refusal does not rescue it.
  */
-const SEVERITY: Record<FeasibilityState, number> = { ok: 0, unknown: 1, blocked_now: 2, no_target: 3, blocked_target: 4 };
+const SEVERITY: Record<FeasibilityState, number> = {
+  ok: 0, unknown: 1, blocked_now: 2, no_target: 3, blocked_target: 4, not_allowed: 5,
+};
+
+function notAllowed(refusal: { code: string; message: string }): FeasibilityVerdict {
+  return { state: 'not_allowed', reason: { code: refusal.code as FeasibilityCode, message: refusal.message } };
+}
 
 export function worstVerdict(a: FeasibilityVerdict, b: FeasibilityVerdict): FeasibilityVerdict {
   return SEVERITY[b.state] > SEVERITY[a.state] ? b : a;
@@ -120,7 +136,10 @@ export function autoFeasibility(preview: RoutingPreview | undefined): Feasibilit
     // A plate that could not be read at all is already what `routingSourceReady`
     // holds the button on; it is not a compatibility answer.
     if (plate.status !== 'ok') continue;
-    const verdict = platePreviewVerdict(plate, advisoryUnavailable);
+    // The plate's own filaments against the asker's access: whatever the farm shows.
+    const verdict = plate.filament_refusal
+      ? notAllowed(plate.filament_refusal)
+      : platePreviewVerdict(plate, advisoryUnavailable);
     worst = worst ? worstVerdict(worst, verdict) : verdict;
   }
   return worst ?? UNKNOWN;

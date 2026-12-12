@@ -13,6 +13,7 @@ from dataclasses import replace
 
 import pytest
 
+from backend.app.core.filament_scope import ALL_FILAMENTS
 from backend.app.services.bambu_mqtt import BambuMQTTClient, resolve_external_spools_in_mapping
 from backend.app.services.filament_requirements import PrintRequirements, SourceIdentity
 from backend.app.services.filament_routing import (
@@ -328,7 +329,9 @@ def _h3c_snapshot(h3c):
 
 
 def test_routing_on_an_h3c_plans_a_rack_slot(h3c):
-    result = resolve_filament_routing(requirements({"nozzle_diameter": 0.4}), RoutingPolicy(), _h3c_snapshot(h3c))
+    result = resolve_filament_routing(
+        requirements({"nozzle_diameter": 0.4}), RoutingPolicy(), _h3c_snapshot(h3c), filament_scope=ALL_FILAMENTS
+    )
     assert result.status == "compatible"
     tray = result.plan.assignments[1].id
     assert 28 <= tray <= 36 and result.plan.direct_rack
@@ -337,32 +340,41 @@ def test_routing_on_an_h3c_plans_a_rack_slot(h3c):
 def test_two_filaments_may_share_one_tray(h3c):
     snap = _h3c_snapshot(h3c)
     only = replace(snap, sources=tuple(s for s in snap.sources if s.id == 28))
-    result = resolve_filament_routing(requirements({}, {}), RoutingPolicy(), only)
+    result = resolve_filament_routing(requirements({}, {}), RoutingPolicy(), only, filament_scope=ALL_FILAMENTS)
     assert result.status == "compatible"
     assert result.plan.mapping == [28, 28]
 
 
 def test_a_hotend_of_another_size_refuses(h3c):
-    result = resolve_filament_routing(requirements({"nozzle_diameter": 0.2}), RoutingPolicy(), _h3c_snapshot(h3c))
+    result = resolve_filament_routing(
+        requirements({"nozzle_diameter": 0.2}), RoutingPolicy(), _h3c_snapshot(h3c), filament_scope=ALL_FILAMENTS
+    )
     # "unknown", not "incompatible": the capture's slot 7 reports no type yet (an incomplete feed).
     assert result.status != "compatible" and result.reason == "rack_hotend_mismatch"
 
 
 def test_a_moving_rack_waits(h3c):
     h3c.state.rack_holder_status = 2
-    result = resolve_filament_routing(requirements({}), RoutingPolicy(), _h3c_snapshot(h3c))
+    result = resolve_filament_routing(
+        requirements({}), RoutingPolicy(), _h3c_snapshot(h3c), filament_scope=ALL_FILAMENTS
+    )
     assert (result.status, result.reason) == ("unknown", "rack_busy")
 
 
 def test_uncalibrated_docks_refuse_once_the_holder_says_so(h3c):
     h3c.state.rack_holder_info2 = 0b11  # type A, no dock calibrated
-    result = resolve_filament_routing(requirements({}), RoutingPolicy(), _h3c_snapshot(h3c))
+    result = resolve_filament_routing(
+        requirements({}), RoutingPolicy(), _h3c_snapshot(h3c), filament_scope=ALL_FILAMENTS
+    )
     assert result.reason == "rack_not_calibrated"
 
 
 def test_a_dynamic_nozzle_map_slice_is_refused(h3c):
     req = replace(requirements({}), nozzle_constraints={"dynamic_nozzle_map": True})
-    assert resolve_filament_routing(req, RoutingPolicy(), _h3c_snapshot(h3c)).reason == "dynamic_nozzle_map_unsupported"
+    assert (
+        resolve_filament_routing(req, RoutingPolicy(), _h3c_snapshot(h3c), filament_scope=ALL_FILAMENTS).reason
+        == "dynamic_nozzle_map_unsupported"
+    )
 
 
 #: P3C docks 0-6 docking-calibrated (``holder.info2`` bits 5 + addr), rack type B, setup done.
@@ -373,7 +385,10 @@ def test_a_p3c_with_only_manual_feed_names_the_print_tools(p3c):
     p3c.state.nozzle_rack = [{"id": 16 + a, "addr_id": a, "type": "HS00", "diameter": "0.4"} for a in range(7)]
     p3c.state.rack_holder_info2 = P3C_CALIBRATED
     result = resolve_filament_routing(
-        requirements({"color": "#FFFFFF"}, model="N11"), RoutingPolicy(), snapshot_from_state(2, "P3C", p3c.state)
+        requirements({"color": "#FFFFFF"}, model="N11"),
+        RoutingPolicy(),
+        snapshot_from_state(2, "P3C", p3c.state),
+        filament_scope=ALL_FILAMENTS,
     )
     assert result.reason == "rack_manual_feed_only"
     assert result.params["print_tools"]
@@ -384,7 +399,10 @@ def test_a_pin_takes_a_manual_feed_slot_with_a_notice(p3c):
     p3c.state.rack_holder_info2 = P3C_CALIBRATED
     policy = RoutingPolicy(mode="pinned", physical_pins={1: {"source_id": 40}})
     result = resolve_filament_routing(
-        requirements({"color": "#FFFFFF"}, model="N11"), policy, snapshot_from_state(2, "P3C", p3c.state)
+        requirements({"color": "#FFFFFF"}, model="N11"),
+        policy,
+        snapshot_from_state(2, "P3C", p3c.state),
+        filament_scope=ALL_FILAMENTS,
     )
     assert result.status == "compatible" and result.plan.mapping == [40]
     assert [n["code"] for n in result.notices] == ["manual_feed"]
@@ -460,7 +478,10 @@ def test_a_pin_on_an_uncalibrated_dock_is_refused(p3c):
     p3c.state.rack_holder_info2 = 0b101 | (1 << 5)  # only dock 0 calibrated
     policy = RoutingPolicy(mode="pinned", physical_pins={1: {"source_id": 40}})
     result = resolve_filament_routing(
-        requirements({"color": "#FFFFFF"}, model="N11"), policy, snapshot_from_state(2, "P3C", p3c.state)
+        requirements({"color": "#FFFFFF"}, model="N11"),
+        policy,
+        snapshot_from_state(2, "P3C", p3c.state),
+        filament_scope=ALL_FILAMENTS,
     )
     assert result.reason == "rack_not_calibrated"
 
@@ -483,10 +504,13 @@ def test_a_tpu285_hotends_own_rack_slot_is_offered_to_a_pin_only():
     snap = snapshot_from_state(1, "H3C", client.state)
     preload = next(s for s in snap.sources if s.id == 35)
     assert (preload.rack_addr, preload.feed_block) == (7, PRELOAD)
-    auto = resolve_filament_routing(requirements({}), RoutingPolicy(), snap)
+    auto = resolve_filament_routing(requirements({}), RoutingPolicy(), snap, filament_scope=ALL_FILAMENTS)
     assert auto.plan.mapping != [35]
     pinned = resolve_filament_routing(
-        requirements({}), RoutingPolicy(mode="pinned", physical_pins={1: {"source_id": 35}}), snap
+        requirements({}),
+        RoutingPolicy(mode="pinned", physical_pins={1: {"source_id": 35}}),
+        snap,
+        filament_scope=ALL_FILAMENTS,
     )
     assert pinned.status == "compatible" and pinned.plan.mapping == [35]
     assert pinned.notices == ()  # a preload card carries no warning in Studio
@@ -498,10 +522,10 @@ def test_a_tpu285_hotends_own_rack_slot_is_offered_to_a_pin_only():
 def test_a_slice_without_per_filament_data_is_checked_against_the_project_diameter(h3c):
     """B2-02 / spec §5.2: no ``<filament nozzle_diameter>`` -> the project's diameter, flow any."""
     req = replace(requirements({}), nozzle_constraints={"nozzle_diameter": ["0.6"]})
-    planned = resolve_filament_routing(req, RoutingPolicy(), _h3c_snapshot(h3c))
+    planned = resolve_filament_routing(req, RoutingPolicy(), _h3c_snapshot(h3c), filament_scope=ALL_FILAMENTS)
     assert planned.status == "compatible" and planned.plan.mapping == [36]  # dock 8 holds the 0.6
     h3c.state.nozzle_rack = [dict(n, diameter=0.4) if n.get("addr_id") == 8 else n for n in h3c.state.nozzle_rack]
-    refused = resolve_filament_routing(req, RoutingPolicy(), _h3c_snapshot(h3c))
+    refused = resolve_filament_routing(req, RoutingPolicy(), _h3c_snapshot(h3c), filament_scope=ALL_FILAMENTS)
     assert refused.plan is None and refused.reason == "rack_hotend_mismatch"
 
 

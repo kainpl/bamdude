@@ -114,6 +114,7 @@ async def a_legacy_job(db, queue, *, printer_id, library_file=None, archive=None
         printer_id=printer_id,
         library_file_id=library_file.id if library_file is not None else None,
         archive_id=archive.id if archive is not None else None,
+        filament_scope=None,
     )
     item = PrintQueueItem(
         queue_id=queue.id,

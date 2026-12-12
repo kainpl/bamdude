@@ -63,6 +63,12 @@ class Group(Base):
     # locations in ``group_locations``. False — the group limits nothing (every group
     # before N62, and every group of permissions).
     restrict_printers: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # N52: the group limits its members to some filaments. ``filament_rule_mode`` says
+    # whether ``filament_rules`` is an allow list or a block list; each rule names a material
+    # or a slicer filament id. Read only by ``core/filament_scope`` (m292).
+    restrict_filaments: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    filament_rule_mode: Mapped[str] = mapped_column(String(10), default="block", server_default="block")
+    filament_rules: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 

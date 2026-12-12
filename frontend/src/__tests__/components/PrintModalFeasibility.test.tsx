@@ -422,6 +422,78 @@ describe('the print button and what the trays actually hold', () => {
     expect(screen.queryByTestId('feasibility-override')).not.toBeInTheDocument();
   });
 
+  describe('N52 – the filaments its author may print with', () => {
+    const notAllowed = {
+      code: 'filament_not_allowed',
+      message: "The job's author is not allowed to print with this filament. Filament: ABS.",
+      params: { slot: 1, filament: 'ABS' },
+    };
+
+    it('⚠️ refuses with no override, even with the printer off – no spool changes it', async () => {
+      server.use(
+        needs(oneAbsChannel),
+        http.get('/api/v1/printers/:id/status', () => HttpResponse.json(statusWith([{ tray_type: 'ABS', tray_color: 'FF0000FF' }]))),
+        http.post('/api/v1/auto-queue/printer-routing-preview', async ({ request }) => {
+          const data = await request.json() as { targets: { printer_id: number; plate_id: number }[] };
+          return HttpResponse.json({ targets: data.targets.map(target => ({ ...target, status: 'unknown', mapping: null,
+            reason: { code: 'printer_offline', message: 'The printer is offline.' }, filament_refusal: notAllowed })) });
+        }),
+      );
+      openQueueDialog();
+
+      const notice = await screen.findByTestId('feasibility-notice');
+      expect(notice).toHaveTextContent(/not allowed to print with this filament/i);
+      expect(notice).not.toHaveTextContent(/not fully verified/i);
+      expect(await submitButton()).toBeDisabled();
+      expect(screen.queryByTestId('feasibility-override')).not.toBeInTheDocument();
+      fireEvent.submit(screen.getByTestId('feasibility-notice').closest('form')!);
+      expect(queuePosts).toBe(0);
+    });
+
+    it('⚠️ refuses the plate in AutoQueue mode with every printer unknown', async () => {
+      const preview = previewWith([group({ unknown: 2, total: 2 })], true);
+      preview.plates[0].filament_refusal = notAllowed;
+      server.use(
+        needs(oneAbsChannel),
+        http.get('/api/v1/printers/:id/status', () => HttpResponse.json(statusWith([{ tray_type: 'ABS', tray_color: 'FF0000FF' }]))),
+        http.post('/api/v1/auto-queue/routing-preview', () => HttpResponse.json(preview)),
+      );
+      openQueueDialog({ initialDispatchMode: 'auto', initialSelectedPrinterIds: undefined });
+
+      expect(await screen.findByTestId('feasibility-notice')).toHaveTextContent(/not allowed to print with this filament/i);
+      expect(await submitButton()).toBeDisabled();
+      expect(screen.queryByTestId('feasibility-override')).not.toBeInTheDocument();
+    });
+
+    it('offers a tray the author may not use disabled, with the reason, and keeps «queue anyway» for the wait', async () => {
+      server.use(
+        needs(oneAbsChannel),
+        http.get('/api/v1/printers/:id/status', () => HttpResponse.json(statusWith([
+          { tray_type: 'ABS', tray_color: 'FF0000FF' },
+          { tray_type: 'ABS', tray_color: '00FF00FF' },
+        ]))),
+        http.post('/api/v1/auto-queue/printer-routing-preview', async ({ request }) => {
+          const data = await request.json() as { targets: { printer_id: number; plate_id: number }[] };
+          return HttpResponse.json({ targets: data.targets.map(target => ({ ...target, status: 'incompatible', mapping: null,
+            reason: { code: 'source_not_allowed', message: "The spool that would fit is not allowed for the job's author. Not allowed: A1." },
+            filament_refusal: null, blocked_sources: [0] })) });
+        }),
+      );
+      openQueueDialog();
+
+      expect(await screen.findByTestId('feasibility-notice')).toHaveTextContent(/not allowed for the job's author/i);
+      // The file is allowed; only that spool is not: the job may wait for one it may use.
+      expect(screen.getByTestId('feasibility-override')).toBeInTheDocument();
+      const trigger = await findByHint('Auto-matched');
+      fireEvent.click(trigger);
+      const list = document.getElementById(trigger.getAttribute('aria-controls') ?? '')!;
+      const blocked = list.querySelector<HTMLElement>('[data-value="0"]')!;
+      expect(blocked).toHaveAttribute('aria-disabled', 'true');
+      expect(blocked).toHaveTextContent(/your groups do not allow this filament/i);
+      expect(list.querySelector('[data-value="1"]')).not.toHaveAttribute('aria-disabled');
+    });
+  });
+
   it('⚠️ does not call two models of one G-code family a mismatch', async () => {
     // The machine takes an X1C plate on a P1S (`exact_model=False` for a job
     // queued to a chosen printer), and a refusal about the TARGET has no

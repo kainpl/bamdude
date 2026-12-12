@@ -1682,6 +1682,7 @@ export function PrintModal({
     printerPreview.data?.targets.find(target => target.printer_id === printerId && target.plate_id === (plateId ?? 0));
   const targetRoutingMessage = (target: ReturnType<typeof targetPreview>) => {
     if (printerPreview.isFetching) return t('filamentRouting.loading');
+    if (target?.filament_refusal && !printerPreview.isError) return target.filament_refusal.message;
     if (!target || printerPreview.isError || target.status === 'unknown') {
       return target?.reason?.message && !printerPreview.isError
         ? t('filamentRouting.feasibility.unknownDetail', { detail: target.reason.message })
@@ -1701,6 +1702,7 @@ export function PrintModal({
     }).length) : 0;
     return { ...result, finalMapping, exactMatches, routingReason: targetRoutingMessage(preview),
       routingChannels: preview.channels, routingDualNozzle: preview.dual_nozzle,
+      routingBlockedSources: preview.blocked_sources,
       matchStatus: preview.status !== 'compatible' ? 'missing' as const
         : exactMatches === result.totalSlots ? 'full' as const : 'partial' as const };
   });
@@ -1723,8 +1725,11 @@ export function PrintModal({
    */
   const isEditMode = mode === 'edit-queue-item' || mode === 'edit-auto-item';
   const verdictBlocks = !isEditMode && feasibility.state !== 'ok';
-  /** `blocked_target` has no override — the file does not fit this machine. */
-  const verdictOverridable = verdictBlocks && feasibility.state !== 'blocked_target';
+  /**
+   * `blocked_target` has no override — the file does not fit this machine; nor
+   * has `not_allowed` — its author may not print one of its filaments (N52).
+   */
+  const verdictOverridable = verdictBlocks && feasibility.state !== 'blocked_target' && feasibility.state !== 'not_allowed';
   const showFeasibility = !feasibilityPending && (isAutoMode || previewTargets.length > 0) && feasibility.state !== 'ok';
   const overrideLabel = t(feasibility.state === 'no_target'
     ? 'filamentRouting.feasibility.queueForFuture'
@@ -3211,6 +3216,7 @@ export function PrintModal({
                 routingReason={targetRoutingMessage(targetPreview(effectivePrinterId!, selectedPlate))}
                 routingChannels={targetPreview(effectivePrinterId!, selectedPlate)?.channels}
                 routingDualNozzle={targetPreview(effectivePrinterId!, selectedPlate)?.dual_nozzle}
+                routingBlockedSources={targetPreview(effectivePrinterId!, selectedPlate)?.blocked_sources}
                 routingNotices={targetPreview(effectivePrinterId!, selectedPlate)?.notices}
                 onManualMappingChange={(mappings) => { setMappingReviewed(true); setManualMappings(mappings); }}
                 requireExactColor={autoModeOptions.force_color_match}
@@ -3239,6 +3245,7 @@ export function PrintModal({
                   routingReason={targetRoutingMessage(targetPreview(effectivePrinterId!, plateId))}
                   routingChannels={targetPreview(effectivePrinterId!, plateId)?.channels}
                   routingDualNozzle={targetPreview(effectivePrinterId!, plateId)?.dual_nozzle}
+                  routingBlockedSources={targetPreview(effectivePrinterId!, plateId)?.blocked_sources}
                   routingNotices={targetPreview(effectivePrinterId!, plateId)?.notices}
                   onManualMappingChange={(mappings) => {
                     setMappingReviewed(true);

@@ -26,6 +26,11 @@ Every function the scanner reports has an entry. Besides the human record (``cla
     ``{candidate key: "target" | "other: …"}`` — every site whose receiver no annotation or query types, read by
     hand: a real write of a queue row, or a write of another object (a response, an archive, a job). A new
     untyped site fails until it is read.
+``filament`` (N52 §9.3, C04)
+    Who the job's filaments are judged by: ``door: <whom>``, ``carried: <where the author comes from>`` or
+    ``no person: <why>``. Required of every function that builds a job row, every caller of such a builder
+    (transitively — the author is the caller's decision, never the shared builder's) and every write of a column
+    the job's requirements or author come from (:data:`FILAMENT_COLUMNS`).
 
 A site's *signature* is ``kind:model-or-helper[columns]``; a candidate key adds ``@receiver``.
 """
@@ -836,3 +841,62 @@ def bare_releases(scan_: Scan, data: dict) -> list[str]:
             ):
                 out.append(f"{name}:{node.lineno}")
     return sorted(set(out))
+
+
+# ---------------------------------------------------------------- N52 §9.3 (C04): every job row names its judge
+
+JOB_ROWS = {"PrintQueueItem", "AutoQueueItem"}
+#: The columns a job's requirements or its author come from.
+FILAMENT_COLUMNS = {
+    "filament_overrides",
+    "plate_id",
+    "library_file_id",
+    "archive_id",
+    "queue_source_id",
+    "source_snapshot",
+    "ams_mapping",
+    "target_model",
+    "created_by_id",
+}
+FILAMENT_FORMS = ("door: ", "carried: ", "no person: ")
+
+
+def _short(name: str) -> str:
+    """``backend/app/services/queue_add.py::_publish_items`` as a helper call names it: ``queue_add._publish_items``."""
+    file, _, qualname = name.partition("::")
+    return f"{file.rsplit('/', 1)[-1].removesuffix('.py')}.{qualname}"
+
+
+def filament_judges_required(scan_: Scan) -> dict[str, set[str]]:
+    """Every function that must say whom its job rows' filaments are judged by, with why it must."""
+    functions = scan_.functions()
+    need: dict[str, set[str]] = {}
+    for name, sites in functions.items():
+        for site in sites:
+            if site.kind == "construct" and set(site.model.split("|")) & JOB_ROWS:
+                need.setdefault(name, set()).add("builds a job row")
+            if site.kind in SETTING_KINDS and set(site.model.split("|")) & JOB_ROWS:
+                hit = (FILAMENT_COLUMNS & set(site.columns)) or ({"**"} & set(site.columns))
+                if hit:
+                    need.setdefault(name, set()).add(f"writes {','.join(sorted(hit))}")
+    changed = True
+    while changed:
+        changed = False
+        builders = {_short(name) for name, why in need.items() if any(w.startswith(("builds", "calls")) for w in why)}
+        for name, sites in functions.items():
+            for site in sites:
+                reason = f"calls {site.helper}"
+                if site.kind == "helper-call" and site.helper in builders and reason not in need.get(name, set()):
+                    need.setdefault(name, set()).add(reason)
+                    changed = True
+    return need
+
+
+def filament_judges_missing(scan_: Scan, data: dict) -> list[str]:
+    known = entries(data)
+    out = []
+    for name, why in sorted(filament_judges_required(scan_).items()):
+        value = known.get(name, {}).get("filament", "")
+        if not value.startswith(FILAMENT_FORMS) or not value.split(": ", 1)[1].strip():
+            out.append(f"{name} ({'; '.join(sorted(why))})")
+    return out

@@ -59,6 +59,7 @@ from backend.app.services import queue_rebalance
 from backend.app.services.auto_queue_add import add_items_to_auto_queue
 from backend.app.services.auto_queue_eligibility import begin_router_write, busy_printer_ids, find_eligible_printer
 from backend.app.services.filament_intake import (
+    ensure_job_allowed,
     fail_auto_source,
     loaded_descriptor,
     read_item_requirements,
@@ -86,12 +87,21 @@ async def preview_routing(
     _: User | None = RequirePermission(Permission.QUEUE_CREATE),
     user: User | None = RequirePermission(Permission.PRINTERS_READ),
     request: Request = None,
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     # N62 (acceptance A03): a model-based job routes over its author's printers, the caller's,
     # so the preview counts those, not the farm.
+    from backend.app.core.filament_scope import writer_filament_scope
     from backend.app.core.printer_scope import request_printer_scope
 
-    return await routing_preview(db, data, user, printer_scope=request_printer_scope(request))
+    return await routing_preview(
+        db,
+        data,
+        user,
+        printer_scope=request_printer_scope(request),
+        # N52 §6.5: and judges its filaments by the asker's scope, as the doors will.
+        filament_scope=await writer_filament_scope(db, await creds.capture(), user),
+    )
 
 
 @router.post("/printer-routing-preview")
@@ -99,10 +109,15 @@ async def preview_printer_routing(
     data: PrinterRoutingPreviewRequest,
     db: AsyncSession = Depends(get_db),
     user: User | None = RequirePermission(Permission.PRINTERS_READ),
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     # This is a read, also used while editing an existing job. Source ownership
     # is checked by the service; no queue-create permission or write is needed.
-    return await printer_routing_preview(db, data, user)
+    from backend.app.core.filament_scope import writer_filament_scope
+
+    return await printer_routing_preview(
+        db, data, user, filament_scope=await writer_filament_scope(db, await creds.capture(), user)
+    )
 
 
 def auto_queue_item_load_options() -> tuple:
@@ -486,17 +501,14 @@ async def update_auto_queue_item(
     item_id: int,
     data: AutoQueueItemUpdate,
     db: AsyncSession = Depends(get_db),
-    _: User | None = RequirePermission(Permission.QUEUE_UPDATE_ALL),
+    user: User | None = RequirePermission(Permission.QUEUE_UPDATE_ALL),
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     """Update a pending auto-queue item.
 
     Once assigned, the per-printer print_queue item is the source of
     truth — edit there via ``PATCH /queue/{id}``.
     """
-    # ⚠️ The same eager loads as every other path that ends in ``_to_response``.
-    # Without them this route answered ``source_storage: "legacy"`` and a null size
-    # for a row whose blob is ``ready`` — the one lie m173 left standing — and the
-    # ``item.archive`` read below would be a lazy load inside an async handler.
     # ⚠️ The same eager loads as every other path that ends in ``_to_response``.
     # Without them this route answered ``source_storage: "legacy"`` and a null size
     # for a row whose blob is ``ready`` — the one lie m173 left standing — and the
@@ -522,6 +534,7 @@ async def update_auto_queue_item(
 
     update_data = data.model_dump(exclude_unset=True)
     source_model = await _validate_model_update(db, item, update_data)
+    await _ensure_edit_allowed(db, item, update_data, creds, user)
     # The validation stays outside any lock; the apply locks the row, re-reads it and writes only the row the
     # validation read -- still pending, the same incarnation (G03 B, A20).
     identity = item.recovery_identity
@@ -591,6 +604,44 @@ def _apply_item_update(item: AutoQueueItem, update_data: dict, *, source_model: 
         setattr(item, key, value)
 
 
+async def _ensure_edit_allowed(
+    db: AsyncSession, item: AutoQueueItem, update_data: dict, creds: RequestCredentials, user: User | None
+) -> None:
+    """N52 §6.3 (C02a): an edit that changes what the job asks for -- its overrides or its plate --
+    is the editor's, and the editor may print every filament the job then asks for (403 in the
+    queue's refusal shape; a key is judged by its owner). Rescheduling, retargeting or reordering
+    somebody else's job is not judged by the editor: the author's scope goes on judging it."""
+    from backend.app.core.filament_scope import writer_filament_scope
+    from backend.app.services.filament_policy import choices_policy, decode
+
+    stored = decode(item.filament_overrides, []) or []
+    overrides = stored
+    if "filament_overrides" in update_data:
+        overrides = [o if isinstance(o, dict) else o.model_dump() for o in update_data["filament_overrides"] or []]
+    plate_changed = "plate_id" in update_data and update_data["plate_id"] != item.plate_id
+    if not plate_changed and overrides == stored:
+        return
+    filament_scope = await writer_filament_scope(db, await creds.capture(), user)
+    if filament_scope.unrestricted:
+        return
+    source_item = (
+        SimpleNamespace(
+            queue_source_id=item.queue_source_id,
+            source_snapshot=item.source_snapshot,
+            auto_eject=item.auto_eject,
+            auto_eject_settings=item.auto_eject_settings or {},
+            archive_id=item.archive_id,
+            library_file_id=item.library_file_id,
+            plate_id=update_data["plate_id"],
+        )
+        if plate_changed
+        else item
+    )
+    requirements = await read_item_requirements(db, source_item)
+    if requirements.status == "ok":
+        ensure_job_allowed(filament_scope, requirements, choices_policy({"filament_overrides": overrides}))
+
+
 async def _validate_model_update(db: AsyncSession, item: AutoQueueItem, update_data: dict) -> str | None:
     """Validate routing and resolve snapshot edits from the captured file bytes."""
     edits_order_options = item.order_print_options and update_data.keys() & PrintOptionsToggles.model_fields.keys()
@@ -622,7 +673,8 @@ async def update_auto_queue_batch(
     batch_id: str,
     data: AutoQueueItemUpdate,
     db: AsyncSession = Depends(get_db),
-    _: User | None = RequirePermission(Permission.QUEUE_UPDATE_ALL),
+    user: User | None = RequirePermission(Permission.QUEUE_UPDATE_ALL),
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     """Apply one edit to every still-pending copy of a batch.
 
@@ -642,6 +694,8 @@ async def update_auto_queue_batch(
     update_data = data.model_dump(exclude_unset=True)
     update_data.pop("position", None)
     source_models = [await _validate_model_update(db, item, update_data) for item in items]
+    for item in items:
+        await _ensure_edit_allowed(db, item, update_data, creds, user)
     # All or none (G03 B, A20): the copies locked ascending and re-read; one that left pending or is another
     # incarnation since the validation refuses the whole edit, nothing written.
     validated = {item.id: (item.recovery_identity, model) for item, model in zip(items, source_models, strict=True)}

@@ -826,6 +826,9 @@ async def _evidence(
             cache=cache,
             library_file=target,
             staged=staged,
+            # No door (N52 §6.3): the job keeps its author, and the background judges the new
+            # bytes by that author's scope.
+            filament_scope=None,
         )
         if serialized and job.printer_id is not None:
             stored = json.loads(serialized)

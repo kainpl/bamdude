@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
+from backend.app.core.filament_scope import ALL_FILAMENTS
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.services.auto_queue_scheduler import AutoQueueScheduler
@@ -88,10 +89,10 @@ def test_relaxed_body_with_pinned_support_still_requires_both_materials(material
     req = requirements({"type": "PLA"}, {"type": material, "color": "#00FF00"})
     policy = RoutingPolicy(filament_overrides=({"slot_id": 2, "force_color_match": True},))
     sources = snapshot(feed(0, "0000FF", kind="ams"), feed(1, "00FF00", kind="ams", material=material))
-    result = resolve_filament_routing(req, policy, sources)
+    result = resolve_filament_routing(req, policy, sources, filament_scope=ALL_FILAMENTS)
     assert result.plan.mapping == [0, 1]
     wrong = snapshot(feed(0, "0000FF", kind="ams"), feed(1, "00FF00", kind="ams", material="PLA"))
-    assert resolve_filament_routing(req, policy, wrong).plan is None
+    assert resolve_filament_routing(req, policy, wrong, filament_scope=ALL_FILAMENTS).plan is None
 
 
 async def test_incompatible_first_printer_is_skipped_for_a_compatible_candidate(
@@ -154,12 +155,15 @@ def test_body_color_pin_keeps_relaxed_support_material_and_wrong_nozzle_is_refus
     policy = RoutingPolicy(filament_overrides=({"slot_id": 1, "force_color_match": True},))
     req = requirements({}, {"type": "PVA", "color": "#FFFFFF"})
     sources = snapshot(feed(0, "FF0000", kind="ams"), feed(1, "00FF00", kind="ams", material="PVA"))
-    assert resolve_filament_routing(req, policy, sources).plan.mapping == [0, 1]
+    assert resolve_filament_routing(req, policy, sources, filament_scope=ALL_FILAMENTS).plan.mapping == [0, 1]
     wrong = snapshot(feed(0, "0000FF", kind="ams"), feed(1, "00FF00", kind="ams", material="PVA"))
-    assert resolve_filament_routing(req, policy, wrong).plan is None
+    assert resolve_filament_routing(req, policy, wrong, filament_scope=ALL_FILAMENTS).plan is None
     dual = requirements({"nozzle_id": 0}, model="X2D")
     wrong_side = snapshot(feed(0, kind="ams", nozzle=1), model="X2D")
-    assert resolve_filament_routing(dual, RoutingPolicy(), wrong_side).reason == "nozzle_mismatch"
+    assert (
+        resolve_filament_routing(dual, RoutingPolicy(), wrong_side, filament_scope=ALL_FILAMENTS).reason
+        == "nozzle_mismatch"
+    )
 
 
 async def test_preflight_honors_lowest_setting_inventory_priority_and_backup_gate(
@@ -194,7 +198,9 @@ async def test_preflight_honors_lowest_setting_inventory_priority_and_backup_gat
         }
     )
     db_session.add(Settings(key="prefer_lowest_filament", value="true"))
-    rules, plate = await prepare_routing(db_session, printer_id=printer.id, library_file_id=source.id)
+    rules, plate = await prepare_routing(
+        db_session, printer_id=printer.id, library_file_id=source.id, filament_scope=None
+    )
     row = PrintQueueItem(queue_id=queue.id, library_file_id=source.id, plate_id=plate, filament_routing=rules)
     db_session.add(row)
     await db_session.commit()

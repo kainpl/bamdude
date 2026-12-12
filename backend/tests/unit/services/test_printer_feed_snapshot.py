@@ -1,5 +1,6 @@
 """A new connection cannot inherit proof of the last connection's spools."""
 
+from backend.app.core.filament_scope import ALL_FILAMENTS
 from backend.app.services.bambu_mqtt import BambuMQTTClient, PrinterState
 from backend.app.services.printer_feed_snapshot import FeedTelemetry, snapshot_from_state
 
@@ -169,11 +170,15 @@ def test_external_report_alone_cannot_authorize_no_ams_wire_encoding():
 
     state = PrinterState(connected=True)
     state.feed_telemetry.observe({"print": {"vt_tray": {"id": 254, "tray_type": "PLA", "tray_color": "FF0000"}}}, "P1P")
-    pending = resolve_filament_routing(requirements({}), RoutingPolicy(), snapshot_from_state(1, "P1P", state))
+    pending = resolve_filament_routing(
+        requirements({}), RoutingPolicy(), snapshot_from_state(1, "P1P", state), filament_scope=ALL_FILAMENTS
+    )
     assert pending.status == "unknown" and pending.reason == "feed_state_unavailable" and pending.plan is None
     state.feed_telemetry.observe({"print": {"ams": {"ams": []}}}, "P1P")
     assert (
-        resolve_filament_routing(requirements({}), RoutingPolicy(), snapshot_from_state(1, "P1P", state)).plan.use_ams
+        resolve_filament_routing(
+            requirements({}), RoutingPolicy(), snapshot_from_state(1, "P1P", state), filament_scope=ALL_FILAMENTS
+        ).plan.use_ams
         is False
     )
 
@@ -215,8 +220,8 @@ def test_overlay_returns_the_actual_spool_and_moves_the_revision():
     strict = RoutingPolicy(force_color_match=True, allow_base_material_match=False)
     # The owner's rule (2026-09-30): what the operator declared outranks the
     # job's exact checks, so the overlaid slot is judged as the black generic.
-    assert resolve_filament_routing(red_job, strict, overlaid).status != "compatible"
-    assert resolve_filament_routing(black_job, strict, overlaid).status == "compatible"
+    assert resolve_filament_routing(red_job, strict, overlaid, filament_scope=ALL_FILAMENTS).status != "compatible"
+    assert resolve_filament_routing(black_job, strict, overlaid, filament_scope=ALL_FILAMENTS).status == "compatible"
 
 
 def test_a_dormant_overlay_entry_is_not_applied():
@@ -278,9 +283,9 @@ def test_a_strict_variant_job_is_judged_by_the_generic_the_slot_advertises():
     matte_job = requirements({"type": "PLA", "color": "#FF0000", "tray_info_idx": "GFA01"}, model="P1S")
     generic_job = requirements({"type": "PLA", "color": "#FF0000", "tray_info_idx": "GFL99"}, model="P1S")
     strict = RoutingPolicy(force_color_match=True, allow_base_material_match=False)
-    assert resolve_filament_routing(matte_job, strict, plain).status != "compatible"
-    assert resolve_filament_routing(matte_job, strict, overlaid).status != "compatible"
-    assert resolve_filament_routing(generic_job, strict, overlaid).status == "compatible"
+    assert resolve_filament_routing(matte_job, strict, plain, filament_scope=ALL_FILAMENTS).status != "compatible"
+    assert resolve_filament_routing(matte_job, strict, overlaid, filament_scope=ALL_FILAMENTS).status != "compatible"
+    assert resolve_filament_routing(generic_job, strict, overlaid, filament_scope=ALL_FILAMENTS).status == "compatible"
 
 
 def _nozzle_state(info, model="H2C"):

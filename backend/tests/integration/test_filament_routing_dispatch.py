@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from sqlalchemy import select
 
+from backend.app.core.filament_scope import ALL_FILAMENTS
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.library import LibraryFile
 from backend.app.models.macro import Macro
@@ -214,7 +215,9 @@ async def test_publish_boundary_catches_change_after_final_preflight(
     from backend.app.services.filament_policy_write import prepare_routing
 
     source, printer, queue, mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
-    routing, plate = await prepare_routing(db_session, printer_id=printer.id, library_file_id=source.id)
+    routing, plate = await prepare_routing(
+        db_session, printer_id=printer.id, library_file_id=source.id, filament_scope=None
+    )
     item = PrintQueueItem(queue_id=queue.id, library_file_id=source.id, plate_id=plate, filament_routing=routing)
     db_session.add(item)
     await db_session.commit()
@@ -272,6 +275,7 @@ async def test_per_printer_routing_matches_the_base_material_when_enabled(
         printer_id=printer.id,
         library_file_id=source.id,
         options={"allow_base_material_match": True},
+        filament_scope=None,
     )
     item = PrintQueueItem(queue_id=queue.id, library_file_id=source.id, plate_id=plate, filament_routing=routing)
     db_session.add(item)
@@ -354,6 +358,7 @@ async def test_dual_topology_and_real_mqtt_wire(db_session, tmp_path, printer_fa
         printer_id=printer.id,
         library_file_id=source.id,
         options={"feed_policy": "auto" if kind == "mixed" else "external_only"},
+        filament_scope=None,
     )
     item = PrintQueueItem(queue_id=queue.id, library_file_id=source.id, plate_id=plate, filament_routing=routing)
     db_session.add(item)
@@ -401,6 +406,7 @@ async def a_routed_job(db, tmp_path, printer_factory, monkeypatch, *, allow_base
         printer_id=printer.id,
         library_file_id=source.id,
         options={"allow_base_material_match": allow_base_material_match},
+        filament_scope=None,
     )
     item = PrintQueueItem(queue_id=queue.id, library_file_id=source.id, plate_id=plate, filament_routing=routing)
     db.add(item)
@@ -932,6 +938,7 @@ async def a_job_pinned_to_ams_slot_0(db, tmp_path, printer_factory, monkeypatch,
         printer_id=printer.id,
         library_file_id=source.id,
         options={"manual_mapping": True, "ams_mapping": [-1, -1, 0]},
+        filament_scope=None,
     )
     item = PrintQueueItem(queue_id=queue.id, library_file_id=source.id, plate_id=plate, filament_routing=routing)
     db.add(item)
@@ -983,6 +990,7 @@ async def test_an_empty_pinned_slot_is_never_parked_and_plans_once_its_group_is_
         await read_item_requirements(db_session, item),
         queue_policy(item),
         printer_manager.get_feed_snapshot(printer.id),
+        filament_scope=ALL_FILAMENTS,
     )
     item.filament_routing = json.dumps(
         {
@@ -1029,6 +1037,7 @@ async def test_retained_partial_stock_assignment_cannot_admit_an_empty_slot(
             "allow_base_material_match": allow_base_material_match,
             "force_color_match": force_color_match,
         },
+        filament_scope=None,
     )
     item.filament_routing = routing
     await db_session.commit()

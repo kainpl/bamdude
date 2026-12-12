@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import pytest
 
+from backend.app.core.filament_scope import ALL_FILAMENTS
 from backend.app.services.filament_policy import choices_policy
 from backend.app.services.filament_preflight import DispatchRoutingGuard, feed_signature
 from backend.app.services.filament_requirements import PrintRequirements, SourceIdentity
@@ -45,7 +46,9 @@ def feed(sid=254, color="FF0000FF", *, kind="external", material="PLA", nozzle=0
 
 
 def test_sparse_external_serializes_padding_without_enabling_ams():
-    result = resolve_filament_routing(requirements({"slot_id": 4}), RoutingPolicy(), snapshot(feed()))
+    result = resolve_filament_routing(
+        requirements({"slot_id": 4}), RoutingPolicy(), snapshot(feed()), filament_scope=ALL_FILAMENTS
+    )
     assert result.status == "compatible"
     assert result.plan.mapping == [-1, -1, -1, 254]
     assert result.plan.use_ams is False
@@ -53,7 +56,10 @@ def test_sparse_external_serializes_padding_without_enabling_ams():
 
 def test_reconnecting_after_fts_does_not_authorize_an_explicit_external_path():
     result = resolve_filament_routing(
-        requirements({"slot_id": 4}), RoutingPolicy(), snapshot(feed(), fts_pending_confirmation=True)
+        requirements({"slot_id": 4}),
+        RoutingPolicy(),
+        snapshot(feed(), fts_pending_confirmation=True),
+        filament_scope=ALL_FILAMENTS,
     )
     assert result.status == "unknown"
     assert result.reason == "fts_state_unavailable"
@@ -61,27 +67,34 @@ def test_reconnecting_after_fts_does_not_authorize_an_explicit_external_path():
 
 def test_global_strict_without_overrides_and_relaxed_zero_colour_matches():
     req, state = requirements({}), snapshot(feed(color="00FF00"))
-    assert resolve_filament_routing(req, RoutingPolicy(force_color_match=True), state).reason == "color_mismatch"
-    assert resolve_filament_routing(req, RoutingPolicy(), state).status == "compatible"
+    assert (
+        resolve_filament_routing(req, RoutingPolicy(force_color_match=True), state, filament_scope=ALL_FILAMENTS).reason
+        == "color_mismatch"
+    )
+    assert resolve_filament_routing(req, RoutingPolicy(), state, filament_scope=ALL_FILAMENTS).status == "compatible"
 
 
 def test_flexible_channel_cannot_take_only_source_of_strict_channel():
     req = requirements({}, {"color": "#00FF00"})
     policy = RoutingPolicy(filament_overrides=({"slot_id": 2, "force_color_match": True},))
     state = snapshot(feed(0, "00FF00", kind="ams"), feed(1, "0000FF", kind="ams"))
-    result = resolve_filament_routing(req, policy, state)
+    result = resolve_filament_routing(req, policy, state, filament_scope=ALL_FILAMENTS)
     assert result.status == "compatible"
     assert result.plan.mapping == [1, 0]
 
 
 @pytest.mark.parametrize("strict", [True, False])
 def test_single_external_cannot_satisfy_two_inputs(strict):
-    result = resolve_filament_routing(requirements({}, {}), RoutingPolicy(force_color_match=strict), snapshot(feed()))
+    result = resolve_filament_routing(
+        requirements({}, {}), RoutingPolicy(force_color_match=strict), snapshot(feed()), filament_scope=ALL_FILAMENTS
+    )
     assert result.status == "incompatible"
 
 
 def test_single_nozzle_does_not_mix_ams_and_external():
-    result = resolve_filament_routing(requirements({}, {}), RoutingPolicy(), snapshot(feed(), feed(0, kind="ams")))
+    result = resolve_filament_routing(
+        requirements({}, {}), RoutingPolicy(), snapshot(feed(), feed(0, kind="ams")), filament_scope=ALL_FILAMENTS
+    )
     assert result.status == "incompatible"
 
 
@@ -90,7 +103,9 @@ def test_petg_profile_refusal_retains_uncertainty_when_feed_is_incomplete(incomp
     """A partial reason is not a complete verdict: the dialog must show both."""
     req = requirements({"type": "PETG", "tray_info_idx": "P8e36324"}, model="P1S")
     state = snapshot(feed(0, kind="ams", material="PETG", variant="GFG99"), model="P1S", incomplete=incomplete)
-    result = resolve_filament_routing(req, RoutingPolicy(allow_base_material_match=False), state)
+    result = resolve_filament_routing(
+        req, RoutingPolicy(allow_base_material_match=False), state, filament_scope=ALL_FILAMENTS
+    )
     assert result.status == expected
     assert result.reason == "variant_mismatch"
     assert result.plan is None
@@ -103,7 +118,7 @@ def test_all_dual_models_keep_mixed_bindings(model, reverse):
     left, right = (0, 1) if reverse else (1, 0)
     req = requirements({"nozzle_id": left}, {"nozzle_id": right}, model=model)
     state = snapshot(feed(0, kind="ams", nozzle=left), feed(255 - right, nozzle=right), model=model)
-    result = resolve_filament_routing(req, RoutingPolicy(), state)
+    result = resolve_filament_routing(req, RoutingPolicy(), state, filament_scope=ALL_FILAMENTS)
     assert result.status == "compatible"
     assert result.plan.mapping == [0, 255 - right]
     assert result.plan.use_ams is True
@@ -112,7 +127,10 @@ def test_all_dual_models_keep_mixed_bindings(model, reverse):
 def test_dual_external_without_ams():
     req = requirements({"nozzle_id": 1}, {"nozzle_id": 0}, model="X2D")
     result = resolve_filament_routing(
-        req, RoutingPolicy(), snapshot(feed(254, nozzle=1), feed(255, nozzle=0), model="X2D")
+        req,
+        RoutingPolicy(),
+        snapshot(feed(254, nozzle=1), feed(255, nozzle=0), model="X2D"),
+        filament_scope=ALL_FILAMENTS,
     )
     assert result.status == "compatible"
     assert result.plan.mapping == [254, 255]
@@ -132,10 +150,15 @@ def test_known_variant_mismatch_is_not_relaxed_by_colour_policy():
     """
     req = requirements({"tray_info_idx": "GFA01"})
     strict = RoutingPolicy(allow_base_material_match=False)
-    assert resolve_filament_routing(req, strict, snapshot(feed(variant="GFA00"))).reason == "variant_mismatch"
-    assert resolve_filament_routing(req, strict, snapshot(feed())).status == "compatible"
     assert (
-        resolve_filament_routing(req, replace(strict, force_color_match=True), snapshot(feed(variant="GFA00"))).reason
+        resolve_filament_routing(req, strict, snapshot(feed(variant="GFA00")), filament_scope=ALL_FILAMENTS).reason
+        == "variant_mismatch"
+    )
+    assert resolve_filament_routing(req, strict, snapshot(feed()), filament_scope=ALL_FILAMENTS).status == "compatible"
+    assert (
+        resolve_filament_routing(
+            req, replace(strict, force_color_match=True), snapshot(feed(variant="GFA00")), filament_scope=ALL_FILAMENTS
+        ).reason
         == "variant_mismatch"
     )
 
@@ -152,10 +175,12 @@ def test_a_profile_the_catalogue_cannot_name_still_prints_on_its_base_material()
     """
     req = requirements({"type": "ABS", "tray_info_idx": "Pa240002"})
     state = snapshot(feed(material="ABS", variant="GFB99"))
-    assert resolve_filament_routing(req, RoutingPolicy(), state).status == "compatible"
+    assert resolve_filament_routing(req, RoutingPolicy(), state, filament_scope=ALL_FILAMENTS).status == "compatible"
     # Off is still off: the operator asked for that exact profile.
     assert (
-        resolve_filament_routing(req, RoutingPolicy(allow_base_material_match=False), state).reason
+        resolve_filament_routing(
+            req, RoutingPolicy(allow_base_material_match=False), state, filament_scope=ALL_FILAMENTS
+        ).reason
         == "variant_mismatch"
     )
 
@@ -169,8 +194,18 @@ def test_a_channel_is_matched_on_its_own_material_not_on_the_catalogue_family():
     the slicer sliced it for, so that is the material compared.
     """
     req = requirements({"type": "ABS", "filament_type": "PLA", "tray_info_idx": "GFB00"})
-    assert resolve_filament_routing(req, RoutingPolicy(), snapshot(feed(material="ABS"))).status == "compatible"
-    assert resolve_filament_routing(req, RoutingPolicy(), snapshot(feed(material="PLA"))).reason == "material_mismatch"
+    assert (
+        resolve_filament_routing(
+            req, RoutingPolicy(), snapshot(feed(material="ABS")), filament_scope=ALL_FILAMENTS
+        ).status
+        == "compatible"
+    )
+    assert (
+        resolve_filament_routing(
+            req, RoutingPolicy(), snapshot(feed(material="PLA")), filament_scope=ALL_FILAMENTS
+        ).reason
+        == "material_mismatch"
+    )
 
 
 @pytest.mark.parametrize("material", ["PVB", "PC-ABS"])
@@ -183,7 +218,9 @@ def test_a_material_the_bundled_catalogue_never_names_still_matches_itself(mater
     """
     req = requirements({"type": material, "tray_info_idx": "Pxxx"})
     assert (
-        resolve_filament_routing(req, RoutingPolicy(), snapshot(feed(material=material, variant="GFZ00"))).status
+        resolve_filament_routing(
+            req, RoutingPolicy(), snapshot(feed(material=material, variant="GFZ00")), filament_scope=ALL_FILAMENTS
+        ).status
         == "compatible"
     )
 
@@ -195,7 +232,12 @@ def test_equivalent_materials_are_canonicalised_before_they_are_compared():
     the gate now has nothing else left to relax a name with.
     """
     req = requirements({"type": "PA12-CF"})
-    assert resolve_filament_routing(req, RoutingPolicy(), snapshot(feed(material="PA-CF"))).status == "compatible"
+    assert (
+        resolve_filament_routing(
+            req, RoutingPolicy(), snapshot(feed(material="PA-CF")), filament_scope=ALL_FILAMENTS
+        ).status
+        == "compatible"
+    )
 
 
 def test_a_profile_name_written_in_the_material_field_is_not_repaired_by_the_catalogue():
@@ -212,16 +254,24 @@ def test_a_profile_name_written_in_the_material_field_is_not_repaired_by_the_cat
     """
     req = requirements({"type": "333Print PETG", "filament_type": "PETG", "tray_info_idx": "P333PETG"})
     state = snapshot(feed(material="PETG", variant="GFG99"))
-    assert resolve_filament_routing(req, RoutingPolicy(), state).reason == "material_mismatch"
     assert (
-        resolve_filament_routing(req, RoutingPolicy(allow_base_material_match=False), state).reason
+        resolve_filament_routing(req, RoutingPolicy(), state, filament_scope=ALL_FILAMENTS).reason
+        == "material_mismatch"
+    )
+    assert (
+        resolve_filament_routing(
+            req, RoutingPolicy(allow_base_material_match=False), state, filament_scope=ALL_FILAMENTS
+        ).reason
         == "material_mismatch"
     )
 
 
 def test_explicit_external_only_works_even_with_ams():
     result = resolve_filament_routing(
-        requirements({}), RoutingPolicy(feed_policy="external_only"), snapshot(feed(), feed(0, kind="ams"))
+        requirements({}),
+        RoutingPolicy(feed_policy="external_only"),
+        snapshot(feed(), feed(0, kind="ams")),
+        filament_scope=ALL_FILAMENTS,
     )
     assert result.plan.mapping == [254]
 
@@ -231,8 +281,13 @@ def test_a_legacy_pin_without_a_colour_holds_unless_the_colour_is_forced():
     req = requirements({})
     policy = RoutingPolicy(mode="pinned", physical_pins={1: {"source_id": 0}})
     state = snapshot(feed(0, "00FF00", kind="ams"), feed(1, kind="ams"))
-    assert resolve_filament_routing(req, policy, state).plan.mapping == [0]
-    assert resolve_filament_routing(req, replace(policy, force_color_match=True), state).reason == "color_mismatch"
+    assert resolve_filament_routing(req, policy, state, filament_scope=ALL_FILAMENTS).plan.mapping == [0]
+    assert (
+        resolve_filament_routing(
+            req, replace(policy, force_color_match=True), state, filament_scope=ALL_FILAMENTS
+        ).reason
+        == "color_mismatch"
+    )
 
 
 def masked(sid, *, color, declared_color, variant="GFG00", declared_variant="GFG99", material="PETG", remain=-1):
@@ -254,8 +309,8 @@ def test_a_forced_colour_is_judged_by_the_colour_the_operator_declared():
     forced = RoutingPolicy(force_color_match=True)
     black = requirements({"type": "PETG", "color": "#000000"})
     red = requirements({"type": "PETG", "color": "#FF0000"})
-    assert resolve_filament_routing(black, forced, state).plan.mapping == [0]
-    assert resolve_filament_routing(red, forced, state).reason == "color_mismatch"
+    assert resolve_filament_routing(black, forced, state, filament_scope=ALL_FILAMENTS).plan.mapping == [0]
+    assert resolve_filament_routing(red, forced, state, filament_scope=ALL_FILAMENTS).reason == "color_mismatch"
 
 
 def test_a_strict_profile_is_judged_by_the_profile_the_operator_declared():
@@ -263,8 +318,8 @@ def test_a_strict_profile_is_judged_by_the_profile_the_operator_declared():
     strict = RoutingPolicy(allow_base_material_match=False)
     generic = requirements({"type": "PETG", "color": "#000000", "tray_info_idx": "GFG99"})
     hf = requirements({"type": "PETG", "color": "#000000", "tray_info_idx": "GFG02"})
-    assert resolve_filament_routing(generic, strict, state).status == "compatible"
-    result = resolve_filament_routing(hf, strict, state)
+    assert resolve_filament_routing(generic, strict, state, filament_scope=ALL_FILAMENTS).status == "compatible"
+    result = resolve_filament_routing(hf, strict, state, filament_scope=ALL_FILAMENTS)
     assert result.reason == "variant_mismatch"
     assert result.params["loaded"] == "PETG (GFG99)"  # the refusal names what the rule read
 
@@ -272,7 +327,10 @@ def test_a_strict_profile_is_judged_by_the_profile_the_operator_declared():
 def test_the_base_material_is_always_the_spools():
     state = snapshot(masked(0, color="000000FF", declared_color="000000FF"))
     assert (
-        resolve_filament_routing(requirements({"type": "PLA", "color": "#000000"}), RoutingPolicy(), state).plan is None
+        resolve_filament_routing(
+            requirements({"type": "PLA", "color": "#000000"}), RoutingPolicy(), state, filament_scope=ALL_FILAMENTS
+        ).plan
+        is None
     )
 
 
@@ -281,9 +339,11 @@ def test_a_pin_checks_colour_only_when_the_colour_is_forced():
         mode="pinned", physical_pins={1: {"source_id": 0, "type": "PLA", "color": "00FF00FF", "nozzles": [0]}}
     )
     state = snapshot(feed(0, "0000FFFF", kind="ams"))
-    assert resolve_filament_routing(requirements({}), pinned, state).plan.mapping == [0]
+    assert resolve_filament_routing(requirements({}), pinned, state, filament_scope=ALL_FILAMENTS).plan.mapping == [0]
     assert (
-        resolve_filament_routing(requirements({}), replace(pinned, force_color_match=True), state).reason
+        resolve_filament_routing(
+            requirements({}), replace(pinned, force_color_match=True), state, filament_scope=ALL_FILAMENTS
+        ).reason
         == "color_mismatch"
     )
 
@@ -304,32 +364,41 @@ def twin_state(*, backup=True, membership=None):
 
 
 def test_an_empty_pinned_slot_prints_from_its_backup_twin():
-    assert resolve_filament_routing(PETG_BLACK, PIN_0, twin_state()).plan.mapping == [1]
+    assert resolve_filament_routing(PETG_BLACK, PIN_0, twin_state(), filament_scope=ALL_FILAMENTS).plan.mapping == [1]
 
 
 def test_a_twin_still_meets_a_forced_colour_by_what_was_declared():
     forced = replace(PIN_0, force_color_match=True)
-    assert resolve_filament_routing(PETG_BLACK, forced, twin_state()).plan.mapping == [1]
+    assert resolve_filament_routing(PETG_BLACK, forced, twin_state(), filament_scope=ALL_FILAMENTS).plan.mapping == [1]
     red = requirements({"type": "PETG", "color": "#FF0000"})
     # The chosen slot is empty and no twin can stand in: that is what the operator is told.
-    assert resolve_filament_routing(red, forced, twin_state()).reason == "pinned_source_empty"
+    assert (
+        resolve_filament_routing(red, forced, twin_state(), filament_scope=ALL_FILAMENTS).reason
+        == "pinned_source_empty"
+    )
 
 
 @pytest.mark.parametrize("backup", [False, None])
 def test_without_backup_an_empty_pinned_slot_waits(backup):
-    assert resolve_filament_routing(PETG_BLACK, PIN_0, twin_state(backup=backup)).reason == "pinned_source_empty"
+    assert (
+        resolve_filament_routing(PETG_BLACK, PIN_0, twin_state(backup=backup), filament_scope=ALL_FILAMENTS).reason
+        == "pinned_source_empty"
+    )
 
 
 def test_a_slot_never_seen_in_a_group_has_no_twin():
     """Also the state after a BamDude restart: the memory is empty."""
-    assert resolve_filament_routing(PETG_BLACK, PIN_0, twin_state(membership={})).reason == "pinned_source_empty"
+    assert (
+        resolve_filament_routing(PETG_BLACK, PIN_0, twin_state(membership={}), filament_scope=ALL_FILAMENTS).reason
+        == "pinned_source_empty"
+    )
 
 
 def test_a_twin_on_another_nozzle_is_not_used():
     state = snapshot(
         FeedSource(1, "ams", "PETG", "000000FF", nozzles=(1,)), backup_enabled=True, backup_membership={0: (0, 1)}
     )
-    result = resolve_filament_routing(PETG_BLACK, PIN_0, state)
+    result = resolve_filament_routing(PETG_BLACK, PIN_0, state, filament_scope=ALL_FILAMENTS)
     assert result.plan is None and result.reason == "pinned_source_empty"
 
 
@@ -338,7 +407,9 @@ def test_an_empty_pinned_slot_is_not_blamed_on_another_holder(fts):
     """Final review: an external spool on an FTS printer used to lend its FTS
     reason to an empty pinned AMS slot."""
     state = snapshot(feed(254, "000000FF", material="PETG"), backup_enabled=True, **fts)
-    assert resolve_filament_routing(PETG_BLACK, PIN_0, state).reason == "pinned_source_empty"
+    assert (
+        resolve_filament_routing(PETG_BLACK, PIN_0, state, filament_scope=ALL_FILAMENTS).reason == "pinned_source_empty"
+    )
 
 
 def test_a_loaded_pinned_slot_is_never_swapped_for_a_twin():
@@ -348,13 +419,15 @@ def test_a_loaded_pinned_slot_is_never_swapped_for_a_twin():
         backup_enabled=True,
         backup_membership={0: (0, 1), 1: (0, 1)},
     )
-    result = resolve_filament_routing(PETG_BLACK, PIN_0, state)
+    result = resolve_filament_routing(PETG_BLACK, PIN_0, state, filament_scope=ALL_FILAMENTS)
     assert result.plan is None and result.reason == "material_mismatch"
 
 
 def test_an_external_holder_is_never_a_twin():
     state = snapshot(feed(254, "000000FF", material="PETG"), backup_enabled=True, backup_membership={0: (0, 254)})
-    assert resolve_filament_routing(PETG_BLACK, PIN_0, state).reason == "pinned_source_empty"
+    assert (
+        resolve_filament_routing(PETG_BLACK, PIN_0, state, filament_scope=ALL_FILAMENTS).reason == "pinned_source_empty"
+    )
 
 
 def test_an_ams_ht_slot_has_twins_too():
@@ -364,11 +437,13 @@ def test_an_ams_ht_slot_has_twins_too():
         backup_enabled=True,
         backup_membership={128: (128, 129)},
     )
-    assert resolve_filament_routing(PETG_BLACK, pin, state).plan.mapping == [129]
+    assert resolve_filament_routing(PETG_BLACK, pin, state, filament_scope=ALL_FILAMENTS).plan.mapping == [129]
 
 
 def test_a_legacy_row_gets_no_twin():
-    result = resolve_filament_routing(PETG_BLACK, PIN_0, twin_state(), allow_backup_twins=False)
+    result = resolve_filament_routing(
+        PETG_BLACK, PIN_0, twin_state(), allow_backup_twins=False, filament_scope=ALL_FILAMENTS
+    )
     assert result.reason == "pinned_source_empty"
 
 
@@ -386,7 +461,7 @@ def test_a_twin_already_serving_another_channel_is_not_taken_twice():
         backup_enabled=True,
         backup_membership={0: (0, 1), 1: (0, 1)},
     )
-    assert resolve_filament_routing(req, policy, state).plan is None
+    assert resolve_filament_routing(req, policy, state, filament_scope=ALL_FILAMENTS).plan is None
 
 
 def test_the_ranking_counts_a_declared_colour_as_exact():
@@ -396,7 +471,9 @@ def test_the_ranking_counts_a_declared_colour_as_exact():
         FeedSource(1, "ams", "PETG", "FF0000FF", nozzles=(0,), remain=10, declared_color="000000FF"),
     )
     req = requirements({"type": "PETG", "color": "#000000"})
-    assert resolve_filament_routing(req, RoutingPolicy(), state, prefer_lowest=True).plan.mapping == [1]
+    assert resolve_filament_routing(
+        req, RoutingPolicy(), state, prefer_lowest=True, filament_scope=ALL_FILAMENTS
+    ).plan.mapping == [1]
 
 
 def test_a_pinned_tray_that_was_only_re_profiled_is_still_the_pinned_tray():
@@ -414,11 +491,13 @@ def test_a_pinned_tray_that_was_only_re_profiled_is_still_the_pinned_tray():
     req = requirements({"type": "ABS", "color": "#000000"})
     reprofiled = snapshot(feed(0, "000000FF", kind="ams", material="ABS", variant="GFB00"))
 
-    result = resolve_filament_routing(req, policy, reprofiled)
+    result = resolve_filament_routing(req, policy, reprofiled, filament_scope=ALL_FILAMENTS)
     assert result.status == "compatible"
     assert result.plan.mapping == [0]
     assert (
-        resolve_filament_routing(req, replace(policy, allow_base_material_match=False), reprofiled).reason
+        resolve_filament_routing(
+            req, replace(policy, allow_base_material_match=False), reprofiled, filament_scope=ALL_FILAMENTS
+        ).reason
         == "mapping_review_required"
     )
 
@@ -433,15 +512,19 @@ def test_a_pin_still_catches_a_real_swap_with_base_material_match_on():
     policy = choices_policy({"ams_mapping": [0], "manual_mapping": True}, pinned)
     swapped = snapshot(feed(0, "000000FF", kind="ams", material="PLA", variant="GFB00"))
     req = requirements({"type": "PLA", "color": "#000000"})
-    assert resolve_filament_routing(req, policy, swapped).reason == "mapping_review_required"
+    assert (
+        resolve_filament_routing(req, policy, swapped, filament_scope=ALL_FILAMENTS).reason == "mapping_review_required"
+    )
 
 
 def test_prefer_lowest_is_gated_by_backup_and_secondary_to_exact_colour():
     req = requirements({})
     state = snapshot(feed(0, kind="ams", remain=80), feed(1, kind="ams", remain=20), backup_enabled=True)
-    assert resolve_filament_routing(req, RoutingPolicy(), state, prefer_lowest=True).plan.mapping == [1]
     assert resolve_filament_routing(
-        req, RoutingPolicy(), replace(state, backup_enabled=False), prefer_lowest=True
+        req, RoutingPolicy(), state, prefer_lowest=True, filament_scope=ALL_FILAMENTS
+    ).plan.mapping == [1]
+    assert resolve_filament_routing(
+        req, RoutingPolicy(), replace(state, backup_enabled=False), prefer_lowest=True, filament_scope=ALL_FILAMENTS
     ).plan.mapping == [0]
 
 
@@ -451,33 +534,43 @@ def test_nozzle_diameter_uses_physical_map_and_unknown_is_not_a_match():
         nozzle_constraints={"physical_extruder_map": ["1", "0"], "nozzle_diameter": ["0.6", "0.4"]},
     )
     state = snapshot(feed(0, kind="ams", nozzle=1), model="H2D")
-    assert resolve_filament_routing(req, RoutingPolicy(), state).reason == "nozzle_state_unavailable"
     assert (
-        resolve_filament_routing(req, RoutingPolicy(), replace(state, nozzle_diameters={1: (0.4,)})).reason
+        resolve_filament_routing(req, RoutingPolicy(), state, filament_scope=ALL_FILAMENTS).reason
+        == "nozzle_state_unavailable"
+    )
+    assert (
+        resolve_filament_routing(
+            req, RoutingPolicy(), replace(state, nozzle_diameters={1: (0.4,)}), filament_scope=ALL_FILAMENTS
+        ).reason
         == "nozzle_mismatch"
     )
     assert (
-        resolve_filament_routing(req, RoutingPolicy(), replace(state, nozzle_diameters={1: (0.6,)})).status
+        resolve_filament_routing(
+            req, RoutingPolicy(), replace(state, nozzle_diameters={1: (0.6,)}), filament_scope=ALL_FILAMENTS
+        ).status
         == "compatible"
     )
 
 
 def test_no_channel_merge_even_for_same_colour():
     state = snapshot(feed(0, kind="ams"))
-    assert resolve_filament_routing(requirements({}, {}), RoutingPolicy(), state).reason == "distinct_sources_required"
+    assert (
+        resolve_filament_routing(requirements({}, {}), RoutingPolicy(), state, filament_scope=ALL_FILAMENTS).reason
+        == "distinct_sources_required"
+    )
 
 
 def test_fts_source_reaches_either_extruder():
     req = requirements({"nozzle_id": 1}, model="X2D")
     state = snapshot(replace(feed(0, kind="ams"), nozzles=(0, 1)), model="X2D", fts=True)
-    assert resolve_filament_routing(req, RoutingPolicy(), state).status == "compatible"
+    assert resolve_filament_routing(req, RoutingPolicy(), state, filament_scope=ALL_FILAMENTS).status == "compatible"
 
 
 @pytest.mark.parametrize("policy", [RoutingPolicy(), RoutingPolicy(feed_policy="external_only")])
 def test_fts_never_routes_an_external_source(policy):
     req = requirements({"nozzle_id": 1}, model="H2D")
     state = snapshot(feed(254, nozzle=1), model="H2D", fts=True)
-    result = resolve_filament_routing(req, policy, state)
+    result = resolve_filament_routing(req, policy, state, filament_scope=ALL_FILAMENTS)
     assert result.status == "incompatible"
     assert result.reason == "fts_external_unsupported"
 
@@ -488,21 +581,29 @@ def test_left_tpu_requires_the_applicable_firmware_capability_but_right_does_not
     left_source = feed(0, kind="ams", material="TPU", nozzle=1)
     right_source = feed(1, kind="ams", material="TPU", nozzle=0)
 
-    unknown = resolve_filament_routing(left, RoutingPolicy(), snapshot(left_source, model="H2D"))
+    unknown = resolve_filament_routing(
+        left, RoutingPolicy(), snapshot(left_source, model="H2D"), filament_scope=ALL_FILAMENTS
+    )
     assert unknown.status == "unknown" and unknown.reason == "tpu_left_firmware_unavailable"
     refused = resolve_filament_routing(
-        left, RoutingPolicy(), snapshot(left_source, model="H2D", left_tpu_firmware=False)
+        left, RoutingPolicy(), snapshot(left_source, model="H2D", left_tpu_firmware=False), filament_scope=ALL_FILAMENTS
     )
     assert refused.status == "incompatible" and refused.reason == "tpu_left_firmware_unsupported"
     assert (
         resolve_filament_routing(
-            left, RoutingPolicy(), snapshot(left_source, model="H2D", left_tpu_firmware=True)
+            left,
+            RoutingPolicy(),
+            snapshot(left_source, model="H2D", left_tpu_firmware=True),
+            filament_scope=ALL_FILAMENTS,
         ).status
         == "compatible"
     )
     assert (
         resolve_filament_routing(
-            right, RoutingPolicy(), snapshot(right_source, model="H2D", left_tpu_firmware=False)
+            right,
+            RoutingPolicy(),
+            snapshot(right_source, model="H2D", left_tpu_firmware=False),
+            filament_scope=ALL_FILAMENTS,
         ).status
         == "compatible"
     )
@@ -514,7 +615,7 @@ def test_left_tpu_requires_the_applicable_firmware_capability_but_right_does_not
 
 
 def a_plan(policy, state, req=None):
-    result = resolve_filament_routing(req or requirements({}), policy, state)
+    result = resolve_filament_routing(req or requirements({}), policy, state, filament_scope=ALL_FILAMENTS)
     assert result.plan is not None, result.reason
     return result.plan
 
@@ -534,6 +635,7 @@ def a_guard(policy, state, req=None):
         state.generation,
         planned_nozzle_diameters(req, policy, plan, state),
         requires_left_tpu_firmware_check(state.model),
+        filament_scope=ALL_FILAMENTS,
     )
 
 
@@ -550,7 +652,9 @@ def test_a_changed_material_never_reaches_the_plan_comparison_at_all():
     """The material is not absent from that list: it is refused before a plan exists."""
     source = feed(0, kind="ams", variant="GFA00", identity="THE-SPOOL")
     moved = replace(snapshot(source), sources=(replace(source, material="PETG"),))
-    result = resolve_filament_routing(requirements({}), RoutingPolicy(allow_base_material_match=True), moved)
+    result = resolve_filament_routing(
+        requirements({}), RoutingPolicy(allow_base_material_match=True), moved, filament_scope=ALL_FILAMENTS
+    )
     assert (result.plan, result.reason) == (None, "material_mismatch")
 
 
@@ -564,17 +668,25 @@ def test_the_feed_signature_of_an_off_job_IS_the_snapshots_own_marker():
     """
     off = RoutingPolicy(allow_base_material_match=False)
     state = snapshot(feed(0, kind="ams", variant="GFA00", identity="THE-SPOOL"))
-    assert feed_signature(off, state) == state.marker == (state.generation, state.revision)
+    assert (
+        feed_signature(off, state, filament_scope=ALL_FILAMENTS) == state.marker == (state.generation, state.revision)
+    )
     retag = retagged(state, state.sources[0])
-    assert feed_signature(off, retag) == retag.marker, "still the raw marker once the feed has moved"
+    assert feed_signature(off, retag, filament_scope=ALL_FILAMENTS) == retag.marker, (
+        "still the raw marker once the feed has moved"
+    )
 
 
 def test_the_feed_signature_ignores_the_profile_only_when_the_option_is_on():
     source = feed(0, kind="ams", variant="GFA00", identity="THE-SPOOL")
     state = snapshot(source)
     on, off = RoutingPolicy(allow_base_material_match=True), RoutingPolicy(allow_base_material_match=False)
-    assert feed_signature(on, state) == feed_signature(on, retagged(state, source))
-    assert feed_signature(off, state) != feed_signature(off, retagged(state, source))
+    assert feed_signature(on, state, filament_scope=ALL_FILAMENTS) == feed_signature(
+        on, retagged(state, source), filament_scope=ALL_FILAMENTS
+    )
+    assert feed_signature(off, state, filament_scope=ALL_FILAMENTS) != feed_signature(
+        off, retagged(state, source), filament_scope=ALL_FILAMENTS
+    )
 
 
 @pytest.mark.parametrize(
@@ -592,8 +704,8 @@ def test_the_feed_signature_keeps_every_physical_fact_with_the_option_on(changed
     policy = RoutingPolicy(allow_base_material_match=True)
     source = feed(0, kind="ams", variant="GFA00", identity="THE-SPOOL")
     state = snapshot(source)
-    assert feed_signature(policy, state) != feed_signature(
-        policy, replace(state, sources=(replace(source, **changed),))
+    assert feed_signature(policy, state, filament_scope=ALL_FILAMENTS) != feed_signature(
+        policy, replace(state, sources=(replace(source, **changed),)), filament_scope=ALL_FILAMENTS
     )
 
 
@@ -615,14 +727,18 @@ def test_the_feed_signature_keeps_every_physical_fact_with_the_option_on(changed
 def test_the_feed_signature_keeps_the_connection_and_the_shape_of_the_feed(changed):
     policy = RoutingPolicy(allow_base_material_match=True)
     state = snapshot(feed(0, kind="ams", variant="GFA00", identity="THE-SPOOL"))
-    assert feed_signature(policy, state) != feed_signature(policy, replace(state, **changed))
+    assert feed_signature(policy, state, filament_scope=ALL_FILAMENTS) != feed_signature(
+        policy, replace(state, **changed), filament_scope=ALL_FILAMENTS
+    )
 
 
 def test_re_advertising_the_generic_family_does_not_move_the_on_signature():
     policy = RoutingPolicy(allow_base_material_match=True)
     source = feed(0, kind="ams", variant="GFG00", declared_variant="GFG99")
     moved = replace(source, declared_variant="GFG98")
-    assert feed_signature(policy, snapshot(source)) == feed_signature(policy, snapshot(moved))
+    assert feed_signature(policy, snapshot(source), filament_scope=ALL_FILAMENTS) == feed_signature(
+        policy, snapshot(moved), filament_scope=ALL_FILAMENTS
+    )
 
 
 def test_the_guard_runs_without_an_await_and_lets_a_retag_through():
@@ -736,7 +852,9 @@ def test_the_guard_refuses_a_hotend_swapped_on_a_nozzle_the_plan_uses():
 def test_the_guard_must_be_told_the_left_tpu_answer():
     """A safety check with a fail-open default is one forgotten argument away from off."""
     with pytest.raises(TypeError):
-        DispatchRoutingGuard(requirements({}), RoutingPolicy(), None, True, "revision", 1, {})
+        DispatchRoutingGuard(
+            requirements({}), RoutingPolicy(), None, True, "revision", 1, {}, filament_scope=ALL_FILAMENTS
+        )
 
 
 def test_plan_holds_edge_cases_refuse_in_words():
@@ -761,7 +879,10 @@ def test_routing_separates_support_and_plain_pla_even_with_legacy_channel_types(
     job = requirements({"tray_info_idx": "GFS05"}, {})
     support = feed(1, kind="ams", material="PLA-S", variant="GFS05")
     ordinary = feed(0, kind="ams", material="PLA", variant="GFA00")
-    result = resolve_filament_routing(job, RoutingPolicy(), snapshot(ordinary, support))
+    result = resolve_filament_routing(job, RoutingPolicy(), snapshot(ordinary, support), filament_scope=ALL_FILAMENTS)
     assert result.status == "compatible"
     assert result.plan.mapping == [1, 0]
-    assert resolve_filament_routing(job, RoutingPolicy(), snapshot(ordinary)).status == "incompatible"
+    assert (
+        resolve_filament_routing(job, RoutingPolicy(), snapshot(ordinary), filament_scope=ALL_FILAMENTS).status
+        == "incompatible"
+    )

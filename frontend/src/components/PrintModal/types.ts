@@ -545,6 +545,8 @@ export interface FilamentMappingProps {
   routingReason?: string;
   routingChannels?: PrinterRoutingChannel[];
   routingDualNozzle?: boolean;
+  /** Trays the asker may not use (N52): offered disabled, never chosen. */
+  routingBlockedSources?: number[];
   /** A direct rack's plan notices that name no one channel (two sources on one PrintTool). */
   routingNotices?: RoutingNotice[];
   printerId: number;

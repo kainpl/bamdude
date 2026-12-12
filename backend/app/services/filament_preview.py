@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from backend.app.core.filament_scope import source_allowed
 from backend.app.core.permissions import Permission
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
@@ -29,6 +30,7 @@ from backend.app.services.filament_routing import (
     channel_nozzle_counts,
     channel_refusal,
     effective_slots,
+    filament_refusal,
     normalized_color,
     resolve_filament_routing,
     slot_nozzle,
@@ -44,8 +46,9 @@ logger = logging.getLogger(__name__)
 _CHANNEL_SOURCE_LIMIT = 8
 
 
-def explain_channels(req, policy, snapshot, result):
-    """Bounded diagnostics for this printer, using the actual routing inputs."""
+def explain_channels(req, policy, snapshot, result, *, filament_scope):
+    """Bounded diagnostics for this printer, using the actual routing inputs — the author's
+    filament scope among them (N52; no default)."""
     if not (result.plan or result.slots):
         return []
     slots = effective_slots(req, policy)
@@ -59,7 +62,7 @@ def explain_channels(req, policy, snapshot, result):
         planned = result.plan.assignments[sid] if result.plan else None
         selected = planned.id if planned else pin["source_id"] if pin else None
         required_color = normalized_color(slot.get("color"))
-        refusal = channel_refusal(req, slot, snapshot)
+        refusal = channel_refusal(req, slot, snapshot, filament_scope=filament_scope)
         if planned:
             sources = (planned,)
         elif pin:
@@ -84,6 +87,7 @@ def explain_channels(req, policy, snapshot, result):
                     allowed=None,
                     pin=pin,
                     left_tpu_check=left_tpu_check,
+                    filament_scope=filament_scope,
                     explain=True,
                 )
             checks.append(
@@ -113,6 +117,13 @@ def explain_channels(req, policy, snapshot, result):
             )
         )
         channel_result = refusal or (result if sid in result.slots or planned else None)
+        # The filament a scope refusal names (N52) rides with the channel's reason; the trays
+        # are listed below it, so nothing else of the plan's facts is repeated here.
+        named = (
+            {"filament": channel_result.params["filament"]}
+            if channel_result and "filament" in channel_result.params
+            else {}
+        )
         channels.append(
             {
                 "slot_id": sid,
@@ -122,7 +133,9 @@ def explain_channels(req, policy, snapshot, result):
                 # A direct rack's notices about this channel (manual feed), worded here.
                 "notices": [render_notice(notice) for notice in result.notices if notice.get("slot") == sid],
                 "status": channel_result.status if channel_result else None,
-                "reason": routing_detail(channel_result.reason) if channel_result and channel_result.reason else None,
+                "reason": routing_detail(channel_result.reason, **named)
+                if channel_result and channel_result.reason
+                else None,
                 "sources": [
                     {**check, "reason": routing_detail(check["reason"]) if check["reason"] else None}
                     for check in checks[:_CHANNEL_SOURCE_LIMIT]
@@ -159,11 +172,13 @@ async def visible_source(db, data, user):
     return archive, library
 
 
-async def printer_routing_preview(db, data, user):
+async def printer_routing_preview(db, data, user, *, filament_scope):
     """Read-only full assignments for actual plate/target pairs, never admission gates.
 
     Queue sources are authorised by their owning row, not by a caller-provided
     blob id. Its managed bytes remain the source even after the original is gone.
+
+    ``filament_scope`` — the asker's (N52 §6.5; a key's owner): the doors judge the same person.
     """
     item = descriptor = saved_queue = None
     archive = library = None
@@ -185,6 +200,7 @@ async def printer_routing_preview(db, data, user):
         archive, library = await visible_source(db, data, user)
     cache = PrintRequirementsCache()
     results = []
+    scope = filament_scope
     async with AsyncExitStack() as stack:
         if descriptor is not None:
             await stack.enter_async_context(queue_sources.pin(descriptor.queue_source_id))
@@ -205,13 +221,20 @@ async def printer_routing_preview(db, data, user):
                 "dual_nozzle": False,
                 "direct_rack": False,
                 "notices": [],
+                "filament_refusal": None,
+                "blocked_sources": [],
             }
+            choices = {**data.model_dump(), **target.model_dump()}
+            # The plate against the asker's filament scope, before any feed: final whatever the
+            # farm shows, even with this printer off or unknown (N52 §6.5).
+            refused = filament_refusal(req, choices_policy(choices), filament_scope=scope)
+            if refused is not None:
+                answer["filament_refusal"] = routing_detail(refused.reason, **refused.params)
             printer = await db.get(Printer, target.printer_id)
             if printer is None or printer.archived:
                 answer["reason"] = routing_detail("printer_offline")
                 results.append(answer)
                 continue
-            choices = {**data.model_dump(), **target.model_dump()}
             try:
                 snapshot = printer_manager.get_feed_snapshot(target.printer_id)
                 policy = choices_policy(choices, snapshot)
@@ -255,12 +278,16 @@ async def printer_routing_preview(db, data, user):
                     exact_model=exact_model,
                     prefer_lowest=prefer_lowest,
                     source_priority=priority,
+                    filament_scope=scope,
                 )
                 answer.update(
                     status=result.status,
                     mapping=result.plan.mapping if result.plan else None,
                     reason=routing_detail(result.reason, **result.params) if result.reason else None,
-                    channels=explain_channels(req, policy, snapshot, result),
+                    channels=explain_channels(req, policy, snapshot, result, filament_scope=scope),
+                    # The trays the asker may not use (N52 §6.5): every one, not the eight a
+                    # channel lists — the slot picker disables them.
+                    blocked_sources=sorted(s.id for s in snapshot.sources if not source_allowed(scope, s)),
                     dual_nozzle=is_dual_nozzle_model(snapshot.model),
                     # A direct rack (H3C, P3C): one toolhead, never "two nozzles";
                     # the plan's notices (manual feed, two sources on one PrintTool).
@@ -271,9 +298,10 @@ async def printer_routing_preview(db, data, user):
     return {"targets": results}
 
 
-async def routing_preview(db, data, user, *, printer_scope: frozenset[int] | None = None):
+async def routing_preview(db, data, user, *, printer_scope: frozenset[int] | None = None, filament_scope):
     """``printer_scope`` (N62): the printers the job's author, the caller, reaches; the
-    distributor routes over exactly those (``auto_queue_eligibility.printers_for_item``)."""
+    distributor routes over exactly those (``auto_queue_eligibility.printers_for_item``).
+    ``filament_scope`` (N52 §6.5): the filaments that author may use — the caller's."""
     archive, library = await visible_source(db, data, user)
     query = (
         select(Printer, PrinterQueue)
@@ -303,6 +331,7 @@ async def routing_preview(db, data, user, *, printer_scope: frozenset[int] | Non
             advisory_unavailable = True
     cache = PrintRequirementsCache()
     policy = choices_policy(data.model_dump())
+    scope = filament_scope
     plates = []
     for plate in dict.fromkeys(data.plate_ids):
         req = await cache.read(
@@ -341,7 +370,9 @@ async def routing_preview(db, data, user, *, printer_scope: frozenset[int] | Non
                         "reasons": {},
                     },
                 )
-                result = resolve_filament_routing(req, policy, snapshot, exact_model=verdict == "exact")
+                result = resolve_filament_routing(
+                    req, policy, snapshot, exact_model=verdict == "exact", filament_scope=scope
+                )
                 group["total"] += 1
                 group[result.status] += 1
                 if result.reason:
@@ -349,7 +380,8 @@ async def routing_preview(db, data, user, *, printer_scope: frozenset[int] | Non
                     # carry what the FILE asks for but not what any one printer
                     # has loaded — those trays differ between the machines being
                     # counted together.
-                    shared = {k: v for k, v in result.params.items() if k in ("slot", "wanted")}
+                    # The filament the author may not use is the file's, the same on every one.
+                    shared = {k: v for k, v in result.params.items() if k in ("slot", "wanted", "filament")}
                     reason = group["reasons"].setdefault(
                         result.reason, {**routing_detail(result.reason, **shared), "count": 0}
                     )
@@ -367,12 +399,15 @@ async def routing_preview(db, data, user, *, printer_scope: frozenset[int] | Non
                         group["ready"] += 1
         for group in groups.values():
             group["reasons"] = list(group["reasons"].values())
+        refused = filament_refusal(req, policy, filament_scope=scope) if req.status == "ok" else None
         plates.append(
             {
                 "requested_plate_id": plate,
                 "plate_id": req.resolved_plate_id,
                 "status": req.status,
                 "reason": routing_detail(req.reason) if req.reason else None,
+                # A verdict no spool changes, whatever the farm shows (N52 §6.5).
+                "filament_refusal": routing_detail(refused.reason, **refused.params) if refused else None,
                 "model": req.model,
                 "target_model": target_model,
                 "filaments": list(req.used_filaments),

@@ -228,3 +228,80 @@ async def test_five_external_p1p_project_jobs_produce_five_safe_commands(
         assert command["param"] == "Metadata/plate_4.gcode"
         assert "ams_mapping2" not in command
     assert sum(mqtt._client.publish.call_count for mqtt in clients.values()) == 5
+
+
+@pytest.mark.parametrize("kind", ["auto", "printer"])
+async def test_n52_a_plan_with_one_plate_its_author_may_not_print_writes_nothing(
+    committing_client, db_session, tmp_path, kind
+):
+    """Every plate is judged before the first row (N52 §6.3): a third plate in PETG for a person
+    whose group blocks PETG refuses the whole plan, and the two PLA plates are not queued either."""
+    files = []
+    for index, material in enumerate(("PLA", "PLA", "PETG"), start=1):
+        path = write_routing_3mf(
+            tmp_path / f"part-{index}.gcode.3mf", {1: [{"id": 1, "type": material, "color": "#FF0000", "used_g": "4"}]}
+        )
+        files.append(
+            LibraryFile(
+                filename=path.name,
+                file_path=str(path),
+                file_size=path.stat().st_size,
+                file_type="gcode",
+                file_metadata={
+                    "has_gcode": True,
+                    "sliced_for_model": "P1P",
+                    "plates": [{"index": 1, "printable_objects": {"1": "part"}, "print_time_seconds": 3600}],
+                },
+            )
+        )
+    product = Product(name="Three plates")
+    db_session.add_all([*files, product])
+    await db_session.flush()
+    plates = [ProductPlate(product_id=product.id, library_file_id=f.id, plate_index=0) for f in files]
+    db_session.add_all(
+        [*plates, ProductPart(product_id=product.id, kind="printed", name="part", name_key="part", qty_per_unit=1)]
+    )
+    await db_session.commit()
+    order = await committing_client.post(
+        "/api/v1/projects/", json={"name": "Plan", "lines": [{"product_id": product.id, "quantity": 3}]}
+    )
+    assert order.status_code == 200, order.text
+    project_id, line_id = order.json()["id"], order.json()["lines"][0]["id"]
+    groups = (await committing_client.get("/api/v1/groups/")).json()
+    operators = next(g["id"] for g in groups if g["name"] == "Operators")
+    planners = await committing_client.post(
+        "/api/v1/groups/",
+        json={
+            "name": "Planners",
+            "permissions": ["orders:read", "orders:update", "orders:file_prints", "queue:create"],
+            "restrict_filaments": True,
+            "filament_rule_mode": "block",
+            "filament_rules": [{"match": "material", "value": "PETG"}],
+        },
+    )
+    assert planners.status_code == 201, planners.text
+    created = await committing_client.post(
+        "/api/v1/users/",
+        json={
+            "username": "dana",
+            "password": "UserPass1!",
+            "role": "user",
+            "group_ids": [operators, planners.json()["id"]],
+        },
+    )
+    assert created.status_code in (200, 201), created.text
+    login = await committing_client.post("/api/v1/auth/login", json={"username": "dana", "password": "UserPass1!"})
+    dana = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    response = await committing_client.post(
+        f"/api/v1/projects/{project_id}/plan/enqueue",
+        json={
+            "items": [{"plate_id": plate.id, "line_id": line_id, "count": 1} for plate in plates],
+            "target": await target_for(db_session, kind),
+        },
+        headers=dana,
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["code"] == "filament_not_allowed"
+    assert "PETG" in response.json()["detail"]["message"]
+    for model in (AutoQueueItem, PrintQueueItem):
+        assert (await db_session.execute(select(func.count()).select_from(model))).scalar() == 0

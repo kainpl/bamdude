@@ -864,7 +864,12 @@ class VirtualPrinterInstance:
                         printer_manager.effective_model_for(item.queue_id), item.queue_id
                     ):
                         del item_patch["nozzle_mapping"]
-                    plans[iid] = (item.queue_id, basis, await routing_update(db, item, item_patch))
+                    # No person (N52 §6.3): the slicer's job carries no author to judge.
+                    plans[iid] = (
+                        item.queue_id,
+                        basis,
+                        await routing_update(db, item, item_patch, filament_scope=None),
+                    )
             # Then one fresh session under the rows' lanes, rows FOR NO KEY UPDATE ascending: each written only if
             # still pending in its queue with the basis the computation read — an operator's edit made meanwhile
             # wins, and the stamp, best-effort, leaves that row with a log line.
@@ -1418,6 +1423,8 @@ class VirtualPrinterInstance:
                             },
                             cache=cache,
                             staged=staged,
+                            # No person (N52 §6.3): a Virtual Printer job has no author.
+                            filament_scope=None,
                         )
                         for plate in plate_ids
                     ]

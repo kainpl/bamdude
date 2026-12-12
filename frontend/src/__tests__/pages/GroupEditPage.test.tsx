@@ -246,6 +246,140 @@ describe('GroupEditPage', () => {
     });
   });
 
+  describe('filament access (N52)', () => {
+    // `/groups/:id` also matches `/groups/permissions`: an override keeps that one first.
+    const permissionsFirst = http.get('/api/v1/groups/permissions', () => HttpResponse.json(mockPermissions));
+
+    /** The editor at a group's own address, so `useParams` names it. */
+    const renderAt = async (path: string) => {
+      const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+      const { MemoryRouter, Routes, Route } = await import('react-router');
+      const { AuthProvider } = await import('../../contexts/AuthContext');
+      const { ToastProvider } = await import('../../contexts/ToastContext');
+      const { ThemeProvider } = await import('../../contexts/ThemeContext');
+      const { render: rtlRender } = await import('@testing-library/react');
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      rtlRender(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <ToastProvider>
+              <AuthProvider>
+                <MemoryRouter initialEntries={[path]}>
+                  <Routes>
+                    <Route path="/groups/new" element={<GroupEditPage />} />
+                    <Route path="/groups/:id/edit" element={<GroupEditPage />} />
+                    <Route path="/settings" element={<div>Settings</div>} />
+                  </Routes>
+                </MemoryRouter>
+              </AuthProvider>
+            </ToastProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+    };
+
+    it('stores the rules as the server will, a value typed and not added included', async () => {
+      let body: Record<string, unknown> | undefined;
+      server.use(
+        http.post('/api/v1/groups/', async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json({ id: 10, ...body, is_system: false, user_count: 0 });
+        }),
+      );
+      const user = userEvent.setup();
+      render(<GroupEditPage />);
+
+      expect(await screen.findByText('Not limited: members may print with any filament.')).toBeInTheDocument();
+      await user.click(screen.getByRole('checkbox', { name: 'Limit filaments' }));
+      await user.click(screen.getByRole('radio', { name: 'Allow only these filaments' }));
+      // An empty allow list allows nothing, and the card says so.
+      expect(screen.getByRole('status')).toHaveTextContent('With no rules, an allow list blocks every filament.');
+
+      await user.type(screen.getByLabelText('Rule value'), ' petg {Enter}');
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Rule kind' }), 'filament_id');
+      await user.type(screen.getByLabelText('Rule value'), 'GFL99');
+      await user.type(screen.getByPlaceholderText('Enter group name'), 'PETG only');
+      await user.click(screen.getByText('Save'));
+
+      await waitFor(() => expect(body).toBeDefined());
+      expect(body).toMatchObject({
+        restrict_filaments: true,
+        filament_rule_mode: 'allow',
+        filament_rules: [
+          { match: 'material', value: 'PETG' },
+          { match: 'filament_id', value: 'GFL99' },
+        ],
+      });
+    });
+
+    it('switching the limit off drops what was typed and not added', async () => {
+      let body: Record<string, unknown> | undefined;
+      server.use(
+        http.post('/api/v1/groups/', async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json({ id: 10, ...body, is_system: false, user_count: 0 });
+        }),
+      );
+      const user = userEvent.setup();
+      render(<GroupEditPage />);
+
+      const limit = await screen.findByRole('checkbox', { name: 'Limit filaments' });
+      await user.click(limit);
+      await user.type(screen.getByLabelText('Rule value'), 'ABS');
+      await user.click(limit);
+      await user.type(screen.getByPlaceholderText('Enter group name'), 'Everyone');
+      await user.click(screen.getByText('Save'));
+
+      await waitFor(() => expect(body).toBeDefined());
+      expect(body).toMatchObject({ restrict_filaments: false, filament_rules: [] });
+    });
+
+    it('Administrators is never limited: a note instead of the controls, and no access sent', async () => {
+      let body: Record<string, unknown> | undefined;
+      server.use(
+        permissionsFirst,
+        http.get('/api/v1/groups/:id', () =>
+          HttpResponse.json({ ...mockGroup, id: 1, name: 'Administrators', restrict_filaments: false }),
+        ),
+        http.patch('/api/v1/groups/:id', async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json({ ...mockGroup, id: 1, name: 'Administrators' });
+        }),
+      );
+      const user = userEvent.setup();
+      await renderAt('/groups/1/edit');
+
+      expect(await screen.findByText('Administrators can always print with every filament.')).toBeInTheDocument();
+      expect(screen.queryByRole('checkbox', { name: 'Limit filaments' })).not.toBeInTheDocument();
+      await user.click(screen.getByText('Save'));
+
+      await waitFor(() => expect(body).toBeDefined());
+      expect(body).not.toHaveProperty('restrict_filaments');
+      expect(body).not.toHaveProperty('filament_rule_mode');
+      expect(body).not.toHaveProperty('filament_rules');
+    });
+
+    it('shows a group\'s stored rules', async () => {
+      server.use(
+        permissionsFirst,
+        http.get('/api/v1/groups/:id', () =>
+          HttpResponse.json({
+            ...mockGroup,
+            restrict_filaments: true,
+            filament_rule_mode: 'block',
+            filament_rules: [{ match: 'material', value: 'ABS' }, { match: 'filament_id', value: 'GFB99' }],
+          }),
+        ),
+      );
+      await renderAt('/groups/2/edit');
+
+      expect(await screen.findByRole('button', { name: 'Remove ABS' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Remove GFB99' })).toBeInTheDocument();
+      expect(screen.getByRole('radio', { name: 'Block these filaments' })).toBeChecked();
+    });
+  });
+
   describe('cache invalidation after save (#1083)', () => {
     it('primes the single-group detail cache with the update response body', async () => {
       // Regression for #1083: before the fix, onSuccess only invalidated the

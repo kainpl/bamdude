@@ -36,6 +36,7 @@ export function FilamentMapping({
   routingReason,
   routingChannels,
   routingDualNozzle = false,
+  routingBlockedSources,
   routingNotices,
   nozzleRackChoice,
   onNozzleRackChoiceChange,
@@ -479,8 +480,13 @@ export function FilamentMapping({
                         exact: routingChannels
                           ? checked?.status === 'compatible' && checked.color_matches
                           : filamentRequirementMatches(item, f) && filamentColorMatches(item, f),
-                        disabled: ftsInstalled && f.isExternal,
-                        disabledReason: t('filamentRouting.feasibility.reason.fts_external_unsupported'),
+                        // A tray the asker may not use (N52) is offered, never chosen.
+                        ...(routingBlockedSources?.includes(f.globalTrayId)
+                          ? { disabled: true, disabledReason: t('filamentRouting.sourceNotAllowed') }
+                          : {
+                              disabled: ftsInstalled && f.isExternal,
+                              disabledReason: t('filamentRouting.feasibility.reason.fts_external_unsupported'),
+                            }),
                       };
                   })}
                 />

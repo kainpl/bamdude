@@ -183,6 +183,10 @@ function InlineMappingEditor({
                     exact: printerResult.routingChannels
                       ? checked?.status === 'compatible' && checked.color_matches
                       : filamentRequirementMatches(req, f) && filamentColorMatches(req, f),
+                    // A tray the asker may not use (N52) is offered, never chosen.
+                    ...(printerResult.routingBlockedSources?.includes(f.globalTrayId)
+                      ? { disabled: true, disabledReason: t('filamentRouting.sourceNotAllowed') }
+                      : {}),
                   };
                 })}
             />

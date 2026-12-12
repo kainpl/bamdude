@@ -24,6 +24,7 @@ from backend.app.core.auth import (
 )
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
+from backend.app.core.filament_scope import writer_filament_scope
 from backend.app.core.permissions import Permission
 from backend.app.core.printer_scope import request_printer_scope
 from backend.app.models.archive import PrintArchive
@@ -862,6 +863,11 @@ async def add_next_block_to_queue(
     return [_enrich_response(item) for item in rows]
 
 
+async def _editor_filament_scope(db: AsyncSession, creds: RequestCredentials, user: User | None):
+    """N52 §6.3: the editing person's filament scope — a key's owner for a key."""
+    return await writer_filament_scope(db, await creds.capture(), user)
+
+
 @router.patch("/bulk", response_model=PrintQueueBulkUpdateResponse)
 async def bulk_update_queue_items(
     data: PrintQueueBulkUpdate,
@@ -872,6 +878,7 @@ async def bulk_update_queue_items(
             Permission.QUEUE_UPDATE_OWN,
         )
     ),
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     """Bulk update multiple queue items with the same values.
 
@@ -929,8 +936,9 @@ async def bulk_update_queue_items(
     swap_updates = {item.id: await _swap_update(db, item, update_data, new_queue, facts) for item in editable}
 
     plans = []
+    filament_scope = await _editor_filament_scope(db, creds, user)
     for item in editable:
-        item_update = await routing_update(db, item, update_data, snapshot=facts)
+        item_update = await routing_update(db, item, update_data, snapshot=facts, filament_scope=filament_scope)
         item_update.update(swap_updates[item.id])
         _drop_rack_pick_on_move(item, item_update, new_queue, printer_model)
         if isinstance(item_update.get("ams_mapping"), list):
@@ -1336,6 +1344,7 @@ async def update_queue_item(
             Permission.QUEUE_UPDATE_OWN,
         )
     ),
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     """Update a queue item."""
     user, can_modify_all = auth_result
@@ -1388,7 +1397,9 @@ async def update_queue_item(
     moved_to_model = None
     if new_queue is not None and new_queue.id != item.queue_id and new_queue.printer_id is not None:
         moved_to_model = facts[new_queue.id][3]
-    update_data = await routing_update(db, item, update_data, snapshot=facts)
+    update_data = await routing_update(
+        db, item, update_data, snapshot=facts, filament_scope=await _editor_filament_scope(db, creds, user)
+    )
     update_data.pop("swap_macro_events", None)  # decided above, stored as its JSON
     update_data.update(swap_columns)
     _drop_rack_pick_on_move(item, update_data, new_queue, moved_to_model)
@@ -2752,7 +2763,8 @@ async def update_batch(
     data: PrintQueueItemUpdate,
     queue_id: int | None = _BATCH_QUEUE,
     db: AsyncSession = Depends(get_db),
-    _: User | None = RequirePermission(Permission.QUEUE_UPDATE_ALL),
+    user: User | None = RequirePermission(Permission.QUEUE_UPDATE_ALL),
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     """Apply a partial update to the batch's pending items in one printer queue (G03 D1).
 
@@ -2817,8 +2829,9 @@ async def update_batch(
     update_data.pop("swap_macro_events", None)
 
     plans = []
+    filament_scope = await _editor_filament_scope(db, creds, user)
     for item in pending:
-        item_update = await routing_update(db, item, update_data, snapshot=facts)
+        item_update = await routing_update(db, item, update_data, snapshot=facts, filament_scope=filament_scope)
         item_update.update(swap_updates[item.id])
         _drop_rack_pick_on_move(item, item_update, batch_queue, batch_model)
         if isinstance(item_update.get("ams_mapping"), list):

@@ -570,6 +570,31 @@ def _as_new_work(clone: PrintQueueItem, created_by_id: int | None | str, keep_or
         clone.project_line_id = None
 
 
+async def _ensure_clone_allowed(db: AsyncSession, rows, created_by_id, authority) -> None:
+    """N52 §6.3: the cloner becomes the copies' author, so the copies' filaments are judged by the
+    cloner's scope — 403 in the routing refusal shape. A copy that keeps its source's author
+    (``created_by_id="source"``) is judged by the background under that author's scope."""
+    if created_by_id == "source":
+        return
+    from backend.app.core.filament_scope import author_filament_scope, writer_filament_scope
+    from backend.app.services.filament_intake import ensure_job_allowed, read_item_requirements
+    from backend.app.services.filament_policy import queue_policy
+    from backend.app.services.filament_requirements import PrintRequirementsCache
+
+    scope = (
+        await writer_filament_scope(db, authority)
+        if authority is not None
+        else await author_filament_scope(db, created_by_id)
+    )
+    if scope.unrestricted:
+        return
+    cache = PrintRequirementsCache()
+    for row in rows:
+        requirements = await read_item_requirements(db, row, cache)
+        if requirements.status == "ok":
+            ensure_job_allowed(scope, requirements, queue_policy(row))
+
+
 async def clone_item(
     db: AsyncSession,
     item_id: int,
@@ -598,6 +623,7 @@ async def clone_item(
     from backend.app.services.queue_sources import SourceUnreadable
 
     await require_repeatable(db, src, whole_batch=True)
+    await _ensure_clone_allowed(db, [src], created_by_id, authority)
     pin = (src.recovery_identity, src.queue_id, src.queue_source_id, src.batch_id)
     new_batch_id = src.batch_id if keep_batch else None
     from backend.app.services import queue_source_link
@@ -692,6 +718,7 @@ async def clone_batch(
     siblings = await get_batch_pending_items(db, batch_id, queue_id=queue_id)
     if not siblings:
         return []
+    await _ensure_clone_allowed(db, siblings, created_by_id, authority)
     pins = tuple((row.id, row.recovery_identity, row.queue_source_id, row.queue_id) for row in siblings)
 
     new_batch_id = str(uuid.uuid4())

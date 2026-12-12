@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.app.core.filament_scope import ALL_FILAMENTS
 from backend.app.services.filament_policy import (
     SUPPORTED_VERSIONS,
     VERSION,
@@ -156,10 +157,18 @@ def test_the_blocked_revision_fingerprint_follows_the_hash_not_the_mtime():
     """``runtime.blocked_revision`` is persisted, so it must survive a restore too."""
     snapshot = PrinterFeedSnapshot(1, "P1P", True, 1, "marker", True, True, True, ())
     policy = RoutingPolicy()
-    restored = revision_for(requirements_of(a_captured_identity(mtime_ns=999)), policy, snapshot)
-    assert restored == revision_for(requirements_of(a_captured_identity()), policy, snapshot)
-    assert restored != revision_for(requirements_of(a_captured_identity(sha256=OTHER_SHA)), policy, snapshot)
-    assert restored != revision_for(requirements_of(a_legacy_identity()), policy, snapshot)
+    restored = revision_for(
+        requirements_of(a_captured_identity(mtime_ns=999)), policy, snapshot, filament_scope=ALL_FILAMENTS
+    )
+    assert restored == revision_for(
+        requirements_of(a_captured_identity()), policy, snapshot, filament_scope=ALL_FILAMENTS
+    )
+    assert restored != revision_for(
+        requirements_of(a_captured_identity(sha256=OTHER_SHA)), policy, snapshot, filament_scope=ALL_FILAMENTS
+    )
+    assert restored != revision_for(
+        requirements_of(a_legacy_identity()), policy, snapshot, filament_scope=ALL_FILAMENTS
+    )
 
 
 # --------------------------------------------------------------------------- #

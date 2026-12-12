@@ -62,6 +62,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core import database as _database
 from backend.app.core.database import take_write_lock
 from backend.app.core.db_dialect import is_postgres
+from backend.app.core.filament_scope import AuthorScopes, FilamentScope, author_filament_scope
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.library import LibraryFile
 from backend.app.models.printer import Printer
@@ -1042,6 +1043,9 @@ class _Job:
     policy: RoutingPolicy
     policy_fingerprint: str
     require_previous_success: bool
+    #: The filaments its author may use (N52 §6.4, ``core.filament_scope``): asked by the
+    #: resolver, and its key is part of the verdict cache's — two authors never share a verdict.
+    filament_scope: FilamentScope
     #: The printers the job may run on at all — its location's subtree and its order's
     #: resources, as ``printers_for_item`` gates them; None = no such limit.
     allowed: frozenset[int] | None = None
@@ -1087,7 +1091,8 @@ class _FitOracle:
         #: original's size and ``st_mtime_ns`` (:func:`_target_revision`).
         self._revisions: dict[int, tuple] = {}
         self._verdicts: dict[tuple, Fit] = {}
-        self._signatures: dict[tuple[int, bool], tuple] = {}
+        #: (printer, allow_base, the scope names an id) → its ``feed_signature``.
+        self._signatures: dict[tuple[int, bool, bool], tuple] = {}
         #: ``id(requirements)`` → its cache key: copies of one job share one read (R14),
         #: so the key is computed once per distinct source, not once per row.
         self._req_keys: dict[int, tuple] = {}
@@ -1107,12 +1112,21 @@ class _FitOracle:
         policy: RoutingPolicy,
         allowed: frozenset[int] | None = None,
         assign_key: tuple | None = None,
+        *,
+        filament_scope: FilamentScope,
     ) -> None:
         key = self._req_keys.get(id(requirements))
         if key is None:
             key = self._req_keys[id(requirements)] = (requirements.source_identity, _content_key(requirements))
         self._jobs[item.id] = _Job(
-            requirements, key, policy, policy.fingerprint, bool(item.require_previous_success), allowed, assign_key
+            requirements,
+            key,
+            policy,
+            policy.fingerprint,
+            bool(item.require_previous_success),
+            filament_scope,
+            allowed,
+            assign_key,
         )
 
     def refuse(self, assign_key: tuple, printer_id: int, reason: str) -> None:
@@ -1187,11 +1201,22 @@ class _FitOracle:
             )
         if verdict not in ("exact", "compatible"):
             return Fit("no", "model_mismatch")
-        allow_base = job.policy.allow_base_material_match
-        signature = self._signatures.get((printer_id, allow_base))
+        scope = job.filament_scope
+        signature_key = (printer_id, job.policy.allow_base_material_match, scope.has_id_rules)
+        signature = self._signatures.get(signature_key)
         if signature is None:
-            signature = self._signatures[(printer_id, allow_base)] = feed_signature(job.policy, printer.snapshot)
-        key = (req_key, job.policy_fingerprint, printer_id, signature, verdict == "exact", self._prefer_lowest)
+            signature = self._signatures[signature_key] = feed_signature(
+                job.policy, printer.snapshot, filament_scope=scope
+            )
+        key = (
+            req_key,
+            job.policy_fingerprint,
+            scope.key,
+            printer_id,
+            signature,
+            verdict == "exact",
+            self._prefer_lowest,
+        )
         fit = self._verdicts.get(key)
         if fit is not None:
             self.hits += 1
@@ -1204,6 +1229,7 @@ class _FitOracle:
                     printer.snapshot,
                     exact_model=verdict == "exact",
                     prefer_lowest=self._prefer_lowest,
+                    filament_scope=scope,
                 ),
                 prefer_lowest=self._prefer_lowest,
             )
@@ -1844,6 +1870,8 @@ async def _load_forecast(
 
     authors = {row.created_by_id for row in tail_rows} | {row.created_by_id for row, _home in candidates}
     author_scopes = {uid: await author_scope(db, uid) for uid in authors}
+    # N52 §6.4: and the filaments each author may use, read once per pass and author.
+    filament_scopes = AuthorScopes(db)
 
     def allowed(row: AutoQueueItem) -> frozenset[int] | None:
         """``printers_for_item``'s gates: the location subtree, the order's resources and the
@@ -1891,14 +1919,28 @@ async def _load_forecast(
             home = ""
         else:
             key, prep = await assignment(row, requirements)
-            oracle.add_job(row, requirements, auto_policy(row), allowed(row), key)
+            oracle.add_job(
+                row,
+                requirements,
+                auto_policy(row),
+                allowed(row),
+                key,
+                filament_scope=await filament_scopes.of(row.created_by_id),
+            )
             home = model_key(row.target_model or requirements.model) or ""
         tail.append(_tail_item(row, home, prep))
     evaluated: dict[int, tuple] = {}
     preps: dict[int, float] = {}
     for row, _home in candidates:
         key, preps[row.id] = await assignment(row, requirements_by_row[row.id])
-        oracle.add_job(row, requirements_by_row[row.id], auto_policy(row), author_allowed(row), assign_key=key)
+        oracle.add_job(
+            row,
+            requirements_by_row[row.id],
+            auto_policy(row),
+            author_allowed(row),
+            assign_key=key,
+            filament_scope=await filament_scopes.of(row.created_by_id),
+        )
         evaluated[row.id] = _row_identity(row)
     max_position = await db.scalar(
         select(func.coalesce(func.max(AutoQueueItem.position), 0)).where(AutoQueueItem.status == "pending")
@@ -2346,6 +2388,8 @@ async def _still_holds(
     # Read again, unlike the interlocks: it is the scheduler's own memory and one setting.
     drying_held = await scheduler.drying_held_printer_ids(db)
     policy = auto_policy(fresh)
+    # The moved row keeps its author, and so its filament scope (N52 §6.4), read now.
+    filament_scope = await author_filament_scope(db, fresh.created_by_id)
     for printer_id in move.receivers:
         snapshot = printer_manager.get_feed_snapshot(printer_id)
         if (
@@ -2363,7 +2407,12 @@ async def _still_holds(
         if verdict != "exact" and not (verdict == "compatible" and allow_compatible):
             return "eligibility_changed"
         result = resolve_filament_routing(
-            requirements, policy, snapshot, exact_model=verdict == "exact", prefer_lowest=recheck.prefer_lowest
+            requirements,
+            policy,
+            snapshot,
+            exact_model=verdict == "exact",
+            prefer_lowest=recheck.prefer_lowest,
+            filament_scope=filament_scope,
         )
         if result.status != "compatible":
             return "eligibility_changed"
@@ -2708,7 +2757,6 @@ async def _apply(
                     from_model=from_model,
                     to_model=to_model,
                     now=now,
-                    current_user=current_user,
                 )
         except Exception as exc:
             # Nothing of the move is durable: the savepoint took the conversion,
@@ -2765,7 +2813,6 @@ async def _write_group(
     from_model: str | None,
     to_model: str,
     now: datetime,
-    current_user: User | None,
 ) -> list[AutoQueueItem]:
     """The move's rows, written into the caller's transaction and flushed — never committed.
 
@@ -2777,7 +2824,14 @@ async def _write_group(
     The companions are assembled by the public add's own builder
     (``build_auto_queue_rows``), with the line named and the order checked open
     exactly as that door checks it.
+
+    Every companion is the converted row's author's (N52 C01), never the person who
+    pressed «rebalance» and never nobody from the automatic pass: the copies are the
+    same job, so the author's printers and filaments go on judging them. The saved
+    print profile is still the presser's (the caller reads it).
     """
+    from types import SimpleNamespace as Author
+
     project_id = None
     if companions is not None:
         project_id, _ = await resolve_link(db, None, companions.project_line_id)
@@ -2802,7 +2856,7 @@ async def _write_group(
             source=blob,
             resolved=[(req.resolved_plate_id, req)],
             project_id=project_id,
-            current_user=current_user,
+            current_user=Author(id=item.created_by_id) if item.created_by_id is not None else None,
             library_file=file,
             order_print_options=item.order_print_options,
             batch_id=batch_id,

@@ -1,14 +1,15 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Save, Loader2, Search, Check, Minus, Shield, AlertTriangle } from 'lucide-react';
 import { api } from '../api/client';
 import { ADMIN_ONLY_PERMISSIONS } from '../utils/adminOnlyPermissions';
-import type { Permission, PermissionCategory } from '../api/client';
+import type { FilamentRule, FilamentRuleMode, GroupCreate, GroupUpdate, Permission, PermissionCategory } from '../api/client';
 import { Button } from '../components/Button';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { Card } from '../components/Card';
+import { FilamentAccessCard } from '../components/FilamentAccessCard';
 import { useToast } from '../contexts/ToastContext';
 import { getPermissionCategoryName, getPermissionLabel } from '../utils/permissionI18n';
 
@@ -25,6 +26,12 @@ export function GroupEditPage() {
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [search, setSearch] = useState('');
   const [initialized, setInitialized] = useState(false);
+  // N52: filament access. ``filamentRulesToSave`` is the list with a typed, not yet added rule.
+  const [restrictFilaments, setRestrictFilaments] = useState(false);
+  const [filamentMode, setFilamentMode] = useState<FilamentRuleMode>('block');
+  const [filamentRules, setFilamentRules] = useState<FilamentRule[]>([]);
+  const [filamentRulesToSave, setFilamentRulesToSave] = useState<FilamentRule[]>([]);
+  const onPendingRulesChange = useCallback((rules: FilamentRule[]) => setFilamentRulesToSave(rules), []);
 
   const { data: groupData, isLoading: groupLoading } = useQuery({
     queryKey: ['group', id],
@@ -42,12 +49,17 @@ export function GroupEditPage() {
     setName(groupData.name);
     setDescription(groupData.description || '');
     setPermissions(groupData.permissions);
+    setRestrictFilaments(groupData.restrict_filaments ?? false);
+    setFilamentMode(groupData.filament_rule_mode ?? 'block');
+    setFilamentRules(groupData.filament_rules ?? []);
+    setFilamentRulesToSave(groupData.filament_rules ?? []);
     setInitialized(true);
   }
 
+  const isAdministrators = isEditing && groupData?.name === 'Administrators';
+
   const createMutation = useMutation({
-    mutationFn: (data: { name: string; description?: string; permissions: Permission[] }) =>
-      api.createGroup(data),
+    mutationFn: (data: GroupCreate) => api.createGroup(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['groups'] });
       queryClient.invalidateQueries({ queryKey: ['group'] });
@@ -60,8 +72,7 @@ export function GroupEditPage() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: (data: { name?: string; description?: string; permissions: Permission[] }) =>
-      api.updateGroup(Number(id), data),
+    mutationFn: (data: GroupUpdate) => api.updateGroup(Number(id), data),
     onSuccess: (updatedGroup) => {
       queryClient.invalidateQueries({ queryKey: ['groups'] });
       // Prime the single-group detail cache with the PATCH response body so
@@ -90,17 +101,23 @@ export function GroupEditPage() {
       showToast(t('groups.toast.enterGroupName'), 'error');
       return;
     }
+    // Administrators is never limited: its editor sends no filament access at all.
+    const filamentAccess = isAdministrators
+      ? {}
+      : { restrict_filaments: restrictFilaments, filament_rule_mode: filamentMode, filament_rules: filamentRulesToSave };
     if (isEditing) {
       updateMutation.mutate({
         name: name !== groupData?.name ? name : undefined,
         description,
         permissions,
+        ...filamentAccess,
       });
     } else {
       createMutation.mutate({
         name,
         description: description || undefined,
         permissions,
+        ...filamentAccess,
       });
     }
   };
@@ -216,6 +233,20 @@ export function GroupEditPage() {
           />
         </div>
       </div>
+
+      {/* N52: filament access */}
+      <FilamentAccessCard
+        enabled={restrictFilaments}
+        mode={filamentMode}
+        rules={filamentRules}
+        disabled={isAdministrators}
+        onChange={({ enabled, mode, rules }) => {
+          setRestrictFilaments(enabled);
+          setFilamentMode(mode);
+          setFilamentRules(rules);
+        }}
+        onPendingRulesChange={onPendingRulesChange}
+      />
 
       {/* Toolbar */}
       <div className="flex items-center justify-between flex-wrap gap-3">

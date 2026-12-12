@@ -712,7 +712,9 @@ async def test_the_trap_catches_a_legacy_job_reading_its_original(
     _unused, printer, queue, mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
     settings.archive_dir.mkdir(parents=True, exist_ok=True)
     source = await a_library_source(db_session, tmp_path, name="legacy.gcode.3mf")
-    routing, plate = await prepare_routing(db_session, printer_id=printer.id, library_file_id=source.id)
+    routing, plate = await prepare_routing(
+        db_session, printer_id=printer.id, library_file_id=source.id, filament_scope=None
+    )
     item = PrintQueueItem(
         queue_id=queue.id,
         library_file_id=source.id,
@@ -1132,7 +1134,9 @@ async def test_preflight_still_refuses_a_legacy_job_whose_source_was_repointed(
     _unused, printer, queue, mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
     source = await a_library_source(db_session, tmp_path, name="scoped.gcode.3mf")
     other = await a_library_source(db_session, tmp_path, name="other.gcode.3mf")
-    routing, plate = await prepare_routing(db_session, printer_id=printer.id, library_file_id=source.id)
+    routing, plate = await prepare_routing(
+        db_session, printer_id=printer.id, library_file_id=source.id, filament_scope=None
+    )
     item = PrintQueueItem(
         queue_id=queue.id, library_file_id=other.id, filament_routing=routing, plate_id=plate, position=1
     )

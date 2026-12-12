@@ -112,7 +112,7 @@ async def test_late_refusal_restores_source_and_does_not_count_a_print(
     archive_id = source_archive.id if source_archive else None
     library_id = None if source_archive else source.id
     routing, plate = await prepare_routing(
-        db_session, printer_id=printer.id, archive_id=archive_id, library_file_id=library_id
+        db_session, printer_id=printer.id, archive_id=archive_id, library_file_id=library_id, filament_scope=None
     )
     item = PrintQueueItem(
         queue_id=queue.id,

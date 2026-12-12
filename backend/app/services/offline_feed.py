@@ -38,7 +38,7 @@ import logging
 from dataclasses import dataclass
 
 from backend.app.services.ams_advertised_overlay import slot_key
-from backend.app.services.filament_routing import RoutingPolicy, effective_slots, normalized_color
+from backend.app.services.filament_routing import RoutingPolicy, effective_slots, filament_refusal, normalized_color
 from backend.app.utils.filament_types import SUPPORT_SLOT_TYPES, filament_types_compatible, routing_filament_type
 from backend.app.utils.tray_ids import external_slot_index, is_external_id
 
@@ -162,13 +162,23 @@ def feed_from(
     return OfflineFeed(tuple(sources), ams_known, external_known)
 
 
-def offline_shortfall(requirements, policy: RoutingPolicy, feed: OfflineFeed) -> list[dict]:
+def offline_shortfall(requirements, policy: RoutingPolicy, feed: OfflineFeed, *, filament_scope) -> list[dict]:
     """The channels no known source of this off printer can supply.
 
     ``[]`` means it cannot be ruled out — including every case this cannot
     judge. Each entry is ``{"slot": channel, "wanted": "TYPE" | "TYPE (#RRGGBB)"}``.
+
+    ``filament_scope`` — the job author's (N52 §6.4; no default). A channel it does not allow
+    rules the printer out whatever it holds (the entry carries ``not_allowed``); a holder is
+    judged by its material alone (``may_allow_material``) — an off printer's holders carry no
+    filament id, and a wrong «no» here would only leave a printer asleep that could print.
     """
-    if requirements.status != "ok" or policy.review_required or policy.mode == "pinned":
+    if requirements.status != "ok":
+        return []
+    refused = filament_refusal(requirements, policy, filament_scope=filament_scope)
+    if refused is not None:
+        return [{"slot": refused.params["slot"], "wanted": refused.params["filament"], "not_allowed": True}]
+    if policy.review_required or policy.mode == "pinned":
         return []
     slots = effective_slots(requirements, policy)
     kinds = _KINDS.get(policy.feed_policy, _KINDS["auto"])
@@ -182,6 +192,7 @@ def offline_shortfall(requirements, policy: RoutingPolicy, feed: OfflineFeed) ->
             continue  # routing cannot judge this channel either
         if any(
             filament_types_compatible(source.material, slot["type"])
+            and filament_scope.may_allow_material(source.material)
             and (
                 not slot["strict"]
                 or target_color in {normalized_color(source.color), normalized_color(source.declared_color)}

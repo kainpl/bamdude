@@ -5,6 +5,7 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, replace
 
+from backend.app.core.filament_scope import author_filament_scope, describe_filaments, source_allowed
 from backend.app.models.queue_source import FORMAT_GCODE
 from backend.app.services.filament_intake import (
     item_descriptor,
@@ -29,6 +30,7 @@ from backend.app.services.filament_routing import (
 from backend.app.services.printer_manager import printer_manager
 from backend.app.services.source_io import SourceUnavailable
 from backend.app.utils.printer_configs import requires_left_tpu_firmware_check
+from backend.app.utils.printer_models import is_dual_nozzle_model
 from backend.app.utils.tray_ids import is_external_id
 
 #: The one deadline of ``settle_plan``: how long a prepared attempt waits for the
@@ -65,6 +67,10 @@ class DispatchRoutingGuard:
     #: ``validate`` runs under the MQTT routing lock, where nothing may. No
     #: default — a safety check must never be off because an argument was forgotten.
     left_tpu_check: bool
+    #: The filaments the job's author may use (N52, ``core/filament_scope``), read at preflight
+    #: after the claim and not re-read during the soak (spec §6.1, N8). No default, like
+    #: ``left_tpu_check``: ``validate`` at the MQTT boundary invents nothing.
+    filament_scope: object
     #: None before the durable sending phase. An empty tuple still proves
     #: that no colour difference was recorded for this attempt.
     committed_color_changes: tuple[tuple[int, str, str], ...] | None = None
@@ -139,7 +145,7 @@ def plan_holds(guard, snapshot, *, with_model: bool = True) -> tuple[bool, str |
             # A complete plan assigns every used channel; one that does not is
             # not a plan this guard may pass.
             return False, "mapping_review_required", False
-        refusal = channel_refusal(req, slot, snapshot)
+        refusal = channel_refusal(req, slot, snapshot, filament_scope=guard.filament_scope)
         if refusal is not None:
             return False, refusal.reason, refusal.status == "unknown"
         source = present.get(planned.id)
@@ -155,6 +161,7 @@ def plan_holds(guard, snapshot, *, with_model: bool = True) -> tuple[bool, str |
             allowed=None,
             pin=policy.physical_pins.get(slot["slot_id"]),
             left_tpu_check=guard.left_tpu_check,
+            filament_scope=guard.filament_scope,
         )
         if not fits:
             return False, why or "material_mismatch", unsure
@@ -186,7 +193,7 @@ def planned_nozzle_diameters(req, policy, plan, snapshot) -> dict[int, tuple[flo
     return {nozzle: tuple(snapshot.nozzle_diameters.get(nozzle, ())) for nozzle in sorted(nozzles)}
 
 
-def feed_signature(policy, snapshot) -> tuple[int, str]:
+def feed_signature(policy, snapshot, *, filament_scope) -> tuple[int, str]:
     """Whether the feed has moved, asked under one job's own policy — the
     auto-queue's placement check and the latch key; the dispatch guard asks
     ``plan_holds`` instead.
@@ -222,9 +229,17 @@ def feed_signature(policy, snapshot) -> tuple[int, str]:
     next preflight re-reads it and the job goes — accepted rather than papered
     over, because a feed whose backup state we have only just learned is a feed
     we were routing against half-known.
+
+    ``filament_scope`` (N52, no default): when the job's author is held to a rule that names
+    a filament id, the slot's ACTUAL id takes part again — re-tagging a slot from an allowed
+    id to a blocked one is a changed feed for that job (spec §6.1). ``declared_variant`` stays
+    out: an advertised profile is not the spool.
     """
     if not getattr(policy, "allow_base_material_match", False):
         return snapshot.marker
+    dropped = (
+        ("remain", "declared_variant") if filament_scope.has_id_rules else ("remain", "variant", "declared_variant")
+    )
     return (
         snapshot.generation,
         fingerprint(
@@ -240,15 +255,14 @@ def feed_signature(policy, snapshot) -> tuple[int, str]:
                 "backup_enabled": snapshot.backup_enabled,
                 "incomplete": snapshot.incomplete,
                 "sources": [
-                    {k: v for k, v in asdict(source).items() if k not in ("remain", "variant", "declared_variant")}
-                    for source in snapshot.sources
+                    {k: v for k, v in asdict(source).items() if k not in dropped} for source in snapshot.sources
                 ],
             }
         ),
     )
 
 
-def revision_for(req, policy, snapshot):
+def revision_for(req, policy, snapshot, *, filament_scope):
     """The fingerprint stored as ``runtime.blocked_revision`` — it outlives the tick.
 
     It therefore uses the same portable revision the intent stores: for a captured
@@ -265,7 +279,7 @@ def revision_for(req, policy, snapshot):
         {
             "source": identity.revision() if identity else None,
             "policy": policy.fingerprint,
-            "snapshot": feed_signature(policy, snapshot),
+            "snapshot": feed_signature(policy, snapshot, filament_scope=filament_scope),
         }
     )
 
@@ -298,15 +312,18 @@ async def preflight_item(db, item, printer_id, *, cache=None, prefer_lowest=None
     # contract.  They still must not send a *known* external-holder selection
     # through FTS: firmware rejects that physical topology.  Unknown/no mapping
     # stays exempt — this is a narrow wire-safety rule, not invented metadata.
-    exempt_from_normal_routing = (item.is_calibration and item.calibration_session_id is not None) or (
-        raw_gcode and item.source_auto_item_id is None
-    )
+    calibration = item.is_calibration and item.calibration_session_id is not None
+    exempt_from_normal_routing = calibration or (raw_gcode and item.source_auto_item_id is None)
     if exempt_from_normal_routing:
         snapshot = printer_manager.get_feed_snapshot(printer_id)
         if _has_explicit_external_mapping(item) and snapshot.fts:
             raise RoutingDeferred("fts_external_unsupported")
         if getattr(snapshot, "direct_rack", False) is True:
             await _direct_rack_exempt_check(db, item, snapshot)
+        if not calibration:
+            # A calibration is outside the scope (N52 П1); a raw G-code names no filament, so
+            # the trays the printer could take for it are judged instead (П2).
+            await _raw_gcode_scope_check(db, item, snapshot)
         return None
     req = await read_item_requirements(db, item, cache)
     if req.status != "ok":
@@ -348,7 +365,9 @@ async def preflight_item(db, item, printer_id, *, cache=None, prefer_lowest=None
     # matcher. Ranking is a preference; source compatibility comes from the
     # fresh snapshot and the complete resolver below.
     snapshot, prefer_lowest, source_priority = await ranked_feed(db, printer_id, policy, prefer_lowest)
-    revision = revision_for(req, policy, snapshot)
+    # The author's filament scope (N52 §6.4), read now — after the claim — and kept on the guard.
+    filament_scope = await author_filament_scope(db, item.created_by_id)
+    revision = revision_for(req, policy, snapshot, filament_scope=filament_scope)
     exact_model = saved.get("exact_model", item.source_auto_item_id is not None)
     result = resolve_filament_routing(
         req,
@@ -360,6 +379,7 @@ async def preflight_item(db, item, printer_id, *, cache=None, prefer_lowest=None
         # A row without a routing intent re-reads its pins from item.ams_mapping,
         # which the scheduler overwrites with the plan — a twin would stick.
         allow_backup_twins=item.filament_routing is not None,
+        filament_scope=filament_scope,
     )
     if result.plan is None:
         raise RoutingDeferred(result.reason or "mapping_review_required", revision=revision, params=result.params)
@@ -383,7 +403,40 @@ async def preflight_item(db, item, printer_id, *, cache=None, prefer_lowest=None
         snapshot.generation,
         planned_nozzle_diameters(req, policy, result.plan, snapshot),
         requires_left_tpu_firmware_check(snapshot.model),
+        filament_scope,
     )
+
+
+def _raw_gcode_pickable(item, snapshot) -> list:
+    """The trays a raw G-code row's printer could take (N52 spec §6.2, as upstream): those the
+    row's own mapping names, if it names any; otherwise the AMS trays when the row prints from
+    the AMS, and the external spool where it is fed — when the AMS is off, and on a two-nozzle
+    printer always (``use_ams`` picks the extruder there, not the AMS)."""
+    mapped = set(_mapped_trays(item))
+    if mapped:
+        return [source for source in snapshot.sources if source.id in mapped]
+    use_ams = item.use_ams is not False
+    externals = not use_ams or is_dual_nozzle_model(snapshot.model)
+    return [
+        source
+        for source in snapshot.sources
+        if (source.kind == "ams" and use_ams) or (source.kind == "external" and externals)
+    ]
+
+
+async def _raw_gcode_scope_check(db, item, snapshot) -> None:
+    """A raw G-code row of a filament-restricted author waits while the printer could take a
+    spool the author may not use (N52 П2): the file names no filament, the printer feeds itself.
+    Judged once, here — an exempt row has no guard (spec §6.2, N3)."""
+    scope = await author_filament_scope(db, item.created_by_id)
+    if scope.unrestricted:
+        return
+    blocked = [source for source in _raw_gcode_pickable(item, snapshot) if not source_allowed(scope, source)]
+    if blocked:
+        raise RoutingDeferred(
+            "unlisted_source_not_allowed",
+            params={"filament": describe_filaments((s.material, s.variant) for s in blocked)},
+        )
 
 
 def _mapped_trays(item) -> list[int]:
@@ -553,7 +606,10 @@ async def settle_plan(
         if now >= deadline:
             if session_changed and not reported:
                 raise RoutingDeferred(
-                    "feed_settle_timeout", revision=revision_for(guard.requirements, guard.policy, snapshot)
+                    "feed_settle_timeout",
+                    revision=revision_for(
+                        guard.requirements, guard.policy, snapshot, filament_scope=guard.filament_scope
+                    ),
                 )
             if reason == "planned_source_empty":
                 raise RoutingDeferred("planned_source_empty")
@@ -601,7 +657,7 @@ async def final_guard(guard, printer_id, *, bind_generation: int | None = None):
     refreshed = replace(
         guard,
         plan=refreshed_plan,
-        revision=revision_for(guard.requirements, guard.policy, snapshot),
+        revision=revision_for(guard.requirements, guard.policy, snapshot, filament_scope=guard.filament_scope),
         generation=snapshot.generation,
     )
     refreshed.validate(

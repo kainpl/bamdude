@@ -50,6 +50,8 @@ export interface PrinterMappingResult {
   routingReason?: string;
   routingChannels?: PrinterRoutingChannel[];
   routingDualNozzle?: boolean;
+  /** Trays the asker may not use (N52): offered disabled, never chosen. */
+  routingBlockedSources?: number[];
   /** Number of slots with exact match (type + color) */
   exactMatches: number;
   /** Number of slots with type-only match */

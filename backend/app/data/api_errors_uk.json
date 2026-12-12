@@ -1226,6 +1226,7 @@
   "That printer has no queue": "Цей принтер не має черги",
   "That Zigbee device cannot be switched.": "Цей пристрій Zigbee не можна вмикати чи вимикати.",
   "That Zigbee device is a sensor, not a plug. Sensors are not bound to printers.": "Цей пристрій Zigbee – датчик, а не розетка. Датчики не привʼязуються до принтерів.",
+  "The Administrators group cannot be limited to filaments": "Групу Administrators не можна обмежити філаментами",
   "The Administrators group cannot be limited to printers": "Групу Administrators не можна обмежити принтерами",
   "The air-duct mode cannot be changed while a print is running": "Режим повітроводу не можна змінити під час друку",
   "The API key is no longer valid.": "API-ключ більше не дійсний.",

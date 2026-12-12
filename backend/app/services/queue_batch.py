@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.filament_scope import author_filament_scope, writer_filament_scope
 from backend.app.models.archive import PrintArchive
 from backend.app.models.library import LibraryFile
 from backend.app.models.print_queue import PrintQueueItem
@@ -205,6 +206,14 @@ async def claim_printer_for_direct_print(
     # this claim. Requirements come from the captured copy when there is one.
     routing, plate = (None, (options or {}).get("plate_id"))
     if origin == "direct":
+        # A door (N52 §6.3, N1): whoever sends it -- a session's person, a key's owner, a bot chat
+        # -- may print every filament it asks for, or the claim refuses 403 before anything is sent,
+        # and the web, the API and the bot hear it synchronously.
+        filament_scope = (
+            await writer_filament_scope(db, authority)
+            if authority is not None
+            else await author_filament_scope(db, created_by_id)
+        )
         routing, plate = await prepare_routing(
             db,
             printer_id=printer_id,
@@ -212,6 +221,7 @@ async def claim_printer_for_direct_print(
             library_file_id=library_file_id,
             options=options,
             staged=staged,
+            filament_scope=filament_scope,
         )
     columns = {**(options or {}), "plate_id": plate}
     # The printer's header as the claim is validated against it (G03 B, A25): one that is gone or another
@@ -416,6 +426,12 @@ async def enqueue_batch_copies(
     await db.commit()
     staged = await capture_staged(plan)
     try:
+        # N52 §6.3: the copies' writer — the captured authority's person, else the named creator.
+        filament_scope = (
+            await writer_filament_scope(db, authority)
+            if authority is not None
+            else await author_filament_scope(db, created_by_id)
+        )
         # §5 step 4 — routing and the resolved plate come from the CAPTURED bytes,
         # and an impossible plate is refused here with nothing published. Read
         # before the publication: the storage guard is process-wide.
@@ -438,6 +454,7 @@ async def enqueue_batch_copies(
                 # it the mapping below would be a plan and every copy auto.
                 "manual_mapping": manual_mapping,
             },
+            filament_scope=filament_scope,
         )
         # Every copy's swap fields, from the declaration the CAPTURE confirmed -- the
         # caller's look at the row before the copy was a preview (swap-source-lifecycle

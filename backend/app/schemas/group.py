@@ -1,10 +1,26 @@
 """Pydantic schemas for Group CRUD operations."""
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
+
+
+class FilamentRuleSchema(BaseModel):
+    """One rule of a group's filament access (N52): a material (``PETG``) or a slicer filament
+    id (``GFG03``). An empty value, or one longer than 64 characters, is refused with 422."""
+
+    match: Literal["material", "filament_id"]
+    value: str = Field(max_length=64)
+
+    @field_validator("value")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("A filament rule needs a value")
+        return value
 
 
 class GroupBrief(BaseModel):
@@ -27,6 +43,10 @@ class GroupCreate(BaseModel):
     restrict_printers: bool = False
     printer_ids: list[int] = []
     location_ids: list[int] = []
+    # N52: limit the group's members to some filaments — an allow or a block list of rules.
+    restrict_filaments: bool = False
+    filament_rule_mode: Literal["allow", "block"] = "block"
+    filament_rules: list[FilamentRuleSchema] = []
 
 
 class GroupUpdate(IgnoresNullForRequiredColumns):
@@ -41,6 +61,10 @@ class GroupUpdate(IgnoresNullForRequiredColumns):
     restrict_printers: bool | None = None
     printer_ids: list[int] | None = None
     location_ids: list[int] | None = None
+    # N52. ``None`` — leave as it is; a list replaces the whole set of rules.
+    restrict_filaments: bool | None = None
+    filament_rule_mode: Literal["allow", "block"] | None = None
+    filament_rules: list[FilamentRuleSchema] | None = None
 
 
 class GroupResponse(BaseModel):
@@ -56,6 +80,10 @@ class GroupResponse(BaseModel):
     restrict_printers: bool = False
     printer_ids: list[int] = []
     location_ids: list[int] = []
+    # N52: the filaments the group limits its members to, when restricted.
+    restrict_filaments: bool = False
+    filament_rule_mode: Literal["allow", "block"] = "block"
+    filament_rules: list[FilamentRuleSchema] = []
     created_at: datetime
     updated_at: datetime
 

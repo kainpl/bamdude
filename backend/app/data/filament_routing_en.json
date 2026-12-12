@@ -56,6 +56,9 @@
   "feed_state_unavailable": "Waiting for current AMS and external feed configuration.",
   "feed_settle_timeout": "The printer did not report its filament state in time, so the print was not started.",
   "pinned_source_empty": "The slot chosen for this print is empty, and no AMS Backup slot can stand in for it.",
+  "filament_not_allowed": "The job's author is not allowed to print with this filament.",
+  "source_not_allowed": "The spool that would fit is not allowed for the job's author.",
+  "unlisted_source_not_allowed": "The file names no filament, and the printer could take a spool the job's author is not allowed to use.",
   "planned_source_empty": "A slot this print uses stayed empty, so it was not started.",
   "printer_reconnected": "The printer reconnected just before the print would start, so it was not started.",
   "source_copy_busy": "The queue is already copying files. Try again in a moment.",
@@ -69,7 +72,9 @@
     "wanted_and_loaded": "Channel {slot} needs {wanted}; loaded: {loaded}.",
     "wanted_nothing_loaded": "Channel {slot} needs {wanted}; nothing is loaded.",
     "wanted_only": "Channel {slot} needs {wanted}.",
-    "print_tools": "PrintTool: {print_tools}."
+    "print_tools": "PrintTool: {print_tools}.",
+    "filament": "Filament: {filament}.",
+    "blocked": "Not allowed: {blocked}."
   },
   "auto_eject_conflict": "Finish G-code auto-eject conflicts with printer Swap Mode",
   "plate_calibration_required": "Plate-check calibration is required",

@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from backend.app.core.database import async_session
+from backend.app.core.filament_scope import AuthorScopes, author_filament_scope
 from backend.app.core.websocket import ws_manager
 from backend.app.i18n import current_language, t
 from backend.app.models.archive import PrintArchive
@@ -123,7 +124,7 @@ class AutoPlacementConflict(RuntimeError):
         super().__init__(code)
 
 
-def _feed_moved(printer_id: int, policy, plan, signature: tuple[int, str] | None) -> bool:
+def _feed_moved(printer_id: int, policy, plan, signature: tuple[int, str] | None, *, filament_scope) -> bool:
     """Has the feed moved since this plan was resolved — asked under its own policy?
 
     ⚠️ Not ``plan.snapshot_marker``. That is the RAW revision, and it hashes
@@ -138,11 +139,13 @@ def _feed_moved(printer_id: int, policy, plan, signature: tuple[int, str] | None
     Without one — a caller that handed a plan over on its own — the raw marker is
     the baseline, which is exactly what ``feed_signature`` answers for a policy
     that keeps the profile.
+
+    ``filament_scope`` — the job author's (N52): with an id rule in it the profile counts again.
     """
     current = printer_manager.get_feed_snapshot(printer_id)
     if signature is None:
         return current.marker != plan.snapshot_marker
-    return feed_signature(policy, current) != signature
+    return feed_signature(policy, current, filament_scope=filament_scope) != signature
 
 
 async def _get_bool_setting(db: AsyncSession, key: str, default: bool = False) -> bool:
@@ -292,6 +295,8 @@ class AutoQueueScheduler:
             # What each switched-off printer holds, read once per pass: the
             # matcher's reason and the wake step ask about the same printers.
             offline_feeds = OfflineFeedCache()
+            # Each author's filament scope, read once per pass (N52 §6.4).
+            author_scopes = AuthorScopes(db)
             for item, view in zip(items, views, strict=True):
                 if expired:
                     item = await self._current(db, view)
@@ -313,6 +318,7 @@ class AutoQueueScheduler:
                         interlocked_printers=interlocked_printers,
                         deferred_printers=deferred_printers,
                         pick_order=pick_order,
+                        author_scopes=author_scopes,
                     )
                     printer, reason = eligible
                     if (
@@ -327,6 +333,7 @@ class AutoQueueScheduler:
                             offline_feeds=offline_feeds,
                             interlocked_printers=interlocked_printers,
                             pick_order=pick_order,
+                            author_scopes=author_scopes,
                         )
                     ):
                         # Every candidate refused the unknown source's request and no printer
@@ -752,6 +759,12 @@ class AutoQueueScheduler:
             return False
 
         now = self._wake_now()
+        # The author's filament scope (N52 §6.4): a printer whose holders it rules out is not woken.
+        filament_scope = (
+            await author_filament_scope(db, item.created_by_id)
+            if requirements is not None and offline_feeds is not None
+            else None
+        )
         for printer in candidates:
             # Expire on read, so a live entry can never be overwritten by a
             # later success and a stale one costs nothing.
@@ -760,7 +773,12 @@ class AutoQueueScheduler:
                 continue
 
             if requirements is not None and offline_feeds is not None:
-                missing = offline_shortfall(requirements, auto_policy(item), await offline_feeds.get(db, printer.id))
+                missing = offline_shortfall(
+                    requirements,
+                    auto_policy(item),
+                    await offline_feeds.get(db, printer.id),
+                    filament_scope=filament_scope,
+                )
                 if missing:
                     logger.info(
                         "Auto item %s: not powering on %s — what it holds cannot run the job (needs %s)",
@@ -860,6 +878,8 @@ class AutoQueueScheduler:
         view = view or router_row_view(item)
         filled = backfills(view, item)
         policy = auto_policy(item)
+        # The author's filament scope (N52 §6.4), for the plan resolved here and the feed recheck.
+        filament_scope = await author_filament_scope(db, item.created_by_id)
         requirements = requirements or await read_item_requirements(db, item)
         if requirements.reason in SOURCE_FAILURES:
             raise SourceUnavailable(requirements.reason)
@@ -883,8 +903,9 @@ class AutoQueueScheduler:
                 snapshot,
                 exact_model=verdict == "exact",
                 prefer_lowest=prefer_lowest,
+                filament_scope=filament_scope,
             ).plan
-            snapshot_signature = feed_signature(policy, snapshot)
+            snapshot_signature = feed_signature(policy, snapshot, filament_scope=filament_scope)
         if plan is None:
             raise AutoPlacementConflict("routing_unavailable")
         ams_mapping_json = json.dumps(plan.mapping)
@@ -942,7 +963,7 @@ class AutoQueueScheduler:
         identity = requirements.source_identity
         current_identity = await probe_identity(identity)
         if (
-            _feed_moved(printer.id, policy, plan, snapshot_signature)
+            _feed_moved(printer.id, policy, plan, snapshot_signature, filament_scope=filament_scope)
             or policy.fingerprint != plan.policy_fingerprint
             or identity != current_identity
         ):
@@ -1029,7 +1050,10 @@ class AutoQueueScheduler:
                     raise AutoPlacementConflict("swap_source_changed")
 
                 current_identity = await probe_identity(identity)
-                if _feed_moved(printer.id, policy, plan, snapshot_signature) or identity != current_identity:
+                if (
+                    _feed_moved(printer.id, policy, plan, snapshot_signature, filament_scope=filament_scope)
+                    or identity != current_identity
+                ):
                     raise AutoPlacementConflict("routing_changed")
 
                 # 4. Build the per-printer item with the target model's profile.

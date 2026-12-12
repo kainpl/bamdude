@@ -188,7 +188,7 @@ async def test_printer_queue_marks_missing_file_failed_and_starts_next_item(
     await db_session.flush()
     bad = PrintQueueItem(queue_id=queue.id, library_file_id=missing.id, position=1, plate_id=15)
     routing, plate = await prepare_routing(
-        db_session, printer_id=printer.id, library_file_id=source.id, options={"plate_id": 15}
+        db_session, printer_id=printer.id, library_file_id=source.id, options={"plate_id": 15}, filament_scope=None
     )
     good = PrintQueueItem(
         queue_id=queue.id,

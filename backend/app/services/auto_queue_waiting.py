@@ -66,6 +66,11 @@ ACTIONABLE_REASONS = frozenset(
         "dynamic_nozzle_map_unsupported",
         "rack_mapping_recreate",
         "pinned_source_empty",
+        # N52: the author's filament scope — a channel's filament, every fitting spool, or (raw
+        # G-code) a spool the printer could take. Only another rule, file or spool helps.
+        "filament_not_allowed",
+        "source_not_allowed",
+        "unlisted_source_not_allowed",
         "invalid_plate_id",
         "invalid_plate_metadata",
         "ambiguous_plate_gcode",
@@ -147,12 +152,12 @@ def routing_params(code, requirements, policy, snapshot, slots=()):
         for item, slot in zip(wanted, used, strict=True):
             if slot.get("strict"):
                 item["color"] = normalized_color(slot.get("color"))
-    if code == "variant_mismatch":
+    if code in {"variant_mismatch", "filament_not_allowed", "source_not_allowed"}:
         for item, slot in zip(wanted, used, strict=True):
             item["variant"] = slot.get("tray_info_idx")
     if code in {"mapping_review_required", "pinned_source_empty"}:
         params["pins"] = policy.physical_pins
-    if code in {"material_mismatch", "variant_mismatch", "color_mismatch", "color_unavailable"}:
+    if code in {"material_mismatch", "variant_mismatch", "color_mismatch", "color_unavailable", "source_not_allowed"}:
         loaded = []
         wanted_materials = {item["material"] for item in wanted}
         for source in snapshot.sources:
@@ -167,6 +172,9 @@ def routing_params(code, requirements, policy, snapshot, slots=()):
             item = {"material": canonical_filament_type(source.material)}
             if code == "variant_mismatch":
                 item["variant"] = source.rule_variant
+            if code == "source_not_allowed":
+                # The spool itself, never its advertised profile: the scope judges the spool (N52 §5).
+                item["variant"] = source.variant
             if code.startswith("color_"):
                 item["color"] = normalized_color(source.rule_color)
             loaded.append(item)

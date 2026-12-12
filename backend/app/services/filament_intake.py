@@ -125,7 +125,25 @@ def routing_detail(code: str, **params) -> dict:
         # A direct rack's PrintTools the refusal is about (manual feed, a detached
         # tool) — a sentence of its own, so a caller without them reads no hole.
         message = f"{message} {t(lang, 'filament_routing', 'detail.print_tools', print_tools=params['print_tools'])}"
+    # N52: the filaments a refusal of the author's filament scope is about, each its own sentence.
+    if params.get("filament"):
+        message = f"{message} {t(lang, 'filament_routing', 'detail.filament', filament=params['filament'])}"
+    if params.get("blocked"):
+        message = f"{message} {t(lang, 'filament_routing', 'detail.blocked', blocked=params['blocked'])}"
     return {"code": code, "params": params, "message": message}
+
+
+def ensure_job_allowed(filament_scope, requirements, policy) -> None:
+    """A door's check of the filament scope (N52 §6.3): 403 in the queue writers' refusal shape,
+    ``{"code", "params", "message"}``, so the bot and the dialog show it as it is."""
+    from backend.app.services.filament_routing import filament_refusal
+
+    if requirements is None:
+        # A file that names no filament (raw G-code): nothing to judge at the door (§6.2).
+        return
+    refusal = filament_refusal(requirements, policy, filament_scope=filament_scope)
+    if refusal is not None:
+        raise HTTPException(403, routing_detail(refusal.reason, **refusal.params))
 
 
 async def item_source(db, item):

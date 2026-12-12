@@ -7,6 +7,7 @@ or cloud synchronisation is consulted by this reader -> resolver test.
 
 import pytest
 
+from backend.app.core.filament_scope import ALL_FILAMENTS
 from backend.app.services.filament_requirements import read_print_requirements
 from backend.app.services.filament_routing import RoutingPolicy, resolve_filament_routing
 from backend.tests.fixtures.filament_routing_cases import write_routing_3mf
@@ -57,10 +58,15 @@ def test_foreign_slicer_profiles_need_no_cloud(tmp_path, model, material, profil
         model=req.model,
         nozzle_diameters={0: (0.4,)},
     )
-    assert resolve_filament_routing(req, RoutingPolicy(), state).plan.mapping == [0]
+    assert resolve_filament_routing(req, RoutingPolicy(), state, filament_scope=ALL_FILAMENTS).plan.mapping == [0]
     assert (
-        resolve_filament_routing(req, RoutingPolicy(allow_base_material_match=False), state).reason
+        resolve_filament_routing(
+            req, RoutingPolicy(allow_base_material_match=False), state, filament_scope=ALL_FILAMENTS
+        ).reason
         == "variant_mismatch"
     )
     wrong = snapshot(feed(0, color, kind="ams", material="PLA"), model=req.model, nozzle_diameters={0: (0.4,)})
-    assert resolve_filament_routing(req, RoutingPolicy(), wrong).reason == "material_mismatch"
+    assert (
+        resolve_filament_routing(req, RoutingPolicy(), wrong, filament_scope=ALL_FILAMENTS).reason
+        == "material_mismatch"
+    )

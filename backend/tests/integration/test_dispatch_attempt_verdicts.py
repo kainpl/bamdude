@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from backend.app.core.filament_scope import ALL_FILAMENTS
 from backend.app.models.archive import PrintArchive
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer_queue import PrinterQueue
@@ -802,6 +803,7 @@ async def test_dispatch_color_changes_follow_a_proven_start(db_session, monkeypa
                     4: FeedSource(1, "ams", "PLA", "#FFFFFF"),
                 }
             ),
+            filament_scope=ALL_FILAMENTS,
         ),
     )
     service = BackgroundDispatchService()
@@ -874,7 +876,7 @@ async def test_color_evidence_is_checked_under_the_mqtt_publish_lock(db_session,
     )
     policy = RoutingPolicy()
     plan = RoutingPlan(1, 1, {}, policy.fingerprint, (1, "before"), {1: former}, 0)
-    guard = DispatchRoutingGuard(requirements, policy, plan, True, "before", 1, {}, False)
+    guard = DispatchRoutingGuard(requirements, policy, plan, True, "before", 1, {}, False, filament_scope=ALL_FILAMENTS)
     before = PrinterFeedSnapshot(1, "X1C", True, 1, "before", True, True, True, (former,))
     at_publish = replace(before, revision="after", sources=(replacement,))
     guard.validate(before, mapping=plan.mapping, use_ams=plan.use_ams, plate_id=1)

@@ -138,7 +138,7 @@ async def a_claimed_job(db, sessions, tmp_path, printer, queue, *, kind, fact, o
     }
     from backend.app.services.filament_policy_write import prepare_routing
 
-    routing, plate = await prepare_routing(db, printer_id=printer.id, **link)
+    routing, plate = await prepare_routing(db, printer_id=printer.id, **link, filament_scope=None)
     started = datetime.now(timezone.utc)
     item = PrintQueueItem(
         queue_id=queue.id,

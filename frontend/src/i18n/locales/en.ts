@@ -681,6 +681,7 @@ export default {
     "baseMaterialMatchDesc": "On: match by the material the file declares – PETG, ABS – whatever profile either side carries. Off: the same profile is required wherever both sides name one.",
     "loading": "Reading plate requirements and checking printers…",
     "failed": "Could not verify this source. Retry before adding it to the queue.",
+    sourceNotAllowed: "Your groups do not allow this filament",
     "retry": "Retry",
     "plate": "Plate {{id}}",
     "channel": "Channel {{id}}",
@@ -737,6 +738,9 @@ export default {
         tpu_left_firmware_unsupported: "Current firmware does not support TPU on the left nozzle.",
         distinct_sources_required: "Each used channel needs a separate compatible source.",
         model_mismatch: "The sliced printer model does not match.",
+        filament_not_allowed: "The job's author is not allowed to print with this filament.",
+        source_not_allowed: "The spool that would fit is not allowed for the job's author.",
+        unlisted_source_not_allowed: "The file names no filament, and the printer could take a spool the job's author is not allowed to use.",
       },
       detail: {
         wantedAndLoaded: "Channel {{slot}} needs {{wanted}}; loaded: {{loaded}}.",
@@ -6582,7 +6586,24 @@ export default {
       permissionsSelected: '{{count}} selected',
       noResults: 'No permissions match your search',
       websocketHint: 'Required for live updates. Without it, the interface falls back to periodic polling.',
-      adminOnlyHint: 'Takes effect only for administrators, so that no one can make themselves an administrator.'
+      adminOnlyHint: 'Takes effect only for administrators, so that no one can make themselves an administrator.',
+      filamentAccess: 'Filament access',
+      adminsUseAllFilaments: 'Administrators can always print with every filament.',
+      limitFilaments: 'Limit filaments',
+      filamentAccessOpen: 'Not limited: members may print with any filament.',
+      filamentModeBlock: 'Block these filaments',
+      filamentModeAllow: 'Allow only these filaments',
+      filamentMatchMaterial: 'Material',
+      filamentMatchId: 'Filament ID',
+      filamentRuleKind: 'Rule kind',
+      filamentRuleValue: 'Rule value',
+      filamentRuleMaterialPlaceholder: 'e.g. PETG',
+      filamentRuleIdPlaceholder: 'e.g. GFG03',
+      addFilamentRule: 'Add rule',
+      removeFilamentRule: 'Remove {{value}}',
+      noFilamentRules: 'No rules yet.',
+      filamentAllowEmptyWarning: 'With no rules, an allow list blocks every filament.',
+      filamentRulesHint: 'A material matches by its name, as routing matches a spool to a file: PETG is not PETG-CF, and PA-CF, PA12-CF and PAHT-CF are one material. A filament ID is the slicer preset ID, e.g. GFG03. A member may print with a filament any of their limited groups allows. The rule holds for every job and every spool: a job waits for a spool its author may use.'
     }
   },
 

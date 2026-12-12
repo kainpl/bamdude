@@ -82,7 +82,25 @@ async def _apply_printer_access(
     await set_group_access(db, group, restrict=restrict_printers, printer_ids=printer_ids, location_ids=location_ids)
 
 
+def _apply_filament_access(group: Group, data: GroupCreate | GroupUpdate) -> None:
+    """Write the group's filament access (N52 spec §6.6): its flag, its mode, its rules.
+
+    Administrators is never restricted — its members are administrators and may use every
+    filament anyway. Writes go through ``core/filament_scope``, which normalises the rules.
+    """
+    from backend.app.core.filament_scope import set_group_filament_access
+
+    if data.restrict_filaments and group.name == ADMIN_GROUP_NAME:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="The Administrators group cannot be limited to filaments"
+        )
+    set_group_filament_access(
+        group, restrict=data.restrict_filaments, mode=data.filament_rule_mode, rules=data.filament_rules
+    )
+
+
 async def _response(db: AsyncSession, group: Group, user_count: int) -> GroupResponse:
+    from backend.app.core.filament_scope import group_filament_access
     from backend.app.core.printer_scope import group_access
 
     printer_ids, location_ids = await group_access(db, group.id)
@@ -96,6 +114,7 @@ async def _response(db: AsyncSession, group: Group, user_count: int) -> GroupRes
         restrict_printers=bool(group.restrict_printers),
         printer_ids=printer_ids,
         location_ids=location_ids,
+        **group_filament_access(group),
         created_at=group.created_at,
         updated_at=group.updated_at,
     )
@@ -144,7 +163,9 @@ async def create_group(
         permissions=group_data.permissions,
         is_system=False,  # User-created groups are not system groups
         restrict_printers=False,
+        restrict_filaments=False,
     )
+    _apply_filament_access(group, group_data)
     db.add(group)
     await db.flush()
     await _apply_printer_access(
@@ -233,6 +254,7 @@ async def update_group(
             )
         group.permissions = group_data.permissions
 
+    _apply_filament_access(group, group_data)
     await _apply_printer_access(
         db, group, group_data.restrict_printers, group_data.printer_ids, group_data.location_ids
     )

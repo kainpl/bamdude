@@ -476,6 +476,57 @@ async def test_the_bots_auto_queue_target_reports_the_real_refusal(
 
 
 # --------------------------------------------------------------------------- #
+# N52: the bot's four doors judge the chat's filaments — its group ∩ its person
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("door", ["print_now", "library_queue", "qadd", "auto_queue"])
+async def test_the_bots_doors_refuse_a_filament_the_chat_may_not_print(
+    db_session, tmp_path, printer_factory, monkeypatch, sessions, door
+):
+    """A chat whose group blocks PLA is told why, in the system language, and nothing is written or sent."""
+    from backend.app.models.group import Group
+    from backend.tests.integration.test_library_step_jobs_authority import _chat
+
+    monkeypatch.setattr("backend.app.services.background_dispatch.async_session", sessions)
+    source, printer, _queue, mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
+    chat = await _chat(db_session, ["queue:create", "library:read", "printers:control"])
+    group = await db_session.get(Group, chat.group_id)
+    group.restrict_filaments = True
+    group.filament_rule_mode = "block"
+    group.filament_rules = [{"match": "material", "value": "PLA"}]
+    await db_session.commit()
+    callback = a_callback()
+    state = a_state({"file_id": source.id, "file_name": source.filename, "printer_id": printer.id})
+
+    with (
+        patch("backend.app.services.telegram_handlers.start.cmd_start", new=AsyncMock()),
+        patch("backend.app.services.telegram_handlers.queue.render_queue", new=AsyncMock()),
+    ):
+        if door == "print_now":
+            from backend.app.services.telegram_handlers.library_scene import cb_library_print_now
+
+            await cb_library_print_now(callback, state, tg_chat=chat)
+        elif door == "library_queue":
+            from backend.app.services.telegram_handlers.library_scene import cb_library_add_queue
+
+            await cb_library_add_queue(callback, state, tg_chat=chat)
+        elif door == "qadd":
+            from backend.app.services.telegram_handlers.queue_scene import cb_qadd_confirm
+
+            await cb_qadd_confirm(callback, state, tg_chat=chat)
+        else:
+            from backend.app.services.telegram_handlers.queue_scene import _add_to_auto_queue
+
+            await _add_to_auto_queue(callback, "en", source.id, "P1P", chat)
+
+    assert answered(callback) == routing_detail("filament_not_allowed", slot=3, filament="PLA")["message"]
+    assert await count_of(db_session, PrintQueueItem) == 0
+    assert await count_of(db_session, AutoQueueItem) == 0
+    mqtt._client.publish.assert_not_called()
+
+
+# --------------------------------------------------------------------------- #
 # The virtual printer — both modes
 # --------------------------------------------------------------------------- #
 
@@ -900,7 +951,7 @@ async def test_an_edit_of_a_snapshot_job_re_reads_the_snapshot(
     await db_session.commit()
     Path(source.file_path).unlink()
 
-    changes = await routing_update(db_session, item, {"plate_id": 15, "use_ams": False})
+    changes = await routing_update(db_session, item, {"plate_id": 15, "use_ams": False}, filament_scope=None)
 
     assert changes["plate_id"] == 15
     assert changes["filament_routing"]

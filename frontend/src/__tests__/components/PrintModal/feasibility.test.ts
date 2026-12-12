@@ -47,6 +47,13 @@ describe('worstVerdict', () => {
   it('keeps the first argument when the two are equal', () => {
     expect(worstVerdict(FEASIBLE, FEASIBLE)).toBe(FEASIBLE);
   });
+
+  it('ranks a filament the author may not use above every other answer', () => {
+    const notAllowed: FeasibilityVerdict = { state: 'not_allowed' };
+    expect(worstVerdict(blockedTarget, notAllowed)).toBe(notAllowed);
+    expect(worstVerdict(notAllowed, blockedTarget)).toBe(notAllowed);
+    expect(worstVerdict(notAllowed, UNKNOWN)).toBe(notAllowed);
+  });
 });
 
 describe('targetFeasibility uses the backend verdict', () => {
@@ -62,6 +69,19 @@ describe('targetFeasibility uses the backend verdict', () => {
   it('model refusal has no override', () => {
     expect(targetFeasibility({ printer_id: 1, plate_id: 1, status: 'incompatible', mapping: null,
       reason: { code: 'model_mismatch', message: 'Wrong model' } }).state).toBe('blocked_target');
+  });
+  it('⚠️ a filament the author may not use refuses even an offline printer – no spool changes it', () => {
+    const refusal = { code: 'filament_not_allowed', message: 'Not allowed: ABS.', params: { filament: 'ABS' } };
+    for (const status of ['unknown', 'compatible', 'incompatible'] as const) {
+      expect(targetFeasibility({ printer_id: 1, plate_id: 1, status, mapping: status === 'compatible' ? [0] : null,
+        reason: status === 'unknown' ? { code: 'printer_offline', message: 'Offline' } : null, filament_refusal: refusal }))
+        .toEqual({ state: 'not_allowed', reason: { code: 'filament_not_allowed', message: 'Not allowed: ABS.' } });
+    }
+  });
+  it('a spool the author may not use is the feed\'s answer, not a refusal of the file', () => {
+    expect(targetFeasibility({ printer_id: 1, plate_id: 1, status: 'incompatible', mapping: null,
+      reason: { code: 'source_not_allowed', message: 'That spool is not allowed.' }, filament_refusal: null, blocked_sources: [0] }))
+      .toEqual({ state: 'blocked_now', reason: { code: 'source_not_allowed', message: 'That spool is not allowed.' } });
   });
   it('preserves a partial profile refusal without upgrading unknown to incompatible', () => {
     expect(targetFeasibility({ printer_id: 1, plate_id: 1, status: 'unknown', mapping: null,
@@ -171,6 +191,18 @@ describe('autoFeasibility reads the preview three-valued', () => {
       autoFeasibility(preview([group({ compatible: 1 })], { status: 'unavailable' })).state,
     ).toBe('unknown');
     expect(autoFeasibility({ advisory_unavailable: false, plates: [] }).state).toBe('unknown');
+  });
+
+  it('⚠️ a plate whose filament the author may not use is refused whatever the farm shows', () => {
+    const offline = preview([group({ unknown: 2, total: 2 })], { advisoryUnavailable: true });
+    offline.plates[0].filament_refusal = { code: 'filament_not_allowed', message: 'Not allowed: ABS.' };
+    expect(autoFeasibility(offline)).toEqual({
+      state: 'not_allowed', reason: { code: 'filament_not_allowed', message: 'Not allowed: ABS.' },
+    });
+    // And one plate is enough: a second, compatible plate does not rescue it.
+    const fine = preview([group({ compatible: 1 })]);
+    offline.plates.push({ ...fine.plates[0], requested_plate_id: 2, plate_id: 2 });
+    expect(autoFeasibility(offline).state).toBe('not_allowed');
   });
 
   it('takes the refusal the most printers agreed on', () => {
