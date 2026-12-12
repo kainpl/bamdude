@@ -6,8 +6,10 @@ through the nozzle up to where it stopped: each slot's estimate times that slot'
 own G-code timeline at the observed layer (``threemf_tools.partial_slot_grams``, the measure both
 inventory writers charge spools by), else times the print's progress. A print whose printer reported
 its plate but neither a printed layer nor any progress stopped before its first layer -- heating,
-levelling -- and weighs 0 g, with its file or without, whatever the loading took off a spool. Whether a
-spool was charged, by which inventory, or at all, changes nothing: the archive, the Stats page and the
+levelling -- and weighs 0 g, with its file or without, whatever the loading took off a spool. A setup
+attempt's end reports so (``bambu_mqtt._complete_setup_attempt``), and with it a print whose every
+RUNNING frame this client missed (a reconnect, a lost delta): a known limit -- it weighs 0 g, adds no
+grams to the counters, and Spoolman charges it nothing. Whether a spool was charged, by which inventory, or at all, changes nothing: the archive, the Stats page and the
 maintenance counters read the same grams with the inventory on or off. Only a print without a file
 figure (no 3MF, or one that names no weight) takes what the inventory measured
 (``usage_tracker.actual_filament_grams``).
@@ -44,7 +46,8 @@ def stop_progress(snapshot: CompletionSnapshot) -> float | None:
 
     The completion's own progress (``CompletionSnapshot.progress_percent``). A print whose printer
     reported its plate's layer count but neither a printed layer nor any progress stopped before its
-    first layer: 0. An end that carried no figures at all is unknown, never 0.
+    first layer: 0. Anything else is unknown, never 0: an end that carried no figures, or one with a
+    layer but no progress, which only the file's G-code timeline places (``stopped_slot_grams``).
     """
     progress = snapshot.progress_percent
     if progress is not None:
@@ -62,7 +65,8 @@ def stopped_slot_grams(
     """What each slot of a stopped print used, in grams; None when nothing says where it stopped.
 
     The layer is the completion's own (``printed_bound``); a slot the G-code timeline says nothing
-    about is sized by the print's progress. A slot listed twice (a multi-plate file whose plate is
+    about is sized by the print's progress. A layer with no progress is placed only by the timeline:
+    when it places no slot (none read, or it cannot be read), nothing says where the print stopped. A slot listed twice (a multi-plate file whose plate is
     unknown) counts its first listing, as the inventory writers do.
     """
     bound = printed_bound(completed=False, snapshot=snapshot)
@@ -77,6 +81,8 @@ def stopped_slot_grams(
         except Exception:
             logger.exception("Stopped print: the G-code timeline could not be read at layer %s", bound.layer)
             layer_grams = {}
+    if progress is None and not layer_grams:
+        return None
     grams: dict[int, float] = {}
     for usage in filament_usage:
         slot_id = usage.get("slot_id", 0)

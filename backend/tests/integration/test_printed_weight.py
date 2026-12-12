@@ -94,6 +94,7 @@ class TestStoppedSlotGrams:
             (CompletionSnapshot(total_layers=120, captured_progress=7.0), 7.0),
             # A layer the printer reported is no stop before the first one, even without a percentage.
             (CompletionSnapshot(total_layers=120, captured_layer=3), None),
+            (CompletionSnapshot(total_layers=120, layer_num=1), None),
             # An end that carried no figures at all.
             (CompletionSnapshot(), None),
             # The model's percentage counts its start sequence: no layer yet is before the first one.
@@ -102,6 +103,23 @@ class TestStoppedSlotGrams:
     )
     def test_stop_progress(self, snapshot, expected):
         assert printed_weight.stop_progress(snapshot) == expected
+
+    @pytest.mark.parametrize("layers", [None, {}], ids=["no timeline", "an empty timeline"])
+    def test_a_layer_with_no_progress_is_placed_only_by_the_timeline(self, layers):
+        """Review r6: a cancel on layer 1 whose percent is still 0, and a timeline that did not read --
+        nothing says how far each slot got; never a guess of 0 g."""
+        snapshot = CompletionSnapshot(layer_num=1, total_layers=10)
+        assert printed_weight.stopped_slot_grams(USAGE, layers, snapshot) is None
+        grams = printed_weight.stopped_slot_grams(USAGE, TIMELINE, snapshot)
+        assert grams[1] == pytest.approx(6.0)
+
+    def test_a_timeline_that_fails_at_the_layer_places_nothing(self, monkeypatch):
+        def broken(*_args):
+            raise ValueError("unreadable")
+
+        monkeypatch.setattr(printed_weight, "partial_slot_grams", broken)
+        snapshot = CompletionSnapshot(layer_num=1, total_layers=10)
+        assert printed_weight.stopped_slot_grams(USAGE, TIMELINE, snapshot) is None
 
     def test_a_slot_listed_twice_counts_its_first_listing(self):
         usage = [{"slot_id": 2, "used_g": 40.0}, {"slot_id": 2, "used_g": 90.0}]
@@ -182,6 +200,33 @@ class TestSettleStoppedPrint:
         assert await printer_counters.count_finished_print(db_session, archive.id, printer_id=printer.id) is counted
         await db_session.commit()
         assert await printer_counters.counters_of(db_session, printer.id) == (0, 10.0 if counted else 0.0)
+
+    async def test_a_layer_whose_timeline_does_not_read_is_passed_over(self, db_session, analysis, printer_factory):
+        """Review r6: a stop with a layer but no progress, in a 3MF whose totals read and whose G-code
+        timeline does not, keeps the plate's estimate (the booking then keeps it too) and adds nothing."""
+        from backend.app.services import printer_counters
+        from backend.app.services.usage_tracker import actual_filament_grams
+
+        printer = await printer_factory()
+        analysis["value"] = _analysis(layers=None)
+        archive = await _archive(db_session)
+        archive.printer_id = printer.id
+        await db_session.commit()
+
+        slots = await printed_weight.settle_stopped_print(
+            None,
+            printer.id,
+            archive.id,
+            status="cancelled",
+            completion=CompletionSnapshot(layer_num=1, total_layers=10),
+        )
+        await db_session.refresh(archive)
+        assert slots is None
+        assert (archive.filament_used_grams, archive.cost, archive.stopped_progress) == (100.0, 2.0, None)
+        # Spoolman's layer-ratio charge (10 % of each slot) does not replace the plate's weight.
+        assert actual_filament_grams(10.0, archive.filament_used_grams, stopped_progress=None) == 100.0
+        assert await printer_counters.count_finished_print(db_session, archive.id, printer_id=printer.id) is False
+        assert await printer_counters.counters_of(db_session, printer.id) == (0, 0.0)
 
     async def test_a_stop_before_the_first_layer_weighs_nothing(self, db_session, analysis):
         archive = await _archive(db_session)
