@@ -6,8 +6,8 @@ through the nozzle up to where it stopped: each slot's estimate times that slot'
 own G-code timeline at the observed layer (``threemf_tools.partial_slot_grams``, the measure both
 inventory writers charge spools by), else times the print's progress. A print whose printer reported
 its plate but neither a printed layer nor any progress stopped before its first layer -- heating,
-levelling -- and weighs 0 g, the reading the inventory charges its spools by. Whether a spool was charged,
-by which inventory, or at all, changes nothing: the archive, the Stats page, the print's cost and the
+levelling -- and weighs 0 g, with its file or without, whatever the loading took off a spool. Whether a
+spool was charged, by which inventory, or at all, changes nothing: the archive, the Stats page and the
 maintenance counters read the same grams with the inventory on or off. Only a print without a file
 figure (no 3MF) takes what the inventory measured (``usage_tracker.actual_filament_grams``).
 
@@ -126,7 +126,8 @@ async def settle_stopped_print(
     )
     progress = stop_progress(completion)
     if not file_path:
-        # A file that lands later weighs the print by how far it got.
+        # A file that lands later weighs the print by how far it got; one that stopped before its
+        # first layer weighs 0 g with no file at all.
         if progress is not None:
             async with async_session() as db:
                 archive = (
@@ -134,8 +135,13 @@ async def settle_stopped_print(
                 ).scalar_one_or_none()
                 if archive is not None:
                     archive.stopped_progress = progress
+                    if progress == 0:
+                        archive.filament_used_grams = 0.0
                     await db.commit()
-        logger.info("Archive %s: no file to weigh the stopped print by; the inventory's measure stands", archive_id)
+        if progress == 0:
+            logger.info("Archive %s: stopped before its first layer; 0 g", archive_id)
+        else:
+            logger.info("Archive %s: no file to weigh the stopped print by; the inventory's measure stands", archive_id)
         return None
 
     analysis = await get_print_file_analysis(
@@ -166,6 +172,9 @@ async def settle_stopped_print(
             # An earlier settle of this end took the share already.
             await db.commit()
             return None
+        elif progress == 0:
+            # It stopped before its first layer.
+            grams = 0.0
         elif before and progress is not None:
             # The file's slots are unreadable: the print's progress of the whole estimate.
             grams = _share(before, progress)

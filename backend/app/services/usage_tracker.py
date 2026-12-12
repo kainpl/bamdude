@@ -762,7 +762,7 @@ def _to_epoch_seconds(value: datetime | None) -> float | None:
     return dt.timestamp()
 
 
-def actual_filament_grams(tracked_grams: float, estimate: float | None) -> float:
+def actual_filament_grams(tracked_grams: float, estimate: float | None, *, stopped_progress: float | None) -> float:
     """Filament weight to store on the archive after an inventory writer's booking.
 
     The archive's weight is the print's own, never the inventory's (owner 2026-12-12): a completed
@@ -770,9 +770,13 @@ def actual_filament_grams(tracked_grams: float, estimate: float | None) -> float
     (``printed_weight.settle_stopped_print``, written before the booking). It stands whatever the
     spools were charged -- a slot with no spool in the inventory printed all the same.
 
-    A print whose 3MF never arrived has no file figure at all; then the tracked weight is the only
+    A print that stopped before its first layer (``stopped_progress`` 0) weighs 0 g, whatever the
+    loading and purging took off a spool. Otherwise a weight of 0 is no figure, as a missing one: a
+    print whose 3MF never arrived, or whose file names no weight, takes the tracked weight -- the only
     one there is, whatever the status (audit D6).
     """
+    if stopped_progress == 0:
+        return 0.0
     if estimate:
         return estimate
     return round(tracked_grams, 1) if tracked_grams > 0 else 0.0
@@ -2226,7 +2230,9 @@ async def _on_print_complete(
             # estimate of a completed print, a stopped one's weight up to where it
             # stopped. The filament no inventory spool was charged for (#1344) is
             # costed at the default rate, completed or not.
-            effective_grams = actual_filament_grams(tracked_grams, archive.filament_used_grams)
+            effective_grams = actual_filament_grams(
+                tracked_grams, archive.filament_used_grams, stopped_progress=archive.stopped_progress
+            )
             untracked_grams = max(0.0, effective_grams - tracked_grams)
             if untracked_grams > 0 and default_filament_cost > 0:
                 total_cost += (untracked_grams / 1000.0) * default_filament_cost

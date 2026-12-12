@@ -163,6 +163,20 @@ class TestSettleStoppedPrint:
         await db_session.refresh(archive)
         assert archive.filament_used_grams == 0.0
 
+    async def test_a_stop_before_the_first_layer_without_its_file_weighs_nothing(self, db_session, analysis):
+        """Review r3: no 3MF to weigh it by, and none needed -- the print used nothing."""
+        archive = await _archive(db_session, grams=None, cost=None, file_path="")
+        assert await _settle(archive, status="cancelled", total_layers=120) is None
+        await db_session.refresh(archive)
+        assert (archive.filament_used_grams, archive.stopped_progress) == (0.0, 0.0)
+
+    async def test_a_stop_before_the_first_layer_whose_file_names_no_weight_weighs_nothing(self, db_session, analysis):
+        analysis["value"] = None
+        archive = await _archive(db_session, grams=None, cost=None)
+        await _settle(archive, status="cancelled", total_layers=120)
+        await db_session.refresh(archive)
+        assert (archive.filament_used_grams, archive.stopped_progress) == (0.0, 0.0)
+
     async def test_a_second_settle_of_the_same_end_scales_nothing_again(self, db_session, analysis):
         analysis["value"] = None
         archive = await _archive(db_session)

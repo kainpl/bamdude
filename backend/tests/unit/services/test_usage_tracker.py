@@ -40,20 +40,28 @@ class TestActualFilamentGrams:
 
     def test_the_print_s_own_weight_stands_whatever_was_charged(self):
         # A stopped print weighed 120 g; its one inventory spool was charged 80 g of it.
-        assert actual_filament_grams(tracked_grams=80.0, estimate=120.0) == 120.0
-        assert actual_filament_grams(tracked_grams=480.0, estimate=500.0) == 500.0
+        assert actual_filament_grams(tracked_grams=80.0, estimate=120.0, stopped_progress=30.0) == 120.0
+        assert actual_filament_grams(tracked_grams=480.0, estimate=500.0, stopped_progress=None) == 500.0
 
     def test_nothing_charged_keeps_the_weight(self):
-        assert actual_filament_grams(tracked_grams=0.0, estimate=500.0) == 500.0
+        assert actual_filament_grams(tracked_grams=0.0, estimate=500.0, stopped_progress=None) == 500.0
 
     def test_missing_estimate_is_zero(self):
-        assert actual_filament_grams(tracked_grams=0.0, estimate=None) == 0.0
+        assert actual_filament_grams(tracked_grams=0.0, estimate=None, stopped_progress=None) == 0.0
 
     def test_without_an_estimate_it_takes_what_was_tracked(self):
         # A print whose 3MF never arrived has no slicer figure; the spools' measured
-        # drop is the only weight there is (audit D6).
-        assert actual_filament_grams(tracked_grams=46.16, estimate=None) == 46.2
-        assert actual_filament_grams(tracked_grams=46.16, estimate=0.0) == 46.2
+        # drop is the only weight there is (audit D6). A file's 0 g for a print that ran
+        # is no figure either.
+        assert actual_filament_grams(tracked_grams=46.16, estimate=None, stopped_progress=None) == 46.2
+        assert actual_filament_grams(tracked_grams=46.16, estimate=0.0, stopped_progress=None) == 46.2
+        assert actual_filament_grams(tracked_grams=46.16, estimate=0.0, stopped_progress=40.0) == 46.2
+
+    def test_a_print_stopped_before_its_first_layer_weighs_nothing_whatever_was_tracked(self):
+        """Review r3: the load and purge before layer 1 took 10 g off a spool's remain %; the
+        print itself used none (``printed_weight.stop_progress``), with its file or without."""
+        assert actual_filament_grams(tracked_grams=10.0, estimate=0.0, stopped_progress=0.0) == 0.0
+        assert actual_filament_grams(tracked_grams=10.0, estimate=None, stopped_progress=0.0) == 0.0
 
 
 def _no_queue_item():

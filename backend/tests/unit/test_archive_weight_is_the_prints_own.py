@@ -73,8 +73,9 @@ def _functions(tree: ast.AST) -> dict[str, ast.AST]:
 
 
 def test_the_print_s_weight_stands_whatever_was_charged():
-    assert actual_filament_grams(tracked_grams=80.0, estimate=120.0) == 120.0
-    assert actual_filament_grams(tracked_grams=46.16, estimate=None) == 46.2
+    assert actual_filament_grams(tracked_grams=80.0, estimate=120.0, stopped_progress=30.0) == 120.0
+    assert actual_filament_grams(tracked_grams=46.16, estimate=None, stopped_progress=None) == 46.2
+    assert actual_filament_grams(tracked_grams=10.0, estimate=0.0, stopped_progress=0.0) == 0.0
 
 
 def test_the_inventory_writes_an_archive_s_weight_only_in_its_two_bookings():

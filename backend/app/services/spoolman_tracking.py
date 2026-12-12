@@ -2582,7 +2582,7 @@ async def _apply_spool_charges_to_archive(db, archive_id: int | None, charges: _
         return
 
     before_grams = archive.filament_used_grams
-    effective = actual_filament_grams(charges.charged_grams, before_grams)
+    effective = actual_filament_grams(charges.charged_grams, before_grams, stopped_progress=archive.stopped_progress)
     grams_changed = effective != (before_grams or 0)
     new_cost = archive.cost
 

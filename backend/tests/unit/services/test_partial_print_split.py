@@ -34,7 +34,7 @@ from backend.app.models.print_usage_event import (
 )
 from backend.app.models.settings import Settings
 from backend.app.models.spool_usage_history import SpoolUsageHistory
-from backend.app.services import spoolman_charge
+from backend.app.services import printed_weight, printer_counters, spoolman_charge
 from backend.app.services.usage_tracker import PrintSession, _active_sessions, on_print_complete
 from backend.app.utils.tray_split import CompletionSnapshot, terminal_snapshot_fields
 from backend.app.utils.usage_attribution import UNKNOWN_FEED
@@ -1032,3 +1032,66 @@ class TestH3cProgressCountsTheStartSequence:
             client._process_message({"print": {"gcode_state": "FAILED", "gcode_file": "/data/Metadata/a.gcode"}})
             (event,) = events
             assert CompletionSnapshot.from_event(event).progress_counts_start is expected, model
+
+
+class TestAStopBeforeTheFirstLayerAfterTheBooking:
+    """Review r3: a print cancelled while heating weighs 0 g (``printed_weight``), and the internal
+    booking that runs next keeps it -- the AMS's remain % dropped one point on the print's tray (the
+    load and purge before layer 1), so the fallback charges that tray 10 g, which is the spool's, not
+    the print's. The counters add the print's 0 g."""
+
+    USAGE = [{"slot_id": 1, "used_g": ESTIMATE_G, "type": "PLA", "color": "#FF0000"}]
+
+    @staticmethod
+    def _cancelled_while_heating() -> dict:
+        return {
+            "status": "cancelled",
+            "last_layer_num": 0,
+            "last_progress": 0.0,
+            **terminal_snapshot_fields(layer_num=0, total_layers=120, progress=0.0),
+        }
+
+    async def _settle_and_book(self, db_session, stage, monkeypatch, *, settled_grams=None):
+        monkeypatch.setattr(
+            "backend.app.services.print_file_analysis.get_print_file_analysis",
+            AsyncMock(return_value=SimpleNamespace(filament_usage=self.USAGE, layer_usage=None)),
+        )
+        archive = stage.archive
+        archive.status = "cancelled"
+        archive.filament_used_grams = ESTIMATE_G
+        archive.cost = 0.8
+        await db_session.commit()
+        event = self._cancelled_while_heating()
+        if settled_grams is None:
+            await printed_weight.settle_stopped_print(
+                None, stage.printer.id, archive.id, status="cancelled", completion=CompletionSnapshot.from_event(event)
+            )
+        else:  # the control: a stop the settle weighed above 0
+            archive.filament_used_grams = settled_grams
+            await db_session.commit()
+
+        _active_sessions[stage.printer.id] = session(
+            stage.printer.id, spool_assignments={(0, 0): stage.a}, tray_remain_start={(0, 0): 50}, started_at=None
+        )
+        pm = next_print_state([], ams=[{"id": 0, "tray": [{"id": 0, "remain": 49}]}])
+        with patch("backend.app.services.spool_assignment_notifications.notify_usage_not_recorded", AsyncMock()):
+            results = await on_print_complete(stage.printer.id, event, pm, db_session, archive_id=archive.id)
+        async with db_session.begin_nested():
+            await printer_counters.count_finished_print(db_session, archive.id, printer_id=stage.printer.id)
+        await db_session.commit()
+        await db_session.refresh(archive)
+        return results, archive.filament_used_grams, await printer_counters.counters_of(db_session, stage.printer.id)
+
+    async def test_the_booking_keeps_its_0_g_and_the_counters_add_nothing(self, db_session, stage, monkeypatch):
+        results, grams, counters = await self._settle_and_book(db_session, stage, monkeypatch)
+
+        # The spool was charged what its remain % lost; the print weighs nothing all the same.
+        assert [r["weight_used"] for r in results] == [pytest.approx(10.0)]
+        assert grams == 0.0
+        assert counters == (0, 0.0)
+
+    async def test_control_a_weighed_stop_keeps_its_weight(self, db_session, stage, monkeypatch):
+        _results, grams, counters = await self._settle_and_book(db_session, stage, monkeypatch, settled_grams=12.0)
+
+        assert grams == 12.0
+        assert counters == (0, pytest.approx(12.0))

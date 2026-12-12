@@ -99,7 +99,7 @@ class TestPrintCostAccumulator:
         assert (cost.priced, cost.unpriced, cost.cost, cost.charged_grams) == (0, 0, 0.0, 0.0)
 
 
-async def _archive(db_session, *, grams, cost):
+async def _archive(db_session, *, grams, cost, stopped_progress=None):
     from backend.app.models.archive import PrintArchive
 
     archive = PrintArchive(
@@ -110,6 +110,7 @@ async def _archive(db_session, *, grams, cost):
         print_name="a",
         filament_used_grams=grams,
         cost=cost,
+        stopped_progress=stopped_progress,
     )
     db_session.add(archive)
     await db_session.commit()
@@ -221,6 +222,18 @@ class TestTheArchiveLearnsWhatWasCharged:
         archive = await _apply(db_session, await _archive(db_session, grams=40.0, cost=1.2), charges, "failed")
         assert archive.filament_used_grams == pytest.approx(40.0)
         assert archive.cost == pytest.approx(1.2)
+
+    @pytest.mark.asyncio
+    async def test_a_print_stopped_before_its_first_layer_stays_at_0_g(self, db_session):
+        """Review r3: Spoolman's remain% drop charged 10 g of loading and purging; the print,
+        stopped before its first layer, used none of it (``printed_weight``)."""
+        await _rate(db_session, "25")
+        charges = _PrintCost()
+        charges.add(10.0, _spool(41), "AMS0-T0")
+        archive = await _apply(
+            db_session, await _archive(db_session, grams=0.0, cost=None, stopped_progress=0.0), charges, "cancelled"
+        )
+        assert archive.filament_used_grams == 0.0
 
     @pytest.mark.asyncio
     async def test_nothing_charged_changes_nothing(self, db_session):
