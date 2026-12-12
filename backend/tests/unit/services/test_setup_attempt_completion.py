@@ -125,51 +125,54 @@ def test_prepare_then_failed_after_a_previous_print_completes_once():
     c.on_print_running_observed.assert_not_called()
 
 
-def _attempt_b(c):
+def _attempt_b(c, total=120):
     _print_a(c)
-    push(c, gcode_state="PREPARE", gcode_file="b.3mf", subtask_name="b", subtask_id="200", total_layer_num=120)
+    push(c, gcode_state="PREPARE", gcode_file="b.3mf", subtask_name="b", subtask_id="200", total_layer_num=total)
 
 
 @pytest.mark.parametrize(
     "frames",
     [
-        # The delta that carried RUNNING was lost; the next ones carry only the layer and the percent.
-        [{"subtask_id": "200", "layer_num": 10, "mc_percent": 8}, {"gcode_state": "FAILED", "subtask_id": "200"}],
-        # A reconnect: the new connection's first frame is the printer's own FAILED report.
-        [{"gcode_state": "FAILED", "subtask_id": "200", "layer_num": 10, "mc_percent": 8}],
+        [{"gcode_state": "PREPARE", "subtask_id": "200", "layer_num": 50, "mc_percent": 100}],
+        # A full report during the attempt's pause (a reconnect's pushall, an HMS action) still holds
+        # print A's last layer, and the percent of its FINISH.
+        [{"gcode_state": "PAUSE", "subtask_id": "200", "layer_num": 50, "mc_percent": 100}],
+        [{"gcode_state": "PAUSE", "subtask_id": "200", "layer_num": 50, "mc_percent": 0}],
+        [{"subtask_id": "200", "layer_num": 50, "mc_percent": 0}],
+        # A start sequence's percent with no layer (an H3C counts it).
+        [{"subtask_id": "200", "mc_percent": 20}],
     ],
-    ids=["lost RUNNING delta", "FAILED after a reconnect"],
+    ids=["PREPARE report", "PAUSE report, A's percent", "PAUSE report, 0 %", "stateless frame", "start percent"],
 )
-def test_a_layer_the_attempts_own_frames_reported_locates_its_end(frames):
-    """Review r4 of G09: a RUNNING frame this client missed leaves the print's own layers; the end
-    reports them, so the stop is weighed by how far it got, never as one before its first layer."""
-    from backend.app.services.printed_weight import stop_progress
-
+@pytest.mark.parametrize("terminal_layer", [None, 50])
+# Print A ended on layer 50: inside B's count, B's whole count, past it.
+@pytest.mark.parametrize("b_total", [120, 50, 8])
+def test_no_layer_an_attempt_s_frames_repeat_is_its_own(frames, terminal_layer, b_total):
+    """Review r5 of G09: in preparation the printer still holds the previous print's last layer
+    (upstream #3317), in any frame up to the terminal one; the attempt reports none of it, so a print
+    that laid no layer weighs, charges and counts nothing. The cost is a known limit: a print whose
+    every RUNNING frame was missed (a reconnect, a lost delta) also reads as one before its first
+    layer."""
     c = _client()
-    _attempt_b(c)
+    _attempt_b(c, total=b_total)
     for frame in frames:
         push(c, **frame)
-    event = _the_event(c)
-    assert (event["last_layer_num"], event["last_progress"]) == (10, 8.0)
-    assert (event[TERMINAL_LAYER_NUM], event[TERMINAL_PROGRESS], event[TERMINAL_TOTAL_LAYERS]) == (10, 8.0, 120)
-    assert stop_progress(CompletionSnapshot.from_event(event)) == 8.0
+    terminal = {"gcode_state": "FAILED", "subtask_id": "200"}
+    if terminal_layer is not None:
+        terminal.update(layer_num=terminal_layer, mc_percent=100)
+    push(c, **terminal)
+    _assert_zero_counters(_the_event(c), total=b_total)
 
 
-@pytest.mark.parametrize(
-    "frame",
-    [
-        {"gcode_state": "PREPARE", "subtask_id": "200", "layer_num": 50, "mc_percent": 50},
-        {"subtask_id": "200", "mc_percent": 20},
-    ],
-    ids=["a preparation frame's layer", "a start sequence's percent"],
-)
-def test_figures_of_the_preparation_are_no_layer_printed(frame):
-    """A layer a preparation frame repeats is no print's, and a percent with no layer is the start
-    sequence's (an H3C counts it): the end stays one before the first layer."""
+def test_a_print_whose_every_running_frame_was_missed_reads_as_one_before_its_first_layer():
+    """The known limit review r5 of G09 accepted: B reached its layer 2, but this client saw no
+    RUNNING frame -- an H2S's first frame after the start still holds A's layer, and the delta that
+    carried RUNNING was lost. The attempt cannot tell B's layer from A's held one and reports none."""
     c = _client()
     _attempt_b(c)
-    push(c, **frame)
-    push(c, gcode_state="FAILED", subtask_id="200")
+    push(c, subtask_id="200", layer_num=50, mc_percent=0)
+    push(c, subtask_id="200", layer_num=2, mc_percent=1)
+    push(c, gcode_state="FAILED", subtask_id="200", layer_num=2, mc_percent=1)
     _assert_zero_counters(_the_event(c), total=120)
 
 

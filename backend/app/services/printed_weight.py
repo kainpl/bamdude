@@ -9,16 +9,18 @@ its plate but neither a printed layer nor any progress stopped before its first 
 levelling -- and weighs 0 g, with its file or without, whatever the loading took off a spool. Whether a
 spool was charged, by which inventory, or at all, changes nothing: the archive, the Stats page and the
 maintenance counters read the same grams with the inventory on or off. Only a print without a file
-figure (no 3MF) takes what the inventory measured (``usage_tracker.actual_filament_grams``).
+figure (no 3MF, or one that names no weight) takes what the inventory measured
+(``usage_tracker.actual_filament_grams``).
 
 The live end writes it here, after the archive's status and before the booking, so both inventory
 writers read the print's weight as it stands and price their charges against it. It also keeps how
 far the print got (``PrintArchive.stopped_progress``): a 3MF that lands only after the end weighs the
 print by that share of the plate (``late_file_weight``), never by the whole plate.
 
-A stop nothing locates -- the end carried no figures at all -- keeps the weight it has, which is the
-plate's estimate and not what it used, or takes the inventory's measure when it has no file figure:
-either way it adds nothing to the printer's counters (``pass_over_print``).
+A stop nothing locates -- its end gave no progress, and no file of the print weighs it at the layer it
+gave (there is none, or it cannot be read) -- keeps the weight it has, which is the plate's estimate
+and not what it used, or takes the inventory's measure when it has no file figure: either way it adds
+nothing to the printer's counters (``pass_over_print``).
 """
 
 from __future__ import annotations
@@ -96,8 +98,9 @@ async def settle_stopped_print(
 ) -> dict[int, float] | None:
     """Write a stopped print's own weight to its archive; the slots' grams, or None when unchanged.
 
-    A completed print, or an archive without its file, leaves the archive as it is; a stop nothing
-    locates keeps its weight and is passed over in the printer's counters. The cost recorded for the
+    A completed print leaves the archive as it is. An archive without its file keeps its weight but
+    for a stop before its first layer (0 g) and keeps how far the print got for a late 3MF; a stop
+    nothing locates keeps its weight and is passed over in the printer's counters. The cost recorded for the
     estimate scales with the weight; the inventory writers that run next replace it when the spools
     they charge carry prices. The share of the estimate is taken once: a second settle of the same
     end finds its progress kept and scales nothing again.

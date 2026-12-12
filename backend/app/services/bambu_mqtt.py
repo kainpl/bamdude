@@ -69,7 +69,7 @@ from backend.app.utils.tray_ids import (
     wire_local_slot,
     wire_parts,
 )
-from backend.app.utils.tray_split import _observed_layer, _observed_progress, terminal_snapshot_fields
+from backend.app.utils.tray_split import terminal_snapshot_fields
 from backend.app.utils.usage_attribution import UNKNOWN_FEED
 
 
@@ -1508,11 +1508,7 @@ class SetupAttempt:
     SLICING / PAUSE status. ``hms_array`` / ``hms_scalar`` are the attempt's own reports of
     the two HMS channels, decoded from its frames: the live list still holds the previous
     print's faults on a channel the attempt never reported, and it drops a register value
-    that repeats a code already on the card. ``layer_num`` / ``progress`` are the highest
-    layer and the last progress its own frames past preparation reported, positive only: a
-    RUNNING frame this client missed (a reconnect, a lost delta) leaves the print's own
-    layers, which its end must not read as "before the first layer". Vault:
-    ``pause-before-running-spec-r7``.
+    that repeats a code already on the card. Vault: ``pause-before-running-spec-r7``.
     """
 
     run_id: str | None = None
@@ -1522,8 +1518,6 @@ class SetupAttempt:
     total_layers: int | None = None
     hms_array: list | None = None
     hms_scalar: object | None = None
-    layer_num: int | None = None
-    progress: float | None = None
 
 
 @dataclass(frozen=True)
@@ -6680,14 +6674,6 @@ class BambuMQTTClient:
                 total = 0
             attempt.total_layers = total if total > 0 else None
         state = data.get("gcode_state")
-        if state not in ("PREPARE", "SLICING"):
-            # A layer reported past preparation is the print's own: a RUNNING frame was missed.
-            layer = _observed_layer(data.get("layer_num"))
-            if layer is not None:
-                attempt.layer_num = max(layer, attempt.layer_num or 0)
-            progress = _observed_progress(data.get("mc_percent"))
-            if progress is not None:
-                attempt.progress = progress
         if state in ("PREPARE", "SLICING", "PAUSE"):
             attempt.last_state = state
             return None
@@ -6743,14 +6729,13 @@ class BambuMQTTClient:
     def _complete_setup_attempt(self, status: str, attempt: SetupAttempt, data: dict) -> None:
         """Report a setup attempt's end once, with the attempt's own identity and figures.
 
-        It printed no layer its frames reported: its counters are zero, never the previous print's
-        that the live state still holds. A layer its own frames did report (a RUNNING frame missed)
-        goes out with the progress beside it, so the end is located, not read as one before the
-        first layer; a progress with no layer is the start sequence's and goes out as 0. Everything
-        after the event is the ordinary terminal's path.
+        It never printed a layer: its counters are zero, never the previous print's that the
+        live state still holds -- nor a layer its own frames repeat, which in preparation is the
+        previous print's (a full report during a pause, upstream #3317's held layer). A print whose
+        every RUNNING frame this client missed (a reconnect, a lost delta) ends here too and reads as
+        one before its first layer: a known limit, rarer than the held layer it guards against
+        (G09 review r5). Everything after the event is the ordinary terminal's path.
         """
-        layer = attempt.layer_num or 0
-        progress = (attempt.progress or 0.0) if layer else 0.0
         # The previous print's faults are not this attempt's reason: only the channels it reported.
         hms_errors = self._setup_attempt_hms(attempt)
         cancelled_on_printer = bool(status == "failed" and self._cancel_echo_seen and not hms_errors)
@@ -6788,12 +6773,12 @@ class BambuMQTTClient:
                 "cancelled_on_printer": cancelled_on_printer,
                 "hms_errors": self._hms_errors_payload(hms_errors),
                 "ams_mapping": self._captured_ams_mapping,
-                "last_progress": progress,
-                "last_layer_num": layer,
+                "last_progress": 0.0,
+                "last_layer_num": 0,
                 **terminal_snapshot_fields(
-                    layer_num=layer,
+                    layer_num=0,
                     total_layers=attempt.total_layers or 0,
-                    progress=progress,
+                    progress=0.0,
                     progress_counts_start=progress_includes_start_sequence(self.model),
                 ),
             }
