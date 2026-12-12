@@ -893,7 +893,13 @@ async def assign_now(
     if item.status != "pending":
         raise HTTPException(400, f"Cannot assign-now item in status '{item.status}'")
 
-    from backend.app.services.auto_queue_eligibility import backfills, router_row_view, write_router_rows
+    from backend.app.services.auto_queue_eligibility import (
+        backfills,
+        reason_for_the_reader,
+        router_row_view,
+        write_router_rows,
+    )
+    from backend.app.services.filament_requirements import PrintRequirementsCache
     from backend.app.services.printer_occupancy import PrinterOccupancyConflict
 
     # The revision this request read, before the eligibility (G03 B, A17 step 2, C5a): the placement compares the
@@ -910,7 +916,11 @@ async def assign_now(
     busy_printers = await busy_printer_ids(db, datetime.now(timezone.utc))
     prefer_lowest = await _get_bool_setting(db, PREFER_LOWEST_SETTING_KEY, default=True)
     while True:
-        eligible = await find_eligible_printer(db, item, busy_printers, prefer_lowest=prefer_lowest)
+        # One read of the source for this attempt, shared with the refusal's second look below.
+        requirements_cache = PrintRequirementsCache()
+        eligible = await find_eligible_printer(
+            db, item, busy_printers, prefer_lowest=prefer_lowest, cache=requirements_cache
+        )
         printer, reason = eligible
         if printer is None:
             source_reason = getattr(eligible.requirements, "reason", None)
@@ -921,7 +931,17 @@ async def assign_now(
                 if reason and reason != fetched_reason:
                     values["waiting_reason"] = reason
                 await write_router_rows(db, {view.id: (view, values)} if values else {})
-            raise HTTPException(409, reason or "No eligible printer available")
+            # The row keeps the system language's reason; the person who pressed Assign now reads theirs.
+            spoken = await reason_for_the_reader(
+                db,
+                item,
+                busy_printers,
+                reason,
+                refusal_language(),
+                prefer_lowest=prefer_lowest,
+                cache=requirements_cache,
+            )
+            raise HTTPException(409, spoken or "No eligible printer available")
 
         # A refused placement rolls its transaction back, which expires this Printer too (G03 B, A17): its id is
         # kept as a value for the retry below.

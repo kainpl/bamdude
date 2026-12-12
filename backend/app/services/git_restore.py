@@ -1121,13 +1121,16 @@ class GitRestoreService:
     async def run_restore(
         self, config_id, ref, categories, overwrite_existing=False, *, authority=None, required_permissions=()
     ):
+        from backend.app.i18n.api_errors import refusal_language, translate_sentence
         from backend.app.services.backup_files import BackupBusyError, exclusive_operation
         from backend.app.services.git_backup import git_backup_service
 
         if git_backup_service.is_running:
             return {
                 "success": False,
-                "message": "A backup is currently running. Wait for it to finish before restoring.",
+                "message": translate_sentence(
+                    "A backup is currently running. Wait for it to finish before restoring.", refusal_language()
+                ),
                 "results": {},
             }
         try:
@@ -1141,7 +1144,11 @@ class GitRestoreService:
                     required_permissions=required_permissions,
                 )
         except BackupBusyError:
-            return {"success": False, "message": "A restore is already running", "results": {}}
+            return {
+                "success": False,
+                "message": translate_sentence("A restore is already running", refusal_language()),
+                "results": {},
+            }
 
     async def _run_restore_owned(
         self,
@@ -1203,7 +1210,9 @@ class GitRestoreService:
     ) -> dict:
         """Apply selected categories from one backup commit."""
         # Import locally to avoid a module-level cycle: the backup service takes
-        # the mirror-image lock against us.
+        # the mirror-image lock against us. The answer goes to the one person who
+        # restores: in their language (``refusal_language``), the success below too.
+        from backend.app.i18n.api_errors import refusal_language, translate_sentence
         from backend.app.services.farm_startup_guard import farm_startup_guard
         from backend.app.services.git_backup import git_backup_service
         from backend.app.services.virtual_printer import virtual_printer_manager
@@ -1213,11 +1222,17 @@ class GitRestoreService:
         # Keep this service's state transition await-free under its own lock too.
         async with self._lock:
             if self._running_restore:
-                return {"success": False, "message": "A restore is already running", "results": {}}
+                return {
+                    "success": False,
+                    "message": translate_sentence("A restore is already running", refusal_language()),
+                    "results": {},
+                }
             if git_backup_service.is_running:
                 return {
                     "success": False,
-                    "message": "A backup is currently running. Wait for it to finish before restoring.",
+                    "message": translate_sentence(
+                        "A backup is currently running. Wait for it to finish before restoring.", refusal_language()
+                    ),
                     "results": {},
                 }
             self._running_restore = True
@@ -1300,8 +1315,6 @@ class GitRestoreService:
                     if any_failed:
                         log.error_message = "Some items could not be restored – see the restore result for detail"
                     await db.commit()
-
-                    from backend.app.i18n.api_errors import refusal_language, translate_sentence
 
                     return {
                         "success": True,

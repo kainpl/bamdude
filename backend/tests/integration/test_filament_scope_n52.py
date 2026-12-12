@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -29,6 +30,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 PASSWORD = "UserPass1!"
 NO_PLA = [{"match": "material", "value": "PLA"}]
 NO_GFL99 = [{"match": "filament_id", "value": "GFL99"}]
+CYRILLIC = re.compile(r"[\u0400-\u04ff]")
 
 
 async def _group_id(client: AsyncClient, name: str) -> int:
@@ -616,3 +618,23 @@ class TestTheReadersLanguage:
             assert chosen["message"] == sentence("filament_not_allowed", chosen["params"], "en")
             system = _refusal(await committing_client.post("/api/v1/queue/", json=body, headers=farm.bob))
             assert system["message"] == sentence("filament_not_allowed", system["params"], "uk")
+
+    async def test_assign_now_refuses_in_the_readers_language_and_the_row_keeps_the_systems(
+        self, committing_client, farm, db_session
+    ):
+        """Assign now's 409 answers the one person who pressed it; the row's reason is read by everyone."""
+        job = await _admin_job(committing_client, farm, auto=True)
+        await _authored_by(db_session, AutoQueueItem, job, farm.bob_id)
+
+        refused = await committing_client.post(
+            f"/api/v1/auto-queue/{job}/assign-now", headers={"X-BamDude-Language": "uk"}
+        )
+
+        assert refused.status_code == 409, refused.text
+        spoken = refused.json()["detail"]
+        assert "PLA" in spoken and CYRILLIC.search(spoken), spoken
+        stored = await db_session.scalar(select(AutoQueueItem.waiting_reason).where(AutoQueueItem.id == job))
+        assert "PLA" in stored and not CYRILLIC.search(stored), stored
+        unchosen = await committing_client.post(f"/api/v1/auto-queue/{job}/assign-now")
+        assert unchosen.status_code == 409, unchosen.text
+        assert unchosen.json()["detail"] == stored

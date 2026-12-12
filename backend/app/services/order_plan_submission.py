@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from backend.app.i18n.api_errors import refusal_language, translate_detail
 from backend.app.models.order_working_plan import OrderPlanReceipt, OrderPlanSubmission
 from backend.app.models.printer import Printer
 from backend.app.schemas.order_auto_eject import AutoEjectSettings
@@ -574,7 +575,9 @@ async def execute(db, plan_id, operation_id, access, publish):
         state = await read(db, plan_id, operation_id, access)
         if state["status"] == "pending":
             state["error"] = detail["code"]
-            state["error_message"] = detail["message"]
+            # A 200 answer to the one person who pressed Continue: said in their language,
+            # as the same refusal at a door is at the boundary. Nothing of it is stored.
+            state["error_message"] = translate_detail(detail, refusal_language())["message"]
             state["error_entry_id"] = entry_id
         return state
     for part in parts:
@@ -608,7 +611,7 @@ async def execute(db, plan_id, operation_id, access, publish):
             if state["status"] == "pending":
                 state["error"] = reason
                 if reason in FILAMENT_REFUSALS and isinstance(getattr(error, "detail", None), dict):
-                    state["error_message"] = error.detail.get("message")
+                    state["error_message"] = translate_detail(error.detail, refusal_language()).get("message")
                 state["error_entry_id"] = entry["entry_id"]
             return state
     return await read(db, plan_id, operation_id, access)

@@ -12,6 +12,7 @@ language.
 from __future__ import annotations
 
 import ast
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -111,6 +112,45 @@ def test_the_vp_drain_refusal_raises_english_and_keeps_the_system_language_for_t
     assert str(exc) == api_errors.translate_sentence(VP_DRAIN_MESSAGE, "uk") != VP_DRAIN_MESSAGE
 
 
+_BACKUP_BUSY = "A backup is currently running. Wait for it to finish before restoring."
+_RESTORE_BUSY = "A restore is already running"
+
+
+@pytest.mark.parametrize(
+    ("door", "busy", "english"),
+    [
+        ("run_restore", "backup", _BACKUP_BUSY),
+        ("run_restore", "operation", _RESTORE_BUSY),
+        ("_run_restore", "backup", _BACKUP_BUSY),
+        ("_run_restore", "restore", _RESTORE_BUSY),
+    ],
+)
+def test_a_busy_git_restore_answers_its_reader(monkeypatch, door, busy, english):
+    """A restore's outcome goes to the one person who restores, a busy one too."""
+    from backend.app.services import git_backup
+    from backend.app.services.backup_files import exclusive_operation
+    from backend.app.services.git_restore import GitRestoreService
+
+    service = GitRestoreService()
+    if busy == "backup":
+        monkeypatch.setattr(type(git_backup.git_backup_service), "is_running", property(lambda _self: True))
+    service._running_restore = busy == "restore"
+
+    async def asked():
+        if busy != "operation":
+            return await getattr(service, door)(1, "a" * 40, [])
+        async with exclusive_operation():
+            return await getattr(service, door)(1, "a" * 40, [])
+
+    token = api_errors._request_language.set("uk")
+    try:
+        answer = asyncio.run(asked())
+    finally:
+        api_errors._request_language.reset(token)
+    assert answer["success"] is False
+    assert answer["message"] == api_errors.translate_sentence(english, "uk") != english
+
+
 # --- the guard -----------------------------------------------------------------
 
 _TRANSLATORS = {"translate_sentence", "translate_detail"}
@@ -121,48 +161,85 @@ _STORED = {
 }
 
 
+_SYSTEM_LANGUAGE = {"current_language", "get_language"}
+
+
 def _system_language_translations(tree: ast.Module) -> list[str]:
-    """Qualnames of functions that hand a translator ``current_language()``, directly or through a local."""
-    found: list[str] = []
+    """Where a translator is handed the system language: ``current_language()`` or ``await get_language()``,
+    directly, through a local (assigned or annotated, chained), inside ``x or …`` / ``… if … else …``,
+    under an imported alias, at module level too (``<module>``).
+
+    It asks translators only. A routing sentence built in the system language and put into one person's
+    answer without a translator (the order plan's Continue, Assign now) is the doors' own tests' to catch.
+    """
+    aliases = {name: name for name in (*_SYSTEM_LANGUAGE, *_TRANSLATORS)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name in aliases and alias.asname:
+                    aliases[alias.asname] = alias.name
+    found: set[str] = set()
+
+    def called(node: ast.AST) -> str | None:
+        if isinstance(node, ast.Await):
+            node = node.value
+        if isinstance(node, ast.Call):
+            return aliases.get(getattr(node.func, "id", getattr(node.func, "attr", None)))
+        return None
 
     def is_system(node: ast.AST, bound: set[str]) -> bool:
-        if (
-            isinstance(node, ast.Call)
-            and getattr(node.func, "id", getattr(node.func, "attr", None)) == "current_language"
-        ):
+        if called(node) in _SYSTEM_LANGUAGE:
             return True
-        return isinstance(node, ast.Name) and node.id in bound
+        if isinstance(node, ast.Name):
+            return node.id in bound
+        if isinstance(node, ast.BoolOp):
+            return any(is_system(value, bound) for value in node.values)
+        if isinstance(node, ast.IfExp):
+            return is_system(node.body, bound) or is_system(node.orelse, bound)
+        return False
 
-    def walk(body: list[ast.stmt], prefix: str) -> None:
-        for node in body:
-            if isinstance(node, ast.ClassDef):
-                walk(node.body, f"{prefix}{node.name}.")
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                qualname = f"{prefix}{node.name}"
-                bound = {
-                    target.id
-                    for sub in ast.walk(node)
-                    if isinstance(sub, ast.Assign) and is_system(sub.value, set())
-                    for target in sub.targets
-                    if isinstance(target, ast.Name)
-                }
-                for sub in ast.walk(node):
-                    if not isinstance(sub, ast.Call):
-                        continue
-                    name = getattr(sub.func, "id", getattr(sub.func, "attr", None))
-                    if name not in _TRANSLATORS:
-                        continue
-                    lang = (
-                        sub.args[1]
-                        if len(sub.args) > 1
-                        else next((k.value for k in sub.keywords if k.arg == "lang"), None)
-                    )
-                    if lang is not None and is_system(lang, bound):
-                        found.append(qualname)
-                walk(node.body, f"{qualname}.")
+    def scan(body: list[ast.stmt], qualname: str, prefix: str) -> None:
+        nodes: list[ast.AST] = []
+        nested: list[ast.AST] = []
+        stack: list[ast.AST] = list(body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                nested.append(node)
+                continue
+            nodes.append(node)
+            stack.extend(ast.iter_child_nodes(node))
+        bound: set[str] = set()
+        grew = True
+        while grew:
+            grew = False
+            for node in nodes:
+                if isinstance(node, ast.Assign):
+                    targets, value = node.targets, node.value
+                elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                    targets, value = [node.target], node.value
+                else:
+                    continue
+                if is_system(value, bound):
+                    for target in targets:
+                        if isinstance(target, ast.Name) and target.id not in bound:
+                            bound.add(target.id)
+                            grew = True
+        for node in nodes:
+            if isinstance(node, ast.Call) and called(node) in _TRANSLATORS:
+                lang = (
+                    node.args[1]
+                    if len(node.args) > 1
+                    else next((k.value for k in node.keywords if k.arg == "lang"), None)
+                )
+                if lang is not None and is_system(lang, bound):
+                    found.add(qualname)
+        for node in nested:
+            name = f"{prefix}{node.name}"
+            scan(node.body, name, f"{name}.")
 
-    walk(tree.body, "")
-    return sorted(set(found))
+    scan(tree.body, "<module>", "")
+    return sorted(found)
 
 
 def test_a_translator_is_given_the_readers_language():
@@ -177,10 +254,29 @@ def test_a_translator_is_given_the_readers_language():
     assert not offenders, offenders
 
 
-def test_the_guard_sees_both_shapes():
+def test_the_guard_sees_every_shape():
     tree = ast.parse(
+        "from backend.app.i18n import current_language as system\n"
+        "from backend.app.i18n.api_errors import translate_sentence as say\n"
+        "AT_IMPORT = translate_sentence('x', current_language())\n"
         "def direct(x):\n    return translate_sentence(x, current_language())\n"
         "class C:\n    def via_local(self, d):\n        lang = current_language()\n        return translate_detail(d, lang)\n"
-        "def reader(x):\n    return translate_sentence(x, refusal_language())\n"
+        "def chained(x):\n    first: str = current_language()\n    lang = first\n    return translate_sentence(x, lang=lang)\n"
+        "def fallback(x, lang=None):\n    return translate_sentence(x, lang or current_language())\n"
+        "def chosen(x, en):\n    return translate_sentence(x, 'en' if en else current_language())\n"
+        "async def awaited(x):\n    return translate_sentence(x, await get_language())\n"
+        "def aliased(x):\n    return say(x, system())\n"
+        "def outer(x):\n    def inner():\n        return translate_sentence(x, current_language())\n    return inner\n"
+        "def reader(x):\n    lang = refusal_language()\n    return translate_sentence(x, lang)\n"
     )
-    assert _system_language_translations(tree) == ["C.via_local", "direct"]
+    assert _system_language_translations(tree) == [
+        "<module>",
+        "C.via_local",
+        "aliased",
+        "awaited",
+        "chained",
+        "chosen",
+        "direct",
+        "fallback",
+        "outer.inner",
+    ]

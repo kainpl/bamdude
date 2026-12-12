@@ -1,5 +1,7 @@
 """Actual publication, receipts and remainder use the same commit."""
 
+import re
+
 import pytest
 from sqlalchemy import delete, func, select
 
@@ -774,3 +776,51 @@ async def test_n52_a_refusal_at_a_parts_own_door_still_names_the_filament(
     assert state["error_entry_id"] == "petg"
     assert "PETG" in state["error_message"]
     assert await _rows(db_session) == 2
+
+
+UK = {"X-BamDude-Language": "uk"}
+CYRILLIC = re.compile(r"[\u0400-\u04ff]")
+
+
+async def _registered_then_tightened(client, db, catalog, tmp_path):
+    path, body = await _two_part_plan(client, db, catalog, tmp_path)
+    dana, group_id = await _planner(client, "ABS")
+    registered = await client.post(path + "/submissions", json=body, headers=dana)
+    assert registered.status_code == 200, registered.text
+    tightened = await client.patch(
+        f"/api/v1/groups/{group_id}", json={"filament_rules": [{"match": "material", "value": "PETG"}]}
+    )
+    assert tightened.status_code == 200, tightened.text
+    return path, dana
+
+
+async def test_n52_continue_names_the_filament_in_the_readers_language(
+    committing_client, db_session, catalog, tmp_path
+):
+    """Continue's state is a 200 answer to the one person who pressed it: its sentence is said in
+    their language, as the same refusal at a door is; nothing of it is kept for the next reader."""
+    path, dana = await _registered_then_tightened(committing_client, db_session, catalog, tmp_path)
+
+    spoken = (await committing_client.post(path + "/submissions/n52-op/execute", headers={**dana, **UK})).json()
+    unchosen = (await committing_client.post(path + "/submissions/n52-op/execute", headers=dana)).json()
+
+    assert spoken["error"] == unchosen["error"] == "filament_not_allowed"
+    assert "PETG" in spoken["error_message"] and CYRILLIC.search(spoken["error_message"])
+    assert "PETG" in unchosen["error_message"] and not CYRILLIC.search(unchosen["error_message"])
+
+
+async def test_n52_a_parts_own_door_refusal_is_said_in_the_readers_language(
+    committing_client, db_session, catalog, tmp_path, monkeypatch
+):
+    from backend.app.services import order_plan_submission
+
+    path, dana = await _registered_then_tightened(committing_client, db_session, catalog, tmp_path)
+
+    async def judged_earlier(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(order_plan_submission, "filament_refusal", judged_earlier)
+    state = (await committing_client.post(path + "/submissions/n52-op/execute", headers={**dana, **UK})).json()
+
+    assert state["error"] == "filament_not_allowed"
+    assert "PETG" in state["error_message"] and CYRILLIC.search(state["error_message"])

@@ -58,6 +58,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from backend.app.core.filament_scope import author_filament_scope
 from backend.app.i18n import current_language, t
+from backend.app.i18n.filament_routing import routing_language, speaking
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
@@ -329,7 +330,7 @@ async def printers_for_item(
         # either: "no printers in Shelf" reads oddly when a workshop was chosen.
         if item.target_location_id in tree:
             location_suffix = t(
-                current_language(),
+                routing_language(),
                 "filament_routing",
                 "autoqueue_location_suffix",
                 path=path_of(tree, item.target_location_id),
@@ -344,7 +345,7 @@ async def printers_for_item(
     scope = await author_scope(db, item.created_by_id)
     if scope is not None:
         query = query.where(Printer.id.in_(scope))
-        location_suffix += t(current_language(), "filament_routing", "autoqueue_author_scope_suffix")
+        location_suffix += t(routing_language(), "filament_routing", "autoqueue_author_scope_suffix")
 
     result = await db.execute(query)
     from backend.app.services.order_resources import permits, policy_for
@@ -472,7 +473,7 @@ async def find_eligible_printer(
         printers, normalized_model, location_suffix = await printers_for_item(db, item, halted=stopped)
         if not printers and not stopped:
             reason = t(
-                current_language(),
+                routing_language(),
                 "filament_routing",
                 "autoqueue_no_eligible_printer",
                 model=normalized_model,
@@ -498,7 +499,7 @@ async def find_eligible_printer(
     halted_ids = {printer.id for printer in halted}
     if not printers and not halted:
         reason = t(
-            current_language(),
+            routing_language(),
             "filament_routing",
             "autoqueue_no_eligible_printer",
             model=normalized_model,
@@ -650,3 +651,20 @@ async def find_eligible_printer(
     if not facts:
         facts.append(fact("routing_unclassified", message=routing_detail("routing_unclassified")["message"]))
     return EligiblePrinter(reason=" | ".join(item.message for item in facts), requirements=req, facts=tuple(facts))
+
+
+async def reason_for_the_reader(
+    db: AsyncSession, item: AutoQueueItem, busy_printers: set[int], reason: str | None, lang: str, **search
+) -> str | None:
+    """``reason`` — why no printer takes ``item``, in the system language as the row stores it — in
+    ``lang`` for the one person who asked (Assign now's refusal).
+
+    The same look again inside ``speaking(lang)``; hand it the first look's ``cache`` and the source is
+    not read twice. When the farm moved in between and the second look finds a printer or no reason,
+    the stored sentence stands.
+    """
+    if not reason or lang == current_language():
+        return reason
+    with speaking(lang):
+        again = await find_eligible_printer(db, item, busy_printers, **search)
+    return again.reason if again.printer is None and again.reason else reason
