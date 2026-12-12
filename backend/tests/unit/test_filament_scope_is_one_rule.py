@@ -153,8 +153,25 @@ def test_the_judge_check_is_not_vacuous():
         "backend/app/services/queue_rebalance.py::_write_group",
         "backend/app/services/version_migration.py::_add_for_line",
         "backend/app/services/queue_batch.py::claim_printer_for_direct_print",
+        # The edit doors: a setattr whose column the caller names, and a callback handed to apply_edits.
+        "backend/app/api/routes/auto_queue.py::update_auto_queue_item",
+        "backend/app/api/routes/auto_queue.py::update_auto_queue_batch",
+        "backend/app/api/routes/print_queue.py::_set_item_field",
+        "backend/app/api/routes/print_queue.py::update_queue_item",
+        "backend/app/api/routes/print_queue.py::bulk_update_queue_items",
+        "backend/app/api/routes/print_queue.py::update_batch",
     ):
         assert name in required, name
+
+
+def test_the_callback_passers_are_current():
+    from backend.tests.queue_writers import guard
+
+    stale = guard.filament_passers_stale(guard.scan(), guard.classification())
+    assert not stale, (
+        "Remove these from _filament_callback_passers in classification.json, or move their 'filament' "
+        "to their own entry: " + repr(stale)
+    )
 
 
 # The door routes of spec §6.3 and the dialog's verdicts (§6.5): each captures the writer's

@@ -231,13 +231,6 @@ async def user_filament_scope(db: AsyncSession, user: Any) -> FilamentScope:
     return FilamentScope((tuple(policy_for_group(g) for g in sorted(restricted, key=lambda g: g.id)),))
 
 
-def user_filament_restricted(user: Any) -> bool:
-    """Is this person limited to some filaments? From the loaded groups, no database."""
-    if user is None or user.is_admin:
-        return False
-    return any(g.restrict_filaments for g in user.groups)
-
-
 async def key_filament_scope(db: AsyncSession, owner: Any) -> FilamentScope:
     """An API key's scope: its owner's."""
     return await user_filament_scope(db, owner)

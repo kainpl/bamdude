@@ -566,3 +566,171 @@ async def test_wizard_cancel_removes_an_unpublished_operation(committing_client,
     assert result.status_code == 200, result.text
     assert await db_session.scalar(select(func.count()).select_from(AutoQueueItem)) == 0
     assert (await committing_client.get(path + "/submissions/test-op")).status_code == 404
+
+
+# -- N52: the submission judges every part against its writer's filaments -----------------
+
+
+def _sliced(path, material):
+    from backend.tests.fixtures.filament_routing_cases import write_routing_3mf
+
+    return write_routing_3mf(
+        path, {1: [{"id": 1, "type": material, "color": "#FFFFFF", "used_g": "1"}]}, model="P1S", prediction=100
+    )
+
+
+async def _pla_plate(db, catalog, tmp_path):
+    from hashlib import sha256
+
+    from backend.app.models.library import LibraryFile
+
+    source = _sliced(tmp_path / "lamp-pla.gcode.3mf", "PLA")
+    file = LibraryFile(
+        filename="lamp-pla.gcode.3mf",
+        file_path=str(source),
+        file_hash=sha256(source.read_bytes()).hexdigest(),
+        file_size=source.stat().st_size,
+        file_type="gcode",
+        file_metadata={
+            "sliced_for_model": "P1S",
+            "plates": [
+                {
+                    "index": 1,
+                    "printable_objects": {"1": "shade", "2": "arm", "3": "arm_2"},
+                    "print_time_seconds": 100,
+                    "filaments": [{"slot_id": 1, "type": "PLA"}],
+                }
+            ],
+        },
+    )
+    db.add(file)
+    await db.flush()
+    plate = ProductPlate(product_id=catalog["product"].id, library_file_id=file.id, plate_index=0)
+    db.add(plate)
+    await db.commit()
+    return plate.id
+
+
+async def _planner(client, blocks):
+    """A person in Operators and a group that blocks ``blocks``; returns (headers, group id)."""
+    groups = (await client.get("/api/v1/groups/")).json()
+    operators = next(g["id"] for g in groups if g["name"] == "Operators")
+    planners = await client.post(
+        "/api/v1/groups/",
+        json={
+            "name": "Planners",
+            "permissions": ["orders:read", "orders:update", "queue:create", "queue:read_all", "library:read_all"],
+            "restrict_filaments": True,
+            "filament_rule_mode": "block",
+            "filament_rules": [{"match": "material", "value": blocks}],
+        },
+    )
+    assert planners.status_code == 201, planners.text
+    created = await client.post(
+        "/api/v1/users/",
+        json={
+            "username": "dana",
+            "password": "UserPass1!",
+            "role": "user",
+            "group_ids": [operators, planners.json()["id"]],
+        },
+    )
+    assert created.status_code in (200, 201), created.text
+    login = await client.post("/api/v1/auth/login", json={"username": "dana", "password": "UserPass1!"})
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}, planners.json()["id"]
+
+
+async def _two_part_plan(client, db, catalog, tmp_path):
+    """A PLA part, then a PETG part (the catalog's own plate, re-sliced in PETG)."""
+    path, _, _ = await prepared(client, db, catalog)
+    petg = await db.scalar(select(ProductPlate).where(ProductPlate.library_file_id == catalog["file"].id))
+    pla = await _pla_plate(db, catalog, tmp_path)
+    line_id = (await client.get(path)).json()["entries"][0]["line_id"]
+    entries = [
+        {"entry_id": "pla", "line_id": line_id, "plate_id": pla, "count": 2, "target": {"kind": "auto"}},
+        {"entry_id": "petg", "line_id": line_id, "plate_id": petg.id, "count": 2, "target": {"kind": "auto"}},
+    ]
+    current = (await client.get(path)).json()["revision"]
+    state = await client.put(path, json={"expected_revision": current, "entries": entries})
+    assert state.status_code == 200, state.text
+    body = {
+        "operation_id": "n52-op",
+        "expected_revision": state.json()["revision"],
+        "parts": [{"entry_id": "pla", "count": 2}, {"entry_id": "petg", "count": 2}],
+    }
+    return path, body
+
+
+async def _rows(db):
+    return await db.scalar(select(func.count()).select_from(AutoQueueItem))
+
+
+async def test_n52_a_submission_with_a_part_its_writer_may_not_print_is_refused_by_name(
+    committing_client, db_session, catalog, tmp_path
+):
+    from backend.app.models.order_working_plan import OrderPlanSubmission
+
+    path, body = await _two_part_plan(committing_client, db_session, catalog, tmp_path)
+    dana, _ = await _planner(committing_client, "PETG")
+
+    refused = await committing_client.post(path + "/submissions", json=body, headers=dana)
+
+    assert refused.status_code == 403, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "filament_not_allowed"
+    assert "PETG" in detail["message"]
+    assert await db_session.scalar(select(func.count()).select_from(OrderPlanSubmission)) == 0
+    assert await _rows(db_session) == 0
+
+
+async def test_n52_execute_judges_every_part_before_the_first_is_published(
+    committing_client, db_session, catalog, tmp_path
+):
+    """Registered while PETG was allowed, executed after the group stopped allowing it: the PLA
+    part ahead of it is not published either, and the state names the filament."""
+    path, body = await _two_part_plan(committing_client, db_session, catalog, tmp_path)
+    dana, group_id = await _planner(committing_client, "ABS")
+    registered = await committing_client.post(path + "/submissions", json=body, headers=dana)
+    assert registered.status_code == 200, registered.text
+    tightened = await committing_client.patch(
+        f"/api/v1/groups/{group_id}", json={"filament_rules": [{"match": "material", "value": "PETG"}]}
+    )
+    assert tightened.status_code == 200, tightened.text
+
+    state = (await committing_client.post(path + "/submissions/n52-op/execute", headers=dana)).json()
+
+    assert state["status"] == "pending"
+    assert state["created"] == []
+    assert state["error"] == "filament_not_allowed"
+    assert state["error_entry_id"] == "petg"
+    assert "PETG" in state["error_message"]
+    assert await _rows(db_session) == 0
+
+
+async def test_n52_a_refusal_at_a_parts_own_door_still_names_the_filament(
+    committing_client, db_session, catalog, tmp_path, monkeypatch
+):
+    """The rules can tighten between the check of all parts and a part's own publication: the
+    door's refusal keeps its code and its sentence, never the generic ``publication_refused``."""
+    from backend.app.services import order_plan_submission
+
+    path, body = await _two_part_plan(committing_client, db_session, catalog, tmp_path)
+    dana, group_id = await _planner(committing_client, "ABS")
+    registered = await committing_client.post(path + "/submissions", json=body, headers=dana)
+    assert registered.status_code == 200, registered.text
+    tightened = await committing_client.patch(
+        f"/api/v1/groups/{group_id}", json={"filament_rules": [{"match": "material", "value": "PETG"}]}
+    )
+    assert tightened.status_code == 200, tightened.text
+
+    async def judged_earlier(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(order_plan_submission, "filament_refusal", judged_earlier)
+    state = (await committing_client.post(path + "/submissions/n52-op/execute", headers=dana)).json()
+
+    assert [row["entry_id"] for row in state["created"]] == ["pla"]
+    assert state["error"] == "filament_not_allowed"
+    assert state["error_entry_id"] == "petg"
+    assert "PETG" in state["error_message"]
+    assert await _rows(db_session) == 2

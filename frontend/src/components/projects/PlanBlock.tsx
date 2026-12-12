@@ -315,7 +315,7 @@ export function PlanBlock({
     onSuccess: async (result) => {
       setSubmission(result);
       const created = result.created_count ?? result.created.reduce((sum, row) => sum + row.queue_item_ids.length, 0);
-      showToast(t(result.error ? 'workingPlan.partial' : 'orders.plan.toast.enqueued', { count: created }) + (result.error ? ` ${planErrorText(result.error, t)}` : ''), result.error ? 'warning' : 'success');
+      showToast(t(result.error ? 'workingPlan.partial' : 'orders.plan.toast.enqueued', { count: created }) + (result.error ? ` ${result.error_message || planErrorText(result.error, t)}` : ''), result.error ? 'warning' : 'success');
       await resetEditor(false);
       submissionAttempt.current = undefined;
       setSubmissionUncertain(false);

@@ -126,14 +126,13 @@ def _refusal(response) -> dict:
 
 class TestTheReaders:
     async def test_an_admin_and_a_person_in_no_limited_group_may_use_every_filament(self, farm, db_session):
-        from backend.app.core.filament_scope import user_filament_restricted, user_filament_scope
+        from backend.app.core.filament_scope import user_filament_scope
 
         admin = await db_session.scalar(select(User).where(User.username == "test_admin"))
         assert (await user_filament_scope(db_session, admin)).unrestricted
         bob = await db_session.get(User, farm.bob_id)
         scope = await user_filament_scope(db_session, bob)
         assert not scope.unrestricted and not scope.allows("PLA", None) and scope.allows("PETG", None)
-        assert user_filament_restricted(bob) and not user_filament_restricted(admin)
 
     async def test_a_deactivated_person_is_held_to_their_groups(self, farm, db_session):
         """Р5: activity is not read — a deactivated person's queued jobs keep their groups' rules."""
@@ -284,6 +283,23 @@ class TestTheDoors:
                 headers=farm.bob,
             )
         )
+
+    async def test_a_legacy_rows_overrides_sent_back_unchanged_are_no_change(self, committing_client, farm, db_session):
+        """A row stored before the schema filled in every key: the dialog sends the same overrides
+        back with all of them, and rescheduling it stays the editor's to do."""
+        job = await _admin_job(committing_client, farm, auto=True)
+        legacy = [{"slot_id": 3, "type": "PLA", "color": "#00FF00"}]
+        await db_session.execute(
+            update(AutoQueueItem).where(AutoQueueItem.id == job).values(filament_overrides=json.dumps(legacy))
+        )
+        await db_session.commit()
+        same = [{**legacy[0], "tray_info_idx": None, "force_color_match": False}]
+        moved = await committing_client.put(
+            f"/api/v1/auto-queue/{job}",
+            json={"scheduled_time": "2030-01-01T00:00:00Z", "filament_overrides": same},
+            headers=farm.bob,
+        )
+        assert moved.status_code == 200, moved.text
 
     async def test_a_direct_print_is_refused_in_its_claim_and_nothing_is_sent(
         self, committing_client, farm, db_session, sessions

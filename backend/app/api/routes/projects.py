@@ -4888,7 +4888,9 @@ async def _enqueue_order_plan(
     requirements_cache = PrintRequirementsCache()
     # N52 §6.3: the writers commit per plate, so every plate is judged against the writer's
     # filament scope here, before the first of them writes — a refused third plate leaves no
-    # first two behind. The writers judge again at their own doors.
+    # first two behind. The writers judge again at their own doors. A working plan's submission
+    # reaches here one part at a time: it judges all its parts first
+    # (``order_plan_submission.filament_refusal``, at register and before the first publication).
     from backend.app.core.filament_scope import writer_filament_scope
     from backend.app.services.filament_intake import ensure_job_allowed
     from backend.app.services.filament_policy import choices_policy

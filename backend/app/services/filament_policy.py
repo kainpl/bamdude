@@ -113,6 +113,23 @@ def choices_policy(choices, snapshot=None):
     )
 
 
+def asked_overrides(value) -> tuple:
+    """Filament overrides as the schema reads them, to ask whether an edit changes what a job asks
+    for (N52 §6.3): a row stored before the schema filled in a key asks the same as those
+    overrides sent back now, with every key."""
+    from pydantic import ValidationError
+
+    from backend.app.schemas.filament_routing import FilamentOverride
+
+    out = []
+    for override in decode(value, []) or []:
+        try:
+            out.append(FilamentOverride.model_validate(override).model_dump())
+        except (ValidationError, TypeError):
+            out.append(override)
+    return tuple(out)
+
+
 def source_scope(archive_id=None, library_file_id=None):
     return {"kind": "archive" if archive_id else "library", "id": archive_id or library_file_id}
 

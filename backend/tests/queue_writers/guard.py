@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from functools import cache
@@ -867,6 +868,49 @@ def _short(name: str) -> str:
     return f"{file.rsplit('/', 1)[-1].removesuffix('.py')}.{qualname}"
 
 
+#: A ``setattr`` whose column is not written out: the caller names it (an edit's field loop).
+CALLER_NAMES = "writes a column its caller names"
+
+
+def _setattr_columns(columns) -> set[str]:
+    """The filament columns a ``setattr`` site may write. The scanner keeps the column argument as
+    source: a string literal names one column, an f-string any column its pattern matches, and
+    anything else (``field``, ``key``) any column — :data:`CALLER_NAMES`."""
+    out: set[str] = set()
+    for column in columns:
+        try:
+            node = ast.parse(column, mode="eval").body
+        except SyntaxError:
+            out.add(CALLER_NAMES)
+            continue
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            out |= FILAMENT_COLUMNS & {node.value}
+        elif isinstance(node, ast.JoinedStr):
+            pattern = "".join(re.escape(part.value) if isinstance(part, ast.Constant) else ".*" for part in node.values)
+            out |= {c for c in FILAMENT_COLUMNS if re.fullmatch(pattern, c)}
+        else:
+            out.add(CALLER_NAMES)
+    return out
+
+
+def _passed_functions(scan_: Scan, name: str) -> set[str]:
+    """The module's own functions ``name`` hands to a call as an argument (``set_field=_set_item_field``),
+    as a helper call names them — a callback writes for the function that passes it."""
+    file, _, qualname = name.partition("::")
+    info = scan_.by_rel.get(file)
+    fn = info.functions.get(qualname) if info else None
+    if fn is None:
+        return set()
+    module = file.rsplit("/", 1)[-1].removesuffix(".py")
+    out = set()
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call):
+            for value in [*node.args, *(k.value for k in node.keywords)]:
+                if isinstance(value, ast.Name) and value.id in info.functions:
+                    out.add(f"{module}.{value.id}")
+    return out
+
+
 def filament_judges_required(scan_: Scan) -> dict[str, set[str]]:
     """Every function that must say whom its job rows' filaments are judged by, with why it must."""
     functions = scan_.functions()
@@ -876,27 +920,53 @@ def filament_judges_required(scan_: Scan) -> dict[str, set[str]]:
             if site.kind == "construct" and set(site.model.split("|")) & JOB_ROWS:
                 need.setdefault(name, set()).add("builds a job row")
             if site.kind in SETTING_KINDS and set(site.model.split("|")) & JOB_ROWS:
-                hit = (FILAMENT_COLUMNS & set(site.columns)) or ({"**"} & set(site.columns))
+                columns = _setattr_columns(site.columns) if site.kind == "setattr" else set(site.columns)
+                hit = (FILAMENT_COLUMNS & columns) or ({"**"} & columns)
                 if hit:
                     need.setdefault(name, set()).add(f"writes {','.join(sorted(hit))}")
+                if CALLER_NAMES in columns:
+                    need.setdefault(name, set()).add(CALLER_NAMES)
+    every = {f"{rel}::{qualname}" for rel, info in scan_.by_rel.items() for qualname in info.functions}
+    passed = {name: found for name in every if (found := _passed_functions(scan_, name))}
     changed = True
     while changed:
         changed = False
-        builders = {_short(name) for name, why in need.items() if any(w.startswith(("builds", "calls")) for w in why)}
-        for name, sites in functions.items():
-            for site in sites:
-                reason = f"calls {site.helper}"
-                if site.kind == "helper-call" and site.helper in builders and reason not in need.get(name, set()):
-                    need.setdefault(name, set()).add(reason)
-                    changed = True
+        builders = {
+            _short(name)
+            for name, why in need.items()
+            if any(w.startswith(("builds", "calls", "passes")) or w == CALLER_NAMES for w in why)
+        }
+        for name in functions.keys() | passed.keys():
+            sites = functions.get(name, ())
+            reasons = {
+                f"calls {site.helper}" for site in sites if site.kind == "helper-call" and site.helper in builders
+            }
+            reasons |= {f"passes {helper}" for helper in passed.get(name, set()) & builders}
+            if reasons - need.get(name, set()):
+                need.setdefault(name, set()).update(reasons)
+                changed = True
     return need
+
+
+def _callback_passers(data: dict) -> dict[str, str]:
+    """The ``filament`` of functions the writer scan does not report but that pass a job-row writer on."""
+    return {k: v for k, v in data.get("_filament_callback_passers", {}).items() if not k.startswith("_")}
 
 
 def filament_judges_missing(scan_: Scan, data: dict) -> list[str]:
     known = entries(data)
+    passers = _callback_passers(data)
     out = []
     for name, why in sorted(filament_judges_required(scan_).items()):
-        value = known.get(name, {}).get("filament", "")
+        value = known.get(name, {}).get("filament", "") or passers.get(name, "")
         if not value.startswith(FILAMENT_FORMS) or not value.split(": ", 1)[1].strip():
             out.append(f"{name} ({'; '.join(sorted(why))})")
     return out
+
+
+def filament_passers_stale(scan_: Scan, data: dict) -> list[str]:
+    """``_filament_callback_passers`` names that are no longer required, or that the writer scan reports
+    (their ``filament`` then belongs on their own entry)."""
+    required = filament_judges_required(scan_)
+    reported = set(scan_.functions())
+    return sorted(name for name in _callback_passers(data) if name not in required or name in reported)

@@ -17,7 +17,14 @@ from backend.app.services.filament_intake import (
     require_source_requirements,
     routing_detail,
 )
-from backend.app.services.filament_policy import CHOICE_FIELDS, choices_policy, decode, queue_policy, serialize_policy
+from backend.app.services.filament_policy import (
+    CHOICE_FIELDS,
+    asked_overrides,
+    choices_policy,
+    decode,
+    queue_policy,
+    serialize_policy,
+)
 from backend.app.services.filament_requirements import PrintRequirementsCache
 from backend.app.services.printer_manager import printer_manager
 from backend.app.services.queue_source_capture import staged_requirements
@@ -156,7 +163,8 @@ async def routing_update(db, item, changes, cache=None, *, snapshot=None, filame
     queue = snapshot.queue(queue_id) if snapshot is not None else await db.get(PrinterQueue, queue_id)
     descriptor = await item_descriptor(db, item)
     asks_changed = ("plate_id" in changes and changes["plate_id"] != item.plate_id) or (
-        "filament_overrides" in changes and choices_policy(choices).filament_overrides != previous.filament_overrides
+        "filament_overrides" in changes
+        and asked_overrides(choices_policy(choices).filament_overrides) != asked_overrides(previous.filament_overrides)
     )
     routing, plate = await prepare_routing(
         db,

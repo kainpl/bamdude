@@ -300,3 +300,29 @@ class TestTheBoundary:
         assert feed_signature(on, state, filament_scope=BLOCK_GFL99) == feed_signature(
             on, advertised, filament_scope=BLOCK_GFL99
         )
+
+
+class TestAnEditsOverrides:
+    """N52 §6.3: an edit is judged only when it changes what the job asks for. Both edit doors ask
+    ``asked_overrides`` whether its overrides changed."""
+
+    def test_a_legacy_shape_asks_the_same_as_the_schemas(self):
+        from backend.app.services.filament_policy import asked_overrides
+
+        legacy = '[{"slot_id": 3, "type": "PLA", "color": "#00FF00"}]'
+        full = [{"slot_id": 3, "type": "PLA", "color": "#00FF00", "tray_info_idx": None, "force_color_match": False}]
+        assert asked_overrides(legacy) == asked_overrides(full)
+        assert asked_overrides(None) == asked_overrides([]) == ()
+
+    def test_a_changed_filament_is_a_change(self):
+        from backend.app.services.filament_policy import asked_overrides
+
+        assert asked_overrides([{"slot_id": 3, "type": "PLA"}]) != asked_overrides([{"slot_id": 3, "type": "PETG"}])
+        assert asked_overrides([{"slot_id": 3, "type": "PLA"}]) != asked_overrides(
+            [{"slot_id": 3, "type": "PLA", "tray_info_idx": "GFA00"}]
+        )
+
+    def test_an_override_the_schema_refuses_is_compared_as_stored(self):
+        from backend.app.services.filament_policy import asked_overrides
+
+        assert asked_overrides([{"slot_id": 0}]) == ({"slot_id": 0},)

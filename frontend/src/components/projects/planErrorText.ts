@@ -2,6 +2,8 @@ import type { TFunction } from 'i18next';
 import { ApiError } from '../../api/client';
 import { QUEUE_SOURCE_REASONS } from '../../utils/queueSource';
 
+/** A filament limit's refusals (N52): their own sentence names the filament. */
+const FILAMENT_REFUSALS = ['filament_not_allowed', 'source_not_allowed', 'unlisted_source_not_allowed'];
 const CONFLICTS = ['plan_conflict', 'revision_conflict', 'working_plan_conflict', 'saved_revision_conflict', 'comparison_epoch_changed', 'workingPlan.conflict'];
 /** A failed refresh after an action is a read failure, not another publication. */
 export class PlanReadError extends Error {}
@@ -11,6 +13,7 @@ export function planErrorText(error: unknown, t: TFunction, fallback: 'publicati
   const code = typeof error === 'string' ? error : error instanceof ApiError ? error.code : error instanceof Error ? error.message : '';
   if (code === 'order_resources_changed') return t('orderResources.errors.order_resources_changed');
   if (code === 'submission_pending') return t('workingPlan.pending');
+  if (FILAMENT_REFUSALS.includes(code ?? '') && error instanceof ApiError && error.message.trim()) return error.message;
   if (CONFLICTS.includes(code ?? '')) return t('workingPlan.conflict');
   if ((QUEUE_SOURCE_REASONS as readonly string[]).includes(code ?? '')) return t(`queueSpool.reason.${code}`);
   if (['inputs_changed', 'source_review_required', 'plan_authority_changed', 'operation_actor_changed', 'order_closed', 'publication_refused', 'publication_failed'].includes(code ?? '')) return t(`workingPlan.errors.${code}`);

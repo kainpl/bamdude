@@ -47,6 +47,10 @@ EXPECTED_FAILURES = frozenset(
         "publication_count_changed",
     }
 )
+#: N52: a filament limit's refusals. The state carries their sentence too (``error_message``):
+#: it names the filament, which the code alone cannot.
+FILAMENT_REFUSALS = frozenset({"filament_not_allowed", "source_not_allowed", "unlisted_source_not_allowed"})
+EXPECTED_FAILURES = EXPECTED_FAILURES | FILAMENT_REFUSALS
 
 
 def publication_failure(error):
@@ -58,6 +62,38 @@ def publication_failure(error):
         code = error.detail.get("code") if isinstance(error.detail, dict) else error.detail
         return code if isinstance(code, str) and code in EXPECTED_FAILURES else "publication_refused"
     return "publication_failed"
+
+
+async def filament_refusal(db, parts, capture, user):
+    """N52 §6.3: the first part of a submission its writer may not print, as ``(entry_id,
+    detail)``, else None. A plan is published part by part and each part commits, so every part
+    is judged here, before the first of them is published: a refused third part leaves no first
+    two behind. The publication judges again at its own door (``_enqueue_order_plan``)."""
+    from backend.app.core.filament_scope import writer_filament_scope
+    from backend.app.models.library import LibraryFile
+    from backend.app.models.product import ProductPlate
+    from backend.app.services.filament_intake import ensure_job_allowed, require_source_requirements
+    from backend.app.services.filament_policy import choices_policy
+    from backend.app.services.filament_requirements import PrintRequirementsCache
+
+    scope = await writer_filament_scope(db, capture, user)
+    if scope.unrestricted:
+        return None
+    cache = PrintRequirementsCache()
+    for part in parts:
+        file = await db.get(LibraryFile, part["library_file_id"])
+        plate = await db.get(ProductPlate, part["entry"]["plate_id"])
+        if file is None or plate is None:
+            # A source that is gone is the publication's own refusal.
+            continue
+        requirements = await require_source_requirements(
+            cache, library_file=file, plate_id=plate.plate_index, product_plate_id=plate.id
+        )
+        try:
+            ensure_job_allowed(scope, requirements, choices_policy({}))
+        except HTTPException as refused:
+            return part["entry"]["entry_id"], refused.detail
+    return None
 
 
 @dataclass(frozen=True)
@@ -252,6 +288,9 @@ async def register(db, plan_id, request, access):
                 },
             }
         )
+    refused = await filament_refusal(db, parts, access.actor.capture, user)
+    if refused is not None:
+        raise HTTPException(403, refused[1])
     operation = OrderPlanSubmission(
         id=request.operation_id,
         plan_id=plan_id,
@@ -483,7 +522,20 @@ async def execute(db, plan_id, operation_id, access, publish):
     actor = User(id=user.id, username=user.username) if user else None
     if actor is not None:
         actor._auth_capture = access.actor.capture
+    remaining = [part for part in parts if part["entry"]["entry_id"] not in done]
+    refused = await filament_refusal(db, remaining, access.actor.capture, user)
     await db.rollback()
+    if refused is not None:
+        entry_id, detail = refused
+        logger.warning(
+            "Plan publication refused operation=%s entry=%r reason=%s", operation_id, entry_id, detail["code"]
+        )
+        state = await read(db, plan_id, operation_id, access)
+        if state["status"] == "pending":
+            state["error"] = detail["code"]
+            state["error_message"] = detail["message"]
+            state["error_entry_id"] = entry_id
+        return state
     for part in parts:
         entry = part["entry"]
         if entry["entry_id"] in done:
@@ -514,6 +566,8 @@ async def execute(db, plan_id, operation_id, access, publish):
             state = await read(db, plan_id, operation_id, access)
             if state["status"] == "pending":
                 state["error"] = reason
+                if reason in FILAMENT_REFUSALS and isinstance(getattr(error, "detail", None), dict):
+                    state["error_message"] = error.detail.get("message")
                 state["error_entry_id"] = entry["entry_id"]
             return state
     return await read(db, plan_id, operation_id, access)

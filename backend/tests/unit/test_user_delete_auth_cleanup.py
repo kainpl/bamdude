@@ -12,6 +12,7 @@ structural (each DELETE statement is issued), not behavioural.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -103,6 +104,20 @@ async def test_delete_user_clears_oidc_mfa_otp_token_rows(monkeypatch):
     monkeypatch.setattr("backend.app.api.routes.users.guard_accounts", AsyncMock(return_value=object()))
     monkeypatch.setattr("backend.app.api.routes.users.validate_captured", AsyncMock(return_value=MagicMock(user=admin)))
     monkeypatch.setattr("backend.app.api.routes.users.stage_end_sessions", AsyncMock())
+    # The user-policy walk reads every table from the metadata: register them all, as the app does.
+    from backend.app.core.database import import_all_models
+
+    import_all_models()
+
+    # N52 C03: the departing author's queue lanes and held rows have their own SQL tests
+    # (test_filament_scope_n52.py); here nobody is limited and no lane is taken.
+    @asynccontextmanager
+    async def no_lanes(_db, _queue_ids):
+        yield
+
+    monkeypatch.setattr("backend.app.services.queue_ops.claim_lanes", no_lanes)
+    monkeypatch.setattr("backend.app.core.printer_scope.departing_author_rows", AsyncMock(return_value={}))
+    monkeypatch.setattr("backend.app.core.printer_scope.hold_departing_author", AsyncMock())
 
     await delete_user(user_id=42, delete_items=False, _admin=admin, current_user=admin, db=db)
 

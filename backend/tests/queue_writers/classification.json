@@ -15,7 +15,13 @@
   "backend/app/services/swap_job_refresh.py::refresh",
   "backend/app/services/version_migration.py::_write"
  ],
- "_machine_fields": "G03 B1 (A13): lock / via / outside / after_commit / candidates are read by backend/tests/queue_writers/guard.py; see its docstring. N52 C04: filament (door / carried / no person) is required of every builder of a job row, its callers and every write of a requirement or author column. Added over the r6 classification (research-artifacts/g03-b-spec-r6-2026-11-20/classification.json) by reading each case in the code.",
+ "_filament_callback_passers": {
+  "_comment": "N52 C04: a function the writer scan does not report, but which hands a job-row writer to a call as a callback (apply_edits(set_field=_set_item_field)): its filament field lives here, since an entry above would be stale.",
+  "backend/app/api/routes/print_queue.py::bulk_update_queue_items": "door: the editor -- a change of overrides or plate on each row (routing_update with print_queue._editor_filament_scope, N52 §6.3); rescheduling or reordering is not the editor's to judge",
+  "backend/app/api/routes/print_queue.py::update_batch": "door: the editor -- a change of overrides or plate on the batch's rows (routing_update with print_queue._editor_filament_scope, N52 §6.3); rescheduling or reordering is not the editor's to judge",
+  "backend/app/api/routes/print_queue.py::update_queue_item": "door: the editor -- a change of overrides or plate (routing_update with print_queue._editor_filament_scope, N52 §6.3); rescheduling or reordering is not the editor's to judge"
+ },
+ "_machine_fields": "G03 B1 (A13): lock / via / outside / after_commit / candidates are read by backend/tests/queue_writers/guard.py; see its docstring. N52 C04: filament (door / carried / no person) is required of every builder of a job row, its callers and every write of a requirement or author column -- a setattr whose column its caller names included, with its callers and the functions that pass it on as a callback (those the scan does not report: _filament_callback_passers). Added over the r6 classification (research-artifacts/g03-b-spec-r6-2026-11-20/classification.json) by reading each case in the code.",
  "_r5_changes": [
   "R21: raw-SQL sites now take their table from the DML verb (UPDATE <t> / DELETE FROM <t> / INSERT INTO <t>); 10 r4 sites were tables only read, DDL or literals (m002 x2, m018 x1, m019 seed x4, m062 x2, m066 x1) and are gone; 3 sites changed table (m002 lines 178/190 -> printer_queues, m066 line 83 -> auto_queue_items).",
   "r5: recreate_table(conn, '<target>', ...) is a site (raw-sql, verb recreate): m007::upgrade and m019::upgrade are new functions (class migration); m018::upgrade keeps its entry through its recreate_table call.",
@@ -36,6 +42,7 @@
  },
  "backend/app/api/routes/auto_queue.py::_apply_item_update": {
   "class": "helper",
+  "filament": "door: its callers, the AutoQueue edit routes, judge a change of overrides or plate by the editor (auto_queue._ensure_edit_allowed) before it sets them",
   "lock": "helper",
   "owner": "caller",
   "r3": "missing",
@@ -95,6 +102,7 @@
  },
  "backend/app/api/routes/auto_queue.py::update_auto_queue_batch": {
   "class": "shared (A20: rows locked ascending, all or none)",
+  "filament": "door: the editor -- a change of overrides or plate on each row (auto_queue._ensure_edit_allowed, N52 §6.3); rescheduling or retargeting is not the editor's to judge",
   "lock": "shared",
   "owner": "request session",
   "r3": "missing",
@@ -102,6 +110,7 @@
  },
  "backend/app/api/routes/auto_queue.py::update_auto_queue_item": {
   "class": "shared (A20: validation outside, the row locked and re-read, 409 queue_item_changed)",
+  "filament": "door: the editor -- a change of overrides or plate (auto_queue._ensure_edit_allowed, N52 §6.3); rescheduling or retargeting is not the editor's to judge",
   "lock": "shared",
   "owner": "request session (get_db)",
   "r3": "missing",
@@ -140,6 +149,7 @@
  },
  "backend/app/api/routes/print_queue.py::_set_calibration_mode": {
   "class": "helper",
+  "filament": "no person: writes only a calibration toggle and its _mode column (_CALI_MODE_FIELDS), never what a job asks for",
   "lock": "helper",
   "owner": "caller",
   "r3": "listed",
@@ -147,6 +157,7 @@
  },
  "backend/app/api/routes/print_queue.py::_set_item_field": {
   "class": "helper (lane)",
+  "filament": "door: the edit routes that pass it to apply_edits judge a change of overrides or plate by the editor (routing_update with print_queue._editor_filament_scope) before it sets them",
   "lock": "helper",
   "owner": "apply_edits (its set_field callback)",
   "r3": "missing",

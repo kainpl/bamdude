@@ -8127,6 +8127,8 @@ export interface PlanSubmission {
   created: { entry_id: string; count: number; queue_kind: string; queue_item_ids: number[] }[];
   remaining: { entry_id: string; count: number }[];
   error?: string;
+  /** The server's sentence for a filament refusal (N52): it names the filament. */
+  error_message?: string;
 }
 export interface PlanProposal {
   removed_issue_entry_count?: number;

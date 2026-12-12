@@ -612,14 +612,17 @@ async def _ensure_edit_allowed(
     queue's refusal shape; a key is judged by its owner). Rescheduling, retargeting or reordering
     somebody else's job is not judged by the editor: the author's scope goes on judging it."""
     from backend.app.core.filament_scope import writer_filament_scope
-    from backend.app.services.filament_policy import choices_policy, decode
+    from backend.app.services.filament_policy import asked_overrides, choices_policy, decode
 
     stored = decode(item.filament_overrides, []) or []
     overrides = stored
     if "filament_overrides" in update_data:
         overrides = [o if isinstance(o, dict) else o.model_dump() for o in update_data["filament_overrides"] or []]
     plate_changed = "plate_id" in update_data and update_data["plate_id"] != item.plate_id
-    if not plate_changed and overrides == stored:
+    # As the schema reads them (routing_update asks the same): a legacy row stored without the keys
+    # the schema now fills in is not a change of what the job asks for.
+    overrides_changed = asked_overrides(overrides) != asked_overrides(stored)
+    if not plate_changed and not overrides_changed:
         return
     filament_scope = await writer_filament_scope(db, await creds.capture(), user)
     if filament_scope.unrestricted:
