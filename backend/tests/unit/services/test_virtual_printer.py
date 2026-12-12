@@ -3157,13 +3157,11 @@ class TestVirtualPrinterSlicerIntake:
 
         mock_db.execute = AsyncMock(side_effect=_exec)
         inst._recent_queue_items["late.3mf"] = ([5, 6], time.monotonic())
+        routing = AsyncMock(side_effect=lambda db, item, changes, **_kw: changes)
 
         with (
             self._lanes_stood_in(mock_db),
-            patch(
-                "backend.app.services.filament_policy_write.routing_update",
-                new=AsyncMock(side_effect=lambda db, item, changes: changes),
-            ),
+            patch("backend.app.services.filament_policy_write.routing_update", new=routing),
         ):
             await inst._restamp_recent_queue_item(
                 "late.3mf",
@@ -3189,6 +3187,8 @@ class TestVirtualPrinterSlicerIntake:
         assert "vibration_cali" not in params
         # Entry evicted after processing.
         assert "late.3mf" not in inst._recent_queue_items
+        # The slicer's job has no author to judge its filaments by (N52 §6.3).
+        assert all(call.kwargs["filament_scope"] is None for call in routing.await_args_list)
 
     @pytest.mark.asyncio
     async def test_restamp_skips_when_ttl_expired(self, tmp_path):
