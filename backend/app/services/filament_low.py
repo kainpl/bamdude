@@ -27,13 +27,16 @@ spool, or Spoolman's. An unbound slot is unknown, and unknown is silent.
 ``remaining_weight`` over ``initial_weight`` via the scheduler's
 ``_build_inventory_remain_overrides`` + ``_inventory_label_weights``.
 
-**One announcement per spool per slot**, per process: the event fires when a
-slot crosses below the threshold and is re-armed when the tray identity changes
-(a new spool went in), the binding goes away, or remaining climbs back to
-threshold + ``HYSTERESIS``. A restart may repeat an already-low slot once — a
-reminder, not a flood. The bound spools' memory is persisted because their
-trigger is every print; this trigger is an AMS change, which a restart does not
-replay by itself.
+**One announcement per spool per slot**: the event fires when a slot crosses
+below the threshold and is re-armed when the tray identity changes (a new spool
+went in), the binding goes away, or remaining climbs back to threshold +
+``HYSTERESIS``. The memory is kept with the printer record
+(``printers.filament_low_announced``, m297, upstream #3877), as the bound
+spools' is (``spools.low_stock_notified``, m117): a restart used to announce
+every slot that was still low once more, on every printer, at its first AMS
+frame. It is read once per printer before its first check and written only when
+it changes, under the record's life (``printer_manager.hold_record``); a read or
+write that fails is logged, and the announcement still goes out.
 
 ⚠️ Not ``filament_deficit``. That event compares ONE job with what is in the
 slot; this one is a threshold on the spool, regardless of any job.
@@ -44,6 +47,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services.auto_queue_ams import build_loaded_filaments
@@ -58,6 +62,10 @@ HYSTERESIS = 5.0
 
 #: ``(printer_id, global_tray_id) -> tray identity`` of the spool already announced.
 _announced: dict[tuple[int, int], str] = {}
+
+#: ``printer_id -> {global tray id: identity}`` as last read from or written to the printer's record;
+#: a printer absent here has not been read yet.
+_stored: dict[int, dict[str, str]] = {}
 
 
 @dataclass(frozen=True)
@@ -154,6 +162,61 @@ async def evaluate(db: AsyncSession, printer_id: int, status) -> list[LowSlot]:
     return to_announce
 
 
+def _memory_of(printer_id: int) -> dict[str, str]:
+    return {str(gtid): identity for (pid, gtid), identity in _announced.items() if pid == printer_id}
+
+
+async def _load(db: AsyncSession | None, printer_id: int, life: int) -> None:
+    """Read the printer's stored memory into ``_announced``, once per printer and process."""
+    from backend.app.models.printer import Printer
+    from backend.app.services.printer_manager import printer_manager
+
+    if printer_id in _stored or db is None:
+        return
+    try:
+        stored = await db.scalar(select(Printer.filament_low_announced).where(Printer.id == printer_id))
+    except Exception as e:  # noqa: BLE001 — without the memory the slot announces, as before m297
+        logger.warning("Could not read the low-filament memory of printer %s: %s", printer_id, e)
+        return
+    if not printer_manager.life_holds(printer_id, life):
+        return
+    memory: dict[str, str] = {}
+    for gtid, identity in (stored if isinstance(stored, dict) else {}).items():
+        try:
+            key = (printer_id, int(gtid))
+        except (TypeError, ValueError):
+            continue
+        memory[str(key[1])] = str(identity)
+        _announced.setdefault(key, str(identity))
+    _stored[printer_id] = memory
+
+
+async def _store(printer_id: int, life: int) -> None:
+    """Write the printer's memory to its record when it changed; a failure is retried at the next check."""
+    from backend.app.core.database import async_session
+    from backend.app.models.printer import Printer
+    from backend.app.services.printer_manager import printer_manager
+
+    if printer_id not in _stored:
+        return  # never read: writing now would drop what the record holds
+    memory = _memory_of(printer_id)
+    if memory == _stored[printer_id]:
+        return
+    try:
+        async with async_session() as db:
+            if not await printer_manager.hold_record(db, printer_id, life=life):
+                return
+            await db.execute(
+                update(Printer)
+                .where(Printer.id == printer_id)
+                .values(filament_low_announced=memory or None, updated_at=Printer.updated_at)
+            )
+            await db.commit()
+        _stored[printer_id] = memory
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Could not store the low-filament memory of printer %s: %s", printer_id, e)
+
+
 async def check_printer(db: AsyncSession, printer_id: int) -> int:
     """Evaluate one printer off its live status and send what crossed. Returns
     how many events were sent. Best-effort: never raises into the AMS sync."""
@@ -161,9 +224,12 @@ async def check_printer(db: AsyncSession, printer_id: int) -> int:
     from backend.app.services.printer_manager import printer_manager
 
     try:
+        life = printer_manager.printer_life(printer_id)
         status = printer_manager.get_status(printer_id)
         printer = printer_manager.get_printer(printer_id)
+        await _load(db, printer_id, life)
         low = await evaluate(db, printer_id, status)
+        await _store(printer_id, life)
         if not low:
             return 0
         printer_name = getattr(printer, "name", None) or f"Printer {printer_id}"
@@ -184,3 +250,4 @@ def forget_printer(printer_id: int) -> None:
     """Drop the memory for a printer (tests, and a printer that was removed)."""
     for key in [k for k in _announced if k[0] == printer_id]:
         del _announced[key]
+    _stored.pop(printer_id, None)
