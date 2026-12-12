@@ -1265,6 +1265,7 @@
   "The file could not be stored.": "Файл не вдалося зберегти.",
   "The file is larger than this server accepts from the slicer connector.": "Файл більший, ніж цей сервер приймає від конектора слайсера.",
   "The file on the share changed outside BamDude since the last scan. Scan its folder, then upload the version again.": "Файл на шарі змінили поза BamDude після останнього сканування. Проскануйте його теку, а тоді завантажте версію знову.",
+  "The file reservation changed or the printer is no longer idle. Refresh and try again.": "Блокування файлу змінилося або принтер уже зайнятий. Оновіть і спробуйте ще раз.",
   "The grid is {}mm in height but {} is {}mm – reduce the rows, the cell height, the gap or the top margin.": "Сітка заввишки {} мм, а {} – {} мм: зменште кількість рядків, висоту комірки, проміжок або верхнє поле.",
   "The grid is {}mm wide but {} is {}mm – reduce the columns, the cell width, the gap or the left margin.": "Сітка завширшки {} мм, а {} – {} мм: зменште кількість колонок, ширину комірки, проміжок або ліве поле.",
   "The group mapping has more than 100 entries": "У мапі груп понад 100 записів",

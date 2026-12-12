@@ -31,8 +31,16 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable
+from typing import TypedDict
 
+from sqlalchemy import exists, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.models.archive import PrintArchive
+from backend.app.models.print_queue import PrintQueueItem
+from backend.app.models.printer_queue import PrinterQueue
 from backend.app.services.printer_manager import printer_manager
+from backend.app.utils.failure_reasons import DISPATCH_NO_ACKNOWLEDGEMENT
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +167,93 @@ def file_refusal(printer_id: int, path: str, *, own_archive_id: int | None = Non
     if expected is not None and expected != own_archive_id:
         return EXPECTED_PRINT
     return None
+
+
+class FileReservation(TypedDict):
+    archive_id: int
+    filename: str
+    revision: str
+
+
+async def releasable_file_reservations(db: AsyncSession, printer_id: int) -> list[FileReservation]:
+    """Show files left reserved by terminal, unacknowledged dispatch attempts."""
+    from backend.app.main import expected_print_file_registrations
+    from backend.app.services.print_state_recovery_store import runtime_snapshot
+
+    registrations = expected_print_file_registrations(printer_id)
+    if not registrations:
+        return []
+    queue_busy = exists(
+        select(PrinterQueue.id).where(
+            PrinterQueue.printer_id == printer_id,
+            or_(
+                PrinterQueue.current_item_id.is_not(None),
+                PrinterQueue.status == "printing",
+                exists(
+                    select(PrintQueueItem.id).where(
+                        PrintQueueItem.queue_id == PrinterQueue.id,
+                        PrintQueueItem.status == "printing",
+                    )
+                ),
+            ),
+        )
+    )
+    live_archive = exists(
+        select(PrintArchive.id).where(PrintArchive.printer_id == printer_id, PrintArchive.status == "printing")
+    ).correlate(None)
+    rows = await db.execute(
+        select(PrintArchive.id, PrintArchive.recovery_identity).where(
+            PrintArchive.id.in_({entry[0] for entry in registrations.values()}),
+            PrintArchive.printer_id == printer_id,
+            PrintArchive.status == "failed",
+            PrintArchive.failure_reason == DISPATCH_NO_ACKNOWLEDGEMENT,
+            PrintArchive.completed_at.is_not(None),
+            PrintArchive.deleted_at.is_(None),
+            ~queue_busy,
+            ~live_archive,
+        )
+    )
+    archived = dict(rows.tuples().all())
+    if not archived:
+        return []
+    runtime = runtime_snapshot(printer_id)
+    if (
+        runtime["telemetry"] != {"fresh": True, "state": "IDLE"}
+        or runtime["current"] is not None
+        or runtime["admission"] is not None
+        or runtime["resolution"]
+        or runtime["pending_terminal"]
+        or runtime["finishing"]
+        or any(runtime["owners"][key] is not False for key in ("dispatch_in_flight", "dispatch_work"))
+    ):
+        return []
+    generation = printer_manager.current_client_generation(printer_id)
+    if generation is None:
+        return []
+    current = expected_print_file_registrations(printer_id)
+    return [
+        {"archive_id": archive_id, "filename": filename, "revision": f"{identity}:{registered_at.hex()}:{generation}"}
+        for filename, (archive_id, registered_at, identity) in current.items()
+        if archived.get(archive_id) == identity
+        and registrations.get(filename) == (archive_id, registered_at, identity)
+        and file_refusal(printer_id, filename) == EXPECTED_PRINT
+    ]
+
+
+async def release_file_reservation(db: AsyncSession, printer_id: int, archive_id: int, revision: str) -> bool:
+    from backend.app.main import withdraw_expected_print
+
+    # The last runtime check and withdrawal are on the same event-loop turn.
+    for reservation in await releasable_file_reservations(db, printer_id):
+        if reservation["archive_id"] == archive_id and reservation["revision"] == revision:
+            withdraw_expected_print(
+                printer_id,
+                reservation["filename"],
+                expected_archive_id=archive_id,
+                reason="stale file reservation released by operator",
+            )
+            return True
+    return False
 
 
 def wide_refusal(printer_id: int) -> str | None:

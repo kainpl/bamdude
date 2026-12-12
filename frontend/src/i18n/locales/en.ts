@@ -6254,6 +6254,12 @@ export default {
   },
 
   printerFiles: {
+    reservation: {
+      held: 'An unconfirmed print is holding {{filename}}.',
+      release: 'Release file reservation',
+      confirm: 'Confirm that {{printer}} is idle. This releases the stale reservation for {{filename}}. The file stays on the printer, and you can retry the job from the queue.',
+      released: 'File reservation released. You can retry the job from the queue.',
+    },
     title: 'File Manager',
     storageUsed: 'Used:',
     storageFree: 'Free:',

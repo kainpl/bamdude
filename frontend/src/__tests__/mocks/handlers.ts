@@ -355,6 +355,8 @@ export const handlers = [
     });
   }),
 
+  http.get('/api/v1/printers/:id/files/reservations', () => HttpResponse.json({ reservations: [] })),
+
   http.get('/api/v1/auth/me', () => {
     return HttpResponse.json({
       id: 1,

@@ -42,6 +42,7 @@ import { Modal } from './Modal';
 import { ModelViewer } from './ModelViewer';
 import { GcodePreview } from './GcodePreview';
 import type { PlateMetadata } from '../types/plates';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatFileSize } from '../utils/file';
 import { deletePrinterFilesOneByOne } from '../utils/printerFileBulkDelete';
@@ -322,6 +323,38 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
   const importHeadingId = useId();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
+  const { hasAllPermissions } = useAuth();
+  const canReleaseReservation = hasAllPermissions('printers:files', 'queue:update_all');
+  const reservationKey = ['printer-file-reservations', printerId];
+  const reservations = useQuery({
+    queryKey: reservationKey,
+    queryFn: () => api.getPrinterFileReservations(printerId),
+    enabled: canReleaseReservation,
+    retry: false,
+    refetchInterval: 10_000,
+  });
+  const [reservationToRelease, setReservationToRelease] = useState<{
+    printerId: number;
+    archive_id: number;
+    filename: string;
+    revision: string;
+  } | null>(null);
+  const releaseReservation = useMutation({
+    mutationFn: (reservation: NonNullable<typeof reservationToRelease>) =>
+      api.releasePrinterFileReservation(reservation.printerId, reservation.archive_id, reservation.revision),
+    onSuccess: (_result, reservation) => {
+      queryClient.setQueryData<Awaited<ReturnType<typeof api.getPrinterFileReservations>>>(
+        ['printer-file-reservations', reservation.printerId],
+        (data) => data && { reservations: data.reservations.filter((row) => row.revision !== reservation.revision) },
+      );
+      showToast(t('printerFiles.reservation.released'), 'success');
+    },
+    onError: (error: Error) => showToast(error.message, 'error'),
+    onSettled: (_result, _error, reservation) => {
+      setReservationToRelease(null);
+      void queryClient.invalidateQueries({ queryKey: ['printer-file-reservations', reservation.printerId] });
+    },
+  });
   const [currentPath, setCurrentPath] = useState('/');
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
@@ -874,6 +907,16 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
 
         {/* File list */}
         <div className="flex-1 overflow-y-auto p-2 min-h-0">
+            {canReleaseReservation && reservations.isSuccess && reservations.data.reservations.map((reservation) => (
+              <div key={reservation.revision} className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 px-3 py-2">
+                <p className="min-w-0 flex-1 break-all text-sm text-amber-700 dark:text-amber-300">
+                  {t('printerFiles.reservation.held', { filename: reservation.filename })}
+                </p>
+                <Button size="sm" variant="secondary" onClick={() => setReservationToRelease({ printerId, ...reservation })}>
+                  {t('printerFiles.reservation.release')}
+                </Button>
+              </div>
+            ))}
             {/* Still spinning while the storage is being resolved: the files
                 query is disabled until then, so `isLoading` alone would leave a
                 blank panel where the operator expects something to happen. */}
@@ -1080,6 +1123,18 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
           onCancelDownload={() => {
             void download.cancel().finally(onClose);
           }}
+        />
+      )}
+
+      {canReleaseReservation && reservationToRelease?.printerId === printerId && (
+        <ConfirmModal
+          title={t('printerFiles.reservation.release')}
+          message={t('printerFiles.reservation.confirm', { filename: reservationToRelease.filename, printer: printerName })}
+          confirmText={t('printerFiles.reservation.release')}
+          variant="warning"
+          isLoading={releaseReservation.isPending}
+          onConfirm={() => releaseReservation.mutate(reservationToRelease)}
+          onCancel={() => setReservationToRelease(null)}
         />
       )}
 

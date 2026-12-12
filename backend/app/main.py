@@ -1037,7 +1037,7 @@ _expected_print_creators: dict[tuple[int, str], int] = {}
 _EXPECTED_PRINT_TTL_SECONDS: int = 2 * 60 * 60  # 2 hours
 
 # Registration timestamps used for TTL eviction: {(printer_id, filename): monotonic_time}
-_expected_print_registered_at: dict[tuple[int, str], float] = {}
+_expected_print_registered_at: dict[tuple[int, str], tuple[float, str | None]] = {}
 
 # Cleanup loop interval
 _EXPECTED_PRINT_CLEANUP_INTERVAL: int = 15 * 60  # 15 minutes
@@ -1797,13 +1797,37 @@ def register_expected_print(
     # Record registration time for TTL-based eviction
     _registered_at = time.monotonic()
     for name in names:
-        _expected_print_registered_at[(printer_id, name)] = _registered_at
+        _expected_print_registered_at[(printer_id, name)] = (_registered_at, archive_identity)
     logging.getLogger(__name__).info(
         f"Registered expected print: printer={printer_id}, file={filename}, archive={archive_id}, ams_mapping={ams_mapping}"
     )
 
 
-def withdraw_expected_print(printer_id: int, filename: str, expected_archive_id: int | None = None) -> None:
+def expected_print_file_registrations(printer_id: int) -> dict[str, tuple[int, float, str]]:
+    """Identify complete file reservations backed by an immutable execution archive."""
+    candidates = {}
+    for (pid, name), archive_id in _expected_prints.items():
+        if pid != printer_id or not name.endswith(".3mf"):
+            continue
+        registration = _expected_print_registered_at.get((pid, name))
+        if registration is None or registration[1] is None:
+            continue
+        if all(
+            _expected_prints.get((pid, alias)) == archive_id
+            and _expected_print_registered_at.get((pid, alias)) == registration
+            for alias in _expected_print_names(name)
+        ):
+            candidates[name] = (archive_id, registration[0], registration[1])
+    return candidates
+
+
+def withdraw_expected_print(
+    printer_id: int,
+    filename: str,
+    expected_archive_id: int | None = None,
+    *,
+    reason: str = "command never sent",
+) -> None:
     """Undo a registration whose print command never went out (upstream #2702 follow-up).
 
     ``register_expected_print`` runs *before* the print command — it has to, so
@@ -1844,10 +1868,11 @@ def withdraw_expected_print(printer_id: int, filename: str, expected_archive_id:
 
     if archive_ids:
         logging.getLogger(__name__).info(
-            "Withdrew expected print: printer=%s, file=%s, archive=%s (command never sent)",
+            "Withdrew expected print: printer=%s, file=%s, archive=%s (%s)",
             printer_id,
             filename,
             ", ".join(str(a) for a in sorted(archive_ids)),
+            reason,
         )
 
 
@@ -12868,7 +12893,7 @@ def _evict_stale_expected_prints() -> None:
     # Use monotonic time so the TTL is unaffected by system clock adjustments
     # (e.g. NTP sync, DST changes).
     cutoff = time.monotonic() - _EXPECTED_PRINT_TTL_SECONDS
-    stale_keys = [k for k, t in _expected_print_registered_at.items() if t < cutoff]
+    stale_keys = [k for k, (registered_at, _) in _expected_print_registered_at.items() if registered_at < cutoff]
     if not stale_keys:
         return
 

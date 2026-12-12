@@ -13056,6 +13056,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ accept_partial: acceptPartial }),
     }),
+  getPrinterFileReservations: (printerId: number) =>
+    request<{ reservations: Array<{ archive_id: number; filename: string; revision: string }> }>(
+      `/printers/${printerId}/files/reservations`,
+    ),
+  releasePrinterFileReservation: (printerId: number, archiveId: number, revision: string) =>
+    request<{ released: boolean }>(`/printers/${printerId}/files/reservations/release`, {
+      method: 'POST',
+      body: JSON.stringify({ archive_id: archiveId, revision }),
+    }),
   deletePrinterFile: (printerId: number, path: string, storage?: PrinterStorage) =>
     request<{ status: string; path: string }>(
       `/printers/${printerId}/files?path=${encodeURIComponent(path)}${storageParam(storage)}`,

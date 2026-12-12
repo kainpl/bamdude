@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { render, findByHint, getByHint, queryByHint } from '../utils';
 import { FileManagerModal } from '../../components/FileManagerModal';
 import { http, HttpResponse } from 'msw';
@@ -83,6 +83,35 @@ describe('FileManagerModal', () => {
         return HttpResponse.json({ success: true });
       })
     );
+  });
+
+  it('offers a file reservation release only while the server reports it, and confirms the addressed action', async () => {
+    const reservation = { archive_id: 43, filename: 'benchy.3mf', revision: 'first-registration' };
+    let reservations = [reservation];
+    const release = vi.fn();
+    server.use(
+      http.get('/api/v1/printers/1/files/reservations', () => HttpResponse.json({ reservations })),
+      http.post('/api/v1/printers/1/files/reservations/release', async ({ request }) => {
+        release(await request.json());
+        reservations = [];
+        return HttpResponse.json({ released: true });
+      }),
+    );
+    render(<FileManagerModal printerId={1} printerName="X1 Carbon" onClose={mockOnClose} />);
+
+    const unlock = await screen.findByRole('button', { name: 'Release file reservation' });
+    fireEvent.click(unlock);
+    const dialog = await screen.findByRole('dialog', { name: 'Release file reservation' });
+    expect(within(dialog).getByText(/benchy\.3mf/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(release).not.toHaveBeenCalled();
+
+    fireEvent.click(unlock);
+    const confirmation = await screen.findByRole('dialog', { name: 'Release file reservation' });
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Release file reservation' }));
+    await waitFor(() => expect(release).toHaveBeenCalledWith({ archive_id: 43, revision: 'first-registration' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Release file reservation' })).not.toBeInTheDocument());
+    expect(screen.getByText('benchy.3mf')).toBeInTheDocument();
   });
 
   describe('rendering', () => {

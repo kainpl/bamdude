@@ -29,6 +29,8 @@
 
 ### Fixed
 
+- **Release a file held by an unconfirmed print.** The printer's file manager offers a release when an idle printer still has a reservation from a failed start that it never confirmed. After confirming, the operator can retry from the queue without restarting BamDude.
+
 - **«Continue submission» says why it sent nothing.** When an order plan's submission stopped part-way – a file changed, a printer was gone – pressing **Continue submission** later tried again and, refused again, showed no reason. The reason now appears in a notice and under the pending submission.
 - **A printer card keeps one name for the print it runs.** The name on the Printers page switched back and forth between the name of the file the printer was sent and the print's name in the archive. Now the card always shows the archive's name. A person allowed to see only their own archive entries no longer gets the file name of someone else's print through the printer's status.
 - **A queued plate shows its own filament.** In a project with several plates, every queued plate showed the material and colour of the first plate: plates printing grey and white each carried plate 1's black dot. A queue row now takes them from the plate it prints, as it already took its time and weight, and a multi-colour plate shows every colour. A running print on the Queue page keeps one name, the name of its archive entry: it no longer switches back and forth to the name of the file the printer was sent. While the print is still being sent, the row no longer shows the name of the last job that printer ran.

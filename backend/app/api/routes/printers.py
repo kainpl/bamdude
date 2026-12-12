@@ -47,6 +47,7 @@ from backend.app.schemas.printer import (
     BackupCompatibilityApplyRequest,
     DiagnosticRequest,
     FilaSwitchResponse,
+    FileReservationRelease,
     HmsActionBody,
     HmsMuteBody,
     ModelCompatibilityResponse,
@@ -3176,6 +3177,37 @@ async def import_printer_files_to_library(
             skipped.append({"path": path, "reason": "import_error", "detail": str(e)})
 
     return {"imported": imported, "skipped": skipped}
+
+
+@router.get("/{printer_id}/files/reservations")
+async def printer_file_reservations(
+    printer_id: int,
+    _=RequirePermission(Permission.PRINTERS_FILES, Permission.QUEUE_UPDATE_ALL),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend.app.services.printer_file_guard import releasable_file_reservations
+
+    return {"reservations": await releasable_file_reservations(db, printer_id)}
+
+
+@router.post("/{printer_id}/files/reservations/release")
+async def release_printer_file_reservation(
+    printer_id: int,
+    data: FileReservationRelease,
+    _=RequirePermission(Permission.PRINTERS_FILES, Permission.QUEUE_UPDATE_ALL),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend.app.services.printer_file_guard import release_file_reservation
+
+    if not await release_file_reservation(db, printer_id, data.archive_id, data.revision):
+        raise HTTPException(
+            409,
+            {
+                "error": "file_reservation_changed",
+                "message": "The file reservation changed or the printer is no longer idle. Refresh and try again.",
+            },
+        )
+    return {"released": True}
 
 
 @router.delete("/{printer_id}/files")

@@ -1035,3 +1035,8 @@ class WaitingPrintOut(BaseModel):
     # A calibration print's run (``archive_listing``): the gate is answered «plate clear» only — no
     # defects form, no Repeat, no archive link.
     calibration: bool = False
+
+
+class FileReservationRelease(BaseModel):
+    archive_id: int = Field(gt=0, le=2_147_483_647)
+    revision: str = Field(min_length=1, max_length=128)
