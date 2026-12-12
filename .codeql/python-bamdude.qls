@@ -87,3 +87,43 @@
 # code (flatted/python/flatted.py), outside our control.
 - exclude:
     id: py/catch-base-exception
+
+# Incomplete URL substring sanitization (8): test assertions that a
+# mocked HTTP client, a log line or an error message named the right
+# host or that a model provider's host allowlist holds its CDN, and
+# bambu_cloud.py looking for Cloudflare's challenge page in a response
+# body. None of them decides where a request goes. The filter covers
+# every file, so a production host check written as a substring test
+# is not reported either. Same exclusion as .codeql/codeql-config.yml (CI).
+- exclude:
+    id: py/incomplete-url-substring-sanitization
+
+# ── Style rules ───────────────────────────────────────────────
+# Only this local suite runs them (python-security-and-quality); CI
+# runs the default security suite and never reports them. Mostly in
+# tests, none of them a bug, and they bury the findings worth reading.
+
+# Empty except: best-effort cleanup and teardown paths.
+- exclude:
+    id: py/empty-except
+
+# Unused import: mostly side-effect imports in tests
+# (`import backend.app.models` to register the ORM tables).
+- exclude:
+    id: py/unused-import
+
+# Side effect in assert: tests asserting on a call's result, which
+# is the point of the test; tests never run with -O.
+- exclude:
+    id: py/side-effect-in-assert
+
+# Import and import from, repeated import: function-level imports
+# that avoid import cycles and keep startup light.
+- exclude:
+    id: py/import-and-import-from
+- exclude:
+    id: py/repeated-import
+
+# Unnecessary lambda: mostly monkeypatch stand-ins in tests.
+- exclude:
+    id: py/unnecessary-lambda

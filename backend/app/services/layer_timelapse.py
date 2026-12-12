@@ -980,14 +980,19 @@ def sweep_orphaned_frames(max_age_hours: float | None = None) -> int:
         if not _is_real_directory(printer_dir):
             continue
         try:
-            for entry in os.scandir(printer_dir):
-                match = _OUTPUT_NAME.fullmatch(entry.name)
-                if match and match.group(1) not in live and entry.is_file(follow_symlinks=False):
-                    with contextlib.suppress(OSError):
-                        os.unlink(entry.path)
+            with os.scandir(printer_dir) as entries:
+                for entry in entries:
+                    match = _OUTPUT_NAME.fullmatch(entry.name)
+                    if match and match.group(1) not in live and entry.is_file(follow_symlinks=False):
+                        with contextlib.suppress(OSError):
+                            os.unlink(entry.path)
             # Drop the per-printer directory once its last session is gone, so a
             # printer that never films again stops leaving an empty shell behind.
-            if not any(os.scandir(printer_dir)):
+            # The listing is closed before the rmdir: one left to the collector
+            # holds the directory open (on Windows, a handle on it).
+            with os.scandir(printer_dir) as remaining:
+                empty = next(remaining, None) is None
+            if empty:
                 printer_dir.rmdir()
         except OSError:
             continue

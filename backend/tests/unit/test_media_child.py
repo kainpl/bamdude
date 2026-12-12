@@ -43,6 +43,24 @@ async def test_a_child_that_ends_well_gives_its_output():
     assert media_child.live() == 0
 
 
+async def test_a_reaped_child_leaves_no_open_pipe(monkeypatch):
+    """The watcher closes the child's stdout and stderr once both are drained, not the collector."""
+    spawned: list[subprocess.Popen] = []
+    real_popen = subprocess.Popen
+
+    def popen(*args, **kwargs):
+        process = real_popen(*args, **kwargs)
+        spawned.append(process)
+        return process
+
+    monkeypatch.setattr(media_child.subprocess, "Popen", popen)
+    for kwargs in ({"stdout_limit": 1024}, {"on_line": lambda _line: None}):
+        result = await media_child.run(_python("print('x')"), name="t", hard_seconds=30, **kwargs)
+        assert result.ok
+    assert len(spawned) == 2
+    assert all(p.stdout.closed and p.stderr.closed for p in spawned)
+
+
 async def test_stdout_is_kept_only_up_to_the_limit():
     result = await media_child.run(
         _python("import sys; sys.stdout.write('x' * 500000)"), name="t", hard_seconds=30, stdout_limit=1000

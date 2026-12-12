@@ -280,7 +280,9 @@ def _handshake(port: int, *, force_tls13: bool) -> None:
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3 if force_tls13 else ssl.TLSVersion.TLSv1_2
     raw = socket.create_connection(("127.0.0.1", port), 5)
     try:
-        ctx.wrap_socket(raw, server_hostname="printer").do_handshake()
+        # wrap_socket takes over raw's descriptor: the TLS socket is the one to close.
+        with ctx.wrap_socket(raw, server_hostname="printer") as tls:
+            tls.do_handshake()
     finally:
         raw.close()
 
@@ -293,8 +295,8 @@ def test_a_cleartext_banner_is_what_produces_wrong_version_number():
     ctx.verify_mode = ssl.CERT_NONE
     raw = socket.create_connection(("127.0.0.1", port), 5)
     try:
-        with pytest.raises(ssl.SSLError) as caught:
-            ctx.wrap_socket(raw, server_hostname="printer").do_handshake()
+        with pytest.raises(ssl.SSLError) as caught, ctx.wrap_socket(raw, server_hostname="printer") as tls:
+            tls.do_handshake()
     finally:
         raw.close()
     assert caught.value.reason == "WRONG_VERSION_NUMBER"

@@ -40,7 +40,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import subprocess  # nosec B404 — the argv is built by our own callers from validated values, never a shell
+import subprocess  # nosec B404  # the argv is built by our own callers from validated values, never a shell
 import threading
 import time
 import uuid
@@ -120,7 +120,7 @@ class _Watcher:
     def _run(self) -> None:
         try:
             try:
-                process = subprocess.Popen(  # nosec B603 — argv list, no shell
+                process = subprocess.Popen(  # nosec B603  # argv list, no shell
                     self.argv,
                     cwd=self.cwd,
                     stdin=subprocess.DEVNULL,
@@ -141,6 +141,10 @@ class _Watcher:
             self._read_stdout(process)
             self.returncode = process.wait()
             errors.join()
+            # Both readers are done: the pipes close here, not in the collector (a ResourceWarning each).
+            for stream in (process.stdout, process.stderr):
+                with contextlib.suppress(OSError):
+                    stream.close()
         finally:
             with _live_lock:
                 _live.discard(self)

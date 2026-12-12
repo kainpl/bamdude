@@ -173,8 +173,12 @@ def test_the_owners_npm_is_asked_before_anything_changes(tmp_path, owner_npm, ro
         [
             f'sudo() {{ shift 3; [[ "$1" == npm ]] && return {owner_npm}; "$@"; }}',
             "npm() { return 0; }" if root_npm else "unset -f npm 2>/dev/null; PATH=/nonexistent",
+            # The owner's Node is a release on the floor: its own gate is test_update_script_node_version.py.
+            "node() { printf 'v22.22.0\\n'; }",
             f"FRONTEND_DIR='{frontend.as_posix()}' INSTALL_OWNER=bamdude FRONTEND_BUILD=0",
+            "REQUIRED_NODE_MAJOR=22 REQUIRED_NODE_MINOR=22",
             _lifted("as_owner"),
+            _lifted("check_owner_node_version"),
             _lifted("check_owner_can_build"),
             'check_owner_can_build; echo "BUILD=$FRONTEND_BUILD"',
         ]
