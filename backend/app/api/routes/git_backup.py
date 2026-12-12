@@ -629,5 +629,5 @@ async def restore_backup(
             ),
         )
     except VPDrainRefused as exc:
-        raise HTTPException(409, str(exc)) from exc
+        raise HTTPException(409, exc.sentence) from exc
     return GitRestoreResponse(**restore_result)

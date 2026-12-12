@@ -12,15 +12,21 @@ VP_DRAIN_MESSAGE = (
     "then retry in this process. Restart after restoring, or to abandon this attempt."
 )
 VP_RESTART_MESSAGE = "Virtual printer cleanup could not be confirmed. Restart BamDude before restoring."
+# What a drain refusal says, by whether only accepted uploads are still finishing
+# (``scripts/api_error_catalog.py`` reads the sentences here: FORWARDED_MESSAGE_MAPS).
+VP_DRAIN_MESSAGES = {True: VP_DRAIN_MESSAGE, False: VP_RESTART_MESSAGE}
 
 
 class VPDrainRefused(RuntimeError):
-    def __init__(self, reason="pending"):
-        from backend.app.i18n.api_errors import current_language, translate_sentence
+    """``str()`` is the system language's (a Git restore stores it in its log, read by everyone);
+    ``sentence`` is the English a route raises, said in the reader's language at the boundary."""
 
-        super().__init__(
-            translate_sentence(VP_DRAIN_MESSAGE if reason == "pending" else VP_RESTART_MESSAGE, current_language())
-        )
+    def __init__(self, reason="pending"):
+        from backend.app.i18n import current_language
+        from backend.app.i18n.api_errors import translate_sentence
+
+        self.sentence = VP_DRAIN_MESSAGES[reason == "pending"]
+        super().__init__(translate_sentence(self.sentence, current_language()))
         self.reason = reason
 
 
@@ -58,9 +64,10 @@ def restore_required() -> bool:
 
 
 def drain_warning(outcome, *, git=False):
-    from backend.app.i18n.api_errors import current_language, translate_sentence
+    """Part of a restore's answer, read by the person who restored: in their language."""
+    from backend.app.i18n.api_errors import refusal_language, translate_sentence
 
-    lang = current_language()
+    lang = refusal_language()
     messages = []
     cuts = sum(outcome["proxy_connections_cut"].values())
     leases = outcome["camera_leases_released"]

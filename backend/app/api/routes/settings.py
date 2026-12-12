@@ -1840,7 +1840,7 @@ async def _restore_backup(
                 try:
                     vp_drain = await virtual_printer_manager.drain_for_restore()
                 except VPDrainRefused as exc:
-                    raise HTTPException(409, str(exc)) from exc
+                    raise HTTPException(409, exc.sentence) from exc
                 if not await spoolman_delete_runtime.quiesce_for_restore():
                     raise HTTPException(409, "Spoolman delete or charge work has not stopped; restart before restoring")
                 if not await auto_queue_return_runtime.quiesce_for_restore():
@@ -2013,14 +2013,14 @@ async def _restore_backup(
                 raise HTTPException(503, "Restore finalization is pending; restart BamDude before resuming work")
             await mcp_runtime.reload(after_restore=True)
             logger.info("Restore complete - restart required")
-            from backend.app.i18n.api_errors import current_language, translate_sentence
+            from backend.app.i18n.api_errors import refusal_language, translate_sentence
 
             return {
                 "success": True,
                 "message": (
                     translate_sentence(
                         "Backup restored successfully. Please restart BamDude for changes to take effect.",
-                        current_language(),
+                        refusal_language(),
                     )
                     + " "
                     + drain_warning(vp_drain)

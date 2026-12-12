@@ -67,8 +67,7 @@ from backend.app.core.auth import (
 from backend.app.core.config import settings
 from backend.app.core.permissions import Permission
 from backend.app.core.printer_scope import Scope, in_request_scope, request_printer_scope, user_scope
-from backend.app.i18n import current_language
-from backend.app.i18n.api_errors import translate_detail
+from backend.app.i18n.api_errors import refusal_language, translate_detail
 from backend.app.services import media_downloads
 from backend.app.services.live_authority import LiveDescriptor, live_authority
 from backend.app.services.live_media import OwnedMediaResponse, WholeFileResponse
@@ -99,12 +98,13 @@ def install(app) -> None:
     """Answer a failed native download with ``download-failed.txt``.
 
     The browser is saving a file: JSON would land on disk under the archive's
-    name. The sentence is the refusal's own, in the system language; it names
-    no path and no credential.
+    name. The sentence is the refusal's own, in the reader's language — the
+    system's, since a browser's own download names none; it names no path and
+    no credential.
     """
 
     async def handler(_request: Request, exc: NativeDownloadFailure):
-        detail = translate_detail(exc.detail, current_language())
+        detail = translate_detail(exc.detail, refusal_language())
         if isinstance(detail, dict):
             detail = detail.get("message")
         text = detail if isinstance(detail, str) else "The download could not be started."

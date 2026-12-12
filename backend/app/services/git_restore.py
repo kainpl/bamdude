@@ -1301,12 +1301,12 @@ class GitRestoreService:
                         log.error_message = "Some items could not be restored – see the restore result for detail"
                     await db.commit()
 
-                    from backend.app.i18n.api_errors import current_language, translate_sentence
+                    from backend.app.i18n.api_errors import refusal_language, translate_sentence
 
                     return {
                         "success": True,
                         "message": (
-                            translate_sentence("Restored {} item(s) from {}", current_language()).format(
+                            translate_sentence("Restored {} item(s) from {}", refusal_language()).format(
                                 total_restored, resolved[:7]
                             )
                             + " "

@@ -8,8 +8,7 @@ from pydantic import BaseModel
 
 from backend.app.core.auth import RequireAdmin, RequirePermission
 from backend.app.core.permissions import Permission
-from backend.app.i18n import current_language
-from backend.app.i18n.api_errors import translate_sentence
+from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.user import User
 from backend.app.services.local_backup import folder_work, local_backup_service
 
@@ -18,12 +17,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/local-backup", tags=["local-backup"])
 
 
-def _in_the_system_language(failure: dict | None) -> dict | None:
+def _in_the_readers_language(failure: dict | None) -> dict | None:
     """A backup failure as the card shows it: its ``detail`` — an error's own text — is translated when it is one of
     our sentences (the strict copy's, say); an OS error's text goes out as it is. At the boundary, like a refusal."""
     if not failure or not failure.get("detail"):
         return failure
-    return {**failure, "detail": translate_sentence(failure["detail"], current_language())}
+    return {**failure, "detail": translate_sentence(failure["detail"], refusal_language())}
 
 
 async def _backup_file(path_setting: str, filename: str):
@@ -62,7 +61,7 @@ async def get_status(
         }
     return {
         **status,
-        "last_failure": _in_the_system_language(status.get("last_failure")),
+        "last_failure": _in_the_readers_language(status.get("last_failure")),
         "enabled": settings["enabled"],
         "schedule": settings["schedule"],
         "time": settings["time"],
@@ -103,7 +102,7 @@ async def trigger_backup(
     """Trigger a local backup immediately."""
     result = await local_backup_service.run_backup()
     if "failure" in result:
-        result = {**result, "failure": _in_the_system_language(result["failure"])}
+        result = {**result, "failure": _in_the_readers_language(result["failure"])}
     return result
 
 

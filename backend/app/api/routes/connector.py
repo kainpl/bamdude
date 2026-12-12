@@ -29,8 +29,7 @@ from backend.app.core.auth import (
 from backend.app.core.config import APP_VERSION
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
-from backend.app.i18n import current_language
-from backend.app.i18n.api_errors import translate_sentence
+from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.settings import Settings
 from backend.app.schemas import connector as protocol
 from backend.app.services import connector_submissions as submissions
@@ -136,7 +135,7 @@ async def _require_enabled(db: AsyncSession) -> None:
 
 
 def _answer(result: protocol.SubmissionResult, status: int, *, observations: dict | None = None) -> JSONResponse:
-    lang = current_language()
+    lang = refusal_language()
     body = result.model_dump(mode="json")
     for entry in body["entries"]:
         if entry.get("error"):

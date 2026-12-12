@@ -154,6 +154,8 @@ FORWARDED_MESSAGE_MAPS = frozenset(
         "VERSION_MESSAGES",
         # Moving a file's waiting work to a new version (api/routes/version_migration.refusal).
         "VERSION_MIGRATION_MESSAGES",
+        # A restore refused while the virtual printers drain (services/virtual_printer/lifecycle.VPDrainRefused).
+        "VP_DRAIN_MESSAGES",
     }
 )
 

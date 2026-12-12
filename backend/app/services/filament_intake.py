@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy import inspect as sa_inspect, select
 
 from backend.app.core.config import settings
-from backend.app.i18n import current_language, t
+from backend.app.i18n.filament_routing import routing_language, sentence as routing_sentence
 from backend.app.models.archive import PrintArchive
 from backend.app.models.library import LibraryFile
 from backend.app.models.queue_source import FORMAT_GCODE, QueueSource
@@ -102,35 +102,13 @@ def resolve_source_path(
 
 
 def routing_detail(code: str, **params) -> dict:
-    """The sentence an operator reads, plus the facts behind it when there are any.
+    """A routing refusal: its code, the facts behind it and the sentence an operator reads.
 
-    The facts ride as a SEPARATE sentence rather than as placeholders inside the
-    44 existing ones: every caller that refuses without them keeps working, and
-    a code whose message has no ``{}`` can be raised from anywhere as before.
+    The sentence is the system language's, or the reader's inside
+    ``i18n.filament_routing.speaking``; a refusal is said again in the request's
+    language at the API boundary from its code and facts (``filament_routing.restate``).
     """
-    lang = current_language()
-    message = t(lang, "filament_routing", code, **params)
-    if params.get("wanted"):
-        if params.get("loaded"):
-            detail = "detail.wanted_and_loaded"
-        elif "loaded" in params:
-            # Known to be empty — not the same as not asked. A grouped refusal
-            # (one line for a whole printer model) passes no ``loaded`` at all,
-            # because the trays it would name belong to one printer of many.
-            detail = "detail.wanted_nothing_loaded"
-        else:
-            detail = "detail.wanted_only"
-        message = f"{message} {t(lang, 'filament_routing', detail, **params)}"
-    if params.get("print_tools"):
-        # A direct rack's PrintTools the refusal is about (manual feed, a detached
-        # tool) — a sentence of its own, so a caller without them reads no hole.
-        message = f"{message} {t(lang, 'filament_routing', 'detail.print_tools', print_tools=params['print_tools'])}"
-    # N52: the filaments a refusal of the author's filament scope is about, each its own sentence.
-    if params.get("filament"):
-        message = f"{message} {t(lang, 'filament_routing', 'detail.filament', filament=params['filament'])}"
-    if params.get("blocked"):
-        message = f"{message} {t(lang, 'filament_routing', 'detail.blocked', blocked=params['blocked'])}"
-    return {"code": code, "params": params, "message": message}
+    return {"code": code, "params": params, "message": routing_sentence(code, params, routing_language())}
 
 
 def ensure_job_allowed(filament_scope, requirements, policy) -> None:

@@ -14573,13 +14573,10 @@ async def safe_validation_error_handler(request, exc):
 
 @app.exception_handler(FarmStartupRefused)
 async def farm_startup_refused_handler(request, exc):
-    from fastapi.responses import JSONResponse
-
+    from backend.app.i18n.api_errors import json_error
     from backend.app.services.filament_intake import routing_detail
 
-    return JSONResponse(
-        status_code=503 if exc.reason == "storage_unavailable" else 409, content={"detail": routing_detail(exc.reason)}
-    )
+    return json_error(503 if exc.reason == "storage_unavailable" else 409, routing_detail(exc.reason))
 
 
 @app.exception_handler(ForecastSourceUnavailable)

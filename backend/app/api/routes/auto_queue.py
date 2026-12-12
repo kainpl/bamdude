@@ -35,6 +35,8 @@ from backend.app.api.routes._workshop_rights import ensure_may_file_future
 from backend.app.core.auth import RequestCredentials, RequirePermission, request_credentials
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.i18n.api_errors import refusal_language
+from backend.app.i18n.filament_routing import speaking
 from backend.app.models.archive import PrintArchive
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.print_queue import PrintQueueItem
@@ -94,14 +96,17 @@ async def preview_routing(
     from backend.app.core.filament_scope import writer_filament_scope
     from backend.app.core.printer_scope import request_printer_scope
 
-    return await routing_preview(
-        db,
-        data,
-        user,
-        printer_scope=request_printer_scope(request),
-        # N52 §6.5: and judges its filaments by the asker's scope, as the doors will.
-        filament_scope=await writer_filament_scope(db, await creds.capture(), user),
-    )
+    filament_scope = await writer_filament_scope(db, await creds.capture(), user)
+    # Read by the asker alone: in their language, as a refusal at the door will be.
+    with speaking(refusal_language()):
+        return await routing_preview(
+            db,
+            data,
+            user,
+            printer_scope=request_printer_scope(request),
+            # N52 §6.5: and judges its filaments by the asker's scope, as the doors will.
+            filament_scope=filament_scope,
+        )
 
 
 @router.post("/printer-routing-preview")
@@ -115,9 +120,9 @@ async def preview_printer_routing(
     # is checked by the service; no queue-create permission or write is needed.
     from backend.app.core.filament_scope import writer_filament_scope
 
-    return await printer_routing_preview(
-        db, data, user, filament_scope=await writer_filament_scope(db, await creds.capture(), user)
-    )
+    filament_scope = await writer_filament_scope(db, await creds.capture(), user)
+    with speaking(refusal_language()):
+        return await printer_routing_preview(db, data, user, filament_scope=filament_scope)
 
 
 def auto_queue_item_load_options() -> tuple:

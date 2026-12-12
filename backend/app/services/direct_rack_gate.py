@@ -35,7 +35,7 @@ def refusal_for(code: str) -> HTTPException:
     """The 409 for a direct rack's routing reason, worded from the routing catalogue."""
     from backend.app.services.filament_intake import routing_detail
 
-    return HTTPException(409, {"error": code, "message": routing_detail(code)["message"]})
+    return HTTPException(409, {"error": code, **routing_detail(code)})
 
 
 def is_rack_slot(layout: TrayLayout, ams_id: int, tray_id: int | None = None) -> bool:

@@ -546,3 +546,73 @@ class TestTheDialog:
         assert target.get("filament_refusal") is None
         assert (target["status"], target["reason"]["code"]) == ("incompatible", "source_not_allowed")
         assert target["blocked_sources"] == [254]
+
+
+# --------------------------------------------------------------------------- #
+# The reader's language (owner, 2026-12-12)
+# --------------------------------------------------------------------------- #
+
+
+@asynccontextmanager
+async def _system_language(db: AsyncSession, lang: str):
+    """The system language, in the database and the warm cache alike (a request may refresh the cache)."""
+    from backend.app.i18n import set_language_cache
+    from backend.app.models.settings import Settings
+
+    row = await db.scalar(select(Settings).where(Settings.key == "language"))
+    previous = row.value if row else None
+    if row:
+        row.value = lang
+    else:
+        db.add(Settings(key="language", value=lang))
+    await db.commit()
+    set_language_cache(lang)
+    try:
+        yield
+    finally:
+        row = await db.scalar(select(Settings).where(Settings.key == "language"))
+        if previous is None:
+            await db.delete(row)
+        else:
+            row.value = previous
+        await db.commit()
+        set_language_cache(previous or "en")
+
+
+class TestTheReadersLanguage:
+    """A refusal and the dialog's preview are in the language the person chose in BamDude, else the system's."""
+
+    async def test_a_refusal_and_the_preview_follow_the_persons_choice(self, committing_client, farm):
+        from backend.app.i18n.filament_routing import sentence
+
+        uk = {**farm.bob, "X-BamDude-Language": "uk"}
+        refused = _refusal(
+            await committing_client.post("/api/v1/auto-queue/", json={"library_file_id": farm.source_id}, headers=uk)
+        )
+        assert refused["message"] == sentence("filament_not_allowed", refused["params"], "uk")
+        assert refused["message"] != sentence("filament_not_allowed", refused["params"], "en")
+        targets = {"library_file_id": farm.source_id, "targets": [{"printer_id": farm.printer_id, "plate_id": 15}]}
+        preview = await committing_client.post("/api/v1/auto-queue/printer-routing-preview", json=targets, headers=uk)
+        shown = preview.json()["targets"][0]["filament_refusal"]
+        assert shown["message"] == sentence("filament_not_allowed", shown["params"], "uk")
+        plates = await committing_client.post(
+            "/api/v1/auto-queue/routing-preview",
+            json={"library_file_id": farm.source_id, "plate_ids": [15]},
+            headers=uk,
+        )
+        shown = plates.json()["plates"][0]["filament_refusal"]
+        assert shown["message"] == sentence("filament_not_allowed", shown["params"], "uk")
+
+    async def test_english_chosen_on_a_ukrainian_system_and_no_choice_at_all(self, committing_client, farm, db_session):
+        from backend.app.i18n.filament_routing import sentence
+
+        body = {"queue_id": farm.queue_id, "library_file_id": farm.source_id}
+        async with _system_language(db_session, "uk"):
+            chosen = _refusal(
+                await committing_client.post(
+                    "/api/v1/queue/", json=body, headers={**farm.bob, "X-BamDude-Language": "en"}
+                )
+            )
+            assert chosen["message"] == sentence("filament_not_allowed", chosen["params"], "en")
+            system = _refusal(await committing_client.post("/api/v1/queue/", json=body, headers=farm.bob))
+            assert system["message"] == sentence("filament_not_allowed", system["params"], "uk")

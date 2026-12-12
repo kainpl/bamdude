@@ -34,8 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.auth import RequireAnyPermission, RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
-from backend.app.i18n import current_language
-from backend.app.i18n.api_errors import translate_sentence
+from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.label_template import LabelSheet, LabelTemplate
 from backend.app.models.spool import Spool
 from backend.app.models.user import User
@@ -311,7 +310,7 @@ async def check_sheet(
     somebody typing. Translated here because it is not a refusal — nothing
     passes through the boundary that translates those.
     """
-    lang = current_language()
+    lang = refusal_language()
     return LabelSheetCheck(
         problems=[translate_sentence(problem, lang) for problem in draft_sheet_problems(body.model_dump())]
     )

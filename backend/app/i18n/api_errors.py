@@ -7,11 +7,16 @@ system it read as a strip of English in the middle of the user's own language.
 
 Translation happens *here*, in the exception handler, gettext-style: the English
 sentence is the key, ``data/api_errors_uk.json`` carries the Ukrainian, and the
-raise sites never change. When the system language is English nothing is
-touched; when a sentence is missing from the catalog it goes out in English —
+raise sites never change. An English reader gets the sentence as it was raised;
+when a sentence is missing from the catalog it goes out in English —
 never as a bare key. An f-string is a template with ``{}`` where the value goes
 (``"Printer {} not found"``), matched back against the formatted sentence with a
 regex; the Ukrainian side may reorder the values with ``{0}``/``{1}``.
+
+The one family not raised in English is routing (``{"code", "params",
+"message"}`` from ``filament_intake.routing_detail``, whose sentences live in the
+``filament_routing`` catalogue): it is said again from its code and facts in the
+reader's language, English included (``i18n/filament_routing.restate``).
 
 The language is the one BamDude's own interface names for the request, else the
 **system** language (``settings.language`` via the warm ``current_language()``
@@ -19,8 +24,10 @@ cache). A person may choose an interface language of their own in a browser;
 the interface then sends it as ``X-BamDude-Language`` on its API calls, and only
 then (``refusal_language``). A language with no catalog is ignored. Never
 ``Accept-Language``: a third-party client on a Ukrainian server therefore gets
-Ukrainian, exactly as it already gets Ukrainian notifications. Notifications,
-Telegram and everything else the server writes stay in the system language.
+Ukrainian, exactly as it already gets Ukrainian notifications. Any other sentence
+answered to one request — a preview, a job's failure, a restore's outcome — takes
+the same language (``refusal_language``); notifications, Telegram and everything
+the server stores for everyone stay in the system language.
 
 ⚠️ A handful of sentences are *read by the frontend*, not shown: the auth
 refresh logic in ``api/client.ts`` decides "refresh or log out" by the 401 text.
@@ -50,7 +57,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from backend.app.i18n import DATA_DIR, FALLBACK_LANG, current_language
+from backend.app.i18n import DATA_DIR, FALLBACK_LANG, current_language, filament_routing
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +153,11 @@ def requested_language(raw: str | None) -> str | None:
 
 
 def refusal_language() -> str:
-    """The language this request's refusal is answered in: the interface's own choice, else the system's."""
+    """The language this request is answered in: the interface's own choice, else the system's.
+
+    A refusal, and any other sentence only the requester reads (a preview, a job's
+    failure, a restore's outcome). Outside a request it is the system language.
+    """
     return _request_language.get() or current_language()
 
 
@@ -172,9 +183,17 @@ def translate_sentence(text: str, lang: str) -> str:
 
 
 def translate_detail(detail: Any, lang: str) -> Any:
-    """A ``detail`` of any shape: a sentence is translated, a dict's ``message`` is, anything else passes through."""
+    """A ``detail`` of any shape: a sentence is translated, a dict's ``message`` is, anything else passes through.
+
+    A routing refusal (``{"code", "params", "message"}`` with a routing code) is said
+    again from its code and facts instead: its message was built in the system
+    language where it was raised, and no catalogue maps that back (``filament_routing``).
+    """
     if isinstance(detail, str):
         return translate_sentence(detail, lang)
+    restated = filament_routing.restate(detail, lang)
+    if restated is not None:
+        return restated
     if isinstance(detail, dict) and isinstance(detail.get("message"), str):
         return {**detail, "message": translate_sentence(detail["message"], lang)}
     return detail
@@ -192,11 +211,10 @@ def json_error(status_code: int, detail: Any) -> JSONResponse:
 
 
 async def _handle(request: Request, exc: StarletteHTTPException) -> Response:
-    lang = refusal_language()
-    if lang != FALLBACK_LANG:
-        translated = translate_detail(exc.detail, lang)
-        if translated is not exc.detail:
-            exc = StarletteHTTPException(status_code=exc.status_code, detail=translated, headers=exc.headers)
+    # English too: a routing refusal's message is the system language's until it is said again here.
+    translated = translate_detail(exc.detail, refusal_language())
+    if translated is not exc.detail:
+        exc = StarletteHTTPException(status_code=exc.status_code, detail=translated, headers=exc.headers)
     return await http_exception_handler(request, exc)
 
 
