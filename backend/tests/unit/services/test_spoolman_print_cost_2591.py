@@ -192,22 +192,33 @@ class TestTheArchiveLearnsWhatWasCharged:
         assert archive.cost is None
 
     @pytest.mark.asyncio
-    async def test_a_failed_print_is_weighed_and_priced_at_what_it_used(self, db_session):
+    async def test_a_failed_print_is_priced_at_what_it_used(self, db_session):
+        """The stopped print arrives weighed (``printed_weight``: 40 g); its spool's price prices it."""
         await _rate(db_session, "25")
         charges = _PrintCost()
         charges.add(40.0, _spool(41, price=40.0), "Partial slot 1")
-        archive = await _apply(db_session, await _archive(db_session, grams=100.0, cost=2.5), charges, "failed")
+        archive = await _apply(db_session, await _archive(db_session, grams=40.0, cost=1.0), charges, "failed")
         assert archive.filament_used_grams == pytest.approx(40.0)
         assert archive.cost == pytest.approx(1.6)
 
     @pytest.mark.asyncio
-    async def test_a_failed_print_with_no_prices_keeps_the_rate_it_was_costed_at(self, db_session):
-        """Nothing priced, fewer grams: the recorded cost priced the estimate at
-        whatever rate archive.py chose, so it scales with the weight."""
+    async def test_a_charge_never_moves_the_print_s_own_weight(self, db_session):
+        """60 g printed; only one slot's 40 g had a Spoolman spool. The other 20 g went
+        through the nozzle all the same: the weight stands, and the farm rate prices them."""
+        await _rate(db_session, "25")
+        charges = _PrintCost()
+        charges.add(40.0, _spool(41, price=40.0), "Partial slot 1")
+        archive = await _apply(db_session, await _archive(db_session, grams=60.0, cost=1.5), charges, "failed")
+        assert archive.filament_used_grams == pytest.approx(60.0)
+        assert archive.cost == pytest.approx(2.1)
+
+    @pytest.mark.asyncio
+    async def test_a_failed_print_with_no_prices_keeps_its_cost(self, db_session):
+        """Nothing priced and the weight unchanged: the cost ``printed_weight`` scaled stands."""
         await _rate(db_session, "25")
         charges = _PrintCost()
         charges.add(40.0, _spool(41), "Partial slot 1")
-        archive = await _apply(db_session, await _archive(db_session, grams=100.0, cost=3.0), charges, "failed")
+        archive = await _apply(db_session, await _archive(db_session, grams=40.0, cost=1.2), charges, "failed")
         assert archive.filament_used_grams == pytest.approx(40.0)
         assert archive.cost == pytest.approx(1.2)
 

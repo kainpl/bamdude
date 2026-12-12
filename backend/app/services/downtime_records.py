@@ -505,9 +505,9 @@ async def complete_tasks(
     )
     closed = record.ended_at is not None
     hours = record.hours_at_end if closed else None
-    # A record closed before the counters had a snapshot (NULL) resets to them as they are now.
-    prints = record.prints_at_end if closed else None
-    grams = record.grams_at_end if closed else None
+    # A record closed before the counters existed has no snapshot (NULL): they stood at 0 then.
+    prints = (record.prints_at_end or 0) if closed else None
+    grams = (record.grams_at_end or 0.0) if closed else None
     at = record.ended_at if closed else None
     return [
         await record_reset(

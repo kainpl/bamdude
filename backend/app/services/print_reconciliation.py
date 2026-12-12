@@ -568,11 +568,13 @@ async def _reconcile_complete_archive(
                 logger.exception("reconcile: usage booking failed for archive %s", analysis_archive_id)
             # The print's filament is booked: its grams and the print go to the printer's maintenance
             # counters (N47). The archive's mark leaves a print its live end already counted alone. A
-            # failed or cancelled print closed unseen adds nothing: no booking measured its grams.
+            # failed or cancelled print closed unseen adds nothing: its weight is the plate's estimate.
             try:
                 from backend.app.services import printer_counters
 
-                # A savepoint: the mark and the counters are written together or not at all.
+                # A savepoint: the mark and the counters are written together or not at all. The writer
+                # touches no ORM instance, so a rollback here expires nothing this close reads next; a
+                # print it could not count is taken in by the next connect's sweep (count_missed_prints).
                 async with db.begin_nested():
                     await printer_counters.count_finished_print(db, analysis_archive_id, printer_id=analysis_printer_id)
             except Exception:
@@ -1610,6 +1612,15 @@ async def _sweep_printer_prints(
 
     if not record_lives():
         return
+
+    # A print whose end a previous process did not finish handling -- it stopped between the
+    # archive's status and the count, or the count failed -- reaches the printer's counters here (N47).
+    try:
+        from backend.app.services import printer_counters
+
+        await printer_counters.count_missed_prints(printer_id, ended_before=printer_counters.process_started_at())
+    except Exception:  # noqa: BLE001 — the connect path survives it; the next connect looks again
+        logger.exception("reconcile: missed prints not counted for printer %d", printer_id)
 
     # Energy for a print that ended while we were down. Spawned rather than
     # awaited, and only after the commit: the reading is a live round-trip to

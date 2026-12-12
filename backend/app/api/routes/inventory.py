@@ -3799,25 +3799,22 @@ async def get_all_usage_history(
 
 
 async def _return_usage_weight(db: AsyncSession, spool: "Spool | None", rows: list) -> None:
-    """Hand the weight recorded by ``rows`` back to the spool and their archives.
+    """Hand the weight recorded by ``rows`` back to their spool.
 
     Both delete paths (per-row and clear-all) funnel through here so they behave
-    identically. Deleting usage history means "this consumption no longer
-    counts", so:
+    identically. Deleting usage history means "this consumption no longer counts
+    against the spool": ``spool.weight_used`` drops by the rows' total (clamped at
+    0; the filament becomes available again, remaining weight goes up) and the
+    "total consumed" baseline is pulled down to stay <= the counter.
 
-    * ``spool.weight_used`` drops by the rows' total (clamped at 0; the filament
-      becomes available again, remaining weight goes up) and the "total consumed"
-      baseline is pulled down to stay <= the counter.
-    * each linked ``PrintArchive.filament_used_grams`` drops only by the row's
-      actual print contribution (clamped at 0). Runout tails and AMS-sync
-      corrections are lifetime drift, never part of that archive's grams.
-      An ordinary row still subtracts only its own share of a multi-spool print.
+    The print's archive keeps its weight: it is the print's own, never the
+    inventory's (owner 2026-12-12) -- the filament went through the nozzle
+    whichever spool the history charged it to.
 
     Caller is responsible for deleting the rows and committing.
     """
     if not rows:
         return
-    from backend.app.models.archive import PrintArchive
 
     total = sum((r.weight_used or 0) for r in rows)
     if spool is not None:
@@ -3828,15 +3825,6 @@ async def _return_usage_weight(db: AsyncSession, spool: "Spool | None", rows: li
         # line again. Re-arm the warning (m117) rather than leave it latched on
         # a figure that is no longer true; the next print re-decides.
         spool.low_stock_notified = False
-
-    per_archive: dict[int, float] = {}
-    for r in rows:
-        if r.archive_id and r.archive_weight_used:
-            per_archive[r.archive_id] = per_archive.get(r.archive_id, 0.0) + r.archive_weight_used
-    for archive_id, used in per_archive.items():
-        archive = (await db.execute(select(PrintArchive).where(PrintArchive.id == archive_id))).scalar_one_or_none()
-        if archive is not None and archive.filament_used_grams is not None:
-            archive.filament_used_grams = max(0.0, round(archive.filament_used_grams - used, 1))
 
 
 @router.delete("/spools/{spool_id}/usage", response_model=SpoolResponse)

@@ -203,9 +203,17 @@ class PrintArchive(Base):
     # never 0. Written only by ``services/wear_cost.py``; never recomputed.
     wear_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
     wear_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
-    # This print is in its printer's print and filament counters (m294): set once, with the
-    # counters, by ``services/printer_counters.py`` -- a repeated end counts nothing twice.
+    # This print's end is in its printer's print and filament counters (m294): set once by
+    # ``services/printer_counters.py`` -- a repeated end counts nothing twice. Archives finished
+    # before the counters existed carry it too, with nothing added.
     printer_counted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    # The grams this print added to its printer's filament counter (m294); a later change of the
+    # print's weight moves the counter by the difference (``printer_counters.follow_weight``).
+    # NULL = it added none: not counted yet, finished before the counters, or a stop nobody measured.
+    printer_counted_grams: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # How far a print that stopped got, in percent, from its end (m295, ``printed_weight``): a 3MF
+    # that lands after the end weighs the print by it. NULL = not stopped, or unknown.
+    stopped_progress: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     # Swap mode compatibility (processed for plate swapper)
     swap_compatible: Mapped[bool] = mapped_column(Boolean, default=False)

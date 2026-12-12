@@ -762,22 +762,20 @@ def _to_epoch_seconds(value: datetime | None) -> float | None:
     return dt.timestamp()
 
 
-def actual_filament_grams(status: str, tracked_grams: float, estimate: float | None) -> float:
-    """Filament weight to store on the archive for a finished print.
+def actual_filament_grams(tracked_grams: float, estimate: float | None) -> float:
+    """Filament weight to store on the archive after an inventory writer's booking.
 
-    At archive creation ``filament_used_grams`` holds the full slicer estimate.
-    For a partial / failed print only a fraction was extruded, so the estimate
-    over-counts — stats would then disagree with inventory (which was deducted by
-    the *actual* tracked usage). When usage was tracked, substitute the actually
-    consumed weight; otherwise (completed, or a failure we couldn't measure) keep
-    the estimate, which equals actual at 100%.
+    The archive's weight is the print's own, never the inventory's (owner 2026-12-12): a completed
+    print's slicer estimate, a stopped one's weight up to where it stopped
+    (``printed_weight.settle_stopped_print``, written before the booking). It stands whatever the
+    spools were charged -- a slot with no spool in the inventory printed all the same.
 
-    A print whose 3MF never arrived has no estimate at all; then the tracked
-    weight is the only one there is, whatever the status (audit D6).
+    A print whose 3MF never arrived has no file figure at all; then the tracked weight is the only
+    one there is, whatever the status (audit D6).
     """
-    if tracked_grams > 0 and (status != "completed" or not estimate):
-        return round(tracked_grams, 1)
-    return estimate or 0.0
+    if estimate:
+        return estimate
+    return round(tracked_grams, 1) if tracked_grams > 0 else 0.0
 
 
 # Same default the Inventory page uses when the global setting is unset, so a
@@ -2224,14 +2222,11 @@ async def _on_print_complete(
             await _lock_usage_archive(db, archive_id, expected_identity)
             total_cost = sum(r.get("cost", 0) or 0 for r in results)
             tracked_grams = sum(r.get("weight_used", 0) or 0 for r in results)
-            # Effective weight = estimate for completed prints, actual tracked
-            # weight for partial / failed prints (see actual_filament_grams). Both
-            # the untracked-cost calc and the persisted weight use it so stats and
-            # cost agree with inventory. For a completed multi-color print where
-            # some AMS trays aren't mapped to inventory spools, effective ==
-            # estimate so untracked filament (#1344) is still costed at the default
-            # rate; for a failure effective == tracked so no phantom untracked cost.
-            effective_grams = actual_filament_grams(status, tracked_grams, archive.filament_used_grams)
+            # Effective weight = the print's own (see actual_filament_grams): the
+            # estimate of a completed print, a stopped one's weight up to where it
+            # stopped. The filament no inventory spool was charged for (#1344) is
+            # costed at the default rate, completed or not.
+            effective_grams = actual_filament_grams(tracked_grams, archive.filament_used_grams)
             untracked_grams = max(0.0, effective_grams - tracked_grams)
             if untracked_grams > 0 and default_filament_cost > 0:
                 total_cost += (untracked_grams / 1000.0) * default_filament_cost

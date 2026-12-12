@@ -181,6 +181,196 @@ async def test_a_print_the_reconcile_closes_failed_adds_nothing(db_session, prin
     assert (counted.print_count, counted.filament_grams_total) == (0, 0.0)
 
 
+@pytest.mark.parametrize("where", ["after_its_flush", "in_the_printers_update"])
+async def test_a_failing_count_never_stops_the_reconcile(db_session, printer_factory, where):
+    """Review r1 F1: the writer touches no ORM instance, so a count rolled back to its savepoint
+    expires nothing the close reads next; the print is taken in by the missed-print sweep."""
+    from backend.app.services.print_reconciliation import _reconcile_complete_archive
+
+    printer = await printer_factory()
+    archive = await _orphan(db_session, printer.id)
+    printer_id, archive_id = printer.id, archive.id
+
+    with pytest.MonkeyPatch.context() as failing:
+        if where == "after_its_flush":
+
+            def boom(*args, **kwargs):
+                raise RuntimeError("counter failed")
+
+            failing.setattr(printer_counters.logger, "info", boom)
+        else:
+            real_execute = db_session.execute
+
+            async def failing_execute(statement, *args, **kwargs):
+                if getattr(getattr(statement, "table", None), "name", None) == "printers":
+                    raise RuntimeError("printers update failed")
+                return await real_execute(statement, *args, **kwargs)
+
+            failing.setattr(db_session, "execute", failing_execute)
+
+        with patch("backend.app.services.usage_tracker.on_print_complete", new_callable=AsyncMock):
+            outcome = await _reconcile_complete_archive(db_session, archive, status="completed", uncertain=False)
+        await db_session.commit()
+
+    assert outcome == archive_id
+    closed = await _archive(db_session, archive_id)
+    assert (closed.status, closed.printer_counted) == ("completed", False)
+    assert closed.extra_data.get("recovered_by_startup_sweep") is True
+    counted = await _printer(db_session, printer_id)
+    assert (counted.print_count, counted.filament_grams_total) == (0, 0.0)
+
+    taken = await printer_counters.count_missed_prints(printer_id, ended_before=datetime.now(timezone.utc))
+    assert taken == 1
+    counted = await _printer(db_session, printer_id)
+    assert (counted.print_count, counted.filament_grams_total) == (1, pytest.approx(40.0))
+
+
+# ---------------------------------------------------------------- a print whose end was not handled
+
+EARLIER = datetime(2026, 12, 10, 8, 0)
+STARTED = datetime(2026, 12, 12, 9, 0, tzinfo=timezone.utc)
+LATER = datetime(2026, 12, 12, 10, 0)
+
+
+async def test_a_completed_print_left_uncounted_is_counted_at_the_next_connect(
+    db_session, printer_factory, archive_factory
+):
+    """Review r1 F2: the process stopped between the archive's status and the count."""
+    printer = await printer_factory()
+    archive = await archive_factory(printer.id, status="completed", filament_used_grams=33.0, completed_at=EARLIER)
+
+    assert await printer_counters.count_missed_prints(printer.id, ended_before=STARTED) == 1
+    assert await printer_counters.count_missed_prints(printer.id, ended_before=STARTED) == 0
+
+    counted = await _printer(db_session, printer.id)
+    assert (counted.print_count, counted.filament_grams_total) == (1, pytest.approx(33.0))
+    marked = await _archive(db_session, archive.id)
+    assert (marked.printer_counted, marked.printer_counted_grams) == (True, pytest.approx(33.0))
+
+
+async def test_a_stop_left_uncounted_is_passed_over(db_session, printer_factory, archive_factory):
+    """Nothing says whether its weight was settled: it adds nothing, and is not looked at again."""
+    printer = await printer_factory()
+    archive = await archive_factory(printer.id, status="failed", filament_used_grams=300.0, completed_at=EARLIER)
+
+    assert await printer_counters.count_missed_prints(printer.id, ended_before=STARTED) == 1
+
+    counted = await _printer(db_session, printer.id)
+    assert (counted.print_count, counted.filament_grams_total) == (0, 0.0)
+    marked = await _archive(db_session, archive.id)
+    assert (marked.printer_counted, marked.printer_counted_grams) == (True, None)
+
+
+async def test_a_print_this_process_ended_is_left_to_its_live_end(db_session, printer_factory, archive_factory):
+    printer = await printer_factory()
+    after = await archive_factory(printer.id, status="completed", completed_at=LATER)
+    unknown = await archive_factory(printer.id, status="completed", completed_at=None)
+    running = await archive_factory(printer.id, status="printing", completed_at=EARLIER)
+
+    assert await printer_counters.count_missed_prints(printer.id, ended_before=STARTED) == 0
+    for archive in (after, unknown, running):
+        assert (await _archive(db_session, archive.id)).printer_counted is False
+
+
+async def test_m294_marks_every_finished_archive_as_before_the_counters(
+    db_session, test_engine, printer_factory, archive_factory
+):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from backend.app.migrations import m294_printer_print_counters as m294
+
+    printer = await printer_factory()
+    finished = [
+        await archive_factory(printer.id, status=status, completed_at=EARLIER)
+        for status in ("completed", "failed", "cancelled")
+    ]
+    running = await archive_factory(printer.id, status="printing")
+
+    await m294.seed(async_sessionmaker(test_engine, expire_on_commit=False))
+
+    for archive in finished:
+        marked = await _archive(db_session, archive.id)
+        assert (marked.printer_counted, marked.printer_counted_grams) == (True, None)
+    assert (await _archive(db_session, running.id)).printer_counted is False
+    # Nothing predating the counters is counted later.
+    assert await printer_counters.count_missed_prints(printer.id, ended_before=STARTED) == 0
+    counted = await _printer(db_session, printer.id)
+    assert (counted.print_count, counted.filament_grams_total) == (0, 0.0)
+
+
+# ---------------------------------------------------------------- a counted print's weight changes
+
+
+async def _counted(db, printer_id: int, grams: float) -> PrintArchive:
+    archive = PrintArchive(
+        printer_id=printer_id,
+        filename="job.gcode.3mf",
+        print_name="Job",
+        file_path="",
+        file_size=0,
+        status="completed",
+        filament_used_grams=grams,
+    )
+    db.add(archive)
+    await db.commit()
+    await printer_counters.count_finished_print(db, archive.id, printer_id=printer_id)
+    await db.commit()
+    return archive
+
+
+async def test_a_counted_print_whose_weight_changes_moves_its_printer_by_the_difference(db_session, printer_factory):
+    """Review r1 F3: counted at 0 g for want of its 3MF, the file lands with 120 g."""
+    printer = await printer_factory(filament_grams_total=500.0)
+    archive = await _counted(db_session, printer.id, 0.0)
+
+    await printer_counters.follow_weight(db_session, archive.id, 120.0)
+    await db_session.commit()
+    counted = await _printer(db_session, printer.id)
+    assert (counted.print_count, counted.filament_grams_total) == (1, pytest.approx(620.0))
+
+    await printer_counters.follow_weight(db_session, archive.id, 100.0)  # a person corrects it
+    await db_session.commit()
+    assert (await _printer(db_session, printer.id)).filament_grams_total == pytest.approx(600.0)
+    assert (await _archive(db_session, archive.id)).printer_counted_grams == pytest.approx(100.0)
+
+
+async def test_the_total_never_goes_below_zero(db_session, printer_factory):
+    printer = await printer_factory()
+    archive = await _counted(db_session, printer.id, 80.0)
+    printer_row = await _printer(db_session, printer.id)
+    printer_row.filament_grams_total = 30.0  # older than this print's 80 g, say
+    await db_session.commit()
+
+    await printer_counters.follow_weight(db_session, archive.id, 0.0)
+    await db_session.commit()
+
+    assert (await _printer(db_session, printer.id)).filament_grams_total == 0.0
+
+
+async def test_a_print_that_added_nothing_follows_nothing(db_session, printer_factory, archive_factory):
+    printer = await printer_factory()
+    uncounted = await archive_factory(printer.id, status="completed", filament_used_grams=10.0)
+    passed = await archive_factory(printer.id, status="failed", filament_used_grams=10.0)
+    await printer_counters.pass_over_print(db_session, passed.id, printer_id=printer.id)
+    await db_session.commit()
+
+    for archive in (uncounted, passed):
+        await printer_counters.follow_weight(db_session, archive.id, 90.0)
+    await db_session.commit()
+
+    assert (await _printer(db_session, printer.id)).filament_grams_total == 0.0
+
+
+async def test_a_person_correcting_a_counted_prints_weight_moves_the_counter(async_client, db_session, printer_factory):
+    printer = await printer_factory()
+    archive = await _counted(db_session, printer.id, 50.0)
+
+    response = await async_client.patch(f"/api/v1/archives/{archive.id}", json={"filament_used_grams": 65.5})
+    assert response.status_code == 200, response.text
+
+    assert (await _printer(db_session, printer.id)).filament_grams_total == pytest.approx(65.5)
+
+
 # ---------------------------------------------------------------- the reset
 
 
@@ -254,8 +444,9 @@ async def test_a_task_done_in_a_closed_record_resets_to_the_counters_at_its_end(
     assert (item.last_performed_prints, item.last_performed_grams) == (5, pytest.approx(450.0))
 
 
-async def test_a_record_closed_without_a_snapshot_resets_to_the_counters_now(db_session, printer_factory):
-    """A record closed before the upgrade has no counters at its end: its tasks take them as they are."""
+async def test_a_record_closed_without_a_snapshot_resets_to_zero(db_session, printer_factory):
+    """A record closed before the upgrade has no counters at its end: they stood at 0 then, and a task
+    done in it forgives none of the prints since (review r1 F7)."""
     await _extended_maintenance_on(db_session)
     printer = await printer_factory(print_count=3, filament_grams_total=300.0)
     item = await _task(db_session, printer.id)
@@ -268,7 +459,7 @@ async def test_a_record_closed_without_a_snapshot_resets_to_the_counters_now(db_
     await downtime_records.complete_tasks(db_session, record, [item.id], performer=NOBODY)
     await db_session.commit()
 
-    assert (item.last_performed_prints, item.last_performed_grams) == (9, pytest.approx(900.0))
+    assert (item.last_performed_prints, item.last_performed_grams) == (0, 0.0)
 
 
 # ---------------------------------------------------------------- the status

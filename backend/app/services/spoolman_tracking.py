@@ -2554,11 +2554,10 @@ async def _report_remain_delta_for_slots(
 async def _apply_spool_charges_to_archive(db, archive_id: int | None, charges: _PrintCost, *, status: str) -> None:
     """Tell the archive what its Spoolman charges weighed and were worth.
 
-    **Weight** follows the internal writer's rule (``actual_filament_grams``): a
-    failed print, or one with no slicer estimate (no 3MF), records what was
-    actually charged; a completed print keeps its estimate. The Spoolman writer
-    never did this — a no-3MF print stayed at 0 g, a failed one at the whole
-    estimate (audit D6).
+    **Weight** follows the internal writer's rule (``actual_filament_grams``): the
+    archive's weight is the print's own and stands (a stopped print's was written
+    before the booking, ``printed_weight``); only a print with no slicer estimate
+    (no 3MF) records what was charged -- it stayed at 0 g before (audit D6).
 
     **Cost** (upstream 39835437, #2591): the priced grams at their spools' own
     rates, plus the rest of the archive's weight at the farm rate — one priced
@@ -2583,7 +2582,7 @@ async def _apply_spool_charges_to_archive(db, archive_id: int | None, charges: _
         return
 
     before_grams = archive.filament_used_grams
-    effective = actual_filament_grams(status, charges.charged_grams, before_grams)
+    effective = actual_filament_grams(charges.charged_grams, before_grams)
     grams_changed = effective != (before_grams or 0)
     new_cost = archive.cost
 
@@ -2612,8 +2611,9 @@ async def _apply_spool_charges_to_archive(db, archive_id: int | None, charges: _
         return
 
     logger.info(
-        "[SPOOLMAN] Archive %s: %sg -> %sg, cost %s -> %s (%d slot(s) priced from Spoolman over %.2fg)",
+        "[SPOOLMAN] Archive %s (%s): %sg -> %sg, cost %s -> %s (%d slot(s) priced from Spoolman over %.2fg)",
         archive_id,
+        status,
         before_grams,
         effective,
         archive.cost,

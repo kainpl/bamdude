@@ -11157,6 +11157,30 @@ async def _on_print_complete_impl(
 
     log_timing("Free stock credit")
 
+    # How far the print got: the event's own figures (layer, layer count, progress), never the
+    # printer's state now. The print's weight and both inventory writers divide by them.
+    from backend.app.utils.tray_split import CompletionSnapshot
+
+    completion = CompletionSnapshot.from_event(data)
+
+    # A stopped print's weight is its own, from its file and where it stopped -- whether or not any
+    # spool is charged for it (owner 2026-12-12). Before the booking, so the inventory writers price
+    # their charges against it and never move it.
+    stopped_slot_grams: dict[int, float] | None = None
+    try:
+        from backend.app.services import printed_weight
+
+        stopped_slot_grams = await printed_weight.settle_stopped_print(
+            printer_manager,
+            printer_id,
+            archive_id,
+            status=data.get("status", "completed"),
+            completion=completion,
+            expected_identity=terminal_archive_identity,
+        )
+    except Exception as e:
+        logger.warning("Archive %s: the stopped print's weight was not settled: %s", archive_id, e)
+
     # Track filament consumption from AMS remain% deltas (skip if Spoolman handles usage)
     usage_results: list[dict] = []
     # Prefer ams_mapping captured from MQTT request topic (works for all print sources)
@@ -11206,10 +11230,7 @@ async def _on_print_complete_impl(
         logger.warning("Failed to clear persisted print session for printer %s: %s", printer_id, e)
 
     # Report filament usage to Spoolman if print completed successfully. Both writers divide by
-    # the event's own figures (layer, layer count, progress), never the printer's state now.
-    from backend.app.utils.tray_split import CompletionSnapshot
-
-    completion = CompletionSnapshot.from_event(data)
+    # the event's own figures (``completion`` above), never the printer's state now.
     if data.get("status") == "completed":
         try:
             await _report_spoolman_usage(printer_id, archive_id, completion=completion)
@@ -11648,19 +11669,28 @@ async def _on_print_complete_impl(
                             "created_by_id": archive.created_by_id,
                         }
 
-                        # Scale filament usage for partial prints
+                        # A stopped print's archive already holds its own weight (``printed_weight``):
+                        # never scaled a second time.
                         if print_status != "completed" and archive.filament_used_grams:
-                            progress = data.get("progress") or 0
-                            scale = max(0.0, min(progress / 100.0, 1.0))
-                            archive_data["actual_filament_grams"] = round(archive.filament_used_grams * scale, 1)
-                            archive_data["progress"] = progress
+                            archive_data["progress"] = data.get("progress") or 0
 
                         # Pass per-slot data from archive.extra_data
                         if archive.extra_data and archive.extra_data.get("filament_slots"):
                             slots = archive.extra_data["filament_slots"]
                             if print_status != "completed":
                                 scale = max(0.0, min((data.get("progress") or 0) / 100.0, 1.0))
-                                slots = [{**s, "used_g": round(s["used_g"] * scale, 1)} for s in slots]
+                                slots = [
+                                    {
+                                        **s,
+                                        "used_g": round(
+                                            stopped_slot_grams[s.get("slot_id")]
+                                            if stopped_slot_grams and s.get("slot_id") in stopped_slot_grams
+                                            else s["used_g"] * scale,
+                                            1,
+                                        ),
+                                    }
+                                    for s in slots
+                                ]
                             archive_data["filament_slots"] = slots
 
                         # Pass usage tracker results for AMS slot info in notifications

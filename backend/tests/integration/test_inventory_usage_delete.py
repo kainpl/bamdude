@@ -3,6 +3,9 @@
 Deleting a single ``spool_usage_history`` row subtracts its ``weight_used`` from
 ``spool.weight_used`` (clamped at 0), so the filament it recorded counts as
 unused again and remaining weight goes back up. Mismatched / missing ids 404.
+
+The print's archive keeps its weight: it is the print's own, never the
+inventory's (owner 2026-12-12).
 """
 
 import pytest
@@ -94,17 +97,19 @@ async def test_real_runout_tail_returns_spool_weight_without_subtracting_unrelat
     assert response.status_code == 200, response.text
     await db_session.refresh(archive)
     await db_session.refresh(spool)
-    assert archive.filament_used_grams == (90 if clear_all else 120)
+    assert archive.filament_used_grams == 120
     assert archive.cost == 12
     assert spool.weight_used == (370 if clear_all else 400)
     assert spool.weight_used_baseline <= spool.weight_used
     assert spool.low_stock_notified is False
     if not clear_all:
-        # The ordinary print still contributes exactly its own share.
+        # The ordinary print's row goes back to its spool; the print still weighed 120 g.
         response = await async_client.delete(f"/api/v1/inventory/spools/{spool.id}/usage/{normal.id}")
         assert response.status_code == 200, response.text
         await db_session.refresh(archive)
-        assert archive.filament_used_grams == 90
+        await db_session.refresh(spool)
+        assert archive.filament_used_grams == 120
+        assert spool.weight_used == 370
 
 
 @pytest.mark.asyncio
@@ -197,8 +202,8 @@ async def test_delete_usage_row_baseline_follows_down(async_client: AsyncClient,
 
 
 @pytest.mark.asyncio
-async def test_delete_usage_row_decrements_linked_archive(async_client: AsyncClient, db_session: AsyncSession):
-    # Single-colour print: one usage row ↔ one archive → archive lands at 0.
+async def test_delete_usage_row_keeps_the_archive_weight(async_client: AsyncClient, db_session: AsyncSession):
+    # The filament went through the nozzle whichever spool the history charged it to.
     archive = await _make_archive(db_session, grams=100.0)
     spool = await _make_spool(db_session, weight_used=100.0)
     row = await _add_usage(db_session, spool.id, 100.0, archive_id=archive.id)
@@ -207,16 +212,16 @@ async def test_delete_usage_row_decrements_linked_archive(async_client: AsyncCli
     assert resp.status_code == 200
 
     await db_session.refresh(archive)
-    assert archive.filament_used_grams == 0.0
+    assert archive.filament_used_grams == 100.0
 
 
 @pytest.mark.asyncio
-async def test_delete_one_row_of_multicolor_print_subtracts_only_its_share(
+async def test_delete_one_row_of_multicolor_print_keeps_the_archive_weight(
     async_client: AsyncClient, db_session: AsyncSession
 ):
     # Multi-colour print: two usage rows (different spools) share one archive
-    # (300g). Removing the 100g slot must leave the archive at 200g — matching
-    # the surviving 200g usage row — not zero it.
+    # (300g). Removing the 100g slot's row returns it to its spool; the print
+    # still weighed 300g.
     archive = await _make_archive(db_session, grams=300.0)
     spool_a = await _make_spool(db_session, weight_used=100.0)
     spool_b = await _make_spool(db_session, weight_used=200.0)
@@ -227,11 +232,13 @@ async def test_delete_one_row_of_multicolor_print_subtracts_only_its_share(
     assert resp.status_code == 200
 
     await db_session.refresh(archive)
-    assert archive.filament_used_grams == 200.0
+    await db_session.refresh(spool_a)
+    assert archive.filament_used_grams == 300.0
+    assert spool_a.weight_used == 0.0
 
 
 @pytest.mark.asyncio
-async def test_clear_all_returns_weight_and_decrements_archives(async_client: AsyncClient, db_session: AsyncSession):
+async def test_clear_all_returns_weight_and_keeps_the_archives(async_client: AsyncClient, db_session: AsyncSession):
     arch1 = await _make_archive(db_session, grams=80.0)
     arch2 = await _make_archive(db_session, grams=50.0)
     spool = await _make_spool(db_session, weight_used=130.0, weight_used_baseline=130.0)
@@ -244,11 +251,11 @@ async def test_clear_all_returns_weight_and_decrements_archives(async_client: As
     assert body["weight_used"] == 0.0  # 130 - (80 + 50)
     assert body["weight_used_baseline"] == 0.0  # baseline followed down
 
-    # Both linked archives drop by their respective shares.
+    # Both prints keep their own weight.
     await db_session.refresh(arch1)
     await db_session.refresh(arch2)
-    assert arch1.filament_used_grams == 0.0
-    assert arch2.filament_used_grams == 0.0
+    assert arch1.filament_used_grams == 80.0
+    assert arch2.filament_used_grams == 50.0
 
     # History is empty afterwards.
     rows = (

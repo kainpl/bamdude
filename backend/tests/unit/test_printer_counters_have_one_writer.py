@@ -1,22 +1,49 @@
 """A printer's print and filament counters have one writer (``services/printer_counters.py``, N47).
 
 ``Printer.print_count`` / ``Printer.filament_grams_total`` and the archive's ``printer_counted`` mark
-are written together, once per print, by ``count_finished_print``: the mark makes a second end of the
-same print count nothing. A door that wrote a counter itself would count a print twice or not at all,
-and one that set the mark alone would leave a print out of the counters for good.
+and ``printer_counted_grams`` are written only there: ``count_finished_print`` once per print,
+``follow_weight`` when a counted print's weight changes, ``pass_over_print`` for a stop nobody
+measured. The mark makes a second end of the same print count nothing. A door that wrote a counter
+itself would count a print twice or not at all, and one that set or reset the mark alone would leave
+a print out of the counters for good, or count it again.
+
+Every write shape is looked at, whatever the variable is called: an assignment, ``setattr``, a keyword
+(``.values(f=…)``, a constructor), a dict handed to a statement (``.values({…})``, ``**{…}``, executemany
+parameters), and SQL text. A route that sets whatever its body carries is covered by its schema: no
+create or update schema carries them. ``print_count`` is also a library file's own count
+(``LibraryFile.print_count``, its reprints): only its own writers, by name, may write that name.
 """
 
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app"
 WRITER = APP / "services" / "printer_counters.py"
-FIELDS = {"print_count", "filament_grams_total", "printer_counted"}
-# ``print_count`` is also a library file's own count (``LibraryFile.print_count``, its reprints): that
-# name is the printer's only where the write names a printer.
-SHARED = {"print_count"}
+FIELDS = {"print_count", "filament_grams_total", "printer_counted", "printer_counted_grams"}
+# The library file's count, by the functions that write it: its reprints, and a list's response row.
+LIBRARY_COUNT = "print_count"
+LIBRARY_WRITERS = {
+    ("main.py", "_bump_library_file_usage"),
+    ("services/library_usage.py", "_increment_locked"),
+    ("api/routes/library.py", "list_files"),
+}
+# Calls whose dict arguments are written.
+STATEMENT_CALLS = {
+    "values",
+    "execute",
+    "executemany",
+    "exec_driver_sql",
+    "update",
+    "insert",
+    "bulk_update_mappings",
+    "bulk_insert_mappings",
+}
+SQL_CALLS = {"text", "execute", "exec_driver_sql", "executemany"}
+SQL_WRITE = re.compile(r"^\s*(update|insert|replace)\b", re.IGNORECASE)
+SCHEMAS = APP / "schemas"
 # The two ends of a print that hand it to the writer.
 CALLERS = {
     APP / "main.py": "printer_counters.count_finished_print(",
@@ -24,32 +51,80 @@ CALLERS = {
 }
 
 
-def _ours(field: str, written_on: ast.AST) -> bool:
-    return field not in SHARED or "printer" in ast.unparse(written_on).lower()
+def _key_name(key: ast.AST | None) -> str | None:
+    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+        return key.value
+    if isinstance(key, ast.Attribute):
+        return key.attr
+    return None
 
 
-def _offences(path: Path) -> list[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    where = path.relative_to(APP)
-    found = []
+def _dict_fields(node: ast.AST) -> set[str]:
+    """The field names a dict literal (or a list or tuple of them) keys."""
+    if isinstance(node, ast.Dict):
+        return {name for name in map(_key_name, node.keys) if name in FIELDS}
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return set().union(*(_dict_fields(element) for element in node.elts))
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "dict":
+        return {keyword.arg for keyword in node.keywords if keyword.arg in FIELDS}
+    return set()
+
+
+def _call_name(call: ast.Call) -> str | None:
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    return None
+
+
+def _writes(tree: ast.AST) -> list[tuple[int, str, str]]:
+    """Every write of a counter field in ``tree``: (line, field, how)."""
+    found: list[tuple[int, str, str]] = []
     for node in ast.walk(tree):
-        targets = []
+        targets: list[ast.AST] = []
         if isinstance(node, ast.Assign):
             targets = node.targets
         elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
             targets = [node.target]
         for target in targets:
             for part in target.elts if isinstance(target, ast.Tuple) else [target]:
-                if isinstance(part, ast.Attribute) and part.attr in FIELDS and _ours(part.attr, part.value):
-                    found.append(f"{where}:{node.lineno} assigns .{part.attr}")
-        if isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Name) and node.func.id == "setattr":
-                if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and node.args[1].value in FIELDS:
-                    found.append(f"{where}:{node.lineno} setattr {node.args[1].value}")
-            for keyword in node.keywords:
-                if keyword.arg in FIELDS and _ours(keyword.arg, node.func):
-                    found.append(f"{where}:{node.lineno} passes {keyword.arg}=")
+                if isinstance(part, ast.Attribute) and part.attr in FIELDS:
+                    found.append((node.lineno, part.attr, "assigns"))
+                if isinstance(part, ast.Subscript) and _key_name(part.slice) in FIELDS:
+                    found.append((node.lineno, _key_name(part.slice), "assigns a key"))
+        if not isinstance(node, ast.Call):
+            continue
+        name = _call_name(node)
+        if name == "setattr" and len(node.args) >= 2 and _key_name(node.args[1]) in FIELDS:
+            found.append((node.lineno, _key_name(node.args[1]), "setattr"))
+        for keyword in node.keywords:
+            if keyword.arg in FIELDS:
+                found.append((node.lineno, keyword.arg, "passes"))
+            elif keyword.arg is None and name in STATEMENT_CALLS:
+                found += [(node.lineno, field, "passes **") for field in _dict_fields(keyword.value)]
+        if name in STATEMENT_CALLS:
+            for arg in node.args:
+                found += [(node.lineno, field, "hands a dict") for field in _dict_fields(arg)]
+        if name in SQL_CALLS:
+            for arg in node.args:
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and SQL_WRITE.match(arg.value):
+                    found += [(node.lineno, field, "SQL") for field in FIELDS if field in arg.value.lower()]
     return found
+
+
+def _offences(path: Path, root: Path = APP) -> list[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    where = path.relative_to(root).as_posix()
+    library_lines: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and (where, node.name) in LIBRARY_WRITERS:
+            library_lines |= {line for line, field, _ in _writes(node) if field == LIBRARY_COUNT}
+    return [
+        f"{where}:{line} {how} {field}"
+        for line, field, how in _writes(tree)
+        if not (field == LIBRARY_COUNT and line in library_lines)
+    ]
 
 
 def test_the_writer_exists():
@@ -66,8 +141,56 @@ def test_nothing_else_writes_the_counters_or_the_mark():
 
 
 def test_the_writer_writes_the_mark_and_the_counters():
-    passed = {line.rsplit(" ", 1)[-1].rstrip("=") for line in _offences(WRITER) if " passes " in line}
+    passed = {line.rsplit(" ", 1)[-1] for line in _offences(WRITER) if " passes " in line}
     assert passed == FIELDS
+
+
+def test_no_create_or_update_schema_carries_them():
+    """A route that sets every field its body carries (``setattr(archive, field, value)``) cannot write them."""
+    carried = []
+    for path in SCHEMAS.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.ClassDef) or not any(word in node.name for word in ("Create", "Update")):
+                continue
+            for item in node.body:
+                if not (isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name)):
+                    continue
+                field = item.target.id
+                if field in FIELDS and (field != LIBRARY_COUNT or path.name != "library.py"):
+                    carried.append(f"{path.name}:{node.name}.{field}")
+    assert carried == []
+
+
+SHAPES = {
+    "p.print_count = 0": "assigns",
+    "row.filament_grams_total += 1": "assigns",
+    "setattr(p, 'printer_counted', False)": "setattr",
+    "stmt.values(print_count=0)": "passes",
+    "update(Printer).values({'filament_grams_total': 0})": "hands a dict",
+    "update(Printer).values({Printer.print_count: 0})": "hands a dict",
+    "update(Printer).values(**{'print_count': 0})": "passes **",
+    "db.execute(stmt, [{'print_count': 0}, {'print_count': 1}])": "hands a dict",
+    "db.execute(text('UPDATE printers SET print_count = 0'))": "SQL",
+    "update(PrintArchive).values({'printer_counted': False})": "hands a dict",
+    "row['printer_counted_grams'] = 0": "assigns a key",
+}
+
+
+def test_the_guard_sees_every_write_shape(tmp_path):
+    """Each shape the review r1 probe found the old guard missing is an offence now."""
+    (tmp_path / "services").mkdir()
+    probe = tmp_path / "services" / "probe.py"
+    for source, how in SHAPES.items():
+        probe.write_text(source + "\n", encoding="utf-8")
+        found = _offences(probe, tmp_path)
+        assert any(f" {how} " in line for line in found), (source, found)
+    # A library file's own count, written by its writer, is not the printer's.
+    library = tmp_path / "services" / "library_usage.py"
+    library.write_text(
+        "async def _increment_locked(f, p):\n    stmt.values(print_count=LibraryFile.print_count + 1)\n",
+        encoding="utf-8",
+    )
+    assert _offences(library, tmp_path) == []
 
 
 def test_both_ends_of_a_print_hand_it_to_the_writer():

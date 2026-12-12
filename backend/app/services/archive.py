@@ -24,7 +24,7 @@ from backend.app.core.tasks import spawn_background_task
 from backend.app.core.timezones import day_bounds, server_timezone
 from backend.app.models.archive import PrintArchive
 from backend.app.models.printer import Printer
-from backend.app.services import archive_listing, swap_compatibility
+from backend.app.services import archive_listing, printed_weight, printer_counters, swap_compatibility
 from backend.app.services.archive_parts import seed_archive_parts
 from backend.app.services.library_helpers import skip_objects_supported_from_metadata
 from backend.app.services.threemf_parser_core import (  # noqa: F401 - stable archive re-exports
@@ -1845,7 +1845,15 @@ class ArchiveService:
             archive.thumbnail_path = thumbnail_path
             archive.print_name = metadata.get("print_name") or display_stem
             archive.print_time_seconds = metadata.get("print_time_seconds")
-            archive.filament_used_grams = metadata.get("filament_used_grams")
+            # The print's own weight: the plate's estimate, or what a print that already stopped
+            # used of it (``printed_weight``).
+            grams_before = archive.filament_used_grams
+            archive.filament_used_grams = printed_weight.late_file_weight(
+                status=archive.status,
+                stopped_progress=archive.stopped_progress,
+                estimate=metadata.get("filament_used_grams"),
+                current=grams_before,
+            )
             archive.filament_type = metadata.get("filament_type")
             archive.filament_color = metadata.get("filament_color")
             archive.layer_height = metadata.get("layer_height")
@@ -1883,7 +1891,7 @@ class ArchiveService:
             # print completed must not re-price what completion priced from the
             # spools that fed it (either inventory mode) at the farm rate
             # (upstream 39835437, #2591).
-            filament_grams = metadata.get("filament_used_grams")
+            filament_grams = archive.filament_used_grams
             if filament_grams and archive.cost is None:
                 recovered = await self._default_rate_cost(filament_grams)
                 if recovered is not None:
@@ -1900,6 +1908,11 @@ class ArchiveService:
             # legacy row without a record are not re-classified by any name.
             if received_name and swap_compatibility.archive_fact(archive).pending_external:
                 swap_compatibility.write_archive_fact(archive, swap_compatibility.classify_external_name(received_name))
+
+            # A file that lands after the print was counted moves its printer's grams by the
+            # difference, in this transaction (N47).
+            if archive.filament_used_grams != grams_before:
+                await printer_counters.follow_weight(self.db, archive.id, archive.filament_used_grams)
 
             await self.db.commit()
             committed = True

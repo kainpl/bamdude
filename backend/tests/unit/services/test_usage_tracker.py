@@ -30,43 +30,30 @@ def _isolate_database_guard(monkeypatch):
 
 
 class TestActualFilamentGrams:
-    """The weight persisted on the archive must match what inventory was deducted.
+    """The archive's weight is the print's own, never the inventory's (owner 2026-12-12).
 
-    A failed print's archive is created with the *full* slicer estimate; if that
-    estimate is kept, the stats page over-counts filament for failures while
-    inventory (deducted by actual partial usage) shows less. actual_filament_grams
-    substitutes the tracked actual for partial prints and keeps the estimate for
-    completed ones.
+    A completed print keeps its slicer estimate; a stopped one arrives at the booking
+    already weighed up to where it stopped (``printed_weight``). What the spools were
+    charged never moves it -- a slot with no spool in the inventory printed all the same.
+    Only a print with no file figure takes the tracked weight.
     """
 
-    def test_failed_with_tracking_uses_actual(self):
-        # Full estimate 500 g, but only 120 g actually extruded before failure.
-        assert actual_filament_grams("failed", tracked_grams=120.0, estimate=500.0) == 120.0
+    def test_the_print_s_own_weight_stands_whatever_was_charged(self):
+        # A stopped print weighed 120 g; its one inventory spool was charged 80 g of it.
+        assert actual_filament_grams(tracked_grams=80.0, estimate=120.0) == 120.0
+        assert actual_filament_grams(tracked_grams=480.0, estimate=500.0) == 500.0
 
-    @pytest.mark.parametrize("status", ["aborted", "cancelled", "stopped"])
-    def test_other_terminal_failures_use_actual(self, status):
-        assert actual_filament_grams(status, tracked_grams=80.4, estimate=500.0) == 80.4
-
-    def test_completed_keeps_estimate(self):
-        # At 100% the estimate equals actual; never override it.
-        assert actual_filament_grams("completed", tracked_grams=480.0, estimate=500.0) == 500.0
-
-    def test_failed_without_tracking_keeps_estimate(self):
-        # Untracked failure (no inventory spool mapped) has no measured actual.
-        assert actual_filament_grams("failed", tracked_grams=0.0, estimate=500.0) == 500.0
-
-    def test_rounds_to_one_decimal(self):
-        assert actual_filament_grams("failed", tracked_grams=123.456, estimate=500.0) == 123.5
+    def test_nothing_charged_keeps_the_weight(self):
+        assert actual_filament_grams(tracked_grams=0.0, estimate=500.0) == 500.0
 
     def test_missing_estimate_is_zero(self):
-        assert actual_filament_grams("completed", tracked_grams=0.0, estimate=None) == 0.0
+        assert actual_filament_grams(tracked_grams=0.0, estimate=None) == 0.0
 
-    def test_completed_without_an_estimate_takes_what_was_tracked(self):
+    def test_without_an_estimate_it_takes_what_was_tracked(self):
         # A print whose 3MF never arrived has no slicer figure; the spools' measured
-        # drop is the only weight there is, and the archive must agree with the
-        # inventory it was deducted from (audit D6).
-        assert actual_filament_grams("completed", tracked_grams=46.16, estimate=None) == 46.2
-        assert actual_filament_grams("completed", tracked_grams=46.16, estimate=0.0) == 46.2
+        # drop is the only weight there is (audit D6).
+        assert actual_filament_grams(tracked_grams=46.16, estimate=None) == 46.2
+        assert actual_filament_grams(tracked_grams=46.16, estimate=0.0) == 46.2
 
 
 def _no_queue_item():

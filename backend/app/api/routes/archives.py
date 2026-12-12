@@ -1671,6 +1671,11 @@ async def _update_archive_locked(
 
     if "filament_used_grams" in update_data.model_fields_set and "cost" not in update_data.model_fields_set:
         await _cost_follows_typed_grams(db, archive, previous_grams, previous_cost)
+    if "filament_used_grams" in update_data.model_fields_set and archive.filament_used_grams != previous_grams:
+        # A corrected weight of a counted print moves its printer's grams by the difference (N47).
+        from backend.app.services import printer_counters
+
+        await printer_counters.follow_weight(db, archive.id, archive.filament_used_grams)
 
     if update_data.parts_defective or (
         "defective_count" in update_data.model_fields_set and update_data.defective_count is not None

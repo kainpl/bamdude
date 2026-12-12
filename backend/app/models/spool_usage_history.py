@@ -32,15 +32,6 @@ class SpoolUsageHistory(Base):
     cost: Mapped[float | None] = mapped_column(Float)  # Calculated cost for this usage event
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
-    @property
-    def archive_weight_used(self) -> float:
-        """Only print rows contributed to their archive; corrections did not.
-
-        The full weight still belongs to the spool's lifetime ledger. Names,
-        archive links and the current spool balance cannot classify a row.
-        """
-        return 0.0 if self.status in SERVICE_USAGE_STATUSES else self.weight_used or 0.0
-
     @classmethod
     def print_contribution_filter(cls):
         """Keep legacy/unknown print outcomes; omit known lifetime corrections."""
