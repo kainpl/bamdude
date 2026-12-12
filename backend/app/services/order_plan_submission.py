@@ -237,7 +237,9 @@ async def _judge_before_the_writer(db, plan_id, request, access):
     if filaments.unrestricted:
         return
     plan = await db.get(OrderWorkingPlan, plan_id)
-    entries = {e["entry_id"]: e for e in plan.entries} if plan is not None else {}
+    if plan is None or plan.revision != request.expected_revision or plan.active_operation:
+        return  # a stale or busy plan is refused under the lock first, in its own words
+    entries = {e["entry_id"]: e for e in plan.entries}
     parts = []
     for requested in request.parts:
         entry = entries.get(requested.entry_id)

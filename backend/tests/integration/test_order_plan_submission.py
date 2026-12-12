@@ -683,6 +683,22 @@ async def test_n52_a_submission_with_a_part_its_writer_may_not_print_is_refused_
     assert await _rows(db_session) == 0
 
 
+async def test_n52_a_stale_plan_is_a_conflict_before_a_filament_refusal(
+    committing_client, db_session, catalog, tmp_path
+):
+    """A limited writer's stale revision is refused as the plan's conflict, as before the check moved
+    ahead of the lock: re-reading the plan is what the person must do first."""
+    path, body = await _two_part_plan(committing_client, db_session, catalog, tmp_path)
+    dana, _ = await _planner(committing_client, "PETG")
+
+    refused = await committing_client.post(
+        path + "/submissions", json={**body, "expected_revision": body["expected_revision"] - 1}, headers=dana
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "plan_conflict"
+
+
 async def test_n52_register_reads_no_source_while_it_holds_the_writer(
     committing_client, db_session, catalog, tmp_path, monkeypatch
 ):

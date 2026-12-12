@@ -15520,6 +15520,10 @@ export default {
         "order_closed": "The order is closed. No new work was submitted.",
         "publication_refused": "Publication was refused. Read the submission status before continuing.",
         "publication_failed": "Could not finish publication. Read the submission status; committed jobs remain in their queues.",
+        "entry_changed": "This entry changed after the submission was registered. Cancel the unsubmitted remainder and submit again.",
+        "plan_printer_scope": "This entry’s target is outside the printers you may use. Choose one of your printers as its target.",
+        "submission_cancelled": "This submission was cancelled. Read the plan again.",
+        "publication_count_changed": "The jobs created did not match this entry, so nothing was recorded for it. Read the submission status before continuing.",
         "read_failed": "Could not read the shared plan. Your edits are still here. Try again."
     }
 ,

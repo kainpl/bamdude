@@ -19,3 +19,18 @@ describe('planErrorText – a filament limit (N52)', () => {
     expect(planErrorText('filament_not_allowed', t)).toBe('workingPlan.errors.publication_failed');
   });
 });
+
+describe('planErrorText – a submission state names its reason', () => {
+  it.each([
+    ['target_unavailable', 'workingPlan.targetIssue'],
+    ['target_incompatible', 'workingPlan.targetIssue'],
+    ['line_unavailable', 'workingPlan.lineIssue'],
+    ['source_unavailable', 'workingPlan.unavailableIssue'],
+    ['entry_changed', 'workingPlan.errors.entry_changed'],
+    ['plan_printer_scope', 'workingPlan.errors.plan_printer_scope'],
+    ['submission_cancelled', 'workingPlan.errors.submission_cancelled'],
+    ['publication_count_changed', 'workingPlan.errors.publication_count_changed'],
+  ])('%s', (code, key) => {
+    expect(planErrorText(code, t)).toBe(key);
+  });
+});

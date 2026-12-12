@@ -671,6 +671,8 @@ export function PlanBlock({
   const resumeSubmission = (action: 'execute' | 'cancel') => runPlanAction(async () => {
     const operation = working.state?.active_operation ?? submissionAttempt.current?.id ?? submission?.operation_id;
     if (!operation) return;
+    // The previous answer's reason is not this attempt's: a throw below says its own in a toast.
+    setSubmission(previous => previous?.error ? { ...previous, error: undefined, error_message: undefined, error_entry_id: undefined } : previous);
     const status = await api.actPlanSubmission(order.id, operation, action);
     setSubmission(status);
     // A refusal is a 200 state, not a throw: say why the remainder was not published.
