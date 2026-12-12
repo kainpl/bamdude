@@ -4,7 +4,9 @@ A completed print keeps the slicer's estimate of its plate, written when its 3MF
 print that stopped -- failed, cancelled, aborted, stopped -- weighs what its own file says it put
 through the nozzle up to where it stopped: each slot's estimate times that slot's progress along its
 own G-code timeline at the observed layer (``threemf_tools.partial_slot_grams``, the measure both
-inventory writers charge spools by), else times the print's progress. Whether a spool was charged,
+inventory writers charge spools by), else times the print's progress. A print whose printer reported
+its plate but neither a printed layer nor any progress stopped before its first layer -- heating,
+levelling -- and weighs 0 g, the reading the inventory charges its spools by. Whether a spool was charged,
 by which inventory, or at all, changes nothing: the archive, the Stats page, the print's cost and the
 maintenance counters read the same grams with the inventory on or off. Only a print without a file
 figure (no 3MF) takes what the inventory measured (``usage_tracker.actual_filament_grams``).
@@ -13,6 +15,9 @@ The live end writes it here, after the archive's status and before the booking, 
 writers read the print's weight as it stands and price their charges against it. It also keeps how
 far the print got (``PrintArchive.stopped_progress``): a 3MF that lands only after the end weighs the
 print by that share of the plate (``late_file_weight``), never by the whole plate.
+
+A stop nothing locates -- the end carried no figures at all -- keeps the weight it has, which is the
+plate's estimate and not what it used: it adds nothing to the printer's counters (``pass_over_print``).
 """
 
 from __future__ import annotations
@@ -31,6 +36,21 @@ logger = logging.getLogger(__name__)
 STOPPED_STATUSES = frozenset({"failed", "cancelled", "aborted", "stopped"})
 
 
+def stop_progress(snapshot: CompletionSnapshot) -> float | None:
+    """How far a stopped print got, in percent; None when nothing says.
+
+    The completion's own progress (``CompletionSnapshot.progress_percent``). A print whose printer
+    reported its plate's layer count but neither a printed layer nor any progress stopped before its
+    first layer: 0. An end that carried no figures at all is unknown, never 0.
+    """
+    progress = snapshot.progress_percent
+    if progress is not None:
+        return progress
+    if snapshot.total_layers and not (snapshot.layer_num or snapshot.captured_layer):
+        return 0.0
+    return None
+
+
 def stopped_slot_grams(
     filament_usage: list[dict],
     layer_usage: dict[int, dict[int, float]] | None,
@@ -43,7 +63,7 @@ def stopped_slot_grams(
     unknown) counts its first listing, as the inventory writers do.
     """
     bound = printed_bound(completed=False, snapshot=snapshot)
-    progress = snapshot.progress_percent
+    progress = stop_progress(snapshot)
     if not bound.layer and progress is None:
         return None
     scale = max(0.0, min((progress or 0.0) / 100.0, 1.0))
@@ -75,9 +95,11 @@ async def settle_stopped_print(
 ) -> dict[int, float] | None:
     """Write a stopped print's own weight to its archive; the slots' grams, or None when unchanged.
 
-    A completed print, an archive without its file, or a stop nothing locates leaves the archive as
-    it is. The cost recorded for the estimate scales with the weight; the inventory writers that run
-    next replace it when the spools they charge carry prices.
+    A completed print, or an archive without its file, leaves the archive as it is; a stop nothing
+    locates keeps its weight and is passed over in the printer's counters. The cost recorded for the
+    estimate scales with the weight; the inventory writers that run next replace it when the spools
+    they charge carry prices. The share of the estimate is taken once: a second settle of the same
+    end finds its progress kept and scales nothing again.
     """
     if archive_id is None or status not in STOPPED_STATUSES:
         return None
@@ -102,7 +124,7 @@ async def settle_stopped_print(
     same_run = (
         PrintArchive.recovery_identity.is_(None) if identity is None else PrintArchive.recovery_identity == identity
     )
-    progress = completion.progress_percent
+    progress = stop_progress(completion)
     if not file_path:
         # A file that lands later weighs the print by how far it got.
         if progress is not None:
@@ -134,18 +156,28 @@ async def settle_stopped_print(
         ).scalar_one_or_none()
         if archive is None:
             return None
+        settled = archive.stopped_progress is not None
         if progress is not None:
             archive.stopped_progress = progress
         before = archive.filament_used_grams
         if slots is not None:
             grams = round(sum(slots.values()), 1)
-        else:
+        elif settled:
+            # An earlier settle of this end took the share already.
+            await db.commit()
+            return None
+        elif before and progress is not None:
             # The file's slots are unreadable: the print's progress of the whole estimate.
-            if not before or progress is None:
-                logger.info("Archive %s: nothing locates where the print stopped; its weight stays", archive_id)
-                await db.commit()
-                return None
             grams = _share(before, progress)
+        else:
+            if before:
+                # The plate's estimate, not what the print used: it adds nothing to the counters.
+                from backend.app.services import printer_counters
+
+                await printer_counters.pass_over_print(db, archive_id, printer_id=printer_id)
+            logger.info("Archive %s: nothing locates where the print stopped; its weight stays", archive_id)
+            await db.commit()
+            return None
         if grams == before:
             await db.commit()
             return slots

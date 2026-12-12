@@ -9,7 +9,8 @@ end of the same print count nothing.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -369,6 +370,78 @@ async def test_a_person_correcting_a_counted_prints_weight_moves_the_counter(asy
     assert response.status_code == 200, response.text
 
     assert (await _printer(db_session, printer.id)).filament_grams_total == pytest.approx(65.5)
+
+
+# ---------------------------------------------------------------- a Git metadata restore (review r2 F1)
+
+
+def _git_entry(printer: Printer, identity: str, grams: float) -> dict:
+    return {
+        "id": 91,
+        "filename": "history.gcode.3mf",
+        "started_at": "2026-10-01T12:00:00",
+        "completed_at": "2026-10-01T13:00:00",
+        "status": "completed",
+        "recovery_identity": identity,
+        "printer_id": printer.id,
+        "printer_serial": printer.serial_number,
+        "filament_used_grams": grams,
+    }
+
+
+async def _git_restore(db, entries: list[dict]) -> None:
+    from backend.app.schemas.git_backup import RestoreCategory
+    from backend.app.services.git_restore import ARCHIVES_PATH, GitRestoreService
+
+    with patch("backend.app.services.git_restore.printer_manager", Mock()):
+        await GitRestoreService()._apply(
+            db, {ARCHIVES_PATH: {"archives": entries}}, [RestoreCategory.ARCHIVES], True, results=None
+        )
+    await db.commit()
+
+
+async def test_a_print_a_git_restore_brings_back_is_history(db_session, printer_factory):
+    """Its end is long over: neither the restore nor a later connect's sweep counts it."""
+    printer = await printer_factory()
+
+    await _git_restore(db_session, [_git_entry(printer, str(uuid4()), 250.0)])
+
+    restored = await db_session.scalar(
+        select(PrintArchive).where(PrintArchive.printer_id == printer.id).execution_options(populate_existing=True)
+    )
+    assert (restored.status, restored.filament_used_grams) == ("completed", 250.0)
+    assert restored.printer_counted is True
+    assert restored.printer_counted_grams is None
+    taken = await printer_counters.count_missed_prints(printer.id, ended_before=datetime.now(timezone.utc))
+    assert taken == 0
+    counted = await _printer(db_session, printer.id)
+    assert (counted.print_count, counted.filament_grams_total) == (0, 0.0)
+
+
+async def test_a_git_restore_overwriting_a_counted_prints_weight_moves_the_counter(db_session, printer_factory):
+    printer = await printer_factory()
+    identity = str(uuid4())
+    archive = PrintArchive(
+        printer_id=printer.id,
+        filename="history.gcode.3mf",
+        print_name="History",
+        file_path="",
+        file_size=0,
+        status="completed",
+        started_at=datetime(2026, 10, 1, 12),
+        completed_at=datetime(2026, 10, 1, 13),
+        filament_used_grams=100.0,
+        recovery_identity=identity,
+    )
+    db_session.add(archive)
+    await db_session.commit()
+    assert await _count(db_session, archive)
+
+    await _git_restore(db_session, [_git_entry(printer, identity, 60.0)])
+
+    assert (await _archive(db_session, archive.id)).filament_used_grams == pytest.approx(60.0)
+    counted = await _printer(db_session, printer.id)
+    assert (counted.print_count, counted.filament_grams_total) == (1, pytest.approx(60.0))
 
 
 # ---------------------------------------------------------------- the reset

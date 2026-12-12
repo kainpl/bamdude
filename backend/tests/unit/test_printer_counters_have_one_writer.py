@@ -3,15 +3,19 @@
 ``Printer.print_count`` / ``Printer.filament_grams_total`` and the archive's ``printer_counted`` mark
 and ``printer_counted_grams`` are written only there: ``count_finished_print`` once per print,
 ``follow_weight`` when a counted print's weight changes, ``pass_over_print`` for a stop nobody
-measured. The mark makes a second end of the same print count nothing. A door that wrote a counter
+measured, ``restored_history`` for a print a restore brings back. The mark makes a second end of the
+same print count nothing. A door that wrote a counter
 itself would count a print twice or not at all, and one that set or reset the mark alone would leave
 a print out of the counters for good, or count it again.
 
-Every write shape is looked at, whatever the variable is called: an assignment, ``setattr``, a keyword
-(``.values(f=…)``, a constructor), a dict handed to a statement (``.values({…})``, ``**{…}``, executemany
-parameters), and SQL text. A route that sets whatever its body carries is covered by its schema: no
-create or update schema carries them. ``print_count`` is also a library file's own count
-(``LibraryFile.print_count``, its reprints): only its own writers, by name, may write that name.
+Any write that names a field in our code is looked at, whatever the variable is called: an assignment
+(an attribute or a key), ``setattr``, a keyword (``.values(f=…)``, ``set_=dict(f=…)``, a constructor), a
+dict keyed by a column (``{Model.f: …}``), and any string that names a field -- a dict's key wherever the
+dict is built, SQL text however it is put together, a name held for ``setattr``. A docstring is no
+write. What never spells a field -- a copy of every column, as the portable restore makes -- is outside
+the guard. A route that sets whatever its body carries is covered by its schema: no create or update
+schema carries them. ``print_count`` is also a library file's own count (``LibraryFile.print_count``,
+its reprints): only its own writers, by name, may write that name.
 """
 
 from __future__ import annotations
@@ -43,6 +47,8 @@ STATEMENT_CALLS = {
 }
 SQL_CALLS = {"text", "execute", "exec_driver_sql", "executemany"}
 SQL_WRITE = re.compile(r"^\s*(update|insert|replace)\b", re.IGNORECASE)
+# A field named in any string: a dict key, SQL text, a name held for setattr.
+FIELD_WORD = re.compile(r"\b(" + "|".join(sorted(FIELDS, key=len, reverse=True)) + r")\b")
 SCHEMAS = APP / "schemas"
 # The two ends of a print that hand it to the writer.
 CALLERS = {
@@ -81,7 +87,21 @@ def _call_name(call: ast.Call) -> str | None:
 def _writes(tree: ast.AST) -> list[tuple[int, str, str]]:
     """Every write of a counter field in ``tree``: (line, field, how)."""
     found: list[tuple[int, str, str]] = []
+    # A bare string statement is a docstring (or a comment): it writes nothing.
+    docstrings = {
+        id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+    }
     for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+            found += [
+                (node.lineno, field, "names in a string") for field in sorted(set(FIELD_WORD.findall(node.value)))
+            ]
+        if isinstance(node, ast.Dict):
+            found += [
+                (node.lineno, key.attr, "keys a dict")
+                for key in node.keys
+                if isinstance(key, ast.Attribute) and key.attr in FIELDS
+            ]
         targets: list[ast.AST] = []
         if isinstance(node, ast.Assign):
             targets = node.targets
@@ -173,11 +193,23 @@ SHAPES = {
     "db.execute(text('UPDATE printers SET print_count = 0'))": "SQL",
     "update(PrintArchive).values({'printer_counted': False})": "hands a dict",
     "row['printer_counted_grams'] = 0": "assigns a key",
+    # Review r2's probe: shapes the r1 guard still missed.
+    "insert(Printer).on_conflict_do_update(index_elements=['id'], set_={'print_count': 0})": "names in a string",
+    "db.execute(update(Printer), params={'filament_grams_total': 0.0})": "names in a string",
+    "vals = {'print_count': 0}\nupdate(Printer).values(vals)": "names in a string",
+    "vals = {Printer.print_count: 0}\nupdate(Printer).values(vals)": "keys a dict",
+    "db.execute(update(PrintArchive), [{'id': i, 'printer_counted': False} for i in ids])": "names in a string",
+    "db.execute(text(f'UPDATE printers SET print_count = {n}'))": "names in a string",
+    "sql = 'UPDATE printers SET print_count = 0'\ndb.execute(text(sql))": "names in a string",
+    "db.execute(text('-- reset\\nUPDATE printers SET print_count = 0'))": "names in a string",
+    "db.execute(text('UPDATE printers SET ' + 'print_count = 0'))": "names in a string",
+    "name = 'print_count'\nsetattr(p, name, 0)": "names in a string",
+    "stmt.values(set_=dict(printer_counted_grams=0))": "passes",
 }
 
 
 def test_the_guard_sees_every_write_shape(tmp_path):
-    """Each shape the review r1 probe found the old guard missing is an offence now."""
+    """Each shape the review r1 and r2 probes found the guard missing is an offence now."""
     (tmp_path / "services").mkdir()
     probe = tmp_path / "services" / "probe.py"
     for source, how in SHAPES.items():
@@ -191,6 +223,10 @@ def test_the_guard_sees_every_write_shape(tmp_path):
         encoding="utf-8",
     )
     assert _offences(library, tmp_path) == []
+    # A docstring that names a field writes nothing.
+    prose = tmp_path / "services" / "prose.py"
+    prose.write_text('"""Reads print_count."""\n\n\ndef f():\n    """The printer_counted mark."""\n', encoding="utf-8")
+    assert _offences(prose, tmp_path) == []
 
 
 def test_both_ends_of_a_print_hand_it_to_the_writer():

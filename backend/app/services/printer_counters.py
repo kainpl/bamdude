@@ -9,8 +9,9 @@ A print is counted once, when its filament has been booked to its archive (owner
 grams are exact there): by the live completion after the usage tracker or Spoolman, and by the
 reconcile of a print that completed while BamDude was down. ``PrintArchive.printer_counted`` makes a
 second end of the same print (a repeated completion, a reconcile after the live end) count nothing.
-A print whose end BamDude did not finish handling -- the process stopped, or the count failed --
-is counted when its printer next connects after a restart (``count_missed_prints``).
+A completed print whose end BamDude did not finish handling -- the process stopped, or the count
+failed -- is counted when its printer first connects after a restart (``count_missed_prints``); a
+stop is passed over.
 
 The archive remembers what it added (``printer_counted_grams``): when the print's weight changes
 later -- its 3MF lands after the end, a person corrects it -- the counter moves by the difference
@@ -23,8 +24,10 @@ What a print adds:
 - one print: only a completed print that is an archive entry. A calibration print is no print for a
   person (``archive_listing``); its filament still counts.
 
-A stop nobody measured -- closed by the reconcile, or found unhandled after a restart -- adds
-nothing: its weight is the plate's estimate, not what it used (``pass_over_print``).
+A stop nobody measured -- closed by the reconcile, found unhandled after a restart, or one the live
+end could not locate -- adds nothing: its weight is the plate's estimate, not what it used
+(``pass_over_print``). An archive a Git restore brings back is history: its end, if it had one, was
+this printer's or another installation's long before, and it adds nothing (``restored_history``).
 
 Every statement here is a Core-style UPDATE with ``synchronize_session=False``: a caller's ORM
 archive is never touched, so a failed count rolled back to its savepoint expires nothing the caller
@@ -119,6 +122,17 @@ async def pass_over_print(db: AsyncSession, archive_id: int, *, printer_id: int)
     await db.flush()
     logger.info("Printer %s counters: archive %s stopped unmeasured -- adds nothing", printer_id, archive_id)
     return True
+
+
+async def restored_history(db: AsyncSession, archive_id: int) -> None:
+    """Mark an archive a restore inserted counted, adding nothing: no sweep takes its end in. Flushes."""
+    await db.execute(
+        update(PrintArchive)
+        .where(PrintArchive.id == archive_id)
+        .values(printer_counted=True)
+        .execution_options(synchronize_session=False)
+    )
+    await db.flush()
 
 
 async def follow_weight(db: AsyncSession, archive_id: int, grams: float | None) -> None:

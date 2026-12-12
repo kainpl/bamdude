@@ -11678,14 +11678,16 @@ async def _on_print_complete_impl(
                         if archive.extra_data and archive.extra_data.get("filament_slots"):
                             slots = archive.extra_data["filament_slots"]
                             if print_status != "completed":
-                                scale = max(0.0, min((data.get("progress") or 0) / 100.0, 1.0))
+                                # The slots divide the archive's weight, the one weighing of the print.
+                                plate = sum(s.get("used_g") or 0 for s in slots)
+                                scale = (archive.filament_used_grams or 0) / plate if plate else 0.0
                                 slots = [
                                     {
                                         **s,
                                         "used_g": round(
                                             stopped_slot_grams[s.get("slot_id")]
                                             if stopped_slot_grams and s.get("slot_id") in stopped_slot_grams
-                                            else s["used_g"] * scale,
+                                            else (s.get("used_g") or 0) * scale,
                                             1,
                                         ),
                                     }

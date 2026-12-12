@@ -62,6 +62,7 @@ from backend.app.schemas.git_backup import RestoreCategory
 from backend.app.services import (
     archive_outcome,
     meter_watch,
+    printer_counters,
     spoolman_activity,
     spoolman_source,
     spoolman_source_changes,
@@ -1754,6 +1755,7 @@ class GitRestoreService:
                 )
             else:
                 row = existing
+                grams_before = existing.filament_used_grams
                 if existing.deleted_at is not None and fields.get("deleted_at", MISSING) is None:
                     tally.note(
                         "archivesUndeleted", "Archive(s) deleted since the backup are visible again – overwrite was on"
@@ -1807,6 +1809,12 @@ class GitRestoreService:
                 db.add(row)
             await db.flush()
             planned.add(row.id)  # Rows inserted by this category are already owned.
+            # The printer's counters: a restored print is history and adds nothing; an overwritten
+            # weight of a print counted here moves them by the difference, as a person's edit does.
+            if insert:
+                await printer_counters.restored_history(db, row.id)
+            elif row.filament_used_grams != grams_before:
+                await printer_counters.follow_weight(db, row.id, row.filament_used_grams)
             if not protected:
                 await self._restore_source_declaration(db, entry, row, tally)
                 await db.flush()

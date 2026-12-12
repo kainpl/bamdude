@@ -81,6 +81,28 @@ class TestStoppedSlotGrams:
     def test_nothing_locates_the_stop(self):
         assert printed_weight.stopped_slot_grams(USAGE, TIMELINE, CompletionSnapshot()) is None
 
+    def test_a_stop_before_the_first_layer_used_nothing(self):
+        """Review r2 F2: the printer reported its plate, but no layer and no progress -- heating, levelling."""
+        grams = printed_weight.stopped_slot_grams(USAGE, TIMELINE, CompletionSnapshot(total_layers=120))
+        assert grams == {1: 0.0, 2: 0.0}
+
+    @pytest.mark.parametrize(
+        ("snapshot", "expected"),
+        [
+            (CompletionSnapshot(total_layers=120), 0.0),
+            (CompletionSnapshot(total_layers=120, progress=12.0), 12.0),
+            (CompletionSnapshot(total_layers=120, captured_progress=7.0), 7.0),
+            # A layer the printer reported is no stop before the first one, even without a percentage.
+            (CompletionSnapshot(total_layers=120, captured_layer=3), None),
+            # An end that carried no figures at all.
+            (CompletionSnapshot(), None),
+            # The model's percentage counts its start sequence: no layer yet is before the first one.
+            (CompletionSnapshot(total_layers=120, progress=20.0, progress_counts_start=True), 0.0),
+        ],
+    )
+    def test_stop_progress(self, snapshot, expected):
+        assert printed_weight.stop_progress(snapshot) == expected
+
     def test_a_slot_listed_twice_counts_its_first_listing(self):
         usage = [{"slot_id": 2, "used_g": 40.0}, {"slot_id": 2, "used_g": 90.0}]
         grams = printed_weight.stopped_slot_grams(usage, None, CompletionSnapshot(progress=50.0))
@@ -110,6 +132,45 @@ class TestSettleStoppedPrint:
         await db_session.refresh(archive)
         assert archive.filament_used_grams == pytest.approx(100.0)
         assert archive.cost == pytest.approx(2.0)
+
+    async def test_a_stop_nothing_locates_adds_nothing_to_its_printer(self, db_session, analysis, printer_factory):
+        from backend.app.services import printer_counters
+
+        printer = await printer_factory()
+        analysis["value"] = None
+        archive = await _archive(db_session)
+        archive.printer_id = printer.id
+        await db_session.commit()
+
+        await printed_weight.settle_stopped_print(
+            None, printer.id, archive.id, status="failed", completion=CompletionSnapshot(captured_layer=3)
+        )
+
+        assert await printer_counters.count_finished_print(db_session, archive.id, printer_id=printer.id) is False
+        assert await printer_counters.counters_of(db_session, printer.id) == (0, 0.0)
+
+    async def test_a_stop_before_the_first_layer_weighs_nothing(self, db_session, analysis):
+        archive = await _archive(db_session)
+        slots = await _settle(archive, status="cancelled", total_layers=120)
+        await db_session.refresh(archive)
+        assert slots == {1: 0.0, 2: 0.0}
+        assert (archive.filament_used_grams, archive.cost, archive.stopped_progress) == (0.0, 0.0, 0.0)
+
+    async def test_an_unreadable_file_of_a_stop_before_the_first_layer_weighs_nothing(self, db_session, analysis):
+        analysis["value"] = None
+        archive = await _archive(db_session)
+        await _settle(archive, status="cancelled", total_layers=120)
+        await db_session.refresh(archive)
+        assert archive.filament_used_grams == 0.0
+
+    async def test_a_second_settle_of_the_same_end_scales_nothing_again(self, db_session, analysis):
+        analysis["value"] = None
+        archive = await _archive(db_session)
+        await _settle(archive, progress=30.0)
+        await _settle(archive, progress=30.0)
+        await db_session.refresh(archive)
+        assert archive.filament_used_grams == pytest.approx(30.0)
+        assert archive.cost == pytest.approx(0.6)
 
     @pytest.mark.parametrize("status", ["completed", "skipped", None])
     async def test_only_a_stopped_print_is_weighed_here(self, db_session, analysis, status):
