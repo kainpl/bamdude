@@ -148,6 +148,7 @@ def protected_changes():
         "obico_enabled": True,
         "obico_ml_url": "https://new.example",
         "obico_ml_token": "secret-canary",
+        "notification_submitter_email_enabled": True,
     }
     return list(values.items())
 

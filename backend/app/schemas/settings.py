@@ -800,6 +800,14 @@ class AppSettings(BaseModel):
         default=True,
         description="Enable user email notifications for print job events (requires Advanced Authentication)",
     )
+    notification_submitter_email_enabled: bool = Field(
+        default=False,
+        description=(
+            "Fill {submitted_by_email} in print notifications with the email of the person who sent the job. "
+            "Off, it stays empty: whoever may edit templates or providers could otherwise send every "
+            "submitter's email to a server of their choosing. Administrators only."
+        ),
+    )
 
     # Local login (#1589 / G8-H1) — when False, /auth/login rejects username+password
     # (HTTP 401, generic) and the login page hides the credentials form, leaving only
@@ -1164,6 +1172,7 @@ class AppSettingsUpdate(BaseModel):
     location_sensor_poll_interval: int | None = Field(default=None, ge=60, le=3600)
     location_sensor_alert_defaults: str | None = Field(default=None, max_length=2000)
     user_notifications_enabled: bool | None = None
+    notification_submitter_email_enabled: bool | None = None
     ldap_enabled: bool | None = None
     ldap_server_url: str | None = None
     ldap_bind_dn: str | None = None

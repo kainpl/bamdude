@@ -118,6 +118,8 @@ ADMIN_SETTING_FIELDS = frozenset(
         "obico_ml_token",
         "octoeverywhere_enabled",
         "octoeverywhere_api_key",
+        # Every submitter's email to a webhook of the caller's choosing (``{submitted_by_email}``).
+        "notification_submitter_email_enabled",
     }
 )
 
@@ -494,6 +496,7 @@ def _parse_stored(key: str, value: str):
         "per_printer_mapping_expanded",
         "prometheus_enabled",
         "user_notifications_enabled",
+        "notification_submitter_email_enabled",
         "prefer_lowest_filament",
         "queue_shortest_first",
         "queue_group_batches",

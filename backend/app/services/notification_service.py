@@ -345,6 +345,39 @@ class NotificationService:
         # Default to 24h for "24h", "system", or unset
         return eta_time.strftime("%H:%M")
 
+    async def _add_submitter(self, db: AsyncSession, variables: dict, archive_data: dict | None) -> None:
+        """Set {submitted_by} / {submitted_by_email} from ``archive_data["created_by_id"]``.
+
+        The person who sent the job. Left unset, so empty in the message, when nobody is known, the
+        account is gone or has no email. The email only while an administrator has turned on
+        ``notification_submitter_email_enabled``: whoever may edit templates or providers cannot read
+        people's emails, and could otherwise point a webhook at their own server to collect them. A
+        failed read is logged and never stops the notification. ``no_autoflush`` for the reason
+        ``_get_template`` gives.
+        """
+        user_id = archive_data.get("created_by_id") if archive_data else None
+        if user_id is None:
+            return
+        from backend.app.models.settings import Settings
+        from backend.app.models.user import User
+
+        try:
+            with db.no_autoflush:
+                row = (await db.execute(select(User.username, User.email).where(User.id == user_id))).one_or_none()
+                if row is None:
+                    return
+                variables["submitted_by"] = row.username
+                if not row.email:
+                    return
+                consent = await db.scalar(
+                    select(Settings.value).where(Settings.key == "notification_submitter_email_enabled")
+                )
+        except Exception as e:
+            logger.warning("Could not read the submitter %s of a notification: %s", user_id, e)
+            return
+        if (consent or "").lower() == "true":
+            variables["submitted_by_email"] = row.email
+
     def _format_duration(self, seconds: int | None) -> str:
         """Format duration in seconds to human-readable string."""
         if seconds is None:
@@ -2370,6 +2403,7 @@ class NotificationService:
             "estimated_time": time_str,
             "eta": eta_str,
         }
+        await self._add_submitter(db, variables, archive_data)
 
         # Extract image data for providers that support attachments (e.g. Pushover)
         image_data = None
@@ -2460,6 +2494,7 @@ class NotificationService:
                 variables["reason"] = reason_label(archive_data["failure_reason"])
             if archive_data.get("finish_photo_url"):
                 variables["finish_photo_url"] = archive_data["finish_photo_url"]
+            await self._add_submitter(db, variables, archive_data)
 
             # Build per-slot breakdown string with AMS info when available
             if archive_data.get("usage_results"):
