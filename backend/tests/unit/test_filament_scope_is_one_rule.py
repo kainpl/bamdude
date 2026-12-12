@@ -164,6 +164,94 @@ def test_the_judge_check_is_not_vacuous():
         assert name in required, name
 
 
+_EDITOR = """
+    from backend.app.models.print_queue import PrintQueueItem
+
+
+    async def set_field(db, item_id, field, value):
+        item = await db.get(PrintQueueItem, item_id)
+        setattr(item, field, value)
+
+
+    async def apply_edits(plans, set_field):
+        return plans
+"""
+
+_DOORS = """
+    import backend.app.services.editor as ed
+    from backend.app.services import editor
+    from backend.app.services.editor import apply_edits, set_field
+
+    alias = set_field
+
+
+    async def imported(plans):
+        await apply_edits(plans, set_field=set_field)
+
+
+    async def attribute(plans):
+        await apply_edits(plans, set_field=editor.set_field)
+
+
+    async def module_alias(plans):
+        await apply_edits(plans, set_field=ed.set_field)
+
+
+    async def wrapped(plans):
+        await apply_edits(plans, set_field=lambda i, f, v: set_field(i, f, v))
+
+
+    async def aliased(plans):
+        await apply_edits(plans, set_field=alias)
+
+
+    async def not_a_writer(plans):
+        await apply_edits(plans, set_field=print)
+"""
+
+#: The scanner's target models, at their smallest.
+_MODELS = {
+    "print_queue.py": ("PrintQueueItem", "print_queue", "plate_id: Mapped[int | None] = mapped_column()"),
+    "printer_queue.py": ("PrinterQueue", "printer_queues", "status: Mapped[str] = mapped_column()"),
+    "auto_queue.py": ("AutoQueueItem", "auto_queue_items", "status: Mapped[str] = mapped_column()"),
+}
+_MODEL = """
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.app.core.database import Base
+
+
+class {name}(Base):
+    __tablename__ = "{table}"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    {column}
+"""
+
+
+def test_a_writer_handed_on_from_another_module_is_asked_about(tmp_path):
+    """r2 F3: an edit door outside the writer's module (a bot scene, an MCP tool) hands the writer on
+    by an imported name, a module's attribute, a lambda or an alias — each must say whom it judges."""
+    import textwrap
+
+    from backend.tests.queue_writers import guard
+
+    app = tmp_path / "backend" / "app"
+    (app / "models").mkdir(parents=True)
+    (app / "services").mkdir()
+    for file, (name, table, column) in _MODELS.items():
+        (app / "models" / file).write_text(_MODEL.format(name=name, table=table, column=column), encoding="utf-8")
+    (app / "services" / "editor.py").write_text(textwrap.dedent(_EDITOR), encoding="utf-8")
+    (app / "services" / "doors.py").write_text(textwrap.dedent(_DOORS), encoding="utf-8")
+
+    required = guard.filament_judges_required(guard.scan_of(app, {}))
+
+    doors = "backend/app/services/doors.py::"
+    assert "backend/app/services/editor.py::set_field" in required
+    for name in ("imported", "attribute", "module_alias", "wrapped", "aliased"):
+        assert doors + name in required, name
+    assert doors + "not_a_writer" not in required
+
+
 def test_the_callback_passers_are_current():
     from backend.tests.queue_writers import guard
 

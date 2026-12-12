@@ -911,6 +911,27 @@ describe('PlanBlock', () => {
     expect(screen.getByTestId('working-plan-controls')).toBeInTheDocument();
   });
 
+  it('says why Continue published nothing when the server refuses the remainder', async () => {
+    vi.mocked(api.getOrderPlan).mockResolvedValue({ ...plan, lines: [] });
+    const state = await api.getWorkingPlan(order.id);
+    vi.mocked(api.getWorkingPlan).mockResolvedValue({ ...state, revision: 1, active_operation: 'pending-refused' });
+    const pending = { operation_id: 'pending-refused', status: 'pending' as const, created: [],
+      remaining: [{ entry_id: 'row-10-100', count: 1 }] };
+    vi.spyOn(api, 'getPlanSubmission').mockResolvedValue(pending);
+    const sentence = 'Your groups do not allow the filament PETG.';
+    const execute = vi.spyOn(api, 'actPlanSubmission').mockResolvedValue({ ...pending,
+      error: 'filament_not_allowed', error_message: sentence, error_entry_id: 'row-10-100' });
+    render(<PlanBlock order={order} canEdit />);
+    const resume = await screen.findByRole('button', { name: 'Continue submission' });
+    await waitFor(() => expect(resume).toBeEnabled());
+    fireEvent.click(resume);
+    await waitFor(() => expect(execute).toHaveBeenCalledWith(order.id, 'pending-refused', 'execute'));
+    const panel = screen.getByRole('button', { name: 'Continue submission' }).closest('[role="alert"]') as HTMLElement;
+    await waitFor(() => expect(panel).toHaveTextContent(sentence));
+    // The panel and the toast both say it.
+    expect(screen.getAllByText(sentence)).toHaveLength(2);
+  });
+
   it('applies exact run counts to the existing editor and keeps them on an identical refresh', async () => {
     render(<PlanBlock order={order} canEdit fitDraft={{ orderId: order.id, lineId: 10, quantity: 12, rows: [{ ...plan.lines[0].rows[0], count: 0 }, { ...plan.lines[0].rows[1], count: 2 }].filter(r => r.count > 0), revision: 1, planSignature: JSON.stringify(plan.lines[0]) }} />);
     await waitFor(() => expect(screen.getByTestId('plan-row-10-100-count')).toHaveValue(0));

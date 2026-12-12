@@ -596,6 +596,8 @@ export function PlanBlock({
     // a new edit (notably after accepting changed source metadata).
   }, [canonicalSignature, canEdit, workingLoaded, changeWorking, overCap, splitOff, localEditsCurrent]);
 
+  const submissionErrorText = (status?: PlanSubmission) =>
+    status?.error ? status.error_message || planErrorText(status.error, t) : undefined;
   const runPlanAction = async (action: () => Promise<void>) => {
     setPlanAction(true);
     try { await action(); } catch (error) { showToast(planErrorText(error, t), 'error'); }
@@ -671,6 +673,8 @@ export function PlanBlock({
     if (!operation) return;
     const status = await api.actPlanSubmission(order.id, operation, action);
     setSubmission(status);
+    // A refusal is a 200 state, not a throw: say why the remainder was not published.
+    if (status.error) showToast(submissionErrorText(status)!, 'warning');
     if (status.created.length) onEnqueued?.();
     await resetEditor(false); invalidate();
     setSubmissionUncertain(false);
@@ -978,6 +982,7 @@ export function PlanBlock({
         </div>}
         {(!!working.state?.active_operation || submissionUncertain) && <div className="text-sm space-y-2" role="alert">
           <p>{t('workingPlan.pending')}</p>
+          {submission?.error && <p className="text-amber-700 dark:text-amber-400">{submissionErrorText(submission)}</p>}
           {submission && <p>{t('workingPlan.receipts', { done: submission.created_count ?? submission.created.reduce((n, r) => n + r.count, 0), remaining: submission.remaining_count ?? submission.remaining.reduce((n, r) => n + r.count, 0) })}</p>}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" disabled={planAction} onClick={() => void readSubmission()}>{t('workingPlan.readStatus')}</Button>

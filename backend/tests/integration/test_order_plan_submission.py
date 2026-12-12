@@ -683,6 +683,30 @@ async def test_n52_a_submission_with_a_part_its_writer_may_not_print_is_refused_
     assert await _rows(db_session) == 0
 
 
+async def test_n52_register_reads_no_source_while_it_holds_the_writer(
+    committing_client, db_session, catalog, tmp_path, monkeypatch
+):
+    """Reading a part's 3MF is file I/O. Under the account guard and the plan's lock it would hold
+    SQLite's one writer for the whole installation, so the check runs before them, once."""
+    from backend.app.core.database import writer_reserved
+    from backend.app.services import order_plan_submission
+
+    path, body = await _two_part_plan(committing_client, db_session, catalog, tmp_path)
+    dana, _ = await _planner(committing_client, "ABS")
+    judge = order_plan_submission.filament_refusal
+    held = []
+
+    async def watched(db, *args, **kwargs):
+        held.append(writer_reserved(db))
+        return await judge(db, *args, **kwargs)
+
+    monkeypatch.setattr(order_plan_submission, "filament_refusal", watched)
+    registered = await committing_client.post(path + "/submissions", json=body, headers=dana)
+
+    assert registered.status_code == 200, registered.text
+    assert held == [False]
+
+
 async def test_n52_execute_judges_every_part_before_the_first_is_published(
     committing_client, db_session, catalog, tmp_path
 ):

@@ -893,21 +893,62 @@ def _setattr_columns(columns) -> set[str]:
     return out
 
 
+def _name_aliases(body) -> dict[str, ast.expr]:
+    """``alias = function`` assignments among ``body``'s statements: the name stands for the function."""
+    out = {}
+    for node in body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, (ast.Name, ast.Attribute))
+        ):
+            out[node.targets[0].id] = node.value
+    return out
+
+
+def _function_named(scan_: Scan, info, expr, aliases: dict, depth: int = 0) -> str | None:
+    """The application function ``expr`` names, as a helper call names it, else None: the module's own,
+    an imported one (``from m import f``), a module's attribute (``m.f``), or an alias of any of them. A
+    closure of the passer is not one: it is the same door, and its own entry answers for it."""
+    if isinstance(expr, ast.Name):
+        if expr.id in aliases and depth < 5:
+            return _function_named(scan_, info, aliases[expr.id], aliases, depth + 1)
+        if expr.id in info.functions:
+            return _short(f"{info.rel}::{expr.id}")
+        module, attr = info.symbols.get(expr.id, ("", ""))
+        target = scan_.mods.get(module)
+        if target is not None and attr in target.functions:
+            return _short(f"{target.rel}::{attr}")
+        return None
+    if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+        target = scan_.mods.get(info.module_aliases.get(expr.value.id, ""))
+        if target is not None and expr.attr in target.functions:
+            return _short(f"{target.rel}::{expr.attr}")
+    return None
+
+
 def _passed_functions(scan_: Scan, name: str) -> set[str]:
-    """The module's own functions ``name`` hands to a call as an argument (``set_field=_set_item_field``),
-    as a helper call names them — a callback writes for the function that passes it."""
+    """The application functions ``name`` hands to a call as an argument (``set_field=_set_item_field``), as a
+    helper call names them — a callback writes for the function that passes it. Its own or another module's,
+    through an alias, or called inside a ``lambda`` handed on."""
     file, _, qualname = name.partition("::")
     info = scan_.by_rel.get(file)
     fn = info.functions.get(qualname) if info else None
     if fn is None:
         return set()
-    module = file.rsplit("/", 1)[-1].removesuffix(".py")
+    aliases = _name_aliases(info.tree.body) | _name_aliases(ast.walk(fn))
     out = set()
     for node in ast.walk(fn):
-        if isinstance(node, ast.Call):
-            for value in [*node.args, *(k.value for k in node.keywords)]:
-                if isinstance(value, ast.Name) and value.id in info.functions:
-                    out.add(f"{module}.{value.id}")
+        if not isinstance(node, ast.Call):
+            continue
+        for value in [*node.args, *(k.value for k in node.keywords)]:
+            named = [value]
+            if isinstance(value, ast.Lambda):
+                named = [call.func for call in ast.walk(value.body) if isinstance(call, ast.Call)]
+            for expr in named:
+                if found := _function_named(scan_, info, expr, aliases):
+                    out.add(found)
     return out
 
 

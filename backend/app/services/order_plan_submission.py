@@ -64,11 +64,14 @@ def publication_failure(error):
     return "publication_failed"
 
 
-async def filament_refusal(db, parts, capture, user):
+async def filament_refusal(db, parts, capture, user, scope=None):
     """N52 §6.3: the first part of a submission its writer may not print, as ``(entry_id,
     detail)``, else None. A plan is published part by part and each part commits, so every part
     is judged here, before the first of them is published: a refused third part leaves no first
-    two behind. The publication judges again at its own door (``_enqueue_order_plan``)."""
+    two behind. The publication judges again at its own door (``_enqueue_order_plan``).
+
+    It reads each part's 3MF: never call it while the transaction holds a writer or a row lock
+    (SQLite has one writer for the whole installation)."""
     from backend.app.core.filament_scope import writer_filament_scope
     from backend.app.models.library import LibraryFile
     from backend.app.models.product import ProductPlate
@@ -76,7 +79,8 @@ async def filament_refusal(db, parts, capture, user):
     from backend.app.services.filament_policy import choices_policy
     from backend.app.services.filament_requirements import PrintRequirementsCache
 
-    scope = await writer_filament_scope(db, capture, user)
+    if scope is None:
+        scope = await writer_filament_scope(db, capture, user)
     if scope.unrestricted:
         return None
     cache = PrintRequirementsCache()
@@ -211,7 +215,45 @@ async def admin_cancellation_access(db, operation, access):
     return user
 
 
+async def _judge_before_the_writer(db, plan_id, request, access):
+    """N52 §6.3: a limited writer's parts are judged before ``register`` takes the writer, so a
+    refused plan registers nothing and the refusal names the filament. Reading a part's 3MF is
+    file I/O: under the account guard and the plan's lock it would hold SQLite's one writer for the
+    whole installation. This reads the plan unlocked; what ``register`` then records under the lock
+    is judged again at the head of ``execute`` and at each part's own door, so a plan changed in
+    between is still judged before anything is published."""
+    from backend.app.core.filament_scope import writer_filament_scope
+    from backend.app.models.library import LibraryFile
+    from backend.app.models.order_working_plan import OrderWorkingPlan
+    from backend.app.models.product import ProductPlate
+
+    if await db.get(OrderPlanSubmission, request.operation_id) is not None:
+        return  # a repeated registration answers with the first; it registers nothing new
+    try:
+        user, scope, _ = await authority.fresh(db, access, execute=True, receipts=True)
+        filaments = await writer_filament_scope(db, access.actor.capture, user)
+    except HTTPException:
+        return  # the guarded path below asks again and refuses in its own words
+    if filaments.unrestricted:
+        return
+    plan = await db.get(OrderWorkingPlan, plan_id)
+    entries = {e["entry_id"]: e for e in plan.entries} if plan is not None else {}
+    parts = []
+    for requested in request.parts:
+        entry = entries.get(requested.entry_id)
+        plate = await db.get(ProductPlate, entry["plate_id"]) if entry is not None else None
+        file = await db.get(LibraryFile, plate.library_file_id) if plate is not None else None
+        # A part that is gone or hidden from the writer is refused under the lock, in its own words.
+        if file is not None and authority.visible(file, user, scope):
+            parts.append({"entry": entry, "library_file_id": file.id})
+    refused = await filament_refusal(db, parts, access.actor.capture, user, filaments)
+    await db.rollback()
+    if refused is not None:
+        raise HTTPException(403, refused[1])
+
+
 async def register(db, plan_id, request, access):
+    await _judge_before_the_writer(db, plan_id, request, access)
     await authority.guard(db, access)
     plan = await working.lock(db, plan_id)
     if plan is None:
@@ -288,9 +330,6 @@ async def register(db, plan_id, request, access):
                 },
             }
         )
-    refused = await filament_refusal(db, parts, access.actor.capture, user)
-    if refused is not None:
-        raise HTTPException(403, refused[1])
     operation = OrderPlanSubmission(
         id=request.operation_id,
         plan_id=plan_id,
