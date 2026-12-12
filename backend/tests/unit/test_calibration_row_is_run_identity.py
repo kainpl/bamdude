@@ -73,6 +73,7 @@ ALLOWED: dict[str, str] = {
     "api/routes/printers.py::_delete_printer_queue_rows": FILES,
     "api/routes/printers.py::resolve_current_archive_id": RUN,
     "api/routes/printers.py::get_printer_cover": LIVE,
+    "api/routes/printers.py::_JobNames.of": LIVE,
     "api/routes/printers.py::debug_simulate_print_complete": RUN,
     "api/routes/printers.py::get_printable_objects": LIVE,
     "api/routes/projects.py::_delete_project_in_lanes": NO_ORDER,
