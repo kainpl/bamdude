@@ -17,7 +17,8 @@ far the print got (``PrintArchive.stopped_progress``): a 3MF that lands only aft
 print by that share of the plate (``late_file_weight``), never by the whole plate.
 
 A stop nothing locates -- the end carried no figures at all -- keeps the weight it has, which is the
-plate's estimate and not what it used: it adds nothing to the printer's counters (``pass_over_print``).
+plate's estimate and not what it used, or takes the inventory's measure when it has no file figure:
+either way it adds nothing to the printer's counters (``pass_over_print``).
 """
 
 from __future__ import annotations
@@ -127,19 +128,23 @@ async def settle_stopped_print(
     progress = stop_progress(completion)
     if not file_path:
         # A file that lands later weighs the print by how far it got; one that stopped before its
-        # first layer weighs 0 g with no file at all.
-        if progress is not None:
-            async with async_session() as db:
-                archive = (
-                    await db.execute(select(PrintArchive).where(PrintArchive.id == archive_id, same_run))
-                ).scalar_one_or_none()
-                if archive is not None:
+        # first layer weighs 0 g with no file at all; one nothing locates adds nothing to the counters.
+        async with async_session() as db:
+            archive = (
+                await db.execute(select(PrintArchive).where(PrintArchive.id == archive_id, same_run))
+            ).scalar_one_or_none()
+            if archive is not None:
+                if progress is None:
+                    await _pass_over(db, archive_id, printer_id)
+                else:
                     archive.stopped_progress = progress
                     if progress == 0:
                         archive.filament_used_grams = 0.0
-                    await db.commit()
+                await db.commit()
         if progress == 0:
             logger.info("Archive %s: stopped before its first layer; 0 g", archive_id)
+        elif progress is None:
+            logger.info("Archive %s: nothing locates where the print stopped, and no file weighs it", archive_id)
         else:
             logger.info("Archive %s: no file to weigh the stopped print by; the inventory's measure stands", archive_id)
         return None
@@ -179,12 +184,12 @@ async def settle_stopped_print(
             # The file's slots are unreadable: the print's progress of the whole estimate.
             grams = _share(before, progress)
         else:
-            if before:
-                # The plate's estimate, not what the print used: it adds nothing to the counters.
-                from backend.app.services import printer_counters
-
-                await printer_counters.pass_over_print(db, archive_id, printer_id=printer_id)
-            logger.info("Archive %s: nothing locates where the print stopped; its weight stays", archive_id)
+            if progress is None:
+                # The plate's estimate, or no figure at all: not what the print used.
+                await _pass_over(db, archive_id, printer_id)
+                logger.info("Archive %s: nothing locates where the print stopped; its weight stays", archive_id)
+            else:
+                logger.info("Archive %s: its file names no weight; the inventory's measure stands", archive_id)
             await db.commit()
             return None
         if grams == before:
@@ -196,6 +201,13 @@ async def settle_stopped_print(
         await db.commit()
     logger.info("Archive %s (%s): %s g -> %s g, the print's own weight", archive_id, status, before, grams)
     return slots
+
+
+async def _pass_over(db, archive_id: int, printer_id: int) -> None:
+    """A stop nothing locates adds nothing to its printer's counters, whatever weight it takes."""
+    from backend.app.services import printer_counters
+
+    await printer_counters.pass_over_print(db, archive_id, printer_id=printer_id)
 
 
 def _share(grams: float, progress: float) -> float:

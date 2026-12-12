@@ -8,16 +8,18 @@ same print count nothing. A door that wrote a counter
 itself would count a print twice or not at all, and one that set or reset the mark alone would leave
 a print out of the counters for good, or count it again.
 
-The guard knows the write shapes, whatever the variable is called: an assignment (an attribute or a
-key), ``setattr``, a keyword (``.values(f=…)``, ``set_=dict(f=…)``, a constructor), a column in a key's
-place (a dict keyed by ``Model.f``, an ``ordered_values`` pair, ``dict.fromkeys`` / ``dict(zip(…))`` /
-a comprehension over columns, ``from_select``'s names), and any string or ``.key`` / ``.name`` that
-names a field -- a dict's key wherever the dict is built, SQL text however it is put together, a name
-held for ``setattr``. A docstring is no write. It is a guard, not a proof: what never spells a field --
-a copy of every column, as the portable restore makes -- is outside it. A read that has to spell a
-field by name (a log line, a response dict, ``getattr``) is listed in ``READS`` by its function, with
-why. A route that sets whatever its body carries is covered by its schema: no create or update schema
-carries them. ``print_count`` is also a library file's own count (``LibraryFile.print_count``, its
+The guard knows the write shapes in ``SHAPES``, whatever the variable is called: an assignment (an
+attribute or a key), ``setattr``, a keyword (``.values(f=…)``, ``set_=dict(f=…)``, a constructor), a
+column written in a key's place (a dict keyed by ``Model.f``, an ``ordered_values`` pair,
+``dict.fromkeys`` / ``dict(zip(…))`` / a comprehension over a list of columns, ``from_select``'s
+names), and any string or ``.key`` / ``.name`` that names a field -- a dict's key wherever the dict is
+built, SQL text however it is put together, a name held for ``setattr``. A docstring is no write. It is
+a guard, not a proof: what never spells a field (a copy of every column, as the portable restore makes)
+and a column list held in a name are outside it. A read that has to spell a field by name (a log line,
+a response dict, ``getattr``) is listed in ``READS`` by its function, with why; a listed function is
+trusted with the field's name -- a string-shaped write there passes too -- so a listing is reviewed as
+a write would be. A route that sets whatever its body carries is covered by its schema: no create or
+update schema carries them. ``print_count`` is also a library file's own count (``LibraryFile.print_count``, its
 reprints): only its own writers, by name, may write that name.
 """
 

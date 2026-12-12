@@ -149,6 +149,40 @@ class TestSettleStoppedPrint:
         assert await printer_counters.count_finished_print(db_session, archive.id, printer_id=printer.id) is False
         assert await printer_counters.counters_of(db_session, printer.id) == (0, 0.0)
 
+    @pytest.mark.parametrize(
+        ("file_path", "snapshot", "counted"),
+        [
+            ("", {}, False),
+            ("archive/1/job.gcode.3mf", {}, False),
+            ("", {"progress": 40.0}, True),
+        ],
+        ids=["no 3MF, no figures", "a 3MF that names no weight, no figures", "no 3MF, located"],
+    )
+    async def test_a_stop_without_a_file_figure_adds_nothing_unless_located(
+        self, db_session, analysis, printer_factory, file_path, snapshot, counted
+    ):
+        """Review r4: with no file figure the booking may give the archive the inventory's measure,
+        but a stop nothing locates adds nothing to its printer all the same."""
+        from backend.app.services import printer_counters
+
+        printer = await printer_factory()
+        analysis["value"] = None
+        archive = await _archive(db_session, grams=None, cost=None, file_path=file_path)
+        archive.printer_id = printer.id
+        await db_session.commit()
+
+        await printed_weight.settle_stopped_print(
+            None, printer.id, archive.id, status="failed", completion=CompletionSnapshot(**snapshot)
+        )
+        # The booking's tracked weight (the no-file rule), then the live end's count.
+        await db_session.refresh(archive)
+        archive.filament_used_grams = 10.0
+        await db_session.commit()
+
+        assert await printer_counters.count_finished_print(db_session, archive.id, printer_id=printer.id) is counted
+        await db_session.commit()
+        assert await printer_counters.counters_of(db_session, printer.id) == (0, 10.0 if counted else 0.0)
+
     async def test_a_stop_before_the_first_layer_weighs_nothing(self, db_session, analysis):
         archive = await _archive(db_session)
         slots = await _settle(archive, status="cancelled", total_layers=120)

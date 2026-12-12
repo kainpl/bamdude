@@ -125,6 +125,54 @@ def test_prepare_then_failed_after_a_previous_print_completes_once():
     c.on_print_running_observed.assert_not_called()
 
 
+def _attempt_b(c):
+    _print_a(c)
+    push(c, gcode_state="PREPARE", gcode_file="b.3mf", subtask_name="b", subtask_id="200", total_layer_num=120)
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        # The delta that carried RUNNING was lost; the next ones carry only the layer and the percent.
+        [{"subtask_id": "200", "layer_num": 10, "mc_percent": 8}, {"gcode_state": "FAILED", "subtask_id": "200"}],
+        # A reconnect: the new connection's first frame is the printer's own FAILED report.
+        [{"gcode_state": "FAILED", "subtask_id": "200", "layer_num": 10, "mc_percent": 8}],
+    ],
+    ids=["lost RUNNING delta", "FAILED after a reconnect"],
+)
+def test_a_layer_the_attempts_own_frames_reported_locates_its_end(frames):
+    """Review r4 of G09: a RUNNING frame this client missed leaves the print's own layers; the end
+    reports them, so the stop is weighed by how far it got, never as one before its first layer."""
+    from backend.app.services.printed_weight import stop_progress
+
+    c = _client()
+    _attempt_b(c)
+    for frame in frames:
+        push(c, **frame)
+    event = _the_event(c)
+    assert (event["last_layer_num"], event["last_progress"]) == (10, 8.0)
+    assert (event[TERMINAL_LAYER_NUM], event[TERMINAL_PROGRESS], event[TERMINAL_TOTAL_LAYERS]) == (10, 8.0, 120)
+    assert stop_progress(CompletionSnapshot.from_event(event)) == 8.0
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        {"gcode_state": "PREPARE", "subtask_id": "200", "layer_num": 50, "mc_percent": 50},
+        {"subtask_id": "200", "mc_percent": 20},
+    ],
+    ids=["a preparation frame's layer", "a start sequence's percent"],
+)
+def test_figures_of_the_preparation_are_no_layer_printed(frame):
+    """A layer a preparation frame repeats is no print's, and a percent with no layer is the start
+    sequence's (an H3C counts it): the end stays one before the first layer."""
+    c = _client()
+    _attempt_b(c)
+    push(c, **frame)
+    push(c, gcode_state="FAILED", subtask_id="200")
+    _assert_zero_counters(_the_event(c), total=120)
+
+
 # --- C4: the attempt's own HMS ----------------------------------------------------------
 
 RUNOUT = {"attr": 0x07002000, "code": 0x8011}  # 0700200000008011, filament runout
