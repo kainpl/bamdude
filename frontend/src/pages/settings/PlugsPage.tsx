@@ -14,6 +14,7 @@ import { SmartPlugCard } from '../../components/SmartPlugCard';
 import { AddSmartPlugModal } from '../../components/AddSmartPlugModal';
 import { ConfirmModal } from '../../components/ConfirmModal';
 import { useToast } from '../../contexts/ToastContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { useState } from 'react';
 import { summarizePlugEnergy } from '../../utils/plugEnergySummary';
 import { useSettingsDraft } from './settingsDraftContext';
@@ -22,6 +23,11 @@ export function PlugsPage() {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const { showToast } = useToast();
+  const { hasPermission } = useAuth();
+  // All On / All Off go through each plug's /control, Add through create; the
+  // server refuses both without their permission.
+  const canControl = hasPermission('smart_plugs:control');
+  const canCreate = hasPermission('smart_plugs:create');
   const { localSettings, updateSetting } = useSettingsDraft();
 
   const [showPlugModal, setShowPlugModal] = useState(false);
@@ -122,8 +128,8 @@ export function PlugsPage() {
                     size="sm"
                     className="whitespace-nowrap"
                     onClick={() => setShowBulkPlugConfirm('on')}
-                    disabled={bulkPlugActionMutation.isPending}
-                    data-hint={t('settings.turnAllPlugsOn')}
+                    disabled={bulkPlugActionMutation.isPending || !canControl}
+                    data-hint={canControl ? t('settings.turnAllPlugsOn') : t('smartPlugs.permission.noControl')}
                   >
                     {bulkPlugActionMutation.isPending ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -137,8 +143,8 @@ export function PlugsPage() {
                     size="sm"
                     className="whitespace-nowrap"
                     onClick={() => setShowBulkPlugConfirm('off')}
-                    disabled={bulkPlugActionMutation.isPending}
-                    data-hint={t('settings.turnAllPlugsOff')}
+                    disabled={bulkPlugActionMutation.isPending || !canControl}
+                    data-hint={canControl ? t('settings.turnAllPlugsOff') : t('smartPlugs.permission.noControl')}
                   >
                     {bulkPlugActionMutation.isPending ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -155,6 +161,8 @@ export function PlugsPage() {
                   setEditingPlug(null);
                   setShowPlugModal(true);
                 }}
+                disabled={!canCreate}
+                data-hint={canCreate ? undefined : t('smartPlugs.permission.noCreate')}
               >
                 <Plus className="w-4 h-4" />
                 {t('settings.addSmartPlug')}
@@ -310,6 +318,8 @@ export function PlugsPage() {
                           setEditingPlug(null);
                           setShowPlugModal(true);
                         }}
+                        disabled={!canCreate}
+                        data-hint={canCreate ? undefined : t('smartPlugs.permission.noCreate')}
                       >
                         <Plus className="w-4 h-4" />
                         {t('settings.addFirstSmartPlug')}

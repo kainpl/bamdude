@@ -6951,12 +6951,14 @@ const PrinterCard = memo(function PrinterCard({
                 <span className={`text-xs hidden sm:inline ${smartPlug.auto_off_executed ? 'text-bambu-green' : 'text-bambu-gray'}`}>
                   {smartPlug.auto_off_executed ? t('printers.autoOffDone') : t('printers.autoOff')}
                 </span>
+                {/* Saved as a plug setting, so it needs smart_plugs:update like
+                    any other edit, not smart_plugs:control. */}
                 <button
                   onClick={() => toggleAutoOffMutation.mutate(!smartPlug.auto_off)}
-                  disabled={toggleAutoOffMutation.isPending || smartPlug.auto_off_executed || !hasPermission('smart_plugs:control')}
-                  aria-label={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : (smartPlug.auto_off_executed ? t('printers.autoOffExecuted') : t('printers.autoOffAfterPrint'))} data-hint={!hasPermission('smart_plugs:control') ? t('printers.permission.noSmartPlugControl') : (smartPlug.auto_off_executed ? t('printers.autoOffExecuted') : t('printers.autoOffAfterPrint'))}
+                  disabled={toggleAutoOffMutation.isPending || smartPlug.auto_off_executed || !hasPermission('smart_plugs:update')}
+                  aria-label={!hasPermission('smart_plugs:update') ? t('smartPlugs.permission.noUpdate') : (smartPlug.auto_off_executed ? t('printers.autoOffExecuted') : t('printers.autoOffAfterPrint'))} data-hint={!hasPermission('smart_plugs:update') ? t('smartPlugs.permission.noUpdate') : (smartPlug.auto_off_executed ? t('printers.autoOffExecuted') : t('printers.autoOffAfterPrint'))}
                   className={`relative w-9 h-5 rounded-full transition-colors flex-shrink-0 ${
-                    !hasPermission('smart_plugs:control')
+                    !hasPermission('smart_plugs:update')
                       ? 'bg-bambu-dark-tertiary/50 cursor-not-allowed'
                       : smartPlug.auto_off_executed
                         ? 'bg-bambu-green/50 cursor-not-allowed'
@@ -6990,9 +6992,16 @@ const PrinterCard = memo(function PrinterCard({
                             setHaToggleConfirm(script);
                           }
                         }}
-                        disabled={runScriptMutation.isPending}
-                        data-hint={`${isScript ? 'Run' : 'Toggle'} ${script.ha_entity_id}`}
-                        className="px-2 py-0.5 text-xs bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400 hover:bg-blue-500/30 rounded transition-colors flex items-center gap-1"
+                        // Runs through the plug's /control, which needs smart_plugs:control.
+                        disabled={runScriptMutation.isPending || !hasPermission('smart_plugs:control')}
+                        data-hint={
+                          !hasPermission('smart_plugs:control')
+                            ? t('printers.permission.noSmartPlugControl')
+                            : isScript
+                              ? t('printers.haRunEntity', { entity: script.ha_entity_id })
+                              : t('printers.haToggleEntity', { entity: script.ha_entity_id })
+                        }
+                        className="px-2 py-0.5 text-xs bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400 hover:bg-blue-500/30 rounded transition-colors flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <Play className="w-[var(--pc-i25,0.625rem)] h-[var(--pc-i25,0.625rem)]" />
                         {script.name}
@@ -11032,6 +11041,10 @@ export function PrintersPage() {
             variant="outline"
             size="sm"
             onClick={() => setShowPowerDropdown(!showPowerDropdown)}
+            // Every entry switches a plug on, which the server refuses without
+            // smart_plugs:control.
+            disabled={!hasPermission('smart_plugs:control')}
+            data-hint={hasPermission('smart_plugs:control') ? undefined : t('printers.permission.noSmartPlugControl')}
             aria-expanded={showPowerDropdown && (inMenu || !compactToolbar)}
             aria-controls={showPowerDropdown && (inMenu || !compactToolbar) ? powerDropdownId : undefined}
             className={`!h-8 !min-h-8 ${inMenu ? 'w-full justify-between' : ''}`}

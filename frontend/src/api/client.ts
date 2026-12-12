@@ -7093,6 +7093,9 @@ export interface CloudDevice {
 }
 
 // Smart Plug types
+// What a temperature-based auto-off waits for (upstream #3464).
+export type SmartPlugTempSource = 'nozzle' | 'bed';
+
 export interface SmartPlug {
   configured_secrets?: Record<string, boolean>;
   /** The saved row is one a write would refuse today (a type without the field it needs, a value
@@ -7170,6 +7173,9 @@ export interface SmartPlug {
   off_delay_mode: 'time' | 'temperature';
   off_delay_minutes: number;
   off_temp_threshold: number;
+  // Upstream #3464: what temperature mode waits for, and the bed's own threshold.
+  off_temp_source: SmartPlugTempSource;
+  off_bed_temp_threshold: number;
   // #1349: auto-off after AMS drying. Independent of auto_off (print-finish).
   auto_off_after_drying: boolean;
   off_delay_after_drying_minutes: number;
@@ -7457,6 +7463,8 @@ export interface SmartPlugCreate {
   off_delay_mode?: 'time' | 'temperature';
   off_delay_minutes?: number;
   off_temp_threshold?: number;
+  off_temp_source?: SmartPlugTempSource;
+  off_bed_temp_threshold?: number;
   // #1349
   auto_off_after_drying?: boolean;
   off_delay_after_drying_minutes?: number;
@@ -7549,6 +7557,8 @@ export interface SmartPlugUpdate {
   off_delay_mode?: 'time' | 'temperature';
   off_delay_minutes?: number;
   off_temp_threshold?: number;
+  off_temp_source?: SmartPlugTempSource;
+  off_bed_temp_threshold?: number;
   // #1349
   auto_off_after_drying?: boolean;
   off_delay_after_drying_minutes?: number;
@@ -10259,13 +10269,17 @@ export interface UpdateStatus {
 }
 
 // Maintenance types
+// "hours" = print hours, "days" = calendar days, "prints" = successful prints,
+// "grams" = grams of filament printed (N47, upstream #3086).
+export type MaintenanceIntervalType = 'hours' | 'days' | 'prints' | 'grams';
+
 export interface MaintenanceType {
   id: number;
   name: string;
   type_code: string | null;
   description: string | null;
   default_interval_hours: number;
-  interval_type: 'hours' | 'days';  // "hours" = print hours, "days" = calendar days
+  interval_type: MaintenanceIntervalType;
   icon: string | null;
   wiki_url: string | null;  // Documentation link
   printer_models: string[];  // ["*"] = all models, or specific model codes
@@ -10277,7 +10291,7 @@ export interface MaintenanceTypeCreate {
   name: string;
   description?: string | null;
   default_interval_hours?: number;
-  interval_type?: 'hours' | 'days';
+  interval_type?: MaintenanceIntervalType;
   icon?: string | null;
   wiki_url?: string | null;
   printer_models?: string[];
@@ -10294,13 +10308,17 @@ export interface MaintenanceStatus {
   maintenance_type_icon: string | null;
   maintenance_type_wiki_url: string | null;  // Custom wiki URL from type
   enabled: boolean;
-  interval_hours: number;  // For hours type: print hours; for days type: number of days
-  interval_type: 'hours' | 'days';
+  interval_hours: number;  // In the interval type's unit: print hours, days, prints or grams
+  interval_type: MaintenanceIntervalType;
   current_hours: number;
   hours_since_maintenance: number;
   hours_until_due: number;
   days_since_maintenance: number | null;  // For days type
   days_until_due: number | null;  // For days type
+  // For the counted types (N47): prints, or grams of filament, since the task
+  // was last done, and what is left of the interval.
+  count_since_maintenance?: number | null;
+  count_until_due?: number | null;
   is_due: boolean;
   is_warning: boolean;
   last_performed_at: string | null;
@@ -15709,7 +15727,7 @@ export const api = {
   getMaintenanceOverview: () => request<PrinterMaintenanceOverview[]>('/maintenance/overview'),
   getPrinterMaintenance: (printerId: number) =>
     request<PrinterMaintenanceOverview>(`/maintenance/printers/${printerId}`),
-  updateMaintenanceItem: (itemId: number, data: { custom_interval_hours?: number | null; custom_interval_type?: 'hours' | 'days' | null; enabled?: boolean }) =>
+  updateMaintenanceItem: (itemId: number, data: { custom_interval_hours?: number | null; custom_interval_type?: MaintenanceIntervalType | null; enabled?: boolean }) =>
     request<MaintenanceStatus>(`/maintenance/items/${itemId}`, {
       method: 'PATCH',
       body: JSON.stringify(data),

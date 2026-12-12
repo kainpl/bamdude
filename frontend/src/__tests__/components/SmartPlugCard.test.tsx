@@ -7,13 +7,14 @@
  * - Status display
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { render } from '../utils';
 import { server } from '../mocks/server';
 import { SmartPlugCard } from '../../components/SmartPlugCard';
+import { api } from '../../api/client';
 import type { SmartPlug } from '../../api/client';
 
 // Mock data
@@ -79,6 +80,8 @@ const createMockPlug = (overrides: Partial<SmartPlug> = {}): SmartPlug => ({
   off_delay_mode: 'time',
   off_delay_minutes: 5,
   off_temp_threshold: 70,
+  off_temp_source: 'nozzle',
+  off_bed_temp_threshold: 35,
   username: null,
   password: null,
   power_alert_enabled: false,
@@ -562,5 +565,60 @@ describe('SmartPlugCard identity affordances', () => {
     );
 
     expect(screen.getByText('a4:c1:38:0b:5a:9c:ff:ff')).toBeInTheDocument();
+  });
+});
+
+describe('SmartPlugCard temperature auto-off source (upstream #3464)', () => {
+  async function renderTempMode(overrides: Partial<SmartPlug> = {}) {
+    const user = userEvent.setup();
+    const update = vi.spyOn(api, 'updateSmartPlug').mockResolvedValue(createMockPlug() as never);
+    render(
+      <SmartPlugCard
+        plug={createMockPlug({ id: 42, auto_off: true, off_delay_mode: 'temperature', ...overrides })}
+        onEdit={() => undefined}
+      />,
+    );
+    await user.click(screen.getByText('Automation Settings'));
+    await screen.findByText('Wait for');
+    return { user, update };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['nozzle', true, false],
+    ['bed', false, true],
+  ] as const)('"%s" shows the threshold it waits for', async (source, nozzle, bed) => {
+    await renderTempMode({ off_temp_source: source });
+    expect(screen.queryByText('Nozzle threshold (°C)') !== null).toBe(nozzle);
+    expect(screen.queryByText('Bed threshold (°C)') !== null).toBe(bed);
+    expect(screen.getByRole('button', { name: source === 'bed' ? 'Bed' : 'Nozzle' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('an unknown source is shown as nozzle, as the backend treats it', async () => {
+    await renderTempMode({ off_temp_source: 'chamber' as SmartPlug['off_temp_source'] });
+    expect(screen.getByText('Turns off when the nozzle cools below its threshold')).toBeInTheDocument();
+    expect(screen.queryByText('Bed threshold (°C)')).not.toBeInTheDocument();
+  });
+
+  it('picking Bed saves only off_temp_source', async () => {
+    const { user, update } = await renderTempMode();
+    await user.click(screen.getByRole('button', { name: 'Bed' }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledWith(42, { off_temp_source: 'bed' });
+  });
+
+  it('the bed threshold saves off_bed_temp_threshold', async () => {
+    const { user, update } = await renderTempMode({ off_temp_source: 'bed' });
+    const input = screen.getByText('Bed threshold (°C)').nextElementSibling as HTMLInputElement;
+    await user.clear(input);
+    await user.type(input, '40');
+    await user.tab();
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledWith(42, { off_bed_temp_threshold: 40 });
   });
 });

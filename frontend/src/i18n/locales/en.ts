@@ -1436,6 +1436,8 @@ export default {
     browseFiles: 'Browse printer files',
     // Smart plug
     autoOffAfterPrint: 'Auto power-off after print',
+    haRunEntity: 'Run {{entity}}',
+    haToggleEntity: 'Toggle {{entity}}',
     autoOffExecuted: 'Auto-off was executed - turn printer on to reset',
     // HMS errors
     // Actions
@@ -3434,12 +3436,28 @@ export default {
     timeLeft: '{{duration}} left',
     // Duration formats
     day: '1 day',
-    days: '{{count}} days',
+    days_one: '{{count}} day',
+    days_other: '{{count}} days',
     week: '1 week',
-    weeks: '{{count}} weeks',
+    weeks_one: '{{count}} week',
+    weeks_other: '{{count}} weeks',
     month: '1 month',
-    months: '{{count}} months',
+    months_one: '{{count}} month',
+    months_other: '{{count}} months',
     year: '1 year',
+    // Print time, shortened (a print-hour interval's status)
+    short: {
+      minutes: '{{value}}m',
+      hours: '{{value}}h',
+      days: '{{value}}d',
+      weeks: '{{value}}w',
+      months: '{{value}}mo',
+    },
+    // Counted intervals (prints, grams of filament)
+    prints_one: '{{count}} print',
+    prints_other: '{{count}} prints',
+    grams: '{{value}} g',
+    kilograms: '{{value}} kg',
     // Settings
     maintenanceTypes: 'Maintenance Types',
     maintenanceTypesDescription: 'System types and your custom maintenance tasks',
@@ -3458,6 +3476,12 @@ export default {
     exampleName: 'e.g., Replace HEPA Filter',
     viewDocumentation: 'View documentation',
     timeBasedInterval: 'Time-based interval',
+    numberOfPrints: 'Number of Prints',
+    filamentGrams: 'Filament (g)',
+    printsUnit: 'prints',
+    gramsUnit: 'g',
+    printCountInterval: 'Counted in prints',
+    filamentInterval: 'Counted in grams of filament',
     // Interval overrides
     intervalOverrides: 'Interval Overrides',
     intervalOverridesDescription: 'Customize intervals for specific printers',
@@ -13821,6 +13845,12 @@ export default {
     },
   },
   smartPlugs: {
+    permission: {
+      noControl: 'You do not have permission to control smart plugs',
+      noUpdate: 'You do not have permission to change smart plugs',
+      noDelete: 'You do not have permission to delete smart plugs',
+      noCreate: 'You do not have permission to add smart plugs',
+    },
     savedSecretHint: 'Saved credentials stay private. Leave fields blank to keep them. Removing a password, header or body disables this plug. Changing a REST destination requires replacing or removing its saved credentials.',
     removeSecret: 'Remove saved {{field}}',
     powerOn: {
@@ -13908,8 +13938,14 @@ export default {
     time: 'Time',
     temp: 'Temp',
     delayMinutes: 'Delay (minutes)',
-    tempThreshold: 'Temperature threshold (°C)',
-    tempThresholdDescription: 'Turns off when nozzle cools below this temperature',
+    tempSource: 'Wait for',
+    tempSourceNozzle: 'Nozzle',
+    tempSourceBed: 'Bed',
+    tempSourceNozzleDescription: 'Turns off when the nozzle cools below its threshold',
+    tempSourceBedDescription: 'Turns off when the bed cools below its threshold',
+    nozzleTempThreshold: 'Nozzle threshold (°C)',
+    bedTempThreshold: 'Bed threshold (°C)',
+    bedTempThresholdDescription: 'Keep it at or below the bed-cooled notification threshold so that notification is sent before the power goes off',
     edit: 'Edit',
     deleteConfirm: 'Are you sure you want to delete "{{name}}"? This cannot be undone.',
     turnOnConfirm: 'Are you sure you want to turn on "{{name}}"?',
