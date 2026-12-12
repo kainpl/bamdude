@@ -19,12 +19,18 @@
  *   of our own is involved; the toast viewport and popovers portalled into
  *   body stay live on purpose.
  *
+ * - fitting the screen: the panel is never taller than the overlay, whose body
+ *   scrolls from the top to the footer; on a phone the overlay follows
+ *   `visualViewport`, which the on-screen keyboard shrinks while the layout
+ *   viewport `fixed` boxes are laid out in stays as it was — without that the
+ *   footer's buttons sat behind the keyboard (upstream #3664).
+ *
  * The body has no padding of its own: a migrated modal keeps its inner markup
  * exactly as it was. `size` is a closed table of literal classes — Tailwind's
  * scanner cannot see a template string; `8xl` needs `--container-8xl` in
  * `index.css`.
  */
-import { useId, useRef, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
@@ -48,6 +54,32 @@ export const MODAL_SIZE_CLASS: Record<ModalSize, string> = {
   '8xl': 'max-w-8xl',
   full: 'h-full max-w-none rounded-none border-0',
 };
+
+type VisibleArea = { top: number; height: number };
+
+function readVisibleArea(): VisibleArea | null {
+  const viewport = typeof window === 'undefined' ? undefined : window.visualViewport;
+  return viewport ? { top: viewport.offsetTop, height: viewport.height } : null;
+}
+
+/** The part of the layout viewport the person can see: the on-screen keyboard and a
+ *  pinch zoom shrink it, and only `visualViewport` says so. `null` without the API. */
+function useVisibleArea(): VisibleArea | null {
+  const [area, setArea] = useState<VisibleArea | null>(readVisibleArea);
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => setArea(readVisibleArea());
+    update();
+    viewport.addEventListener('resize', update);
+    viewport.addEventListener('scroll', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      viewport.removeEventListener('scroll', update);
+    };
+  }, []);
+  return area;
+}
 
 export interface ModalProps {
   /** The header X and Esc both land here. */
@@ -116,6 +148,7 @@ export function Modal({
   // silent no-op. Modal.test.tsx pins the order.
   const { position, childAncestry } = useModalStackEntry({ onClose, closeDisabled }, overlayRef);
   const focusRef = useDialogFocus<HTMLDivElement>(true);
+  const visibleArea = useVisibleArea();
   // Computed, never hand-written: paint order follows the stack.
   const zIndex = 50 + position;
   const body = <ModalAncestryContext.Provider value={childAncestry}>{children}</ModalAncestryContext.Provider>;
@@ -156,8 +189,8 @@ export function Modal({
   return createPortal(
     <div
       ref={overlayRef}
-      style={{ zIndex }}
-      className={`fixed inset-0 flex items-center justify-center bg-black/50 backdrop-blur-sm ${size === 'full' ? '' : 'p-4'}`}
+      style={visibleArea ? { zIndex, top: visibleArea.top, bottom: 'auto', height: visibleArea.height } : { zIndex }}
+      className={`fixed inset-0 flex items-center justify-center bg-black/50 backdrop-blur-sm ${size === 'full' ? '' : 'p-4 pb-[max(1rem,env(safe-area-inset-bottom))]'}`}
       onClick={stopClick}
     >
       <div
@@ -169,7 +202,7 @@ export function Modal({
         aria-label={labelled ? undefined : ariaLabel}
         tabIndex={-1}
         style={panelStyle}
-        className={`relative flex w-full flex-col rounded-xl border border-bambu-dark-tertiary bg-bambu-dark-secondary shadow-2xl outline-none ${size === 'full' ? '' : 'max-h-[90vh]'} ${MODAL_SIZE_CLASS[size]} ${panelClassName}`}
+        className={`relative flex w-full flex-col rounded-xl border border-bambu-dark-tertiary bg-bambu-dark-secondary shadow-2xl outline-none ${size === 'full' ? '' : 'max-h-[min(90vh,100%)]'} ${MODAL_SIZE_CLASS[size]} ${panelClassName}`}
       >
         {showHeader && (
           <div className="flex shrink-0 items-center justify-between gap-3 border-b border-bambu-dark-tertiary px-4 py-4">
@@ -209,7 +242,7 @@ export function Modal({
             <ModalAncestryContext.Provider value={childAncestry}>{subheader}</ModalAncestryContext.Provider>
           </div>
         )}
-        <div className={`min-h-0 flex-1 overflow-y-auto ${bodyClassName}`}>{body}</div>
+        <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${bodyClassName}`}>{body}</div>
         {alert !== undefined && (
           <div className="max-h-[25vh] shrink-0 overflow-y-auto">
             <ModalAncestryContext.Provider value={childAncestry}>{alert}</ModalAncestryContext.Provider>

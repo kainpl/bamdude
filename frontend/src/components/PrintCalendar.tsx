@@ -12,10 +12,14 @@ interface PrintCalendarProps {
    * prints that fitted in one truncated download.
    */
   dayCounts: Record<string, number>;
-  months?: number; // How many months to show (default 3)
+  /** First and last day of the selected range, local `YYYY-MM-DD`. Without them the
+   *  calendar ends today; without a start it rolls `months` back from its end. */
+  dateFrom?: string;
+  dateTo?: string;
+  months?: number; // Rolling window when no start is selected (default 3)
 }
 
-export function PrintCalendar({ dayCounts, months = 3 }: PrintCalendarProps) {
+export function PrintCalendar({ dayCounts, dateFrom, dateTo, months = 3 }: PrintCalendarProps) {
   const { t, i18n } = useTranslation();
   // Month and weekday names in the UI language, not the browser's.
   const locale = i18n.language;
@@ -42,11 +46,13 @@ export function PrintCalendar({ dayCounts, months = 3 }: PrintCalendarProps) {
     // cell while its label renders as today (#1446).
     const counts = dayCounts;
 
-    // Generate weeks for the last N months
-    const today = new Date();
-    const startDate = new Date(today);
-    startDate.setMonth(startDate.getMonth() - months);
-    startDate.setDate(startDate.getDate() - startDate.getDay()); // Start from Sunday
+    // The selected range, not always the months before today: a range in the past
+    // drew today's window and left its own prints out (upstream #3695). Local days
+    // are walked at noon, so a zone whose DST skips midnight still steps one day.
+    const endDate = dateTo ? new Date(dateTo + 'T12:00:00') : new Date();
+    endDate.setHours(12, 0, 0, 0);
+    const startDate = dateFrom ? new Date(dateFrom + 'T12:00:00') : new Date(endDate);
+    if (!dateFrom) startDate.setMonth(startDate.getMonth() - months);
 
     const weeks: Date[][] = [];
     const monthLabels: { month: string; weekIndex: number }[] = [];
@@ -54,17 +60,18 @@ export function PrintCalendar({ dayCounts, months = 3 }: PrintCalendarProps) {
     let lastMonth = -1;
 
     const current = new Date(startDate);
+    current.setDate(current.getDate() - current.getDay()); // Align the first column to Sunday
     let weekIndex = 0;
 
-    while (current <= today) {
+    while (current <= endDate) {
       if (current.getDay() === 0 && currentWeek.length > 0) {
         weeks.push(currentWeek);
         currentWeek = [];
         weekIndex++;
       }
 
-      // Track month labels
-      if (current.getMonth() !== lastMonth) {
+      // Month labels: a selected range is labelled from its own first day, not the Sunday before it
+      if ((!dateFrom || current >= startDate) && current.getMonth() !== lastMonth) {
         monthLabels.push({
           month: current.toLocaleDateString(locale, { month: 'short' }),
           weekIndex,
@@ -81,7 +88,7 @@ export function PrintCalendar({ dayCounts, months = 3 }: PrintCalendarProps) {
     }
 
     return { weeks, monthLabels, printCounts: counts };
-  }, [dayCounts, months, locale]);
+  }, [dayCounts, dateFrom, dateTo, months, locale]);
 
   const maxCount = Math.max(1, ...Object.values(printCounts));
 
@@ -107,22 +114,25 @@ export function PrintCalendar({ dayCounts, months = 3 }: PrintCalendarProps) {
   // Clamp cell size between 8 and 20 pixels
   const cellSize = Math.max(8, Math.min(20, calculatedCellSize));
   const fontSize = cellSize <= 10 ? 10 : 12;
+  // A partial first month may share a column with the following month: its label goes.
+  const visibleMonthLabels = monthLabels.filter(({ weekIndex }, i) => {
+    const next = monthLabels[i + 1];
+    return !next || (next.weekIndex - weekIndex) * (cellSize + gap) >= 24;
+  });
 
   return (
-    <div ref={containerRef} className="w-full flex justify-center">
+    // A long range is wider than the widget at the smallest cell: it scrolls sideways.
+    <div ref={containerRef} className="w-full overflow-x-auto">
       {containerWidth > 0 && (
-        <div>
-          {/* Month labels */}
-          <div className="flex mb-1" style={{ marginLeft: dayLabelWidth + 4 }}>
-            {monthLabels.map(({ month, weekIndex }, i) => (
-              <div
-                key={i}
-                className="text-bambu-gray"
-                style={{
-                  fontSize,
-                  marginLeft: i === 0 ? 0 : `${(weekIndex - (monthLabels[i - 1]?.weekIndex || 0)) * (cellSize + gap) - 24}px`,
-                }}
-              >
+        <div className="w-max mx-auto">
+          {/* Month labels, each in the grid column of its first week */}
+          <div
+            data-testid="print-calendar-months"
+            className="grid mb-1"
+            style={{ marginLeft: dayLabelWidth + 4, gridAutoColumns: cellSize, columnGap: gap }}
+          >
+            {visibleMonthLabels.map(({ month, weekIndex }) => (
+              <div key={weekIndex} className="text-bambu-gray" style={{ fontSize, gridColumn: weekIndex + 1 }}>
                 {month}
               </div>
             ))}

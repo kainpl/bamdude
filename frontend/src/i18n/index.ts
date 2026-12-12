@@ -11,6 +11,15 @@ const resources = {
   uk: { translation: uk },
 };
 
+/** Keep `<html lang>` on the language in use. Left at "en", a page shown in
+ *  Ukrainian was announced as English and the browser offered to translate it,
+ *  and a translated page crashes on React's next update. */
+export function syncHtmlLang(language: string | undefined) {
+  if (typeof document === 'undefined' || !language) return;
+  document.documentElement.lang = language;
+}
+i18n.on('languageChanged', syncHtmlLang);
+
 i18n
   .use(LanguageDetector)
   .use(initReactI18next)

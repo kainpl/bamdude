@@ -105,8 +105,9 @@ describe('Modal', () => {
     );
     const panel = screen.getByRole('dialog');
     for (const c of classes.split(' ')) expect(panel).toHaveClass(c);
-    if (size === 'full') expect(panel).not.toHaveClass('max-h-[90vh]');
-    else expect(panel).toHaveClass('max-h-[90vh]');
+    // Never taller than the overlay, which is the visible part of the screen (upstream #3664).
+    if (size === 'full') expect(panel).not.toHaveClass('max-h-[min(90vh,100%)]');
+    else expect(panel).toHaveClass('max-h-[min(90vh,100%)]');
     cleanup();
     _resetForTests();
   });
