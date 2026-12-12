@@ -13,9 +13,9 @@ VENV_PYTHON="${VENV_PYTHON:-$INSTALL_DIR/venv/bin/python}"
 # that runs against an installation that already exists.
 REQUIRED_PYTHON_MAJOR=3
 REQUIRED_PYTHON_MINOR=12
-# Lowest Node.js the frontend builds on: react-router's own `engines`. The same
-# floor as check_node_version in install/install.sh and `engines` in
-# frontend/package.json (test_update_script_node_version.py keeps the three in step).
+# Lowest Node.js the frontend is built with: a deliberate pin, the same as
+# check_node_version in install/install.sh and `engines` in frontend/package.json
+# (test_update_script_node_version.py keeps the three in step).
 REQUIRED_NODE_MAJOR=22
 REQUIRED_NODE_MINOR=22
 FRONTEND_DIR="${FRONTEND_DIR:-$INSTALL_DIR/frontend}"
@@ -88,11 +88,12 @@ local_edits() {
 # without a usable home stops the update before anything changes, instead of
 # failing the build after the stop and rolling back on every update.
 FRONTEND_BUILD=0
+NODE_NEEDS_INSTALL=0
 check_owner_can_build() {
   [ -f "$FRONTEND_DIR/package.json" ] || return 0
   if as_owner npm --version >/dev/null 2>&1; then
-    check_owner_node_version
     FRONTEND_BUILD=1
+    check_owner_node_version || NODE_NEEDS_INSTALL=1
     return 0
   fi
   if command -v npm >/dev/null 2>&1; then
@@ -100,25 +101,57 @@ check_owner_can_build() {
   fi
 }
 
-# The build runs on the Node.js the owner's npm runs on. One older than the
-# frontend's floor failed `npm ci` / `npm run build` only after the stop, so the
-# update rolled back with the service down; it is asked here, before anything
-# changes. Only a plain vX.Y.Z is read, as install.sh reads it: a version that
-# cannot be read stops the update too.
+# The Node.js the owner's npm builds with, read as install.sh's
+# check_node_version reads its own: only a plain vX.Y.Z at or above the pin
+# passes. Fails (with the reason) on an older one, one that does not run and one
+# that prints anything else; the caller then installs Node.js 22, as install.sh does.
 check_owner_node_version() {
   local version major minor
   if ! version="$(as_owner node --version 2>/dev/null)"; then
-    die "npm runs as $INSTALL_OWNER, but node --version does not, so the Node.js the frontend would be built with is unknown. Nothing was changed. Install Node.js ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0 or newer system-wide (from the distribution or NodeSource), then run the update again."
+    warn "npm runs as $INSTALL_OWNER, but node --version does not (need Node.js ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0+)."
+    return 1
   fi
   if [[ ! "$version" =~ ^v([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})$ ]]; then
-    die "Unrecognised Node.js version for $INSTALL_OWNER: '$version' (need ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0 or newer). Nothing was changed. Install a release of Node.js ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0 or newer system-wide, then run the update again."
+    warn "Unrecognised Node.js version for $INSTALL_OWNER: '$version' (need ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0+)."
+    return 1
   fi
   major=$((10#${BASH_REMATCH[1]}))
   minor=$((10#${BASH_REMATCH[2]}))
   if ((major < REQUIRED_NODE_MAJOR || (major == REQUIRED_NODE_MAJOR && minor < REQUIRED_NODE_MINOR))); then
-    die "Node.js $version is older than the ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0 the frontend builds on, so the update would fail after stopping the service. Nothing was changed. Install Node.js 22 system-wide (NodeSource: https://deb.nodesource.com/setup_22.x, or the distribution's nodejs 22), then run the update again."
+    warn "Found Node.js $version for $INSTALL_OWNER (need ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0+)."
+    return 1
   fi
   log "Node.js $version detected (>= ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0)"
+}
+
+# install.sh's own install_nodejs (NodeSource 22 on apt / dnf / yum, the
+# distribution's on pacman / zypper). Run in a subshell, like
+# refresh_render_runtime: sourcing install.sh brings its globals and `set -e`.
+install_nodejs_like_install_sh() {
+  # shellcheck source=install.sh
+  source "$INSTALL_DIR/install/install.sh"
+  detect_os
+  install_nodejs
+}
+
+# As install.sh's build_frontend: an older Node.js is replaced with Node.js 22
+# and read again; only when it still does not pass does the update stop. Run
+# after the update was confirmed and before the stop, so a declined update
+# installs nothing and a failed install leaves BamDude running untouched.
+ensure_owner_node() {
+  [ "$NODE_NEEDS_INSTALL" = 1 ] || return 0
+  if [ ! -f "$INSTALL_DIR/install/install.sh" ]; then
+    die "Node.js ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0+ is needed to build the web interface, and install/install.sh, which installs it, is missing. BamDude was not changed. Install Node.js ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0 or newer manually (https://nodejs.org/), then run the update again."
+  fi
+  log "Installing Node.js 22, as install.sh does"
+  if ! (install_nodejs_like_install_sh); then
+    warn "Installing Node.js 22 did not finish."
+  fi
+  hash -r 2>/dev/null || true
+  if ! as_owner npm --version >/dev/null 2>&1 || ! check_owner_node_version; then
+    die "Failed to install Node.js ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0+ for $INSTALL_OWNER. BamDude was not changed and keeps running. Install Node.js ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0 or newer manually (https://nodejs.org/), then run the update again."
+  fi
+  NODE_NEEDS_INSTALL=0
 }
 
 # What the owner's git, pip and npm write must already be the owner's: an
@@ -614,6 +647,8 @@ if local_edits; then
     warn "Proceeding without prompt because FORCE=1."
   fi
 fi
+
+ensure_owner_node
 
 plan_backup
 

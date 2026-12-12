@@ -279,10 +279,13 @@ The updater performs:
   service's user, and nothing of the install outside `data/`, `logs/`, `backups/` and `runtime/` may belong to
   anyone else (an update run as root before left such files). Either problem stops the update before anything
   changes and names the repair, e.g. `sudo chown -R bamdude: /opt/bamdude`. So does an `npm` that only root can
-  find (one from nvm or asdf, say): the build runs as the owner, so install Node.js system-wide. And so does
-  the owner's Node.js when it is older than 22.22.0 (or does not run, or prints no plain version): the web
-  interface is built with it, so install Node.js 22 system-wide first. An install reached through a symlink is
-  checked through the link
+  find (one from nvm or asdf, say): the build runs as the owner, so install Node.js system-wide. An install
+  reached through a symlink is checked through the link
+- Node.js 22.22.0+ for the owner's build, as `install.sh` handles it: when the owner's Node.js is older (or does
+  not run, or prints no plain version), the updater installs Node.js 22 with `install.sh`'s own installer
+  (NodeSource on apt / dnf / yum, the distribution's package on pacman / zypper) after you confirm the update and
+  before the service stops, then checks again; only if it still falls short does the update stop, with BamDude
+  untouched and running
 - With the service stopped, backs up the whole data directory and `.env` to `backups/bamdude-data-<timestamp>.tar.gz` (the regenerable worker cache left out), after checking it fits; the log prints the restore commands. A database on a PostgreSQL server of its own is not included — back it up there
 - Keeps the newest 3 backups (`BACKUP_KEEP_COUNT`)
 - Local-change warning + confirmation before `git reset --hard`

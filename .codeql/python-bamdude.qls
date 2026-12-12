@@ -90,9 +90,11 @@
 
 # Incomplete URL substring sanitization (8): test assertions that a
 # mocked HTTP client, a log line or an error message named the right
-# host, and bambu_cloud.py looking for Cloudflare's challenge page in
-# a response body. None of them decides where a request goes. Same
-# exclusion as .codeql/codeql-config.yml (CI).
+# host or that a model provider's host allowlist holds its CDN, and
+# bambu_cloud.py looking for Cloudflare's challenge page in a response
+# body. None of them decides where a request goes. The filter covers
+# every file, so a production host check written as a substring test
+# is not reported either. Same exclusion as .codeql/codeql-config.yml (CI).
 - exclude:
     id: py/incomplete-url-substring-sanitization
 

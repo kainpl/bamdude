@@ -77,9 +77,13 @@ query-filters:
 
   # Incomplete URL substring sanitization: test assertions that
   # a mocked HTTP client, a log line or an error message named the
-  # right host (e.g. `"gitea.example.com" in result["message"]`),
-  # and bambu_cloud.py looking for Cloudflare's challenge page in a
-  # response body. None of them decides where a request goes.
+  # right host (e.g. `"gitea.example.com" in result["message"]`) or
+  # that a model provider's host allowlist holds its CDN, and
+  # bambu_cloud.py looking for Cloudflare's challenge page in a
+  # response body. None of them decides where a request goes. A
+  # query filter cannot name files: a host check in production
+  # code written as a substring test is not reported either, so a
+  # review must catch one.
   - exclude:
       id: py/incomplete-url-substring-sanitization
 
