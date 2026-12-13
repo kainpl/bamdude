@@ -16,6 +16,7 @@ import { DEFAULT_SUB_PAGE, isSettingsPage, isSubPageOf, nodeByAnchor, SETTINGS_T
 import { GeneralPage } from './settings/GeneralPage';
 import { SlicingPage } from './settings/SlicingPage';
 import { PrintingPage } from './settings/PrintingPage';
+import { MaintenanceSettingsPage } from './settings/MaintenanceSettingsPage';
 import { NetworkPage } from './settings/NetworkPage';
 import { PlugsPage } from './settings/PlugsPage';
 import { NotificationsPage } from './settings/NotificationsPage';
@@ -237,6 +238,7 @@ export function SettingsPage() {
       {activeTab === 'general' && <GeneralPage onOpenPage={handleTabChange} />}
       {activeTab === 'slicing' && <SlicingPage />}
       {activeTab === 'printing' && <PrintingPage />}
+      {activeTab === 'maintenance' && <MaintenanceSettingsPage />}
       {activeTab === 'wled' && canManageWled && <div id="page-wled" className="space-y-4"><WLEDSettings /></div>}
       {activeTab === 'network' && <NetworkPage />}
       {activeTab === 'plugs' && <PlugsPage />}

@@ -452,6 +452,7 @@ export function DowntimeRecordPage() {
       {picking && (
         <CausePicker
           title={t('downtime.picker.titleRecord')}
+          scope={{ recordIds: [record.id] }}
           currentId={record.cause_id}
           busy={cause.isPending}
           dismissLabel={t('common.cancel')}

@@ -57,6 +57,7 @@ from backend.app.schemas.downtime import (
     DowntimeTasks,
 )
 from backend.app.services import (
+    downtime_causes,
     downtime_photos,
     downtime_records,
     downtime_stats,
@@ -116,15 +117,31 @@ async def _visible_record(db: AsyncSession, request: Request, record_id: int) ->
     return record
 
 
-async def _usable_cause(db: AsyncSession, cause_id: int | None, *, current: int | None = None) -> None:
-    """A cause a record may be given: one that exists, and is not archived (unless it already has it)."""
+async def _printers_of(db: AsyncSession, records: list[DowntimeRecord]) -> list[Printer | None]:
+    """Each record's printer as it is now; ``None`` for a record whose printer is gone."""
+    ids = {record.printer_id for record in records if record.printer_id is not None}
+    printers: dict[int, Printer] = {}
+    if ids:
+        printers = {row.id: row for row in (await db.execute(select(Printer).where(Printer.id.in_(ids)))).scalars()}
+    return [printers.get(record.printer_id) if record.printer_id is not None else None for record in records]
+
+
+async def _usable_cause(
+    db: AsyncSession, cause_id: int | None, *, printers: list[Printer | None], current: int | None = None
+) -> None:
+    """A cause a record may be given: one that exists, is not archived and is offered for the record's
+    printer (``services.downtime_causes``) — unless the record already has it."""
     if cause_id is None:
         return
     cause = await db.get(DowntimeCause, cause_id)
     if cause is None:
         raise HTTPException(status_code=404, detail=_CAUSE_NOT_FOUND)
-    if cause.is_archived and cause_id != current:
+    if cause_id == current:
+        return
+    if cause.is_archived:
         raise HTTPException(status_code=422, detail="This downtime cause is archived")
+    if not downtime_causes.fits_all(cause, printers):
+        raise HTTPException(status_code=422, detail="This downtime cause is not offered for this printer")
 
 
 def _cause_out(cause: DowntimeCause, lang: str) -> dict:
@@ -136,6 +153,8 @@ def _cause_out(cause: DowntimeCause, lang: str) -> dict:
         "planned": cause.planned,
         "sort_order": cause.sort_order,
         "is_archived": cause.is_archived,
+        "printer_models": downtime_causes.models_of(cause),
+        "swap_mode_only": cause.swap_mode_only,
     }
 
 
@@ -428,7 +447,7 @@ async def open_record(
     printer reports now; it becomes the record's first event, or, when the printer has an open record
     already, that record's event — the 409 then names the record it joined.
     """
-    await _usable_cause(db, data.cause_id)
+    await _usable_cause(db, data.cause_id, printers=[await db.get(Printer, data.printer_id)])
     reminder = await _reminder_trigger(db, data) if data.reminder_code else None
     try:
         record = await downtime_records.open_manual(
@@ -486,7 +505,7 @@ async def update_record(
     record = await _visible_record(db, request, record_id)
     sent = data.model_dump(exclude_unset=True)
     if "cause_id" in sent:
-        await _usable_cause(db, sent["cause_id"], current=record.cause_id)
+        await _usable_cause(db, sent["cause_id"], printers=await _printers_of(db, [record]), current=record.cause_id)
     try:
         await downtime_records.edit(
             db,
@@ -554,7 +573,12 @@ async def bulk_cause(
     )
     if len(records) != len(wanted) or not all(_seen(request, record) for record in records):
         raise HTTPException(status_code=404, detail=_RECORD_NOT_FOUND)
-    await _usable_cause(db, data.cause_id)
+    # A record that has the cause already keeps it whatever its printer is now.
+    await _usable_cause(
+        db,
+        data.cause_id,
+        printers=await _printers_of(db, [record for record in records if record.cause_id != data.cause_id]),
+    )
     await downtime_records.assign_cause(
         db,
         records,
@@ -724,16 +748,40 @@ async def delete_record(
 
 @router.get("/causes")
 async def list_causes(
+    request: Request,
     include_archived: bool = Query(default=False),
+    printer_id: int | None = Query(default=None),
+    record_id: list[int] = Query(default=[]),
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.MAINTENANCE_READ),
 ):
-    """The causes a record may be given, in the system language; the archived ones only on ask."""
+    """The causes a record may be given, in the system language; the archived ones only on ask.
+
+    ``printer_id`` — only those offered for that printer (a new record's); ``record_id`` (repeated) —
+    only those every named record may be given: offered for its printer, or its cause already.
+    """
     query = select(DowntimeCause).order_by(DowntimeCause.sort_order, DowntimeCause.id)
     if not include_archived:
         query = query.where(DowntimeCause.is_archived.is_(False))
+    causes = list((await db.execute(query)).scalars())
+    if printer_id is not None:
+        printer = await db.get(Printer, printer_id)
+        causes = [cause for cause in causes if downtime_causes.fits(cause, printer)]
+    if record_id:
+        wanted = sorted(set(record_id))
+        records = list((await db.execute(select(DowntimeRecord).where(DowntimeRecord.id.in_(wanted)))).scalars().all())
+        if len(records) != len(wanted) or not all(_seen(request, record) for record in records):
+            raise HTTPException(status_code=404, detail=_RECORD_NOT_FOUND)
+        printers = dict(zip((record.id for record in records), await _printers_of(db, records), strict=True))
+        causes = [
+            cause
+            for cause in causes
+            if downtime_causes.fits_all(
+                cause, [printers[record.id] for record in records if record.cause_id != cause.id]
+            )
+        ]
     lang = current_language()
-    return [_cause_out(cause, lang) for cause in (await db.execute(query)).scalars()]
+    return [_cause_out(cause, lang) for cause in causes]
 
 
 @router.post("/causes", status_code=201)
@@ -743,7 +791,12 @@ async def create_cause(
     _: User | None = RequirePermission(Permission.MAINTENANCE_CREATE),
 ):
     cause = DowntimeCause(
-        name=data.name.strip(), category=data.category, planned=data.planned, sort_order=data.sort_order
+        name=data.name.strip(),
+        category=data.category,
+        planned=data.planned,
+        sort_order=data.sort_order,
+        printer_models=downtime_causes.stored_models(data.printer_models),
+        swap_mode_only=data.swap_mode_only,
     )
     db.add(cause)
     await db.commit()
@@ -757,12 +810,16 @@ async def update_cause(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.MAINTENANCE_UPDATE),
 ):
-    """Rename, recategorise, reorder or archive a cause. One in use is archived, never deleted."""
+    """Rename, recategorise, reorder, scope or archive a cause. One in use is archived, never deleted."""
     cause = await db.get(DowntimeCause, cause_id)
     if cause is None:
         raise HTTPException(status_code=404, detail=_CAUSE_NOT_FOUND)
     for field, value in data.model_dump(exclude_unset=True).items():
-        setattr(cause, field, value.strip() if field == "name" else value)
+        if field == "name":
+            value = value.strip()
+        elif field == "printer_models":
+            value = downtime_causes.stored_models(value)
+        setattr(cause, field, value)
     await db.commit()
     return _cause_out(cause, current_language())
 

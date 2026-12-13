@@ -566,3 +566,15 @@ def normalize_model_name(raw: str | None) -> str | None:
         }:
             return canonical
     return normalize_printer_model(raw) or raw
+
+
+def model_key(printer_model: str | None) -> str:
+    """Any spelling of a model as one key: "N10", "Bambu Lab H3C" or "H3C" -> "H3C"; "A1 Mini" -> "A1MINI".
+
+    What a printer's ``model`` is compared by against a list of model names (a maintenance type's,
+    a downtime cause's).
+    """
+    if not printer_model:
+        return ""
+    short = normalize_model_name(printer_model.strip()) or printer_model
+    return short.strip().upper().replace(" ", "").replace("-", "")

@@ -172,7 +172,15 @@ describe('DowntimePage – the journal', () => {
       'Journal',
       'Waits',
       'Statistics',
-      'Causes and HMS codes',
     ]);
+  });
+
+  it('leads to Settings → Maintenance for the causes and HMS codes', async () => {
+    render(<DowntimePage />);
+    await screen.findByTestId('downtime-row-1');
+    expect(screen.getByRole('link', { name: 'Causes and HMS codes – in Settings' })).toHaveAttribute(
+      'href',
+      '/settings?tab=maintenance#card-downtime-causes',
+    );
   });
 });

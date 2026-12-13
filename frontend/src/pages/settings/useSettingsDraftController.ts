@@ -99,6 +99,11 @@ export function useSettingsDraftController() {
         invalidateOrderViews(queryClient);
         invalidateQueueViews(queryClient);
       }
+      // «Extended maintenance» opens or closes the whole downtime API: what was read
+      // (or refused) under the other value is stale.
+      if (previous && previous.extended_maintenance_enabled !== data.extended_maintenance_enabled) {
+        queryClient.invalidateQueries({ queryKey: ['downtime'] });
+      }
       // #2716: the row we just saved becomes the snapshot to diff against. The
       // setQueryData below would normally let the reconcile effect do this, but
       // only if react-query hands back a new object — setting it here means the
@@ -196,6 +201,8 @@ export function useSettingsDraftController() {
       (baseline.pause_warning_minutes ?? 5) !== (localSettings.pause_warning_minutes ?? 5) ||
       (baseline.outcome_reminder_after_minutes ?? 60) !== (localSettings.outcome_reminder_after_minutes ?? 60) ||
       (baseline.plug_stall_reminder_hours ?? 24) !== (localSettings.plug_stall_reminder_hours ?? 24) ||
+      (baseline.maintenance_confirm_reset ?? true) !== (localSettings.maintenance_confirm_reset ?? true) ||
+      (baseline.extended_maintenance_enabled ?? false) !== (localSettings.extended_maintenance_enabled ?? false) ||
       baseline.ams_humidity_good !== localSettings.ams_humidity_good ||
       baseline.ams_humidity_fair !== localSettings.ams_humidity_fair ||
       baseline.ams_temp_good !== localSettings.ams_temp_good ||
@@ -330,6 +337,8 @@ export function useSettingsDraftController() {
         pause_warning_minutes: localSettings.pause_warning_minutes,
         outcome_reminder_after_minutes: localSettings.outcome_reminder_after_minutes,
         plug_stall_reminder_hours: localSettings.plug_stall_reminder_hours,
+        maintenance_confirm_reset: localSettings.maintenance_confirm_reset,
+        extended_maintenance_enabled: localSettings.extended_maintenance_enabled,
         ams_humidity_good: localSettings.ams_humidity_good,
         ams_humidity_fair: localSettings.ams_humidity_fair,
         ams_temp_good: localSettings.ams_temp_good,

@@ -36,7 +36,7 @@ from backend.app.services.content_delete_rows import delete_maintenance_history,
 from backend.app.services.maintenance_reset import Performer, announce_reset, record_reset
 from backend.app.services.notification_service import notification_service
 from backend.app.utils.http import build_content_disposition
-from backend.app.utils.printer_models import get_rod_type, normalize_model_name
+from backend.app.utils.printer_models import get_rod_type, model_key
 
 logger = logging.getLogger(__name__)
 
@@ -389,12 +389,8 @@ _REPLACED_ON_MODELS: dict[str, frozenset[str]] = {
 }
 
 
-def _short_model(printer_model: str | None) -> str:
-    """Any spelling of a model as one key: "N10", "Bambu Lab H3C" or "H3C" -> "H3C"; "A1 Mini" -> "A1MINI"."""
-    if not printer_model:
-        return ""
-    short = normalize_model_name(printer_model.strip()) or printer_model
-    return short.strip().upper().replace(" ", "").replace("-", "")
+# Any spelling of a model as one key (the rule lives with the model names).
+_short_model = model_key
 
 
 # System types that only apply to printers with a specific rod/rail type.

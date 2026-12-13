@@ -24,8 +24,9 @@ from sqlalchemy import select
 from backend.app.core import database
 from backend.app.i18n import escape_md, get_language, t
 from backend.app.models.downtime import DowntimeCause, DowntimeRecord
+from backend.app.models.printer import Printer
 from backend.app.schemas.downtime import CauseCategory
-from backend.app.services import downtime_records
+from backend.app.services import downtime_causes, downtime_records
 from backend.app.services.maintenance_reset import Performer
 from backend.app.services.telegram_handlers.common import NS, has_perm
 
@@ -127,16 +128,21 @@ def _ids(data: str, count: int) -> list[str]:
     return data.split(":")[2 : 2 + count]
 
 
-async def _usable_causes(db: AsyncSession) -> list[DowntimeCause]:
-    return list(
-        (
-            await db.execute(
-                select(DowntimeCause)
-                .where(DowntimeCause.is_archived.is_(False))
-                .order_by(DowntimeCause.sort_order, DowntimeCause.id)
-            )
-        ).scalars()
-    )
+async def _record_printer(db: AsyncSession, record: DowntimeRecord) -> Printer | None:
+    return await db.get(Printer, record.printer_id) if record.printer_id is not None else None
+
+
+async def _usable_causes(db: AsyncSession, record: DowntimeRecord) -> list[DowntimeCause]:
+    """The causes the record may be given, as the web offers them: not archived, offered for its printer."""
+    printer = await _record_printer(db, record)
+    causes = (
+        await db.execute(
+            select(DowntimeCause)
+            .where(DowntimeCause.is_archived.is_(False))
+            .order_by(DowntimeCause.sort_order, DowntimeCause.id)
+        )
+    ).scalars()
+    return [cause for cause in causes if cause.id == record.cause_id or downtime_causes.fits(cause, printer)]
 
 
 def _heading(record: DowntimeRecord, lang: str, key: str) -> str:
@@ -170,7 +176,7 @@ async def cb_cause(callback: CallbackQuery, tg_chat: TelegramChat | None = None)
         record = await _record_for_tap(db, callback, tg_chat, int(record_id), lang)
         if record is None:
             return
-        causes = await _usable_causes(db)
+        causes = await _usable_causes(db, record)
     await callback.answer()
     if not causes:
         await callback.message.answer(escape_md(t(lang, NS, "downtime.no_causes")))
@@ -190,7 +196,7 @@ async def cb_cause_back(callback: CallbackQuery, tg_chat: TelegramChat | None = 
         record = await _record_for_tap(db, callback, tg_chat, int(record_id), lang)
         if record is None:
             return
-        causes = await _usable_causes(db)
+        causes = await _usable_causes(db, record)
     await callback.answer()
     await callback.message.edit_text(
         _heading(record, lang, "downtime.pick_category"),
@@ -207,7 +213,7 @@ async def cb_cause_category(callback: CallbackQuery, tg_chat: TelegramChat | Non
         record = await _record_for_tap(db, callback, tg_chat, int(record_id), lang)
         if record is None:
             return
-        causes = [cause for cause in await _usable_causes(db) if cause.category == category]
+        causes = [cause for cause in await _usable_causes(db, record) if cause.category == category]
     await callback.answer()
     rows = [
         [
@@ -236,7 +242,10 @@ async def cb_cause_set(callback: CallbackQuery, tg_chat: TelegramChat | None = N
         if record is None:
             return
         cause = await db.get(DowntimeCause, int(cause_id))
-        if cause is None or (cause.is_archived and cause.id != record.cause_id):
+        if cause is None or (
+            cause.id != record.cause_id
+            and (cause.is_archived or not downtime_causes.fits(cause, await _record_printer(db, record)))
+        ):
             await _alert(callback, t(lang, NS, "downtime.cause_gone"))
             return
         await downtime_records.edit(db, record, performer=await _performer(db, tg_chat), cause_id=cause.id)

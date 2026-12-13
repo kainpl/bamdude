@@ -19,6 +19,7 @@ from backend.app.core.printer_scope import load_chat_scope
 from backend.app.models.downtime import DowntimeCause, DowntimeRecord
 from backend.app.models.group import Group
 from backend.app.models.notification import NotificationProvider
+from backend.app.models.printer import Printer
 from backend.app.models.settings import Settings
 from backend.app.models.telegram_chat import TelegramChat
 from backend.app.services import downtime_records
@@ -215,6 +216,30 @@ class TestTheTaps:
 
         assert _refused(pick)
         assert (await _record(db_session, farm["record"])).cause_id is None
+
+    async def test_a_cause_the_printer_is_not_offered_is_neither_listed_nor_written(self, farm, db_session):
+        """The web's rule (``services.downtime_causes``): a Swap Mode cause, for a printer without it."""
+        swap = DowntimeCause(name="Swapper jammed", category="bed", sort_order=3, swap_mode_only=True)
+        db_session.add(swap)
+        await db_session.commit()
+        rid = farm["record"]
+        chat = await _chat(db_session)
+
+        start = _callback(f"dt:c:{rid}")
+        await dt.cb_cause(start, chat)
+        assert f"dt:cc:{rid}:bed" not in _data(start.message.answer.await_args.kwargs["reply_markup"])
+
+        pick = _callback(f"dt:cs:{rid}:{swap.id}")
+        await dt.cb_cause_set(pick, chat)
+        assert _refused(pick)
+        assert (await _record(db_session, rid)).cause_id is None
+
+        printer = await db_session.get(Printer, farm["printer"])
+        printer.swap_mode_enabled = True
+        await db_session.commit()
+        offered = _callback(f"dt:c:{rid}")
+        await dt.cb_cause(offered, chat)
+        assert f"dt:cc:{rid}:bed" in _data(offered.message.answer.await_args.kwargs["reply_markup"])
 
     async def test_a_reply_becomes_the_description(self, farm, db_session):
         rid = farm["record"]

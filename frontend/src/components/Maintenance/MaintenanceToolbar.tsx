@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import { Select } from '../Select';
+import { useAuth } from '../../contexts/AuthContext';
 import {
   Search, X, ArrowUpNarrowWide, ArrowDownWideNarrow,
   Wrench, History, Settings, Filter, SlidersHorizontal,
 } from 'lucide-react';
 
-type TabType = 'status' | 'history' | 'settings';
+type TabType = 'status' | 'history';
 type StatusFilter = 'all' | 'due' | 'warning' | 'ok';
 type SortOption = 'upcoming' | 'name' | 'hours' | 'location';
 
@@ -41,8 +43,10 @@ interface MaintenanceToolbarProps {
 const TAB_BUTTONS: { tab: TabType; labelKey: string; icon: typeof Wrench }[] = [
   { tab: 'status', labelKey: 'maintenance.tabs.status', icon: Wrench },
   { tab: 'history', labelKey: 'maintenance.tabs.history', icon: History },
-  { tab: 'settings', labelKey: 'maintenance.tabs.settings', icon: Settings },
 ];
+
+/** Where the task types and intervals are set: Settings → Maintenance. */
+export const MAINTENANCE_SETTINGS_PATH = '/settings?tab=maintenance';
 
 /** Local overflow popover (same shell as QueueToolbar's OverflowMenu). */
 function OverflowMenu({
@@ -85,11 +89,12 @@ function OverflowMenu({
 /**
  * In-header toolbar for MaintenancePage — matches the Queue page / PrintersPage
  * shape. Hosts search + status/location filters + hide-offline + sort + a tab
- * segmented control (Status / History / Settings).
+ * segmented control (Status / History) and a link to Settings → Maintenance,
+ * where the task types and intervals are set.
  *
  * Filter / sort / hide-offline controls only apply to the Status tab and are
- * hidden when the active tab is History or Settings. The tab segmented control
- * stays visible regardless.
+ * hidden when the active tab is History. The tab segmented control stays
+ * visible regardless.
  *
  * On narrow viewports the inline ribbon collapses to two icon-only overflow
  * menus (Filters / View) via a ResizeObserver against an off-screen mirror.
@@ -112,6 +117,7 @@ export function MaintenanceToolbar({
   onHideOfflineToggle,
 }: MaintenanceToolbarProps) {
   const { t } = useTranslation();
+  const { hasPermission } = useAuth();
   const isStatusTab = activeTab === 'status';
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -256,6 +262,17 @@ export function MaintenanceToolbar({
     </div>
   );
 
+  const settingsLink = hasPermission('settings:read') ? (
+    <Link
+      to={MAINTENANCE_SETTINGS_PATH}
+      className="h-8 w-8 shrink-0 rounded-lg border bg-bambu-dark border-bambu-dark-tertiary text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white transition-colors flex items-center justify-center"
+      aria-label={t('maintenance.settingsLink')}
+      data-hint={t('maintenance.settingsLink')}
+    >
+      <Settings className="w-4 h-4" />
+    </Link>
+  ) : null;
+
   return (
     <div ref={wrapperRef} className="relative flex items-center gap-2">
       {/* Search — only useful on Status tab. Always rendered so the layout
@@ -302,6 +319,7 @@ export function MaintenanceToolbar({
           </>
         )}
         {renderTabControl()}
+        {settingsLink}
       </div>
 
       {/* Compact overflow menus — Filters / View grouped icons when ribbon
@@ -320,6 +338,7 @@ export function MaintenanceToolbar({
             </>
           )}
           {renderTabControl(true)}
+          {settingsLink}
         </div>
       )}
     </div>

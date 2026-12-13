@@ -4,6 +4,7 @@
   "extruder_grinding": { "name": "Extruder grinding filament" },
   "belt_or_rod": { "name": "Belt or rod problem" },
   "bed_adhesion": { "name": "Bed adhesion" },
+  "swap_failure": { "name": "Swap Mode failure" },
   "ams_feed": { "name": "AMS feed problem" },
   "electrical_fault": { "name": "Electrical fault" },
   "firmware_or_network": { "name": "Firmware or network" },

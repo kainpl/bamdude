@@ -3407,12 +3407,11 @@ export default {
     // Tabs
     statusTab: 'Стан',
     historyTab: 'Історія',
-    settingsTab: 'Налаштування',
     tabs: {
       status: 'Стан',
       history: 'Історія',
-      settings: 'Налаштування'
     },
+    settingsLink: 'Налаштування обслуговування',
     search: {
       placeholder: 'Пошук принтерів…'
     },
@@ -3578,6 +3577,7 @@ export default {
     printerModels: 'Моделі принтерів',
     allModels: 'Усі моделі',
     addModel: 'Додати модель',
+    removeModel: 'Прибрати {{model}}',
     // Configure link
     configureSettings: 'Налаштувати типи та інтервали обслуговування'
   },
@@ -3588,9 +3588,9 @@ export default {
     tabs: {
       journal: 'Журнал',
       waits: 'Очікування',
-      catalog: 'Причини й коди HMS',
       stats: 'Статистика',
     },
+    settingsLink: 'Причини й коди HMS – у налаштуваннях',
     stats: {
       by: 'Групувати',
       byPrinter: 'За принтером',
@@ -3732,7 +3732,7 @@ export default {
       titleRecord: 'Причина простою',
       intro: 'Виберіть причину зараз або пізніше в журналі.',
       skip: 'Пропустити',
-      none: 'Причин ще немає – додайте їх у «Причини й коди HMS».',
+      none: 'Для цього принтера причин ще немає – додайте їх у Налаштування → Обслуговування.',
       saved: 'Причину збережено',
     },
     bulk: {
@@ -3875,13 +3875,16 @@ export default {
     },
     causes: {
       title: 'Причини',
-      intro: 'Чим пояснюють простій. Використану причину архівують, а не видаляють: її записи зберігають її.',
+      intro: 'Чим пояснюють простій. Причину пропонують для моделей принтерів, які вона називає, а позначену для Swap Mode – лише принтерам з увімкненим Swap Mode. Використану причину архівують, а не видаляють: її записи зберігають її.',
       add: 'Додати причину',
       name: 'Назва',
       newName: 'Нова причина',
       category: 'Категорія',
       planned: 'Планова',
       plannedHint: 'Планова зупинка (планове ТО): рахується окремо від збоїв.',
+      swapOnly: 'Лише Swap Mode',
+      swapOnlyHint: 'Пропонується лише принтерам з увімкненим Swap Mode.',
+      modelsOf: 'Моделі принтерів для «{{name}}»',
       archive: 'В архів',
       unarchive: 'Повернути',
       archived: 'в архіві',
@@ -4703,11 +4706,15 @@ export default {
     },
     title: 'Налаштування',
     general: 'Загальне',
+    maintenance: {
+      general: 'Загальне',
+    },
     // Tab names
     tabs: {
       general: 'Загальне',
       slicing: 'Слайсинг',
       printing: 'Друк',
+      maintenance: 'Обслуговування',
       camera: 'Камери',
       smartPlugs: 'Розумні розетки',
       notifications: 'Сповіщення',

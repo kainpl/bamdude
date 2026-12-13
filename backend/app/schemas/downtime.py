@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 
@@ -74,11 +74,30 @@ class DowntimeWaitUpdate(IgnoresNullForRequiredColumns):
     note: str | None = Field(default=None, max_length=2000)
 
 
+#: The printer models a cause may be offered for (``services.downtime_causes``): ``*`` or model names.
+CauseModels = list[str]
+
+
+def _known_models(models: list[str] | None) -> list[str] | None:
+    from backend.app.services.downtime_causes import KNOWN_MODELS
+
+    if models is None:
+        return None
+    unknown = [model for model in models if model not in KNOWN_MODELS]
+    if unknown:
+        raise ValueError(f"Unknown printer model: {', '.join(unknown)}")
+    return models
+
+
 class DowntimeCauseCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     category: CauseCategory
     planned: bool = False
     sort_order: int = 0
+    printer_models: CauseModels = Field(default_factory=lambda: ["*"], min_length=1, max_length=40)
+    swap_mode_only: bool = False
+
+    _models = field_validator("printer_models")(_known_models)
 
 
 class DowntimeCauseUpdate(IgnoresNullForRequiredColumns):
@@ -89,6 +108,10 @@ class DowntimeCauseUpdate(IgnoresNullForRequiredColumns):
     planned: bool | None = None
     sort_order: int | None = None
     is_archived: bool | None = None
+    printer_models: CauseModels | None = Field(default=None, min_length=1, max_length=40)
+    swap_mode_only: bool | None = None
+
+    _models = field_validator("printer_models")(_known_models)
 
 
 class DowntimeHmsExclusionCreate(BaseModel):

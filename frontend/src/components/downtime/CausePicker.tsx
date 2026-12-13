@@ -5,11 +5,12 @@
  * maintenance mode opened a record); `CauseOptions` is the same list as the
  * `<optgroup>`s of a select (the bulk and manual dialogs). Both offer only
  * causes that are not archived — except the one the record already has, which
- * stays shown so the choice reads as it is.
+ * stays shown so the choice reads as it is — and only those the server offers
+ * for the record's printer (a cause's models and Swap Mode).
  */
 import { useTranslation } from 'react-i18next';
 import { Check, Tag } from 'lucide-react';
-import type { DowntimeCause } from '../../api/client';
+import type { DowntimeCause, DowntimeCauseScope } from '../../api/client';
 import { Modal } from '../Modal';
 import { Button } from '../Button';
 import { groupCauses, useDowntimeCauses } from './causes';
@@ -32,6 +33,8 @@ export function CauseOptions({ causes, currentId = null }: { causes: DowntimeCau
 
 interface CausePickerProps {
   title: string;
+  /** The record the cause is for: the list holds what fits its printer. */
+  scope: DowntimeCauseScope;
   intro?: string;
   currentId?: number | null;
   busy?: boolean;
@@ -41,9 +44,9 @@ interface CausePickerProps {
   onDismiss: () => void;
 }
 
-export function CausePicker({ title, intro, currentId = null, busy = false, dismissLabel, onPick, onDismiss }: CausePickerProps) {
+export function CausePicker({ title, scope, intro, currentId = null, busy = false, dismissLabel, onPick, onDismiss }: CausePickerProps) {
   const { t } = useTranslation();
-  const { data: causes, isLoading } = useDowntimeCauses();
+  const { data: causes, isLoading } = useDowntimeCauses(scope);
   const groups = groupCauses(causes ?? [], currentId);
 
   return (

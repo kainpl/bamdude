@@ -1,7 +1,7 @@
 /**
  * Maintenance intervals counted in prints or grams of filament (N47, upstream #3086): what is
- * left of one, its icon and hint, its unit in the settings lists, and a printer's interval moved
- * to another unit without losing its number.
+ * left of one, its icon and hint, its unit in the lists of Settings → Maintenance, and a printer's
+ * interval moved to another unit without losing its number.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -12,6 +12,10 @@ import i18n from '../../i18n';
 import { getAllByHint, render } from '../utils';
 import { server } from '../mocks/server';
 import { MaintenancePage } from '../../pages/MaintenancePage';
+import {
+  MaintenanceIntervalSettings,
+  MaintenanceTypesSettings,
+} from '../../components/Maintenance/MaintenanceTypesSettings';
 
 function item(id: number, name: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -116,6 +120,16 @@ async function expand(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: 'Expand' }));
 }
 
+/** The task types and the per-printer intervals, as Settings → Maintenance draws them. */
+function renderSettings() {
+  render(
+    <>
+      <MaintenanceTypesSettings />
+      <MaintenanceIntervalSettings />
+    </>,
+  );
+}
+
 function cardOf(name: string): HTMLElement {
   return screen.getByText(name).closest('.rounded-xl') as HTMLElement;
 }
@@ -150,8 +164,7 @@ describe('Maintenance: counted intervals (N47)', () => {
 
   it('a printer can count a task in prints instead of hours', async () => {
     const user = userEvent.setup();
-    render(<MaintenancePage />);
-    await user.click(await screen.findByRole('button', { name: /^Settings$/ }));
+    renderSettings();
 
     await user.click(await screen.findByRole('button', { name: /100h/ }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Interval Type' }), 'Number of Prints');
@@ -169,8 +182,7 @@ describe('Maintenance: counted intervals (N47)', () => {
 
   it('keeps the number when only the unit changes, so the task is not tied to the hours default', async () => {
     const user = userEvent.setup();
-    render(<MaintenancePage />);
-    await user.click(await screen.findByRole('button', { name: /^Settings$/ }));
+    renderSettings();
 
     await user.click(await screen.findByRole('button', { name: /100h/ }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Interval Type' }), 'Number of Prints');
@@ -181,9 +193,7 @@ describe('Maintenance: counted intervals (N47)', () => {
   });
 
   it('lists the interval of a counted task in its own unit', async () => {
-    const user = userEvent.setup();
-    render(<MaintenancePage />);
-    await user.click(await screen.findByRole('button', { name: /^Settings$/ }));
+    renderSettings();
 
     expect((await screen.findAllByText('50 prints')).length).toBeGreaterThan(0);
     expect(screen.getAllByText('5.0 kg').length).toBeGreaterThan(0);

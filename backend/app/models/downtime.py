@@ -35,6 +35,11 @@ class DowntimeCause(Base):
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     #: A cause in use is archived, never deleted.
     is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
+    #: The printer models it is offered for, a JSON list of model names (as a maintenance type's);
+    #: ``["*"]`` — every model. Read through ``services.downtime_causes``.
+    printer_models: Mapped[str] = mapped_column(Text, nullable=False, default='["*"]', server_default='["*"]')
+    #: Offered only for a printer with Swap Mode on.
+    swap_mode_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
 
