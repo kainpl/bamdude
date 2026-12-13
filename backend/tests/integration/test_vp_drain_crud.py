@@ -271,7 +271,10 @@ async def test_reused_id_waits_for_deleted_owners_files_without_another_sync(wal
     await manager.stop_all()
 
 
-async def test_latched_ca_request_never_constructs_a_certificate_writer(committing_client, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "path", ["/api/v1/virtual-printers/ca-certificate", "/api/v1/virtual-printers/ca-certificate/installer/windows"]
+)
+async def test_latched_ca_request_never_constructs_a_certificate_writer(committing_client, tmp_path, monkeypatch, path):
     from unittest.mock import Mock
 
     from backend.app.services.virtual_printer import manager as implementation
@@ -280,7 +283,7 @@ async def test_latched_ca_request_never_constructs_a_certificate_writer(committi
     writer = Mock(side_effect=AssertionError("Certificate writer ran after restore latch"))
     monkeypatch.setattr(implementation, "CertificateService", writer)
     monkeypatch.setattr(farm_startup_guard, "restart_required", True)
-    response = await committing_client.get("/api/v1/virtual-printers/ca-certificate")
+    response = await committing_client.get(path)
     assert response.status_code == 409
     assert "paused for restore" in response.json()["detail"]
     writer.assert_not_called()

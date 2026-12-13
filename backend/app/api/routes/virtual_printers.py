@@ -1,4 +1,5 @@
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, field_validator
@@ -353,6 +354,32 @@ async def get_ca_certificate(
     except Exception as e:
         logger.error("Failed to obtain virtual printer CA certificate: %s", e)
         return json_error(500, "Could not generate the CA certificate")
+
+
+@router.get("/ca-certificate/installer/{platform}")
+async def get_ca_certificate_installer(
+    platform: Literal["windows", "unix"],
+    _: User | None = RequirePermission(Permission.SETTINGS_READ),
+):
+    """A script that adds the CA to Bambu Studio's and OrcaSlicer's ``printer.cer``.
+
+    ``windows`` is a .cmd, ``unix`` a .sh for Linux and macOS. The CA is written
+    into the script, which then needs no access to BamDude. Returns
+    ``{"filename", "content"}``: only the public certificate, as ``/ca-certificate``.
+    """
+    from backend.app.services.virtual_printer import virtual_printer_manager
+    from backend.app.services.virtual_printer.lifecycle import AdmissionClosed
+    from backend.app.services.virtual_printer.slicer_cert_installer import build_slicer_cert_installer
+
+    try:
+        info = virtual_printer_manager.get_ca_certificate_info()
+    except AdmissionClosed as exc:
+        return json_error(409, str(exc))
+    except Exception as e:
+        logger.error("Failed to obtain virtual printer CA certificate: %s", e)
+        return json_error(500, "Could not generate the CA certificate")
+    installer = build_slicer_cert_installer(platform, info["pem"], info["fingerprint_sha256"])
+    return {"filename": installer.filename, "content": installer.content}
 
 
 @router.get("/{vp_id}/diagnostic", response_model=VPDiagnosticResult)

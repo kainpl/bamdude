@@ -653,3 +653,38 @@ class TestH2cCodeBySerialApi:
 
         assert families["O1C2"] == "31B"
         assert families["O1C"] == "094"
+
+
+class TestSlicerCertInstallerApi:
+    """The script that adds this installation's CA to the slicers (upstream Bambuddy)."""
+
+    @pytest.fixture(autouse=True)
+    def _certs_in_tmp(self, tmp_path, monkeypatch):
+        from backend.app.services.virtual_printer import virtual_printer_manager
+
+        monkeypatch.setattr(virtual_printer_manager, "_base_dir", tmp_path)
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    @pytest.mark.parametrize(
+        ("platform", "filename"), [("windows", "bamdude-slicer-cert.cmd"), ("unix", "bamdude-slicer-cert.sh")]
+    )
+    async def test_the_script_carries_this_installations_ca(self, async_client: AsyncClient, platform, filename):
+        ca = (await async_client.get("/api/v1/virtual-printers/ca-certificate")).json()
+
+        response = await async_client.get(f"/api/v1/virtual-printers/ca-certificate/installer/{platform}")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["filename"] == filename
+        assert ca["fingerprint_sha256"] in body["content"]
+        pem_line = ca["pem"].strip().splitlines()[1]
+        assert pem_line in body["content"]
+        assert ("\r\n" in body["content"]) is (platform == "windows")
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_an_unknown_platform_is_refused(self, async_client: AsyncClient):
+        response = await async_client.get("/api/v1/virtual-printers/ca-certificate/installer/amiga")
+
+        assert response.status_code == 422

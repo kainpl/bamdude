@@ -13409,6 +13409,10 @@ export default {
       copied: 'Copied',
       download: 'Download',
       fingerprint: 'SHA-256',
+      copyFailed: 'Could not copy – select the certificate and copy it by hand',
+      installerTitle: 'Add it to the slicer automatically:',
+      installerHint: 'Downloads a script for Bambu Studio and OrcaSlicer. Windows: double-click it and confirm the prompt; it then adds the certificate again after every slicer update. Linux / macOS: run it with bash, and again after a slicer update.',
+      installerFailed: 'Could not create the script',
     },
     running: 'Running',
     stopped: 'Stopped',
@@ -13451,7 +13455,10 @@ export default {
       noPrinters: 'No printers configured. Add a printer first to use proxy mode.',
       clear: 'Clear target printer',
       filteredBy: 'filtered by {{model}}',
-      noMatchForModel: 'No printers of model {{model}} are configured. Pick a different VP model or add a matching printer.'
+      noMatchForModel: 'No printers of model {{model}} are configured. Pick a different VP model or add a matching printer.',
+      anyOfModel: 'Any available {{model}}',
+      queueAnyHint: 'Each job goes to the least busy online printer that fits it; with none, the file stays in the File Manager. Choose a printer to send jobs to it first.',
+      queueFixedHint: 'Jobs go to this printer while it is online and fits them, otherwise to the least busy printer that does.'
     },
     targetFolder: {
       title: 'Library Destination Folder',

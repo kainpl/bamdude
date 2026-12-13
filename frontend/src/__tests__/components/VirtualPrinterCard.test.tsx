@@ -282,6 +282,47 @@ describe('VirtualPrinterCard - starts collapsed', () => {
   });
 });
 
+describe('VirtualPrinterCard - a queue VP without a target', () => {
+  const target = {
+    id: 12, name: 'Shelf X1C', model: 'X1C', ip_address: '192.0.2.12', serial_number: '00M09A000000012',
+    access_code: 'ABCD1234',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(multiVirtualPrinterApi.update).mockResolvedValue(createMockPrinter());
+    vi.mocked(api.getPrinters).mockResolvedValue([target] as never);
+  });
+
+  it('offers any available printer of its model first, and says where jobs go', async () => {
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ mode: 'print_queue', auto_dispatch: false })} models={models} />);
+
+    expect(await screen.findByRole('option', { name: 'Any available X1C' })).toBeInTheDocument();
+    expect(screen.getByTestId('vp-target-queue-hint')).toHaveTextContent(/least busy online printer that fits it/);
+  });
+
+  it('clears the target from that first entry, turning off auto-dispatch with it', async () => {
+    const user = userEvent.setup();
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ mode: 'print_queue', target_printer_id: 12 })} models={models} />);
+    const option = await screen.findByRole('option', { name: 'Shelf X1C (192.0.2.12)' });
+    const select = option.closest('select')!;
+    await waitFor(() => expect(select).toHaveValue('12'));
+    expect(screen.getByTestId('vp-target-queue-hint')).toHaveTextContent(/Jobs go to this printer while it is online/);
+
+    await user.selectOptions(select, '');
+
+    expect(multiVirtualPrinterApi.update).toHaveBeenCalledWith(1, { clear_target_printer: true, auto_dispatch: false });
+  });
+
+  it('keeps a prompt in proxy mode, which needs a printer', async () => {
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ mode: 'proxy' })} models={models} />);
+
+    expect(await screen.findByRole('option', { name: 'Select a printer...' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Any available/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('vp-target-queue-hint')).not.toBeInTheDocument();
+  });
+});
+
 describe('VirtualPrinterCard - an H2C is told apart by its serial', () => {
   const h2cModels = { O1C: 'H2C', O1C2: 'H2C', 'BL-P001': 'X1C' };
   const prefixes = { O1C: '094', O1C2: '31B', 'BL-P001': '00M' };

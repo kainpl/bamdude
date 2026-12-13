@@ -878,12 +878,22 @@ export function VirtualPrinterCard({ printer, models, modelSerialPrefixes = {}, 
                         className="w-full"
                         value={localTargetPrinterId ?? ''}
                         onChange={(e) => {
+                          if (e.target.value === '') {
+                            // A queue VP without a target sends each job to the printer that fits it;
+                            // a proxy needs one, so there the empty entry is only a prompt.
+                            if (localMode === 'print_queue' && localTargetPrinterId !== null) handleClearTargetPrinter();
+                            return;
+                          }
                           const id = parseInt(e.target.value, 10);
                           if (!isNaN(id)) handleTargetPrinterChange(id);
                         }}
                         disabled={pendingAction === 'targetPrinter' || noMatchingPrinters}
                       >
-                        <option value="">{t('virtualPrinter.targetPrinter.placeholder')}</option>
+                        <option value="">
+                          {localMode === 'print_queue'
+                            ? t('virtualPrinter.targetPrinter.anyOfModel', { model: expectedDisplay ?? localModel })
+                            : t('virtualPrinter.targetPrinter.placeholder')}
+                        </option>
                         {filteredPrinters.map((p) => (
                           <option key={p.id} value={p.id}>{p.name} ({p.ip_address})</option>
                         ))}
@@ -904,6 +914,13 @@ export function VirtualPrinterCard({ printer, models, modelSerialPrefixes = {}, 
                   {noMatchingPrinters && (
                     <p className="mt-1 text-xs text-yellow-700 dark:text-yellow-400">
                       {t('virtualPrinter.targetPrinter.noMatchForModel', { model: expectedDisplay })}
+                    </p>
+                  )}
+                  {localMode === 'print_queue' && (
+                    <p className="mt-1 text-xs text-bambu-gray" data-testid="vp-target-queue-hint">
+                      {localTargetPrinterId !== null
+                        ? t('virtualPrinter.targetPrinter.queueFixedHint')
+                        : t('virtualPrinter.targetPrinter.queueAnyHint')}
                     </p>
                   )}
                 </div>
