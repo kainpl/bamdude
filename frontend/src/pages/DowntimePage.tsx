@@ -17,6 +17,7 @@ import { BarChart3, ClipboardList, FilePlus, Hourglass, ListTree, Tags, Timer } 
 import { api, type DowntimeRecord, type DowntimeRecordQuery } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { comparePrinterNames } from '../utils/printerLabel';
 import { formatDateTime, formatDuration, parseUTCDate } from '../utils/date';
 import { Card, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
@@ -95,7 +96,7 @@ function Journal() {
   const toggle = (id: number) => setSelected((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
   const toggleAll = () => setSelected(allSelected ? [] : pageIds);
 
-  const sortedPrinters = [...(printers ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const sortedPrinters = [...(printers ?? [])].sort((a, b) => comparePrinterNames(a.name, b.name));
 
   const duration = (record: DowntimeRecord) => {
     if (record.duration_seconds != null) return formatDuration(record.duration_seconds, t);

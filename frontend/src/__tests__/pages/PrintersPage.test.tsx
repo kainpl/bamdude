@@ -700,6 +700,21 @@ describe('PrintersPage', () => {
   });
 
   describe('sorting', () => {
+    it.each([true, false])('orders numbered printer names naturally (ascending: %s)', async (ascending) => {
+      const printers = [10, 2, 12, 1, 11, 9].map((id) => ({ ...mockPrinters[0], id, name: `A1Mini-${id}` }));
+      server.use(http.get('/api/v1/printers/', () => HttpResponse.json(printers)));
+      localStorage.setItem('printerSortBy', 'name');
+      localStorage.setItem('printerSortAsc', String(ascending));
+
+      render(<PrintersPage />);
+
+      const numbers = ascending ? [1, 2, 9, 10, 11, 12] : [12, 11, 10, 9, 2, 1];
+      await waitFor(() => {
+        const headings = screen.getAllByText(/^A1Mini-\d+$/, { selector: 'h3' });
+        expect(headings.map((h) => h.textContent)).toEqual(numbers.map((n) => `A1Mini-${n}`));
+      });
+    });
+
     it('updates a live card without repainting the page when the order ignores status', async () => {
       localStorage.setItem('printerSortBy', 'name');
       let cache!: QueryClient;

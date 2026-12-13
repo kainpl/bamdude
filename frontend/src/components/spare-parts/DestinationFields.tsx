@@ -4,6 +4,7 @@
  * option starts chosen. The reason is the caller's field: a removal always says why, a replaced
  * part only when it is retired.
  */
+import { comparePrinterNames } from '../../utils/printerLabel';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api, type SparePartDestination } from '../../api/client';
@@ -27,7 +28,7 @@ export function DestinationFields({
 }) {
   const { t } = useTranslation();
   const { data: printers } = useQuery({ queryKey: ['printers'], queryFn: api.getPrinters, enabled: value.kind === 'printer' });
-  const others = [...(printers ?? [])].filter((printer) => printer.id !== fromPrinterId).sort((a, b) => a.name.localeCompare(b.name));
+  const others = [...(printers ?? [])].filter((printer) => printer.id !== fromPrinterId).sort((a, b) => comparePrinterNames(a.name, b.name));
   const set = (patch: Partial<DestinationDraft>) => onChange({ ...value, ...patch });
   const kinds: SparePartDestination['kind'][] = ['stock', 'printer', 'retired'];
 

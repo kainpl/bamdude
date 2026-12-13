@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { Pencil, Timer } from 'lucide-react';
 import { api, type DowntimeWait, type DowntimeWaitQuery, type DowntimeWaitReason } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
+import { comparePrinterNames } from '../../utils/printerLabel';
 import { formatDateTime, formatDuration, parseUTCDate } from '../../utils/date';
 import { Card, CardContent } from '../Card';
 import { Select } from '../Select';
@@ -96,7 +97,7 @@ export function WaitsJournal() {
   const items = data?.items ?? [];
   const total = data?.total ?? 0;
   const lastPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
-  const sortedPrinters = [...(printers ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const sortedPrinters = [...(printers ?? [])].sort((a, b) => comparePrinterNames(a.name, b.name));
 
   const duration = (wait: DowntimeWait) => {
     if (wait.duration_seconds != null) return formatDuration(wait.duration_seconds, t);

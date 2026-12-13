@@ -49,6 +49,24 @@ beforeEach(async () => {
 });
 
 describe('confirmed batch printer actions', () => {
+  it('shows calibration previews and results in natural order without reordering commands', async () => {
+    const user = userEvent.setup();
+    const selection = [10, 11, 12, 7, 8, 9].map(id => ({ ...printers[0], id, name: `A1Mini-${id}` }));
+    const names = () => screen.getAllByText(/^A1Mini-/).map(el => el.textContent);
+    const expected = [7, 8, 9, 10, 11, 12].map(id => `A1Mini-${id}`);
+    mount('calibrate', selection);
+    await screen.findByText('A1Mini-7');
+    expect(names()).toEqual(expected);
+    expect(api.startCalibration).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('checkbox', { name: /bed leveling/i }));
+    await user.click(screen.getByRole('checkbox', { name: /plates/ }));
+    await user.click(await confirmButton());
+    await screen.findByText('Results: Calibrate printers…');
+    expect(names()).toEqual(expected);
+    expect(vi.mocked(api.startCalibration).mock.calls.map(([id]) => id)).toEqual([10, 11, 12, 7, 8, 9]);
+  });
+
   it('home cannot move on open, cancellation, or without explicit empty-plate confirmation', async () => {
     const user = userEvent.setup();
     const { close } = mount('home');

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams, Link } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { comparePrinterNames } from '../utils/printerLabel';
 import { byLocationName, compareLocationNames } from '../utils/locationOrder';
 import { buildLocationIndex, readStoredLocationFilter } from '../utils/locationTree';
 import { groupByLocation } from '../utils/locationGroups';
@@ -675,7 +676,7 @@ function SettingsSection({
     if (!overview) return [];
     return overview
       .map(o => ({ id: o.printer_id, name: o.printer_name }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => comparePrinterNames(a.name, b.name));
   }, [overview]);
 
   // Get which printers have a specific maintenance type assigned
@@ -782,7 +783,7 @@ function SettingsSection({
     printerId: p.printer_id,
     printerName: p.printer_name,
     items: p.maintenance_items.sort((a, b) => a.maintenance_type_id - b.maintenance_type_id),
-  })).sort((a, b) => a.printerName.localeCompare(b.printerName)) || [];
+  })).sort((a, b) => comparePrinterNames(a.printerName, b.printerName)) || [];
 
   const systemTypes = types.filter(t => t.is_system);
   const customTypes = types.filter(t => !t.is_system);
@@ -1531,7 +1532,7 @@ function HistorySection({ t, printerId }: { t: (key: string, opts?: Record<strin
           >
             <option value="">{t('maintenance.allPrinters')}</option>
             {[...(printers || [])]
-              .sort((a, b) => a.name.localeCompare(b.name))
+              .sort((a, b) => comparePrinterNames(a.name, b.name))
               .map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
@@ -1961,11 +1962,11 @@ export function MaintenancePage() {
           const aScore = a.due_count * 10 + a.warning_count;
           const bScore = b.due_count * 10 + b.warning_count;
           if (aScore !== bScore) return bScore - aScore;
-          return a.printer_name.localeCompare(b.printer_name);
+          return comparePrinterNames(a.printer_name, b.printer_name);
         });
         break;
       case 'name':
-        sorted.sort((a, b) => a.printer_name.localeCompare(b.printer_name));
+        sorted.sort((a, b) => comparePrinterNames(a.printer_name, b.printer_name));
         break;
       case 'hours':
         sorted.sort((a, b) => b.total_print_hours - a.total_print_hours);

@@ -14,6 +14,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { FilePlus } from 'lucide-react';
 import { api, ApiError, type DowntimeRecordDetail, type Printer } from '../../api/client';
+import { comparePrinterNames } from '../../utils/printerLabel';
 import { toDateTimeLocalValue } from '../../utils/date';
 import { Modal } from '../Modal';
 import { Button } from '../Button';
@@ -77,7 +78,7 @@ export function ManualRecordModal({ printers, initial, onClose, onCreated, onAlr
     create.mutate();
   };
 
-  const sorted = [...printers].filter((p) => !p.archived).sort((a, b) => a.name.localeCompare(b.name));
+  const sorted = [...printers].filter((p) => !p.archived).sort((a, b) => comparePrinterNames(a.name, b.name));
 
   return (
     <Modal

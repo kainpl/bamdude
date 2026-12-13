@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { comparePrinterNames } from '../utils/printerLabel';
 import { invalidatePrinterFleet } from '../utils/printerFleetInvalidation';
 import { useTranslation } from 'react-i18next';
 import { api, type Printer, type PrinterStatus, type MaintenanceStatus, type PrinterQueue, type WaitingPrint, type Permission } from '../api/client';
@@ -116,6 +117,8 @@ export function BulkPrinterActionDialog({ action, printers, onClose }: {
     if (action === 'clearHMS' && !row.status.hms_errors?.length) return t('printers.bulk.noHms');
     if (action === 'clearPlate' && (!row.status.awaiting_plate_clear || !row.waiting?.archive_id)) return t('printers.bulk.noHeldPlate');
   }
+  // Sort only the displayed copy. Commands still run in the confirmed selection order.
+  const preview = [...rows].sort((a, b) => comparePrinterNames(a.printer.name, b.printer.name));
   const targets = rows.filter(row => !reason(row));
   const tasks = [...new Map(rows.flatMap(row => row.maintenance ?? []).map(item => [item.maintenance_type_id, item])).values()];
   const availableCalibrationKeys = CALIBRATIONS.filter(([key]) => rows.some(row => row.options?.[key]));
@@ -199,7 +202,7 @@ export function BulkPrinterActionDialog({ action, printers, onClose }: {
         }
       }
     } finally {
-      setResults(output);
+      setResults(output.sort((a, b) => comparePrinterNames(a.name, b.name)));
       setRunning(false);
       void invalidatePrinterFleet(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['queues'] });
@@ -258,7 +261,7 @@ export function BulkPrinterActionDialog({ action, printers, onClose }: {
       </fieldset>}
       <p className="text-sm text-bambu-gray mb-2">{t('printers.bulk.previewCount', { selected: printers.length, ready: targets.length, skipped: rows.length - targets.length })}</p>
       <ul className="max-h-52 overflow-y-auto space-y-2">
-        {rows.map(row => <li key={row.printer.id} className="text-sm border-b border-bambu-dark-tertiary pb-2">
+        {preview.map(row => <li key={row.printer.id} className="text-sm border-b border-bambu-dark-tertiary pb-2">
           <span className="font-medium text-white">{row.printer.name}</span>
           <span className="block text-bambu-gray">{reason(row) ?? (action === 'maintenance'
             ? row.maintenance!.filter(item => maintenanceTypes.includes(item.maintenance_type_id)).map(item => item.maintenance_type_name).join(', ')
