@@ -102,14 +102,14 @@ describe('Settings – Panda Breath (upstream #1466)', () => {
     expect(saves[0]).toMatchObject({ panda_breath_enabled: true });
   }, 20_000);
 
-  it('lists each heater with the printer it is bound to, naming only printers in reach', async () => {
+  it('lists each heater with the printer it is bound to, or says BamDude has no such printer', async () => {
     serve(true);
     const card = await openMqttCard();
 
     expect(await within(card).findByText('AABBCC')).toBeInTheDocument();
     expect(within(card).getByText('bound to Workshop X1C')).toBeInTheDocument();
     expect(within(card).getByText('not bound to a printer')).toBeInTheDocument();
-    expect(within(card).getByText('bound to a printer not shown here')).toBeInTheDocument();
+    expect(within(card).getByText('bound to a printer not added here')).toBeInTheDocument();
   }, 20_000);
 
   it('switched off, it asks for and lists nothing', async () => {

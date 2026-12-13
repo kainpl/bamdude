@@ -10,6 +10,8 @@ Ours differs from upstream where our rules do: the broker's TLS follows
 """
 
 import json
+import logging
+import math
 import threading
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -142,6 +144,22 @@ class TestApplyMessage:
         service.devices["DDEEFF"].last_seen = datetime(2026, 1, 1, 12, 1, tzinfo=timezone.utc)
         assert service.state_for_printer(7)["device_id"] == "DDEEFF"
 
+    def test_a_retired_units_offline_does_not_hide_the_working_one(self, printers):
+        """A retired unit's retained "offline" comes again on every subscribe: it is no
+        state, stamps nothing, and an online device goes first (review r1 L2)."""
+        service = _service()
+        service.apply_message("panda_breath/AABBCC/state", json.dumps(STATE))
+        service.apply_message("panda_breath/DDEEFF/state", json.dumps(STATE))
+        service.devices["AABBCC"].last_seen = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+        retired_seen = datetime(2026, 1, 1, 12, 1, tzinfo=timezone.utc)
+        service.devices["DDEEFF"].last_seen = retired_seen
+
+        service.apply_message("panda_breath/DDEEFF/availability", "offline")
+
+        assert service.devices["DDEEFF"].last_seen == retired_seen
+        assert service.state_for_printer(7)["device_id"] == "AABBCC"
+        assert service.state_for_printer(7)["online"] is True
+
     def test_disabled_service_shows_nothing(self, printers):
         service = _service()
         service.apply_message("panda_breath/AABBCC/state", json.dumps(STATE))
@@ -165,10 +183,19 @@ class TestStatus:
         assert row["printer_name"] == "P7"
         assert "printer_sn" not in row
 
-    def test_printer_the_caller_may_not_see_is_not_named(self, printers):
+    def test_a_device_of_a_printer_the_caller_may_not_see_is_left_out(self, printers):
+        """It is a row of that printer: printer scope (N62) leaves it out, readings and all
+        (review r1 M2)."""
         service = _service()
         service.apply_message("panda_breath/AABBCC/state", json.dumps(STATE))
-        [row] = service.get_status({"01P00A999999999": (8, "P8")})["devices"]
+        status = service.get_status({"01P00A999999999": (8, "P8")}, {"01P00A123456789"})
+
+        assert status["devices"] == []
+
+    def test_a_device_bound_to_no_bamdude_printer_stays_unnamed(self, printers):
+        service = _service()
+        service.apply_message("panda_breath/AABBCC/state", json.dumps(STATE))
+        [row] = service.get_status({"01P00A999999999": (8, "P8")}, set())["devices"]
 
         assert row["bound"] is True
         assert row["printer_id"] is None
@@ -274,10 +301,44 @@ class TestConfigure:
     def test_subscribes_to_state_and_availability(self):
         service = PandaBreathService()
         client = MagicMock()
+        service.client = client
         service._on_connect(client, None, {}, 0)
 
         topics = [c.args[0] for c in client.subscribe.call_args_list]
         assert topics == ["panda_breath/+/state", "panda_breath/+/availability"]
+
+
+class TestAReplacedClient:
+    """A callback of the client a save replaced may still be running on its old thread
+    (review r1 L1): it changes nothing."""
+
+    def test_its_connect_neither_connects_nor_subscribes(self):
+        service = PandaBreathService()
+        service.client = MagicMock()
+        old = MagicMock()
+
+        service._on_connect(old, None, {}, 0)
+
+        assert service.connected is False
+        old.subscribe.assert_not_called()
+
+    def test_its_message_brings_back_no_device(self, printers):
+        service = _service()
+        service.client = MagicMock()
+        msg = MagicMock(topic="panda_breath/AABBCC/state", payload=json.dumps(STATE).encode())
+
+        service._on_message(MagicMock(), None, msg)
+
+        assert service.devices == {}
+        printers.schedule_status_broadcast.assert_not_called()
+
+    def test_its_disconnect_leaves_the_new_connection(self):
+        service = _service()
+        service.client = MagicMock()
+
+        service._on_disconnect(MagicMock(), None, 0)
+
+        assert service.connected is True
 
 
 class TestDisconnect:
@@ -361,3 +422,73 @@ class TestWebSocketStatus:
             service.state_for_printer.return_value = None
             assert printer_state_to_dict(PrinterState(), 7)["panda_breath"] is None
         service.state_for_printer.assert_called_with(7)
+
+    def test_the_push_carries_it_to_a_reader_of_the_printer(self):
+        """``live_projection`` keeps only the fields it names: without ``panda_breath`` there
+        the push dropped it and the tile moved only with the REST poll (review r1 H1)."""
+        from backend.app.services import live_projection
+        from backend.app.services.live_authority import Entitlements
+
+        device = {"device_id": "AABBCC", "online": True, "chamber_temp": 41.5}
+        prepared = live_projection.PreparedEvent(
+            {"type": "printer_status", "printer_id": 7, "data": {"connected": True, "panda_breath": device}}
+        )
+        reader = Entitlements(frozenset({"printers:read"}), None, 1, "account")
+
+        assert live_projection.shape(prepared, reader)["data"]["panda_breath"] == device
+
+
+# Payloads anything that may publish on the broker can send (review r1 M1).
+HUGE = "1" + "0" * 400  # float() overflows
+PAST_DIGIT_LIMIT = "1" + "0" * 5000  # json.loads refuses past Python's int digit limit
+DEEP = "[" * 100_000 + "]" * 100_000  # RecursionError in json.loads
+
+
+class TestUntrustedPayloads:
+    """An exception out of a paho callback ends its network thread for good, and the
+    service would go on saying it is connected. Nothing a publisher sends may do that."""
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            '{"chamber_temp": ' + HUGE + "}",
+            '{"chamber_temp": ' + PAST_DIGIT_LIMIT + "}",
+            '{"mode": ' + PAST_DIGIT_LIMIT + "}",
+            DEEP,
+            '{"chamber_temp": NaN, "target_temp": Infinity, "drying_remaining_min": -Infinity}',
+            '{"chamber_temp": 1e400}',
+            '{"mode": ["auto mode"], "work_on": {"x": 1}, "printer_sn": [1]}',
+        ],
+    )
+    def test_a_malformed_state_neither_raises_nor_stores_a_non_finite_reading(self, printers, payload):
+        service = _service()
+        msg = MagicMock(topic="panda_breath/AABBCC/state", payload=payload.encode())
+
+        service._on_message(None, None, msg)  # must not raise
+
+        device = service.devices.get("AABBCC")
+        if device is not None:
+            for value in (device.chamber_temp, device.target_temp, device.drying_remaining_min):
+                assert value is None or math.isfinite(value)
+            assert device.mode is None or isinstance(device.mode, str)
+        # The Settings status (a raw dict) and the WebSocket frame both serialise.
+        json.dumps(service.get_status({}), allow_nan=False)
+
+        # And the next ordinary state is still heard.
+        service._on_message(
+            None, None, MagicMock(topic="panda_breath/AABBCC/state", payload=json.dumps(STATE).encode())
+        )
+        assert service.state_for_printer(7)["chamber_temp"] == 41.5
+
+    def test_an_unexpected_failure_is_said_once_and_not_raised(self, printers, caplog):
+        service = _service()
+        msg = MagicMock(topic="panda_breath/AABBCC/state", payload=json.dumps(STATE).encode())
+        caplog.set_level(logging.DEBUG, logger="backend.app.services.panda_breath")
+
+        with patch.object(service, "apply_message", side_effect=RuntimeError("boom")):
+            service._on_message(None, None, msg)
+            service._on_message(None, None, msg)
+
+        warned = [r for r in caplog.records if r.levelno == logging.WARNING and "was not taken" in r.getMessage()]
+        assert len(warned) == 1
+        assert "panda_breath/AABBCC/state" in warned[0].getMessage()

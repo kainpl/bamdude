@@ -211,9 +211,11 @@ class TestPandaBreathInStatus:
 
     @pytest.mark.asyncio
     @pytest.mark.integration
-    async def test_settings_status_hides_printers_out_of_scope(
+    async def test_settings_status_leaves_out_a_heater_of_a_printer_out_of_scope(
         self, async_client: AsyncClient, db_session, bound, printer_factory
     ):
+        """A heater bound to a printer the caller may not reach is a row of that printer:
+        printer scope (N62) leaves it out, readings and all (review r1 M2)."""
         make, _ = bound
         await make()
         elsewhere = await printer_factory(name="Elsewhere")
@@ -223,10 +225,28 @@ class TestPandaBreathInStatus:
             response = await headerless.get("/api/v1/settings/panda-breath/status", headers={"X-API-Key": raw})
 
         assert response.status_code == 200
+        assert response.json()["devices"] == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_settings_status_keeps_a_heater_of_no_bamdude_printer(
+        self, async_client: AsyncClient, db_session, bound, printer_factory
+    ):
+        """One bound to a printer BamDude does not have is a row of no printer: it stays, unnamed."""
+        elsewhere = await printer_factory(name="Elsewhere")
+        with patch("backend.app.services.printer_manager.printer_manager") as pm:
+            pm.printer_id_for_serial.return_value = None
+            panda_breath_service.apply_message(
+                "panda_breath/DDEEFF/state", json.dumps({"chamber_temp": 30, "printer_sn": "01S00NOTOURS0001"})
+            )
+        raw = await _key(db_session, printer_ids=[elsewhere.id])
+
+        async with _headerless(async_client) as headerless:
+            response = await headerless.get("/api/v1/settings/panda-breath/status", headers={"X-API-Key": raw})
+
+        assert response.status_code == 200
         [row] = response.json()["devices"]
-        assert row["bound"] is True
-        assert row["printer_id"] is None
-        assert row["printer_name"] is None
+        assert (row["device_id"], row["bound"], row["printer_id"], row["printer_name"]) == ("DDEEFF", True, None, None)
 
 
 class TestPandaBreathSetting:

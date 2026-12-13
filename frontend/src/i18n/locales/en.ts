@@ -5964,7 +5964,7 @@ export default {
       hint: 'Show and control Panda Breath heaters that use this broker (firmware 1.0.4 or later, Home Assistant binding). Each one appears on the card of the printer it is bound to.',
       noDevices: 'No Panda Breath has reported yet.',
       boundTo: 'bound to {{printer}}',
-      unknownPrinter: 'bound to a printer not shown here',
+      unknownPrinter: 'bound to a printer not added here',
       notBound: 'not bound to a printer',
     },
     // Prometheus

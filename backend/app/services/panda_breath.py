@@ -21,7 +21,14 @@ follows the broker only while MQTT and ``panda_breath_enabled`` are both on.
 ⚠️ The device is reached through the printer it reports, never by an id a caller
 sends: the printer route finds it by the printer's serial number, so only a
 person who may control that printer can switch its heater. Settings lists the
-devices heard, naming a printer only inside the caller's printer scope.
+devices heard, except those bound to a printer outside the caller's printer
+scope (a device bound to no BamDude printer is a row of no printer and stays).
+
+⚠️ Whatever arrives on the broker is untrusted input on paho's network thread:
+an exception out of a callback ends that thread for good, and nothing would
+hear the devices again. :meth:`PandaBreathService._on_message` never raises,
+and a reading is a finite number or nothing (``NaN`` / ``Infinity`` would break
+the WebSocket frame the browser parses).
 """
 
 from __future__ import annotations
@@ -29,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -59,6 +67,8 @@ class PandaBreathDevice:
     drying_running: bool | None = None
     drying_remaining_min: float | None = None
     printer_sn: str | None = None
+    # When its last state document arrived. An availability message does not count:
+    # a retired unit's retained "offline" comes again on every subscribe.
     last_seen: datetime | None = None
 
     def to_dict(self, broker_up: bool = True) -> dict[str, Any]:
@@ -83,9 +93,10 @@ class PandaBreathDevice:
 def _on_off(value: Any) -> bool | None:
     if isinstance(value, bool):
         return value
-    if value is None:
+    text = _text(value)
+    if text is None:
         return None
-    text = str(value).strip().upper()
+    text = text.upper()
     if text in ("ON", "TRUE", "1"):
         return True
     if text in ("OFF", "FALSE", "0"):
@@ -97,15 +108,24 @@ def _number(value: Any) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return number if math.isfinite(number) else None
 
 
 def _text(value: Any) -> str | None:
-    if value is None:
+    """A plain string or number as text; anything else (a list, an object) is no value."""
+    if isinstance(value, str):
+        text = value
+    elif isinstance(value, int | float) and not isinstance(value, bool):
+        try:
+            text = str(value)
+        except ValueError:  # an int past Python's digit limit
+            return None
+    else:
         return None
-    text = str(value).strip()
+    text = text.strip()
     return text or None
 
 
@@ -122,6 +142,8 @@ class PandaBreathService:
         self.enabled = False
         self.devices: dict[str, PandaBreathDevice] = {}
         self._lock = threading.Lock()
+        # Topics whose message could not be taken, said once at WARNING (under _lock).
+        self._refused_topics: set[str] = set()
         self._disconnection_event: threading.Event | None = None
         self._broker = ""
         self._port = 1883
@@ -169,6 +191,7 @@ class PandaBreathService:
         with self._lock:
             serials = {d.printer_sn for d in self.devices.values() if d.printer_sn}
             self.devices.clear()
+            self._refused_topics.clear()
         self._broadcast(serials)
 
     def _broadcast(self, serials: set[str]) -> None:
@@ -214,7 +237,13 @@ class PandaBreathService:
             logger.error("Panda Breath: MQTT connection failed: %s", e)
             self.connected = False
 
+    # A callback of a client already replaced (a save that changed the broker) may still be
+    # running on its old thread: it must not set ``connected`` or bring back a device of the
+    # old broker after ``_forget_devices``. Each callback asks first.
+
     def _on_connect(self, client, userdata, flags, reason_code, properties=None) -> None:
+        if client is not self.client:
+            return
         rc = reason_code if isinstance(reason_code, int) else reason_code.value
         self.connected = rc == 0
         if self.connected:
@@ -225,6 +254,8 @@ class PandaBreathService:
             logger.warning("Panda Breath: broker refused the connection: %s", reason_code)
 
     def _on_disconnect(self, client, userdata, flags_or_rc, reason_code=None, properties=None) -> None:
+        if client is not self.client:
+            return
         was_connected = self.connected
         self.connected = False
         if self._disconnection_event:
@@ -251,16 +282,27 @@ class PandaBreathService:
     # -- incoming ---------------------------------------------------------
 
     def _on_message(self, client, userdata, msg) -> None:
-        try:
-            payload = msg.payload.decode("utf-8", errors="replace")
-        except Exception:
+        """Never raises: an exception here would end paho's network thread for good."""
+        if client is not self.client:
             return
-        printer_ids = self.apply_message(msg.topic or "", payload)
-        if printer_ids:
-            from backend.app.services.printer_manager import printer_manager
+        topic = ""
+        try:
+            topic = str(msg.topic or "")
+            payload = msg.payload.decode("utf-8", errors="replace")
+            printer_ids = self.apply_message(topic, payload)
+            if printer_ids:
+                from backend.app.services.printer_manager import printer_manager
 
-            for printer_id in printer_ids:
-                printer_manager.schedule_status_broadcast(printer_id)
+                for printer_id in printer_ids:
+                    printer_manager.schedule_status_broadcast(printer_id)
+        except Exception as e:  # noqa: BLE001 — anything a publisher sends must not end the thread
+            with self._lock:
+                first = topic not in self._refused_topics and len(self._refused_topics) < 256
+                if first:
+                    self._refused_topics.add(topic)
+            (logger.warning if first else logger.debug)(
+                "Panda Breath: a message on %s was not taken: %s: %s", topic or "?", type(e).__name__, e
+            )
 
     def apply_message(self, topic: str, payload: str) -> set[int]:
         """Take one message in; return the printers whose card changed."""
@@ -276,15 +318,15 @@ class PandaBreathService:
             elif kind == "state":
                 try:
                     data = json.loads(payload)
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):  # not JSON, an int past the digit limit, deep nesting
                     return set()
                 if not isinstance(data, dict):
                     return set()
                 self._apply_state(device, data)
                 device.online = True if device.online is None else device.online
+                device.last_seen = datetime.now(timezone.utc)
             else:
                 return set()
-            device.last_seen = datetime.now(timezone.utc)
             self.devices[device_id] = device
             if (device.to_dict(), device.printer_sn) == before:
                 return set()
@@ -326,8 +368,13 @@ class PandaBreathService:
             matches = [d for d in self.devices.values() if _same_serial(d.printer_sn, serial)]
         if not matches:
             return None
-        # Two devices claiming one printer: the one heard from last.
-        return max(matches, key=lambda d: d.last_seen or datetime.min.replace(tzinfo=timezone.utc))
+        # Two devices claiming one printer: one that is online before one that is not
+        # (a retired unit's retained "offline" must not hide the working one), then the
+        # one whose state came last.
+        return max(
+            matches,
+            key=lambda d: (d.online is True, d.last_seen or datetime.min.replace(tzinfo=timezone.utc)),
+        )
 
     def state_for_serial(self, serial: str | None) -> dict[str, Any] | None:
         """What the card of the printer with this serial shows, or None."""
@@ -343,18 +390,26 @@ class PandaBreathService:
         info = printer_manager.get_printer(printer_id)
         return self.state_for_serial(info.serial_number if info else None)
 
-    def get_status(self, printers: dict[str, tuple[int, str]]) -> dict[str, Any]:
-        """For Settings: the connection and every device heard from.
+    def get_status(
+        self, printers: dict[str, tuple[int, str]], hidden: set[str] | frozenset[str] = frozenset()
+    ) -> dict[str, Any]:
+        """For Settings: the connection and the devices heard from that the caller may see.
 
         ``printers`` maps an upper-case serial number to (id, name) for the
-        printers the caller may see; a device bound to any other printer is
-        listed without naming it.
+        printers the caller may see; ``hidden`` holds the upper-case serial
+        numbers of every other BamDude printer. A device bound to one of those
+        is a row of a printer outside the caller's scope and is left out
+        (printer scope, N62); a device bound to no BamDude printer, or to none,
+        stays, without a name.
         """
         with self._lock:
             devices = list(self.devices.values())
         rows = []
         for device in sorted(devices, key=lambda d: d.device_id):
-            printer = printers.get((device.printer_sn or "").strip().upper())
+            serial = (device.printer_sn or "").strip().upper()
+            if serial in hidden:
+                continue
+            printer = printers.get(serial)
             rows.append(
                 {
                     **device.to_dict(self.connected),

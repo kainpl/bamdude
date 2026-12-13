@@ -2323,17 +2323,26 @@ async def get_panda_breath_status(
 ):
     """Panda Breath heaters heard on the MQTT broker and their printers (upstream #1466).
 
-    A heater bound to a printer outside the caller's printer scope is listed
-    without naming the printer.
+    A heater bound to a printer outside the caller's printer scope is a row of
+    that printer and is left out (N62); one bound to no BamDude printer stays.
     """
-    from backend.app.core.printer_scope import request_printer_scope, where_strict
+    from backend.app.core.printer_scope import allows, request_printer_scope
     from backend.app.models.printer import Printer
     from backend.app.services.panda_breath import panda_breath_service
 
-    query = select(Printer.id, Printer.name, Printer.serial_number)
-    in_scope = where_strict(request_printer_scope(request), Printer.id)
-    if in_scope is not None:
-        query = query.where(in_scope)
-    rows = await db.execute(query)
-    printers = {(serial or "").strip().upper(): (pid, name) for pid, name, serial in rows.all() if serial}
-    return panda_breath_service.get_status(printers)
+    scope = request_printer_scope(request)
+    rows = await db.execute(select(Printer.id, Printer.name, Printer.serial_number))
+    printers: dict[str, tuple[int, str]] = {}
+    hidden: set[str] = set()
+    for pid, name, serial in rows.all():
+        key = (serial or "").strip().upper()
+        if not key:
+            continue
+        if allows(scope, pid):
+            printers[key] = (pid, name)
+        else:
+            hidden.add(key)
+    # A serial two records share (one in scope, one not) is hidden: the device cannot tell them apart.
+    for key in hidden & printers.keys():
+        del printers[key]
+    return panda_breath_service.get_status(printers, hidden)
