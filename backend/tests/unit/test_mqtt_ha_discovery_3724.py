@@ -895,6 +895,30 @@ class TestFullRestore:
 
         assert "carry_stale_scopes_into" in inspect.getsource(settings_routes._restore_backup)
 
+    def test_the_zip_restore_holds_the_row_until_the_restart_unless_it_failed(self):
+        from backend.app.api.routes import settings as settings_routes
+
+        source = inspect.getsource(settings_routes._restore_backup)
+        assert source.index("hold_stale_scopes_row(True)") < source.index("close_all_connections()")
+        released = source.index("hold_stale_scopes_row(False)")
+        assert source.rindex("if not files.committed:", 0, released) > source.index("hold_stale_scopes_row(True)")
+
+    async def test_a_held_row_is_not_written_over_the_carried_pairs(self, relay, db_session):
+        """A sweep that ends after the restore, before the restart, keeps to memory."""
+        sessions = async_sessionmaker(db_session.bind, expire_on_commit=False)
+        with patch("backend.app.core.database.async_session", sessions):
+            relay._stale_scopes.add(("old", "bamdude"))
+            await relay._save_stale_scopes()
+            relay.hold_stale_scopes_row(True)
+            relay._stale_scopes.clear()
+
+            await relay._save_stale_scopes()
+            assert await MQTTRelayService()._load_stale_scopes() == {("old", "bamdude")}
+
+            relay.hold_stale_scopes_row(False)
+            await relay._save_stale_scopes()
+            assert await MQTTRelayService()._load_stale_scopes() == set()
+
 
 class TestExternalUrl:
     async def test_a_new_link_is_published_with_the_next_status(self, relay):

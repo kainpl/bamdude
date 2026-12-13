@@ -140,6 +140,8 @@ class MQTTRelayService:
         # back does not forget them.
         self._stale_scopes: set[tuple[str, str]] = set()
         self._stale_scopes_loaded = False
+        # A full restore carried the pairs into the database that replaces this one (hold_stale_scopes_row).
+        self._stale_scopes_row_held = False
 
     async def configure(self, settings: dict) -> bool:
         """Configure MQTT connection from settings.
@@ -586,6 +588,8 @@ class MQTTRelayService:
             return set()
 
     async def _save_stale_scopes(self):
+        if self._stale_scopes_row_held:
+            return
         try:
             from backend.app.core import database
             from backend.app.core.db_dialect import upsert_setting
@@ -779,6 +783,16 @@ class MQTTRelayService:
         with self._discovery_lock:
             topics = [topic for topic in topics if topic not in self._discovery_sent]
         await self._publish_clears(topics)
+
+    def hold_stale_scopes_row(self, held: bool):
+        """While held, the pairs still to sweep are not stored.
+
+        A full restore holds the row from just before the database is replaced to the
+        restart: the restored database carries the pairs (``carry_stale_scopes_into``),
+        and a sweep or a configure() of this process would write its own over them.
+        Released when the restore failed and the database stands as it was.
+        """
+        self._stale_scopes_row_held = held
 
     async def scopes_to_carry(self) -> set[tuple[str, str]]:
         """The pairs a full restore must keep sweeping: those still to sweep (stored and
