@@ -1735,7 +1735,7 @@ export default {
     pandaBreath: {
       name: 'Panda Breath',
       sent: 'Надіслано на Panda Breath',
-      offline: 'Не в мережі',
+      offline: 'Офлайн',
       turnOn: 'Увімкнути',
       turnOff: 'Вимкнути',
       mode: 'Режим',
