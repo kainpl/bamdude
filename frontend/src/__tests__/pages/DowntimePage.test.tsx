@@ -74,6 +74,14 @@ afterEach(() => {
 });
 
 describe('DowntimePage – the journal', () => {
+  it('orders the printer filter by the numbers in the names', async () => {
+    const numbered = [10, 2, 1].map(id => ({ ...printers[0], id, name: `Printer ${id}` }));
+    server.use(http.get('/api/v1/printers/', () => HttpResponse.json(numbered)));
+    render(<DowntimePage />);
+    const options = await screen.findAllByRole('option', { name: /^Printer \d+$/ });
+    expect(options.map(option => option.textContent)).toEqual(['Printer 1', 'Printer 2', 'Printer 10']);
+  });
+
   it('lists the records with an open one ongoing and a missing cause said so', async () => {
     render(<DowntimePage />);
     const alpha = await screen.findByTestId('downtime-row-1');

@@ -6,6 +6,7 @@
  * ticking the parts on the shelf, never one on a printer. A shortage the server finds says how
  * much there is.
  */
+import { comparePrinterNames } from '../../utils/printerLabel';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -56,7 +57,7 @@ export function WriteOffModal({
   const [error, setError] = useState<string | null>(null);
 
   const { data: printers } = useQuery({ queryKey: ['printers'], queryFn: api.getPrinters, enabled: kind === 'repair' && !record });
-  const sortedPrinters = [...(printers ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const sortedPrinters = [...(printers ?? [])].sort((a, b) => comparePrinterNames(a.name, b.name));
   const onShelf = (stock?.instances ?? []).filter((instance) => instance.state === 'new' || instance.state === 'used');
 
   const save = useMutation({

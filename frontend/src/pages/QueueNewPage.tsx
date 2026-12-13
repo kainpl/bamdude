@@ -15,6 +15,7 @@ import { FarmQueueScope } from '../hooks/FarmQueueScope';
 import { useMountedPrinterPriority } from '../hooks/useMountedPrinterPriority';
 import { aBoolean, aStringList, oneOf, usePersistedPrefs, type PrefsSchema } from '../hooks/usePersistedPrefs';
 import { useIssueQueueItems, usePendingQueueItems, usePrintingQueueItems } from '../hooks/useQueueItems';
+import { comparePrinterNames } from '../utils/printerLabel';
 import type { TimeFormat } from '../utils/date';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { LoadingBlock } from '../components/LoadingBlock';
@@ -628,7 +629,7 @@ export function QueueNewPage() {
 
   const sortedQueues = useMemo(() => (queues ?? [])
     .filter((queue) => !monitorTarget || queue.printer_id === monitorTarget)
-    .sort((a, b) => (a.printer_name ?? '').localeCompare(b.printer_name ?? '', undefined, { numeric: true })), [queues, monitorTarget]);
+    .sort((a, b) => comparePrinterNames(a.printer_name ?? '', b.printer_name ?? '')), [queues, monitorTarget]);
   // The stats tiles sit closer to the stagger strip when it is drawn below them.
   const staggerShown = staggerBannerShown(useStaggerState());
   const timelineItems = useMemo(() => [...(printing ?? []), ...(pending ?? [])], [printing, pending]);

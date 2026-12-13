@@ -1,7 +1,7 @@
 import type { Printer } from '../api/client';
+import { compareNames } from './nameOrder';
 
-// Compare digit runs as numbers (Printer 2 before Printer 10) in the browser's locale.
-export const comparePrinterNames = new Intl.Collator(undefined, { numeric: true }).compare;
+export const comparePrinterNames = compareNames;
 
 /** Minimal shape needed to label/order a printer — the full `Printer` satisfies it. */
 export interface PrinterLike {
@@ -41,7 +41,7 @@ export function comparePrinterLike(
   const aArchived = a.archived ? 1 : 0;
   const bArchived = b.archived ? 1 : 0;
   if (aArchived !== bArchived) return aArchived - bArchived;
-  return printerLabel(a, a.id, t).localeCompare(printerLabel(b, b.id, t));
+  return comparePrinterNames(printerLabel(a, a.id, t), printerLabel(b, b.id, t));
 }
 
 /**
@@ -60,5 +60,5 @@ export function comparePrinterByLabel(
   const aArchived = a?.archived ? 1 : 0;
   const bArchived = b?.archived ? 1 : 0;
   if (aArchived !== bArchived) return aArchived - bArchived;
-  return printerLabel(a, aId, t).localeCompare(printerLabel(b, bId, t));
+  return comparePrinterNames(printerLabel(a, aId, t), printerLabel(b, bId, t));
 }

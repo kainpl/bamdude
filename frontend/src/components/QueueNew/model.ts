@@ -1,4 +1,5 @@
 import type { AutoQueueItem, PrinterQueue, PrinterStatus, PrintQueueItem } from '../../api/client';
+import { comparePrinterNames } from '../../utils/printerLabel';
 import { compareAutoQueueOrder } from '../../utils/autoQueueOrder';
 
 /** Which queue a row lives in: a printer's queue (by its id) or the AutoQueue. */
@@ -363,7 +364,7 @@ export function buildQueueModel({
   const printerEntries: Entry[] = [];
   const emptySections: Section[] = [];
   const sortedQueues = ordered ? queues : [...queues].sort((a, b) =>
-    (a.printer_name ?? '').localeCompare(b.printer_name ?? '', undefined, { numeric: true }) || a.id - b.id);
+    comparePrinterNames(a.printer_name ?? '', b.printer_name ?? '') || a.id - b.id);
   for (const queue of sortedQueues) {
     const items = byQueue.get(queue.id) ?? [];
     const active = activeByQueue.get(queue.id) ?? [];
@@ -389,7 +390,7 @@ export function buildQueueModel({
   sections.push(...emptySections, { lane: 'auto', queue: undefined, finished: [], active: [], failed: [], entries: autoEntries, rows: autoRows });
   const active = sections.flatMap((section) => section.active).sort((a, b) =>
     (a.endMs ?? Number.POSITIVE_INFINITY) - (b.endMs ?? Number.POSITIVE_INFINITY)
-    || a.queue.printer_name?.localeCompare(b.queue.printer_name ?? '', undefined, { numeric: true }) || 0);
+    || comparePrinterNames(a.queue.printer_name ?? '', b.queue.printer_name ?? ''));
 
   const head = (entry: Entry) => entryRows(entry)[0] as PrinterRow;
   const waits = (row: PrinterRow) => row.held || row.blocked != null;
@@ -400,7 +401,7 @@ export function buildQueueModel({
     const sx = x.startMs ?? Number.POSITIVE_INFINITY;
     const sy = y.startMs ?? Number.POSITIVE_INFINITY;
     if (sx !== sy) return sx - sy;
-    return (x.queue?.printer_name ?? '').localeCompare(y.queue?.printer_name ?? '', undefined, { numeric: true })
+    return comparePrinterNames(x.queue?.printer_name ?? '', y.queue?.printer_name ?? '')
       || x.item.position - y.item.position;
   });
 
