@@ -331,26 +331,44 @@ class CameraWorkerSupervisor:
         listen_port: int,
         target_host: str,
         target_port: int,
+        bridge: dict | None = None,
     ) -> str:
-        """Bind a worker-owned transparent VP camera listener and return its lease."""
+        """Bind a worker-owned VP camera listener and return its lease.
+
+        ``bridge`` (``camera_worker_live.CameraBridgeSpec``'s fields) makes it a camera bridge
+        that signs the slicer in with the printer's own code; without it, bytes pass through.
+        """
 
         if self.process is None or self.process.returncode is not None:
             raise CameraWorkerUnavailable("camera worker is not ready")
+        payload = {
+            "identity": identity,
+            "bind_address": bind_address,
+            "listen_port": listen_port,
+            "target_host": target_host,
+            "target_port": target_port,
+        }
+        if bridge is not None:
+            payload["bridge"] = bridge
         reply = await self.request(
             "start_raw_proxy",
-            {
-                "identity": identity,
-                "bind_address": bind_address,
-                "listen_port": listen_port,
-                "target_host": target_host,
-                "target_port": target_port,
-            },
+            payload,
             timeout=_STARTUP_TIMEOUT_SECONDS + _REQUEST_TIMEOUT_SECONDS,
         )
         lease_id = reply["result"].get("lease_id")
         if not reply["ok"] or not isinstance(lease_id, str):
             raise CameraWorkerUnavailable("camera worker rejected raw camera lease")
         return lease_id
+
+    async def update_camera_codes(self, lease_id: str, *, codes: list, printer_code: str) -> bool:
+        """Give a running camera bridge its accepted codes anew; False when the lease is gone."""
+
+        reply = await self.request(
+            "update_camera_codes", {"lease_id": lease_id, "codes": codes, "printer_code": printer_code}
+        )
+        if not reply["ok"]:
+            raise CameraWorkerUnavailable("camera worker rejected camera codes")
+        return reply["result"].get("updated") is True
 
     async def stop_raw_proxy(self, lease_id: str) -> None:
         """Release a previously admitted worker-owned transparent listener."""

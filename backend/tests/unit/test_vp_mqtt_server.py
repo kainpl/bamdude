@@ -89,6 +89,7 @@ class TestHandlePublishNullTerminatorTolerance:
         writer = MagicMock()
         writer.write = MagicMock()
         writer.drain = AsyncMock()
+        server._own_code_connections.add(writer)  # signed in with the virtual printer's own code
 
         topic = "device/01P00A391800001/request"
         topic_bytes = topic.encode("utf-8")
@@ -207,54 +208,115 @@ class TestStalePrepareReporting:
 
 
 class TestAuthRateLimit:
-    """Per-IP MQTT brute-force guard (upstream Bambuddy v0.2.4.5)."""
+    """The per-IP brute-force guard (upstream Bambuddy v0.2.4.5), one count for every VP (#1430)."""
 
-    def test_under_limit_not_rate_limited(self):
-        server = _make_server()
-        for _ in range(4):  # one below the cap
-            server._record_auth_failure("1.2.3.4")
-        assert server._is_auth_rate_limited("1.2.3.4") is False
+    def test_under_limit_admits(self):
+        from backend.app.services.virtual_printer.sign_in_limit import MAX_ATTEMPTS, SignInLimiter
 
-    def test_at_limit_is_rate_limited(self):
-        from backend.app.services.virtual_printer.mqtt_server import _AUTH_RATE_LIMIT_MAX_ATTEMPTS
+        limiter = SignInLimiter()
+        for _ in range(MAX_ATTEMPTS - 1):
+            assert limiter.admit("1.2.3.4") is True
+        assert limiter.is_limited("1.2.3.4") is False
 
-        server = _make_server()
-        for _ in range(_AUTH_RATE_LIMIT_MAX_ATTEMPTS):
-            server._record_auth_failure("1.2.3.4")
-        assert server._is_auth_rate_limited("1.2.3.4") is True
+    def test_at_limit_refuses_without_counting(self):
+        from backend.app.services.virtual_printer.sign_in_limit import MAX_ATTEMPTS, SignInLimiter
 
-    def test_window_recovery_prunes_stale_failures(self):
+        limiter = SignInLimiter()
+        for _ in range(MAX_ATTEMPTS):
+            assert limiter.admit("1.2.3.4") is True
+        assert limiter.admit("1.2.3.4") is False
+        assert len(limiter._attempts["1.2.3.4"]) == MAX_ATTEMPTS
+
+    def test_window_recovery_prunes_stale_attempts(self):
         import time
 
-        from backend.app.services.virtual_printer.mqtt_server import (
-            _AUTH_RATE_LIMIT_MAX_ATTEMPTS,
-            _AUTH_RATE_LIMIT_WINDOW_SECONDS,
+        from backend.app.services.virtual_printer.sign_in_limit import MAX_ATTEMPTS, WINDOW_SECONDS, SignInLimiter
+
+        limiter = SignInLimiter()
+        # All attempts older than the window → pruned, no longer limited.
+        limiter._attempts["1.2.3.4"] = [time.monotonic() - (WINDOW_SECONDS + 5)] * MAX_ATTEMPTS
+        assert limiter.is_limited("1.2.3.4") is False
+        assert "1.2.3.4" not in limiter._attempts  # the map stays bounded
+
+    def test_attempts_are_per_ip(self):
+        from backend.app.services.virtual_printer.sign_in_limit import MAX_ATTEMPTS, SignInLimiter
+
+        limiter = SignInLimiter()
+        for _ in range(MAX_ATTEMPTS):
+            limiter.admit("1.1.1.1")
+        assert limiter.is_limited("1.1.1.1") is True
+        assert limiter.is_limited("2.2.2.2") is False
+
+    def test_a_success_takes_back_only_its_own_attempt(self):
+        """A person with a code of their own must not get four fresh guesses after each sign-in."""
+        from backend.app.services.virtual_printer.sign_in_limit import MAX_ATTEMPTS, SignInLimiter
+
+        limiter = SignInLimiter()
+        for _ in range(MAX_ATTEMPTS - 1):
+            limiter.admit("1.2.3.4")  # four failures
+        assert limiter.admit("1.2.3.4") is True  # the fifth succeeds ...
+        limiter.release("1.2.3.4")  # ... and takes back that attempt only
+        assert len(limiter._attempts["1.2.3.4"]) == MAX_ATTEMPTS - 1
+        assert limiter.admit("1.2.3.4") is True
+        assert limiter.admit("1.2.3.4") is False
+
+    def test_every_vp_server_counts_in_one_place(self):
+        """FTP and MQTT of every virtual printer share the process's limiter by default."""
+        from backend.app.services.virtual_printer.ftp_server import VirtualPrinterFTPServer
+        from backend.app.services.virtual_printer.sign_in_limit import SIGN_IN_LIMIT
+
+        assert _make_server()._limiter is SIGN_IN_LIMIT
+        assert _make_server(serial="01P00A391800002")._limiter is SIGN_IN_LIMIT
+        ftp = VirtualPrinterFTPServer(
+            upload_dir=Path("/tmp/unused"),  # nosec B108
+            access_code="deadbeef",
+            cert_path=Path("/tmp/unused.crt"),  # nosec B108
+            key_path=Path("/tmp/unused.key"),  # nosec B108
         )
+        assert ftp.limiter is None  # its sessions then take SIGN_IN_LIMIT
+        from backend.app.services.virtual_printer.ftp_server import FTPSession
 
-        server = _make_server()
-        # All failures older than the window → pruned, no longer limited.
-        old = time.monotonic() - (_AUTH_RATE_LIMIT_WINDOW_SECONDS + 5)
-        server._auth_failures["1.2.3.4"] = [old] * _AUTH_RATE_LIMIT_MAX_ATTEMPTS
-        assert server._is_auth_rate_limited("1.2.3.4") is False
-        assert "1.2.3.4" not in server._auth_failures  # dict stays bounded
+        session = FTPSession(
+            reader=MagicMock(),
+            writer=MagicMock(),
+            upload_dir=Path("/tmp/unused"),  # nosec B108
+            access_code="deadbeef",
+            ssl_context=MagicMock(),
+            on_file_received=None,
+        )
+        assert session.limiter is SIGN_IN_LIMIT
 
-    def test_failures_are_per_ip(self):
-        from backend.app.services.virtual_printer.mqtt_server import _AUTH_RATE_LIMIT_MAX_ATTEMPTS
+    @pytest.mark.asyncio
+    async def test_a_limited_address_is_refused_even_with_the_right_code(self):
+        from backend.app.services.virtual_printer.sign_in_limit import MAX_ATTEMPTS, SignInLimiter
 
-        server = _make_server()
-        for _ in range(_AUTH_RATE_LIMIT_MAX_ATTEMPTS):
-            server._record_auth_failure("1.1.1.1")
-        assert server._is_auth_rate_limited("1.1.1.1") is True
-        assert server._is_auth_rate_limited("2.2.2.2") is False
+        limiter = SignInLimiter()
+        for _ in range(MAX_ATTEMPTS):
+            limiter.admit("1.2.3.4")
+        server = SimpleMQTTServer(
+            serial="01P00A391800001",
+            access_code="deadbeef",
+            cert_path=Path("/tmp/unused.crt"),  # nosec B108
+            key_path=Path("/tmp/unused.key"),  # nosec B108
+            model="C12",
+            limiter=limiter,
+        )
+        server._running = True
+        reader = asyncio.StreamReader()
+        payload = _build_connect_payload(keep_alive=60)
+        reader.feed_data(bytes([0x10, len(payload)]) + payload)
+        writer = MagicMock()
+        writer.write = MagicMock()
+        writer.drain = AsyncMock()
+        writer.close = MagicMock()
+        writer.wait_closed = AsyncMock()
+        writer.get_extra_info = MagicMock(side_effect=lambda name: ("1.2.3.4", 1) if name == "peername" else None)
+        server._send_status_report = AsyncMock()
 
-    def test_success_clears_failure_history(self):
-        from backend.app.services.virtual_printer.mqtt_server import _AUTH_RATE_LIMIT_MAX_ATTEMPTS
+        await asyncio.wait_for(server._handle_client(reader, writer), timeout=5)
 
-        server = _make_server()
-        for _ in range(_AUTH_RATE_LIMIT_MAX_ATTEMPTS):
-            server._record_auth_failure("1.2.3.4")
-        server._clear_auth_failures("1.2.3.4")
-        assert server._is_auth_rate_limited("1.2.3.4") is False
+        writer.write.assert_any_call(bytes([0x20, 0x02, 0x00, 0x05]))
+        server._send_status_report.assert_not_awaited()
 
 
 class TestPendingRequestRouting:

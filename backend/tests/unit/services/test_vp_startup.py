@@ -23,6 +23,7 @@ def startup(tmp_path, monkeypatch):
         ip_address="192.0.2.20",
         model="P2S",
         serial_number="22E000000000001",
+        access_code="pr1nterCode",  # synthetic
         state=SimpleNamespace(connected=False),
         register_raw_message_handler=Mock(),
         unregister_raw_message_handler=Mock(),
@@ -133,7 +134,10 @@ async def test_failed_listener_cleans_up_without_attaching_bridge(startup, caplo
         assert await asyncio.wait_for(startup.instance.start_server(), timeout=1) is False
     assert_stopped(startup)
     startup.client.register_raw_message_handler.assert_not_called()
-    assert "Server-mode startup failed" in caplog.text
+    # A listener that could not start is named, without a traceback.
+    assert "[VP Startup VP] Not started on 192.0.2.10:" in caplog.text
+    assert "could not start" in caplog.text
+    assert startup.instance.ended_services()
     assert "services started" not in caplog.text
 
     # After the configuration is fixed, the same object can start cleanly.
@@ -187,8 +191,68 @@ async def test_worker_camera_runtime_owns_vp_raw_camera_proxy(startup, monkeypat
     assert raw_proxy_kwargs["target_port"] == 322
     # The stable identity is not a credential or endpoint string.
     uuid.UUID(raw_proxy_kwargs["identity"])
+    # A camera bridge (N37): the VP's certificate, the printer's code, and the codes it accepts.
+    bridge = raw_proxy_kwargs["bridge"]
+    assert bridge["protocol"] == "rtsp"
+    assert bridge["cert_path"] == str(startup.instance.cert_path)
+    assert bridge["key_path"] == str(startup.instance.key_path)
+    assert bridge["printer_code"] == "pr1nterCode"
+    assert bridge["codes"][:2] == [[startup.instance.access_code, None], ["pr1nterCode", None]]
     await startup.instance.stop_server()
     supervisor.stop_raw_proxy.assert_awaited_once_with("raw-lease")
+    assert_stopped(startup)
+
+
+@pytest.mark.asyncio
+async def test_the_camera_bridge_gets_its_codes_again_until_the_vp_stops(startup, monkeypatch):
+    from backend.app.services import camera_runtime
+
+    class Supervisor:
+        start_raw_proxy = AsyncMock(return_value="raw-lease")
+        stop_raw_proxy = AsyncMock()
+        update_camera_codes = AsyncMock(return_value=True)
+
+    supervisor = Supervisor()
+    runtime = camera_runtime.WorkerCameraRuntime(supervisor)
+    monkeypatch.setattr(camera_runtime, "get_camera_runtime", lambda: runtime)
+    monkeypatch.setattr(vp_manager, "CAMERA_CODES_REFRESH_SECONDS", 0.01)
+
+    assert await startup.instance.start_server() is True
+    for _ in range(200):
+        if supervisor.update_camera_codes.await_count >= 2:
+            break
+        await asyncio.sleep(0.01)
+    assert supervisor.update_camera_codes.await_count >= 2
+    args = supervisor.update_camera_codes.await_args
+    assert args.args == ("raw-lease",)
+    assert args.kwargs["printer_code"] == "pr1nterCode"
+    assert ["pr1nterCode", None] in args.kwargs["codes"]
+
+    await startup.instance.stop_server()
+    assert startup.instance._camera_codes_task is None
+    sent = supervisor.update_camera_codes.await_count
+    await asyncio.sleep(0.05)
+    assert supervisor.update_camera_codes.await_count == sent
+    assert_stopped(startup)
+
+
+@pytest.mark.asyncio
+async def test_no_camera_bridge_without_the_printers_code(startup, monkeypatch):
+    from backend.app.services import camera_runtime
+
+    class Supervisor:
+        start_raw_proxy = AsyncMock(return_value="raw-lease")
+        stop_raw_proxy = AsyncMock()
+
+    supervisor = Supervisor()
+    runtime = camera_runtime.WorkerCameraRuntime(supervisor)
+    monkeypatch.setattr(camera_runtime, "get_camera_runtime", lambda: runtime)
+    startup.client.access_code = None
+
+    assert await startup.instance.start_server() is True
+    supervisor.start_raw_proxy.assert_not_awaited()
+    assert startup.instance._worker_camera_lease is None
+    await startup.instance.stop_server()
     assert_stopped(startup)
 
 

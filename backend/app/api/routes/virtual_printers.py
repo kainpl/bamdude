@@ -1,11 +1,21 @@
 import logging
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header, Request
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.auth import RequireAdmin, RequirePermission
+from backend.app.core.auth import (
+    RequireAdmin,
+    RequirePermission,
+    get_current_active_user,
+    get_current_user,
+    require_permission,
+    security,
+    selected_api_key,
+)
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.i18n.api_errors import json_error
@@ -15,6 +25,23 @@ from backend.app.schemas.virtual_printer import VPDiagnosticResult, VPNozzleDiam
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/virtual-printers", tags=["virtual-printers"])
+
+_STATUS_KEY = require_permission(Permission.SETTINGS_READ)
+
+
+async def _person_or_status_key(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)] = None,
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+) -> User | None:
+    """Every person signed in, or a key that may read settings as before (N37).
+
+    Only for the public CA certificate: the Connect slicer page offers it to every person, and a
+    key keeps the rule it had (``settings:read``).
+    """
+    if selected_api_key(request, credentials, x_api_key) is not None:
+        return await _STATUS_KEY(request, credentials, x_api_key)
+    return await get_current_user(credentials, request)
 
 
 class VirtualPrinterCreate(BaseModel):
@@ -72,21 +99,16 @@ class VirtualPrinterUpdate(BaseModel):
         return value
 
 
-def _resolve_printer_model(printer_model: str | None) -> str | None:
+def _resolve_printer_model(printer_model: str | None, serial: str | None = None) -> str | None:
     """Map a printer's model (display name or SSDP code) to a valid VP SSDP model code.
 
-    Printers store display names like 'X1C' while VPs need SSDP codes like 'BL-P001'.
+    Printers store display names like 'X1C' while VPs need SSDP codes like
+    'BL-P001'. ``serial`` tells apart the codes one name covers (H2C: O1C or
+    O1C2); see ``manager.model_code_for_printer``.
     """
-    if not printer_model:
-        return None
-    from backend.app.services.virtual_printer import VIRTUAL_PRINTER_MODELS
-    from backend.app.services.virtual_printer.manager import DISPLAY_NAME_TO_MODEL_CODE
+    from backend.app.services.virtual_printer.manager import model_code_for_printer
 
-    # Already a valid SSDP model code
-    if printer_model in VIRTUAL_PRINTER_MODELS:
-        return printer_model
-    # Map display name to SSDP code
-    return DISPLAY_NAME_TO_MODEL_CODE.get(printer_model)
+    return model_code_for_printer(printer_model, serial)
 
 
 async def _vp_to_dict(vp, db: AsyncSession, status: dict | None = None) -> dict:
@@ -181,9 +203,14 @@ async def list_virtual_printers(
         status = instance.get_status() if instance else {"running": False, "pending_files": 0}
         printers.append(await _vp_to_dict(vp, db, status))
 
+    from backend.app.services.virtual_printer.manager import model_serial_families
+
     return {
         "printers": printers,
         "models": VIRTUAL_PRINTER_MODELS,
+        # The serial family each model's VP gets, which tells apart models of
+        # one name (H2C: O1C 094, O1C2 31B).
+        "model_serial_prefixes": model_serial_families(),
     }
 
 
@@ -246,12 +273,12 @@ async def create_virtual_printer(
         if not target_printer:
             return json_error(400, f"Printer with ID {body.target_printer_id} not found")
 
-    # Force-inherit the access code from the target printer for non-proxy VPs.
-    # The non-proxy bridge (Archive / Review / Queue with a target set) forwards
-    # the slicer's MQTT / RTSPS auth bytes through to the real printer, so any
-    # value the user supplied here would silently break the bridge if it didn't
-    # match the printer's code. The UI renders the field read-only when a target
-    # is set; this is the belt-and-braces backstop for any non-UI client.
+    # Force-inherit the access code from the target printer for non-proxy VPs, as
+    # upstream does. It began because the camera passed the slicer's auth bytes
+    # through to the real printer, so the codes had to match; the camera bridge
+    # (N37) now signs the slicer in with the printer's own code, and the VP's own
+    # MQTT and FTP check the code themselves. The UI renders the field read-only
+    # when a target is set; this is the backstop for any non-UI client.
     effective_access_code = body.access_code
     if body.mode != "proxy" and target_printer is not None:
         effective_access_code = target_printer.access_code
@@ -297,7 +324,10 @@ async def create_virtual_printer(
         enabled=body.enabled,
         mode=body.mode,
         model=body.model
-        or _resolve_printer_model(target_printer.model if target_printer and body.mode == "proxy" else None)
+        or _resolve_printer_model(
+            target_printer.model if target_printer and body.mode == "proxy" else None,
+            target_printer.serial_number if target_printer else None,
+        )
         or DEFAULT_VIRTUAL_PRINTER_MODEL,
         access_code=effective_access_code,
         nozzle_diameter=body.nozzle_diameter,
@@ -332,13 +362,14 @@ async def create_virtual_printer(
 
 @router.get("/ca-certificate")
 async def get_ca_certificate(
-    _: User | None = RequirePermission(Permission.SETTINGS_READ),
+    _: User | None = Depends(_person_or_status_key),
 ):
     """Return the shared virtual-printer CA certificate (PEM) for slicer trust import.
 
     One CA is shared by every virtual printer — the user imports it into their
     slicer's trust store once. Only the public certificate is returned; the CA
-    private key never leaves the backend.
+    private key never leaves the backend. So anyone signed in may have it: the
+    Connect slicer page offers it to every person (N37, upstream #3602).
     """
     from backend.app.services.virtual_printer import virtual_printer_manager
     from backend.app.services.virtual_printer.lifecycle import AdmissionClosed
@@ -350,6 +381,134 @@ async def get_ca_certificate(
     except Exception as e:
         logger.error("Failed to obtain virtual printer CA certificate: %s", e)
         return json_error(500, "Could not generate the CA certificate")
+
+
+@router.get("/ca-certificate/installer/{platform}")
+async def get_ca_certificate_installer(
+    platform: Literal["windows", "unix"],
+    _: User | None = Depends(_person_or_status_key),
+):
+    """A script that adds the CA to Bambu Studio's and OrcaSlicer's ``printer.cer``.
+
+    ``windows`` is a .cmd, ``unix`` a .sh for Linux and macOS. The CA is written
+    into the script, which then needs no access to BamDude. Returns
+    ``{"filename", "content"}``: only the public certificate, as ``/ca-certificate``.
+    """
+    from backend.app.services.virtual_printer import virtual_printer_manager
+    from backend.app.services.virtual_printer.lifecycle import AdmissionClosed
+    from backend.app.services.virtual_printer.slicer_cert_installer import build_slicer_cert_installer
+
+    try:
+        info = virtual_printer_manager.get_ca_certificate_info()
+    except AdmissionClosed as exc:
+        return json_error(409, str(exc))
+    except Exception as e:
+        logger.error("Failed to obtain virtual printer CA certificate: %s", e)
+        return json_error(500, "Could not generate the CA certificate")
+    installer = build_slicer_cert_installer(platform, info["pem"], info["fingerprint_sha256"])
+    return {"filename": installer.filename, "content": installer.content}
+
+
+@router.get("/my-access-code")
+async def get_my_access_code(
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The signed-in person's own access code for the virtual printers (N37, upstream #1430).
+
+    Typed into their slicer instead of a virtual printer's own code, it makes what they send
+    theirs. Made on first use. Only for a person: an API key has no slicer. Whether the person may
+    send to a virtual printer is asked at every sign-in (``user_codes.refusal``).
+    """
+    from backend.app.services.virtual_printer.user_codes import code_for
+
+    user = await db.get(User, current_user.id)
+    if user is None:
+        return json_error(401, "Not authenticated")
+    return {"code": await code_for(db, user)}
+
+
+@router.post("/my-access-code")
+async def renew_my_access_code(
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Replace the signed-in person's access code; the old one stops working at once."""
+    from backend.app.services.virtual_printer.user_codes import code_for
+
+    user = await db.get(User, current_user.id)
+    if user is None:
+        return json_error(401, "Not authenticated")
+    return {"code": await code_for(db, user, renew=True)}
+
+
+CONNECT_INSTRUCTIONS_KEY = "virtual_printer_connect_instructions"
+
+
+@router.get("/connect-info")
+async def get_connect_info(
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """What the signed-in person enters in their slicer to send to the virtual printers (N37, #3602).
+
+    The administrator's instructions and the enabled virtual printers the person may sign in to
+    with their own code -- the sign-in's own rule, ``user_codes.refusal``, so the page never lists
+    one the sign-in would refuse. Only what the slicer asks for; never a virtual printer's own
+    access code. Only for a person: an API key has no slicer.
+    """
+    from sqlalchemy.orm import selectinload
+
+    from backend.app.api.routes.settings import get_setting
+    from backend.app.models.printer import Printer
+    from backend.app.models.virtual_printer import VirtualPrinter
+    from backend.app.services.virtual_printer import VIRTUAL_PRINTER_MODELS, virtual_printer_manager
+    from backend.app.services.virtual_printer.manager import DEFAULT_VIRTUAL_PRINTER_MODEL, _get_serial_for_model
+    from backend.app.services.virtual_printer.user_codes import refusal
+
+    instructions = await get_setting(db, CONNECT_INSTRUCTIONS_KEY) or ""
+    user = (
+        await db.execute(select(User).where(User.id == current_user.id).options(selectinload(User.groups)))
+    ).scalar_one_or_none()
+    if user is None:
+        return json_error(401, "Not authenticated")
+    vps = (
+        (
+            await db.execute(
+                select(VirtualPrinter)
+                .where(VirtualPrinter.enabled.is_(True))
+                .order_by(VirtualPrinter.position, VirtualPrinter.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    printers = []
+    for vp in vps:
+        if await refusal(db, user, mode=vp.mode, target_printer_id=vp.target_printer_id) is not None:
+            continue
+        model_code = vp.model or DEFAULT_VIRTUAL_PRINTER_MODEL
+        target_name = None
+        if vp.target_printer_id is not None:
+            target_name = (
+                await db.execute(select(Printer.name).where(Printer.id == vp.target_printer_id))
+            ).scalar_one_or_none()
+        instance = virtual_printer_manager.get_instance(vp.id)
+        printers.append(
+            {
+                "id": vp.id,
+                "name": vp.name,
+                "mode": vp.mode,
+                "model": model_code,
+                "model_name": VIRTUAL_PRINTER_MODELS.get(model_code, model_code),
+                "serial": _get_serial_for_model(model_code, vp.serial_suffix),
+                # What the virtual printer advertises and its certificate names.
+                "address": vp.remote_interface_ip or vp.bind_ip or "",
+                "target_printer_name": target_name,
+                "running": bool(instance and instance.is_running),
+            }
+        )
+    return {"instructions": instructions, "printers": printers}
 
 
 @router.get("/{vp_id}/diagnostic", response_model=VPDiagnosticResult)
@@ -462,7 +621,9 @@ async def update_virtual_printer(
         vp.target_printer_id = body.target_printer_id
         # Auto-inherit model from target printer in proxy mode (unless user explicitly set model)
         if body.model is None and vp.mode == "proxy" and target_printer.model:
-            vp.model = _resolve_printer_model(target_printer.model) or target_printer.model
+            vp.model = (
+                _resolve_printer_model(target_printer.model, target_printer.serial_number) or target_printer.model
+            )
     if body.clear_target_folder:
         vp.target_folder_id = None
     elif body.target_folder_id is not None:
@@ -504,12 +665,12 @@ async def update_virtual_printer(
         result = await db.execute(select(PrinterModel).where(PrinterModel.id == vp.target_printer_id))
         existing_target = result.scalar_one_or_none()
         if existing_target and existing_target.model:
-            vp.model = _resolve_printer_model(existing_target.model) or existing_target.model
+            vp.model = (
+                _resolve_printer_model(existing_target.model, existing_target.serial_number) or existing_target.model
+            )
 
-    # Force-inherit the access code from the target printer for non-proxy VPs.
-    # See create_virtual_printer for the rationale: the bridge forwards the
-    # slicer's auth bytes through, so the VP's code MUST equal the target's.
-    # This runs after every patch (whether or not access_code or target were in
+    # Force-inherit the access code from the target printer for non-proxy VPs
+    # (see create_virtual_printer). This runs after every patch (whether or not access_code or target were in
     # the body), so changing the target also resyncs the code, and an explicit
     # access_code submitted alongside a target is silently overridden.
     if vp.mode != "proxy" and vp.target_printer_id is not None:

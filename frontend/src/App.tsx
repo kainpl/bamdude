@@ -43,6 +43,7 @@ import { SystemInfoPage } from './pages/SystemInfoPage';
 import { LoginPage } from './pages/LoginPage';
 import { SetupPage } from './pages/SetupPage';
 import { NotificationCenterPage } from './pages/NotificationCenterPage';
+import { ConnectSlicerPage } from './pages/ConnectSlicerPage';
 import { useWebSocket } from './hooks/useWebSocket';
 import { usePrintProgressTitle } from './hooks/usePrintProgressTitle';
 import { useStreamTokenSync } from './hooks/useCameraStreamToken';
@@ -331,6 +332,8 @@ export function AppRoutes() {
           <Route path="users" element={<Navigate to="/settings?tab=users" replace />} />
           <Route path="groups" element={<Navigate to="/settings?tab=users" replace />} />
           <Route path="system" element={<SystemInfoPage />} />
+          {/* Every signed-in person: their own code and what they may send to (N37). */}
+          <Route path="connect-slicer" element={<ConnectSlicerPage />} />
           <Route path="notifications" element={<PermissionRoute permission="notifications:inbox"><NotificationCenterPage /></PermissionRoute>} />
           <Route path="external/:id" element={<ExternalLinkPage />} />
         </Route>

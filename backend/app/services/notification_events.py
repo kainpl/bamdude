@@ -80,6 +80,8 @@ EVENT_CATALOG: dict[str, EventMeta] = {
     "queue_job_skipped": _e("warning", "queue"),
     "queue_job_waiting": _e("warning", "queue"),
     "queue_job_added": _e("info", "queue"),
+    # Told only to the person whose personal access code sent the file through a virtual printer.
+    "vp_upload_not_queued": _e("warning", "queue"),
     "queue_job_started": _e("info", "queue"),
     "queue_completed": _e("info", "queue"),
     "printer_queue_completed": _e("info", "queue"),
@@ -108,6 +110,7 @@ IN_APP_ONLY_EVENTS: frozenset[str] = frozenset(
         "credentials_reissue_required",
         "git_backup_not_admitted",
         "octoeverywhere_restore_off",
+        "vp_upload_not_queued",
     }
 )
 

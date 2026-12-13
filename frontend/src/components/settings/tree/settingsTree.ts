@@ -373,7 +373,8 @@ export const SETTINGS_TREE: SettingsTreeNode[] = [
     anchor: 'page-virtual-printer',
     labelKey: 'settings.tabs.virtualPrinter',
     icon: Printer,
-    keywords: 'virtual printer proxy archive slicer bambustudio orcaslicer ip bind port certificate',
+    keywords:
+      'virtual printer proxy archive slicer bambustudio orcaslicer ip bind port certificate connect personal access code instructions',
   },
   {
     key: 'apikeys',

@@ -1,6 +1,7 @@
 # Force CRLF line endings for Windows batch files so cmd.exe can parse them
 # regardless of the user's core.autocrlf setting.
 *.bat text eol=crlf
+*.cmd text eol=crlf
 
 # Force LF for shell scripts. With core.autocrlf=true (the Windows default)
 # a checkout rewrites them to CRLF, which turns the shebang into

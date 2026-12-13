@@ -16,8 +16,9 @@ may do; a printer scope answers ON WHICH PRINTERS. A scope is ``frozenset[int] |
   when that group is restricted (D4). A linked user widens nothing — the chat is the
   authority.
 * **Background work on a person's behalf** (:func:`author_scope`): the author's scope, read
-  again at every decision; no author (a Virtual Printer's job, a chat without a user, an
-  old row) is no person — every printer.
+  again at every decision; no author (a Virtual Printer's job sent with its own access code, a
+  chat without a user, an old row) is no person — every printer. A job sent through a Virtual
+  Printer with a person's own access code is that person's (N37, ``virtual_printer/user_codes``).
 
 ⚠️ The stored lists (``APIKey.printer_ids``, ``TelegramChat.printer_ids``) are read HERE and
 nowhere else (guard ``test_printer_lists_are_read_by_the_scope``); a reader that went to

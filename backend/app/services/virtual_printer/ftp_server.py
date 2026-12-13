@@ -14,8 +14,9 @@ import os
 import random
 import ssl
 import zipfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .lifecycle import (
     TLS_CLOSE_GRACE,
@@ -26,6 +27,10 @@ from .lifecycle import (
     PeerDisconnected,
     close_writer,
 )
+from .sign_in_limit import SIGN_IN_LIMIT, SignInLimiter
+
+if TYPE_CHECKING:
+    from .user_codes import Sender
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +57,7 @@ class FTPSession:
         upload_dir: Path,
         access_code: str,
         ssl_context: ssl.SSLContext,
-        on_file_received: Callable[[Path, str], None] | None,
+        on_file_received: Callable[..., object] | None,
         passive_port_range: tuple[int, int] = (50000, 51000),
         pasv_address: str = "",
         bind_address: str = "0.0.0.0",  # nosec B104
@@ -60,6 +65,8 @@ class FTPSession:
         on_upload_start: Callable[[], None] | None = None,
         on_upload_end: Callable[[], None] | None = None,
         activities: Activities | None = None,
+        authenticate_user: "Callable[[str], Awaitable[Sender | None]] | None" = None,
+        limiter: SignInLimiter | None = None,
     ):
         self.reader = reader
         self.writer = writer
@@ -79,8 +86,14 @@ class FTPSession:
         self.vp_name = vp_name
         self._log_prefix = f"[{vp_name}] " if vp_name else ""
 
+        # A personal access code (``user_codes``): who it stands for, or None.
+        self.authenticate_user = authenticate_user
+        self.limiter = limiter or SIGN_IN_LIMIT
+
         self.data_connections = Connections()
         self.authenticated = False
+        # The person whose personal code signed in; None for the virtual printer's own code.
+        self.sender: Sender | None = None
         self.username: str | None = None
         self.current_dir = upload_dir
         self.transfer_type = "A"  # ASCII by default
@@ -177,17 +190,37 @@ class FTPSession:
 
     async def cmd_PASS(self, arg: str) -> None:
         """Handle PASS command."""
-        if self.username and self.username.lower() == "bblp":
-            # Constant-time compare closes the access-code timing side-channel.
-            if hmac.compare_digest(arg, self.access_code):
-                self.authenticated = True
-                await self.send(230, "Login successful")
+        if not (self.username and self.username.lower() == "bblp"):
+            await self.send(503, "Login with USER first")
+            return
+        if self.authenticated:
+            # One sign-in per session: no guessing on a session already in (upstream #1430).
+            await self.send(503, "Already logged in")
+            return
+        # Counted before the code is checked, so sign-ins in parallel cannot all pass the limit
+        # first; one that succeeds takes back only its own attempt (``sign_in_limit``).
+        if not self.limiter.admit(self.remote_ip):
+            await self.send(530, "Login incorrect")
+            logger.warning("%sFTP login from %s refused: too many failed attempts", self._log_prefix, self.remote_ip)
+            return
+        # Constant-time compare closes the access-code timing side-channel.
+        sender = None
+        ok = hmac.compare_digest(arg, self.access_code)
+        if not ok and self.authenticate_user is not None:
+            sender = await self.authenticate_user(arg)
+            ok = sender is not None
+        if ok:
+            self.authenticated = True
+            self.sender = sender
+            self.limiter.release(self.remote_ip)
+            await self.send(230, "Login successful")
+            if sender is None:
                 logger.info("%sFTP login from %s", self._log_prefix, self.remote_ip)
             else:
-                await self.send(530, "Login incorrect")
-                logger.warning("%sFTP failed login from %s (access code mismatch)", self._log_prefix, self.remote_ip)
+                logger.info("%sFTP login from %s as user %s", self._log_prefix, self.remote_ip, sender.user_id)
         else:
-            await self.send(503, "Login with USER first")
+            await self.send(530, "Login incorrect")
+            logger.warning("%sFTP failed login from %s (access code mismatch)", self._log_prefix, self.remote_ip)
 
     async def cmd_SYST(self, arg: str) -> None:
         """Handle SYST command."""
@@ -556,7 +589,12 @@ class FTPSession:
             # Notify callback
             if self.on_file_received:
                 try:
-                    result = self.on_file_received(file_path, self.remote_ip)
+                    # With the sender only when a personal code signed in, so a callback that
+                    # takes just (path, ip) keeps working.
+                    if self.sender is None:
+                        result = self.on_file_received(file_path, self.remote_ip)
+                    else:
+                        result = self.on_file_received(file_path, self.remote_ip, sender=self.sender)
                     if asyncio.iscoroutine(result):
                         await result
                 except Exception as e:
@@ -668,7 +706,7 @@ class VirtualPrinterFTPServer:
         cert_path: Path,
         key_path: Path,
         port: int = FTP_PORT,
-        on_file_received: Callable[[Path, str], None] | None = None,
+        on_file_received: Callable[..., object] | None = None,
         bind_address: str = "0.0.0.0",  # nosec B104
         vp_name: str = "",
         on_upload_start: Callable[[], None] | None = None,
@@ -676,6 +714,8 @@ class VirtualPrinterFTPServer:
         activities: Activities | None = None,
         passive_port_min: int = PASSIVE_PORT_BASE,
         passive_port_max: int = PASSIVE_PORT_BASE + PASSIVE_SLICE_SIZE - 1,
+        authenticate_user: "Callable[[str], Awaitable[Sender | None]] | None" = None,
+        limiter: SignInLimiter | None = None,
     ):
         """Initialize the FTPS server.
 
@@ -695,6 +735,8 @@ class VirtualPrinterFTPServer:
                 shared 0.0.0.0 binds without paying for a 1001-port pool (#1646).
             passive_port_max: High end of the slice (inclusive). Defaults produce
                 a 10-port window starting at PASSIVE_PORT_BASE.
+            authenticate_user: Who a personal access code stands for, or None (``user_codes``).
+            limiter: Sign-in attempts per IP; the one shared by every VP by default.
         """
         self.upload_dir = upload_dir
         self.access_code = access_code
@@ -709,6 +751,8 @@ class VirtualPrinterFTPServer:
         self.activities = activities or Activities()
         self.passive_port_min = passive_port_min
         self.passive_port_max = passive_port_max
+        self.authenticate_user = authenticate_user
+        self.limiter = limiter
         self._server: asyncio.Server | None = None
         self._running = False
         self._ssl_context: ssl.SSLContext | None = None
@@ -779,13 +823,13 @@ class VirtualPrinterFTPServer:
 
         except OSError as e:
             if e.errno == 98:  # Address already in use
-                logger.error("FTP port %s is already in use", self.port)
+                logger.error("[%s] FTP port %s is already in use", self.vp_name, self.port)
             else:
-                logger.error("FTP server error: %s", e)
+                logger.error("[%s] FTP server error: %s", self.vp_name, e)
         except asyncio.CancelledError:
             logger.debug("FTP server task cancelled")
         except Exception as e:
-            logger.error("FTP server error: %s", e)
+            logger.error("[%s] FTP server error: %s", self.vp_name, e)
         finally:
             await self.stop()
 
@@ -816,6 +860,8 @@ class VirtualPrinterFTPServer:
             vp_name=self.vp_name,
             on_upload_start=self.on_upload_start,
             on_upload_end=self.on_upload_end,
+            authenticate_user=self.authenticate_user,
+            limiter=self.limiter,
         )
 
         # Track the session task so we can cancel it on stop

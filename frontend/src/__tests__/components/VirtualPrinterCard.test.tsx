@@ -35,7 +35,7 @@ vi.mock('../../api/client', () => ({
   },
 }));
 
-import { multiVirtualPrinterApi } from '../../api/client';
+import { api, multiVirtualPrinterApi } from '../../api/client';
 
 const models: Record<string, string> = {
   'BL-P001': 'X1C',
@@ -69,7 +69,7 @@ const createMockPrinter = (overrides: Partial<VirtualPrinterConfig> = {}): Virtu
 
 describe('VirtualPrinter nozzle configuration', () => {
   it('shows an unproven retirement instead of a running update', () => {
-    render(<VirtualPrinterCard printer={createMockPrinter({ status: {
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ status: {
       running: false, pending_files: 1, runtime_state: 'stopping', runtime_proven: false,
     } })} models={models} />);
     expect(screen.getByText('Stop not yet confirmed')).toBeInTheDocument();
@@ -82,7 +82,7 @@ describe('VirtualPrinter nozzle configuration', () => {
 
   it('saves a selected diameter and flow separately on an unbound VP', async () => {
     const user = userEvent.setup();
-    render(<VirtualPrinterCard printer={createMockPrinter()} models={models} />);
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter()} models={models} />);
     await user.selectOptions(screen.getByLabelText('Nozzle diameter'), '0.6');
     await waitFor(() => expect(multiVirtualPrinterApi.update).toHaveBeenCalledWith(1, { nozzle_diameter: '0.6' }));
     await user.selectOptions(screen.getByLabelText('Flow type'), 'e3d_high_flow');
@@ -94,7 +94,7 @@ describe('VirtualPrinter nozzle configuration', () => {
   it('restores the saved value after a failed save', async () => {
     vi.mocked(multiVirtualPrinterApi.update).mockRejectedValueOnce(new Error('Synthetic save failure'));
     const user = userEvent.setup();
-    render(<VirtualPrinterCard printer={createMockPrinter()} models={models} />);
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter()} models={models} />);
     await user.selectOptions(screen.getByLabelText('Nozzle diameter'), '0.6');
     await waitFor(() => expect(screen.getByText('Synthetic save failure')).toBeInTheDocument());
     expect(screen.getByLabelText('Nozzle diameter')).toHaveValue('0.4');
@@ -102,7 +102,7 @@ describe('VirtualPrinter nozzle configuration', () => {
 
   it.each(['file_manager', 'auto_queue', 'proxy'] as const)('offers Unbind for a hidden target in %s', async (mode) => {
     const user = userEvent.setup();
-    render(<VirtualPrinterCard printer={createMockPrinter({ mode, target_printer_id: 12 })} models={models} />);
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ mode, target_printer_id: 12 })} models={models} />);
     expect(screen.getByText('Nozzle parameters come from #12.')).toBeInTheDocument();
     expect(screen.queryByLabelText('Nozzle diameter')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Unbind printer' }));
@@ -111,7 +111,7 @@ describe('VirtualPrinter nozzle configuration', () => {
 
   it('makes fixed-queue unbinding valid by turning off its auto-dispatch', async () => {
     const user = userEvent.setup();
-    render(<VirtualPrinterCard printer={createMockPrinter({ mode: 'print_queue', target_printer_id: 12 })} models={models} />);
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ mode: 'print_queue', target_printer_id: 12 })} models={models} />);
     expect(screen.getByText(/Unbinding also turns off auto-dispatch/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Unbind printer' }));
     expect(multiVirtualPrinterApi.update).toHaveBeenCalledWith(1, { clear_target_printer: true, auto_dispatch: false });
@@ -119,7 +119,7 @@ describe('VirtualPrinter nozzle configuration', () => {
 
   it('keeps a target while switching to auto-select', async () => {
     const user = userEvent.setup();
-    render(<VirtualPrinterCard printer={createMockPrinter({ mode: 'print_queue', target_printer_id: 12 })} models={models} />);
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ mode: 'print_queue', target_printer_id: 12 })} models={models} />);
     const title = screen.getByText('Auto-select printer');
     await user.click(title.closest('.flex.items-center.justify-between')!.querySelector('button')!);
     expect(multiVirtualPrinterApi.update).toHaveBeenCalledWith(1, { mode: 'auto_queue' });
@@ -127,7 +127,7 @@ describe('VirtualPrinter nozzle configuration', () => {
   });
 
   it('labels the main nozzle on a dual model', () => {
-    render(<VirtualPrinterCard printer={createMockPrinter({ model: 'O1D' })} models={{ O1D: 'H2D' }} />);
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ model: 'O1D' })} models={{ O1D: 'H2D' }} />);
     expect(screen.getByText('Main (right) nozzle')).toBeInTheDocument();
   });
 
@@ -149,7 +149,7 @@ describe('VirtualPrinterCard - auto-dispatch toggle', () => {
 
   it('renders auto-dispatch toggle when mode is print_queue', async () => {
     const printer = createMockPrinter({ mode: 'print_queue' });
-    render(<VirtualPrinterCard printer={printer} models={models} />);
+    render(<VirtualPrinterCard defaultExpanded printer={printer} models={models} />);
 
     await waitFor(() => {
       expect(screen.getByText('Auto-dispatch')).toBeInTheDocument();
@@ -158,7 +158,7 @@ describe('VirtualPrinterCard - auto-dispatch toggle', () => {
 
   it('does not render auto-dispatch toggle when mode is immediate', async () => {
     const printer = createMockPrinter({ mode: 'file_manager' });
-    render(<VirtualPrinterCard printer={printer} models={models} />);
+    render(<VirtualPrinterCard defaultExpanded printer={printer} models={models} />);
 
     // Wait for the card to render fully (check for something that should be there)
     await waitFor(() => {
@@ -170,7 +170,7 @@ describe('VirtualPrinterCard - auto-dispatch toggle', () => {
 
   it('does not render auto-dispatch toggle when mode is proxy', async () => {
     const printer = createMockPrinter({ mode: 'proxy' });
-    render(<VirtualPrinterCard printer={printer} models={models} />);
+    render(<VirtualPrinterCard defaultExpanded printer={printer} models={models} />);
 
     await waitFor(() => {
       expect(screen.getByText('Test VP')).toBeInTheDocument();
@@ -181,7 +181,7 @@ describe('VirtualPrinterCard - auto-dispatch toggle', () => {
 
   it('auto-dispatch toggle defaults to on', async () => {
     const printer = createMockPrinter({ mode: 'print_queue', auto_dispatch: true });
-    render(<VirtualPrinterCard printer={printer} models={models} />);
+    render(<VirtualPrinterCard defaultExpanded printer={printer} models={models} />);
 
     await waitFor(() => {
       expect(screen.getByText('Auto-dispatch')).toBeInTheDocument();
@@ -203,7 +203,7 @@ describe('VirtualPrinterCard - auto-dispatch toggle', () => {
       createMockPrinter({ mode: 'print_queue', auto_dispatch: false })
     );
 
-    render(<VirtualPrinterCard printer={printer} models={models} />);
+    render(<VirtualPrinterCard defaultExpanded printer={printer} models={models} />);
 
     await waitFor(() => {
       expect(screen.getByText('Auto-dispatch')).toBeInTheDocument();
@@ -264,5 +264,99 @@ describe('VirtualPrinterCard - collapsed header layout', () => {
 
     await waitFor(() => expect(screen.getByText('192.168.10.5')).toBeInTheDocument());
     expect(screen.getByText('192.168.20.5')).toBeInTheDocument();
+  });
+});
+
+describe('VirtualPrinterCard - starts collapsed', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('shows only its header until opened', async () => {
+    const user = userEvent.setup();
+    render(<VirtualPrinterCard printer={createMockPrinter({ mode: 'print_queue' })} models={models} />);
+
+    expect(screen.getByText('Test VP')).toBeInTheDocument();
+    expect(screen.queryByText('Auto-dispatch')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Expand' }));
+    expect(screen.getByText('Auto-dispatch')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse' })).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+describe('VirtualPrinterCard - a queue VP without a target', () => {
+  const target = {
+    id: 12, name: 'Shelf X1C', model: 'X1C', ip_address: '192.0.2.12', serial_number: '00M09A000000012',
+    access_code: 'ABCD1234',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(multiVirtualPrinterApi.update).mockResolvedValue(createMockPrinter());
+    vi.mocked(api.getPrinters).mockResolvedValue([target] as never);
+  });
+
+  it('offers any available printer of its model first, and says where jobs go', async () => {
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ mode: 'print_queue', auto_dispatch: false })} models={models} />);
+
+    expect(await screen.findByRole('option', { name: 'Any available X1C' })).toBeInTheDocument();
+    expect(screen.getByTestId('vp-target-queue-hint')).toHaveTextContent(/least busy online printer that fits it/);
+  });
+
+  it('clears the target from that first entry, turning off auto-dispatch with it', async () => {
+    const user = userEvent.setup();
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ mode: 'print_queue', target_printer_id: 12 })} models={models} />);
+    const option = await screen.findByRole('option', { name: 'Shelf X1C (192.0.2.12)' });
+    const select = option.closest('select')!;
+    await waitFor(() => expect(select).toHaveValue('12'));
+    expect(screen.getByTestId('vp-target-queue-hint')).toHaveTextContent(/Jobs go to this printer while it is online/);
+
+    await user.selectOptions(select, '');
+
+    expect(multiVirtualPrinterApi.update).toHaveBeenCalledWith(1, { clear_target_printer: true, auto_dispatch: false });
+  });
+
+  it('keeps a prompt in proxy mode, which needs a printer', async () => {
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ mode: 'proxy' })} models={models} />);
+
+    expect(await screen.findByRole('option', { name: 'Select a printer...' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Any available/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('vp-target-queue-hint')).not.toBeInTheDocument();
+  });
+});
+
+describe('VirtualPrinterCard - an H2C is told apart by its serial', () => {
+  const h2cModels = { O1C: 'H2C', O1C2: 'H2C', 'BL-P001': 'X1C' };
+  const prefixes = { O1C: '094', O1C2: '31B', 'BL-P001': '00M' };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(multiVirtualPrinterApi.update).mockResolvedValue(createMockPrinter());
+  });
+
+  it('names each code by its serial family and says where to read the serial', () => {
+    render(
+      <VirtualPrinterCard defaultExpanded printer={createMockPrinter({ model: 'O1C2', model_name: 'H2C' })}
+        models={h2cModels} modelSerialPrefixes={prefixes} />,
+    );
+
+    expect(screen.getByRole('option', { name: 'H2C (O1C2, serial 31B…)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'H2C (O1C, serial 094…)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'X1C (BL-P001)' })).toBeInTheDocument();
+    expect(screen.getByTestId('vp-model-same-name-hint')).toBeInTheDocument();
+  });
+
+  it('takes the code of the picked printer from its serial', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getPrinters).mockResolvedValue([
+      { id: 21, name: 'Older H2C', model: 'H2C', ip_address: '192.0.2.21', serial_number: '0948BB540200427', access_code: 'ABCD1234' },
+    ] as never);
+    render(
+      <VirtualPrinterCard defaultExpanded printer={createMockPrinter({ mode: 'print_queue', model: 'O1C2', model_name: 'H2C' })}
+        models={h2cModels} modelSerialPrefixes={prefixes} />,
+    );
+    const option = await screen.findByRole('option', { name: 'Older H2C (192.0.2.21)' });
+
+    await user.selectOptions(option.closest('select')!, '21');
+
+    expect(multiVirtualPrinterApi.update).toHaveBeenCalledWith(1, { target_printer_id: 21, model: 'O1C' });
   });
 });

@@ -45,6 +45,13 @@ class User(Base):
     # In-app inbox subscription (m176). NULL = defaults (every warning/error event),
     # [] = nothing, [...] = exactly these. Same rule as TelegramChat.notify_events.
     inbox_events: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=None)
+    # Personal access code for the virtual printers (m299, upstream #1430): typed into the person's
+    # slicer instead of a virtual printer's own code, it is the same sign-in for the slicer and names
+    # whose upload it is (``services/virtual_printer/user_codes.py``). Kept readable, as printers' and
+    # virtual printers' codes are: the person reads it back to type it in, and the camera bridge
+    # matches it before signing in with the printer's own code. NULL until they first open it. A
+    # credential: never logged, never answered to anyone but its owner.
+    slicer_access_code: Mapped[str | None] = mapped_column(String(8), nullable=True, unique=True, index=True)
     # I2: Last password change timestamp. JWTs issued before this time are rejected
     # as stale (iat < password_changed_at), so a password reset invalidates all
     # existing sessions for that user. NULL on fresh installs / pre-m012 rows.

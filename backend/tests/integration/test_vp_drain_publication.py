@@ -46,8 +46,8 @@ async def test_226_then_real_library_commit_then_real_queue_publish_during_drain
     real_save = vp._save_to_library
     saved = []
 
-    async def save(*args):
-        row = await real_save(*args)
+    async def save(*args, **kwargs):
+        row = await real_save(*args, **kwargs)
         assert row is not None
         saved.append(row.id)
         library_committed.set()

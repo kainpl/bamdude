@@ -155,6 +155,21 @@ def _log_handler_formatters_restored():
 
 
 @pytest.fixture(autouse=True)
+def _virtual_printer_sign_ins_start_uncounted():
+    """Every test starts with no virtual-printer sign-in counted against any address.
+
+    ``sign_in_limit.SIGN_IN_LIMIT`` is one count for the whole process (every VP's FTP and MQTT
+    server, N37): five failed sign-ins in one test would refuse the next test's slicer from the same
+    address for a minute.
+    """
+    from backend.app.services.virtual_printer.sign_in_limit import SIGN_IN_LIMIT
+
+    SIGN_IN_LIMIT.clear()
+    yield
+    SIGN_IN_LIMIT.clear()
+
+
+@pytest.fixture(autouse=True)
 def mfa_encryption_isolation(monkeypatch, tmp_path):
     """Per-test isolation for MFA encryption state.
 

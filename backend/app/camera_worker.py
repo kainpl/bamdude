@@ -185,6 +185,48 @@ async def _serve_capture(request: dict, bootstrap: WorkerBootstrap, writer, writ
         )
 
 
+def _accepted(codes):
+    from backend.app.services.virtual_printer.camera_bridge import AcceptedCode
+
+    return [AcceptedCode(code, user_id) for code, user_id in codes]
+
+
+def _raw_listener(command):
+    """The listener a Virtual Printer camera lease runs.
+
+    A camera bridge when the command names one (the slicer signed in with the printer's own
+    code, N37); otherwise the byte-for-byte proxy, where the printer checks the code itself.
+    """
+    name = f"WorkerCamera-{command.listen_port}"
+    if command.bridge is not None:
+        from pathlib import Path
+
+        from backend.app.services.virtual_printer.camera_bridge import CameraBridge
+
+        spec = command.bridge
+        return CameraBridge(
+            name=name,
+            protocol=spec.protocol,
+            listen_port=command.listen_port,
+            bind_address=command.bind_address,
+            target_host=command.target_host,
+            target_port=command.target_port,
+            cert_path=Path(spec.cert_path),
+            key_path=Path(spec.key_path),
+            codes=_accepted(spec.codes),
+            printer_code=spec.printer_code,
+        )
+    from backend.app.services.virtual_printer.tcp_proxy import TCPProxy
+
+    return TCPProxy(
+        name=name,
+        listen_port=command.listen_port,
+        target_host=command.target_host,
+        target_port=command.target_port,
+        bind_address=command.bind_address,
+    )
+
+
 async def run(bootstrap: WorkerBootstrap) -> int:
     """Connect once and keep control responsive while captures run."""
 
@@ -208,6 +250,7 @@ async def run(bootstrap: WorkerBootstrap) -> int:
         capture_tasks: set[asyncio.Task[None]] = set()
         from backend.app.services.camera_worker_live import (
             LIVE_STREAM_ENDED,
+            CameraCodesUpdate,
             LiveAdmissionRejected,
             LiveBuiltinSubscription,
             LiveExternalSubscription,
@@ -551,15 +594,7 @@ async def run(bootstrap: WorkerBootstrap) -> int:
                 try:
                     command = RawProxyCommand.from_payload(request["payload"])
                     lease = await live_registry.acquire_raw(command.identity)
-                    from backend.app.services.virtual_printer.tcp_proxy import TCPProxy
-
-                    proxy = TCPProxy(
-                        name=f"WorkerCamera-{command.listen_port}",
-                        listen_port=command.listen_port,
-                        target_host=command.target_host,
-                        target_port=command.target_port,
-                        bind_address=command.bind_address,
-                    )
+                    proxy = _raw_listener(command)
                     task = asyncio.create_task(proxy.start(), name=f"camera-worker-raw-{lease.lease_id}")
                     try:
                         await asyncio.wait_for(proxy.ready.wait(), timeout=5.0)
@@ -579,6 +614,29 @@ async def run(bootstrap: WorkerBootstrap) -> int:
                         result={"lease_id": lease.lease_id},
                     )
                 except (CameraWorkerProtocolError, RuntimeError):
+                    reply = make_reply(
+                        generation=bootstrap.generation,
+                        request_id=request["request_id"],
+                        ok=False,
+                        error="protocol_error",
+                    )
+            elif operation == "update_camera_codes":
+                try:
+                    update = CameraCodesUpdate.from_payload(request["payload"])
+                    from backend.app.services.virtual_printer.camera_bridge import CameraBridge
+
+                    entry = raw_proxies.get(update.lease_id)
+                    listener = entry[1] if entry is not None else None
+                    updated = isinstance(listener, CameraBridge)
+                    if updated:
+                        listener.set_codes(_accepted(update.codes), update.printer_code)
+                    reply = make_reply(
+                        generation=bootstrap.generation,
+                        request_id=request["request_id"],
+                        ok=True,
+                        result={"updated": updated},
+                    )
+                except CameraWorkerProtocolError:
                     reply = make_reply(
                         generation=bootstrap.generation,
                         request_id=request["request_id"],

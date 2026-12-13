@@ -168,6 +168,7 @@ async def test_mqtt_lease_precedes_response_and_timeout_cancel_retains_root(tmp_
     body = json.dumps({"print": {"command": "project_file", "file": "file.3mf"}}).encode()
     payload = len(topic).to_bytes(2, "big") + topic + body
     writer = MagicMock(wait_closed=AsyncMock(), drain=AsyncMock())
+    mqtt._own_code_connections.add(writer)  # signed in with the virtual printer's own code
     publish = asyncio.create_task(mqtt._handle_publish(0x30, payload, writer, "client"))
     await entered.wait()
     manager = VirtualPrinterManager()
@@ -326,7 +327,9 @@ async def test_late_camera_acquisition_is_owned_and_failed_ack_refuses(tmp_path,
 
     inst = instance(tmp_path)
     inst.target_printer_id = 1
-    inst._printer_manager = SimpleNamespace(get_client=lambda _: SimpleNamespace(ip_address="127.0.0.1", model="A1"))
+    # A synthetic code: the camera bridge is leased only with the printer's own (N37).
+    client = SimpleNamespace(ip_address="127.0.0.1", model="A1", access_code="12345678")
+    inst._printer_manager = SimpleNamespace(get_client=lambda _: client)
     runtime = object.__new__(camera_runtime.WorkerCameraRuntime)
     entered, release = asyncio.Event(), asyncio.Event()
 

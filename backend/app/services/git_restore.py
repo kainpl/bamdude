@@ -464,6 +464,7 @@ _RESTORABLE_SETTING_KEYS = frozenset(
         "virtual_printer_enabled",
         "virtual_printer_mode",
         "virtual_printer_archive_name_source",
+        "virtual_printer_connect_instructions",
         "dark_style",
         "dark_background",
         "dark_accent",

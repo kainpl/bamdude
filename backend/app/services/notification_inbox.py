@@ -51,9 +51,16 @@ INBOX_CHANNEL = InboxChannel()
 
 
 async def recipients(
-    db: AsyncSession, event_type: str, unless_subscribed_to: str | None = None, printer_id: int | None = None
+    db: AsyncSession,
+    event_type: str,
+    unless_subscribed_to: str | None = None,
+    printer_id: int | None = None,
+    only_user_id: int | None = None,
 ) -> list[int]:
     """Active users whose subscription (NULL = defaults) contains ``event_type``; columns read by name.
+
+    ``only_user_id`` — a message for one person (a virtual printer telling the sender of an upload
+    why it was not queued): that person, under the same rules, or nobody.
 
     ``printer_id`` — the event's printer: a person whose groups limit them to other printers does
     not hear of it (N62 §5.5, ``core/printer_scope.users_outside``).
@@ -72,7 +79,10 @@ async def recipients(
     so a pending change in the caller's session is never one this query wants.
     """
     with db.no_autoflush:
-        rows = (await db.execute(select(User.id, User.is_active, User.inbox_events))).all()
+        query = select(User.id, User.is_active, User.inbox_events)
+        if only_user_id is not None:
+            query = query.where(User.id == only_user_id)
+        rows = (await db.execute(query)).all()
         wanted = [
             r.id
             for r in rows
@@ -285,6 +295,7 @@ async def deliver(
     extra_data: dict | None = None,
     unless_subscribed_to: str | None = None,
     severity: str | None = None,
+    only_user_id: int | None = None,
 ) -> list[int]:
     """Fan the rendered event out to every subscribed user; one commit; then one live update each.
 
@@ -297,7 +308,7 @@ async def deliver(
     level its sender chose (spec external-app-messages-spec); who receives it is still the catalog's.
     """
     meta = event_meta(event_type)
-    user_ids = await recipients(db, event_type, unless_subscribed_to, printer_id)
+    user_ids = await recipients(db, event_type, unless_subscribed_to, printer_id, only_user_id)
     if not user_ids:
         return []
 

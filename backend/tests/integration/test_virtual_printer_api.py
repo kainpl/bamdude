@@ -605,3 +605,86 @@ class TestVirtualPrinterAccessCodeInheritance:
 
         vp = (await db_session.execute(select(VirtualPrinter).where(VirtualPrinter.id == vp_id))).scalar_one()
         assert vp.access_code == "REALCODE"
+
+
+class TestH2cCodeBySerialApi:
+    """An H2C is an O1C or an O1C2; the slicer only syncs when the VP reports the right one."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    @pytest.mark.parametrize(("serial", "code"), [("31B8BP610600650", "O1C2"), ("0948BB540200427", "O1C")])
+    async def test_a_proxy_for_an_h2c_reports_its_code_by_serial(
+        self, async_client: AsyncClient, printer_factory, serial, code
+    ):
+        target = await printer_factory(name="Real H2C", model="H2C", serial_number=serial)
+
+        create_resp = await async_client.post(
+            "/api/v1/virtual-printers",
+            json={"name": "ProxyH2C", "mode": "proxy", "target_printer_id": target.id},
+        )
+
+        assert create_resp.status_code == 200
+        assert create_resp.json()["model"] == code
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_a_proxy_moved_to_an_h2c_follows_its_serial(self, async_client: AsyncClient, printer_factory):
+        """A queue VP's model is the card's pick (by the same serial rule); a proxy inherits it."""
+        first = await printer_factory(name="Newer H2C", model="H2C", serial_number="31B8BP610600650")
+        second = await printer_factory(name="Older H2C", model="H2C", serial_number="0948BB540200427")
+        create_resp = await async_client.post(
+            "/api/v1/virtual-printers",
+            json={"name": "MovedH2C", "mode": "proxy", "target_printer_id": first.id},
+        )
+        assert create_resp.json()["model"] == "O1C2"
+
+        update_resp = await async_client.put(
+            f"/api/v1/virtual-printers/{create_resp.json()['id']}",
+            json={"target_printer_id": second.id},
+        )
+
+        assert update_resp.status_code == 200
+        assert update_resp.json()["model"] == "O1C"
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_the_list_names_each_models_serial_family(self, async_client: AsyncClient):
+        families = (await async_client.get("/api/v1/virtual-printers")).json()["model_serial_prefixes"]
+
+        assert families["O1C2"] == "31B"
+        assert families["O1C"] == "094"
+
+
+class TestSlicerCertInstallerApi:
+    """The script that adds this installation's CA to the slicers (upstream Bambuddy)."""
+
+    @pytest.fixture(autouse=True)
+    def _certs_in_tmp(self, tmp_path, monkeypatch):
+        from backend.app.services.virtual_printer import virtual_printer_manager
+
+        monkeypatch.setattr(virtual_printer_manager, "_base_dir", tmp_path)
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    @pytest.mark.parametrize(
+        ("platform", "filename"), [("windows", "bamdude-slicer-cert.cmd"), ("unix", "bamdude-slicer-cert.sh")]
+    )
+    async def test_the_script_carries_this_installations_ca(self, async_client: AsyncClient, platform, filename):
+        ca = (await async_client.get("/api/v1/virtual-printers/ca-certificate")).json()
+
+        response = await async_client.get(f"/api/v1/virtual-printers/ca-certificate/installer/{platform}")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["filename"] == filename
+        assert ca["fingerprint_sha256"] in body["content"]
+        pem_line = ca["pem"].strip().splitlines()[1]
+        assert pem_line in body["content"]
+        assert ("\r\n" in body["content"]) is (platform == "windows")
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_an_unknown_platform_is_refused(self, async_client: AsyncClient):
+        response = await async_client.get("/api/v1/virtual-printers/ca-certificate/installer/amiga")
+
+        assert response.status_code == 422

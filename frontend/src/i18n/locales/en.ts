@@ -6528,6 +6528,62 @@ export default {
     success: 'Password changed successfully',
     failed: 'Failed to change password'
   },
+  accountMenu: {
+    title: 'Account',
+  },
+  connectSlicer: {
+    title: 'Connect slicer',
+    subtitle: 'What to enter in Bambu Studio or OrcaSlicer to send prints to BamDude.',
+    loadFailed: 'Could not load the connection details.',
+    steps: {
+      certificate: 'Install the CA certificate below once, so your slicer trusts the virtual printers.',
+      addPrinter: 'In your slicer, add a printer by IP address and enter the address of a virtual printer listed here. If the slicer asks for a serial number or a model, use the ones shown.',
+      accessCode: 'As the access code, enter your own code below, not the printer\'s.',
+    },
+    printers: 'Virtual printers you can send to',
+    noPrinters: 'There is no virtual printer you can send to. Ask your administrator.',
+    notRunning: 'Not running',
+    field: {
+      address: 'Address',
+      serial: 'Serial number',
+      model: 'Model',
+    },
+    copyField: 'Copy: {{field}}',
+    copyFailed: 'Could not copy',
+    destination: {
+      fileManager: 'Files you send are saved to the File Manager.',
+      queuePrinter: 'Files you send are queued for {{printer}}. When it is offline or does not fit a file, the file goes to the least busy of your printers that fits it; with none, it stays in the File Manager.',
+      queueModel: 'Files you send are queued for the least busy of your online printers that fits them; with none, the file stays in the File Manager.',
+      autoQueue: 'Files you send go to the Auto Queue, which picks one of your printers by model and filaments.',
+    },
+    liveStatus: 'Your slicer shows the live status of {{printer}}.',
+    noLiveStatus: 'Your slicer shows no live printer status.',
+    instructions: {
+      description: 'Everyone signed in finds their access code, the virtual printers they may send to and the CA certificate on this page, without Settings access. Send them its link.',
+      label: 'Instructions for everyone',
+      placeholder: 'For example: connect to the VPN first.',
+      markdownHint: 'Markdown. Shown at the top of the page.',
+      openPage: 'Open page',
+      saved: 'Instructions saved',
+      saveFailed: 'Could not save the instructions',
+    },
+  },
+  slicerAccessCode: {
+    title: 'Slicer access code',
+    description: 'Enter this code in Bambu Studio or OrcaSlicer instead of the virtual printer\'s own access code. What you send to the virtual printer is then yours.',
+    show: 'Show code',
+    hide: 'Hide code',
+    copy: 'Copy code',
+    copyFailed: 'Could not copy the code',
+    loadFailed: 'Could not load your access code',
+    renew: 'New code',
+    renewTitle: 'Replace your access code?',
+    renewConfirm: 'Your current code stops working at once. Bind the virtual printer in your slicer again with the new code.',
+    renewed: 'New access code ready',
+    hintChecked: 'Every sign-in checks that you may send to that virtual printer and its printer.',
+    hintCamera: 'The slicer\'s camera view works with this code too, if you may watch that printer\'s camera.',
+    hintSecret: 'It works like a password: don\'t share it.',
+  },
 
   // Plate detection alert
   plateAlert: {
@@ -13434,6 +13490,10 @@ export default {
       copied: 'Copied',
       download: 'Download',
       fingerprint: 'SHA-256',
+      copyFailed: 'Could not copy – select the certificate and copy it by hand',
+      installerTitle: 'Add it to the slicer automatically:',
+      installerHint: 'Downloads a script for Bambu Studio and OrcaSlicer. Windows: double-click it and confirm the prompt; it then adds the certificate again after every slicer update. Linux / macOS: run it with bash, and again after a slicer update.',
+      installerFailed: 'Could not create the script',
     },
     running: 'Running',
     stopped: 'Stopped',
@@ -13450,7 +13510,9 @@ export default {
     model: {
       title: 'Printer Model',
       description: 'Select which printer model to emulate.',
-      restartWarning: 'Changing the model will restart the virtual printer'
+      restartWarning: 'Changing the model will restart the virtual printer',
+      optionSerial: '{{name}} ({{code}}, serial {{prefix}}…)',
+      sameNameHint: 'Several codes share this name: pick the one whose serial starts like your printer\'s (shown under {{menu}} in the printer card\'s menu).'
     },
     accessCode: {
       title: 'Access Code',
@@ -13461,7 +13523,8 @@ export default {
       hint: 'Must be exactly 8 characters. Used by slicers to authenticate.',
       charCount: '({{count}}/8)',
       inheritedFromTarget: 'Inherited from target',
-      derivedFromTargetHint: 'Uses the target printer\'s access code. The bridge forwards slicer auth to the real printer, so the codes must match – edit the printer\'s access code to change this value.',
+      derivedFromTargetHint: 'Uses the target printer\'s access code – edit the printer\'s access code to change this value.',
+      personalHint: 'A person may type their own access code instead (account menu → Connect slicer): what they send is then theirs.',
       reveal: 'Show access code',
       hide: 'Hide access code'
     },
@@ -13474,7 +13537,10 @@ export default {
       noPrinters: 'No printers configured. Add a printer first to use proxy mode.',
       clear: 'Clear target printer',
       filteredBy: 'filtered by {{model}}',
-      noMatchForModel: 'No printers of model {{model}} are configured. Pick a different VP model or add a matching printer.'
+      noMatchForModel: 'No printers of model {{model}} are configured. Pick a different VP model or add a matching printer.',
+      anyOfModel: 'Any available {{model}}',
+      queueAnyHint: 'Each job goes to the least busy online printer that fits it; with none, the file stays in the File Manager. Choose a printer to send jobs to it first.',
+      queueFixedHint: 'Jobs go to this printer while it is online and fits them, otherwise to the least busy printer that does.'
     },
     targetFolder: {
       title: 'Library Destination Folder',
@@ -13500,12 +13566,8 @@ export default {
     },
     mode: {
       title: 'Mode',
-      archive: 'Archive',
-      archiveDesc: 'Archive files immediately',
-      review: 'Review',
-      reviewDesc: 'Review before archiving',
       queue: 'Queue',
-      queueDesc: 'Archive and add to queue',
+      queueDesc: 'Save to File Manager and add to the queue',
       autoQueue: 'Auto Queue',
       autoQueueDesc: 'Drop into the auto-queue router (matches model + filaments)',
       fileManager: 'File Manager',
@@ -13549,8 +13611,8 @@ export default {
     howItWorks: {
       title: 'How it works',
       step1: 'On the same LAN, virtual printers appear in your slicer (Bambu Studio / OrcaSlicer) automatically via discovery. From other networks, add them manually by IP address and access code.',
-      step2: 'In Archive, Review, Queue, and File Manager modes, use the "Send" button in your slicer to upload 3MF files to BamDude. The slicer will show "Print success" - the file is stored, not printed.',
-      step3: 'In Proxy mode, the virtual printer relays all traffic to a real printer - prints start immediately as if connected directly.'
+      step2: 'In File Manager and Queue modes, use the "Send" button in your slicer to upload 3MF files to BamDude. The slicer shows "Print success" once the file is saved to File Manager; in Queue mode it is also added to the print queue.',
+      step3: 'In Proxy mode, the virtual printer relays all traffic to a real printer – prints start immediately as if connected directly.'
     },
     status: {
       title: 'Status Details',
@@ -14592,7 +14654,8 @@ export default {
         location_ha_sensor_alert: 'Storage HA sensor alert',
         plug_meter_stalled: 'Plug energy counter stalled',
         credentials_reissue_required: "Integration credentials need reissuing",
-        external_app_message: 'Message from an external app'
+        external_app_message: 'Message from an external app',
+        vp_upload_not_queued: 'Upload through a virtual printer not queued'
       }
     },
     // User email notification preferences

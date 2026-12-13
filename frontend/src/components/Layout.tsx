@@ -12,6 +12,7 @@ import { InstallAppButton } from './InstallAppButton';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { SwitchbarPopover } from './SwitchbarPopover';
 import { LanguageMenu } from './LanguageMenu';
+import { AccountMenu } from './AccountMenu';
 import { SensorsPopover } from './zigbee/SensorsPopover';
 import { iconRows } from '../utils/iconRows';
 import { useQuery, useQueries } from '@tanstack/react-query';
@@ -944,10 +945,14 @@ export function Layout() {
       <ThemeIcon className="w-5 h-5" />
     </button>,
     <LanguageMenu key="language" className={iconClass} />,
+    // The person's own things: the password and Connect slicer (N37).
     authEnabled && user ? (
-      <button key="password" onClick={() => setShowChangePasswordModal(true)} className={iconClass} aria-label={t('changePassword.title')} data-hint={t('changePassword.title')}>
-        <Key className="w-5 h-5" />
-      </button>
+      <AccountMenu
+        key="account"
+        className={iconClass}
+        username={user.username}
+        onChangePassword={() => setShowChangePasswordModal(true)}
+      />
     ) : null,
     authEnabled && user ? (
       <button key="logout" onClick={logout} className={iconClass} aria-label={t('nav.logout', { defaultValue: 'Logout' })} data-hint={t('nav.logout', { defaultValue: 'Logout' })}>
@@ -1420,7 +1425,7 @@ export function Layout() {
               )}
               {/* The rail keeps what acts now (owner, 2026-12-11): the update, the sensors, the plugs and
                   the logout. Install, links, shortcuts (the ? key still opens them), the theme and the
-                  password wait in the open panel. */}
+                  account menu (password, Connect slicer) wait in the open panel. */}
               {authEnabled && user && (
                 <button
                   onClick={logout}

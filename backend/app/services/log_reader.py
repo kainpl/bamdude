@@ -546,13 +546,16 @@ async def collect_sensitive_strings(db: AsyncSession) -> dict[str, str]:
     # model, so use every supported prefix as well as the fallback prefix.
     from backend.app.services.virtual_printer.manager import MODEL_SERIAL_PREFIXES, _get_serial_for_model
 
-    result = await db.execute(select(VirtualPrinter.name, VirtualPrinter.serial_suffix))
-    for name, suffix in result.all():
+    result = await db.execute(select(VirtualPrinter.name, VirtualPrinter.serial_suffix, VirtualPrinter.access_code))
+    for name, suffix, access_code in result.all():
         if name:
             sensitive_strings.setdefault(name, "[PRINTER]")
         if suffix:
             for model in (*MODEL_SERIAL_PREFIXES, ""):
                 sensitive_strings[_get_serial_for_model(model, suffix)] = "[SERIAL]"
+        # A virtual printer's own code signs a slicer in, as a printer's does.
+        if access_code:
+            sensitive_strings[access_code] = "[ACCESS_CODE]"
 
     # Auth usernames
     result = await db.execute(select(User.username))
@@ -578,6 +581,8 @@ USER_CREDENTIAL_FIELDS = (
     "orca_cloud_refresh_token",
     "orca_cloud_pending_verifier",
     "orca_cloud_pending_state",
+    # A person's own access code for the virtual printers (N37).
+    "slicer_access_code",
 )
 PROVIDER_SECRET_FIELDS = frozenset(
     {

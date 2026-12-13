@@ -2323,11 +2323,14 @@ class NotificationService:
         printer_id: int | None = None,
         printer_name: str | None = None,
         extra_data: dict | None = None,
+        only_user_id: int | None = None,
     ) -> list[int]:
         """Raise an event for the in-app inbox only (spec §3.3, ``IN_APP_ONLY_EVENTS``).
 
         Renders through the same templates as every other event and never looks
-        at providers. Caller: the plug meter watch (``plug_meter_stalled``).
+        at providers. Callers: the plug meter watch (``plug_meter_stalled``) and a
+        virtual printer telling the sender of an upload why it was not queued
+        (``vp_upload_not_queued``, to that person only: ``only_user_id``).
         """
         if printer_name and "printer" not in variables:
             variables = {**variables, "printer": printer_name}
@@ -2340,6 +2343,7 @@ class NotificationService:
             printer_id=printer_id,
             printer_name=printer_name,
             extra_data=extra_data,
+            only_user_id=only_user_id,
         )
 
     async def on_print_start(

@@ -14037,6 +14037,10 @@ async def _application_lifespan(app: FastAPI):
         logging.info("Virtual printer manager synced from database")
     except Exception as e:
         logging.warning("Failed to sync virtual printers: %s", e)
+    # Restarts a VP whose services are down, e.g. one whose bind address was not
+    # assigned yet just now. Started after the first sync, also when it failed: a
+    # later sync from the settings adds the VPs. ``stop_all`` cancels it.
+    virtual_printer_manager.start_supervisor()
 
     # Start Telegram bot polling
     try:

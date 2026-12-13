@@ -2355,9 +2355,10 @@
  },
  "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._add_to_auto_queue.attach": {
   "class": "shared-new",
-  "filament": "no person: the Virtual Printer (N7)",
+  "filament": "door: the sender of a personal access code, by author_filament_scope before the publication (N37); the virtual printer's own code is no person (N7)",
   "fk": {
    "auto_queue_items.archive_id": "free",
+   "auto_queue_items.created_by_id": "free (A30: the sender's account guard is FOR NO KEY UPDATE)",
    "auto_queue_items.library_file_id": "free",
    "auto_queue_items.queue_source_id": "free"
   },
@@ -2368,9 +2369,10 @@
  },
  "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._add_to_print_queue.attach": {
   "class": "lane:queue_scope_lock",
-  "filament": "no person: the Virtual Printer (N7)",
+  "filament": "door: the sender of a personal access code, by author_filament_scope in prepare_routing (N37); the virtual printer's own code is no person (N7)",
   "fk": {
    "print_queue.archive_id": "free",
+   "print_queue.created_by_id": "free (A30: the sender's account guard is FOR NO KEY UPDATE)",
    "print_queue.library_file_id": "free",
    "print_queue.queue_id": "free",
    "print_queue.queue_source_id": "free"
@@ -2389,7 +2391,7 @@
  },
  "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._restamp_recent_auto_item": {
   "class": "shared (A20: rows locked, CAS names the incarnation)",
-  "filament": "no person: the Virtual Printer re-stamps its own row",
+  "filament": "no person: the Virtual Printer re-stamps the slicer's late options on its own row; they never change what the job asks for",
   "lock": "shared",
   "owner": "own session",
   "r3": "missing",
@@ -2397,7 +2399,7 @@
  },
  "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._restamp_recent_queue_item": {
   "class": "lane:claim_lanes (A7 VP stamp)",
-  "filament": "no person: the Virtual Printer re-stamps its own row",
+  "filament": "no person: the Virtual Printer re-stamps the slicer's late options on its own row; they never change what the job asks for",
   "lock": "lane",
   "owner": "fresh session",
   "r3": "listed",

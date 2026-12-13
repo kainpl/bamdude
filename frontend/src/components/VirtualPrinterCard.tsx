@@ -39,14 +39,35 @@ const DISPLAY_MODES: readonly DisplayMode[] = ['print_queue', 'file_manager', 'p
 interface VirtualPrinterCardProps {
   printer: VirtualPrinterConfig;
   models: Record<string, string>;
+  // Serial family per model code, shown for codes that share a display name (H2C: O1C / O1C2).
+  modelSerialPrefixes?: Record<string, string>;
+  // Collapsed by default: with several virtual printers the page stays a list.
+  defaultExpanded?: boolean;
 }
 
-export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps) {
+/** Whether the codes called ``name`` are told apart by their serial (H2C: O1C 094, O1C2 31B). */
+function serialTellsApart(models: Record<string, string>, prefixes: Record<string, string>, name: string | undefined): boolean {
+  if (!name) return false;
+  const families = new Set<string | undefined>(Object.entries(models).filter(([, n]) => n === name).map(([code]) => prefixes[code]));
+  return families.size > 1 && !families.has(undefined);
+}
+
+/** The model code for a printer's display name, by its serial when several codes share the name. */
+function modelCodeFor(models: Record<string, string>, prefixes: Record<string, string>, name: string, serial: string | undefined): string | undefined {
+  const codes = Object.entries(models).filter(([, n]) => n === name).map(([code]) => code);
+  if (serial && codes.length > 1) {
+    const bySerial = codes.find((code) => prefixes[code] && serial.toUpperCase().startsWith(prefixes[code]));
+    if (bySerial) return bySerial;
+  }
+  return codes[0];
+}
+
+export function VirtualPrinterCard({ printer, models, modelSerialPrefixes = {}, defaultExpanded = false }: VirtualPrinterCardProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [localEnabled, setLocalEnabled] = useState(printer.enabled);
   const [localName, setLocalName] = useState(printer.name);
   const [localAccessCode, setLocalAccessCode] = useState('');
@@ -272,7 +293,7 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
     // Inherit VP model from the picked printer when it differs (so the
     // Printer Model dropdown can stay in sync without a second click).
     if (picked?.model && modelCompatibility(models[localModel], effectiveModel(picked.id, picked.model), modelMatrix?.models) !== 'compatible') {
-      const matchingCode = Object.entries(models).find(([, displayName]) => displayName === picked.model)?.[0];
+      const matchingCode = modelCodeFor(models, modelSerialPrefixes, picked.model, picked.serial_number);
       if (matchingCode && matchingCode !== localModel) {
         setLocalModel(matchingCode);
         updateMutation.mutate({ target_printer_id: printerId, model: matchingCode }, rebindOpts);
@@ -304,13 +325,13 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
   const isStopping = printer.status?.runtime_state === 'stopping';
   // For status badge: collapse auto_queue → queue (UI shows them as one mode + toggle).
   const displayMode: DisplayMode = localMode === 'auto_queue' ? 'print_queue' : (localMode as DisplayMode);
-  const modeLabel = t(`virtualPrinter.mode.${MODE_LABELS[displayMode] || 'archive'}`);
+  const modeLabel = t(`virtualPrinter.mode.${MODE_LABELS[displayMode] || 'fileManager'}`);
   const targetPrinter = printers?.find(p => p.id === localTargetPrinterId);
   const targetPrinterName = targetPrinter?.name;
-  // The non-proxy bridge forwards the slicer's auth bytes to the real printer,
-  // so when a target is set the VP's access code IS the target's. Surface it
-  // read-only — the user types it into the slicer but can't diverge it from the
-  // printer (#—, VP access-code auto-inherit).
+  // With a target, a non-proxy VP's access code is the target's (the backend
+  // force-inherits it, as upstream does). It began because the camera passed the
+  // slicer's auth bytes through; the camera bridge now signs in with the printer's
+  // own code, so the reason is upstream parity. Surface it read-only.
   const inheritsAccessCodeFromTarget = !!localTargetPrinterId;
   const inheritedAccessCode = inheritsAccessCodeFromTarget ? (targetPrinter?.access_code ?? '') : '';
 
@@ -329,7 +350,12 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
           className="px-4 py-3 flex items-center gap-3 cursor-pointer select-none"
           onClick={() => setExpanded(!expanded)}
         >
-          <button className="text-bambu-gray flex-shrink-0">
+          <button
+            type="button"
+            className="text-bambu-gray flex-shrink-0"
+            aria-expanded={expanded}
+            aria-label={expanded ? t('common.collapse') : t('common.expand')}
+          >
             {expanded
               ? <ChevronDown className="w-4 h-4" />
               : <ChevronRight className="w-4 h-4" />
@@ -660,9 +686,18 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
                   disabled={pendingAction === 'model'}
                 >
                   {Object.entries(models).map(([code, name]) => (
-                    <option key={code} value={code}>{name} ({code})</option>
+                    <option key={code} value={code}>
+                      {serialTellsApart(models, modelSerialPrefixes, name)
+                        ? t('virtualPrinter.model.optionSerial', { name, code, prefix: modelSerialPrefixes[code] })
+                        : `${name} (${code})`}
+                    </option>
                   ))}
                 </Select>
+                {serialTellsApart(models, modelSerialPrefixes, models[localModel]) && (
+                  <p className="text-xs text-bambu-gray mt-1" data-testid="vp-model-same-name-hint">
+                    {t('virtualPrinter.model.sameNameHint', { menu: t('printers.printerInformation') })}
+                  </p>
+                )}
               </div>
             )}
 
@@ -784,6 +819,8 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
                     )}
                   </>
                 )}
+                {/* Personal access codes (N37): a person may type their own instead. */}
+                <p className="text-xs text-bambu-gray mt-1">{t('virtualPrinter.accessCode.personalHint')}</p>
               </div>
             )}
 
@@ -843,12 +880,22 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
                         className="w-full"
                         value={localTargetPrinterId ?? ''}
                         onChange={(e) => {
+                          if (e.target.value === '') {
+                            // A queue VP without a target sends each job to the printer that fits it;
+                            // a proxy needs one, so there the empty entry is only a prompt.
+                            if (localMode === 'print_queue' && localTargetPrinterId !== null) handleClearTargetPrinter();
+                            return;
+                          }
                           const id = parseInt(e.target.value, 10);
                           if (!isNaN(id)) handleTargetPrinterChange(id);
                         }}
                         disabled={pendingAction === 'targetPrinter' || noMatchingPrinters}
                       >
-                        <option value="">{t('virtualPrinter.targetPrinter.placeholder')}</option>
+                        <option value="">
+                          {localMode === 'print_queue'
+                            ? t('virtualPrinter.targetPrinter.anyOfModel', { model: expectedDisplay ?? localModel })
+                            : t('virtualPrinter.targetPrinter.placeholder')}
+                        </option>
                         {filteredPrinters.map((p) => (
                           <option key={p.id} value={p.id}>{p.name} ({p.ip_address})</option>
                         ))}
@@ -869,6 +916,13 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
                   {noMatchingPrinters && (
                     <p className="mt-1 text-xs text-yellow-700 dark:text-yellow-400">
                       {t('virtualPrinter.targetPrinter.noMatchForModel', { model: expectedDisplay })}
+                    </p>
+                  )}
+                  {localMode === 'print_queue' && (
+                    <p className="mt-1 text-xs text-bambu-gray" data-testid="vp-target-queue-hint">
+                      {localTargetPrinterId !== null
+                        ? t('virtualPrinter.targetPrinter.queueFixedHint')
+                        : t('virtualPrinter.targetPrinter.queueAnyHint')}
                     </p>
                   )}
                 </div>
