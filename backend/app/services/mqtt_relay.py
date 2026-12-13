@@ -444,7 +444,10 @@ class MQTTRelayService:
             timer.start()
 
     def _end_sweep(self, client: mqtt.Client, connects: int, topics: list[str], swept: set[tuple[str, str]]):
-        if client is not self.client:
+        # Another connection since (paho reconnects the same client on its own): its
+        # own sweep holds these subscriptions now and ends them, and its retained
+        # configs may still be on the way.
+        if client is not self.client or connects != self._connects:
             return
         active = f"{self.ha_discovery_prefix}/device/+/config" if self.ha_discovery_enabled else None
         topics = [topic for topic in topics if topic != active]
@@ -456,7 +459,7 @@ class MQTTRelayService:
         # Every retained config of ours under these pairs came with the
         # subscription and was cleared: they are done. Not when the connection
         # dropped meanwhile: the next connect sweeps them again.
-        if not self.connected or connects != self._connects:
+        if not self.connected:
             return
         with self._discovery_lock:
             remaining = self._stale_scopes - swept

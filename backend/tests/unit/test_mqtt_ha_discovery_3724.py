@@ -336,6 +336,31 @@ class TestResend:
         assert relay._stale_scopes == {("homeassistant", "bamdude")}
         relay._save_stale_scopes.assert_not_called()
 
+    async def test_an_earlier_sweep_leaves_a_later_connections_subscription_alone(self, relay):
+        """Paho reconnected the same client within the sweep: the later sweep's retained
+        configs may still be on the way, and it ends its own subscription."""
+        relay.ha_discovery_enabled = False
+        relay._stale_scopes.add(("homeassistant", "bamdude"))
+        relay._loop = asyncio.get_running_loop()
+        relay._save_stale_scopes = AsyncMock()
+        client = MagicMock()
+        relay.client = client
+
+        with patch("backend.app.services.mqtt_relay.threading.Timer") as timer:
+            relay._on_connect(client, None, {}, 0)
+            relay._on_connect(client, None, {}, 0)
+        earlier, later = timer.call_args_list
+
+        earlier.args[1](*earlier.kwargs["args"])
+        client.unsubscribe.assert_not_called()
+        assert relay._stale_scopes == {("homeassistant", "bamdude")}
+
+        later.args[1](*later.kwargs["args"])
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        client.unsubscribe.assert_called_once_with(["homeassistant/device/+/config"])
+        assert relay._stale_scopes == set()
+
     async def test_the_current_prefixes_are_not_released_by_a_sweep(self, relay):
         """Discovery on, an old prefix swept: the active subscription stays."""
         relay._stale_scopes.add(("ha", "bamdude"))
