@@ -381,7 +381,9 @@ async def state(
     counters = await part_stock.line_part_stock(
         db, [line.id for line in ctx.lines if line.mode == "parts" or line.extra_percentages]
     )
-    return state_from_context(ctx, figures, counters, to_stock=project.customer_id is None if to_stock is None else to_stock)
+    return state_from_context(
+        ctx, figures, counters, to_stock=project.customer_id is None if to_stock is None else to_stock
+    )
 
 
 def state_from_context(

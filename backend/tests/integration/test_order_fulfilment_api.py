@@ -209,7 +209,12 @@ async def test_the_order_figures_carry_issued_and_held_as_the_lines_sum_them(com
     assert detail["figures"]["held_units"] == sum(line["held"] for line in lines) == 6
     assert detail["counts"]["issues"] == 1
     assert detail["figures"]["dispatch"] == {
-        "ordered": 10, "issued": 4, "held": 6, "available": 6, "outstanding": 6, "shortfall": 0,
+        "ordered": 10,
+        "issued": 4,
+        "held": 6,
+        "available": 6,
+        "outstanding": 6,
+        "shortfall": 0,
     }
 
 
@@ -227,8 +232,12 @@ async def test_staged_dispatch_distinguishes_held_from_available(committing_clie
         figures = (await committing_client.get(url)).json()["figures"]
         assert (figures["printed"], figures["remaining"]) == (5, 5)
         assert figures["dispatch"] == {
-            "ordered": 15, "issued": issued, "held": 2 - issued,
-            "available": 10 - issued, "outstanding": 15 - issued, "shortfall": 5,
+            "ordered": 15,
+            "issued": issued,
+            "held": 2 - issued,
+            "available": 10 - issued,
+            "outstanding": 15 - issued,
+            "shortfall": 5,
         }
 
 

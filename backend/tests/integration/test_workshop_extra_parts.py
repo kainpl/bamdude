@@ -72,7 +72,12 @@ async def test_extra_parts_are_received_and_issued_with_kits_and_never_reprinted
     detail = (await committing_client.get(f"/api/v1/projects/{s['order']}")).json()
     assert detail["figures"]["ordered"] == 10
     assert detail["figures"]["dispatch"] == {
-        "ordered": 14, "issued": 0, "held": 0, "available": 14, "outstanding": 14, "shortfall": 0,
+        "ordered": 14,
+        "issued": 0,
+        "held": 0,
+        "available": 14,
+        "outstanding": 14,
+        "shortfall": 0,
     }
     # Issuing only the kits must never quietly complete an order that owes extras.
     response = await committing_client.post(
@@ -103,7 +108,12 @@ async def test_extra_parts_are_received_and_issued_with_kits_and_never_reprinted
     )
     assert response.status_code == 200, response.text
     assert response.json()["order"]["figures"]["dispatch"] == {
-        "ordered": 14, "issued": 14, "held": 0, "available": 0, "outstanding": 0, "shortfall": 0,
+        "ordered": 14,
+        "issued": 14,
+        "held": 0,
+        "available": 0,
+        "outstanding": 0,
+        "shortfall": 0,
     }
     st = await state(committing_client, s)
     assert st["can_complete"] is True
