@@ -10440,6 +10440,24 @@ export interface DowntimeCause {
   planned: boolean;
   sort_order: number;
   is_archived: boolean;
+  /** The printer models it is offered for (model names as the maintenance types' picker has them); `['*']` — every model. */
+  printer_models: string[];
+  /** Offered only for a printer with Swap Mode on. */
+  swap_mode_only: boolean;
+}
+
+/** Which printer a cause list is for: a new record's printer, or the records it would be given to. */
+export type DowntimeCauseScope = { printerId: number } | { recordIds: number[] };
+
+/** A cause as the editor writes it. */
+export interface DowntimeCauseWrite {
+  name?: string;
+  category?: DowntimeCauseCategory;
+  planned?: boolean;
+  sort_order?: number;
+  is_archived?: boolean;
+  printer_models?: string[];
+  swap_mode_only?: boolean;
 }
 
 /** A row of the journal. Times are naive UTC, as the maintenance history. */
@@ -15867,14 +15885,19 @@ export const api = {
   getDowntimePhotoThumbnailUrl: (recordId: number, photoId: number) =>
     withMediaToken(`${API_BASE}/downtime/records/${recordId}/photos/${photoId}/thumbnail`),
   /** The causes; the editor asks the archived ones too. */
-  getDowntimeCauses: (includeArchived = false) =>
-    request<DowntimeCause[]>(`/downtime/causes${includeArchived ? '?include_archived=true' : ''}`),
-  createDowntimeCause: (data: { name: string; category: DowntimeCauseCategory; planned?: boolean; sort_order?: number }) =>
+  /** With a scope, only the causes the server offers for that printer or for every one of those records. */
+  getDowntimeCauses: (includeArchived = false, scope?: DowntimeCauseScope) => {
+    const params = new URLSearchParams();
+    if (includeArchived) params.set('include_archived', 'true');
+    if (scope && 'printerId' in scope) params.set('printer_id', String(scope.printerId));
+    if (scope && 'recordIds' in scope) scope.recordIds.forEach((id) => params.append('record_id', String(id)));
+    const query = params.toString();
+    return request<DowntimeCause[]>(`/downtime/causes${query ? `?${query}` : ''}`);
+  },
+  createDowntimeCause: (data: DowntimeCauseWrite & { name: string; category: DowntimeCauseCategory }) =>
     request<DowntimeCause>('/downtime/causes', { method: 'POST', body: JSON.stringify(data) }),
-  updateDowntimeCause: (
-    causeId: number,
-    data: { name?: string; category?: DowntimeCauseCategory; planned?: boolean; sort_order?: number; is_archived?: boolean },
-  ) => request<DowntimeCause>(`/downtime/causes/${causeId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  updateDowntimeCause: (causeId: number, data: DowntimeCauseWrite) =>
+    request<DowntimeCause>(`/downtime/causes/${causeId}`, { method: 'PATCH', body: JSON.stringify(data) }),
   getDowntimeHmsExclusions: () => request<DowntimeHmsExclusion[]>('/downtime/hms-exclusions'),
   /** 409 `pattern_exists` when the code is already on the list. */
   addDowntimeHmsExclusion: (pattern: string, note?: string | null) =>

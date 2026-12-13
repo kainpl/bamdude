@@ -41,13 +41,16 @@ interface Props {
 
 export function ManualRecordModal({ printers, initial, onClose, onCreated, onAlreadyOpen }: Props) {
   const { t } = useTranslation();
-  const { data: causes } = useDowntimeCauses();
   const [printerId, setPrinterId] = useState(initial ? String(initial.printerId) : '');
+  // The causes the chosen printer is offered (all of them before one is chosen).
+  const { data: causes } = useDowntimeCauses(printerId ? { printerId: Number(printerId) } : undefined);
   const [start, setStart] = useState(() => toDateTimeLocalValue(new Date()));
   const [end, setEnd] = useState('');
   const [causeId, setCauseId] = useState(initial?.causeId != null ? String(initial.causeId) : '');
   const [description, setDescription] = useState(initial?.description ?? '');
   const [error, setError] = useState<string | null>(null);
+  // Another printer may not be offered the cause picked for the first one.
+  if (causeId && causes && !causes.some((cause) => String(cause.id) === causeId)) setCauseId('');
 
   const create = useMutation({
     mutationFn: () =>

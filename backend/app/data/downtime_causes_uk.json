@@ -4,6 +4,7 @@
   "extruder_grinding": { "name": "Екструдер перетирає філамент" },
   "belt_or_rod": { "name": "Ремінь або напрямні" },
   "bed_adhesion": { "name": "Адгезія до столу" },
+  "swap_failure": { "name": "Збій свап-мода" },
   "ams_feed": { "name": "Подача з AMS" },
   "electrical_fault": { "name": "Електрика" },
   "firmware_or_network": { "name": "Прошивка або мережа" },

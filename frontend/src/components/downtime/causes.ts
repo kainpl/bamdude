@@ -3,7 +3,7 @@
  * query and their grouping, and the field style of the forms.
  */
 import { useQuery } from '@tanstack/react-query';
-import { api, type DowntimeCause, type DowntimeCauseCategory } from '../../api/client';
+import { api, type DowntimeCause, type DowntimeCauseCategory, type DowntimeCauseScope } from '../../api/client';
 
 /** The categories in the order the backend's `CauseCategory` lists them. */
 export const CAUSE_CATEGORIES: DowntimeCauseCategory[] = [
@@ -28,7 +28,14 @@ export function groupCauses(causes: DowntimeCause[], currentId: number | null = 
   return byCategory(causes.filter((cause) => !cause.is_archived || cause.id === currentId));
 }
 
-/** The causes the pickers offer (the editor asks the archived ones too, under its own key). */
-export function useDowntimeCauses() {
-  return useQuery({ queryKey: ['downtime', 'causes'], queryFn: () => api.getDowntimeCauses() });
+/**
+ * The causes the pickers offer — for one printer or for the records a cause would be given to,
+ * as the server decides what fits them (a cause's models and Swap Mode); without a scope, all of
+ * them. The editor asks the archived ones too, under its own key.
+ */
+export function useDowntimeCauses(scope?: DowntimeCauseScope) {
+  return useQuery({
+    queryKey: ['downtime', 'causes', 'offered', scope ?? null],
+    queryFn: () => api.getDowntimeCauses(false, scope),
+  });
 }

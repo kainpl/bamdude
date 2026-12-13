@@ -458,6 +458,107 @@ class TestCauses:
         assert bad.status_code == 422
 
 
+async def _scoped(db, name: str, *, models: str = '["*"]', swap: bool = False) -> int:
+    cause = DowntimeCause(name=name, category="bed", printer_models=models, swap_mode_only=swap)
+    db.add(cause)
+    await db.commit()
+    return cause.id
+
+
+class TestCauseScope:
+    """A cause names the printers it is offered for — models and Swap Mode (``services.downtime_causes``);
+    the list offers only those, and a person's write is refused a cause the printer is not offered,
+    unless the record has it already."""
+
+    async def test_a_printer_is_offered_what_fits_it(self, async_client, on, printer_factory):
+        swapper = await printer_factory(name="S", model="P1S", swap_mode_enabled=True)
+        plain = await printer_factory(name="P", model="X1C")
+        everywhere = await _scoped(on, "Clog")
+        swap = await _scoped(on, "Swapper jammed", swap=True)
+        p1s = await _scoped(on, "P1S lid", models='["P1S"]')
+
+        def ids(response):
+            assert response.status_code == 200, response.text
+            return {cause["id"] for cause in response.json()}
+
+        assert ids(await async_client.get(f"{API}/causes?printer_id={swapper.id}")) == {everywhere, swap, p1s}
+        assert ids(await async_client.get(f"{API}/causes?printer_id={plain.id}")) == {everywhere}
+        listed = {cause["id"]: cause for cause in (await async_client.get(f"{API}/causes")).json()}
+        assert set(listed) == {everywhere, swap, p1s}
+        assert (listed[swap]["printer_models"], listed[swap]["swap_mode_only"]) == (["*"], True)
+        assert (listed[p1s]["printer_models"], listed[p1s]["swap_mode_only"]) == (["P1S"], False)
+
+    async def test_the_records_list_keeps_the_cause_a_record_has(self, async_client, on, printer_factory):
+        plain = await printer_factory(name="P", model="X1C")
+        swap = await _scoped(on, "Swapper jammed", swap=True)
+        given = await _closed(on, plain.id, T0, T1, cause_id=swap)  # the printer's Swap Mode went off since
+        bare = await _closed(on, plain.id, T1, T2)
+
+        def ids(response):
+            assert response.status_code == 200, response.text
+            return {cause["id"] for cause in response.json()}
+
+        assert swap in ids(await async_client.get(f"{API}/causes?record_id={given}"))
+        assert swap not in ids(await async_client.get(f"{API}/causes?record_id={given}&record_id={bare}"))
+        assert (await async_client.get(f"{API}/causes?record_id={given}&record_id=999")).status_code == 404
+
+    async def test_a_cause_the_printer_is_not_offered_is_refused(self, async_client, on, printer_factory):
+        plain = await printer_factory(name="P", model="X1C")
+        swap = await _scoped(on, "Swapper jammed", swap=True)
+        record_id = await _closed(on, plain.id, T0, T1)
+        given = await _closed(on, plain.id, T1, T2, cause_id=swap)
+
+        created = await async_client.post(
+            f"{API}/records",
+            json={"printer_id": plain.id, "started_at": T2.isoformat(), "ended_at": T3.isoformat(), "cause_id": swap},
+        )
+        patched = await async_client.patch(f"{API}/records/{record_id}", json={"cause_id": swap})
+        bulk = await async_client.post(f"{API}/records/bulk-cause", json={"record_ids": [record_id], "cause_id": swap})
+        kept = await async_client.patch(f"{API}/records/{given}", json={"cause_id": swap, "description": "Swapper"})
+        both = await async_client.post(f"{API}/records/bulk-cause", json={"record_ids": [given], "cause_id": swap})
+
+        assert created.status_code == 422 and patched.status_code == 422 and bulk.status_code == 422
+        assert patched.json()["detail"] == "This downtime cause is not offered for this printer"
+        assert (await _record(on, record_id)).cause_id is None
+        assert kept.status_code == 200, kept.text
+        assert both.status_code == 200, both.text
+
+    async def test_a_record_of_a_deleted_printer_takes_any_cause(self, async_client, on, printer_factory):
+        plain = await printer_factory(name="P", model="X1C")
+        swap = await _scoped(on, "Swapper jammed", swap=True)
+        record_id = await _closed(on, plain.id, T0, T1)
+        record = await _record(on, record_id)
+        record.printer_id = None
+        await on.commit()
+
+        patched = await async_client.patch(f"{API}/records/{record_id}", json={"cause_id": swap})
+
+        assert patched.status_code == 200, patched.text
+
+    async def test_the_editor_scopes_a_cause(self, async_client, on):
+        created = await async_client.post(
+            f"{API}/causes",
+            json={"name": "Lid", "category": "other", "printer_models": ["P1S", "X1C"], "swap_mode_only": True},
+        )
+        everywhere = await async_client.post(
+            f"{API}/causes", json={"name": "Any", "category": "other", "printer_models": ["P1S", "*"]}
+        )
+        cause_id = created.json()["id"]
+        moved = await async_client.patch(f"{API}/causes/{cause_id}", json={"printer_models": ["H2D"]})
+        unchanged = await async_client.patch(f"{API}/causes/{cause_id}", json={"printer_models": None})
+        unknown = await async_client.post(
+            f"{API}/causes", json={"name": "Z", "category": "other", "printer_models": ["Z9"]}
+        )
+        empty = await async_client.patch(f"{API}/causes/{cause_id}", json={"printer_models": []})
+
+        assert created.status_code == 201, created.text
+        assert (created.json()["printer_models"], created.json()["swap_mode_only"]) == (["P1S", "X1C"], True)
+        assert everywhere.json()["printer_models"] == ["*"]
+        assert moved.json()["printer_models"] == ["H2D"]
+        assert unchanged.json()["printer_models"] == ["H2D"]
+        assert unknown.status_code == 422 and empty.status_code == 422
+
+
 class TestHmsExclusions:
     async def test_a_code_without_a_note_reads_the_catalogue_text(self, async_client, on):
         """A built-in code has no note: the list shows what the HMS catalogue says the codes it matches are."""

@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BarChart3, ClipboardList, FilePlus, Hourglass, ListTree, Tags, Timer } from 'lucide-react';
+import { BarChart3, ClipboardList, FilePlus, Hourglass, Settings, Tags, Timer } from 'lucide-react';
 import { api, type DowntimeRecord, type DowntimeRecordQuery } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -24,8 +24,6 @@ import { Button } from '../components/Button';
 import { Select } from '../components/Select';
 import { BulkCauseModal } from '../components/downtime/BulkCauseModal';
 import { ManualRecordModal } from '../components/downtime/ManualRecordModal';
-import { CausesEditor } from '../components/downtime/CausesEditor';
-import { HmsExclusionsEditor } from '../components/downtime/HmsExclusionsEditor';
 import { DowntimeStats } from '../components/downtime/DowntimeStats';
 import { Pager } from '../components/downtime/Pager';
 import { DATE_FIELD, dayAfter, dayStart } from '../components/downtime/period';
@@ -33,7 +31,7 @@ import { WaitsJournal } from '../components/downtime/WaitsJournal';
 
 const PAGE_SIZE = 50;
 type StateFilter = 'all' | 'open' | 'closed';
-type Tab = 'journal' | 'waits' | 'stats' | 'catalog';
+type Tab = 'journal' | 'waits' | 'stats';
 
 function Journal() {
   const { t } = useTranslation();
@@ -298,14 +296,17 @@ function Journal() {
   );
 }
 
+/** Where the causes and the HMS codes that open no record are set: Settings → Maintenance. */
+const DOWNTIME_SETTINGS_PATH = '/settings?tab=maintenance#card-downtime-causes';
+
 export function DowntimePage() {
   const { t } = useTranslation();
+  const { hasPermission } = useAuth();
   const [tab, setTab] = useState<Tab>('journal');
   const tabs: { id: Tab; label: string; icon: typeof ClipboardList }[] = [
     { id: 'journal', label: t('downtime.tabs.journal'), icon: ClipboardList },
     { id: 'waits', label: t('downtime.tabs.waits'), icon: Hourglass },
     { id: 'stats', label: t('downtime.tabs.stats'), icon: BarChart3 },
-    { id: 'catalog', label: t('downtime.tabs.catalog'), icon: ListTree },
   ];
 
   return (
@@ -334,19 +335,24 @@ export function DowntimePage() {
             </button>
           ))}
         </div>
+        {hasPermission('settings:read') && (
+          <Link
+            to={DOWNTIME_SETTINGS_PATH}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-bambu-dark-tertiary bg-bambu-dark text-bambu-gray transition-colors hover:bg-bambu-dark-tertiary hover:text-white"
+            aria-label={t('downtime.settingsLink')}
+            data-hint={t('downtime.settingsLink')}
+          >
+            <Settings className="w-4 h-4" />
+          </Link>
+        )}
       </div>
 
       {tab === 'journal' ? (
         <Journal />
       ) : tab === 'waits' ? (
         <WaitsJournal />
-      ) : tab === 'stats' ? (
-        <DowntimeStats />
       ) : (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2 items-start">
-          <CausesEditor />
-          <HmsExclusionsEditor />
-        </div>
+        <DowntimeStats />
       )}
     </div>
   );

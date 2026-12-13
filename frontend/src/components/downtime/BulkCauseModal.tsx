@@ -21,7 +21,8 @@ interface Props {
 
 export function BulkCauseModal({ recordIds, onClose, onDone }: Props) {
   const { t } = useTranslation();
-  const { data: causes } = useDowntimeCauses();
+  // Only what every selected record may be given (its printer's models and Swap Mode).
+  const { data: causes } = useDowntimeCauses({ recordIds });
   const [causeId, setCauseId] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);

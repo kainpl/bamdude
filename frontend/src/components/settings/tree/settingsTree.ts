@@ -29,6 +29,7 @@ import {
   Users,
   Video,
   Wifi,
+  Wrench,
   Lock,
   Mail,
   Shield,
@@ -41,6 +42,7 @@ export const SETTINGS_PAGES = [
   'general',
   'slicing',
   'printing',
+  'maintenance',
   'camera',
   'filament',
   'notifications',
@@ -213,6 +215,36 @@ export const SETTINGS_TREE: SettingsTreeNode[] = [
       }),
       section('printing', 'card-preheat', 'settings.preheatTitle', {
         keywords: 'preheat heat soak chamber temperature',
+      }),
+    ],
+  },
+  {
+    key: 'maintenance',
+    kind: 'page',
+    page: 'maintenance',
+    anchor: 'page-maintenance',
+    labelKey: 'settings.tabs.maintenance',
+    icon: Wrench,
+    keywords: 'maintenance service upkeep downtime',
+    children: [
+      section('maintenance', 'card-maintenance-general', 'settings.maintenance.general', {
+        keywords: 'reset confirm dialog comment extended maintenance downtime journal spare parts stock',
+      }),
+      section('maintenance', 'card-maintenance-types', 'maintenance.maintenanceTypes', {
+        keywords: 'maintenance types tasks interval hours days prints grams icon wiki models custom defaults restore',
+        visible: can('maintenance:read'),
+      }),
+      section('maintenance', 'card-maintenance-intervals', 'maintenance.intervalOverrides', {
+        keywords: 'interval override per printer custom',
+        visible: can('maintenance:read'),
+      }),
+      section('maintenance', 'card-downtime-causes', 'downtime.causes.title', {
+        keywords: 'downtime causes reasons categories planned archive models swap mode',
+        visible: can('maintenance:read'),
+      }),
+      section('maintenance', 'card-downtime-hms', 'downtime.hms.title', {
+        keywords: 'hms codes exclusions not downtime runout notice',
+        visible: can('maintenance:read'),
       }),
     ],
   },

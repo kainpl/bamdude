@@ -1,21 +1,27 @@
 /**
  * The farm's causes: added, renamed, moved to another category, marked
- * planned, archived and restored. A cause is never deleted — the records that
- * name it keep it, and an archived one is simply no longer offered.
+ * planned, scoped to printer models or to Swap Mode printers, archived and
+ * restored. A cause is never deleted — the records that name it keep it, and an
+ * archived one is simply no longer offered. A scoped cause is offered only for
+ * the printers it fits; the server decides which those are.
  */
 import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Archive, ArchiveRestore, Plus } from 'lucide-react';
-import { api, type DowntimeCause, type DowntimeCauseCategory } from '../../api/client';
+import { api, macrosApi, type DowntimeCause, type DowntimeCauseCategory } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { Card, CardContent } from '../Card';
 import { Button } from '../Button';
 import { Select } from '../Select';
+import { PrinterModelsField } from '../PrinterModelsField';
 import { CAUSE_CATEGORIES, DOWNTIME_FIELD, byCategory } from './causes';
 
 const NAME_MAX = 120;
+
+/** No model left is every model, as the server stores it. */
+const modelsOrEvery = (models: string[]) => (models.length > 0 ? models : ['*']);
 
 function CauseName({ cause, disabled, onSave }: { cause: DowntimeCause; disabled: boolean; onSave: (name: string) => void }) {
   const { t } = useTranslation();
@@ -65,6 +71,11 @@ export function CausesEditor() {
   const [name, setName] = useState('');
   const [category, setCategory] = useState<DowntimeCauseCategory>('other');
   const [planned, setPlanned] = useState(false);
+  const [models, setModels] = useState<string[]>(['*']);
+  const [swapOnly, setSwapOnly] = useState(false);
+
+  const { data: macroMeta } = useQuery({ queryKey: ['macroMeta'], queryFn: macrosApi.getMacroMeta });
+  const modelNames = macroMeta?.printer_models;
 
   const { data: causes, isLoading } = useQuery({
     queryKey: ['downtime', 'causes', 'all'],
@@ -74,10 +85,13 @@ export function CausesEditor() {
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['downtime', 'causes'] });
 
   const create = useMutation({
-    mutationFn: () => api.createDowntimeCause({ name: name.trim(), category, planned }),
+    mutationFn: () =>
+      api.createDowntimeCause({ name: name.trim(), category, planned, printer_models: models, swap_mode_only: swapOnly }),
     onSuccess: () => {
       setName('');
       setPlanned(false);
+      setModels(['*']);
+      setSwapOnly(false);
       refresh();
       showToast(t('downtime.causes.created'), 'success');
     },
@@ -150,6 +164,21 @@ export function CausesEditor() {
               <Plus className="w-4 h-4" />
               {t('downtime.causes.add')}
             </Button>
+            <div className="flex w-full flex-wrap items-start gap-3">
+              <div className="min-w-[12rem] flex-1 space-y-1">
+                <label htmlFor="downtime-cause-models" className="block text-xs text-bambu-gray">{t('maintenance.printerModels')}</label>
+                <PrinterModelsField
+                  id="downtime-cause-models"
+                  value={models}
+                  onChange={(next) => setModels(modelsOrEvery(next))}
+                  models={modelNames}
+                />
+              </div>
+              <label className="mt-5 flex items-center gap-2 text-sm text-bambu-gray" data-hint={t('downtime.causes.swapOnlyHint')}>
+                <input type="checkbox" checked={swapOnly} onChange={(e) => setSwapOnly(e.target.checked)} className="accent-bambu-green" />
+                {t('downtime.causes.swapOnly')}
+              </label>
+            </div>
           </form>
         )}
 
@@ -194,6 +223,16 @@ export function CausesEditor() {
                         />
                         {t('downtime.causes.planned')}
                       </label>
+                      <label className="flex items-center gap-1.5 text-xs text-bambu-gray" data-hint={t('downtime.causes.swapOnlyHint')}>
+                        <input
+                          type="checkbox"
+                          checked={cause.swap_mode_only}
+                          disabled={!canEdit || update.isPending}
+                          onChange={(e) => update.mutate({ id: cause.id, data: { swap_mode_only: e.target.checked } })}
+                          className="accent-bambu-green"
+                        />
+                        {t('downtime.causes.swapOnly')}
+                      </label>
                       {canEdit && (
                         <button
                           type="button"
@@ -206,6 +245,16 @@ export function CausesEditor() {
                           {cause.is_archived ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
                         </button>
                       )}
+                      <div className="w-full">
+                        <PrinterModelsField
+                          size="sm"
+                          value={cause.printer_models}
+                          onChange={(next) => update.mutate({ id: cause.id, data: { printer_models: modelsOrEvery(next) } })}
+                          models={modelNames}
+                          disabled={!canEdit || update.isPending}
+                          ariaLabel={t('downtime.causes.modelsOf', { name: cause.name })}
+                        />
+                      </div>
                     </li>
                   ))}
                 </ul>

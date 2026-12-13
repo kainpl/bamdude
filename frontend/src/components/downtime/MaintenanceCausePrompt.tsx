@@ -51,6 +51,7 @@ export function MaintenanceCausePrompt({ printerId, printerName, onClose }: Prop
   return (
     <CausePicker
       title={t('downtime.picker.title', { name: printerName })}
+      scope={{ recordIds: [record.id] }}
       intro={t('downtime.picker.intro')}
       currentId={record.cause_id}
       busy={save.isPending}

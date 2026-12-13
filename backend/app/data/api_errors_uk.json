@@ -1420,6 +1420,7 @@
   "This device sleeps between reports, so it cannot be polled. It reports on its own instead -- change how often it reports.": "Цей пристрій спить між звітами, тому опитати його неможливо. Натомість він звітує сам – змініть, як часто він це робить.",
   "This download takes its credentials from the request headers": "Це завантаження бере облікові дані лише із заголовків запиту",
   "This downtime cause is archived": "Ця причина простою в архіві",
+  "This downtime cause is not offered for this printer": "Ця причина простою не пропонується для цього принтера",
   "This downtime record belongs to another printer": "Цей запис простою належить іншому принтеру",
   "This entity is already bound to the printer": "Ця сутність уже прив'язана до принтера",
   "This fan is driven automatically in the current airduct mode": "Цим вентилятором керує автоматика в поточному режимі повітроводу",

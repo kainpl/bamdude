@@ -3355,12 +3355,11 @@ export default {
     // Tabs
     statusTab: 'Status',
     historyTab: 'History',
-    settingsTab: 'Settings',
     tabs: {
       status: 'Status',
       history: 'History',
-      settings: 'Settings'
     },
+    settingsLink: 'Maintenance settings',
     search: {
       placeholder: 'Search printers…'
     },
@@ -3518,6 +3517,7 @@ export default {
     printerModels: 'Printer models',
     allModels: 'All models',
     addModel: 'Add model',
+    removeModel: 'Remove {{model}}',
     // Configure link
     configureSettings: 'Configure maintenance types and intervals'
   },
@@ -3528,9 +3528,9 @@ export default {
     tabs: {
       journal: 'Journal',
       waits: 'Waits',
-      catalog: 'Causes and HMS codes',
       stats: 'Statistics',
     },
+    settingsLink: 'Causes and HMS codes – in Settings',
     stats: {
       by: 'Group by',
       byPrinter: 'By printer',
@@ -3668,7 +3668,7 @@ export default {
       titleRecord: 'Cause of the downtime',
       intro: 'Pick the cause now, or later in the journal.',
       skip: 'Skip',
-      none: 'No causes yet – add them under “Causes and HMS codes”.',
+      none: 'No causes for this printer yet – add them in Settings → Maintenance.',
       saved: 'Cause saved',
     },
     bulk: {
@@ -3805,13 +3805,16 @@ export default {
     },
     causes: {
       title: 'Causes',
-      intro: 'What a downtime is put down to. A cause in use is archived, not deleted: its records keep it.',
+      intro: 'What a downtime is put down to. A cause is offered for the printer models it names, and one marked for Swap Mode only for printers with Swap Mode on. A cause in use is archived, not deleted: its records keep it.',
       add: 'Add cause',
       name: 'Name',
       newName: 'New cause',
       category: 'Category',
       planned: 'Planned',
       plannedHint: 'A planned stop (scheduled maintenance): counted apart from failures.',
+      swapOnly: 'Swap Mode only',
+      swapOnlyHint: 'Offered only for printers with Swap Mode on.',
+      modelsOf: 'Printer models for «{{name}}»',
       archive: 'Archive',
       unarchive: 'Restore',
       archived: 'archived',
@@ -4619,11 +4622,15 @@ export default {
     },
     title: 'Settings',
     general: 'General',
+    maintenance: {
+      general: 'General',
+    },
     // Tab names
     tabs: {
       general: 'General',
       slicing: 'Slicing',
       printing: 'Printing',
+      maintenance: 'Maintenance',
       camera: 'Camera',
       smartPlugs: 'Smart Plugs',
       notifications: 'Notifications',
