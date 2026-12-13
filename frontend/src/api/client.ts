@@ -5674,6 +5674,9 @@ export interface AppSettings {
   mqtt_topic_prefix: string;
   mqtt_use_tls: boolean;
   mqtt_tls_verify?: boolean;
+  // Home Assistant MQTT discovery for the relay (upstream #3724)
+  mqtt_ha_discovery_enabled?: boolean;
+  mqtt_ha_discovery_prefix?: string;
   // External URL for notifications
   external_url: string;
   /** Host directory holding docker-compose.yml. ⚠️ Never read by BamDude —
@@ -5734,6 +5737,8 @@ export interface AppSettings {
   location_sensor_alert_defaults: string;
   // User email notifications toggle
   user_notifications_enabled: boolean;
+  // Admin-only: fill {submitted_by_email} in print notifications
+  notification_submitter_email_enabled: boolean;
   // Default sidebar order (admin-set for all users)
   default_sidebar_order: string;
   // Staggered start settings (electrical load management for farms)
@@ -8801,6 +8806,9 @@ export interface NotificationProvider {
   quiet_hours_end: string | null;
   // Whether camera frames are sent to this channel at all
   attach_photo: boolean;
+  // The events it sends without that frame (upstream #2877); the photo events come from
+  // `GET /notifications/events` (`ProviderEventInfo.photo`)
+  photo_skip_events: string[];
   // Daily digest
   daily_digest_enabled: boolean;
   daily_digest_time: string | null;
@@ -8884,6 +8892,7 @@ export interface NotificationProviderCreate {
   quiet_hours_start?: string | null;
   quiet_hours_end?: string | null;
   attach_photo?: boolean;
+  photo_skip_events?: string[];
   // Daily digest
   daily_digest_enabled?: boolean;
   daily_digest_time?: string | null;
@@ -8960,6 +8969,7 @@ export interface NotificationProviderUpdate {
   quiet_hours_start?: string | null;
   quiet_hours_end?: string | null;
   attach_photo?: boolean;
+  photo_skip_events?: string[];
   // Daily digest
   daily_digest_enabled?: boolean;
   daily_digest_time?: string | null;
@@ -17855,6 +17865,8 @@ export interface ProviderEventInfo {
   severity: string;
   /** Whether a new provider subscribes to it. */
   default: boolean;
+  /** Whether the event can carry a camera frame, which a channel may leave out (`photo_skip_events`). */
+  photo: boolean;
 }
 
 export interface NotifyEventInfo {

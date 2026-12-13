@@ -29,7 +29,7 @@ import {ConfirmModal} from './ConfirmModal';
 import {Toggle} from './Toggle';
 import {isNotifyPushOnlyTarget, isNotifyPhotoUnsupported} from '../utils/notify';
 import {ProviderEventToggles} from './ProviderEventToggles';
-import {useEventLabel, useProviderEvents} from './providerEvents';
+import {photoEventRows, useEventLabel, useProviderEvents} from './providerEvents';
 import {TelegramChatCard} from './TelegramChatCard';
 import {AddTelegramChatModal} from './AddTelegramChatModal';
 
@@ -83,6 +83,10 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
     const {t} = useTranslation();
     const queryClient = useQueryClient();
     const notifyPhotosUnsupported = provider.provider_type === 'notify' && isNotifyPhotoUnsupported(String(provider.config.device_id || ''));
+    // An HA action sends only its Data object, per event: no photo, no digest (upstream #2778)
+    const haActionMode = provider.provider_type === 'homeassistant' && String(provider.config.mode || '').trim() === 'action';
+    const photosUnsupported = notifyPhotosUnsupported || haActionMode;
+    const digestOn = provider.daily_digest_enabled && !haActionMode;
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
     const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
@@ -270,7 +274,7 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
                                 {t('notifications.quiet')}
               </span>
                         )}
-                        {provider.daily_digest_enabled && (
+                        {digestOn && (
                             <span
                                 className="px-2 py-0.5 bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs rounded flex items-center gap-1">
                 <Calendar className="w-3 h-3"/>
@@ -439,17 +443,29 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
                                     <Camera className="w-4 h-4 text-sky-600 dark:text-sky-400"/>
                                     <div>
                                         <p className="text-sm text-white">{t('notifications.attachPhoto')}</p>
-                                        {notifyPhotosUnsupported && (
-                                            <p className="text-xs text-bambu-gray">{t('notifications.notifyPhotoUnavailable')}</p>
+                                        {photosUnsupported && (
+                                            <p className="text-xs text-bambu-gray">{t(haActionMode ? 'notifications.haActionNoPhoto' : 'notifications.notifyPhotoUnavailable')}</p>
                                         )}
                                     </div>
                                 </div>
                                 <Toggle
-                                    checked={!notifyPhotosUnsupported && provider.attach_photo !== false}
-                                    disabled={notifyPhotosUnsupported}
+                                    checked={!photosUnsupported && provider.attach_photo !== false}
+                                    disabled={photosUnsupported}
                                     onChange={(checked) => updateMutation.mutate({attach_photo: checked})}
                                 />
                             </div>
+                            {!photosUnsupported && provider.attach_photo !== false && (() => {
+                                // The events sent without the frame (upstream #2877), chosen in the dialog.
+                                const flags = provider as unknown as Record<string, unknown>;
+                                const skipped = photoEventRows(providerEvents, (flag) => flags[flag] === true, provider.provider_type === 'telegram')
+                                    .filter((event) => (provider.photo_skip_events ?? []).includes(event.event_types[0]));
+                                if (skipped.length === 0) return null;
+                                return (
+                                    <p className="text-xs text-bambu-gray pl-6">
+                                        {t('notifications.attachPhotoSkipped', {events: skipped.map(eventLabel).join(', ')})}
+                                    </p>
+                                );
+                            })()}
 
                             {/* Daily Digest */}
                             <div className="space-y-2">
@@ -459,12 +475,14 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
                                         <p className="text-sm text-white">{t('notifications.dailyDigest')}</p>
                                     </div>
                                     <Toggle
-                                        checked={provider.daily_digest_enabled}
+                                        checked={digestOn}
+                                        disabled={haActionMode}
                                         onChange={(checked) => updateMutation.mutate({daily_digest_enabled: checked})}
                                     />
                                 </div>
+                                {haActionMode && <p className="text-xs text-bambu-gray">{t('notifications.haActionNoDigest')}</p>}
 
-                                {provider.daily_digest_enabled && (
+                                {digestOn && (
                                     <div className="pl-4 border-l-2 border-bambu-dark-tertiary space-y-2">
                                         <p className="text-xs text-bambu-gray">{t('notifications.batchNotifications')}</p>
                                         <div className="flex items-center gap-2">

@@ -9,7 +9,7 @@ import { Button } from './Button';
 import { Modal } from './Modal';
 import { Toggle } from './Toggle';
 import { ProviderEventToggles } from './ProviderEventToggles';
-import { useEventLabel, useProviderEvents } from './providerEvents';
+import { photoEventRows, useEventLabel, useProviderEvents } from './providerEvents';
 import { Select } from './Select';
 import { notificationSecretFields } from './notificationCredentials';
 import { isNotifyPushOnlyTarget, isNotifyPhotoUnsupported } from '../utils/notify';
@@ -21,6 +21,8 @@ interface ConfigField {
   required: boolean;
   placeholder?: string;
   help?: string;
+  // Values offered in a <datalist> under a text input; the user can still type any other value.
+  suggestions?: readonly string[];
   options?: { value: string; label: string }[];
   showIf?: (config: Record<string, string>) => boolean;
   advanced?: boolean;
@@ -34,6 +36,15 @@ interface AddNotificationModalProps {
   provider?: NotificationProvider | null;
   onClose: () => void;
 }
+
+// Built-in Pushover sound names, from https://pushover.net/api#sounds (upstream #1637). Offered as
+// suggestions only: a custom sound uploaded to the user's Pushover account is used by its name, so
+// the field accepts any text.
+const PUSHOVER_SOUNDS = [
+  'pushover', 'bike', 'bugle', 'cashregister', 'classical', 'cosmic', 'falling', 'gamelan',
+  'incoming', 'intermission', 'magic', 'mechanical', 'pianobar', 'siren', 'spacealarm',
+  'tugboat', 'alien', 'climb', 'persistent', 'echo', 'updown', 'vibrate', 'none',
+] as const;
 
 const PROVIDER_VALUES: ProviderType[] = ['email', 'telegram', 'discord', 'ntfy', 'pushover', 'bark', 'gotify', 'callmebot', 'webhook', 'homeassistant', 'signal', 'notify'];
 
@@ -72,6 +83,8 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
   });
 
   // Daily digest
+  // Events sent without the camera frame although photos are on (upstream #2877).
+  const [photoSkipEvents, setPhotoSkipEvents] = useState<string[]>(provider?.photo_skip_events ?? []);
   const [dailyDigestEnabled, setDailyDigestEnabled] = useState(provider?.daily_digest_enabled || false);
   const [dailyDigestTime, setDailyDigestTime] = useState(provider?.daily_digest_time || '08:00');
 
@@ -105,6 +118,9 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
     }
     return merged;
   }, [providerEvents, events, provider]);
+  // Only the photo events this channel sends are offered; a hidden one keeps its choice for when
+  // its event is switched back on.
+  const photoEvents = photoEventRows(providerEvents, (flag) => eventsWithDefaults[flag], providerType === 'telegram');
 
   // Provider-specific config (scalar fields only — event_priorities is split out
   // into its own state because it's an object, not a string).
@@ -150,6 +166,9 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
 
   const notifyPushOnlyTarget = providerType === 'notify' && isNotifyPushOnlyTarget(config.device_id || '');
   const notifyPhotosUnsupported = providerType === 'notify' && isNotifyPhotoUnsupported(config.device_id || '');
+  // An HA action sends only the Data object, so there is nowhere for a photo (upstream #2778)
+  const haActionMode = providerType === 'homeassistant' && config.mode === 'action';
+  const photosUnsupported = notifyPhotosUnsupported || haActionMode;
 
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -180,6 +199,10 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
     }
     if ((providerType === 'ntfy' || providerType === 'gotify') && Object.keys(eventPriorities).length > 0) {
       return { ...safeConfig, event_priorities: eventPriorities };
+    }
+    if (providerType === 'pushover' && typeof safeConfig.sound === 'string') {
+      // A sound name pasted with spaces around it is stored and tested trimmed (upstream #1637).
+      return { ...safeConfig, sound: safeConfig.sound.trim() };
     }
     if (providerType === 'signal') {
       return {
@@ -270,6 +293,12 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
     // HA custom service-data has to be a JSON object (#1441). Checked here as
     // well as in the sender: a malformed blob saved now would only surface as a
     // failed notification later, at the moment it was needed.
+    // An action has no default service to fall back on (upstream #2778)
+    if (haActionMode && !config.service?.trim()) {
+      setError(t('notifications.haActionNeedsService'));
+      return;
+    }
+
     if (providerType === 'homeassistant' && config.data?.trim()) {
       let parsed: unknown;
       try {
@@ -309,10 +338,11 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
       quiet_hours_enabled: quietHoursEnabled,
       quiet_hours_start: quietHoursEnabled ? quietHoursStart : null,
       quiet_hours_end: quietHoursEnabled ? quietHoursEnd : null,
-      attach_photo: attachPhoto && !notifyPhotosUnsupported,
-      // Daily digest
-      daily_digest_enabled: dailyDigestEnabled,
-      daily_digest_time: dailyDigestEnabled ? dailyDigestTime : null,
+      attach_photo: attachPhoto && !photosUnsupported,
+      photo_skip_events: photoSkipEvents,
+      // Daily digest; an HA action runs per event and has none (upstream #2778)
+      daily_digest_enabled: dailyDigestEnabled && !haActionMode,
+      daily_digest_time: dailyDigestEnabled && !haActionMode ? dailyDigestTime : null,
       // Every flag the API knows about, so the backend never has to fill one
       // in silently — that is how six events arrived switched on unseen.
       ...eventsWithDefaults,
@@ -364,6 +394,17 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
             type: 'number',
             required: false,
             showIf: (cfg: Record<string, string>) => cfg.priority === '2',
+          },
+          // Notification sound (upstream #1637). Left empty, the backend sends no sound and the
+          // phone plays its own default sound.
+          {
+            key: 'sound',
+            label: t('notifications.pushoverSound'),
+            placeholder: t('notifications.pushoverSoundPlaceholder'),
+            help: t('notifications.pushoverSoundHelp'),
+            type: 'text',
+            required: false,
+            suggestions: PUSHOVER_SOUNDS,
           },
         ];
       case 'bark':
@@ -449,7 +490,7 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
           { key: 'payload_format', label: t('notifications.fields.payloadFormat'), type: 'select', required: false, options: [
             { value: 'generic', label: t('notifications.fields.payloadGeneric') },
             { value: 'slack', label: 'Slack / Mattermost' },
-          ]},
+          ], help: t('notifications.webhookFormatHelp')},
           { key: 'auth_header', label: t('notifications.fields.authorization'), placeholder: t('notifications.fields.bearerTokenPlaceholder'), type: 'password', required: false },
           { key: 'auth_mode', label: t('notifications.authenticationMode'), type: 'select', required: false, options: [{value:'authenticated', label:t('notifications.authenticated')}, {value:'anonymous', label:t('notifications.anonymous')}] },
           { key: 'field_title', label: t('notifications.fields.titleFieldName'), placeholder: 'title', type: 'text', required: false, showIf: (cfg: Record<string, string>) => cfg.payload_format !== 'slack' },
@@ -457,8 +498,22 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
         ];
       case 'homeassistant':
         return [
-          { key: 'service', label: t('notifications.fields.haService'), placeholder: 'notify.mobile_app_myphone', type: 'text', required: false },
-          { key: 'data', label: t('notifications.haDataLabel'), placeholder: '{"priority": "high", "ttl": 0, "channel": "3D Printing"}', type: 'textarea', required: false },
+          // Action mode (upstream #2778): the Data object is the whole service call, so
+          // light.turn_off, script.turn_on and the like pass HA's schema.
+          {
+            key: 'mode', label: t('notifications.haMode'), type: 'select', required: false,
+            options: [
+              { value: 'notification', label: t('notifications.haModeNotification') },
+              { value: 'action', label: t('notifications.haModeAction') },
+            ],
+            help: t('notifications.haModeHelp'),
+          },
+          { key: 'service', label: t('notifications.fields.haService'), placeholder: config.mode === 'action' ? 'light.turn_off' : 'notify.mobile_app_myphone', type: 'text', required: false },
+          {
+            key: 'data', label: t('notifications.haDataLabel'), type: 'textarea', required: false,
+            placeholder: config.mode === 'action' ? '{"entity_id": "light.printer_room"}' : '{"priority": "high", "ttl": 0, "channel": "3D Printing"}',
+            help: t('notifications.haDataHelp'),
+          },
         ];
       case 'signal':
         return [
@@ -518,6 +573,7 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
               ) : (
                 <input
                   id={`notification-config-${field.key}`}
+                  list={field.suggestions ? `notification-config-${field.key}-suggestions` : undefined}
                   pattern={field.pattern}
                   type={notificationSecretFields(providerType, provider).includes(field.key) ? 'password' : field.type}
                   value={config[field.key] || ''}
@@ -536,6 +592,13 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
                   placeholder={configured(field.key) ? t('notifications.secretConfigured') : field.placeholder}
                   className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
                 />
+              )}
+              {field.suggestions && (
+                <datalist id={`notification-config-${field.key}-suggestions`}>
+                  {field.suggestions.map((value) => (
+                    <option key={value} value={value} />
+                  ))}
+                </datalist>
               )}
               {configured(field.key) && (
                 <div className="flex items-center justify-between gap-2 mt-1 text-xs text-bambu-gray">
@@ -916,28 +979,54 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
         <div className="flex items-center justify-between">
           <div>
             <label className="text-sm text-white">{t('notifications.attachPhoto')}</label>
-            <p className="text-xs text-bambu-gray">{t(notifyPhotosUnsupported ? 'notifications.notifyPhotoUnavailable' : 'notifications.attachPhotoHint')}</p>
+            <p className="text-xs text-bambu-gray">{t(haActionMode ? 'notifications.haActionNoPhoto' : notifyPhotosUnsupported ? 'notifications.notifyPhotoUnavailable' : 'notifications.attachPhotoHint')}</p>
           </div>
           <Toggle
-            checked={attachPhoto && !notifyPhotosUnsupported}
-            disabled={notifyPhotosUnsupported}
+            checked={attachPhoto && !photosUnsupported}
+            disabled={photosUnsupported}
             onChange={setAttachPhoto}
           />
         </div>
+        {attachPhoto && !photosUnsupported && photoEvents.length > 0 && (
+          <fieldset className="pl-4 border-l-2 border-bambu-dark-tertiary">
+            <legend className="text-xs text-bambu-gray mb-2">{t('notifications.attachPhotoEvents')}</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-2">
+              {photoEvents.map((event) => {
+                const type = event.event_types[0];
+                return (
+                  <label key={event.flag} className="flex items-center gap-1 text-sm text-white">
+                    <input
+                      type="checkbox"
+                      checked={!photoSkipEvents.includes(type)}
+                      onChange={(e) =>
+                        setPhotoSkipEvents(e.target.checked
+                          ? photoSkipEvents.filter((skipped) => skipped !== type)
+                          : [...photoSkipEvents, type])
+                      }
+                      className="accent-bambu-green"
+                    />
+                    {eventLabel(event)}
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+        )}
 
         {/* Daily Digest */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <div>
               <label className="text-sm text-white">{t('notifications.dailyDigestLabel')}</label>
-              <p className="text-xs text-bambu-gray">{t('notifications.batchNotifications')}</p>
+              <p className="text-xs text-bambu-gray">{t(haActionMode ? 'notifications.haActionNoDigest' : 'notifications.batchNotifications')}</p>
             </div>
             <Toggle
-              checked={dailyDigestEnabled}
+              checked={dailyDigestEnabled && !haActionMode}
+              disabled={haActionMode}
               onChange={setDailyDigestEnabled}
             />
           </div>
-          {dailyDigestEnabled && (
+          {dailyDigestEnabled && !haActionMode && (
             <div>
               <label className="block text-xs text-bambu-gray mb-1">{t('notifications.sendDigestAt')}</label>
               <input

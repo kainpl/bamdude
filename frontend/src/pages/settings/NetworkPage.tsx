@@ -73,7 +73,17 @@ export function NetworkPage() {
     onError: (error: Error) => showToast(error.message, 'error'),
   });
 
-  const mqttConnectionFields = ['mqtt_enabled', 'mqtt_broker', 'mqtt_port', 'mqtt_use_tls', 'mqtt_tls_verify', 'mqtt_username', 'mqtt_topic_prefix'] as const;
+  const mqttConnectionFields = ['mqtt_enabled', 'mqtt_broker', 'mqtt_port', 'mqtt_use_tls', 'mqtt_tls_verify', 'mqtt_username', 'mqtt_topic_prefix',
+    'mqtt_ha_discovery_enabled', 'mqtt_ha_discovery_prefix'] as const;
+  // Discovery prefixes the backend refuses (upstream #3724), to say why next to the field and keep the save back.
+  const trimMqttPrefix = (value: string | undefined, fallback: string) =>
+    (value ?? '').trim().replace(/^\/+|\/+$/g, '') || fallback;
+  const mqttDiscoveryPrefix = trimMqttPrefix(localSettings?.mqtt_ha_discovery_prefix, 'homeassistant');
+  const mqttPrefixConflict = trimMqttPrefix(localSettings?.mqtt_topic_prefix, 'bamdude') === mqttDiscoveryPrefix;
+  const mqttPrefixWildcard = /[+#]/.test(mqttDiscoveryPrefix);
+  // What the backend would refuse to save: a wildcard always, equal prefixes only with discovery on.
+  const mqttDiscoveryInvalid = mqttPrefixWildcard ||
+    (localSettings?.mqtt_enabled === true && localSettings?.mqtt_ha_discovery_enabled === true && mqttPrefixConflict);
   const mqttConnectionChanged = !!localSettings && !!settings && (mqttConnectionFields.some(field => localSettings[field] !== settings[field]) ||
     !!localSettings.mqtt_password || !!secretActions.mqtt_password);
   const mqttNeedsReplacement = !!localSettings?.mqtt_password_configured && (secretActions.mqtt_password ?? 'keep') === 'keep' &&
@@ -89,6 +99,8 @@ export function NetworkPage() {
       ...credentialDraft('prometheus_token', localSettings.prometheus_token, secretActions.prometheus_token, localSettings.prometheus_token_configured) };
     return { mqtt_enabled: localSettings.mqtt_enabled, mqtt_broker: localSettings.mqtt_broker, mqtt_port: localSettings.mqtt_port,
       mqtt_use_tls: localSettings.mqtt_use_tls, mqtt_tls_verify: localSettings.mqtt_tls_verify ?? false, mqtt_username: localSettings.mqtt_username, mqtt_topic_prefix: localSettings.mqtt_topic_prefix,
+      mqtt_ha_discovery_enabled: localSettings.mqtt_ha_discovery_enabled ?? false,
+      mqtt_ha_discovery_prefix: localSettings.mqtt_ha_discovery_prefix ?? 'homeassistant',
       ...credentialDraft('mqtt_password', localSettings.mqtt_password, secretActions.mqtt_password, localSettings.mqtt_password_configured) };
   };
   const saveManualConnection = useMutation({
@@ -537,6 +549,48 @@ export function NetworkPage() {
                     </p>
                   </div>
 
+                  {/* Home Assistant MQTT discovery (upstream #3724) */}
+                  <div className="pt-3 mt-3 border-t border-bambu-dark-tertiary space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-white text-sm">{t('settings.haDiscovery.title')}</p>
+                        <p className="text-xs text-bambu-gray">{t('settings.haDiscovery.hint')}</p>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                        <input disabled={!isAdmin || !hasPermission('settings:update')}
+                          type="checkbox"
+                          aria-label={t('settings.haDiscovery.title')}
+                          checked={localSettings.mqtt_ha_discovery_enabled ?? false}
+                          onChange={(e) => updateSetting('mqtt_ha_discovery_enabled', e.target.checked)}
+                          className="sr-only peer"
+                        />
+                        <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green"></div>
+                      </label>
+                    </div>
+                    {localSettings.mqtt_ha_discovery_enabled && (
+                      <div>
+                        <label htmlFor="mqtt-ha-discovery-prefix" className="block text-sm text-bambu-gray mb-1">
+                          {t('settings.haDiscovery.prefix')}
+                        </label>
+                        <input disabled={!isAdmin || !hasPermission('settings:update')}
+                          id="mqtt-ha-discovery-prefix"
+                          type="text"
+                          value={localSettings.mqtt_ha_discovery_prefix ?? 'homeassistant'}
+                          onChange={(e) => updateSetting('mqtt_ha_discovery_prefix', e.target.value)}
+                          placeholder="homeassistant"
+                          className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
+                        />
+                        {mqttPrefixWildcard || mqttPrefixConflict ? (
+                          <p role="alert" className="text-xs text-red-400 mt-1">
+                            {t(mqttPrefixWildcard ? 'settings.haDiscovery.prefixWildcard' : 'settings.haDiscovery.prefixConflict')}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-bambu-gray mt-1">{t('settings.haDiscovery.prefixHint')}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   {/* Connection Info */}
                   {mqttStatus && (
                     <div className="pt-3 mt-3 border-t border-bambu-dark-tertiary">
@@ -556,7 +610,7 @@ export function NetworkPage() {
               )}
               {mqttNeedsReplacement && <p className="text-sm text-amber-400">{t('settings.credentials.destinationChanged')}</p>}
               <Button onClick={() => saveManualConnection.mutate({ kind: 'mqtt', draft: manualConnectionDraft('mqtt') })}
-                disabled={!isAdmin || !hasPermission('settings:update') || !mqttConnectionChanged || mqttNeedsReplacement || invalidReplacement('mqtt_password') || saveManualConnection.isPending}>
+                disabled={!isAdmin || !hasPermission('settings:update') || !mqttConnectionChanged || mqttNeedsReplacement || invalidReplacement('mqtt_password') || mqttDiscoveryInvalid || saveManualConnection.isPending}>
                 {t('settings.credentials.saveConnection')}
               </Button>
             </CardContent>

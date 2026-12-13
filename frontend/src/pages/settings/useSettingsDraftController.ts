@@ -272,7 +272,8 @@ export function useSettingsDraftController() {
       (baseline.bambu_studio_api_url ?? '') !== (localSettings.bambu_studio_api_url ?? '') ||
       (baseline.slicer_stall_timeout_minutes ?? 15) !== (localSettings.slicer_stall_timeout_minutes ?? 15) ||
       (baseline.session_max_hours ?? 720) !== (localSettings.session_max_hours ?? 720) ||
-      (baseline.user_notifications_enabled ?? true) !== (localSettings.user_notifications_enabled ?? true);
+      (baseline.user_notifications_enabled ?? true) !== (localSettings.user_notifications_enabled ?? true) ||
+      (baseline.notification_submitter_email_enabled ?? false) !== (localSettings.notification_submitter_email_enabled ?? false);
 
     if (!hasChanges) {
       return;
@@ -403,6 +404,7 @@ export function useSettingsDraftController() {
         slicer_stall_timeout_minutes: localSettings.slicer_stall_timeout_minutes,
         session_max_hours: localSettings.session_max_hours,
         user_notifications_enabled: localSettings.user_notifications_enabled,
+        notification_submitter_email_enabled: localSettings.notification_submitter_email_enabled,
       };
       // A preference edit must not submit stale/restricted configuration from
       // the full form, even if the user's role changed while it was open.
