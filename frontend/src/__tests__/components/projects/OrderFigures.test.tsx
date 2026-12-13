@@ -211,3 +211,49 @@ describe('OrderFigures · the line of other figures (E05, E07)', () => {
     expect(screen.queryByTestId('order-cost-breakdown')).toBeNull();
   });
 });
+
+describe('customer order dispatch progress', () => {
+  const dispatch = { ordered: 1001, issued: 200, available: 173, held: 0, outstanding: 801, shortfall: 628 };
+  const order = { ordered: 1001, printed: 373, covered_units: 373, remaining: 628, issued_units: 200, dispatch };
+
+  it.each(['stacked', 'separate', 'both'] as const)('shows staged dispatches in %s view', async (mode) => {
+    vi.spyOn(api, 'getUiPreferences').mockResolvedValue({ order_progress_view: mode });
+    mount(makeFigures(order));
+    expect(await screen.findByTestId('dispatch-outstanding')).toHaveTextContent('801');
+    expect(screen.getByTestId('dispatch-available')).toHaveTextContent('173');
+    expect(screen.getByTestId('dispatch-missing')).toHaveTextContent('628');
+    expect(screen.getByTestId('dispatch-issued')).toHaveTextContent('200');
+    expect(screen.getByText('Held for this order: 0')).toBeInTheDocument();
+    expect(tile('printed')).toHaveTextContent('373');
+    expect(Boolean(screen.queryByTestId('order-progress'))).toBe(mode !== 'stacked');
+    expect(Boolean(screen.queryByTestId('dispatch-progress'))).toBe(mode !== 'stacked');
+    expect(Boolean(screen.queryByTestId('dispatch-stacked'))).toBe(mode !== 'separate');
+    if (mode !== 'separate') {
+      const bars = screen.getByTestId('dispatch-stacked').children;
+      expect(Array.from(bars, (el) => (el as HTMLElement).style.flexGrow)).toEqual(['200', '173', '628']);
+    }
+  });
+
+  it('keeps the original view by default even after a dispatch', () => {
+    mount(makeFigures(order));
+    expect(screen.getByTestId('order-progress')).toBeInTheDocument();
+    expect(screen.queryByTestId('dispatch-outstanding')).toBeNull();
+    expect(screen.getByTestId('order-stats')).toHaveTextContent('200');
+  });
+
+  it('uses the dispatch target including additional parts, without changing the production target', async () => {
+    vi.spyOn(api, 'getUiPreferences').mockResolvedValue({ order_progress_view: 'both' });
+    mount(makeFigures({ ...order, ordered: 980 }));
+    expect(await screen.findByText(/Dispatch target: 1001/)).toBeInTheDocument();
+    expect(tile('ordered')).toHaveTextContent('980');
+    expect(screen.getByTestId('dispatch-progress')).toHaveTextContent('200 / 1001');
+  });
+
+  it('keeps the coverage bar on stock orders even in stacked mode', async () => {
+    vi.spyOn(api, 'getUiPreferences').mockResolvedValue({ order_progress_view: 'stacked', currency: 'EUR' });
+    mount(makeFigures({ dispatch: null, cost_with_procurement: 10 }));
+    await screen.findByText('€10.00');
+    expect(screen.getByTestId('order-progress')).toBeInTheDocument();
+    expect(screen.queryByTestId('dispatch-stacked')).toBeNull();
+  });
+});

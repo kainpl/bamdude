@@ -543,7 +543,19 @@ class ProcurementOut(BaseModel):
     image: PartImageRef | None = None
 
 
+class DispatchProgressOut(BaseModel):
+    """The issue dialog counts the extra parts as well as the primary units."""
+
+    ordered: int
+    issued: int
+    held: int
+    available: int
+    outstanding: int
+    shortfall: int
+
+
 class ProjectFiguresOut(BaseModel):
+    dispatch: DispatchProgressOut | None = None
     ordered: int
     printed: int
     covered_units: int

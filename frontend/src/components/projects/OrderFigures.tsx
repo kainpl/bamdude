@@ -55,6 +55,10 @@ export function OrderFigures({ figures, forecast }: { figures: ProjectFigures; f
   // fetches them; the formatters cover the unresolved first paint.
   const { data: settings } = useUiPreferences();
   const money = (value: number) => formatMoney(value, settings?.currency);
+  const mode = settings?.order_progress_view ?? 'classic';
+  const dispatch = mode !== 'classic' && figures.dispatch && figures.dispatch.ordered > 0
+    ? figures.dispatch
+    : null;
 
   return (
     <section>
@@ -70,7 +74,7 @@ export function OrderFigures({ figures, forecast }: { figures: ProjectFigures; f
         <Tile name="from-stock" label={t('stock.figures.fromStock')}>
           <Value>{figures.from_stock_units}</Value>
         </Tile>
-        <Tile name="remaining" label={t('orders.figures.remaining')}>
+        <Tile name="remaining" label={dispatch ? t('orders.figures.dispatch.production') : t('orders.figures.remaining')}>
           <Value tone={figures.remaining === 0 ? 'ok' : undefined}>{figures.remaining}</Value>
         </Tile>
         <Tile name="printing" label={t('orders.figures.printingQueued')}>
@@ -96,21 +100,94 @@ export function OrderFigures({ figures, forecast }: { figures: ProjectFigures; f
         numbers, while a HIDDEN bar must leave nothing behind at all.
       */}
       <div data-testid="order-progress-area">
-        <ProgressBar
-          value={figures.covered_units}
-          max={figures.ordered}
-          progress={figures.progress}
-          caption="percent"
-          label={`${t('orders.figures.coverage')}: ${
-            figures.from_stock_units > 0
-              ? t('orders.figures.coverageSources', { printed: figures.printed, stock: figures.from_stock_units })
-              : t('orders.figures.coveragePrinted', { printed: figures.printed })
-          }`}
-          testId="order-progress"
-        />
+        {(!dispatch || mode !== 'stacked') && (
+          <ProgressBar
+            value={figures.covered_units}
+            max={figures.ordered}
+            progress={figures.progress}
+            caption="percent"
+            label={`${t('orders.figures.coverage')}: ${
+              figures.from_stock_units > 0
+                ? t('orders.figures.coverageSources', { printed: figures.printed, stock: figures.from_stock_units })
+                : t('orders.figures.coveragePrinted', { printed: figures.printed })
+            }`}
+            testId="order-progress"
+          />
+        )}
+        {dispatch && (
+          <DispatchProgress
+            figures={dispatch}
+            productionTarget={figures.ordered}
+            separate={mode !== 'stacked'}
+            stacked={mode !== 'separate'}
+          />
+        )}
       </div>
 
-      <StatsLine figures={figures} money={money} />
+      <StatsLine figures={figures} money={money} showStock={!dispatch} />
+    </section>
+  );
+}
+
+function DispatchProgress({ figures, productionTarget, separate, stacked }: {
+  figures: NonNullable<ProjectFigures['dispatch']>;
+  productionTarget: number;
+  separate: boolean;
+  stacked: boolean;
+}) {
+  const { t } = useTranslation();
+  // All views share the same numbers and legend. Flex only scales the coloured lengths.
+  const segments = [
+    { key: 'issued', label: t('orders.figures.dispatch.issued'), value: figures.issued, color: 'bg-bambu-green' },
+    { key: 'available', label: t('orders.figures.dispatch.available'), value: figures.available, color: 'bg-sky-500' },
+    { key: 'missing', label: t('orders.figures.dispatch.missing'), value: figures.shortfall, color: 'bg-slate-500' },
+  ];
+  return (
+    <section
+      aria-label={t('orders.figures.dispatch.title')}
+      className="mt-3 space-y-3 rounded-xl border border-bambu-dark-tertiary bg-bambu-dark-secondary p-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <h3 className="text-sm font-semibold text-white">{t('orders.figures.dispatch.title')}</h3>
+        <span className="text-sm text-bambu-gray">
+          {t('orders.figures.dispatch.left')}{' '}
+          <b className="ml-1 text-lg tabular-nums text-white" data-testid="dispatch-outstanding">{figures.outstanding}</b>
+        </span>
+      </div>
+      {figures.ordered !== productionTarget && (
+        <p className="text-xs text-bambu-gray">{t('orders.figures.dispatch.different', { count: figures.ordered })}</p>
+      )}
+      {separate && (
+        <ProgressBar
+          value={figures.issued}
+          max={figures.ordered}
+          caption="both"
+          label={t('orders.figures.dispatch.issued')}
+          testId="dispatch-progress"
+        />
+      )}
+      {stacked && (
+        <div aria-hidden="true" data-testid="dispatch-stacked" className="flex h-3 overflow-hidden rounded-full">
+          {segments.map(({ key, value, color }) => (
+            <span key={key} className={color} style={{ flex: value }} />
+          ))}
+        </div>
+      )}
+      <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,140px),1fr))] gap-2">
+        {segments.map(({ key, label, value, color }) => (
+          <div key={key} className={separate ? 'rounded-lg bg-bambu-dark p-2' : ''}>
+            <dt className="flex items-center gap-1.5 text-xs text-bambu-gray">
+              {stacked && <span aria-hidden="true" className={'h-2.5 w-2.5 shrink-0 rounded-sm ' + color} />}
+              {label}
+            </dt>
+            <dd className="text-lg font-semibold tabular-nums text-white" data-testid={'dispatch-' + key}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <details className="text-xs text-bambu-gray">
+        <summary className="cursor-pointer hover:text-white">{t('orders.figures.dispatch.held', { held: figures.held })}</summary>
+        <p className="mt-1 max-w-prose leading-relaxed">{t('orders.figures.dispatch.explanation')}</p>
+      </details>
     </section>
   );
 }
@@ -174,7 +251,11 @@ function CostValue({ figures, money }: { figures: ProjectFigures; money: (value:
   );
 }
 
-function StatsLine({ figures, money }: { figures: ProjectFigures; money: (value: number) => string }) {
+function StatsLine({ figures, money, showStock }: {
+  figures: ProjectFigures;
+  money: (value: number) => string;
+  showStock: boolean;
+}) {
   const { t } = useTranslation();
   const parts: ReactNode[] = [
     t('orders.figures.stats.time', { time: hoursMinutes(figures.total_time_seconds) }),
@@ -182,7 +263,7 @@ function StatsLine({ figures, money }: { figures: ProjectFigures; money: (value:
   ];
   if (figures.complete > 0) parts.push(t('orders.figures.stats.canAssemble', { count: figures.complete }));
   if (figures.other_prints_count > 0) parts.push(t('orders.figures.stats.otherPrints', { count: figures.other_prints_count }));
-  if (figures.held_units > 0 || figures.issued_units > 0) {
+  if (showStock && (figures.held_units > 0 || figures.issued_units > 0)) {
     parts.push(
       t('orders.figures.stats.heldIssued', { held: figures.held_units, issued: figures.issued_units, ordered: figures.ordered }),
     );

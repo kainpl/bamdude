@@ -575,6 +575,9 @@ class AppSettings(BaseModel):
         default=False, description="Expand custom filament mapping by default in print modal"
     )
 
+    # Customer order progress display
+    order_progress_view: Literal["classic", "stacked", "separate", "both"] = "classic"
+
     # Date/time display format
     date_format: str = Field(default="system", description="Date format: system, us, eu, iso")
     time_format: str = Field(default="system", description="Time format: system, 12h, 24h")
@@ -1125,6 +1128,15 @@ class AppSettingsUpdate(BaseModel):
     stagger_location_limits: str | None = None
     per_printer_mapping_expanded: bool | None = None
     date_format: str | None = None
+    order_progress_view: Literal["classic", "stacked", "separate", "both"] | None = None
+
+    @field_validator("order_progress_view")
+    @classmethod
+    def order_progress_view_not_null(cls, value):
+        if value is None:
+            raise ValueError("The order progress view cannot be null")
+        return value
+
     time_format: str | None = None
     default_printer_id: int | None = None
     connector_enabled: bool | None = None

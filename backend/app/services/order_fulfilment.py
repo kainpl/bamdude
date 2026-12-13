@@ -102,6 +102,8 @@ class LineState:
     written_off: int = 0
     #: A parts line's parts, each counted on its own; empty for a product line.
     parts: list[PartState] = field(default_factory=list)
+    #: A product without printed components can be received on trust.
+    bought_only: bool = False
 
     @property
     def fully_issued(self) -> bool:
@@ -137,6 +139,32 @@ class OrderState:
     closes_to_stock: bool = False
     #: What completing asks — fully issued, or fully on the shelf when it closes to stock (rule 40).
     can_complete: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DispatchProgress:
+    ordered: int
+    issued: int
+    held: int
+    available: int
+    outstanding: int
+    shortfall: int
+
+
+def dispatch_progress(state: OrderState) -> DispatchProgress:
+    """Count goods available for dispatch using the issue dialog's shared print budget."""
+    outstanding = max(0, state.ordered - state.issued)
+    # The dialog can receive purchases on trust. Only received ones are on hand.
+    on_trust = sum(row.can_receive for row in state.lines if row.mode == "product" and row.bought_only)
+    available = min(outstanding, max(0, state.can_issue - on_trust))
+    return DispatchProgress(
+        ordered=state.ordered,
+        issued=state.issued,
+        held=state.held,
+        available=available,
+        outstanding=outstanding,
+        shortfall=outstanding - available,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,6 +321,7 @@ def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: d
         issued=line.issued or 0,
         written_off=written_off,
         parts=extras,
+        bought_only=not kit,
     )
 
 
@@ -381,6 +410,19 @@ async def state(
     counters = await part_stock.line_part_stock(
         db, [line.id for line in ctx.lines if line.mode == "parts" or line.extra_percentages]
     )
+    return state_from_context(
+        ctx, figures, counters, to_stock=project.customer_id is None if to_stock is None else to_stock
+    )
+
+
+def state_from_context(
+    ctx: OrderContext,
+    figures: dict[int, LineFigures],
+    counters: dict[int, dict[int, ProjectLinePartStock]],
+    *,
+    to_stock: bool,
+) -> OrderState:
+    """Use the same snapshot for the order summary and the issue dialog."""
     usable, received = _order_parts(ctx, figures, counters)
     # What the order's prints hold beyond what its lines received — shared out in line order.
     room: dict[int, int] = defaultdict(int, {pid: usable[pid] - received[pid] for pid in set(usable) | set(received)})
@@ -392,7 +434,7 @@ async def state(
             lines.append(_parts_line(line, figures[line.id], name, counters.get(line.id, {}), room))
         else:
             lines.append(_product_line(ctx, line, figures[line.id], name, room, counters.get(line.id, {})))
-    closes = project.customer_id is None if to_stock is None else to_stock
+    closes = to_stock
     fully_issued = all(row.fully_issued for row in lines)
     return OrderState(
         lines=lines,
