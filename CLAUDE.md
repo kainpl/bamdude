@@ -59,7 +59,7 @@ bash docker-publish.sh 0.X.Y --parallel          # EMERGENCY ONLY — a v* tag a
 
 **Backend `backend/app/`:** `main.py` (FastAPI factory + lifespan + global state dicts `_active_prints`/`_expected_prints`). `api/routes/` (every router registered in `main.py`). `services/` (printer_manager, bambu_mqtt, telegram_bot, notification_service, background_dispatch, archive, virtual_printer/, obico_detection). `services/telegram_handlers/` (aiogram FSM + `auth_middleware.py`). `models/` (async SQLAlchemy) + `schemas/` (Pydantic). `core/` (config, database, auth, permissions, encryption, rate_limit, websocket). `migrations/m000_*..mNNN_*` auto-discovered. `i18n/` + `data/` (en/uk JSONs: `telegram_ui`, `notification_templates`, `maintenance_types`).
 
-**Frontend `frontend/src/`:** React 19 + Router 7 + TanStack Query 5. `api/client.ts` is **fetch-based, NOT Axios** — single `request<T>()` helper; binary endpoints call `fetch` directly. `i18n/locales/{en,uk}.ts` keys must match. Three.js for 3D viewer. **Production bundle tracked under `static/`** — source + bundle ship same commit.
+**Frontend `frontend/src/`:** React 19 + Router 7 + TanStack Query 5. `api/client.ts` is **fetch-based, NOT Axios** — single `request<T>()` helper; binary endpoints call `fetch` directly. `i18n/locales/{en,uk}.ts` keys must match. Three.js for 3D viewer. **Production bundle tracked under `static/`**: the maintainer's commits ship source and bundle together; a contributor's PR leaves `static/` alone (`CONTRIBUTING.md` › *Don't commit `static/`*).
 
 **DB:** SQLAlchemy 2.0 async (aiosqlite/asyncpg). SQLite: WAL + 15s busy + NORMAL sync. `init_db()` = `create_all()` + pending migrations. `DEBUG=true` re-runs latest migration on startup.
 
@@ -337,7 +337,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 - **Telegram handler** — handler file + register in `telegram_bot.py` + i18n in BOTH `telegram_ui_{en,uk}.json`.
 - **Notification trigger** — `notification_service.py` + BOTH `notification_templates_{en,uk}.json`.
 - **Maintenance type** — `DEFAULT_MAINTENANCE_TYPES` in `routes/maintenance.py` with `type_code` + BOTH `maintenance_types_{en,uk}.json`; model-specific → `_ROD_TYPE_REQUIREMENTS`.
-- **Public frontend feature** — `npm run build`; `static/` ships in the same commit (GitHub builds do not replace the committed bundle).
+- **Public frontend feature** — `npm run build`; `static/` ships in the same commit (GitHub builds do not replace the committed bundle). This binds the maintainer. A contributor's PR does not touch `static/`: the maintainer rebuilds it after the merge and before a release.
 - **A new load-bearing rule** — a short entry under its area in *Key Invariants* + its full text under the same heading in `docs/development/invariants/<area>.md` (a new area is a new file + a row in that folder's README). A changed rule changes both.
 - **Anything a user can see or an operator relies on** — the documentation site (separate repo `docs.bamdude.top`, Astro Starlight — its `CONTRIBUTING.md` is the writing guide: every page describing the behaviour, English `src/content/docs/<path>.md` and its twin `src/content/docs/uk/<path>.md`, `src/content/docs/reference/settings.md` for settings; `npm run build` and `npm run check:site` there) and, for a new feature or a changed scope, the landing (`bamdude.top`), in the same batch. Correct what the change made false; labels come from the locale files, claims from the code; no "since version X" notes. A change that needs no documentation says so in its report.
 
