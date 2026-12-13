@@ -114,9 +114,8 @@ class AcceptedCode:
     user_id: int | None = None
 
 
-def _digest_items(value: str) -> list[tuple[str, str, bool]] | None:
-    """A ``Digest ...`` Authorization value's parameters in order: (name in lower case, value,
-    whether it was quoted).
+def _digest_items(value: str) -> list[tuple[str, str]] | None:
+    """A ``Digest ...`` Authorization value's parameters in order: (name in lower case, value).
 
     None for another scheme, a name given twice in any case, or anything that is not exactly a
     list of parameters joined by commas. A server may read such a value otherwise -- live555
@@ -127,17 +126,16 @@ def _digest_items(value: str) -> list[tuple[str, str, bool]] | None:
     scheme = _DIGEST_SCHEME.match(value)
     if scheme is None:
         return None
-    items: list[tuple[str, str, bool]] = []
+    items: list[tuple[str, str]] = []
     position = scheme.end()
     while True:
         item = _DIGEST_ITEM.match(value, position)
         if item is None:
             return None
         name = item.group(1).lower()
-        if any(name == seen for seen, _, _ in items):
+        if any(name == seen for seen, _ in items):
             return None
-        quoted = item.group(2) is not None
-        items.append((name, item.group(2) if quoted else item.group(3), quoted))
+        items.append((name, item.group(2) if item.group(2) is not None else item.group(3)))
         position = item.end()
         if position == len(value):
             return items
@@ -149,7 +147,7 @@ def _digest_items(value: str) -> list[tuple[str, str, bool]] | None:
 def parse_digest(value: str) -> dict[str, str] | None:
     """The parameters of a ``Digest ...`` Authorization value, or None (see :func:`_digest_items`)."""
     items = _digest_items(value)
-    return None if items is None else {name: text for name, text, _ in items}
+    return None if items is None else dict(items)
 
 
 def digest_response(params: dict[str, str], method: str, password: str) -> str | None:
@@ -205,8 +203,9 @@ def rewrite_rtsp_auth(
     header's value, or after a Basic one), so a request the bridge does not re-sign must never
     reach it: its answer would tell whether a guessed code is right, without the guess being
     counted. The header it re-signs is written again from the parameters it judged -- each name
-    once, in lower case, each value as the slicer gave it, the response the printer's -- so the
-    printer reads nothing the bridge did not judge (review r4).
+    once, in lower case, the response the printer's -- so the printer reads nothing the bridge
+    did not judge (review r4). Every value is written quoted, a token too: live555 before
+    2019.02.27 read a bare token as an empty quoted value and went on reading from inside it.
     """
     if b"authorization" not in head.lower():
         return head, None, False
@@ -222,17 +221,14 @@ def rewrite_rtsp_auth(
         items = _digest_items(value)
         if items is None:
             return head, None, True
-        params = {key: text for key, text, _ in items}
+        params = dict(items)
         matched = match_digest(params, method, accepted)
         if matched is None:
             return head, None, True
         new = digest_response(params, method, printer_code)
         if new is None:
             return head, None, True
-        fields = (
-            f'{key}="{new}"' if key == "response" else f'{key}="{text}"' if quoted else f"{key}={text}"
-            for key, text, quoted in items
-        )
+        fields = (f'{key}="{new if key == "response" else text}"' for key, text in items)
         lines[i] = "Authorization: Digest " + ", ".join(fields)
         return "\r\n".join(lines).encode("latin-1"), matched, True
     return head, None, True

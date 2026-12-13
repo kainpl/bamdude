@@ -181,6 +181,41 @@ def _as_live555_reads(head: bytes) -> dict[str, str] | None:
         return kept
 
 
+def _as_live555_2018_reads(head: bytes) -> dict[str, str] | None:
+    """The same, as live555 read it before 2019.02.27 (RTSPServer.cpp at 2018.08.28).
+
+    Two ``sscanf`` patterns, ``%[^=]="%[^"]"`` and else ``%[^=]=""``, each judged only by how
+    many fields it converted; then a jump over the name, the value and three characters. So a
+    bare token counts as an empty quoted value, and reading goes on from inside it.
+    """
+    text = head.decode("latin-1")
+    at = text.lower().find("authorization: digest ")
+    if at < 0:
+        return None
+    fields, p, kept = text[at + 22 :], 0, {}
+    while p < len(fields) and fields[p] == " ":
+        p += 1
+    while True:
+        end = fields.find("=", p)
+        end = len(fields) if end < 0 else end
+        if end == p:  # %[^=] converts nothing: neither pattern matches
+            break
+        name, value, q = fields[p:end], "", end + 1
+        if end < len(fields) and q < len(fields) and fields[q] == '"':
+            close = fields.find('"', q + 1)
+            close = len(fields) if close < 0 else close
+            if close > q + 1:  # %[^"] converts at least one character
+                value = fields[q + 1 : close]
+        if name in ("username", "realm", "nonce", "uri", "response"):
+            kept[name] = value
+        p += len(name) + 2 + len(value) + 1
+        while p < len(fields) and fields[p] in ", ":
+            p += 1
+        if p >= len(fields) or fields[p] in "\r\n":
+            return kept
+
+
+_LIVE555_READERS = [_as_live555_reads, _as_live555_2018_reads]
 _FIELDS = f'username="bblp", realm="{REALM}", nonce="{NONCE}", uri="{URI}"'
 
 
@@ -192,6 +227,11 @@ _FIELDS = f'username="bblp", realm="{REALM}", nonce="{NONCE}", uri="{URI}"'
         (lambda ok, guess: f'{_FIELDS}, response="{ok}", algorithm="MD5", opaque="5ccc069c"', True),
         # A name the printer does not read keeps its value; the response is the bridge's.
         (lambda ok, guess: f'{_FIELDS}, xresponse="{guess}", response="{ok}"', True),
+        # Bare tokens of every length, and an empty quoted value: written quoted, so neither
+        # live555 reads from inside one (review r5).
+        (lambda ok, guess: f'{_FIELDS}, algorithm=MD5, response="{ok}"', True),
+        (lambda ok, guess: f'{_FIELDS}, a=b, c=dd, e=fff, g=hhhh, response="{ok}"', True),
+        (lambda ok, guess: f'x=yyy, {_FIELDS}, z="", response="{ok}"', True),
         # Names that differ only in case: the bridge judged the last, rewrote the first, and
         # live555 reads the one spelt "response" -- a guess nobody checked (review r4).
         (lambda ok, guess: f'{_FIELDS}, Response="0", response="{guess}", RESPONSE="{ok}"', False),
@@ -205,9 +245,11 @@ _FIELDS = f'username="bblp", realm="{REALM}", nonce="{NONCE}", uri="{URI}"'
         (lambda ok, guess: f'{_FIELDS}, opaque="a\\", response="{ok}"', False),
     ],
 )
-def test_the_printer_reads_only_the_response_the_bridge_signed(digest, signed):
-    """Read as live555 reads it, a re-signed header holds the fields the bridge judged and the
-    printer's response, nothing else; a header it could read otherwise is refused (review r4)."""
+@pytest.mark.parametrize("reads", _LIVE555_READERS)
+def test_the_printer_reads_only_the_response_the_bridge_signed(digest, signed, reads):
+    """Read as live555 reads it, now or before 2019, a re-signed header holds the fields the
+    bridge judged and the printer's response, nothing else; a header it could read otherwise is
+    refused (review r4)."""
     ok, guess = _signed(PERSONAL)["response"], _signed("00000000")["response"]
     head = f"DESCRIBE {URI} RTSP/1.0\r\nCSeq: 2\r\nAuthorization: Digest {digest(ok, guess)}\r\n\r\n".encode()
     out, matched, had_auth = rewrite_rtsp_auth(head, ACCEPTED, PRINTER_CODE)
@@ -216,13 +258,26 @@ def test_the_printer_reads_only_the_response_the_bridge_signed(digest, signed):
         assert (out, matched) == (head, None)
         return
     assert matched is not None
-    assert _as_live555_reads(out) == {
+    assert reads(out) == {
         "username": "bblp",
         "realm": REALM,
         "nonce": NONCE,
         "uri": URI,
         "response": _signed(PRINTER_CODE)["response"],
     }
+
+
+@pytest.mark.parametrize("reads", _LIVE555_READERS)
+def test_ffmpegs_header_with_qop_is_read_as_the_bridge_signed_it(reads):
+    """ffmpeg (libavformat/httpauth.c) quotes every value but ``nc``; re-signed, it is read whole."""
+    base = {"username": "bblp", "realm": REALM, "nonce": NONCE, "uri": URI}
+    qop = {"qop": "auth", "nc": "00000001", "cnonce": "0a4f113b"}
+    ok = digest_response({**base, **qop}, "DESCRIBE", PERSONAL)
+    digest = f'{_FIELDS}, response="{ok}", algorithm="MD5", qop="auth", cnonce="0a4f113b", nc=00000001'
+    head = f"DESCRIBE {URI} RTSP/1.0\r\nCSeq: 2\r\nAuthorization: Digest {digest}\r\n\r\n".encode()
+    out, matched, _ = rewrite_rtsp_auth(head, ACCEPTED, PRINTER_CODE)
+    assert matched is not None and matched.code == PERSONAL
+    assert reads(out) == {**base, "response": digest_response({**base, **qop}, "DESCRIBE", PRINTER_CODE)}
 
 
 @pytest.mark.parametrize(
