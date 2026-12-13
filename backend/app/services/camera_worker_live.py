@@ -123,7 +123,7 @@ class CameraBridgeSpec:
 
 @dataclass(frozen=True, kw_only=True)
 class CameraCodesUpdate:
-    """New accepted codes for a running camera bridge, sent at least once a minute (N37)."""
+    """New accepted codes for a running camera bridge, sent every 30 seconds while its lease lives (N37)."""
 
     lease_id: str
     printer_code: str = field(repr=False)

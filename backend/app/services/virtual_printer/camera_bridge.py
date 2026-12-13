@@ -25,16 +25,19 @@ A sign-in the bridge does not accept is never passed on: it counts against the w
 sign-in limit and ends the connection. Otherwise the camera would be a way to guess codes, the
 printer's own among them, with no limit.
 
-That holds only if no sign-in reaches the printer in bytes the bridge did not judge. An RTSP
-server may frame a stream differently from the bridge (another ``Content-Length``, bare line
-ends, ``$`` bytes read as text), and then a request body or an interleaved frame becomes a
-request of its own; and a server such as live555 also takes RTSP-over-HTTP tunnelling on its
-RTSP port, whose requests are Base64 that no scan can read. So the bridge passes on only an
-RTSP request whose head no server can read otherwise (:func:`request_body_length`), and a ``$``
-frame only with no CRLF CRLF in it, so that a server reading it as text, and ending a message
-there as live555 does, finds no request starting inside it. The word "authorization" anywhere outside a request head it judged
--- in a body, in a ``$`` frame, or running from one piece into the next -- ends the connection
-as a failed sign-in.
+That holds only if no sign-in reaches the printer in bytes the bridge did not judge, and where
+a server cuts the stream into requests is not the bridge's to know. live555 reads a
+``Content-Length`` only from a request it can parse, and honours one written inside a ``$``
+frame, so a request body or part of a frame becomes a request of its own (review r3); it also
+takes RTSP-over-HTTP tunnelling on its RTSP port, whose requests are Base64 that no scan can
+read. So the guarantee rests on what the bytes say, not on where a server cuts them. Of all it
+passes on, the bridge lets the word "authorization" through only in a request head it judged,
+and "x-sessioncookie" never: the header a tunnel's two connections are bound by, in plain text,
+without which no tunnel opens. Each word is looked for together with the bytes before it, so
+one split between two pieces is seen, and either ends the connection as a failed sign-in.
+The bridge also frames only an RTSP request whose head it reads one way
+(:func:`request_body_length`) and passes a ``$`` frame only with no CRLF CRLF in it: a first
+fence for a server that reads the stream as the bridge does, not the proof.
 """
 
 from __future__ import annotations
@@ -84,8 +87,11 @@ _RTSP_METHODS = frozenset(
 # Where a server reading the stream as text ends a message, and starts the next.
 _MESSAGE_END = b"\r\n\r\n"
 _AUTH_WORD = b"authorization"
+# RTSP-over-HTTP tunnelling (live555, QuickTime) binds its GET and POST connections by this
+# header, in plain text; no server opens a tunnel without it.
+_TUNNEL_WORD = b"x-sessioncookie"
 # The bytes kept from one piece of the stream to the next, so a word split between them is seen.
-_CARRY = len(_AUTH_WORD) - 1
+_CARRY = max(len(_AUTH_WORD), len(_TUNNEL_WORD)) - 1
 
 FIRST_BYTES_TIMEOUT = 15.0
 PRINTER_CONNECT_TIMEOUT = 10.0
@@ -196,12 +202,14 @@ def rewrite_rtsp_auth(
 def request_body_length(head: bytes) -> int | None:
     """The body length an RTSP request head declares, or None for a head the bridge will not frame.
 
-    The bridge must find the end of a request where the printer's server finds it, or a body
-    becomes a request the bridge never judged. So it frames only a head no server reads two
-    ways: CRLF line ends only, no folded line, and "content-length" at most once in the whole
-    head, as a header of its own with a value of digits. And only an RTSP request
-    (``<method> <uri> RTSP/1.0``): an HTTP request opens RTSP-over-HTTP tunnelling on a
-    server such as live555, whose requests are Base64. Anything else is refused, not guessed.
+    The bridge frames only a head it reads one way: CRLF line ends only, no folded line, and
+    "content-length" at most once in the whole head, as a header of its own with a value of
+    digits. And only an RTSP request (``<method> <uri> RTSP/1.0``): an HTTP request opens
+    RTSP-over-HTTP tunnelling on a server such as live555. Anything else is refused, not
+    guessed. This keeps the stream as the bridge reads it for a server that reads it the same
+    way; it proves nothing for one that does not (live555 ignores the ``Content-Length`` of a
+    request it cannot parse, review r3). The proof is the word scan in
+    :meth:`CameraBridge._pump_rtsp`.
     """
     bare = head.replace(b"\r\n", b"")
     if b"\r" in bare or b"\n" in bare:
@@ -443,6 +451,12 @@ class CameraBridge:
         self.limiter.admit(source_ip)
         logger.warning("%s camera from %s: a sign-in outside a request head, not passed on", self.name, source_ip)
 
+    def _tunnel(self, source_ip: str) -> None:
+        """An RTSP-over-HTTP tunnel, a way to carry sign-ins the bridge cannot read: counted as a
+        failed sign-in; the caller ends the connection."""
+        self.limiter.admit(source_ip)
+        logger.warning("%s camera from %s: an RTSP-over-HTTP tunnel, not passed on", self.name, source_ip)
+
     async def _pump_rtsp(
         self,
         first: bytes,
@@ -454,11 +468,11 @@ class CameraBridge:
         """Slicer -> printer: RTSP requests (Digest re-signed) and interleaved ``$`` frames as they are.
 
         A sign-in that is not re-signed ends the connection: it is never passed on (see
-        ``rewrite_rtsp_auth``). Neither is one the bridge would not judge: a head that is no RTSP
-        request or that it cannot frame as any server would (``request_body_length``), a ``$``
-        frame with a message end in it, or "authorization" in a body or a ``$`` frame, or running
-        into the next piece -- bytes a server framing the stream otherwise would read as a
-        request of its own.
+        ``rewrite_rtsp_auth``). Neither is one the bridge did not judge, wherever a server starts
+        a request: "authorization" in a body or a ``$`` frame, or running into the next piece,
+        and "x-sessioncookie" anywhere, a tunnel's requests being Base64. Nor, as a first fence,
+        a head that is no RTSP request or that the bridge does not read one way
+        (``request_body_length``), or a ``$`` frame with a message end in it.
         """
         tail = b""  # the last bytes passed on, lower-cased
         try:
@@ -467,14 +481,18 @@ class CameraBridge:
                     header = await reader.readexactly(3)
                     frame = await reader.readexactly(int.from_bytes(header[1:3], "big"))
                     piece = first + header + frame
-                    if _AUTH_WORD in tail + piece.lower():
+                    seen = tail + piece.lower()
+                    if _TUNNEL_WORD in seen:
+                        self._tunnel(source_ip)
+                        return
+                    if _AUTH_WORD in seen:
                         self._unjudged_sign_in(source_ip)
                         return
-                    # Read as text, a frame with no message end runs into the request after it,
-                    # one that starts with "$" and so is none; with one, a request could start
-                    # inside it. Binary RTCP holds CRLF CRLF only by a 1 in 2^32 chance a position.
-                    # A server that also ended a message at a bare LF LF is not covered: RTCP holds
-                    # that about once in 1300 frames, and refusing it would cut the view that often.
+                    # A first fence, not the proof (the words above are): read as text, a frame
+                    # with no message end runs into the request after it. Binary RTCP holds CRLF
+                    # CRLF only by a 1 in 2^32 chance a position. A bare LF LF is not fenced: RTCP
+                    # holds it about once in 1300 frames, and refusing it would cut the view that
+                    # often.
                     if _MESSAGE_END in piece:
                         logger.warning(
                             "%s camera from %s: a frame a server could read as requests, not passed on",
@@ -482,7 +500,7 @@ class CameraBridge:
                             source_ip,
                         )
                         return
-                    tail = (tail + piece.lower())[-_CARRY:]
+                    tail = seen[-_CARRY:]
                     writer.write(piece)
                 else:
                     head = first + await reader.readuntil(b"\r\n\r\n")
@@ -493,9 +511,13 @@ class CameraBridge:
                         )
                         return
                     body = await reader.readexactly(length) if length else b""
+                    if _TUNNEL_WORD in tail + head.lower() + body.lower():
+                        self._tunnel(source_ip)
+                        return
                     # The head's own "authorization" is judged below; a word that runs into it from
                     # the bytes before, or sits in its body, is not.
-                    if _AUTH_WORD in tail + head[:_CARRY].lower() or _AUTH_WORD in body.lower():
+                    lead = tail + head[: len(_AUTH_WORD) - 1].lower()
+                    if _AUTH_WORD in lead or _AUTH_WORD in body.lower():
                         self._unjudged_sign_in(source_ip)
                         return
                     tail = (head + body)[-_CARRY:].lower()

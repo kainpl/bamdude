@@ -472,6 +472,60 @@ async def test_bytes_a_server_could_read_as_requests_of_their_own_never_reach_it
     assert bytes(printer.received) == b""
 
 
+def _frame(payload: bytes, channel: int = 0x00) -> bytes:
+    return b"$" + bytes([channel]) + len(payload).to_bytes(2, "big") + payload
+
+
+_TUNNEL_GET = b"GET /streaming/live/1 HTTP/1.0\r\nx-sessioncookie: c0ffee\r\nAccept: application/x-rtsp-tunnelled\r\n"
+
+
+def _a_tunnel_in_a_body_live555_reads_as_requests(_guess: str) -> bytes:
+    # Way A: live555 cannot parse a head without CSeq, so it ignores its Content-Length, answers
+    # 400 and reads the body as its next request, in every server state.
+    body = _TUNNEL_GET + b"\r\n"
+    return f"SET_PARAMETER {URI} RTSP/1.0\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body
+
+
+def _a_tunnel_where_a_frame_moves_the_message_start(_guess: str) -> bytes:
+    # Way B, before PLAY: live555 joins the first frame with the request after it into one
+    # message, takes the frame's Content-Length as its body (the next frame's header and filler),
+    # and so starts its next message inside the second frame, at the tunnel's head. No frame
+    # holds CRLF CRLF.
+    filler = b"x" * 8
+    first = _frame(b" rtsps://h/ RTSP/1.0\r\nCSeq: 9\r\nContent-Length: " + str(4 + len(filler)).encode() + b"\r\n")
+    judged = f"OPTIONS {URI} RTSP/1.0\r\nCSeq: 10\r\n\r\n".encode()
+    second = _frame(filler + _TUNNEL_GET + b"X-Pad: " + b"a" * 250)
+    return first + judged + second + b"OPTIONS x RTSP/1.0\r\nCSeq: 11\r\n\r\n"
+
+
+def _a_tunnel_header_in_a_request_head(_guess: str) -> bytes:
+    # An RTSP request the bridge frames and judges, carrying the header a tunnel is bound by.
+    return f"DESCRIBE {URI} RTSP/1.0\r\nCSeq: 1\r\nx-sessioncookie: c0ffee\r\n\r\n".encode()
+
+
+@pytest.mark.parametrize(
+    "smuggle",
+    [
+        _a_tunnel_in_a_body_live555_reads_as_requests,
+        _a_tunnel_where_a_frame_moves_the_message_start,
+        _a_tunnel_header_in_a_request_head,
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_tunnel_never_reaches_the_printer_wherever_a_server_starts_a_request(bridge, smuggle):
+    """Where a server cuts the stream into requests is not the bridge's to know: live555 reads a
+    Content-Length only from a request it parses and honours one a ``$`` frame wrote, so a body
+    or part of a frame can open a tunnel there (review r3, finding 1). No tunnel opens without
+    its x-sessioncookie header in plain text, so the bridge never passes that word on, and
+    counts it as a failed sign-in."""
+    camera, printer = bridge
+    reader, writer = await _connect(camera.listen_port)
+    writer.write(smuggle(PRINTER_CODE))
+    await asyncio.wait_for(reader.read(), timeout=5)  # the bridge ends the connection
+    assert b"x-sessioncookie" not in bytes(printer.received).lower()
+    assert len(camera.limiter._recent("127.0.0.1")) == 1
+
+
 @pytest.mark.asyncio
 async def test_a_view_whose_code_goes_is_ended(bridge):
     """Review r2, G07: a renewed or withdrawn code stopped only the next sign-in; the view open
