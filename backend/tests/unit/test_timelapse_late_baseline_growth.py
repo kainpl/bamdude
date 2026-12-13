@@ -222,6 +222,24 @@ async def test_a_size_change_among_several_new_recordings_guesses_nothing():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sizes",
+    [None, {_key("old.avi"): 500}],
+    ids=["start boundary", "late list, no size changed"],
+)
+async def test_without_a_size_change_several_new_recordings_keep_the_plain_rule(sizes):
+    """Only a size change makes the pick refuse to guess (review r2): a start boundary, or a
+    late list in which nothing changed size, takes the first new recording as before."""
+    service = await _scan(
+        [_v("old.avi", 500), _v("first.avi", 4_000), _v("second.avi", 4_000)],
+        {_key("old.avi")},
+        sizes=sizes,
+    )
+    service.attach_timelapse.assert_awaited_once()
+    assert service.attach_timelapse.await_args.args[2] == "first.avi"
+
+
+@pytest.mark.asyncio
 async def test_a_late_list_whose_recordings_did_not_change_attaches_nothing():
     service = await _scan(
         [_v("old.avi", 500)],
