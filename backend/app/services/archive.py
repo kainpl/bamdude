@@ -203,6 +203,45 @@ def _copy_and_fsync(src: Path, dst: Path, chunk_size: int = 1024 * 1024) -> None
     shutil.copystat(src, dst)
 
 
+def thumbnail_beside_shared_file(archive_dir: Path, donor_thumbnail: str | None, data: bytes, ext: str) -> str:
+    """The picture a print names when it reuses another print's on-disk 3MF.
+
+    Every print of one unpatched source shares that source's folder and file
+    (the chain's ``effective_hash`` dedup), but its picture is the plate it
+    printed: a multi-plate container printed plate by plate gives each print its
+    own plate. The donor's picture is named again only when it holds these very
+    bytes (the same plate, or a file with one picture); any other picture is
+    written once beside the shared file, named by its content, so every later
+    print of that plate names the same copy and a rerun writes nothing new.
+
+    ⚠️ Never the donor's path for a different picture: that showed plate 1 on the
+    printer card and in the archive for every later plate of the container
+    (2026-12-13). Returns the path relative to ``settings.base_dir``.
+    """
+    if donor_thumbnail:
+        donor = settings.base_dir / donor_thumbnail  # SEC-PATH-OK: server-owned column
+        try:
+            if donor.is_file() and donor.read_bytes() == data:
+                return donor_thumbnail
+        except OSError:
+            pass  # an unreadable donor picture is no picture to share; write this print's own
+    target = archive_dir / f"thumbnail_{hashlib.sha256(data).hexdigest()[:16]}{ext}"
+    try:
+        current = target.read_bytes() if target.is_file() else None
+    except OSError:
+        current = None
+    if current != data:
+        # Two prints of the same plate may land here at once: each writes its own
+        # temporary file and renames it over the name, so a reader never sees half.
+        staging = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+        try:
+            staging.write_bytes(data)
+            os.replace(staging, target)
+        finally:
+            staging.unlink(missing_ok=True)
+    return str(target.relative_to(settings.base_dir))
+
+
 def resolve_display_stem(filename: str) -> str:
     """Return a clean human-readable stem from a 3MF/gcode filename (#1152).
 
@@ -1094,11 +1133,12 @@ class ArchiveService:
         # path (existing_archive) also has a valid value.
         display_stem = resolve_display_stem(original_filename if original_filename else source_file.name)
 
-        if existing_archive and existing_archive.file_path:
+        shares_file = bool(existing_archive and existing_archive.file_path)
+        if shares_file:
             # Reuse existing file on disk
             dest_file = settings.base_dir / existing_archive.file_path
             archive_dir = dest_file.parent
-            thumbnail_reuse = existing_archive.thumbnail_path
+            donor_thumbnail = existing_archive.thumbnail_path
         else:
             # Create new archive directory and copy file. Belt-and-suspenders
             # uniqueness: timestamp is per-second, so theoretically a same-name
@@ -1166,7 +1206,7 @@ class ArchiveService:
                     pass  # directory not empty — leave untouched
                 return None
 
-            thumbnail_reuse = None
+            donor_thumbnail = None
 
         # Extract plate number from filename (e.g., "plate_5" from "/data/Metadata/plate_5.gcode")
         plate_number = None
@@ -1211,10 +1251,15 @@ class ArchiveService:
         except Exception as _pe:
             logger.debug("archive_print: per-plate parse failed (non-critical): %s", _pe)
 
-        # Save thumbnail if present (reuse existing if file was deduped)
-        thumbnail_path = thumbnail_reuse
+        # Save the printed plate's picture. A deduped file is shared, its picture
+        # only when it is the same plate's (``thumbnail_beside_shared_file``).
+        thumbnail_path = donor_thumbnail
         if "_thumbnail_data" in metadata:
-            if not thumbnail_reuse:
+            if shares_file:
+                thumbnail_path = thumbnail_beside_shared_file(
+                    archive_dir, donor_thumbnail, metadata["_thumbnail_data"], metadata["_thumbnail_ext"]
+                )
+            else:
                 thumb_file = archive_dir / f"thumbnail{metadata['_thumbnail_ext']}"
                 thumb_file.write_bytes(metadata["_thumbnail_data"])
                 thumbnail_path = str(thumb_file.relative_to(settings.base_dir))
@@ -1729,7 +1774,6 @@ class ArchiveService:
                 dest_file = settings.base_dir / existing_archive.file_path
                 if dest_file.is_file():
                     archive_dir = dest_file.parent
-                    thumbnail_reuse = existing_archive.thumbnail_path
                 else:
                     # A stale DB reference is not a reusable donor. Publishing
                     # that path would report a successful recovery while the
@@ -1774,7 +1818,6 @@ class ArchiveService:
                         and not zipfile.is_zipfile(dest_file)
                     ):
                         raise ValueError("copied 3MF is not a valid ZIP")
-                thumbnail_reuse = None
 
             plates_payload = None
             # Per-plate cache populated alongside the rest of the metadata.
@@ -1793,22 +1836,26 @@ class ArchiveService:
                 except Exception as _pe:
                     logger.debug("attach_3mf_to_archive: per-plate parse failed (non-critical): %s", _pe)
 
-            thumbnail_path = None
-            if thumbnail_reuse:
-                # File-share branch: reuse the existing archive's thumbnail
-                # path. It lives in the same shared directory so it's
-                # already on disk and ref-counted via delete_archive's
-                # file_path share check (the dir as a whole is kept while
-                # any row points into it).
-                thumbnail_path = thumbnail_reuse
-                metadata.pop("_thumbnail_data", None)
-                metadata.pop("_thumbnail_ext", None)
-            elif "_thumbnail_data" in metadata:
-                thumb_file = archive_dir / f"thumbnail{metadata['_thumbnail_ext']}"
-                thumb_file.write_bytes(metadata["_thumbnail_data"])
+            thumbnail_data = metadata.pop("_thumbnail_data", None)
+            thumbnail_ext = metadata.pop("_thumbnail_ext", None)
+            if existing_archive is not None:
+                # File-share branch: the picture lives in the same shared
+                # directory, kept while any row points into it (delete_archive's
+                # file_path share check). It is the donor's only when it is the
+                # same plate's (``thumbnail_beside_shared_file``).
+                thumbnail_path = (
+                    thumbnail_beside_shared_file(
+                        archive_dir, existing_archive.thumbnail_path, thumbnail_data, thumbnail_ext
+                    )
+                    if thumbnail_data
+                    else existing_archive.thumbnail_path
+                )
+            elif thumbnail_data:
+                thumb_file = archive_dir / f"thumbnail{thumbnail_ext}"
+                thumb_file.write_bytes(thumbnail_data)
                 thumbnail_path = str(thumb_file.relative_to(settings.base_dir))
-                del metadata["_thumbnail_data"]
-                del metadata["_thumbnail_ext"]
+            else:
+                thumbnail_path = None
 
             # Merge metadata into existing extra_data.  Preserve _print_data
             # (set at fallback creation with the MQTT start payload) and

@@ -155,7 +155,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 - **Adoption identifies the physical execution before download** and repeats no start effects. Vault: `inv-print-memory-follows-observed-run`.
 - **3MF download recovery.** Empty `file_path` is the retry marker; `no_3mf_available` is set only after a failed attempt; `find_archive_for_sd_file` is the one SD-name resolver.
 - **An archive's folder comes from `utils/archive_paths.archive_dir_for` — never from `file_path` by hand.** Photos via `photos_dir_for` / `find_photo`. Vault: `inv-archive-folder-from-one-helper`.
-- **Archive chain-of-custody.** `source_content_hash` (non-NULL on every row) + `content_hash` + `applied_patches`; `effective_hash` is the dedup key.
+- **Archive chain-of-custody.** `source_content_hash` (non-NULL on every row) + `content_hash` + `applied_patches`; `effective_hash` is the dedup key. The file is shared, the picture is the print's plate's (`archive.thumbnail_beside_shared_file`, `test_shared_file_keeps_the_plate_picture.py`).
 - **3MF gcode patcher.** `apply_3mf_transforms` in one open/mutate/write cycle; the on-disk archive stays unpatched; `applied_patches` never infers disk state.
 - **3MF copy is fsync'd** (`_copy_and_fsync`, never `shutil.copy2`).
 - **Plate selection in 3MF parsing walks child metadata** (`<metadata key="index">` inside `<plate>`); always pass the plate.

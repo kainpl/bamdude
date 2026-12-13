@@ -90,8 +90,18 @@ async def test_dispatch_rejects_when_printer_busy_printing():
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_dispatch_enqueues_job_and_broadcasts_state(dispatch_claim_db):
+async def test_dispatch_enqueues_job_and_broadcasts_state(dispatch_claim_db, db_session):
     """Enqueue succeeds and emits websocket queue update."""
+    from backend.app.models.user import User
+
+    # The author must exist: a job whose author is gone may print with no
+    # filament (N52), and this enqueue is judged by its author's scope.
+    author = User(username="tester", role="user", is_active=True)
+    db_session.add(author)
+    await db_session.commit()
+    # The enqueue reads the author through this same session (``dispatch_claim_db``):
+    # its groups are loaded here, as a fresh read in production loads them.
+    await db_session.refresh(author, ["groups"])
     service = BackgroundDispatchService()
 
     with (
@@ -106,7 +116,7 @@ async def test_dispatch_enqueues_job_and_broadcasts_state(dispatch_claim_db):
             printer_id=7,
             printer_name="Printer B",
             options={"plate_id": 2},
-            requested_by_user_id=5,
+            requested_by_user_id=author.id,
             requested_by_username="tester",
         )
 
