@@ -210,6 +210,11 @@ class MQTTRelayService:
         self.set_external_url(settings.get("external_url"))
         self._settings = settings  # Store for smart plug service
 
+        # Panda Breath heaters (upstream #1466) use this broker too and decide on their own
+        # whether to connect: told on every path, before the early return below — turning
+        # them on or off changes nothing the relay's own connection depends on.
+        await self._configure_panda_breath(settings)
+
         if unchanged:
             # Nothing the connection depends on changed (a restore or a reset that
             # wrote the same values): reconnecting would only drop the bridge
@@ -270,6 +275,15 @@ class MQTTRelayService:
             await self._smart_plug_service.configure(settings)
         except Exception as e:
             logger.error("Failed to configure MQTT smart plug service: %s", e)
+
+    @staticmethod
+    async def _configure_panda_breath(settings: dict):
+        try:
+            from backend.app.services.panda_breath import panda_breath_service
+
+            await panda_breath_service.configure(settings)
+        except Exception as e:
+            logger.error("Failed to configure Panda Breath: %s", e)
 
     @property
     def smart_plug_service(self):

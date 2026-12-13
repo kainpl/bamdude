@@ -158,6 +158,8 @@ _MQTT_SETTING_KEYS = {
     "mqtt_tls_verify",
     "mqtt_ha_discovery_enabled",
     "mqtt_ha_discovery_prefix",
+    # Panda Breath heaters follow the same broker (upstream #1466).
+    "panda_breath_enabled",
 }
 
 # Keys that decide *who can reach the instance* rather than how it behaves. The
@@ -479,6 +481,7 @@ _RESTORABLE_SETTING_KEYS = frozenset(
         "mqtt_topic_prefix",
         "mqtt_ha_discovery_enabled",
         "mqtt_ha_discovery_prefix",
+        "panda_breath_enabled",
         "external_url",
         "docker_compose_dir",
         "ha_enabled",

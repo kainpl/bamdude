@@ -46,6 +46,7 @@ export const ADMIN_SETTING_FIELDS = new Set<string>([
   'octoeverywhere_api_key',
   'octoeverywhere_enabled',
   'orcaslicer_api_url',
+  'panda_breath_enabled',
   'prometheus_enabled',
   'prometheus_token',
   'session_max_hours',

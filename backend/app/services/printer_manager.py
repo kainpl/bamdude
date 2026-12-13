@@ -28,6 +28,7 @@ from backend.app.services.bambu_mqtt import (
     airduct_parts_effective,
     get_stage_name,
 )
+from backend.app.services.panda_breath import panda_breath_service
 from backend.app.utils.ams_drying import is_countdown_parked
 from backend.app.utils.ams_humidity import ams_humidity_percent
 from backend.app.utils.fila_switch import extruder_slots_payload, inlet_bindings, switch_ready
@@ -864,6 +865,21 @@ class PrinterManager:
     def get_printer(self, printer_id: int) -> PrinterInfo | None:
         """Get printer info by ID."""
         return self._printer_info.get(printer_id)
+
+    def printer_id_for_serial(self, serial: str) -> int | None:
+        """The printer with this serial number, ignoring case and blanks."""
+        wanted = (serial or "").strip().upper()
+        if not wanted:
+            return None
+        for printer_id, info in list(self._printer_info.items()):
+            if (info.serial_number or "").strip().upper() == wanted:
+                return printer_id
+        return None
+
+    def schedule_status_broadcast(self, printer_id: int) -> None:
+        """Push this printer's status from any thread — a Panda Breath update (upstream #1466)."""
+        if self._loop and self._loop.is_running():
+            self._schedule_async(self._broadcast_status_change(printer_id))
 
     def record_identity_snapshot(self):
         """Server-only immutable publication snapshot; never a wire field."""
@@ -3330,6 +3346,9 @@ def printer_state_to_dict(
         "awaiting_plate_clear": (
             printer_manager.is_awaiting_plate_clear(printer_id) if printer_id is not None else False
         ),
+        # The BIQU Panda Breath bound to this printer (upstream #1466). Always present, None
+        # without one, so a WebSocket merge drops a device that went away.
+        "panda_breath": panda_breath_service.state_for_printer(printer_id),
         # Whether Repeat has a finished row to re-arm — the card draws the
         # button only when this is True. A DB question, so the async callers
         # answer it (``plate_hold.repeat_available``) and hand it in here; the

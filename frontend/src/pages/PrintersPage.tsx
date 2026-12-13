@@ -266,6 +266,7 @@ import { PrinterConditions } from '../components/zigbee/PrinterConditions';
 import { PrinterHASensorRow } from '../components/PrinterHASensorRow';
 import { AirductModal } from '../components/AirductModal';
 import { TemperatureModal } from '../components/TemperatureModal';
+import { PandaBreathTile } from '../components/PandaBreathTile';
 import { MotionModal } from '../components/MotionModal';
 import { invalidateQueueViews } from '../utils/queryInvalidation';
 
@@ -4912,6 +4913,13 @@ const PrinterCard = memo(function PrinterCard({
                       </p>
                     </div>
                   )}
+                  {status.panda_breath && (
+                    <PandaBreathTile
+                      printerId={printer.id}
+                      panda={status.panda_breath}
+                      canControl={hasPermission('printers:control')}
+                    />
+                  )}
                   {/* Setpoints — the readout above is the display, this is the
                       control surface, the same division BambuStudio makes. */}
                   {hasPermission('printers:control') && (
@@ -6899,6 +6907,18 @@ const PrinterCard = memo(function PrinterCard({
             sends nothing to the printer. The live-status body above renders
             nothing without a connection, so the answer gets its own slot. */}
         {printer.is_active !== false && !status?.connected && plateClearButtons}
+
+        {/* The Panda Breath keeps running with the printer off, so its tile
+            stays reachable on the card of a printer that is not connected (upstream #1466). */}
+        {!status?.connected && viewMode === 'expanded' && status?.panda_breath && (
+          <div className="flex items-stretch gap-1.5 mt-3">
+            <PandaBreathTile
+              printerId={printer.id}
+              panda={status.panda_breath}
+              canControl={hasPermission('printers:control')}
+            />
+          </div>
+        )}
 
         {/* Smart Plug Controls - hidden in compact mode */}
         {smartPlug && viewMode === 'expanded' && (

@@ -13954,6 +13954,8 @@ async def _application_lifespan(app: FastAPI):
             "mqtt_ha_discovery_enabled": (await get_setting(db, "mqtt_ha_discovery_enabled") or "false") == "true",
             "mqtt_ha_discovery_prefix": await get_setting(db, "mqtt_ha_discovery_prefix") or "homeassistant",
             "external_url": await get_setting(db, "external_url") or "",
+            # Panda Breath heaters follow the same broker (upstream #1466).
+            "panda_breath_enabled": (await get_setting(db, "panda_breath_enabled") or "false") == "true",
         }
         await mqtt_relay.configure(mqtt_settings)
 
@@ -14698,6 +14700,9 @@ async def _application_lifespan(app: FastAPI):
     await virtual_printer_manager.stop_all()
 
     await mqtt_smart_plug_service.disconnect(timeout=2)
+    from backend.app.services.panda_breath import panda_breath_service
+
+    await panda_breath_service.disconnect(timeout=2)
 
     await mqtt_relay.disconnect(timeout=2)
 

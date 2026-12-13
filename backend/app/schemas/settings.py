@@ -648,6 +648,9 @@ class AppSettings(BaseModel):
         default=False, description="Publish Home Assistant MQTT discovery messages for the printers (upstream #3724)"
     )
     mqtt_ha_discovery_prefix: str = Field(default="homeassistant", description="Home Assistant's MQTT discovery prefix")
+    panda_breath_enabled: bool = Field(
+        default=False, description="Follow BIQU Panda Breath heaters on the MQTT broker above (upstream #1466)"
+    )
 
     # External URL for notifications
     # Where the compose file lives on the host, for the update instructions.
@@ -1183,6 +1186,7 @@ class AppSettingsUpdate(BaseModel):
     mqtt_tls_verify: bool | None = None
     mqtt_ha_discovery_enabled: bool | None = None
     mqtt_ha_discovery_prefix: str | None = None
+    panda_breath_enabled: bool | None = None
     external_url: str | None = None
     docker_compose_dir: str | None = None
     ha_enabled: bool | None = None

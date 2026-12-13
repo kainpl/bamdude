@@ -53,6 +53,8 @@ from backend.app.schemas.printer import (
     MQTTRecordingRequest,
     NozzleInfoResponse,
     NozzleRackSlot,
+    PandaBreathCommand,
+    PandaBreathState,
     PlateAnswerIn,
     PrinterCreate,
     PrinterDiagnosticResult,
@@ -110,6 +112,7 @@ from backend.app.services.camera_credentials import (
 )
 from backend.app.services.cloud_link.service import cloud_link_service
 from backend.app.services.mqtt_recorder import mqtt_recorder
+from backend.app.services.panda_breath import panda_breath_service
 from backend.app.services.plate_answers import FilingRefused, InvalidPlateAssessment, answer_plate_run
 from backend.app.services.plate_hold import (
     PlateOwnerRequeued,
@@ -1849,6 +1852,18 @@ class _JobNames:
         return job_names(row if run_archive_visible(row, run.archive_identity, access, credential_kind) else None)
 
 
+def _panda_breath_state(printer: Printer) -> PandaBreathState | None:
+    """The Panda Breath bound to this printer, for the status response (upstream #1466).
+
+    By the stored serial number, so a printer that is off or not connected
+    still shows the heater, which keeps running without it.
+    """
+    if not panda_breath_service.enabled:
+        return None
+    state = panda_breath_service.state_for_serial(printer.serial_number)
+    return PandaBreathState(**state) if state else None
+
+
 async def _build_printer_status(
     printer: Printer,
     db: AsyncSession,
@@ -1877,6 +1892,8 @@ async def _build_printer_status(
             # home (upstream #2864): the schema default said "clean plate" and
             # hid the one control that releases it on a switched-off printer.
             awaiting_plate_clear=printer_manager.is_awaiting_plate_clear(printer_id),
+            # The heater keeps running with the printer off (upstream #1466).
+            panda_breath=_panda_breath_state(printer),
         )
 
     # Determine cover URL if there's an active print (including paused)
@@ -2100,6 +2117,7 @@ async def _build_printer_status(
         temperature_limits={k: list(v) for k, v in limits_for(printer.model, state).items()},
         ext_has_nozzle=dict(state.ext_has_nozzle),
         supports_chamber_heater=supports_chamber_heater(printer.model),
+        panda_breath=_panda_breath_state(printer),
         axis_at_home=dict(state.axis_at_home),
         is_bed_slinger=is_bed_slinger(printer.model),
         ext_has_filament=dict(state.ext_has_filament),
@@ -4947,6 +4965,41 @@ async def set_chamber_light(
     camera_light.note_operator_switch(printer_id)
 
     return {"success": True, "message": f"Chamber light {'on' if on else 'off'}"}
+
+
+@router.post("/{printer_id}/panda-breath")
+async def send_panda_breath_command(
+    printer_id: int,
+    body: PandaBreathCommand,
+    _=RequirePermission(Permission.PRINTERS_CONTROL),
+    db: AsyncSession = Depends(get_db),
+):
+    """Change one setting of the Panda Breath bound to this printer (upstream #1466).
+
+    The device is found by the printer's serial number, never by an id the
+    caller sends, so a person reaches only the heater of a printer they may
+    control. It answers on the broker without the printer, so the printer need
+    not be connected.
+    """
+    changes = body.model_dump(exclude_none=True)
+    if len(changes) != 1:
+        raise HTTPException(400, "Send exactly one of work_on, mode or target_temp")
+
+    result = await db.execute(select(Printer).where(Printer.id == printer_id))
+    printer = result.scalar_one_or_none()
+    if not printer:
+        raise HTTPException(404, "Printer not found")
+
+    device = panda_breath_service.device_for_serial(printer.serial_number)
+    if not device:
+        raise HTTPException(404, "No Panda Breath is bound to this printer")
+
+    key, value = next(iter(changes.items()))
+    if key == "work_on":
+        value = "ON" if value else "OFF"
+    if not await panda_breath_service.send_command(device.device_id, key, value):
+        raise HTTPException(503, "The MQTT broker is not connected")
+    return {"success": True}
 
 
 @router.post("/{printer_id}/fan-speed")
