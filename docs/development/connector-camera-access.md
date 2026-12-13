@@ -17,8 +17,10 @@ changes, printer replacement, storage-epoch change or an uncertain database.
 Data already handed to HTTP or network buffers cannot be retracted.
 HTTP middleware can also buffer already-issued chunks: each
 `BaseHTTPMiddleware` layer may hold one while a client is stalled.
-Setting `connector_enabled=false` refuses new key streams; existing streams
-continue until their access is revoked, restore closes them or their lease ends.
+The connector switch (`connector_enabled`) does not apply to camera streams:
+a key names no client, so the switch would stop Home Assistant's or any other
+integration's view as well, and no other camera door asks it (upstream has no
+such tie; owner 2026-12-14). A key's own authority ends a stream, as above.
 
 The guard keeps scalar key incarnation/hash/owner and printer incarnation,
 never the raw credential, request or an open session. It uses the connector's

@@ -587,8 +587,8 @@ class AppSettings(BaseModel):
     # Default printer for operations
     default_printer_id: int | None = Field(default=None, description="Default printer ID for uploads, reprints, etc.")
 
-    # Slicer connector (OrcaBamDude): the kill switch stops new submissions, uploads and API-key camera streams;
-    # reading and cancelling what exists stays available. The upload cap never exceeds the measured ceiling.
+    # Slicer connector (OrcaBamDude): the kill switch stops new submissions and uploads; reading and cancelling
+    # what exists stays available. Camera streams by API key are not connector work and do not ask it. The upload cap never exceeds the measured ceiling.
     connector_enabled: bool = Field(default=True, description="Accept new work from the slicer connector")
     connector_max_upload_bytes: int = Field(
         default=100 * 1024 * 1024,

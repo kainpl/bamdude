@@ -123,13 +123,12 @@ async def _enabled(db: AsyncSession) -> bool:
     return (value or "true").strip().lower() != "false"
 
 
-async def refuse_when_disabled(db: AsyncSession) -> None:
-    """The kill switch, for the camera route's API-key streams too."""
-    await _require_enabled(db)
-
-
 async def _require_enabled(db: AsyncSession) -> None:
-    """New work only; reading and cancelling what exists stays available (spec r2 §13 kill switch)."""
+    """New work only; reading and cancelling what exists stays available (spec r2 §13 kill switch).
+
+    Not the camera's: a printer camera's key stream is no connector work, and a key names no client
+    (G06, owner 2026-12-14).
+    """
     if not await _enabled(db):
         raise HTTPException(503, {"error": "connector_disabled", "message": DISABLED})
 
