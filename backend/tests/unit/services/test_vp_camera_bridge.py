@@ -186,7 +186,8 @@ def _as_live555_2018_reads(head: bytes) -> dict[str, str] | None:
 
     Two ``sscanf`` patterns, ``%[^=]="%[^"]"`` and else ``%[^=]=""``, each judged only by how
     many fields it converted; then a jump over the name, the value and three characters. So a
-    bare token counts as an empty quoted value, and reading goes on from inside it.
+    bare token counts as an empty quoted value, and reading goes on from inside it. Once the
+    header is found it never fails: a pair it cannot read ends the reading with what it kept.
     """
     text = head.decode("latin-1")
     at = text.lower().find("authorization: digest ")
@@ -198,8 +199,8 @@ def _as_live555_2018_reads(head: bytes) -> dict[str, str] | None:
     while True:
         end = fields.find("=", p)
         end = len(fields) if end < 0 else end
-        if end == p:  # %[^=] converts nothing: neither pattern matches
-            break
+        if end == p:  # %[^=] converts nothing: neither pattern matches, the loop ends, True
+            return kept
         name, value, q = fields[p:end], "", end + 1
         if end < len(fields) and q < len(fields) and fields[q] == '"':
             close = fields.find('"', q + 1)
