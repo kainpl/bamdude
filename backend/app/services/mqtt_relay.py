@@ -29,6 +29,43 @@ STALE_SCOPES_SETTING = "mqtt_ha_discovery_stale_scopes"
 _STATUS_FIELDS_FROM_STATE = ("door_open", "active_extruder", "tray_now", "ams", "vt_tray", "hms_errors")
 
 
+def carry_stale_scopes_into(path, scopes: set[tuple[str, str]]) -> None:
+    """In a full restore's prepared SQLite copy: add ``scopes`` to the pairs still to sweep.
+
+    A file in a worker thread, before the copy replaces the database or is loaded into
+    PostgreSQL in the restore's one transaction (as ``failure_detection_restore`` does).
+    The pairs are the broker's state, not the backup's: after the restart the relay clears
+    the devices of a discovery the restored settings turn off or move, and keeps those of
+    the pair they use (``configure``).
+    """
+    if not scopes:
+        return
+    import sqlite3
+
+    conn = sqlite3.connect(path)
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (STALE_SCOPES_SETTING,)).fetchone()
+        try:
+            pairs = json.loads(row[0]) if row and row[0] else []
+        except ValueError:
+            pairs = []
+        if not isinstance(pairs, list):
+            pairs = []
+        kept = {
+            (pair[0], pair[1])
+            for pair in pairs
+            if isinstance(pair, list) and len(pair) == 2 and all(isinstance(p, str) for p in pair)
+        }
+        with conn:
+            conn.execute("DELETE FROM settings WHERE key = ?", (STALE_SCOPES_SETTING,))
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?)",
+                (STALE_SCOPES_SETTING, json.dumps(sorted(kept | set(scopes)))),
+            )
+    finally:
+        conn.close()
+
+
 def configure_broker_tls(client: mqtt.Client, *, verify: bool) -> None:
     """TLS for a connection to the operator's own broker (the relay and the MQTT smart plugs).
 
@@ -605,6 +642,11 @@ class MQTTRelayService:
     async def _clear_discovery(self, printer_serial: str | None = None):
         """Remove our discovery configs from the broker, so Home Assistant drops
         the devices: all of them, or one printer's with its AMS units."""
+        await self._publish_clears(self._forget_discovery(printer_serial))
+
+    def _forget_discovery(self, printer_serial: str | None = None) -> list[str]:
+        """Forget our discovery configs, all or one printer's, so nothing announces
+        them again; returns their topics to clear, AMS units before their printer."""
         prefix = self.ha_discovery_prefix
         with self._discovery_lock:
             topics = set(self._discovery_sent) | self._discovery_seen
@@ -626,7 +668,10 @@ class MQTTRelayService:
                 self._discovery_sent.pop(topic, None)
                 self._discovery_seen.discard(topic)
         # AMS units before their printer, so no device is left pointing at one that is gone.
-        pending = [self._publish_clear(topic) for topic in sorted(topics, key=len, reverse=True)]
+        return sorted(topics, key=len, reverse=True)
+
+    async def _publish_clears(self, topics: list[str]):
+        pending = [self._publish_clear(topic) for topic in topics]
         pending = [info for info in pending if info is not None]
         if not pending:
             return
@@ -714,6 +759,27 @@ class MQTTRelayService:
         for topic in gone:
             self._publish_clear(topic)
 
+    def forget_printer(self, printer_serial: str) -> list[str]:
+        """A printer was deleted: forget it and its AMS units, so no reconnect and no
+        Home Assistant restart announces them again. Returns the topics to clear
+        (``clear_forgotten``); synchronous, so it cannot be cut short. Whatever is not
+        cleared then is cleared when it arrives over the next connection's
+        subscription and its printer is not in the database (_on_message).
+        """
+        if not self.ha_discovery_enabled:
+            return []
+        return self._forget_discovery(printer_serial)
+
+    async def clear_forgotten(self, topics: list[str]):
+        """Clear what ``forget_printer`` returned: Home Assistant drops the devices.
+
+        A topic published again meanwhile (a printer added back with the same
+        serial number) is that printer's now and stays.
+        """
+        with self._discovery_lock:
+            topics = [topic for topic in topics if topic not in self._discovery_sent]
+        await self._publish_clears(topics)
+
     async def on_printer_removed(self, printer_serial: str):
         """A printer was deleted: remove it and its AMS units from Home Assistant.
 
@@ -721,9 +787,19 @@ class MQTTRelayService:
         not announce them again; their retained configs are cleared once the
         broker is back, when they arrive over the subscription (_on_message).
         """
-        if not self.ha_discovery_enabled:
-            return
-        await self._clear_discovery(printer_serial)
+        await self.clear_forgotten(self.forget_printer(printer_serial))
+
+    async def scopes_to_carry(self) -> set[tuple[str, str]]:
+        """The pairs a full restore must keep sweeping: those still to sweep (stored and
+        in memory), and the pair in use. The restored database's own row says nothing
+        of what this broker holds: a backup from before discovery was turned on has none.
+        """
+        scopes = await self._load_stale_scopes()
+        with self._discovery_lock:
+            scopes |= self._stale_scopes
+        if self.ha_discovery_enabled:
+            scopes.add((self.ha_discovery_prefix, self.topic_prefix))
+        return scopes
 
     def get_status(self) -> dict:
         """Get current MQTT relay status for API."""

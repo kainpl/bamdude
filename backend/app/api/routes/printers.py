@@ -1255,6 +1255,15 @@ async def _delete_printer(
     from backend.app.services import slot_person_write
 
     slot_person_write.forget_printer(printer_id)
+    # Home Assistant: forgotten now, so no reconnect announces the printer and its AMS units again; their
+    # configs are cleared last (upstream #3724).
+    from backend.app.services.mqtt_relay import mqtt_relay
+
+    try:
+        discovery_topics = mqtt_relay.forget_printer(serial_number)
+    except Exception:
+        discovery_topics = []
+        logger.warning("Could not forget printer %s for Home Assistant discovery", printer_id, exc_info=True)
     # The first await after the commit, so AFTER every synchronous forget above: a printer created with
     # the reused id during this wait keeps what it registers. The stopped broadcaster stays in the
     # registry meanwhile, so that printer's first viewer is chained behind it and never joins it.
@@ -1266,13 +1275,11 @@ async def _delete_printer(
         await virtual_printer_manager.sync_from_db()
     except Exception:
         logger.exception("Failed to sync virtual printers after deleting printer %s", printer_id)
-    # Home Assistant drops the printer and its AMS units (upstream #3724); after the commit, so a deletion
-    # that failed leaves the device in place, and last: it waits for the broker, and a request cancelled
-    # meanwhile leaves the config to the relay's orphan check, never a virtual printer unsynced.
+    # Home Assistant drops the printer and its AMS units; after the commit, so a deletion that failed
+    # leaves the device in place, and last: it waits for the broker. A request cancelled before this
+    # leaves the retained configs to the next connection, which clears them as configs of no printer.
     try:
-        from backend.app.services.mqtt_relay import mqtt_relay
-
-        await mqtt_relay.on_printer_removed(serial_number)
+        await mqtt_relay.clear_forgotten(discovery_topics)
     except Exception:
         logger.warning("Could not remove printer %s from Home Assistant discovery", printer_id, exc_info=True)
     return {"status": "deleted", "archives_deleted": delete_archives}

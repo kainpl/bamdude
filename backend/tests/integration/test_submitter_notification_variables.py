@@ -99,6 +99,23 @@ async def test_no_submitter_leaves_them_empty(created_by_id, db_session):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["completed", "failed", "stopped"])
+async def test_a_completion_without_an_archive_leaves_them_empty(status, db_session):
+    """A print whose start was missed ends with no archive: empty, never the placeholder."""
+    send = AsyncMock()
+    with patch.object(notification_service, "_send_to_providers", send):
+        await notification_service.on_print_complete(
+            1, "X1C", status, {"filename": "part.3mf"}, db_session, archive_data=None
+        )
+    send.assert_awaited_once()
+    variables = send.await_args.kwargs["variables"]
+    assert {k: v for k, v in variables.items() if k.startswith("submitted_by")} == {
+        "submitted_by": "",
+        "submitted_by_email": "",
+    }
+
+
+@pytest.mark.asyncio
 async def test_a_failed_lookup_never_stops_the_notification(db_session):
     user_id = await _user(db_session, "dave", "dave@example.com")
     real_execute = db_session.execute

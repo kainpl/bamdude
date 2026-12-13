@@ -338,8 +338,11 @@ async def _apply_mqtt_runtime(db: AsyncSession, *, smart_plug_only: bool = False
 async def _apply_external_url(db: AsyncSession) -> None:
     from backend.app.services.mqtt_relay import mqtt_relay
 
-    snapshot = await _load_settings(db, effective_env=False)
-    mqtt_relay.set_external_url(snapshot.external_url)
+    # Under the apply lock, read after it is taken: a configure() in flight sets the URL of its
+    # own, older snapshot, and must not land after this one.
+    async with _mqtt_apply_lock:
+        snapshot = await _load_settings(db, effective_env=False)
+        mqtt_relay.set_external_url(snapshot.external_url)
 
 
 def _ldap_credential_scope(config: dict) -> tuple:
@@ -1839,6 +1842,12 @@ async def _restore_backup(
         from backend.app.services.failure_detection_restore import turn_off_in_prepared_copy
 
         await _file_work(turn_off_in_prepared_copy, prepared.path)
+        # The Home Assistant prefixes still to sweep are this broker's state, not the backup's (a
+        # reset keeps them too): the restored copy takes them, with the pair in use now, so after
+        # the restart a restored discovery that is off or elsewhere clears these devices.
+        from backend.app.services.mqtt_relay import carry_stale_scopes_into, mqtt_relay
+
+        await _file_work(carry_stale_scopes_into, prepared.path, await mqtt_relay.scopes_to_carry())
         if is_sqlite():
             from sqlalchemy.ext.asyncio import create_async_engine
 

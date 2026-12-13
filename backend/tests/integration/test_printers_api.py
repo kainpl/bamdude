@@ -603,11 +603,15 @@ class TestPrintersAPI:
         printer = await printer_factory()
         serial = printer.serial_number
 
-        with _orig_patch.object(mqtt_relay, "on_printer_removed", AsyncMock()) as removed:
+        with (
+            _orig_patch.object(mqtt_relay, "forget_printer", MagicMock(return_value=["t"])) as forget,
+            _orig_patch.object(mqtt_relay, "clear_forgotten", AsyncMock()) as clear,
+        ):
             response = await async_client.delete(f"/api/v1/printers/{printer.id}")
 
         assert response.status_code == 200
-        removed.assert_awaited_once_with(serial)
+        forget.assert_called_once_with(serial)
+        clear.assert_awaited_once_with(["t"])
 
     @pytest.mark.asyncio
     @pytest.mark.integration
@@ -624,17 +628,23 @@ class TestPrintersAPI:
         async def synced():
             order.append("virtual printers")
 
-        async def removed(_serial):
-            order.append("home assistant")
+        def forgotten(_serial):
+            order.append("forget")
+            return []
+
+        async def cleared(_topics):
+            order.append("clear")
 
         with (
             _orig_patch.object(virtual_printer_manager, "sync_from_db", synced),
-            _orig_patch.object(mqtt_relay, "on_printer_removed", removed),
+            _orig_patch.object(mqtt_relay, "forget_printer", forgotten),
+            _orig_patch.object(mqtt_relay, "clear_forgotten", cleared),
         ):
             response = await async_client.delete(f"/api/v1/printers/{printer.id}")
 
         assert response.status_code == 200
-        assert order == ["virtual printers", "home assistant"]
+        # Forgotten before the first await, so a request cut short never has it announced again.
+        assert order == ["forget", "virtual printers", "clear"]
 
     @pytest.mark.asyncio
     @pytest.mark.integration

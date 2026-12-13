@@ -566,6 +566,30 @@ class TestSettingsAPI:
 
     @pytest.mark.asyncio
     @pytest.mark.integration
+    async def test_the_external_url_waits_for_a_relay_apply_in_flight(self, db_session):
+        """An apply in flight sets its own, older URL: this one lands after it."""
+        import asyncio
+
+        from backend.app.api.routes import settings as settings_routes
+        from backend.app.models.settings import Settings
+        from backend.app.services.mqtt_relay import mqtt_relay
+
+        db_session.add(Settings(key="external_url", value="http://farm.local:8000"))
+        await db_session.commit()
+        before = mqtt_relay._external_url
+        try:
+            async with settings_routes._mqtt_apply_lock:
+                task = asyncio.create_task(settings_routes._apply_external_url(db_session))
+                await asyncio.sleep(0.05)
+                assert not task.done()
+                mqtt_relay.set_external_url("http://older.local")
+            await task
+            assert mqtt_relay._external_url == "http://farm.local:8000"
+        finally:
+            mqtt_relay._external_url = before
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
     async def test_a_save_that_only_carries_the_external_url_does_not_reconnect_the_relay(
         self, async_client: AsyncClient
     ):

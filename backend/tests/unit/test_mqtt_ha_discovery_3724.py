@@ -7,6 +7,7 @@ when what they describe is gone.
 """
 
 import asyncio
+import inspect
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from backend.app.services import mqtt_ha_discovery as ha_discovery
 from backend.app.services.bambu_mqtt import PrinterState
-from backend.app.services.mqtt_relay import MQTTRelayService
+from backend.app.services.mqtt_relay import STALE_SCOPES_SETTING, MQTTRelayService, carry_stale_scopes_into
 
 PRINTER_TOPIC = "homeassistant/device/bamdude_SERIAL1/config"
 AMS0_TOPIC = "homeassistant/device/bamdude_SERIAL1_ams_0/config"
@@ -361,7 +362,7 @@ class TestResend:
         client.unsubscribe.assert_called_once_with(["homeassistant/device/+/config"])
         assert relay._stale_scopes == set()
 
-    async def test_the_current_prefixes_are_not_released_by_a_sweep(self, relay):
+    async def test_a_sweep_keeps_the_active_subscription_and_releases_the_old_pair(self, relay):
         """Discovery on, an old prefix swept: the active subscription stays."""
         relay._stale_scopes.add(("ha", "bamdude"))
         relay._loop = asyncio.get_running_loop()
@@ -757,6 +758,142 @@ class TestConfigure:
 
         assert configured.ha_discovery_prefix == "homeassistant"
         assert configured.ha_discovery_enabled is True
+
+
+class TestDeletion:
+    """The delete route forgets at once and clears last (r2): a request cut short in between
+    never has the printer announced again."""
+
+    async def test_a_deleted_printer_is_forgotten_before_it_is_cleared(self, relay):
+        await _send(relay, _state([_ams(0)]))
+        relay._publish.reset_mock()
+
+        topics = relay.forget_printer("SERIAL1")
+        relay._resend_discovery()
+
+        relay._publish.assert_not_called()
+        relay._publish_clear.assert_not_called()
+        assert topics == [AMS0_TOPIC, PRINTER_TOPIC]
+
+        await relay.clear_forgotten(topics)
+
+        assert [call.args[0] for call in relay._publish_clear.call_args_list] == [AMS0_TOPIC, PRINTER_TOPIC]
+
+    async def test_a_forgotten_config_left_on_the_broker_is_cleared_on_the_next_connection(self, relay):
+        """The request was cut short before the clear: the orphan check is not skipped."""
+        await _send(relay, _state())
+        relay.forget_printer("SERIAL1")
+        relay._loop = asyncio.get_running_loop()
+        relay._printer_exists = AsyncMock(return_value=False)
+
+        _retained(relay, PRINTER_TOPIC)
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+        assert _cleared(relay) == {PRINTER_TOPIC}
+
+    async def test_a_printer_added_back_before_the_clear_keeps_its_config(self, relay):
+        await _send(relay, _state())
+        topics = relay.forget_printer("SERIAL1")
+        await _send(relay, _state())
+
+        await relay.clear_forgotten(topics)
+
+        relay._publish_clear.assert_not_called()
+        assert PRINTER_TOPIC in relay._discovery_sent
+
+    async def test_nothing_is_forgotten_while_discovery_is_off(self, relay):
+        await _send(relay, _state())
+        relay.ha_discovery_enabled = False
+
+        assert relay.forget_printer("SERIAL1") == []
+        assert PRINTER_TOPIC in relay._discovery_sent
+
+
+class TestFullRestore:
+    """A full restore keeps the pairs still to sweep, and the pair in use (r2): they are
+    this broker's state, and a backup from before discovery has none."""
+
+    def _copy(self, tmp_path, rows: dict[str, str]):
+        import sqlite3
+
+        path = tmp_path / "bamdude.db"
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
+        conn.executemany("INSERT INTO settings (key, value) VALUES (?, ?)", list(rows.items()))
+        conn.commit()
+        conn.close()
+        return path
+
+    def _row(self, path):
+        import sqlite3
+
+        conn = sqlite3.connect(path)
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (STALE_SCOPES_SETTING,)).fetchone()
+        finally:
+            conn.close()
+        return None if row is None else json.loads(row[0])
+
+    async def test_the_pair_in_use_and_those_still_to_sweep_are_carried(self, relay):
+        relay.ha_discovery_prefix = "homeassistant"
+        relay._stale_scopes.add(("ha", "bamdude"))
+        relay._load_stale_scopes = AsyncMock(return_value={("old", "farm")})
+
+        assert await relay.scopes_to_carry() == {("homeassistant", "bamdude"), ("ha", "bamdude"), ("old", "farm")}
+
+    async def test_with_discovery_off_only_the_pairs_still_to_sweep_are_carried(self, relay):
+        relay.ha_discovery_enabled = False
+        relay._load_stale_scopes = AsyncMock(return_value=set())
+
+        assert await relay.scopes_to_carry() == set()
+
+    def test_a_backup_without_the_row_gets_one(self, tmp_path):
+        path = self._copy(tmp_path, {"mqtt_ha_discovery_enabled": "false"})
+
+        carry_stale_scopes_into(path, {("homeassistant", "bamdude")})
+
+        assert self._row(path) == [["homeassistant", "bamdude"]]
+
+    @pytest.mark.parametrize(
+        ("stored", "expected"),
+        [
+            ('[["ha", "bamdude"]]', [["ha", "bamdude"], ["homeassistant", "bamdude"]]),
+            ("not json", [["homeassistant", "bamdude"]]),
+            ('{"ha": 1}', [["homeassistant", "bamdude"]]),
+        ],
+        ids=["joined", "unreadable", "not a list"],
+    )
+    def test_the_backups_row_is_joined_or_replaced(self, tmp_path, stored, expected):
+        path = self._copy(tmp_path, {STALE_SCOPES_SETTING: stored})
+
+        carry_stale_scopes_into(path, {("homeassistant", "bamdude")})
+
+        assert self._row(path) == expected
+
+    def test_nothing_to_carry_leaves_the_copy_alone(self, tmp_path):
+        path = self._copy(tmp_path, {})
+
+        carry_stale_scopes_into(path, set())
+
+        assert self._row(path) is None
+
+    async def test_a_restored_discovery_on_the_same_pair_keeps_its_devices(self):
+        """After the restart: the carried pair in use is dropped by the first configure."""
+        restarted = MQTTRelayService()
+        restarted._load_stale_scopes = AsyncMock(return_value={("homeassistant", "bamdude")})
+        restarted._save_stale_scopes = AsyncMock()
+        restarted._connect = AsyncMock(return_value=True)
+        restarted._configure_smart_plug_service = AsyncMock()
+
+        await restarted.configure(_settings())
+
+        assert restarted._stale_scopes == set()
+
+    def test_the_zip_restore_carries_them(self):
+        from backend.app.api.routes import settings as settings_routes
+
+        assert "carry_stale_scopes_into" in inspect.getsource(settings_routes._restore_backup)
 
 
 class TestExternalUrl:

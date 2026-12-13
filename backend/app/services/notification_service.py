@@ -348,8 +348,8 @@ class NotificationService:
     async def _add_submitter(self, db: AsyncSession, variables: dict, archive_data: dict | None) -> None:
         """Set {submitted_by} / {submitted_by_email} from ``archive_data["created_by_id"]``.
 
-        The person who sent the job. Left unset, so empty in the message, when nobody is known, the
-        account is gone or has no email. The email only while an administrator has turned on
+        The person who sent the job. Empty strings when nobody is known, the account is gone or has
+        no email. The email only while an administrator has turned on
         ``notification_submitter_email_enabled``: whoever may edit templates or providers cannot read
         people's emails, and could otherwise point a webhook at their own server to collect them. A
         failed read is logged and never stops the notification. ``no_autoflush`` for the reason
@@ -2479,6 +2479,8 @@ class NotificationService:
             "filament_grams": "Unknown",
             "reason": "Unknown",
         }
+        # Also with no archive (a print whose start was missed): empty then, never a placeholder.
+        await self._add_submitter(db, variables, archive_data)
 
         if archive_data:
             # {{duration}} on completion / failure / stopped events is the
@@ -2500,7 +2502,6 @@ class NotificationService:
                 variables["reason"] = reason_label(archive_data["failure_reason"])
             if archive_data.get("finish_photo_url"):
                 variables["finish_photo_url"] = archive_data["finish_photo_url"]
-            await self._add_submitter(db, variables, archive_data)
 
             # Build per-slot breakdown string with AMS info when available
             if archive_data.get("usage_results"):
