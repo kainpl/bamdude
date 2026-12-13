@@ -209,6 +209,19 @@ async def test_the_prints_own_video_in_a_late_list_is_attached_once_it_grew():
 
 
 @pytest.mark.asyncio
+async def test_a_size_change_among_several_new_recordings_guesses_nothing():
+    """A changed size may also be the PREVIOUS print's video, still being encoded at the late
+    read (review r1 L3): beside another new recording, with the printer naming neither, the
+    first of them would be a guess — nothing is attached, Scan for timelapse stays."""
+    service = await _scan(
+        [_v("previous.mp4", 9_000), _v("ours.mp4", 4_000)],
+        {_key("previous.mp4")},
+        sizes={_key("previous.mp4"): 3_000},
+    )
+    service.attach_timelapse.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_a_late_list_whose_recordings_did_not_change_attaches_nothing():
     service = await _scan(
         [_v("old.avi", 500)],

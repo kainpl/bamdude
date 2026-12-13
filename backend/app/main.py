@@ -7441,7 +7441,15 @@ async def _scan_for_timelapse_with_retries(
                     len(baseline_names - standing),
                     archive_id,
                 )
-            target = _pick_new_recording(video_files, standing, _last_recording_path(printer))
+            # A recording that only changed size may also be the PREVIOUS print's video, still being
+            # encoded when the late list was read: among several new ones nothing is guessed then —
+            # one new recording, or the one the printer names, is still taken.
+            target = _pick_new_recording(
+                video_files,
+                standing,
+                _last_recording_path(printer),
+                require_unambiguous=standing != baseline_names,
+            )
 
             if target is not None:
                 file_name = target.get("name")

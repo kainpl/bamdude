@@ -43,7 +43,9 @@ Three rules decide whether the scan may attach anything by itself
   can hold the print's own unfinished file: a late record keeps each
   recording's size, and a listed recording whose size is no longer the one
   recorded is this print's (:func:`still_vouched`, upstream #3788). One whose
-  size was not recorded stays old — the safe direction. A start boundary is
+  size was not recorded stays old — the safe direction. A changed size can
+  also be the previous print's video, still being encoded at the late read,
+  so once one counts as new the scan does not guess among several. A start boundary is
   read before the print recorded anything and keeps its plain rule.
 
 ⚠️ **A later capture never destroys a proven one** (:func:`save`). The start
