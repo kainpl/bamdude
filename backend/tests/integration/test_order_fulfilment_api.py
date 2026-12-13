@@ -208,3 +208,70 @@ async def test_the_order_figures_carry_issued_and_held_as_the_lines_sum_them(com
     assert detail["figures"]["issued_units"] == sum(line["issued"] for line in lines) == 4
     assert detail["figures"]["held_units"] == sum(line["held"] for line in lines) == 6
     assert detail["counts"]["issues"] == 1
+    assert detail["figures"]["dispatch"] == {
+        "ordered": 10,
+        "issued": 4,
+        "held": 6,
+        "available": 6,
+        "outstanding": 6,
+        "shortfall": 0,
+    }
+
+
+@pytest.mark.asyncio
+async def test_staged_dispatch_distinguishes_held_from_available(committing_client, db_session, order):
+    line = await db_session.get(ProjectLine, order["line_id"])
+    line.quantity = 15
+    await db_session.commit()
+    url = f"/api/v1/projects/{order['id']}"
+    for issued in (0, 1, 2):
+        if issued:
+            body = {"lines": [{"line_id": line.id, "issue": 1}]}
+            response = await committing_client.post(_url(order), json=body)
+            assert response.status_code == 200, response.text
+        figures = (await committing_client.get(url)).json()["figures"]
+        assert (figures["printed"], figures["remaining"]) == (5, 5)
+        assert figures["dispatch"] == {
+            "ordered": 15,
+            "issued": issued,
+            "held": 2 - issued,
+            "available": 10 - issued,
+            "outstanding": 15 - issued,
+            "shortfall": 5,
+        }
+
+
+@pytest.mark.asyncio
+async def test_stock_orders_and_cancelled_orders_have_no_dispatch_target(committing_client, db_session, order):
+    project = await db_session.get(Project, order["id"])
+    url = f"/api/v1/projects/{project.id}"
+    project.status = "cancelled"
+    await db_session.commit()
+    assert (await committing_client.get(url)).json()["figures"]["dispatch"] is None
+    project.status = "active"
+    project.customer_id = None
+    await db_session.commit()
+    assert (await committing_client.get(url)).json()["figures"]["dispatch"] is None
+
+
+@pytest.mark.asyncio
+async def test_unreceived_purchases_are_not_on_hand(committing_client, db_session, order):
+    bought = Product(name="Fastener")
+    db_session.add(bought)
+    await db_session.flush()
+    part = ProductPart(product_id=bought.id, kind="purchased", name="Nut", name_key="nut", qty_per_unit=1)
+    db_session.add(part)
+    await db_session.flush()
+    line = ProjectLine(project_id=order["id"], product_id=bought.id, quantity=7)
+    db_session.add(line)
+    await db_session.flush()
+    await line_config.seed_line(db_session, line, choices=None, counts=None)
+    await db_session.commit()
+    url = f"/api/v1/projects/{order['id']}"
+    summary = (await committing_client.get(url)).json()["figures"]["dispatch"]
+    assert (summary["available"], summary["shortfall"]) == (10, 7)
+    body = {"lines": [{"line_id": line.id, "receive": 3}]}
+    response = await committing_client.post(_url(order), json=body)
+    assert response.status_code == 200, response.text
+    summary = response.json()["order"]["figures"]["dispatch"]
+    assert (summary["available"], summary["shortfall"]) == (13, 4)

@@ -153,6 +153,21 @@ describe('SettingsPage', () => {
     }
   }, 20_000);
 
+  it('saves the order progress view from General → Appearance', async () => {
+    const saved: Record<string, unknown>[] = [];
+    server.use(http.put('/api/v1/settings/', async ({ request }) => {
+      const body = await request.json() as Record<string, unknown>;
+      saved.push(body);
+      return HttpResponse.json({ ...mockSettings, ...body });
+    }));
+    render(<SettingsPage />);
+    const view = await screen.findByRole('combobox', { name: 'Order progress' });
+    expect(view).toHaveValue('classic');
+    expect(within(view).getAllByRole('option')).toHaveLength(4);
+    await userEvent.selectOptions(view, 'both');
+    await waitFor(() => expect(saved.at(-1)?.order_progress_view).toBe('both'), { timeout: 5000 });
+  });
+
   it('keeps a changed MQTT destination and secret draft out of unrelated preference autosaves', async () => {
     const saved: Record<string, unknown>[] = [];
     const initial = { ...mockSettings, external_url: window.location.origin, mqtt_enabled: true, mqtt_broker: 'old.local',

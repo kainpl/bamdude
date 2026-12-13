@@ -4810,6 +4810,14 @@ export default {
         disabled: 'Disabled'
       }
     },
+    orderProgress: {
+      label: 'Order progress',
+      classic: 'Standard · production',
+      stacked: 'One bar · issued, available and missing',
+      separate: 'Separate bars · production and dispatch',
+      both: 'Both views',
+      help: 'Applies to all users. Customer orders can show what remains to issue after each dispatch. Orders for stock keep the standard view.',
+    },
     appearance: 'Appearance',
     smartPlugs: 'Smart Plugs',
     updates: 'Updates',
@@ -9212,6 +9220,17 @@ export default {
       defective: 'Defective',
       coverage: 'Covered',
       coverageSources: '{{printed}} printed · {{stock}} from stock',
+      dispatch: {
+        title: 'Dispatch',
+        left: 'Left to issue',
+        issued: 'Issued',
+        available: 'Available (est.)',
+        missing: 'Still needed',
+        production: 'Left to produce',
+        held: 'Held for this order: {{held}}',
+        explanation: 'Available includes held units, kits ready to assemble and output eligible for receipt. It may include unchecked prints. Check the actual quantity before issuing.',
+        different: 'Dispatch target: {{count}}. This counts the items on the issue form, including extra parts.',
+      },
       coveragePrinted: '{{printed}} printed',
       printingQueued: 'Printing / queued',
       readyAt: 'Ready ≈',
