@@ -1035,3 +1035,7 @@ class WaitingPrintOut(BaseModel):
     # A calibration print's run (``archive_listing``): the gate is answered «plate clear» only — no
     # defects form, no Repeat, no archive link.
     calibration: bool = False
+    # Nobody has recorded this print's result yet (``archive_outcome.is_unchecked``). Once somebody
+    # has – beside the plate, in Archives, by the bot – the card says «Result recorded» and offers
+    # no counters: a later change goes through the archive.
+    outcome_unchecked: bool = False

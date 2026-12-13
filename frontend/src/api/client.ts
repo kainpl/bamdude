@@ -1977,6 +1977,9 @@ export interface WaitingPrint {
   repeat_order_open?: boolean | null;
   /** A calibration print's run: «plate clear» only — no defects form, no Repeat, no archive link. */
   calibration?: boolean;
+  /** Nobody has recorded this print's result yet. `false` once somebody has – beside the plate,
+   *  in Archives, by the bot. Absent on an older server: read as unchecked. */
+  outcome_unchecked?: boolean;
 }
 
 /** A source a swap declaration is made for. */

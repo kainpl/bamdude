@@ -69,6 +69,40 @@ describe('the plate defects row records the result on its own', () => {
     ]);
   });
 
+  it('once recorded, offers no counters – a later change goes through the archive', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByRole('button', { name: 'No defects' }));
+    expect(await screen.findByTestId('plate-defects-confirmed')).toBeInTheDocument();
+    expect(screen.queryByTestId('plate-defects-toggle')).toBeNull();
+    expect(screen.queryByTestId('plate-defects-fields')).toBeNull();
+  });
+
+  it('reads a result recorded before a reload, or elsewhere, from the print – not from its own memory', async () => {
+    server.use(http.get('/api/v1/printers/5/waiting-print', () => HttpResponse.json({ ...waiting, outcome_unchecked: false })));
+    render(<Harness />);
+    expect(await screen.findByTestId('plate-defects-confirmed')).toHaveTextContent('Result recorded');
+    expect(screen.queryByTestId('plate-defects-confirm')).toBeNull();
+    expect(screen.queryByTestId('plate-defects-toggle')).toBeNull();
+  });
+
+  it('what it recorded belongs to that print: the next print on the plate is asked again', async () => {
+    let current: typeof waiting = waiting;
+    server.use(
+      http.get('/api/v1/printers/5/waiting-print', () => HttpResponse.json(current)),
+      http.post('/api/v1/archives/77/outcome-checked', () => {
+        sent.push({ what: 'checked' });
+        current = { ...waiting, archive_id: 78 };
+        return HttpResponse.json({ id: 77 });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByRole('button', { name: 'No defects' }));
+    expect(await screen.findByRole('button', { name: 'No defects' })).toBeInTheDocument();
+    expect(screen.queryByTestId('plate-defects-confirmed')).toBeNull();
+  });
+
   it('drawn compact in a list row, takes smaller type and fields – and the full name still on hover', async () => {
     const user = userEvent.setup();
     render(<Harness compact />);

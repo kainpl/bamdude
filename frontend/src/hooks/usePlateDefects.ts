@@ -59,7 +59,11 @@ export interface PlateDefects {
    */
   confirm: () => void;
   confirming: boolean;
-  /** The result was recorded here; the row says so instead of asking. */
+  /**
+   * The print's result is recorded – by this row, or anywhere else (the print's own mark, read
+   * from the server, so a reload keeps it). The row says so instead of asking and offers no
+   * counters: a later change goes through the archive.
+   */
   confirmed: boolean;
 }
 
@@ -69,7 +73,9 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
   const { showToast } = useToast();
   const { hasPermission } = useAuth();
   const [open, setOpen] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
+  // The print this row recorded, until the refetch brings the print's own mark: by its id, so
+  // the next print on the plate is asked again while the card stays mounted.
+  const [recordedFor, setRecordedFor] = useState<number | null>(null);
   const [values, setValues] = useState<Record<number, number>>({});
   const [flat, setFlatState] = useState(0);
   const [touched, setTouched] = useState(false);
@@ -90,6 +96,8 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
 
   // A calibration print's run is answered «plate clear» only: no defects form (its row takes none).
   const gradable = !!waiting && !waiting.calibration && waiting.status === 'completed' && waiting.quantity > 0;
+  // `=== false`: an older server sends no mark, and that reads as «not recorded yet».
+  const confirmed = !!waiting && (recordedFor === waiting.archive_id || waiting.outcome_unchecked === false);
   // ⚠️ Branch on whether the print HAS part rows, exactly as `body()` does —
   // never `sum || flat`: zeroing every counter makes the sum 0, and the `||`
   // then fell through to the server-seeded flat count, so the toggle kept
@@ -106,7 +114,8 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
     if (!waiting) return undefined;
     const expected_archive_id = waiting.archive_id;
     const expected_gate_token = waiting.gate_token ?? undefined;
-    if (!touched) return { expected_archive_id, expected_gate_token };
+    // A recorded result hides the counters, and what is hidden does not travel with the answer.
+    if (!touched || confirmed) return { expected_archive_id, expected_gate_token };
     return waiting.parts.length > 0
       ? {
           expected_archive_id,
@@ -160,9 +169,8 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
   };
 
   const record = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (id: number) => {
       if (!waiting) return;
-      const id = waiting.archive_id;
       if (!touched) {
         await api.markArchiveOutcomeChecked(id);
         return;
@@ -178,12 +186,12 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
         await api.updateArchive(id, { defective_count: flat });
       }
     },
-    onSuccess: () => {
-      setConfirmed(true);
+    onSuccess: (_result, id) => {
+      setRecordedFor(id);
       setTouched(false);
       setOpen(false);
       queryClient.invalidateQueries({ queryKey: ['waiting-print', printerId] });
-      if (waiting) queryClient.invalidateQueries({ queryKey: ['archive', waiting.archive_id] });
+      queryClient.invalidateQueries({ queryKey: ['archive', id] });
       queryClient.invalidateQueries({ queryKey: ['archives'] });
       queryClient.invalidateQueries({ queryKey: ['archiveStats'] });
       queryClient.invalidateQueries({ queryKey: ['archiveAggregate'] });
@@ -192,7 +200,7 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
     onError: (err: Error) => showToast(err.message, 'error'),
   });
   const confirm = () => {
-    if (!record.isPending) record.mutate();
+    if (waiting && !record.isPending) record.mutate(waiting.archive_id);
   };
 
   return {

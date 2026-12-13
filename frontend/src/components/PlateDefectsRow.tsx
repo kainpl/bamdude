@@ -13,6 +13,20 @@ export function PlateDefectsRow({ defects, className = '', compact = false }: { 
   const { t } = useTranslation();
   const { waiting } = defects;
   if (!waiting || !defects.gradable) return null;
+  // The result is recorded – here, in Archives or by the bot: the row only says so. A later
+  // change goes through the archive, not through counters beside the plate.
+  if (defects.confirmed) {
+    return (
+      <div className={className}>
+        <div className="flex items-center">
+          <span className="ml-auto inline-flex items-center gap-1 text-xs text-bambu-green" data-testid="plate-defects-confirmed">
+            <Check className="w-3.5 h-3.5" />
+            {t('queue.defects.confirmed')}
+          </span>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={className}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -29,12 +43,7 @@ export function PlateDefectsRow({ defects, className = '', compact = false }: { 
             : t('queue.defects.toggle')}
         </button>
         {/* The result, recorded now — the bot's «No defects» / «Defects…»; the plate still waits for its answer. */}
-        {defects.confirmed ? (
-          <span className="ml-auto inline-flex items-center gap-1 text-xs text-bambu-green" data-testid="plate-defects-confirmed">
-            <Check className="w-3.5 h-3.5" />
-            {t('queue.defects.confirmed')}
-          </span>
-        ) : defects.canConfirm && (
+        {defects.canConfirm && (
           <button
             type="button"
             onClick={defects.confirm}

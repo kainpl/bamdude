@@ -118,6 +118,21 @@ async def test_the_waiting_print_is_readable_with_its_parts(async_client, printe
 
 
 @pytest.mark.asyncio
+async def test_the_waiting_print_says_whether_its_result_is_recorded(async_client, printer_factory, db_session):
+    """«No defects» beside the plate holds after a reload: the card reads the print's mark, not its own memory."""
+    printer = await printer_factory()
+    archive, _row = await _finished_on(db_session, printer, {"lid": 2})
+    url = f"/api/v1/printers/{printer.id}/waiting-print"
+
+    assert (await async_client.get(url)).json()["outcome_unchecked"] is True
+
+    marked = await async_client.post(f"/api/v1/archives/{archive.id}/outcome-checked")
+    assert marked.status_code == 200, marked.text
+
+    assert (await async_client.get(url)).json()["outcome_unchecked"] is False
+
+
+@pytest.mark.asyncio
 async def test_nothing_waiting_is_a_404(async_client, printer_factory):
     printer = await printer_factory()
     resp = await async_client.get(f"/api/v1/printers/{printer.id}/waiting-print")
