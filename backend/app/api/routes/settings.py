@@ -335,6 +335,13 @@ async def _apply_mqtt_runtime(db: AsyncSession, *, smart_plug_only: bool = False
             await mqtt_relay.configure(mqtt_settings)
 
 
+async def _apply_external_url(db: AsyncSession) -> None:
+    from backend.app.services.mqtt_relay import mqtt_relay
+
+    snapshot = await _load_settings(db, effective_env=False)
+    mqtt_relay.set_external_url(snapshot.external_url)
+
+
 def _ldap_credential_scope(config: dict) -> tuple:
     from ldap3.core.exceptions import LDAPException
 
@@ -833,8 +840,6 @@ async def _update_settings(settings_update: AppSettingsUpdate, db: AsyncSession,
         "mqtt_tls_verify",
         "mqtt_ha_discovery_enabled",
         "mqtt_ha_discovery_prefix",
-        # The link on the Home Assistant device.
-        "external_url",
     }
     mqtt_updated = bool(mqtt_keys & set(update_data.keys()))
 
@@ -955,6 +960,13 @@ async def _update_settings(settings_update: AppSettingsUpdate, db: AsyncSession,
             await _apply_mqtt_runtime(db)
         except Exception:
             pass  # Don't fail the settings update if MQTT reconfiguration fails
+    elif "external_url" in update_data:
+        # The settings page sends the External URL with every save. To the relay it is only the
+        # link on the Home Assistant devices (upstream #3724), taken without reconnecting.
+        try:
+            await _apply_external_url(db)
+        except Exception:
+            logger.warning("Could not hand the External URL to the MQTT relay", exc_info=True)
 
     # Return updated settings
     return await get_settings(db)
@@ -1061,8 +1073,12 @@ async def _reset_settings(db: AsyncSession, change) -> None:
     # The price goes back to its default with its row: a change like any other, recorded before
     # the row is deleted (the history is not a setting and survives the reset).
     await energy_price.note_setting_write(db, None, "manual")
+    from backend.app.services.mqtt_relay import STALE_SCOPES_SETTING
+
     for setting in result.scalars().all():
-        if not private_setting(setting.key):
+        # The Home Assistant prefixes still to sweep are the broker's state, not a preference: a
+        # reset that dropped them would leave those devices in Home Assistant after a restart.
+        if not private_setting(setting.key) and setting.key != STALE_SCOPES_SETTING:
             await db.delete(setting)
 
     await db.commit()

@@ -580,7 +580,7 @@ export function NetworkPage() {
                           placeholder="homeassistant"
                           className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
                         />
-                        {mqttPrefixWildcard || mqttPrefixConflict ? (
+                        {mqttDiscoveryInvalid ? (
                           <p role="alert" className="text-xs text-red-400 mt-1">
                             {t(mqttPrefixWildcard ? 'settings.haDiscovery.prefixWildcard' : 'settings.haDiscovery.prefixConflict')}
                           </p>

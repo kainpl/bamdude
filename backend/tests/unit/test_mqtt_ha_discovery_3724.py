@@ -6,6 +6,7 @@ again when Home Assistant or the broker connection comes back, and cleared
 when what they describe is gone.
 """
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -275,10 +276,26 @@ class TestResend:
         assert subscribed == ["homeassistant/device/+/config", "homeassistant/status"]
         assert _configs(relay) == sent
 
-    async def test_a_connect_without_discovery_only_sweeps_for_a_while(self, relay):
-        """Configs left from before discovery was turned off are cleared, then
-        the relay stops receiving other integrations' configs."""
+    async def test_a_connect_without_discovery_subscribes_to_nothing_of_home_assistants(self, relay):
+        """An installation that never turned discovery on neither reads nor
+        clears other integrations' configs, and meets no broker ACL for them."""
         relay.ha_discovery_enabled = False
+        client = MagicMock()
+        relay.client = client
+
+        with patch("backend.app.services.mqtt_relay.threading.Timer") as timer:
+            relay._on_connect(client, None, {}, 0)
+
+        client.subscribe.assert_not_called()
+        timer.assert_not_called()
+
+    async def test_a_prefix_given_up_is_swept_for_a_while_then_released(self, relay):
+        """Configs left from before discovery was turned off are cleared, then
+        the relay stops receiving other integrations' configs and forgets the pair."""
+        relay.ha_discovery_enabled = False
+        relay._stale_scopes.add(("homeassistant", "bamdude"))
+        relay._loop = asyncio.get_running_loop()
+        relay._save_stale_scopes = AsyncMock()
         client = MagicMock()
         relay.client = client
 
@@ -290,7 +307,49 @@ class TestResend:
         delay, end_sweep = timer.call_args.args
         assert delay == relay.SWEEP_SECONDS
         end_sweep(*timer.call_args.kwargs["args"])
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
         client.unsubscribe.assert_called_once_with(["homeassistant/device/+/config"])
+        assert relay._stale_scopes == set()
+        relay._save_stale_scopes.assert_awaited_once()
+
+    @pytest.mark.parametrize("interruption", ["disconnected", "reconnected"])
+    async def test_a_sweep_cut_short_keeps_its_prefixes(self, relay, interruption):
+        """A retained config may not have arrived yet: the next connect sweeps again."""
+        relay.ha_discovery_enabled = False
+        relay._stale_scopes.add(("homeassistant", "bamdude"))
+        relay._loop = asyncio.get_running_loop()
+        relay._save_stale_scopes = AsyncMock()
+        client = MagicMock()
+        relay.client = client
+
+        with patch("backend.app.services.mqtt_relay.threading.Timer") as timer:
+            relay._on_connect(client, None, {}, 0)
+        if interruption == "disconnected":
+            relay.connected = False
+        else:
+            relay._connects += 1
+        timer.call_args.args[1](*timer.call_args.kwargs["args"])
+        await asyncio.sleep(0)
+
+        assert relay._stale_scopes == {("homeassistant", "bamdude")}
+        relay._save_stale_scopes.assert_not_called()
+
+    async def test_the_current_prefixes_are_not_released_by_a_sweep(self, relay):
+        """Discovery on, an old prefix swept: the active subscription stays."""
+        relay._stale_scopes.add(("ha", "bamdude"))
+        relay._loop = asyncio.get_running_loop()
+        relay._save_stale_scopes = AsyncMock()
+        client = MagicMock()
+        relay.client = client
+
+        with patch("backend.app.services.mqtt_relay.threading.Timer") as timer:
+            relay._on_connect(client, None, {}, 0)
+        timer.call_args.args[1](*timer.call_args.kwargs["args"])
+
+        client.unsubscribe.assert_called_once_with(["ha/device/+/config"])
+        assert relay._stale_scopes == set()
 
     async def test_the_birth_message_is_ignored_with_discovery_off(self, relay):
         await _send(relay, _state())
@@ -479,12 +538,21 @@ class TestBrokerOutage:
         run.assert_not_called()
 
     async def test_a_config_left_after_turning_discovery_off_is_cleared(self, relay):
-        """Turned off while the broker was down, or before a restart."""
+        """Turned off while the broker was down, or before a restart: the pair was kept to sweep."""
         relay.ha_discovery_enabled = False
+        relay._stale_scopes.add(("homeassistant", "bamdude"))
 
         _retained(relay, PRINTER_TOPIC)
 
         assert _cleared(relay) == {PRINTER_TOPIC}
+
+    async def test_a_config_under_our_prefixes_is_left_alone_when_discovery_was_never_given_up(self, relay):
+        """Another BamDude on the broker with the same topic prefix keeps its devices."""
+        relay.ha_discovery_enabled = False
+
+        _retained(relay, PRINTER_TOPIC)
+
+        relay._publish_clear.assert_not_called()
 
     async def test_another_instances_config_is_left_alone_with_discovery_off(self, relay):
         relay.ha_discovery_enabled = False
@@ -617,11 +685,64 @@ class TestConfigure:
 
         assert configured.ha_discovery_enabled is False
 
+    async def test_unchanged_settings_keep_the_connection(self, configured):
+        """A restore or a reset that wrote the same values: no offline flap in Home Assistant."""
+        await configured.configure(_settings())
+        configured.client = MagicMock()
+        configured.disconnect = AsyncMock()
+        configured._connect.reset_mock()
+        configured._configure_smart_plug_service.reset_mock()
+
+        assert await configured.configure(_settings()) is True
+
+        configured.disconnect.assert_not_called()
+        configured._connect.assert_not_called()
+        configured._configure_smart_plug_service.assert_not_called()
+
+    async def test_the_external_url_is_taken_without_reconnecting(self, configured):
+        await configured.configure(_settings(external_url="http://old.local"))
+        configured.client = MagicMock()
+        configured.disconnect = AsyncMock()
+        configured._connect.reset_mock()
+
+        await configured.configure(_settings(external_url=" http://farm.local:8000 "))
+
+        configured._connect.assert_not_called()
+        assert configured._external_url == "http://farm.local:8000"
+
+    @pytest.mark.parametrize(
+        ("change", "connected"),
+        [({"mqtt_broker": "other.local"}, True), ({}, False)],
+        ids=["changed broker", "connection lost"],
+    )
+    async def test_a_changed_connection_or_a_lost_one_reconnects(self, configured, change, connected):
+        await configured.configure(_settings())
+        configured.client = MagicMock()
+        configured.connected = connected
+        configured.disconnect = AsyncMock()
+        configured._connect.reset_mock()
+
+        await configured.configure(_settings(**change))
+
+        configured.disconnect.assert_awaited_once()
+        configured._connect.assert_awaited_once()
+
     async def test_a_blank_discovery_prefix_falls_back_to_the_default(self, configured):
         await configured.configure(_settings(mqtt_ha_discovery_prefix="  "))
 
         assert configured.ha_discovery_prefix == "homeassistant"
         assert configured.ha_discovery_enabled is True
+
+
+class TestExternalUrl:
+    async def test_a_new_link_is_published_with_the_next_status(self, relay):
+        await _send(relay, _state())
+        relay._publish.reset_mock()
+
+        relay.set_external_url("http://farm.local:8000")
+        await _send(relay, _state())
+
+        assert _configs(relay)[PRINTER_TOPIC]["device"]["configuration_url"] == "http://farm.local:8000"
 
 
 class TestTopics:

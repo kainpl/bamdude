@@ -611,6 +611,33 @@ class TestPrintersAPI:
 
     @pytest.mark.asyncio
     @pytest.mark.integration
+    async def test_delete_printer_syncs_the_virtual_printers_before_waiting_on_home_assistant(
+        self, async_client: AsyncClient, printer_factory
+    ):
+        """The Home Assistant clear waits for the broker: it comes last (upstream #3724)."""
+        from backend.app.services.mqtt_relay import mqtt_relay
+        from backend.app.services.virtual_printer import virtual_printer_manager
+
+        printer = await printer_factory()
+        order: list[str] = []
+
+        async def synced():
+            order.append("virtual printers")
+
+        async def removed(_serial):
+            order.append("home assistant")
+
+        with (
+            _orig_patch.object(virtual_printer_manager, "sync_from_db", synced),
+            _orig_patch.object(mqtt_relay, "on_printer_removed", removed),
+        ):
+            response = await async_client.delete(f"/api/v1/printers/{printer.id}")
+
+        assert response.status_code == 200
+        assert order == ["virtual printers", "home assistant"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
     async def test_a_rename_reaches_the_name_the_status_callbacks_publish(
         self, async_client: AsyncClient, printer_factory
     ):

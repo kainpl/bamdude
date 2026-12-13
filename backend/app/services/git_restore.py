@@ -520,7 +520,14 @@ _RESTORABLE_SETTING_KEYS = frozenset(
 )
 
 _RESTORE_AUTH_POLICY_KEYS = frozenset(
-    {"session_max_hours", "telegram_registration_open", "connector_enabled", "connector_max_upload_bytes"}
+    {
+        "session_max_hours",
+        "telegram_registration_open",
+        "connector_enabled",
+        "connector_max_upload_bytes",
+        # An administrator's consent to put people's emails into notifications: a restore never gives it.
+        "notification_submitter_email_enabled",
+    }
 )
 _RESTORE_RUNTIME_KEYS = frozenset({"secret_actions", "ha_url_from_env", "ha_token_from_env", "ha_env_managed"})
 _FROZEN_DESTINATION_KEYS = frozenset(

@@ -120,6 +120,14 @@ describe('Settings – Home Assistant discovery (upstream #3724)', () => {
     expect(within(card).getByRole('button', { name: 'Save connection' })).toBeDisabled();
   }, 20_000);
 
+  it('raises no prefix warning while MQTT is off, since nothing is kept back', async () => {
+    serve({ mqtt_enabled: false, mqtt_password_configured: true, mqtt_ha_discovery_enabled: true, mqtt_ha_discovery_prefix: 'bamdude' });
+    const card = await openMqttCard();
+
+    expect(within(card).getByLabelText('Discovery prefix')).toHaveValue('bamdude');
+    expect(within(card).queryByRole('alert')).not.toBeInTheDocument();
+  }, 20_000);
+
   it('shows no warning for different prefixes', async () => {
     serve({ mqtt_ha_discovery_enabled: true });
     const card = await openMqttCard();

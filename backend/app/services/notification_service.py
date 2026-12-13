@@ -355,6 +355,10 @@ class NotificationService:
         failed read is logged and never stops the notification. ``no_autoflush`` for the reason
         ``_get_template`` gives.
         """
+        # Empty unless filled below: a Home Assistant Data object keeps a placeholder with no
+        # variable as written, so a known-empty value must still be a variable.
+        variables["submitted_by"] = ""
+        variables["submitted_by_email"] = ""
         user_id = archive_data.get("created_by_id") if archive_data else None
         if user_id is None:
             return

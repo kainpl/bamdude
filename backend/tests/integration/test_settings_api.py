@@ -564,6 +564,29 @@ class TestSettingsAPI:
         assert given["mqtt_ha_discovery_prefix"] == "ha"
         assert given["external_url"] == "http://farm.local:8000"
 
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_a_save_that_only_carries_the_external_url_does_not_reconnect_the_relay(
+        self, async_client: AsyncClient
+    ):
+        """The page sends the External URL with every autosave: the relay takes it as the device link."""
+        from unittest.mock import AsyncMock, patch
+
+        from backend.app.services.mqtt_relay import mqtt_relay
+
+        before = mqtt_relay._external_url
+        try:
+            with patch.object(mqtt_relay, "configure", AsyncMock(return_value=True)) as configure:
+                response = await async_client.put(
+                    "/api/v1/settings/", json={"external_url": "http://farm.local:8000", "currency": "EUR"}
+                )
+
+            assert response.status_code == 200
+            configure.assert_not_called()
+            assert mqtt_relay._external_url == "http://farm.local:8000"
+        finally:
+            mqtt_relay._external_url = before
+
     # ========================================================================
     # Camera settings tests
     # ========================================================================

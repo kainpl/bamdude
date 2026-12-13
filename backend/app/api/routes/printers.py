@@ -1259,14 +1259,6 @@ async def _delete_printer(
     # the reused id during this wait keeps what it registers. The stopped broadcaster stays in the
     # registry meanwhile, so that printer's first viewer is chained behind it and never joins it.
     await _retire_camera_stream(printer_id)
-    # Home Assistant drops the printer and its AMS units (upstream #3724); after the commit, so a deletion
-    # that failed leaves the device in place.
-    try:
-        from backend.app.services.mqtt_relay import mqtt_relay
-
-        await mqtt_relay.on_printer_removed(serial_number)
-    except Exception:
-        logger.warning("Could not remove printer %s from Home Assistant discovery", printer_id, exc_info=True)
     from backend.app.services.virtual_printer import virtual_printer_manager
 
     virtual_printer_manager.mark_target_config_pending(printer_id)
@@ -1274,6 +1266,15 @@ async def _delete_printer(
         await virtual_printer_manager.sync_from_db()
     except Exception:
         logger.exception("Failed to sync virtual printers after deleting printer %s", printer_id)
+    # Home Assistant drops the printer and its AMS units (upstream #3724); after the commit, so a deletion
+    # that failed leaves the device in place, and last: it waits for the broker, and a request cancelled
+    # meanwhile leaves the config to the relay's orphan check, never a virtual printer unsynced.
+    try:
+        from backend.app.services.mqtt_relay import mqtt_relay
+
+        await mqtt_relay.on_printer_removed(serial_number)
+    except Exception:
+        logger.warning("Could not remove printer %s from Home Assistant discovery", printer_id, exc_info=True)
     return {"status": "deleted", "archives_deleted": delete_archives}
 
 

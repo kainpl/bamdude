@@ -74,7 +74,10 @@ async def test_the_email_stays_empty_unless_an_admin_turned_it_on(enabled, db_se
         await _email_setting(db_session, enabled)
     user_id = await _user(db_session, "carol", "carol@example.com")
 
-    assert await _variables("print_complete", db_session, user_id) == {"submitted_by": "carol"}
+    assert await _variables("print_complete", db_session, user_id) == {
+        "submitted_by": "carol",
+        "submitted_by_email": "",
+    }
 
 
 @pytest.mark.asyncio
@@ -82,13 +85,17 @@ async def test_a_submitter_without_an_email(db_session):
     await _email_setting(db_session, True)
     user_id = await _user(db_session, "bob", None)
 
-    assert await _variables("print_complete", db_session, user_id) == {"submitted_by": "bob"}
+    assert await _variables("print_complete", db_session, user_id) == {"submitted_by": "bob", "submitted_by_email": ""}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("created_by_id", [None, 9999], ids=["nobody", "user-gone"])
 async def test_no_submitter_leaves_them_empty(created_by_id, db_session):
-    assert await _variables("print_complete", db_session, created_by_id) == {}
+    """Empty, not missing: a Home Assistant Data object keeps a placeholder with no variable as written."""
+    assert await _variables("print_complete", db_session, created_by_id) == {
+        "submitted_by": "",
+        "submitted_by_email": "",
+    }
 
 
 @pytest.mark.asyncio
@@ -102,7 +109,10 @@ async def test_a_failed_lookup_never_stops_the_notification(db_session):
         return await real_execute(statement, *args, **kwargs)
 
     with patch.object(db_session, "execute", failing_user_read):
-        assert await _variables("print_complete", db_session, user_id) == {}
+        assert await _variables("print_complete", db_session, user_id) == {
+            "submitted_by": "",
+            "submitted_by_email": "",
+        }
 
 
 @pytest.mark.parametrize("event", ["print_start", "print_complete", "print_failed", "print_stopped"])
@@ -119,3 +129,17 @@ def test_a_git_restore_never_grants_the_consent():
     from backend.app.services.git_restore import _RESTORABLE_SETTING_KEYS
 
     assert "notification_submitter_email_enabled" not in _RESTORABLE_SETTING_KEYS
+
+
+@pytest.mark.asyncio
+async def test_a_git_restore_reports_the_consent_as_an_administrators_setting(db_session):
+    """Skipped as an authentication setting to set in its editor, not as an unknown key."""
+    from backend.app.services.git_restore import GitRestoreService, _CategoryTally
+
+    tally = _CategoryTally()
+    await GitRestoreService()._restore_settings(
+        db_session, {"settings": {"notification_submitter_email_enabled": "true"}}, True, tally
+    )
+
+    assert {note["code"] for note in tally.notes} == {"settingsAuthSkipped"}
+    assert tally.restored == 0

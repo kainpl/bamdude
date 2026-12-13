@@ -84,7 +84,12 @@ class MQTTRelayService:
         self.ha_discovery_enabled = False
         self.ha_discovery_prefix = ha_discovery.DEFAULT_DISCOVERY_PREFIX
         self._external_url = ""
-        # Guards the three below: the paho thread reads and writes them too.
+        # What the last configure() applied: the same settings again leave the connection alone.
+        self._applied: tuple | None = None
+        # Counts successful connects: a sweep releases its prefixes only when its
+        # connection lasted the whole sweep.
+        self._connects = 0
+        # Guards the four below: the paho thread reads and writes them too.
         self._discovery_lock = threading.Lock()
         self._discovery_sent: dict[str, dict] = {}  # discovery topic -> the config published on it
         # Our retained configs as the broker holds them, which is what is left
@@ -93,8 +98,9 @@ class MQTTRelayService:
         self._discovery_signatures: dict[str, tuple] = {}  # printer serial -> what its configs were built from
         # (discovery prefix, topic prefix) pairs whose configs must go: published
         # under prefixes that are no longer in use, possibly while the broker was
-        # unreachable. Swept on every connect, and kept in the settings table so
-        # a restart before the broker is back does not forget them.
+        # unreachable. Swept on the next connect and released once a sweep has run
+        # its course; kept in the settings table so a restart before the broker is
+        # back does not forget them.
         self._stale_scopes: set[tuple[str, str]] = set()
         self._stale_scopes_loaded = False
 
@@ -121,27 +127,55 @@ class MQTTRelayService:
         # What Home Assistant was told so far is wrong from here on: clear it
         # over the connection that is still up, before the prefixes change.
         if not self._stale_scopes_loaded:
-            self._stale_scopes |= await self._load_stale_scopes()
+            loaded = await self._load_stale_scopes()
+            with self._discovery_lock:
+                self._stale_scopes |= loaded
             self._stale_scopes_loaded = True
-        stale_before = set(self._stale_scopes)
+        with self._discovery_lock:
+            stale_before = set(self._stale_scopes)
         old_scope = (self.ha_discovery_prefix, self.topic_prefix)
         if self.ha_discovery_enabled and (not discovery_enabled or (discovery_prefix, topic_prefix) != old_scope):
             await self._clear_discovery()
             # The clear above reaches nothing while the broker is down: sweep
             # the old prefixes once it is back.
-            self._stale_scopes.add(old_scope)
+            with self._discovery_lock:
+                self._stale_scopes.add(old_scope)
         # Back to prefixes used before: what is there now is ours to keep.
         if discovery_enabled:
-            self._stale_scopes.discard((discovery_prefix, topic_prefix))
-        if self._stale_scopes != stale_before:
+            with self._discovery_lock:
+                self._stale_scopes.discard((discovery_prefix, topic_prefix))
+        with self._discovery_lock:
+            scopes_changed = self._stale_scopes != stale_before
+        if scopes_changed:
             await self._save_stale_scopes()
+
+        applied = (
+            enabled,
+            settings.get("mqtt_broker", ""),
+            settings.get("mqtt_port", 1883),
+            settings.get("mqtt_username", ""),
+            settings.get("mqtt_password", ""),
+            topic_prefix,
+            bool(settings.get("mqtt_use_tls", False)),
+            bool(settings.get("mqtt_tls_verify", False)),
+            discovery_enabled,
+            discovery_prefix,
+        )
+        unchanged = applied == self._applied and self.client is not None and self.connected
+        self._applied = applied
 
         self._loop = asyncio.get_running_loop()
         self.enabled = enabled
         self.ha_discovery_enabled = discovery_enabled
         self.ha_discovery_prefix = discovery_prefix
-        self._external_url = (settings.get("external_url") or "").strip()
+        self.set_external_url(settings.get("external_url"))
         self._settings = settings  # Store for smart plug service
+
+        if unchanged:
+            # Nothing the connection depends on changed (a restore or a reset that
+            # wrote the same values): reconnecting would only drop the bridge
+            # offline, flap every Home Assistant entity and lose what is in flight.
+            return True
 
         if not self.enabled:
             await self.disconnect()
@@ -177,6 +211,14 @@ class MQTTRelayService:
         await self._configure_smart_plug_service(settings)
 
         return result
+
+    def set_external_url(self, url: str | None):
+        """The link on the Home Assistant devices (upstream #3724): taken without reconnecting.
+
+        It only goes into the discovery configs, whose signature includes it, so each
+        printer's next status publishes them again with the new link.
+        """
+        self._external_url = (url or "").strip()
 
     async def _configure_smart_plug_service(self, settings: dict):
         """Configure the MQTT smart plug service with the same broker settings."""
@@ -270,6 +312,7 @@ class MQTTRelayService:
         rc = reason_code if isinstance(reason_code, int) else reason_code.value
         if rc == 0:
             self.connected = True
+            self._connects += 1
             logger.info("MQTT relay connected successfully")
             # Publish online status
             self._publish_status("online")
@@ -360,22 +403,27 @@ class MQTTRelayService:
     SWEEP_SECONDS = 10.0
 
     def _sweep_scopes(self) -> set[tuple[str, str]]:
-        """The (discovery prefix, topic prefix) pairs whose configs of ours must go."""
-        scopes = set(self._stale_scopes)
-        if not self.ha_discovery_enabled:
-            # Turned off, possibly while the broker was down or before a restart.
-            scopes.add((self.ha_discovery_prefix, self.topic_prefix))
-        return scopes
+        """The (discovery prefix, topic prefix) pairs whose configs of ours must go.
+
+        Only prefixes given up here (``configure``): an installation that never
+        turned discovery on subscribes to nothing of Home Assistant's, so it
+        neither touches another installation's devices nor meets a broker ACL
+        that refuses the subscription.
+        """
+        with self._discovery_lock:
+            return set(self._stale_scopes)
 
     def _subscribe_discovery(self, client: mqtt.Client):
         """Subscribe to what discovery reads, and to the configs to sweep.
 
-        A prefix that is only swept is unsubscribed again after a while: with
+        The retained configs come with the subscription. After a while the
+        sweep is over: a prefix that was only swept is unsubscribed again (with
         discovery off there is no reason to keep receiving every device config
-        other integrations keep on the broker.
+        other integrations keep on the broker), and the swept pairs are released.
         """
+        stale = self._sweep_scopes()
         active = {self.ha_discovery_prefix} if self.ha_discovery_enabled else set()
-        sweep_only = {prefix for prefix, _ in self._sweep_scopes()} - active
+        sweep_only = {prefix for prefix, _ in stale} - active
         topics = [(f"{prefix}/device/+/config", 1) for prefix in sorted(active | sweep_only)]
         if self.ha_discovery_enabled:
             topics.append((f"{self.ha_discovery_prefix}/status", 1))
@@ -386,16 +434,16 @@ class MQTTRelayService:
         except Exception as e:
             logger.debug("MQTT discovery subscribe error: %s", e)
             return
-        if sweep_only:
+        if stale:
             timer = threading.Timer(
                 self.SWEEP_SECONDS,
                 self._end_sweep,
-                args=(client, [f"{prefix}/device/+/config" for prefix in sorted(sweep_only)]),
+                args=(client, self._connects, [f"{prefix}/device/+/config" for prefix in sorted(sweep_only)], stale),
             )
             timer.daemon = True
             timer.start()
 
-    def _end_sweep(self, client: mqtt.Client, topics: list[str]):
+    def _end_sweep(self, client: mqtt.Client, connects: int, topics: list[str], swept: set[tuple[str, str]]):
         if client is not self.client:
             return
         active = f"{self.ha_discovery_prefix}/device/+/config" if self.ha_discovery_enabled else None
@@ -405,6 +453,20 @@ class MQTTRelayService:
                 client.unsubscribe(topics)
         except Exception as e:
             logger.debug("MQTT discovery unsubscribe error: %s", e)
+        # Every retained config of ours under these pairs came with the
+        # subscription and was cleared: they are done. Not when the connection
+        # dropped meanwhile: the next connect sweeps them again.
+        if not self.connected or connects != self._connects:
+            return
+        with self._discovery_lock:
+            remaining = self._stale_scopes - swept
+            released = remaining != self._stale_scopes
+            self._stale_scopes = remaining
+        if released and self._loop is not None and not self._loop.is_closed():
+            try:
+                asyncio.run_coroutine_threadsafe(self._save_stale_scopes(), self._loop)
+            except RuntimeError as e:
+                logger.debug("Could not store the swept Home Assistant discovery prefixes: %s", e)
 
     def _on_message(self, client: mqtt.Client, userdata: Any, message: mqtt.MQTTMessage):
         """Home Assistant's birth message, and retained discovery configs of ours."""
@@ -489,8 +551,10 @@ class MQTTRelayService:
             from backend.app.core.db_dialect import upsert_setting
             from backend.app.models.settings import Settings
 
+            with self._discovery_lock:
+                value = json.dumps(sorted(self._stale_scopes))
             async with database.async_session() as db:
-                await upsert_setting(db, Settings, STALE_SCOPES_SETTING, json.dumps(sorted(self._stale_scopes)))
+                await upsert_setting(db, Settings, STALE_SCOPES_SETTING, value)
                 await db.commit()
         except Exception as e:
             logger.debug("Could not store the stale Home Assistant discovery prefixes: %s", e)
