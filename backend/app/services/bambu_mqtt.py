@@ -14,6 +14,7 @@ import math
 import os
 import re
 import ssl
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -3088,6 +3089,10 @@ class BambuMQTTClient:
         # ``connection_watchdog`` when a session rebuild fails; None means the
         # attempt has not failed (yet), never "we did not look".
         self._last_connect_error: str | None = None
+        # paho retries a lost connection on its own and told nobody when an attempt failed, so a
+        # printer that never came back left no trace in the log (upstream #3946). Counted per
+        # outage: the first failure is logged with its error, the count when the link comes back.
+        self._connect_failures: int = 0
         # ``param`` from that same command: ``Metadata/plate_N.gcode``, i.e. the
         # plate. For a print BamDude did not send this is the only sighting of
         # it before the 3MF has been fetched and read.
@@ -3505,9 +3510,46 @@ class BambuMQTTClient:
             except Exception:
                 pass
 
+    def network_thread_alive(self) -> bool:
+        """Is paho's network thread still running for the current client?
+
+        That thread is what reconnects after a drop. Once it has ended nothing reconnects this
+        client again, whether or not the printer answers, so ``connection_watchdog`` rebuilds such a
+        client even for a printer that is switched off (upstream #3946). paho clears ``_thread``
+        when the thread ends.
+        """
+        thread = getattr(self._client, "_thread", None) if self._client is not None else None
+        return thread is not None and thread.is_alive()
+
+    def _on_connect_fail(self, client, userdata):
+        """paho could not reopen the connection and retries after its backoff (upstream #3946).
+
+        paho calls this inside its ``except OSError`` around the attempt, so the error is still the
+        one being handled. Logged once per outage, at INFO: a printer that is switched off fails
+        every attempt until it is switched on. Kept as ``_last_connect_error``, which the watchdog
+        names when it rebuilds the session.
+        """
+        if client is not self._client:
+            return  # a retired client's last attempt is not this connection's
+        error = sys.exc_info()[1]
+        reason = f"{type(error).__name__}: {error}" if error is not None else "no error reported"
+        self._last_connect_error = reason
+        self._connect_failures += 1
+        if self._connect_failures == 1:
+            logger.info(
+                "[%s] MQTT reconnect attempt failed, retrying until the printer answers: %s",
+                self.serial_number,
+                reason,
+            )
+
     @_routing_locked
     def _on_connect(self, client, userdata, flags, rc, properties=None):
         if rc == 0:
+            if self._connect_failures:
+                logger.info(
+                    "[%s] MQTT reconnected after %d failed attempt(s)", self.serial_number, self._connect_failures
+                )
+            self._connect_failures = 0
             previous_fts = self.state.fila_switch.installed or self.state.fila_switch.authoritative
             self.state.connection_generation = next(_connection_generations)
             self.state.feed_telemetry = FeedTelemetry()
@@ -10196,6 +10238,7 @@ class BambuMQTTClient:
         self._client.on_disconnect = self._on_disconnect
         self._client.on_subscribe = self._on_subscribe
         self._client.on_message = self._on_message
+        self._client.on_connect_fail = self._on_connect_fail
 
         # TLS setup - Bambu uses self-signed certs
         ssl_context = ssl.create_default_context()

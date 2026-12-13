@@ -29,7 +29,7 @@ _RETIRE_SLOW_SECONDS = 5.0
 
 # The callbacks BamDude's three paho users (printers, relay, smart plugs) set
 # between them. Everything else paho offers stays None because nobody assigns it.
-_CALLBACKS = ("on_connect", "on_disconnect", "on_subscribe", "on_message")
+_CALLBACKS = ("on_connect", "on_disconnect", "on_subscribe", "on_message", "on_connect_fail")
 
 
 def discard_queued_publishes(client) -> int:

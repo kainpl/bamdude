@@ -15,6 +15,7 @@ clients and spam the log once a minute for every machine.
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -42,8 +43,10 @@ def _client(*, connected: bool, silent_for: float | None):
 @pytest.fixture(autouse=True)
 def _clear_cooldowns():
     cw._last_rebuild.clear()
+    cw._port_closed_noted.clear()
     yield
     cw._last_rebuild.clear()
+    cw._port_closed_noted.clear()
 
 
 @pytest.mark.asyncio
@@ -227,3 +230,113 @@ async def test_last_message_age_takes_priority_over_connect_attempt(monkeypatch,
         probe.assert_awaited_once()
     else:
         probe.assert_not_awaited()
+
+
+# -- upstream #3946: a stopped network thread, the once-per-outage note, a stray cancel --------
+
+
+def _paho_stopped(client):
+    client.network_thread_alive = lambda: False
+    return client
+
+
+@pytest.mark.asyncio
+class TestAStoppedNetworkThread:
+    """paho's network thread is what retries; once it has ended nothing reconnects the client."""
+
+    async def test_is_rebuilt_while_the_port_is_silent_and_without_a_probe(self) -> None:
+        client = _paho_stopped(_client(connected=False, silent_for=600))
+        with patch.object(cw, "check_port", AsyncMock(return_value=False)) as probe:
+            assert await cw.should_rebuild(_printer(), client) is True
+        probe.assert_not_awaited()
+
+    async def test_still_waits_out_the_grace_and_the_cooldown(self) -> None:
+        import time
+
+        with patch.object(cw, "check_port", AsyncMock(return_value=False)):
+            young = _paho_stopped(_client(connected=False, silent_for=120))
+            assert await cw.should_rebuild(_printer(), young) is False
+            cw._last_rebuild[1] = time.time()
+            old = _paho_stopped(_client(connected=False, silent_for=600))
+            assert await cw.should_rebuild(_printer(), old) is False
+
+    async def test_a_client_that_cannot_say_is_taken_as_retrying(self) -> None:
+        """The old rule for a client without ``network_thread_alive``: the port decides."""
+        with patch.object(cw, "check_port", AsyncMock(return_value=False)) as probe:
+            assert await cw.should_rebuild(_printer(), _client(connected=False, silent_for=600)) is False
+        probe.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+class TestAClosedPortIsSaidOncePerOutage:
+    async def test_said_once_however_many_sweeps(self, caplog) -> None:
+        caplog.set_level("INFO", logger=cw.__name__)
+        client = _client(connected=False, silent_for=600)
+        with patch.object(cw, "check_port", AsyncMock(return_value=False)):
+            for _ in range(3):
+                assert await cw.should_rebuild(_printer(), client) is False
+        notes = [r for r in caplog.records if "leaving the reconnect to paho" in r.getMessage()]
+        assert len(notes) == 1
+        assert notes[0].levelname == "INFO"
+        assert 1 in cw._port_closed_noted
+
+    async def test_a_reconnect_ends_the_outage(self) -> None:
+        cw._port_closed_noted.add(1)
+        await TestTheSweep()._run([_printer(1)], {1: _client(connected=True, silent_for=1)})
+        assert 1 not in cw._port_closed_noted
+
+    async def test_a_rebuild_ends_the_outage(self) -> None:
+        cw._port_closed_noted.add(1)
+        count, _ = await TestTheSweep()._run([_printer(1)], {1: _client(connected=False, silent_for=600)})
+        assert count == 1
+        assert 1 not in cw._port_closed_noted
+
+    async def test_the_sweep_says_why_a_stopped_thread_is_rebuilt(self, caplog) -> None:
+        caplog.set_level("WARNING", logger=cw.__name__)
+        client = _paho_stopped(_client(connected=False, silent_for=600))
+        client._last_connect_error = "ConnectionRefusedError: [Errno 111] refused"
+        count, _ = await TestTheSweep()._run([_printer(1)], {1: client}, port_open=False)
+        assert count == 1
+        text = " ".join(r.getMessage() for r in caplog.records)
+        assert "network thread has stopped" in text
+        assert "ConnectionRefusedError" in text
+
+    async def test_stopping_the_watchdog_forgets_the_notes(self) -> None:
+        cw._port_closed_noted.add(7)
+        await cw.stop_connection_watchdog()
+        assert not cw._port_closed_noted
+
+
+@pytest.mark.asyncio
+class TestOnlyItsOwnCancelEndsTheLoop:
+    async def test_a_stray_cancel_inside_a_sweep_does_not_end_it(self, monkeypatch) -> None:
+        sweeps = 0
+        survived = asyncio.Event()
+
+        async def _sweep():
+            nonlocal sweeps
+            sweeps += 1
+            if sweeps == 1:
+                raise asyncio.CancelledError  # raised by something awaited inside, not by a cancel of the task
+            survived.set()
+            return 0
+
+        monkeypatch.setattr(cw, "SWEEP_INTERVAL_SECONDS", 0)
+        monkeypatch.setattr(cw, "sweep_once", _sweep)
+        task = asyncio.create_task(cw._run())
+        try:
+            await asyncio.wait_for(survived.wait(), timeout=5)
+            assert not task.done()
+        finally:
+            task.cancel()
+            await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=5)
+        assert task.done()
+        assert sweeps >= 2
+
+    async def test_its_own_cancel_ends_it(self, monkeypatch) -> None:
+        monkeypatch.setattr(cw, "SWEEP_INTERVAL_SECONDS", 3600)
+        task = asyncio.create_task(cw._run())
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=5)
+        assert task.done()

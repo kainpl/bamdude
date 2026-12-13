@@ -24,6 +24,7 @@ LEFT_BEHIND = [
     ("backend.app.services.print_scheduler", "scheduler._auto_dry_above"),
     ("backend.app.services.filament_low", "_announced"),
     ("backend.app.services.connection_watchdog", "_last_rebuild"),
+    ("backend.app.services.connection_watchdog", "_port_closed_noted"),
     ("backend.app.services.auto_queue_scheduler", "auto_queue_scheduler._wake_cooldowns"),
     ("backend.app.services.auto_queue_scheduler", "auto_queue_scheduler._confirmed_wakes"),
     ("backend.app.api.routes.printers", "_cover_cache"),
