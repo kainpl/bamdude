@@ -64,8 +64,9 @@ async def run_reprint(
     doubles: dict | None = None,
     cache_files: list[str] | None = None,
     free_after_refusal: bool = False,
+    from_library: bool = False,
 ) -> dict:
-    """Run ``_run_reprint_archive`` for one 'failed' source archive with the hardware mocked.
+    """Run a reprint or the original library file through the dispatcher with hardware mocked.
 
     Shared with ``test_archive_sourced_dispatch_uses_row_link``: the source may be filed under
     one order and the job (the claim row the route wrote) under another."""
@@ -103,7 +104,7 @@ async def run_reprint(
     # library_file_id is inherited by the new archive.
     lib = LibraryFile(
         filename="source.3mf",
-        file_path="library/files/source.3mf",
+        file_path=rel_3mf if from_library else "library/files/source.3mf",
         file_type="3mf",
         file_size=1,
         file_hash=file_hash,
@@ -179,10 +180,11 @@ async def run_reprint(
     queue = PrinterQueue(printer_id=printer_id)
     db_session.add(queue)
     await db_session.flush()
-    routing, plate = await prepare_routing(db_session, printer_id=printer_id, archive_id=source_id, filament_scope=None)
+    source_ref = {"library_file_id": lib_id} if from_library else {"archive_id": source_id}
+    routing, plate = await prepare_routing(db_session, printer_id=printer_id, filament_scope=None, **source_ref)
     claim = PrintQueueItem(
         queue_id=queue.id,
-        archive_id=source_id,
+        **source_ref,
         status="printing",
         started_at=datetime.now(),
         filament_routing=routing,
@@ -197,8 +199,8 @@ async def run_reprint(
     job = PrintDispatchJob(
         id=1,
         queue_item_id=claim.id,
-        kind="reprint_archive",
-        source_id=source_id,
+        kind="print_library_file" if from_library else "reprint_archive",
+        source_id=lib_id if from_library else source_id,
         source_name="source.3mf",
         printer_id=printer_id,
         printer_name=printer_name,
@@ -281,7 +283,10 @@ async def run_reprint(
         patch("backend.app.main.register_expected_print", side_effect=_capture_register),
         patch("backend.app.main.register_swap_config"),
     ):
-        await service._run_reprint_archive(job)
+        if from_library:
+            await service._run_print_library_file(job)
+        else:
+            await service._run_reprint_archive(job)
 
     # Restore the global session factory so subsequent test cleanup is clean.
     monkeypatch.setattr("backend.app.services.background_dispatch.async_session", global_session_factory)
