@@ -418,7 +418,7 @@ class TestClear:
     async def test_a_deleted_printer_is_cleared_with_its_ams(self, relay):
         await _send(relay, _state([_ams(0)]))
 
-        await relay.on_printer_removed("SERIAL1")
+        await relay.clear_forgotten(relay.forget_printer("SERIAL1"))
 
         assert _cleared(relay) == {PRINTER_TOPIC, AMS0_TOPIC}
         assert relay._discovery_sent == {}
@@ -428,21 +428,21 @@ class TestClear:
         relay._last_printer_status.clear()
         await relay.on_printer_status(2, _state(), "Other", "SERIAL10", printer_model="A1")
 
-        await relay.on_printer_removed("SERIAL1")
+        await relay.clear_forgotten(relay.forget_printer("SERIAL1"))
 
         assert _cleared(relay) == {PRINTER_TOPIC, AMS0_TOPIC}
         assert list(relay._discovery_sent) == ["homeassistant/device/bamdude_SERIAL10/config"]
 
     async def test_a_printer_deleted_before_it_reported_is_still_cleared(self, relay):
         # Its config is on the broker from before a restart.
-        await relay.on_printer_removed("SERIAL1")
+        await relay.clear_forgotten(relay.forget_printer("SERIAL1"))
 
         assert _cleared(relay) == {PRINTER_TOPIC}
 
     async def test_deleting_a_printer_clears_nothing_while_discovery_is_off(self, relay):
         relay.ha_discovery_enabled = False
 
-        await relay.on_printer_removed("SERIAL1")
+        await relay.clear_forgotten(relay.forget_printer("SERIAL1"))
 
         relay._publish_clear.assert_not_called()
 
@@ -506,7 +506,7 @@ class TestBrokerOutage:
         relay.connected = False
         relay._publish_clear.return_value = None
 
-        await relay.on_printer_removed("SERIAL1")
+        await relay.clear_forgotten(relay.forget_printer("SERIAL1"))
         relay.connected = True
         relay._publish.reset_mock()
         relay._on_connect(MagicMock(), None, {}, 0)

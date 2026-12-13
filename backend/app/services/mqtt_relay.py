@@ -780,15 +780,6 @@ class MQTTRelayService:
             topics = [topic for topic in topics if topic not in self._discovery_sent]
         await self._publish_clears(topics)
 
-    async def on_printer_removed(self, printer_serial: str):
-        """A printer was deleted: remove it and its AMS units from Home Assistant.
-
-        With the broker unreachable this only forgets them, so a reconnect does
-        not announce them again; their retained configs are cleared once the
-        broker is back, when they arrive over the subscription (_on_message).
-        """
-        await self.clear_forgotten(self.forget_printer(printer_serial))
-
     async def scopes_to_carry(self) -> set[tuple[str, str]]:
         """The pairs a full restore must keep sweeping: those still to sweep (stored and
         in memory), and the pair in use. The restored database's own row says nothing
