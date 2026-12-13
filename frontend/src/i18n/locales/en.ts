@@ -13477,12 +13477,8 @@ export default {
     },
     mode: {
       title: 'Mode',
-      archive: 'Archive',
-      archiveDesc: 'Archive files immediately',
-      review: 'Review',
-      reviewDesc: 'Review before archiving',
       queue: 'Queue',
-      queueDesc: 'Archive and add to queue',
+      queueDesc: 'Save to File Manager and add to the queue',
       autoQueue: 'Auto Queue',
       autoQueueDesc: 'Drop into the auto-queue router (matches model + filaments)',
       fileManager: 'File Manager',
@@ -13526,8 +13522,8 @@ export default {
     howItWorks: {
       title: 'How it works',
       step1: 'On the same LAN, virtual printers appear in your slicer (Bambu Studio / OrcaSlicer) automatically via discovery. From other networks, add them manually by IP address and access code.',
-      step2: 'In Archive, Review, Queue, and File Manager modes, use the "Send" button in your slicer to upload 3MF files to BamDude. The slicer will show "Print success" - the file is stored, not printed.',
-      step3: 'In Proxy mode, the virtual printer relays all traffic to a real printer - prints start immediately as if connected directly.'
+      step2: 'In File Manager and Queue modes, use the "Send" button in your slicer to upload 3MF files to BamDude. The slicer shows "Print success" once the file is saved to File Manager; in Queue mode it is also added to the print queue.',
+      step3: 'In Proxy mode, the virtual printer relays all traffic to a real printer – prints start immediately as if connected directly.'
     },
     status: {
       title: 'Status Details',

@@ -325,7 +325,7 @@ export function VirtualPrinterCard({ printer, models, modelSerialPrefixes = {}, 
   const isStopping = printer.status?.runtime_state === 'stopping';
   // For status badge: collapse auto_queue → queue (UI shows them as one mode + toggle).
   const displayMode: DisplayMode = localMode === 'auto_queue' ? 'print_queue' : (localMode as DisplayMode);
-  const modeLabel = t(`virtualPrinter.mode.${MODE_LABELS[displayMode] || 'archive'}`);
+  const modeLabel = t(`virtualPrinter.mode.${MODE_LABELS[displayMode] || 'fileManager'}`);
   const targetPrinter = printers?.find(p => p.id === localTargetPrinterId);
   const targetPrinterName = targetPrinter?.name;
   // The non-proxy bridge forwards the slicer's auth bytes to the real printer,
