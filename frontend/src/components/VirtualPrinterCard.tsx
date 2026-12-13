@@ -39,14 +39,35 @@ const DISPLAY_MODES: readonly DisplayMode[] = ['print_queue', 'file_manager', 'p
 interface VirtualPrinterCardProps {
   printer: VirtualPrinterConfig;
   models: Record<string, string>;
+  // Serial family per model code, shown for codes that share a display name (H2C: O1C / O1C2).
+  modelSerialPrefixes?: Record<string, string>;
+  // Collapsed by default: with several virtual printers the page stays a list.
+  defaultExpanded?: boolean;
 }
 
-export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps) {
+/** Whether the codes called ``name`` are told apart by their serial (H2C: O1C 094, O1C2 31B). */
+function serialTellsApart(models: Record<string, string>, prefixes: Record<string, string>, name: string | undefined): boolean {
+  if (!name) return false;
+  const families = new Set<string | undefined>(Object.entries(models).filter(([, n]) => n === name).map(([code]) => prefixes[code]));
+  return families.size > 1 && !families.has(undefined);
+}
+
+/** The model code for a printer's display name, by its serial when several codes share the name. */
+function modelCodeFor(models: Record<string, string>, prefixes: Record<string, string>, name: string, serial: string | undefined): string | undefined {
+  const codes = Object.entries(models).filter(([, n]) => n === name).map(([code]) => code);
+  if (serial && codes.length > 1) {
+    const bySerial = codes.find((code) => prefixes[code] && serial.toUpperCase().startsWith(prefixes[code]));
+    if (bySerial) return bySerial;
+  }
+  return codes[0];
+}
+
+export function VirtualPrinterCard({ printer, models, modelSerialPrefixes = {}, defaultExpanded = false }: VirtualPrinterCardProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [localEnabled, setLocalEnabled] = useState(printer.enabled);
   const [localName, setLocalName] = useState(printer.name);
   const [localAccessCode, setLocalAccessCode] = useState('');
@@ -272,7 +293,7 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
     // Inherit VP model from the picked printer when it differs (so the
     // Printer Model dropdown can stay in sync without a second click).
     if (picked?.model && modelCompatibility(models[localModel], effectiveModel(picked.id, picked.model), modelMatrix?.models) !== 'compatible') {
-      const matchingCode = Object.entries(models).find(([, displayName]) => displayName === picked.model)?.[0];
+      const matchingCode = modelCodeFor(models, modelSerialPrefixes, picked.model, picked.serial_number);
       if (matchingCode && matchingCode !== localModel) {
         setLocalModel(matchingCode);
         updateMutation.mutate({ target_printer_id: printerId, model: matchingCode }, rebindOpts);
@@ -329,7 +350,12 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
           className="px-4 py-3 flex items-center gap-3 cursor-pointer select-none"
           onClick={() => setExpanded(!expanded)}
         >
-          <button className="text-bambu-gray flex-shrink-0">
+          <button
+            type="button"
+            className="text-bambu-gray flex-shrink-0"
+            aria-expanded={expanded}
+            aria-label={expanded ? t('common.collapse') : t('common.expand')}
+          >
             {expanded
               ? <ChevronDown className="w-4 h-4" />
               : <ChevronRight className="w-4 h-4" />
@@ -660,9 +686,18 @@ export function VirtualPrinterCard({ printer, models }: VirtualPrinterCardProps)
                   disabled={pendingAction === 'model'}
                 >
                   {Object.entries(models).map(([code, name]) => (
-                    <option key={code} value={code}>{name} ({code})</option>
+                    <option key={code} value={code}>
+                      {serialTellsApart(models, modelSerialPrefixes, name)
+                        ? t('virtualPrinter.model.optionSerial', { name, code, prefix: modelSerialPrefixes[code] })
+                        : `${name} (${code})`}
+                    </option>
                   ))}
                 </Select>
+                {serialTellsApart(models, modelSerialPrefixes, models[localModel]) && (
+                  <p className="text-xs text-bambu-gray mt-1" data-testid="vp-model-same-name-hint">
+                    {t('virtualPrinter.model.sameNameHint', { menu: t('printers.printerInformation') })}
+                  </p>
+                )}
               </div>
             )}
 
