@@ -8,7 +8,9 @@ that writes the upload, before every command the bridge would pass on, and for t
 
 from __future__ import annotations
 
+import asyncio
 import json
+import ssl
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -447,11 +449,148 @@ class TestTheBridge:
     async def test_the_virtual_printers_own_code_is_passed_on_as_before(self):
         authorize = AsyncMock(return_value=False)
         server, bridge, writer = _server(authorize)
+        server._own_code_connections.add(writer)
 
         await server._handle_publish(0x30, _publish("stop"), writer, "slicer")
 
         bridge.forward_to_printer.assert_called_once()
         authorize.assert_not_awaited()
+
+    async def test_a_connection_signed_in_with_neither_code_is_refused(self):
+        """Review r2, G07: a connection the recheck took back was read as one signed in with the
+        virtual printer's own code, so the commands it still held reached the printer unasked."""
+        authorize = AsyncMock(return_value=True)
+        server, bridge, writer = _server(authorize)
+        on_print = AsyncMock()
+        server.on_print_command = on_print
+
+        await server._handle_publish(0x30, _publish("stop"), writer, "slicer")
+        await server._handle_publish(0x30, _publish("project_file"), writer, "slicer")
+
+        bridge.forward_to_printer.assert_not_called()
+        on_print.assert_not_called()
+        writer.write.assert_not_called()
+        authorize.assert_not_awaited()
+
+    async def test_a_command_withdrawn_while_it_is_asked_is_not_passed_on(self):
+        """The recheck may take the session back while a command waits for ``authorize_control``."""
+        server, bridge, writer = _server(None)
+        sender = SimpleNamespace(user_id=7)
+        server._connection_users[writer] = sender
+
+        async def authorize(asked):
+            server._connection_users.pop(writer, None)  # the recheck, meanwhile
+            return True
+
+        server.authorize_control = authorize
+
+        await server._handle_publish(0x30, _publish("stop"), writer, "slicer")
+
+        bridge.forward_to_printer.assert_not_called()
+
+    async def test_commands_still_held_when_the_session_is_closed_never_reach_the_printer(self, tmp_path, monkeypatch):
+        """Review r2, G07, over TLS: a person without control floods the session, renews the code;
+        the recheck closes the session and nothing it still held is passed on."""
+        from backend.app.services.virtual_printer import mqtt_server
+        from backend.app.services.virtual_printer.certificate import CertificateService
+        from backend.app.services.virtual_printer.sign_in_limit import SignInLimiter
+
+        monkeypatch.setattr(mqtt_server, "SENDER_RECHECK_SECONDS", 1.0)
+        serial = "01P00A391800001"
+        personal = "11112222"  # synthetic
+        person = SimpleNamespace(user_id=7)
+
+        async def authenticate_user(code):
+            return person if code == personal else None
+
+        async def authorize_control(sender):
+            await asyncio.sleep(0.01)  # its database session
+            return False
+
+        async def recheck_user(sender):
+            return False  # the code was renewed
+
+        cert_path, key_path = CertificateService(cert_dir=tmp_path, serial=serial).generate_certificates()
+        server = mqtt_server.SimpleMQTTServer(
+            serial=serial,
+            access_code="87654321",
+            cert_path=cert_path,
+            key_path=key_path,
+            port=0,
+            bind_address="127.0.0.1",
+            model="C12",
+            has_target=True,
+            authenticate_user=authenticate_user,
+            authorize_control=authorize_control,
+            recheck_user=recheck_user,
+            limiter=SignInLimiter(),
+        )
+
+        class Bridge:
+            is_active = True
+
+            def __init__(self):
+                self.forwarded = []
+
+            def get_latest_print_state(self):
+                return None
+
+            def get_latest_version_modules(self):
+                return None
+
+            def forward_to_printer(self, data):
+                self.forwarded.append(data)
+                return True
+
+        bridge = Bridge()
+        server.set_bridge(bridge)
+        task = asyncio.create_task(server.start())
+        await asyncio.wait_for(server.ready.wait(), timeout=5)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        reader, writer = await asyncio.open_connection(
+            "127.0.0.1", server._server.sockets[0].getsockname()[1], ssl=context
+        )
+
+        def packet(first: int, body: bytes) -> bytes:
+            length, n = bytearray(), len(body)
+            while True:
+                byte, n = n % 128, n // 128
+                length.append(byte | (0x80 if n else 0))
+                if not n:
+                    return bytes([first]) + bytes(length) + body
+
+        def string(value: str) -> bytes:
+            return len(value.encode()).to_bytes(2, "big") + value.encode()
+
+        async def read_all():
+            try:
+                while await reader.read(65536):
+                    pass
+            except (ConnectionError, OSError):
+                pass
+
+        sink = asyncio.create_task(read_all())
+        try:
+            connect = string("MQTT") + bytes([4, 0xC2]) + (60).to_bytes(2, "big")
+            writer.write(packet(0x10, connect + string("probe") + string("bblp") + string(personal)))
+            await writer.drain()
+            await asyncio.sleep(0.2)
+            assert server._connection_users, "the personal code did not sign in"
+            writer.write(b"".join(packet(0x30, _publish("stop")) for _ in range(300)))
+            await writer.drain()
+            await asyncio.wait_for(sink, timeout=10)  # the server closes the session
+        finally:
+            writer.close()
+            sink.cancel()
+            await asyncio.gather(sink, return_exceptions=True)
+            await server.stop()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+        assert bridge.forwarded == []
+        assert not server._connection_users and not server._own_code_connections
 
 
 class TestTheSlicerOptions:
@@ -471,6 +610,10 @@ class TestTheSlicerOptions:
         # The virtual printer's own code keeps the bare name, as before.
         await vp.on_print_command("part", {"file": "part.gcode.3mf", "timelapse": False})
         assert (await vp._take_slicer_options("part.gcode.3mf"))["timelapse"] is False
+        # A name shaped like a person's key stays a name (review r2).
+        await vp.on_print_command("part", {"file": "7/part.gcode.3mf", "timelapse": True})
+        assert await vp._take_slicer_options(_options_key("part.gcode.3mf", sam)) is None
+        assert (await vp._take_slicer_options("part.gcode.3mf"))["timelapse"] is True
 
 
 class TestTheCamera:

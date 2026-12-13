@@ -137,6 +137,11 @@ class SimpleMQTTServer:
         self.recheck_user = recheck_user
         # Who each connection signed in as, for those that used a personal code (by its writer).
         self._connection_users: dict[asyncio.StreamWriter, Sender] = {}
+        # The connections signed in with the virtual printer's own code. A connection is signed in
+        # only while it is here or in ``_connection_users`` (``_signed_in``): one in neither -- its
+        # personal code withdrawn by ``_recheck_signed_in_users`` -- is refused, never taken for one
+        # that used the own code.
+        self._own_code_connections: set[asyncio.StreamWriter] = set()
         self.model = model
         self.cert_path = cert_path
         self.key_path = key_path
@@ -381,6 +386,10 @@ class SimpleMQTTServer:
         receives is the rest. So what the sign-in found is asked again here, and a person
         deactivated, without the mode's rights or the printer, or with a renewed code loses the open
         session within ``SENDER_RECHECK_SECONDS``. The virtual printer's own code is not asked.
+
+        A connection taken out of ``_connection_users`` here is signed in no more (``_signed_in``):
+        its handler reads nothing further, and a packet it already holds is refused, not passed on
+        as the own code's (review r2, G07).
         """
         if self.recheck_user is None:
             return
@@ -403,6 +412,10 @@ class SimpleMQTTServer:
                 writer.close()
             except (OSError, RuntimeError):
                 pass
+
+    def _signed_in(self, writer: asyncio.StreamWriter) -> bool:
+        """Whether a connection is signed in now: with the virtual printer's own code or a personal one."""
+        return writer in self._own_code_connections or writer in self._connection_users
 
     async def push_raw_to_clients(self, topic, payload):
         if self.activities.closed:
@@ -511,6 +524,9 @@ class SimpleMQTTServer:
                 # Read payload
                 payload = await reader.read(remaining_length) if remaining_length > 0 else b""
 
+                if authenticated and not self._signed_in(writer):
+                    break  # its personal code was withdrawn (``_recheck_signed_in_users``): nothing more is read
+
                 # Handle packet types
                 if packet_type == 1:  # CONNECT
                     source_ip = addr[0] if addr else "unknown"
@@ -614,6 +630,7 @@ class SimpleMQTTServer:
             self._clients.pop(client_id, None)
             self._client_serials.pop(client_id, None)
             self._connection_users.pop(writer, None)
+            self._own_code_connections.discard(writer)
             try:
                 writer.close()
                 await close_writer(writer)
@@ -725,7 +742,12 @@ class SimpleMQTTServer:
             # check can't leak the access code via response timing.
             authenticated = username == "bblp" and hmac.compare_digest(password, self.access_code)
             sender = None
-            if not authenticated and username == "bblp" and self.authenticate_user is not None:
+            # The latest sign-in decides who the connection is.
+            self._own_code_connections.discard(writer)
+            self._connection_users.pop(writer, None)
+            if authenticated:
+                self._own_code_connections.add(writer)
+            elif username == "bblp" and self.authenticate_user is not None:
                 # A personal access code (``user_codes``): the same sign-in, and the commands this
                 # connection sends are that person's.
                 sender = await self.authenticate_user(password)
@@ -1261,6 +1283,11 @@ class SimpleMQTTServer:
 
     async def _process_publish(self, header: int, payload: bytes, writer: asyncio.StreamWriter, client_id: str) -> None:
         """Handle MQTT PUBLISH packet. Serial-adaptive: accepts any device/*/request topic."""
+        # Who sent it: a person (their personal code), or None for the virtual printer's own code.
+        # A connection signed in with neither now is refused, never read as the own code.
+        sender = self._connection_users.get(writer)
+        if sender is None and writer not in self._own_code_connections:
+            return
         try:
             # Parse topic
             idx = 0
@@ -1379,20 +1406,24 @@ class SimpleMQTTServer:
                         # filename (WITH extension) rides in ``print_data["file"]``
                         # for ``on_print_command`` to use as its queue-stash key,
                         # matching ``_add_to_print_queue``'s lookup (#1780).
-                        await self._notify_print_command(filename, print_data, self._connection_users.get(writer))
+                        await self._notify_print_command(filename, print_data, sender)
                     handled_locally = True
 
             # Forward anything the synthetic flow didn't handle to the real
             # printer. AMS load / dry / xcam / system / extrusion_cali_get etc.
             # A connection signed in with a personal code passes a command on only while its
-            # person may control the printer (``printers:control`` on it), asked for each command.
-            sender = self._connection_users.get(writer)
+            # person may control the printer (``printers:control`` on it), asked for each command,
+            # and while the connection is still theirs once that is answered.
             if (
                 not handled_locally
                 and self._bridge is not None
                 and self._bridge.is_active
                 and sender is not None
-                and (self.authorize_control is None or not await self.authorize_control(sender))
+                and (
+                    self.authorize_control is None
+                    or not await self.authorize_control(sender)
+                    or self._connection_users.get(writer) is not sender
+                )
             ):
                 logger.info(
                     "%sMQTT command from user %s not passed to the printer: no printers:control",

@@ -168,6 +168,7 @@ async def test_mqtt_lease_precedes_response_and_timeout_cancel_retains_root(tmp_
     body = json.dumps({"print": {"command": "project_file", "file": "file.3mf"}}).encode()
     payload = len(topic).to_bytes(2, "big") + topic + body
     writer = MagicMock(wait_closed=AsyncMock(), drain=AsyncMock())
+    mqtt._own_code_connections.add(writer)  # signed in with the virtual printer's own code
     publish = asyncio.create_task(mqtt._handle_publish(0x30, payload, writer, "client"))
     await entered.wait()
     manager = VirtualPrinterManager()

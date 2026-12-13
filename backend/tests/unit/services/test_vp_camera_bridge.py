@@ -6,6 +6,7 @@ codes it accepts come from the main process with the lease and again while it li
 """
 
 import asyncio
+import base64
 import re
 import socket
 import ssl
@@ -150,6 +151,14 @@ def test_a_sign_in_it_does_not_re_sign_counts_as_one(request_bytes):
         # A bare line end, or a folded line.
         (b"OPTIONS * RTSP/1.0\nContent-Length: 5\r\n\r\n", None),
         (b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n Content-Length: 5\r\n\r\n", None),
+        # No RTSP request: an HTTP request opens a tunnel, whose requests are Base64 (review r2).
+        (b"GET /streaming/live/1 HTTP/1.0\r\nx-sessioncookie: c0ffee\r\n\r\n", None),
+        (b"POST /streaming/live/1 HTTP/1.0\r\nx-sessioncookie: c0ffee\r\n\r\n", None),
+        (base64.b64encode(b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n") + b"\r\n\r\n", None),
+        (b"options * RTSP/1.0\r\nCSeq: 1\r\n\r\n", None),
+        (b"OPTIONS * RTSP/2.0\r\nCSeq: 1\r\n\r\n", None),
+        (b"OPTIONS  * RTSP/1.0\r\nCSeq: 1\r\n\r\n", None),
+        (b"OPTIONS *\r\nCSeq: 1\r\n\r\n", None),
     ],
 )
 def test_only_a_head_no_server_frames_otherwise_is_framed(head, length):
@@ -401,9 +410,17 @@ def _run_from_a_frame_into_a_head(guess: str) -> bytes:
     return b"$\x00" + cut.to_bytes(2, "big") + data[:cut] + data[cut:]
 
 
-@pytest.mark.parametrize("smuggle", [_in_a_body, _in_a_frame, _run_from_a_frame_into_a_head])
+@pytest.mark.parametrize(
+    ("smuggle", "counted"),
+    [
+        (_in_a_body, 1),
+        (_in_a_frame, 1),
+        # Since review r2 the frame's own CRLF CRLF ends it first: refused, as no sign-in.
+        (_run_from_a_frame_into_a_head, 0),
+    ],
+)
 @pytest.mark.asyncio
-async def test_a_sign_in_outside_a_request_head_never_reaches_the_printer(bridge, smuggle):
+async def test_a_sign_in_outside_a_request_head_never_reaches_the_printer(bridge, smuggle, counted):
     """A printer that frames the stream otherwise would read these bytes as a request of its own,
     and its answer would say whether a guess at its code was right (review r1, finding 1)."""
     camera, printer = bridge
@@ -411,7 +428,112 @@ async def test_a_sign_in_outside_a_request_head_never_reaches_the_printer(bridge
     writer.write(smuggle(PRINTER_CODE))
     assert await asyncio.wait_for(reader.read(), timeout=5) == b""
     assert b"authorization" not in bytes(printer.received).lower()
-    assert len(camera.limiter._recent("127.0.0.1")) == 1
+    assert len(camera.limiter._recent("127.0.0.1")) == counted
+
+
+_TUNNEL_POST = b"POST /streaming/live/1 HTTP/1.0\r\nx-sessioncookie: c0ffee\r\n\r\n"
+
+
+def _tunnel_get(_guess: str) -> bytes:
+    return b"GET /streaming/live/1 HTTP/1.0\r\nx-sessioncookie: c0ffee\r\n\r\n"
+
+
+def _tunnel_post(guess: str) -> bytes:
+    return _TUNNEL_POST + base64.b64encode(_request(guess, cseq=1000)) + b"\r\n\r\n"
+
+
+def _base64_head(guess: str) -> bytes:
+    return base64.b64encode(_request(guess, cseq=1000)) + b"\r\n\r\n"
+
+
+def _a_tunnel_in_a_frame(_guess: str) -> bytes:
+    # Read as text, the frame ends one bad request at its CRLF CRLF and starts a tunnel after it.
+    data = b"X\r\n\r\n" + _TUNNEL_POST
+    return b"$\x00" + len(data).to_bytes(2, "big") + data
+
+
+def _a_message_end_from_the_frame_header(_guess: str) -> bytes:
+    # Channel "\r" and a length of 0x0A0D make "$\r\n\r", and the data goes on "\n".
+    data = (b"\n" + _TUNNEL_POST).ljust(0x0A0D, b"x")
+    return b"$\r\n\r" + data
+
+
+@pytest.mark.parametrize(
+    "smuggle", [_tunnel_get, _tunnel_post, _base64_head, _a_tunnel_in_a_frame, _a_message_end_from_the_frame_header]
+)
+@pytest.mark.asyncio
+async def test_bytes_a_server_could_read_as_requests_of_their_own_never_reach_it(bridge, smuggle):
+    """A live555 server takes RTSP-over-HTTP tunnelling on its RTSP port: the requests come in
+    Base64, so a sign-in in them never shows the word the bridge looks for (review r2, finding 2)."""
+    camera, printer = bridge
+    reader, writer = await _connect(camera.listen_port)
+    writer.write(smuggle(PRINTER_CODE))
+    assert await asyncio.wait_for(reader.read(), timeout=5) == b""
+    assert bytes(printer.received) == b""
+
+
+@pytest.mark.asyncio
+async def test_a_view_whose_code_goes_is_ended(bridge):
+    """Review r2, G07: a renewed or withdrawn code stopped only the next sign-in; the view open
+    with it went on. The refresh now ends it, and a view on a code still accepted goes on."""
+    camera, _ = bridge
+    reader, writer = await _connect(camera.listen_port)
+    writer.write(_request(PERSONAL))
+    assert b"200 OK" in await _reply(reader)
+    kept_reader, kept_writer = await _connect(camera.listen_port)
+    kept_writer.write(_request(VP_CODE))
+    assert b"200 OK" in await _reply(kept_reader)
+
+    camera.set_codes(list(ACCEPTED), PRINTER_CODE)  # the same codes again: nothing ends
+    writer.write(_request(PERSONAL, method="GET_PARAMETER", cseq=3))
+    assert b"200 OK" in await _reply(reader)
+
+    camera.set_codes([AcceptedCode(VP_CODE)], PRINTER_CODE)
+    assert await asyncio.wait_for(reader.read(), timeout=5) == b""
+    kept_writer.write(_request(VP_CODE, method="GET_PARAMETER", cseq=3))
+    assert b"200 OK" in await _reply(kept_reader)
+    kept_writer.close()
+
+
+@pytest.mark.asyncio
+async def test_a_chamber_view_whose_code_goes_is_ended(certs):
+    cert_path, key_path = certs
+
+    async def printer_side(reader, writer):
+        await reader.readexactly(80)
+        try:
+            while not writer.is_closing() and not reader.at_eof():
+                writer.write(b"jpeg")
+                await writer.drain()
+                await asyncio.sleep(0.05)
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            writer.close()
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(str(cert_path), str(key_path))
+    server = await asyncio.start_server(printer_side, "127.0.0.1", 0, ssl=context)
+    camera = _rtsp_bridge(certs, server.sockets[0].getsockname()[1], protocol=CHAMBER)
+    task = await _listening(camera)
+    try:
+        reader, writer = await _connect(camera.listen_port)
+        writer.write(_chamber_payload(PERSONAL))
+        await writer.drain()
+        assert await asyncio.wait_for(reader.readexactly(4), timeout=5) == b"jpeg"
+
+        camera.set_codes([AcceptedCode(VP_CODE)], PRINTER_CODE)
+
+        async def until_ended():
+            while await reader.read(65536):
+                pass
+
+        await asyncio.wait_for(until_ended(), timeout=5)
+        assert camera._signed == {}
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        server.close()
 
 
 @pytest.mark.asyncio

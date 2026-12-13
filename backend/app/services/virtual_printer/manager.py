@@ -160,8 +160,11 @@ def _options_key(name: str, sender: "Sender | None") -> str:
 
     A person's print command meets only their own upload of that name: another person sending a
     file of the same name within the window never takes their options. The virtual printer's own
-    code is one sender of no person: the bare name. An FTP name is a basename, so "/" cannot clash.
+    code is one sender of no person: the bare name. The name is taken as a basename, as an FTP
+    upload is named: the print command's ``file`` is the sender's own string, and one like
+    ``"7/part.gcode.3mf"`` must not become person 7's key (review r2, G07).
     """
+    name = name.rpartition("/")[2]
     return name if sender is None else f"{sender.user_id}/{name}"
 
 

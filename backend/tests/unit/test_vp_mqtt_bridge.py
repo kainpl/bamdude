@@ -1205,6 +1205,7 @@ class TestPublishRouting:
         writer = MagicMock()
         writer.write = MagicMock()
         writer.drain = AsyncMock()
+        server._own_code_connections.add(writer)  # signed in with the virtual printer's own code
 
         body = json.dumps({"print": {"command": "project_file", "subtask_name": "f", "sequence_id": "1"}}).encode()
         payload = self._build_publish_payload(f"device/{VP_SERIAL}/request", body)
@@ -1222,6 +1223,7 @@ class TestPublishRouting:
         writer = MagicMock()
         writer.write = MagicMock()
         writer.drain = AsyncMock()
+        server._own_code_connections.add(writer)  # signed in with the virtual printer's own code
 
         body = json.dumps({"print": {"command": "gcode_file", "subtask_name": "f.gcode", "sequence_id": "1"}}).encode()
         payload = self._build_publish_payload(f"device/{VP_SERIAL}/request", body)
@@ -1238,6 +1240,7 @@ class TestPublishRouting:
         writer = MagicMock()
         writer.write = MagicMock()
         writer.drain = AsyncMock()
+        server._own_code_connections.add(writer)  # signed in with the virtual printer's own code
 
         body = json.dumps({"pushing": {"command": "pushall", "sequence_id": "0"}}).encode()
         payload = self._build_publish_payload(f"device/{VP_SERIAL}/request", body)
@@ -1257,6 +1260,7 @@ class TestPublishRouting:
         writer = MagicMock()
         writer.write = MagicMock()
         writer.drain = AsyncMock()
+        server._own_code_connections.add(writer)  # signed in with the virtual printer's own code
 
         body = json.dumps({"info": {"command": "get_version", "sequence_id": "1"}}).encode()
         payload = self._build_publish_payload(f"device/{VP_SERIAL}/request", body)
@@ -1275,6 +1279,7 @@ class TestPublishRouting:
         writer = MagicMock()
         writer.write = MagicMock()
         writer.drain = AsyncMock()
+        server._own_code_connections.add(writer)  # signed in with the virtual printer's own code
 
         body = json.dumps(
             {
@@ -1301,6 +1306,7 @@ class TestPublishRouting:
         writer = MagicMock()
         writer.write = MagicMock()
         writer.drain = AsyncMock()
+        server._own_code_connections.add(writer)  # signed in with the virtual printer's own code
 
         body = json.dumps({"print": {"command": "stop", "sequence_id": "5"}}).encode()
         payload = self._build_publish_payload(f"device/{VP_SERIAL}/request", body)

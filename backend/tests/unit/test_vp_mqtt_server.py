@@ -89,6 +89,7 @@ class TestHandlePublishNullTerminatorTolerance:
         writer = MagicMock()
         writer.write = MagicMock()
         writer.drain = AsyncMock()
+        server._own_code_connections.add(writer)  # signed in with the virtual printer's own code
 
         topic = "device/01P00A391800001/request"
         topic_bytes = topic.encode("utf-8")

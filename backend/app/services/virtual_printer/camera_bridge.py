@@ -19,7 +19,8 @@ code is one it accepts:
 
 The accepted codes -- the virtual printer's, the printer's own, and the personal codes of the
 people who may watch this printer now -- come from the main process (``user_codes.camera_codes``)
-with the lease, and again at least once a minute while the lease lives (:meth:`CameraBridge.set_codes`).
+with the lease, and again every 30 seconds while the lease lives (:meth:`CameraBridge.set_codes`).
+A view signed in with a code the new list no longer holds is ended then.
 A sign-in the bridge does not accept is never passed on: it counts against the worker's own
 sign-in limit and ends the connection. Otherwise the camera would be a way to guess codes, the
 printer's own among them, with no limit.
@@ -27,10 +28,13 @@ printer's own among them, with no limit.
 That holds only if no sign-in reaches the printer in bytes the bridge did not judge. An RTSP
 server may frame a stream differently from the bridge (another ``Content-Length``, bare line
 ends, ``$`` bytes read as text), and then a request body or an interleaved frame becomes a
-request of its own. So the bridge frames only heads no server can read otherwise
-(:func:`request_body_length`), and the word "authorization" anywhere outside a request head it
-judged -- in a body, in a ``$`` frame, or running from one piece into the next -- ends the
-connection as a failed sign-in.
+request of its own; and a server such as live555 also takes RTSP-over-HTTP tunnelling on its
+RTSP port, whose requests are Base64 that no scan can read. So the bridge passes on only an
+RTSP request whose head no server can read otherwise (:func:`request_body_length`), and a ``$``
+frame only with no CRLF CRLF in it, so that a server reading it as text, and ending a message
+there as live555 does, finds no request starting inside it. The word "authorization" anywhere outside a request head it judged
+-- in a body, in a ``$`` frame, or running from one piece into the next -- ends the connection
+as a failed sign-in.
 """
 
 from __future__ import annotations
@@ -61,6 +65,24 @@ _CHAMBER_COMMAND = 0x3000
 _DIGEST_PARAM = re.compile(r'(\w+)\s*=\s*(?:"([^"]*)"|([^\s,]+))')
 _DIGEST_RESPONSE = re.compile(r'(response\s*=\s*)(?:"[^"]*"|[^\s,]+)', re.IGNORECASE)
 _MAX_RTSP_BODY = 1 << 20
+# A client's request methods (RFC 2326). Anything else -- an HTTP GET or POST opening a tunnel,
+# a line of Base64 -- is no RTSP request.
+_RTSP_METHODS = frozenset(
+    {
+        b"ANNOUNCE",
+        b"DESCRIBE",
+        b"GET_PARAMETER",
+        b"OPTIONS",
+        b"PAUSE",
+        b"PLAY",
+        b"RECORD",
+        b"SETUP",
+        b"SET_PARAMETER",
+        b"TEARDOWN",
+    }
+)
+# Where a server reading the stream as text ends a message, and starts the next.
+_MESSAGE_END = b"\r\n\r\n"
 _AUTH_WORD = b"authorization"
 # The bytes kept from one piece of the stream to the next, so a word split between them is seen.
 _CARRY = len(_AUTH_WORD) - 1
@@ -177,10 +199,15 @@ def request_body_length(head: bytes) -> int | None:
     The bridge must find the end of a request where the printer's server finds it, or a body
     becomes a request the bridge never judged. So it frames only a head no server reads two
     ways: CRLF line ends only, no folded line, and "content-length" at most once in the whole
-    head, as a header of its own with a value of digits. Anything else is refused, not guessed.
+    head, as a header of its own with a value of digits. And only an RTSP request
+    (``<method> <uri> RTSP/1.0``): an HTTP request opens RTSP-over-HTTP tunnelling on a
+    server such as live555, whose requests are Base64. Anything else is refused, not guessed.
     """
     bare = head.replace(b"\r\n", b"")
     if b"\r" in bare or b"\n" in bare:
+        return None
+    parts = head.split(b"\r\n", 1)[0].split(b" ")
+    if len(parts) != 3 or parts[0] not in _RTSP_METHODS or not parts[1] or parts[2] != b"RTSP/1.0":
         return None
     lines = head.split(b"\r\n")[1:]
     if any(line[:1] in (b" ", b"\t") for line in lines):
@@ -273,12 +300,28 @@ class CameraBridge:
         self.ready = asyncio.Event()
         self._server: asyncio.Server | None = None
         self._handlers: set[asyncio.Task] = set()
+        # The codes each open connection signed in with, by its handler.
+        self._signed: dict[asyncio.Task, set[AcceptedCode]] = {}
         self._stopped = False
 
     def set_codes(self, codes: list[AcceptedCode], printer_code: str) -> None:
-        """Replace the accepted codes; every check after this reads the new ones."""
+        """Replace the accepted codes; every check after this reads the new ones.
+
+        An open connection signed in with a code the new list no longer holds is ended: a renewed
+        or withdrawn code, or a person disabled or without the camera on this printer, loses the
+        view it has open, not only the next sign-in (review r2, G07).
+        """
         self._codes = list(codes)
         self._printer_code = printer_code
+        for task, signed in list(self._signed.items()):
+            gone = {code.user_id for code in signed if code not in self._codes}
+            if gone:
+                logger.info(
+                    "%s camera: a view signed in as %s ended, its code is no longer accepted",
+                    self.name,
+                    ", ".join("the shared code" if user_id is None else f"user {user_id}" for user_id in gone),
+                )
+                task.cancel()
 
     async def start(self) -> None:
         """Listen until stopped."""
@@ -325,8 +368,10 @@ class CameraBridge:
 
     async def _handle(self, client_reader: asyncio.StreamReader, client_writer: asyncio.StreamWriter) -> None:
         current = asyncio.current_task()
+        signed: set[AcceptedCode] = set()
         if current is not None:
             self._handlers.add(current)
+            self._signed[current] = signed
         peer = client_writer.get_extra_info("peername")
         source_ip = peer[0] if peer else "?"
         printer_writer = None
@@ -344,7 +389,6 @@ class CameraBridge:
                 client_reader.readexactly(_CHAMBER_AUTH.size if self.protocol == CHAMBER else 1),
                 timeout=FIRST_BYTES_TIMEOUT,
             )
-            logged: set[int | None] = set()
             if self.protocol == CHAMBER:
                 if not self.limiter.admit(source_ip):
                     return
@@ -353,7 +397,7 @@ class CameraBridge:
                     self._refused(source_ip)
                     return
                 self.limiter.release(source_ip)
-                self._signed_in(source_ip, matched, logged)
+                self._signed_in(source_ip, matched, signed)
             printer_reader, printer_writer = await asyncio.wait_for(
                 asyncio.open_connection(self.target_host, self.target_port, ssl=_printer_context()),
                 timeout=PRINTER_CONNECT_TIMEOUT,
@@ -364,7 +408,7 @@ class CameraBridge:
                 await printer_writer.drain()
                 pump = self._pipe(client_reader, printer_writer)
             else:
-                pump = self._pump_rtsp(first, client_reader, printer_writer, source_ip, logged)
+                pump = self._pump_rtsp(first, client_reader, printer_writer, source_ip, signed)
             await asyncio.gather(pump, self._pipe(printer_reader, client_writer))
         except (ConnectionError, OSError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
             logger.debug("%s camera connection from %s ended: %s", self.name, source_ip, type(exc).__name__)
@@ -375,6 +419,7 @@ class CameraBridge:
         finally:
             if current is not None:
                 self._handlers.discard(current)
+                self._signed.pop(current, None)
             for writer in (client_writer, printer_writer):
                 if writer is not None and not writer.is_closing():
                     try:
@@ -382,9 +427,10 @@ class CameraBridge:
                     except (OSError, RuntimeError):
                         pass
 
-    def _signed_in(self, source_ip: str, matched: AcceptedCode, logged: set[int | None]) -> None:
-        if matched.user_id not in logged:
-            logged.add(matched.user_id)
+    def _signed_in(self, source_ip: str, matched: AcceptedCode, signed: set[AcceptedCode]) -> None:
+        """Note the code a connection signed in with: :meth:`set_codes` ends it once that code goes."""
+        if matched not in signed:
+            signed.add(matched)
             if matched.user_id is not None:
                 logger.info("%s camera: %s signed in as user %s", self.name, source_ip, matched.user_id)
 
@@ -403,15 +449,16 @@ class CameraBridge:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
         source_ip: str,
-        logged: set[int | None],
+        signed: set[AcceptedCode],
     ) -> None:
         """Slicer -> printer: RTSP requests (Digest re-signed) and interleaved ``$`` frames as they are.
 
         A sign-in that is not re-signed ends the connection: it is never passed on (see
-        ``rewrite_rtsp_auth``). Neither is one the bridge would not judge: a head it cannot frame
-        as any server would (``request_body_length``), or "authorization" in a body or a ``$``
-        frame, or running into the next piece -- bytes a server framing the stream otherwise
-        would read as a request of its own.
+        ``rewrite_rtsp_auth``). Neither is one the bridge would not judge: a head that is no RTSP
+        request or that it cannot frame as any server would (``request_body_length``), a ``$``
+        frame with a message end in it, or "authorization" in a body or a ``$`` frame, or running
+        into the next piece -- bytes a server framing the stream otherwise would read as a
+        request of its own.
         """
         tail = b""  # the last bytes passed on, lower-cased
         try:
@@ -423,6 +470,18 @@ class CameraBridge:
                     if _AUTH_WORD in tail + piece.lower():
                         self._unjudged_sign_in(source_ip)
                         return
+                    # Read as text, a frame with no message end runs into the request after it,
+                    # one that starts with "$" and so is none; with one, a request could start
+                    # inside it. Binary RTCP holds CRLF CRLF only by a 1 in 2^32 chance a position.
+                    # A server that also ended a message at a bare LF LF is not covered: RTCP holds
+                    # that about once in 1300 frames, and refusing it would cut the view that often.
+                    if _MESSAGE_END in piece:
+                        logger.warning(
+                            "%s camera from %s: a frame a server could read as requests, not passed on",
+                            self.name,
+                            source_ip,
+                        )
+                        return
                     tail = (tail + piece.lower())[-_CARRY:]
                     writer.write(piece)
                 else:
@@ -430,7 +489,7 @@ class CameraBridge:
                     length = request_body_length(head)
                     if length is None or length > _MAX_RTSP_BODY:
                         logger.warning(
-                            "%s camera from %s: a request it cannot frame, not passed on", self.name, source_ip
+                            "%s camera from %s: no RTSP request it can frame, not passed on", self.name, source_ip
                         )
                         return
                     body = await reader.readexactly(length) if length else b""
@@ -449,7 +508,7 @@ class CameraBridge:
                             self._refused(source_ip)
                             return
                         self.limiter.release(source_ip)
-                        self._signed_in(source_ip, matched, logged)
+                        self._signed_in(source_ip, matched, signed)
                     writer.write(head + body)
                 await writer.drain()
                 first = await reader.readexactly(1)
