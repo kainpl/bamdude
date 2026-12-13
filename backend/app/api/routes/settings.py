@@ -75,6 +75,8 @@ ADMIN_SETTING_FIELDS = frozenset(
         "mqtt_topic_prefix",
         "mqtt_use_tls",
         "mqtt_tls_verify",
+        "mqtt_ha_discovery_enabled",
+        "mqtt_ha_discovery_prefix",
         "ldap_enabled",
         "ldap_server_url",
         "ldap_bind_dn",
@@ -321,6 +323,8 @@ async def _apply_mqtt_runtime(db: AsyncSession, *, smart_plug_only: bool = False
         await lock_credential_config(db)
         snapshot = (await _load_settings(db, effective_env=False)).model_dump()
         mqtt_settings = {key: value for key, value in snapshot.items() if key.startswith("mqtt_")}
+        # The link on the Home Assistant device (upstream #3724).
+        mqtt_settings["external_url"] = snapshot.get("external_url") or ""
         await db.rollback()
         if smart_plug_only:
             # Plug subscriptions are independently enabled by their owning
@@ -492,6 +496,7 @@ def _parse_stored(key: str, value: str):
         "mqtt_enabled",
         "mqtt_use_tls",
         "mqtt_tls_verify",
+        "mqtt_ha_discovery_enabled",
         "ha_enabled",
         "per_printer_mapping_expanded",
         "prometheus_enabled",
@@ -826,8 +831,41 @@ async def _update_settings(settings_update: AppSettingsUpdate, db: AsyncSession,
         "mqtt_topic_prefix",
         "mqtt_use_tls",
         "mqtt_tls_verify",
+        "mqtt_ha_discovery_enabled",
+        "mqtt_ha_discovery_prefix",
+        # The link on the Home Assistant device.
+        "external_url",
     }
     mqtt_updated = bool(mqtt_keys & set(update_data.keys()))
+
+    # Home Assistant discovery (upstream #3724). Checked against what will be stored,
+    # whichever of these this save changes.
+    discovery_keys = {"mqtt_enabled", "mqtt_topic_prefix", "mqtt_ha_discovery_enabled", "mqtt_ha_discovery_prefix"}
+    if discovery_keys & set(update_data.keys()):
+        from backend.app.services.mqtt_ha_discovery import DEFAULT_DISCOVERY_PREFIX, normalize_prefix
+
+        async def _effective(key: str) -> str:
+            if key in update_data:
+                value = update_data[key]
+                return ("true" if value else "false") if isinstance(value, bool) else str(value or "")
+            return await get_setting(db, key) or ""
+
+        discovery_prefix = normalize_prefix(await _effective("mqtt_ha_discovery_prefix"), DEFAULT_DISCOVERY_PREFIX)
+        # MQTT wildcards: the relay could neither publish under it nor subscribe to it.
+        if "+" in discovery_prefix or "#" in discovery_prefix:
+            raise HTTPException(status_code=400, detail="The Home Assistant discovery prefix cannot contain + or #.")
+        # Printer status under Home Assistant's own discovery topics would be read
+        # as broken discovery messages. Only while discovery will be on: an install
+        # whose topic prefix is already "homeassistant" must still save its settings.
+        discovery_on = (
+            await _effective("mqtt_enabled") == "true" and await _effective("mqtt_ha_discovery_enabled") == "true"
+        )
+        topic_prefix = normalize_prefix(await _effective("mqtt_topic_prefix"), "bamdude")
+        if discovery_on and topic_prefix == discovery_prefix:
+            raise HTTPException(
+                status_code=400,
+                detail="The MQTT topic prefix must differ from the Home Assistant discovery prefix.",
+            )
 
     if change.held:
         # After every validation, before the first write (C047 §C1, S44).

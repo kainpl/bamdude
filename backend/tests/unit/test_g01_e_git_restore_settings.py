@@ -154,6 +154,19 @@ async def test_private_model_destination_selectors_cannot_be_changed_by_partial_
 
 
 @pytest.mark.asyncio
+async def test_the_home_assistant_discovery_switch_is_restored_and_reaches_the_relay(db_session):
+    """Upstream #3724: the switch is an ordinary preference, and the relay reads it only when configured."""
+    tally = await apply(db_session, {"mqtt_ha_discovery_enabled": "true"})
+    assert tally.restored == 1
+    row = (await db_session.execute(select(Settings).where(Settings.key == "mqtt_ha_discovery_enabled"))).scalar_one()
+    assert row.value == "true"
+
+    with patch("backend.app.api.routes.settings._apply_mqtt_runtime", new_callable=AsyncMock) as configure:
+        await GitRestoreService()._reconfigure_mqtt_relay(db_session, {"mqtt_ha_discovery_enabled"}, _CategoryTally())
+    configure.assert_awaited_once_with(db_session)
+
+
+@pytest.mark.asyncio
 async def test_mqtt_reconfigure_uses_shared_latest_snapshot_owner(db_session):
     with patch("backend.app.api.routes.settings._apply_mqtt_runtime", new_callable=AsyncMock) as configure:
         await GitRestoreService()._reconfigure_mqtt_relay(db_session, {"mqtt_enabled"}, _CategoryTally())
@@ -172,12 +185,14 @@ async def test_all_frozen_destinations_refuse_new_route_and_keep_ordinary_prefer
         "zigbee_transport": "usb",
         "zigbee_path": "COM99",
         "mqtt_topic_prefix": "other",
+        # Where on the broker the Home Assistant device configs go (upstream #3724).
+        "mqtt_ha_discovery_prefix": "other",
         "virtual_printer_mode": "immediate",
         "currency": "GBP",
     }
     tally = await apply(db_session, values)
     assert tally.restored == 1
-    assert next(n for n in tally.notes if n["code"] == "settingsDestinationSkipped")["params"]["count"] == 10
+    assert next(n for n in tally.notes if n["code"] == "settingsDestinationSkipped")["params"]["count"] == 11
     rows = {
         r.key: r.value for r in (await db_session.execute(select(Settings).where(Settings.key.in_(values)))).scalars()
     }

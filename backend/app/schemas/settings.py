@@ -634,6 +634,10 @@ class AppSettings(BaseModel):
         default=False,
         description="Check the broker's certificate and host name against the system's trusted authorities",
     )
+    mqtt_ha_discovery_enabled: bool = Field(
+        default=False, description="Publish Home Assistant MQTT discovery messages for the printers (upstream #3724)"
+    )
+    mqtt_ha_discovery_prefix: str = Field(default="homeassistant", description="Home Assistant's MQTT discovery prefix")
 
     # External URL for notifications
     # Where the compose file lives on the host, for the update instructions.
@@ -1148,6 +1152,8 @@ class AppSettingsUpdate(BaseModel):
     mqtt_topic_prefix: str | None = None
     mqtt_use_tls: bool | None = None
     mqtt_tls_verify: bool | None = None
+    mqtt_ha_discovery_enabled: bool | None = None
+    mqtt_ha_discovery_prefix: str | None = None
     external_url: str | None = None
     docker_compose_dir: str | None = None
     ha_enabled: bool | None = None

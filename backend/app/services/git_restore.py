@@ -156,6 +156,8 @@ _MQTT_SETTING_KEYS = {
     "mqtt_topic_prefix",
     "mqtt_use_tls",
     "mqtt_tls_verify",
+    "mqtt_ha_discovery_enabled",
+    "mqtt_ha_discovery_prefix",
 }
 
 # Keys that decide *who can reach the instance* rather than how it behaves. The
@@ -474,6 +476,8 @@ _RESTORABLE_SETTING_KEYS = frozenset(
         "ftp_timeout",
         "mqtt_enabled",
         "mqtt_topic_prefix",
+        "mqtt_ha_discovery_enabled",
+        "mqtt_ha_discovery_prefix",
         "external_url",
         "docker_compose_dir",
         "ha_enabled",
@@ -522,6 +526,8 @@ _RESTORE_RUNTIME_KEYS = frozenset({"secret_actions", "ha_url_from_env", "ha_toke
 _FROZEN_DESTINATION_KEYS = frozenset(
     {
         "mqtt_topic_prefix",
+        # Where on the broker the device configs go (upstream #3724), like the topic prefix.
+        "mqtt_ha_discovery_prefix",
         "spoolman_url",
         "orcaslicer_api_url",
         "bambu_studio_api_url",

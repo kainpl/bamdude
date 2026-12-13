@@ -3172,6 +3172,7 @@ async def _handle_printer_status_change(
                 printer_info.name,
                 printer_info.serial_number,
                 awaiting_plate_clear=printer_manager.is_awaiting_plate_clear(printer_id),
+                printer_model=printer_manager.get_model(printer_id),
             )
     except Exception:
         pass  # Don't fail status callback if MQTT fails
@@ -13700,6 +13701,9 @@ async def _application_lifespan(app: FastAPI):
             "mqtt_topic_prefix": await get_setting(db, "mqtt_topic_prefix") or "bamdude",
             "mqtt_use_tls": (await get_setting(db, "mqtt_use_tls") or "false") == "true",
             "mqtt_tls_verify": (await get_setting(db, "mqtt_tls_verify") or "false") == "true",
+            "mqtt_ha_discovery_enabled": (await get_setting(db, "mqtt_ha_discovery_enabled") or "false") == "true",
+            "mqtt_ha_discovery_prefix": await get_setting(db, "mqtt_ha_discovery_prefix") or "homeassistant",
+            "external_url": await get_setting(db, "external_url") or "",
         }
         await mqtt_relay.configure(mqtt_settings)
 

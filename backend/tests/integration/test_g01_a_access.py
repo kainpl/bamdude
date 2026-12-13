@@ -111,6 +111,8 @@ def protected_changes():
         "mqtt_password": "secret-canary",
         "mqtt_topic_prefix": "new",
         "mqtt_use_tls": True,
+        "mqtt_ha_discovery_enabled": True,
+        "mqtt_ha_discovery_prefix": "ha",
         "ldap_enabled": True,
         "ldap_server_url": "ldaps://new.example",
         "ldap_bind_dn": "cn=new",

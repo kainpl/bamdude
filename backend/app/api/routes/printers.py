@@ -1210,6 +1210,8 @@ async def _delete_printer(
     if not printer:
         raise HTTPException(404, "Printer not found")
 
+    # Read now: after the commit the row is gone and the instance expired.
+    serial_number = printer.serial_number
     # Before the first await: the record's life, its client session and its
     # effects are retired here, so nothing of it connects, binds or publishes
     # for the printer the reused id will name next (spec gh109-o1 r2).
@@ -1257,6 +1259,14 @@ async def _delete_printer(
     # the reused id during this wait keeps what it registers. The stopped broadcaster stays in the
     # registry meanwhile, so that printer's first viewer is chained behind it and never joins it.
     await _retire_camera_stream(printer_id)
+    # Home Assistant drops the printer and its AMS units (upstream #3724); after the commit, so a deletion
+    # that failed leaves the device in place.
+    try:
+        from backend.app.services.mqtt_relay import mqtt_relay
+
+        await mqtt_relay.on_printer_removed(serial_number)
+    except Exception:
+        logger.warning("Could not remove printer %s from Home Assistant discovery", printer_id, exc_info=True)
     from backend.app.services.virtual_printer import virtual_printer_manager
 
     virtual_printer_manager.mark_target_config_pending(printer_id)
