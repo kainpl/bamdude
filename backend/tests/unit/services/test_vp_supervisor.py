@@ -18,6 +18,7 @@ import pytest
 
 from backend.app.services.virtual_printer import manager as vp_manager
 from backend.app.services.virtual_printer.manager import VirtualPrinterInstance, VirtualPrinterManager
+from backend.tests.bounds import EVENTUALLY
 
 # TEST-NET-1 (RFC 5737): never assigned to an interface here.
 UNASSIGNED_IP = "192.0.2.10"
@@ -445,7 +446,7 @@ class TestSupervisorLifecycle:
         task = manager._supervisor_task
         manager.start_supervisor()  # a second call does not start a second loop
         assert manager._supervisor_task is task
-        await asyncio.wait_for(checked.wait(), timeout=1.0)
+        await asyncio.wait_for(checked.wait(), timeout=EVENTUALLY)
 
         await manager.stop_all()
         assert task.done()
@@ -490,7 +491,7 @@ class TestSupervisorLifecycle:
 
         down.start_server.side_effect = slow_start
         check = asyncio.create_task(manager._restart_ended(0.0))
-        await asyncio.wait_for(starting.wait(), timeout=1.0)
+        await asyncio.wait_for(starting.wait(), timeout=EVENTUALLY)
         restart = manager._starts[1]
 
         drain = asyncio.create_task(manager.stop_all())
@@ -499,7 +500,7 @@ class TestSupervisorLifecycle:
         assert not restart.done()
 
         release.set()
-        await asyncio.wait_for(drain, timeout=2.0)
+        await asyncio.wait_for(drain, timeout=EVENTUALLY)
         assert restart.done() and not restart.cancelled()
         assert manager._instances == {}
         assert 1 not in manager._starts
