@@ -32,7 +32,13 @@ import logging
 import re
 from collections.abc import Callable
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from backend.app.models.archive import PrintArchive
 from backend.app.services.printer_manager import printer_manager
+from backend.app.utils.failure_reasons import DISPATCH_NO_ACKNOWLEDGEMENT
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +90,53 @@ def _expected_archive(printer_id: int, path: str) -> int | None:
     from backend.app.main import expected_print_archive  # noqa: PLC0415 — main owns the registry
 
     return expected_print_archive(printer_id, path)
+
+
+async def release_own_unacknowledged(
+    db: AsyncSession, printer_id: int, filename: str, own_archive_id: int
+) -> int | None:
+    """Reclaim a terminal, unacknowledged start under the dispatcher's per-printer claim."""
+    from backend.app.main import withdraw_expected_print  # noqa: PLC0415 — main owns the registry
+
+    holder = _expected_archive(printer_id, filename)
+    if holder is None or holder == own_archive_id:
+        return None
+    if getattr(observe(printer_id), "state", None) not in SAFE_STATES:
+        return None
+
+    # The durable row identity survives Retry. Neither the filename nor a reusable
+    # numeric queue id proves ownership. Trashing an archive leaves its verdict intact.
+    own = aliased(PrintArchive)
+    match = await db.execute(
+        select(PrintArchive.id)
+        .join(own, own.queue_item_identity == PrintArchive.queue_item_identity)
+        .where(
+            PrintArchive.id == holder,
+            PrintArchive.printer_id == printer_id,
+            PrintArchive.status == "failed",
+            PrintArchive.failure_reason == DISPATCH_NO_ACKNOWLEDGEMENT,
+            PrintArchive.completed_at.is_not(None),
+            PrintArchive.queue_item_identity.is_not(None),
+            own.id == own_archive_id,
+            own.printer_id == printer_id,
+        )
+    )
+    if match.scalar_one_or_none() is None:
+        return None
+
+    # The old command may have started or the registration changed during the read.
+    if (
+        getattr(observe(printer_id), "state", None) not in SAFE_STATES
+        or _expected_archive(printer_id, filename) != holder
+    ):
+        return None
+    withdraw_expected_print(
+        printer_id, filename, expected_archive_id=holder, reason="taken over by the Retry of the same queue row"
+    )
+    logger.info(
+        "Retry on printer %s reclaimed %s from archive %s for archive %s", printer_id, filename, holder, own_archive_id
+    )
+    return holder
 
 
 def _printer_expects_a_print(printer_id: int) -> bool:

@@ -3105,6 +3105,10 @@ class BackgroundDispatchService:
             # silence that ends in a second. Nothing is assumed if it does not.
             file_gate = self._file_gate(job)
             await file_gate.wait_until_observed()
+            if job.execution_archive_id is not None:
+                await printer_file_guard.release_own_unacknowledged(
+                    db, job.printer_id, remote_filename, job.execution_archive_id
+                )
             await self._clear_remote_name(
                 transport,
                 storage,
@@ -4181,6 +4185,10 @@ class BackgroundDispatchService:
             # silence that ends in a second. Nothing is assumed if it does not.
             file_gate = self._file_gate(job)
             await file_gate.wait_until_observed()
+            if job.execution_archive_id is not None:
+                await printer_file_guard.release_own_unacknowledged(
+                    db, job.printer_id, remote_filename, job.execution_archive_id
+                )
             await self._clear_remote_name(
                 transport,
                 storage,

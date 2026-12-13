@@ -258,7 +258,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 ### Downloads, printer files and video · [full text](docs/development/invariants/media.md)
 
 - **A download is a job that owns its transfer, its scratch and its caller's standing** (`services/media_downloads.py`; never `read_bytes`, an in-memory ZIP or a frontend Blob). Vault: `inv-download-is-an-owned-job`.
-- **A file on the printer is deleted only through the file guard** (`services/printer_file_guard.py`; `test_printer_deletes_ask_the_file_guard.py`). Vault: `inv-printer-file-delete-asks-the-guard`.
+- **A file on the printer is deleted only through the file guard** (`services/printer_file_guard.py`; `test_printer_deletes_ask_the_file_guard.py`). Vault: `inv-printer-file-delete-asks-the-guard`. A Retry takes over the reservation its own unacknowledged attempt left (`release_own_unacknowledged`).
 - **An archive's video has one registry, one publication seam and one owner** (`services/archive_media.py`, `archive_media_runtime.py`). Vault: `inv-archive-video-one-seam-one-owner`.
 - **An edit of an archive's video is a job, and every ffmpeg / ffprobe of the editor is an owned child** (`services/media_child.run`, one encoder via `services/encoder_slot.py`). Vault: `inv-video-edit-is-an-owned-job`.
 - **A layer recording's frames have one owner, named in their own directory** (`services/layer_timelapse.py`; decided by manifest, never by age). Vault: `inv-layer-frames-have-one-owner`.

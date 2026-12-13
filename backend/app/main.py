@@ -1803,8 +1803,14 @@ def register_expected_print(
     )
 
 
-def withdraw_expected_print(printer_id: int, filename: str, expected_archive_id: int | None = None) -> None:
-    """Undo a registration whose print command never went out (upstream #2702 follow-up).
+def withdraw_expected_print(
+    printer_id: int,
+    filename: str,
+    expected_archive_id: int | None = None,
+    *,
+    reason: str = "command never sent",
+) -> None:
+    """Undo an unsent registration or one reclaimed by the same queue row on Retry.
 
     ``register_expected_print`` runs *before* the print command — it has to, so
     the entry exists by the time the printer's first report arrives. Everything
@@ -1844,10 +1850,11 @@ def withdraw_expected_print(printer_id: int, filename: str, expected_archive_id:
 
     if archive_ids:
         logging.getLogger(__name__).info(
-            "Withdrew expected print: printer=%s, file=%s, archive=%s (command never sent)",
+            "Withdrew expected print: printer=%s, file=%s, archive=%s (%s)",
             printer_id,
             filename,
             ", ".join(str(a) for a in sorted(archive_ids)),
+            reason,
         )
 
 
