@@ -104,6 +104,12 @@ export function useWebSocket() {
   // outside the connect() closure (specifically the visibility handler).
   // Re-set on every connect, cleared on every close.
   const sendPingRef = useRef<(() => void) | null>(null);
+  // The catch-up of the mounted reads (`resumeReads`, set by the effect below), for
+  // the socket's comeback. `serverLostRef` is set when the connection is lost (a
+  // close, a failed token mint) and spent by the first visible catch-up once a
+  // socket is open again.
+  const resumeReadsRef = useRef<(() => void) | null>(null);
+  const serverLostRef = useRef(false);
   const lastMissingSpoolWarningRef = useRef<Map<number, string>>(new Map());
   const lastFilamentDeficitRef = useRef<Map<number, string>>(new Map());
   const { showToast } = useToast();
@@ -264,6 +270,7 @@ export function useWebSocket() {
       if (import.meta.env.MODE !== 'test') {
         console.warn('[WebSocket] Could not obtain connection token; retrying');
       }
+      serverLostRef.current = true;
       reconnectTimeoutRef.current = window.setTimeout(() => {
         connect();
       }, wsReconnectDelay(reconnectFailuresRef.current++));
@@ -330,6 +337,8 @@ export function useWebSocket() {
       sendPingRef.current = sendPing;
       // Start ping interval — server replies with type='pong'.
       pingInterval = window.setInterval(sendPing, 30000);
+      // The server is back: what failed while it was gone is read again.
+      if (serverLostRef.current) resumeReadsRef.current?.();
     };
 
     ws.onmessage = (event) => {
@@ -416,6 +425,7 @@ export function useWebSocket() {
         return;
       }
 
+      serverLostRef.current = true;
       // A healthy pong/bootstrap resets the sequence; onopen alone does not.
       reconnectTimeoutRef.current = window.setTimeout(() => {
         connect();
@@ -1172,8 +1182,19 @@ export function useWebSocket() {
     // watchdog detects it within ~10 s and triggers the standard
     // reconnect path. Healthy sockets just receive a pong and carry on
     // without churning. No more reconnect flicker on every Alt+Tab.
-    const onVisibilityChange = () => {
+    //
+    // The same catch-up runs when a socket opens after a lost connection:
+    // the browser fires neither `online` nor a focus when only the server
+    // went away and came back, and a read that failed meanwhile would keep
+    // its error until its own backed-off poll (the queue's «!» in the sidebar
+    // stayed up to 80 s). Then every mounted read that failed is read again,
+    // not only the farm keys.
+    const resumeReads = () => {
       if (document.visibilityState !== 'visible') return;
+      // Spent only with a socket open: a catch-up while the server is still
+      // gone would fail again and leave nothing for its comeback.
+      const serverBack = serverLostRef.current && wsRef.current?.readyState === WebSocket.OPEN;
+      if (serverBack) serverLostRef.current = false;
       // A suspended browser may dispatch visibility before its overdue timers.
       // Consume the existing deadline now; do not restart its firstDirty clock.
       if (pendingInvalidations.current.size > 0) flushDueInvalidations();
@@ -1191,16 +1212,27 @@ export function useWebSocket() {
       }
       const due: DebouncedQueryKey[] = [];
       for (const query of queryClient.getQueryCache().findAll({ type: 'active' })) {
-        const age = farmResumeAgeMs(query.queryKey);
-        if (age === null || query.queryKey[0] === 'printerStatus'
+        // Printer statuses come back with the socket's own bootstrap.
+        if (query.queryKey[0] === 'printerStatus'
           || wsOwnedHashes.has(query.queryHash) || query.isDisabled()
           || query.state.fetchStatus !== 'idle') continue;
+        const age = farmResumeAgeMs(query.queryKey);
+        if (age === null) {
+          // Any other read is TanStack's own (stale-on-focus), but for the server's comeback.
+          if (serverBack && query.state.error !== null) due.push(query.queryKey);
+          continue;
+        }
         if (query.state.isInvalidated || query.state.error !== null
           || query.state.dataUpdatedAt === 0
           || Date.now() - query.state.dataUpdatedAt >= age) due.push(query.queryKey);
       }
       if (due.length) debouncedInvalidate(...due);
       pumpInvalidationJobs();
+    };
+    resumeReadsRef.current = resumeReads;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      resumeReads();
       sendPingRef.current?.();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -1216,6 +1248,7 @@ export function useWebSocket() {
       clearTimeout(initTimer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('online', onVisibilityChange);
+      resumeReadsRef.current = null;
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
       }

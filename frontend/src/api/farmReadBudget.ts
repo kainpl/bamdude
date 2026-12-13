@@ -139,8 +139,9 @@ export const farmReadBudget = new FarmReadBudget();
 export const farmRead = <T>(key: string, signal: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>) =>
   farmReadBudget.read(key, run, signal);
 
-/** useWebSocket's visible/online catch-up owns these keys; TanStack must not
- * launch a competing focus/reconnect refetch. Unrelated screens keep defaults. */
+/** useWebSocket's catch-up (a visible tab, the browser back online, the socket
+ * back after a lost connection) owns these keys; TanStack must not launch a
+ * competing focus/reconnect refetch. Unrelated screens keep defaults. */
 export const farmQueryResumeOptions = {
   refetchOnWindowFocus: false,
   refetchOnReconnect: false,

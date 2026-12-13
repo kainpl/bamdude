@@ -181,6 +181,77 @@ describe('WebSocket cache and lifecycle contract', () => {
       unsubscribe();
     }
   });
+
+  it('re-reads what failed while the server was gone once the socket is back', async () => {
+    const { socket } = await mounted();
+    const farmKey = ['queue', 'summary'];
+    const otherKey = ['inbox', 'unread-count'];
+    const farmRead = vi.fn().mockRejectedValueOnce(new Error('server down')).mockResolvedValue({ pending_count: 2 });
+    const otherRead = vi.fn().mockRejectedValueOnce(new Error('server down')).mockResolvedValue({ count: 0 });
+    const unsubscribe = [
+      new QueryObserver(client, { queryKey: farmKey, queryFn: farmRead, refetchOnWindowFocus: false, refetchOnReconnect: false }),
+      new QueryObserver(client, { queryKey: otherKey, queryFn: otherRead, refetchOnWindowFocus: false }),
+    ].map(observer => observer.subscribe(() => {}));
+    try {
+      act(() => socket.close());
+      await act(async () => { await vi.advanceTimersByTimeAsync(3001); });
+      expect(client.getQueryState(farmKey)?.error).toBeTruthy();
+      expect(client.getQueryState(otherKey)?.error).toBeTruthy();
+      const replacement = Socket.instances.at(-1)!;
+      expect(replacement).not.toBe(socket);
+      act(() => replacement.open());
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(farmRead).toHaveBeenCalledTimes(2);
+      expect(otherRead).toHaveBeenCalledTimes(2);
+      expect(client.getQueryState(farmKey)?.error).toBeNull();
+      expect(client.getQueryData(farmKey)).toEqual({ pending_count: 2 });
+      expect(client.getQueryState(otherKey)?.error).toBeNull();
+    } finally {
+      unsubscribe.forEach(stop => stop());
+    }
+  });
+
+  it('holds the comeback re-read of a hidden tab until it is shown', async () => {
+    const { socket } = await mounted();
+    const key = ['inbox', 'unread-count'];
+    const read = vi.fn().mockRejectedValueOnce(new Error('server down')).mockResolvedValue({ count: 0 });
+    const unsubscribe = new QueryObserver(client, { queryKey: key, queryFn: read, refetchOnWindowFocus: false })
+      .subscribe(() => {});
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      act(() => socket.close());
+      await act(async () => { await vi.advanceTimersByTimeAsync(3001); });
+      act(() => Socket.instances.at(-1)!.open());
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(read).toHaveBeenCalledTimes(1);
+      visibility.mockReturnValue('visible');
+      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(client.getQueryState(key)?.error).toBeNull();
+    } finally {
+      visibility.mockRestore();
+      unsubscribe();
+    }
+  });
+
+  it('leaves a failed ordinary read to TanStack while the server was never lost', async () => {
+    await mounted();
+    const key = ['inbox', 'unread-count'];
+    const read = vi.fn().mockRejectedValueOnce(new Error('refused')).mockResolvedValue({ count: 0 });
+    const unsubscribe = new QueryObserver(client, { queryKey: key, queryFn: read, refetchOnWindowFocus: false })
+      .subscribe(() => {});
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(client.getQueryState(key)?.error).toBeTruthy();
+      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it.each([50, 100, 500])('commits a %i-printer bootstrap before ACK', async count => {
     const { socket } = await mounted();
     act(() => {
