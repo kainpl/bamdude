@@ -67,10 +67,12 @@ _CHAMBER_MAGIC = 0x40
 _CHAMBER_COMMAND = 0x3000
 
 # A Digest value as clients write it: the scheme, then RFC 2617 parameters joined by commas, each
-# a name, "=", and a quoted string (no quote, backslash or line end in it) or a token.
+# a name, "=", and a token or a quoted string of RFC 7230 qdtext with no backslash: no quote, no
+# control byte but a tab. A NUL ends the C string live555 reads, and before 2019.02.27 live555
+# jumped past one into bytes the bridge never judged (found after review r6).
 _DIGEST_SCHEME = re.compile(r"[ \t]*digest[ \t]+", re.IGNORECASE)
 _DIGEST_ITEM = re.compile(
-    r'[ \t]*([A-Za-z][A-Za-z0-9_-]*)[ \t]*=[ \t]*(?:"([^"\\\r\n]*)"|([!#$%&\'*+.^_`|~0-9A-Za-z-]+))[ \t]*'
+    r'[ \t]*([A-Za-z][A-Za-z0-9_-]*)[ \t]*=[ \t]*(?:"([\t \x21\x23-\x5b\x5d-\x7e\x80-\xff]*)"|([!#$%&\'*+.^_`|~0-9A-Za-z-]+))[ \t]*'
 )
 _MAX_RTSP_BODY = 1 << 20
 # A client's request methods (RFC 2326). Anything else -- an HTTP GET or POST opening a tunnel,
@@ -117,10 +119,11 @@ class AcceptedCode:
 def _digest_items(value: str) -> list[tuple[str, str]] | None:
     """A ``Digest ...`` Authorization value's parameters in order: (name in lower case, value).
 
-    None for another scheme, a name given twice in any case, or anything that is not exactly a
-    list of parameters joined by commas. A server may read such a value otherwise -- live555
-    compares names in their own case and keeps the last, and stops at a separator it does not
-    know -- so the bridge would judge one response while the printer reads another (review r4).
+    None for another scheme, a name given twice in any case, a control byte other than a tab in a
+    quoted value, or anything that is not exactly a list of parameters joined by commas. A server
+    may read such a value otherwise -- live555 compares names in their own case and keeps the
+    last, stops at a separator it does not know, and before 2019.02.27 read on past a NUL -- so
+    the bridge would judge one response while the printer reads another (review r4).
     It is refused, not guessed.
     """
     scheme = _DIGEST_SCHEME.match(value)
@@ -205,7 +208,8 @@ def rewrite_rtsp_auth(
     counted. The header it re-signs is written again from the parameters it judged -- each name
     once, in lower case, the response the printer's -- so the printer reads nothing the bridge
     did not judge (review r4). Every value is written quoted, a token too: live555 before
-    2019.02.27 read a bare token as an empty quoted value and went on reading from inside it.
+    2019.02.27 read a bare token as an empty quoted value and went on reading from inside it, and
+    so it did past a NUL, which no judged value holds.
     """
     if b"authorization" not in head.lower():
         return head, None, False

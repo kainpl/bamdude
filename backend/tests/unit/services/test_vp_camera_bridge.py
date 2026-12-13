@@ -142,9 +142,10 @@ def _as_live555_reads(head: bytes) -> dict[str, str] | None:
 
     The first "Authorization: Digest " in any case, then ``<name>="<value>"`` pairs while a ","
     follows: spaces and tabs skipped, a name running to a space, a tab or "=", a value only in
-    quotes, names compared in their own case and a later one kept. None when it fails.
+    quotes, names compared in their own case and a later one kept. None when it fails. It reads a
+    C string, so nothing past the first NUL.
     """
-    text = head.decode("latin-1")
+    text = head.decode("latin-1").split("\x00", 1)[0]
     at = text.lower().find("authorization: digest ")
     if at < 0:
         return None
@@ -186,25 +187,29 @@ def _as_live555_2018_reads(head: bytes) -> dict[str, str] | None:
 
     Two ``sscanf`` patterns, ``%[^=]="%[^"]"`` and else ``%[^=]=""``, each judged only by how
     many fields it converted; then a jump over the name, the value and three characters. So a
-    bare token counts as an empty quoted value, and reading goes on from inside it. Once the
-    header is found it never fails: a pair it cannot read ends the reading with what it kept.
+    bare token counts as an empty quoted value, and reading goes on from inside it. ``sscanf``
+    reads a C string, which ends at a NUL, while the jump moves on in the whole request: past a
+    NUL it reads the bytes after it. Once the header is found it never fails: a pair it cannot
+    read ends the reading with what it kept.
     """
     text = head.decode("latin-1")
-    at = text.lower().find("authorization: digest ")
+    at = text.split("\x00", 1)[0].lower().find("authorization: digest ")
     if at < 0:
         return None
     fields, p, kept = text[at + 22 :], 0, {}
     while p < len(fields) and fields[p] == " ":
         p += 1
     while True:
-        end = fields.find("=", p)
-        end = len(fields) if end < 0 else end
+        stop = fields.find("\x00", p)
+        stop = len(fields) if stop < 0 else stop  # where sscanf's string ends
+        end = fields.find("=", p, stop)
+        end = stop if end < 0 else end
         if end == p:  # %[^=] converts nothing: neither pattern matches, the loop ends, True
             return kept
         name, value, q = fields[p:end], "", end + 1
-        if end < len(fields) and q < len(fields) and fields[q] == '"':
-            close = fields.find('"', q + 1)
-            close = len(fields) if close < 0 else close
+        if end < stop and q < stop and fields[q] == '"':
+            close = fields.find('"', q + 1, stop)
+            close = stop if close < 0 else close
             if close > q + 1:  # %[^"] converts at least one character
                 value = fields[q + 1 : close]
         if name in ("username", "realm", "nonce", "uri", "response"):
@@ -212,7 +217,7 @@ def _as_live555_2018_reads(head: bytes) -> dict[str, str] | None:
         p += len(name) + 2 + len(value) + 1
         while p < len(fields) and fields[p] in ", ":
             p += 1
-        if p >= len(fields) or fields[p] in "\r\n":
+        if p >= len(fields) or fields[p] in "\x00\r\n":
             return kept
 
 
@@ -244,6 +249,12 @@ _FIELDS = f'username="bblp", realm="{REALM}", nonce="{NONCE}", uri="{URI}"'
         (lambda ok, guess: f'{_FIELDS}, response="{ok}",', False),
         # A backslash in a quoted value: a server reading it as an escape ends the value elsewhere.
         (lambda ok, guess: f'{_FIELDS}, opaque="a\\", response="{ok}"', False),
+        # A tab in a quoted value is RFC 7230 qdtext and reads one way; no other control byte is.
+        # A NUL ends sscanf's C string: live555 before 2019.02.27 jumped past it into bytes
+        # nobody judged.
+        (lambda ok, guess: f'{_FIELDS}, response="{ok}", opaque="a\tb"', True),
+        (lambda ok, guess: f'{_FIELDS}, response="{ok}", opaque="a\x00z="', False),
+        (lambda ok, guess: f'{_FIELDS}, response="{ok}", opaque="a\x01"', False),
     ],
 )
 @pytest.mark.parametrize("reads", _LIVE555_READERS)
@@ -279,6 +290,24 @@ def test_ffmpegs_header_with_qop_is_read_as_the_bridge_signed_it(reads):
     out, matched, _ = rewrite_rtsp_auth(head, ACCEPTED, PRINTER_CODE)
     assert matched is not None and matched.code == PERSONAL
     assert reads(out) == {**base, "response": digest_response({**base, **qop}, "DESCRIBE", PRINTER_CODE)}
+
+
+def test_a_nul_in_a_quoted_value_is_refused_before_live555_reads_past_it():
+    """live555 before 2019.02.27 jumped past a NUL in a quoted value and read on from the bytes
+    after it -- here a response in another header that nobody judged. The bridge refuses the
+    header; signed as it is, the printer would judge the guess (found after review r6)."""
+    ok, guess = _signed(PERSONAL)["response"], _signed("00000000")["response"]
+
+    def head(response: str) -> bytes:
+        return (
+            f"DESCRIBE {URI} RTSP/1.0\r\nCSeq: 2\r\nAuthorization: Digest {_FIELDS}, "
+            f'response="{response}", opaque="a\x00z="\r\nX-Note: "response="{guess}"\r\n\r\n'
+        ).encode()
+
+    assert rewrite_rtsp_auth(head(ok), ACCEPTED, PRINTER_CODE)[:2] == (head(ok), None)
+    as_signed = head(_signed(PRINTER_CODE)["response"])  # what the bridge of c990b9566 wrote
+    assert _as_live555_2018_reads(as_signed)["response"] == guess
+    assert _as_live555_reads(as_signed) is None
 
 
 @pytest.mark.parametrize(
@@ -671,14 +700,23 @@ async def test_a_tunnel_never_reaches_the_printer_wherever_a_server_starts_a_req
 
 
 @pytest.mark.asyncio
-async def test_a_digest_the_printer_could_read_otherwise_never_reaches_it(bridge):
+@pytest.mark.parametrize(
+    "digest",
+    [
+        lambda ok, guess: f'{_FIELDS}, Response="0", response="{guess}", RESPONSE="{ok}"',
+        lambda ok, guess: f'{_FIELDS}, response="{ok}", opaque="a\x00z="\r\nX-Note: "response="{guess}"',
+    ],
+    ids=["names-in-another-case", "nul-in-a-quoted-value"],
+)
+async def test_a_digest_the_printer_could_read_otherwise_never_reaches_it(bridge, digest):
     """A personal code's holder must not guess the printer's own code through the bridge: a
-    header whose names differ only in case is refused and counted, not re-signed (review r4)."""
+    header whose names differ only in case (review r4), or with a NUL in a quoted value (found
+    after review r6), is refused and counted, not re-signed."""
     camera, printer = bridge
     ok, guess = _signed(PERSONAL)["response"], _signed("00000000")["response"]
-    digest = f'{_FIELDS}, Response="0", response="{guess}", RESPONSE="{ok}"'
     reader, writer = await _connect(camera.listen_port)
-    writer.write(f"DESCRIBE {URI} RTSP/1.0\r\nCSeq: 2\r\nAuthorization: Digest {digest}\r\n\r\n".encode())
+    head = f"DESCRIBE {URI} RTSP/1.0\r\nCSeq: 2\r\nAuthorization: Digest {digest(ok, guess)}\r\n\r\n"
+    writer.write(head.encode())
     assert await asyncio.wait_for(reader.read(), timeout=5) == b""
     assert b"authorization" not in bytes(printer.received).lower()
     assert len(camera.limiter._recent("127.0.0.1")) == 1
