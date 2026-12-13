@@ -4928,6 +4928,9 @@ export default {
     outcomeReminderMinutesHelp: 'Скільки завершений друк може лишатися неперевіреним, перш ніж надійде подія «Результат не перевірено» – один раз на друк. Записаний брак або позначка «Без браку» роблять друк перевіреним.',
     userNotificationsEnabled: 'Сповіщення користувачів',
     userNotificationsEnabledDescription: 'Увімкнути меню сповіщень користувачів та email сповіщення про події друку. Потребує розширеної автентифікації.',
+    notificationSubmitterEmail: 'Email відправника у сповіщеннях',
+    notificationSubmitterEmailDescription: 'Заповнює {submitted_by_email} у сповіщеннях про друк. Тоді кожен, хто може редагувати шаблони чи провайдери сповіщень, зможе надсилати адреси людей на будь-який сервер.',
+    notificationSubmitterEmailAdminOnly: 'Змінити це може лише адміністратор.',
     addProvider: 'Додати провайдер',
     // Smart Plugs
     // Filament Tracking Mode
@@ -6012,6 +6015,15 @@ export default {
     passwordOptional: "Пароль (необов'язково)",
     topicPrefix: 'Префікс теми',
     topicPrefixHint: 'Теми будуть: {{prefix}}/printers/<serial>/status тощо.',
+    // Home Assistant MQTT discovery (upstream #3724)
+    haDiscovery: {
+      title: 'Виявлення в Home Assistant',
+      hint: 'Принтери та модулі AMS з’являються в Home Assistant як пристрої з датчиками, без YAML. Лише читання: керувати принтером із Home Assistant так не можна.',
+      prefix: 'Префікс виявлення',
+      prefixHint: 'Типове значення в Home Assistant – homeassistant. Змінюйте його, лише якщо змінили там.',
+      prefixConflict: 'Префікс виявлення має відрізнятися від префікса теми.',
+      prefixWildcard: 'Префікс виявлення не може містити + або #.',
+    },
     // Prometheus
     prometheusMetrics: 'Метрики Prometheus',
     prometheusEndpointDescription: 'Експорт метрик принтера на <code>/api/v1/metrics</code> для моніторингу Prometheus/Grafana.',
@@ -14655,6 +14667,8 @@ export default {
     batchNotifications: 'Збирати сповіщення в один щоденний підсумок',
     attachPhoto: 'Прикріплювати фото',
     attachPhotoHint: 'Надсилати кадри з камери разом зі сповіщеннями цього каналу. Вимкнено – лише текст.',
+    attachPhotoEvents: 'Додавати фото до',
+    attachPhotoSkipped: 'Без фото: {{events}}',
     sendAt: 'Надсилати о {{time}}',
     editProviderToChangeDigestTime: 'Редагуйте провайдер для зміни часу дайджесту',
     // Actions
@@ -14707,6 +14721,18 @@ export default {
     fieldRequired: '{{field}} обов\'язкове',
     haDataLabel: 'Дані (JSON, необов\'язково)',
     haDataInvalid: 'Поле «Дані» має бути коректним JSON-об\'єктом, наприклад {"priority": "high", "ttl": 0}',
+    pushoverSound: 'Звук сповіщення',
+    pushoverSoundPlaceholder: 'Типовий для пристрою',
+    pushoverSoundHelp: 'Виберіть вбудований звук або введіть назву власного звуку з вашого облікового запису Pushover, потім перевірте його кнопкою «Тест конфігурації». Очистьте поле, щоб побачити всі вбудовані звуки. Порожнє поле – звук, типовий для пристрою.',
+    haMode: 'Режим',
+    haModeNotification: 'Сповіщення',
+    haModeAction: 'Дія',
+    haModeHelp: 'Сповіщення надсилає заголовок і текст. Дія викликає службу лише з об\'єктом «Дані» – для служб на кшталт light.turn_off чи script.turn_on; час і умови тоді визначає Home Assistant.',
+    haDataHelp: 'Заповнювачі на кшталт {printer} чи {filename} у текстових значеннях заповнюються для кожної події. Тест надсилає їх як є.',
+    haActionNeedsService: 'Режим дії потребує служби, наприклад light.turn_off чи script.turn_on.',
+    haActionNoPhoto: 'Дія надсилає лише об\'єкт «Дані», тож фото не додається.',
+    haActionNoDigest: 'Дія виконується на кожну подію, тож щоденного дайджесту в неї немає.',
+    webhookFormatHelp: 'Загальний JSON також несе назву події й усі її змінні (printer, filename, ...), тож Home Assistant чи Node-RED можуть на неї зреагувати.',
     // Config field labels
     // NotificationTemplateEditor
     editTemplate: 'Редагувати шаблон: {{name}}',

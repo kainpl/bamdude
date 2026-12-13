@@ -111,6 +111,8 @@ def protected_changes():
         "mqtt_password": "secret-canary",
         "mqtt_topic_prefix": "new",
         "mqtt_use_tls": True,
+        "mqtt_ha_discovery_enabled": True,
+        "mqtt_ha_discovery_prefix": "ha",
         "ldap_enabled": True,
         "ldap_server_url": "ldaps://new.example",
         "ldap_bind_dn": "cn=new",
@@ -148,6 +150,7 @@ def protected_changes():
         "obico_enabled": True,
         "obico_ml_url": "https://new.example",
         "obico_ml_token": "secret-canary",
+        "notification_submitter_email_enabled": True,
     }
     return list(values.items())
 

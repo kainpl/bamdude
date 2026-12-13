@@ -41,6 +41,34 @@ async function openEventSettings() {
   await userEvent.click(await screen.findByRole('button', { name: /Event Settings/i }));
 }
 
+describe('NotificationProviderCard – photo per event (upstream #2877)', () => {
+  it('names the events this channel sends without its photo', async () => {
+    render(
+      <NotificationProviderCard
+        provider={provider({ on_print_start: true, on_print_complete: true, photo_skip_events: ['print_start', 'print_failed'] })}
+        onEdit={() => {}}
+      />,
+    );
+    await openEventSettings();
+
+    // print_failed is skipped too, but the channel does not send it: nothing to say about it.
+    expect(await screen.findByText('No photo for: Print Started')).toBeInTheDocument();
+  });
+
+  it('says nothing while photos are off', async () => {
+    render(
+      <NotificationProviderCard
+        provider={provider({ attach_photo: false, on_print_start: true, photo_skip_events: ['print_start'] })}
+        onEdit={() => {}}
+      />,
+    );
+    await openEventSettings();
+
+    await screen.findByRole('switch', { name: 'Print Started' });
+    expect(screen.queryByText(/No photo for/)).not.toBeInTheDocument();
+  });
+});
+
 describe('NotificationProviderCard – events from the API', () => {
   beforeEach(() => vi.restoreAllMocks());
 

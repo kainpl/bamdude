@@ -156,6 +156,8 @@ _MQTT_SETTING_KEYS = {
     "mqtt_topic_prefix",
     "mqtt_use_tls",
     "mqtt_tls_verify",
+    "mqtt_ha_discovery_enabled",
+    "mqtt_ha_discovery_prefix",
 }
 
 # Keys that decide *who can reach the instance* rather than how it behaves. The
@@ -474,6 +476,8 @@ _RESTORABLE_SETTING_KEYS = frozenset(
         "ftp_timeout",
         "mqtt_enabled",
         "mqtt_topic_prefix",
+        "mqtt_ha_discovery_enabled",
+        "mqtt_ha_discovery_prefix",
         "external_url",
         "docker_compose_dir",
         "ha_enabled",
@@ -516,12 +520,21 @@ _RESTORABLE_SETTING_KEYS = frozenset(
 )
 
 _RESTORE_AUTH_POLICY_KEYS = frozenset(
-    {"session_max_hours", "telegram_registration_open", "connector_enabled", "connector_max_upload_bytes"}
+    {
+        "session_max_hours",
+        "telegram_registration_open",
+        "connector_enabled",
+        "connector_max_upload_bytes",
+        # An administrator's consent to put people's emails into notifications: a restore never gives it.
+        "notification_submitter_email_enabled",
+    }
 )
 _RESTORE_RUNTIME_KEYS = frozenset({"secret_actions", "ha_url_from_env", "ha_token_from_env", "ha_env_managed"})
 _FROZEN_DESTINATION_KEYS = frozenset(
     {
         "mqtt_topic_prefix",
+        # Where on the broker the device configs go (upstream #3724), like the topic prefix.
+        "mqtt_ha_discovery_prefix",
         "spoolman_url",
         "orcaslicer_api_url",
         "bambu_studio_api_url",

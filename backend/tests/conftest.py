@@ -624,6 +624,18 @@ def _printer_file_admission_bootstrap():
 
 
 @pytest.fixture(autouse=True)
+def _ha_discovery_pairs_row_released():
+    """Every test starts with the relay storing its Home Assistant pairs still to sweep.
+
+    A restore that replaced the database holds that row until the restart, on the process-wide
+    relay; without this, whether a later test in the worker could store it depended on the order.
+    """
+    from backend.app.services.mqtt_relay import mqtt_relay
+
+    mqtt_relay.hold_stale_scopes_row(False)
+
+
+@pytest.fixture(autouse=True)
 def _reset_spoolman_c047_runtime():
     """C047 part 2: the Spoolman source, activity, fence and delete runtimes are process memory.
 

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -77,6 +77,22 @@ class ProviderType(StrEnum):
     SIGNAL = "signal"
     GOTIFY = "gotify"
     NOTIFY = "notify"
+
+
+# The events that can carry a camera frame: those whose sender passes ``image_data``
+# (``notification_service``). A channel can leave the frame out of any of them (upstream #2877).
+PhotoEvent = Literal[
+    "print_start",
+    "print_complete",
+    "print_failed",
+    "print_stopped",
+    "print_progress",
+    "first_layer_complete",
+    "printer_error",
+    "ai_failure_detection",
+    "plate_not_empty",
+]
+PHOTO_EVENTS: frozenset[str] = frozenset(get_args(PhotoEvent))
 
 
 class NotificationProviderBase(BaseModel):
@@ -187,6 +203,10 @@ class NotificationProviderBase(BaseModel):
     quiet_hours_end: str | None = Field(default=None, description="End time in HH:MM format")
 
     attach_photo: bool = Field(default=True, description="Send camera frames to this channel")
+    photo_skip_events: list[PhotoEvent] = Field(
+        default_factory=list,
+        description="Events sent without the camera frame although attach_photo is on",
+    )
 
     # Daily digest
     daily_digest_enabled: bool = Field(default=False, description="Batch notifications into daily digest")
@@ -303,6 +323,7 @@ class NotificationProviderUpdate(IgnoresNullForRequiredColumns):
     quiet_hours_end: str | None = None
 
     attach_photo: bool | None = None
+    photo_skip_events: list[PhotoEvent] | None = None
 
     # Daily digest
     daily_digest_enabled: bool | None = None
@@ -441,6 +462,10 @@ class ProviderEventInfo(BaseModel):
     group: str = Field(..., description="Catalog group: print / printer / filament / ams / queue / inventory / sensors")
     severity: str = Field(..., description="Catalog severity; for an aggregate, the strictest of its events")
     default: bool = Field(..., description="Whether a new provider subscribes to it")
+    photo: bool = Field(
+        default=False,
+        description="Whether the event can carry a camera frame, which a channel may leave out (photo_skip_events)",
+    )
 
 
 # Notification Log schemas

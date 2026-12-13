@@ -109,6 +109,7 @@ _ID_KEYED = (
     ("backend.app.services.print_scheduler", "scheduler._auto_dry_above"),
     ("backend.app.services.print_scheduler", "scheduler._power_on_wakes"),
     ("backend.app.services.filament_low", "_announced"),
+    ("backend.app.services.filament_low", "_stored"),
     ("backend.app.services.connection_watchdog", "_last_rebuild"),
     ("backend.app.services.auto_queue_scheduler", "auto_queue_scheduler._wake_cooldowns"),
     ("backend.app.services.auto_queue_scheduler", "auto_queue_scheduler._confirmed_wakes"),

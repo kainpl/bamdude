@@ -244,12 +244,294 @@ describe('AddNotificationModal – Home Assistant custom data', () => {
 });
 
 /**
+ * An HA action (upstream Bambuddy #2778): the Data object is the whole service call, so
+ * light.turn_off or script.turn_on pass HA's schema. It runs per event, so it takes no photo and
+ * has no daily digest, and with no default service to fall back on it needs one.
+ */
+describe('AddNotificationModal – Home Assistant action mode', () => {
+  const haActionProvider = (config: Record<string, unknown> = { service: 'light.turn_off' }) =>
+    ({ ...haProvider(config), attach_photo: true }) as NotificationProvider;
+
+  const captureSave = () => {
+    const box: { body: Record<string, unknown> | null } = { body: null };
+    server.use(
+      http.patch('*/api/v1/notifications/1', async ({ request }) => {
+        box.body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ id: 1 });
+      }),
+    );
+    return box;
+  };
+
+  const modeSelect = () => document.getElementById('notification-config-mode') as HTMLSelectElement;
+  const toggleBeside = (label: string) =>
+    screen.getAllByRole('switch').find((toggle) => toggle.parentElement?.textContent?.includes(label))!;
+  const photoToggle = () => toggleBeside('Attach photos');
+  const digestToggle = () => toggleBeside('Daily Digest');
+
+  it('defaults to Notification and keeps the photo toggle usable', async () => {
+    render(<AddNotificationModal provider={haActionProvider()} onClose={() => undefined} />);
+
+    await screen.findByDisplayValue('My HA');
+    expect(modeSelect().value).toBe('notification');
+    expect(screen.getByPlaceholderText(/"priority": "high"/)).toBeInTheDocument();
+    expect(photoToggle()).not.toBeDisabled();
+  });
+
+  it('saves mode action with the Data object and no photo', async () => {
+    const saved = captureSave();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<AddNotificationModal provider={haActionProvider()} onClose={onClose} />);
+
+    await screen.findByDisplayValue('My HA');
+    await user.selectOptions(modeSelect(), 'action');
+    expect(screen.getByText(/an action sends only the data object/i)).toBeInTheDocument();
+    expect(photoToggle()).toBeDisabled();
+    const textarea = screen.getByPlaceholderText(/"entity_id": "light.printer_room"/);
+    await user.type(textarea, '{{"entity_id": "light.lab"}');
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(saved.body).toMatchObject({
+      attach_photo: false,
+      config: { mode: 'action', service: 'light.turn_off', data: '{"entity_id": "light.lab"}' },
+    });
+  });
+
+  it('turns the daily digest off for an action and saves it off', async () => {
+    const saved = captureSave();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <AddNotificationModal
+        provider={{ ...haActionProvider({ mode: 'action', service: 'light.turn_off' }), daily_digest_enabled: true, daily_digest_time: '07:00' }}
+        onClose={onClose}
+      />,
+    );
+
+    await screen.findByDisplayValue('My HA');
+    expect(digestToggle()).toBeDisabled();
+    expect(digestToggle()).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText(/an action runs on each event/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(saved.body).toMatchObject({ daily_digest_enabled: false, daily_digest_time: null, attach_photo: false });
+  });
+
+  it('keeps the digest for a notification', async () => {
+    render(
+      <AddNotificationModal
+        provider={{ ...haActionProvider({ service: 'notify.mobile_app_x' }), daily_digest_enabled: true, daily_digest_time: '07:00' }}
+        onClose={() => undefined}
+      />,
+    );
+
+    await screen.findByDisplayValue('My HA');
+    expect(digestToggle()).not.toBeDisabled();
+    expect(digestToggle()).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('disables photo and digest in the provider card for an action', async () => {
+    const user = userEvent.setup();
+    render(
+      <NotificationProviderCard
+        provider={{ ...haActionProvider({ mode: 'action', service: 'light.turn_off' }), daily_digest_enabled: true, daily_digest_time: '07:00' }}
+        onEdit={() => undefined}
+      />,
+    );
+
+    expect(screen.queryByText(/digest/i)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /event settings/i }));
+    expect(screen.getByText(/an action sends only the data object/i)).toBeInTheDocument();
+    expect(photoToggle()).toBeDisabled();
+    expect(photoToggle()).toHaveAttribute('aria-checked', 'false');
+    expect(digestToggle()).toBeDisabled();
+    expect(digestToggle()).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText(/an action runs on each event/i)).toBeInTheDocument();
+  });
+
+  it('keeps photo and digest in the provider card for a notification', async () => {
+    const user = userEvent.setup();
+    render(
+      <NotificationProviderCard
+        provider={{ ...haActionProvider({ service: 'notify.mobile_app_x' }), daily_digest_enabled: true, daily_digest_time: '07:00' }}
+        onEdit={() => undefined}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /event settings/i }));
+    expect(photoToggle()).not.toBeDisabled();
+    expect(photoToggle()).toHaveAttribute('aria-checked', 'true');
+    expect(digestToggle()).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('refuses action mode without a service', async () => {
+    const saved = captureSave();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<AddNotificationModal provider={haActionProvider({ mode: 'action' })} onClose={onClose} />);
+
+    await screen.findByDisplayValue('My HA');
+    expect(modeSelect().value).toBe('action');
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    expect(await screen.findByText(/action mode needs a service/i)).toBeInTheDocument();
+    expect(saved.body).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+/** Pushover's notification sound (upstream Bambuddy #1637): built-in names suggested, any name kept. */
+describe('AddNotificationModal – Pushover sound', () => {
+  const pushoverProvider = (config: Record<string, unknown> = {}) =>
+    buildProvider('pushover', 'My Pushover', { user_key: 'Ukey', app_token: 'Atoken', ...config });
+
+  const captureSave = () => {
+    const captured: { body: { config: Record<string, unknown> } | null } = { body: null };
+    server.use(
+      http.patch('*/api/v1/notifications/1', async ({ request }) => {
+        captured.body = (await request.json()) as { config: Record<string, unknown> };
+        return HttpResponse.json({ id: 1 });
+      }),
+    );
+    return captured;
+  };
+
+  it('is an empty text field that suggests the built-in sounds', async () => {
+    render(<AddNotificationModal provider={pushoverProvider()} onClose={() => undefined} />);
+
+    const input = (await screen.findByLabelText(/notification sound/i)) as HTMLInputElement;
+    expect(input.tagName).toBe('INPUT');
+    expect(input.value).toBe('');
+    expect(input.placeholder).toBe('Device default');
+
+    const list = document.getElementById(input.getAttribute('list') ?? '') as HTMLDataListElement;
+    const suggestions = Array.from(list.options).map((o) => o.value);
+    expect(suggestions).toContain('cashregister');
+    expect(suggestions).toContain('siren');
+  });
+
+  it('pre-fills and saves a built-in sound', async () => {
+    const captured = captureSave();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<AddNotificationModal provider={pushoverProvider({ sound: 'siren' })} onClose={onClose} />);
+
+    const input = (await screen.findByLabelText(/notification sound/i)) as HTMLInputElement;
+    expect(input.value).toBe('siren');
+    await user.clear(input);
+    await user.type(input, 'bugle');
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(captured.body!.config).toMatchObject({ sound: 'bugle' });
+  });
+
+  it('saves a custom sound name that is not in the suggestions', async () => {
+    const captured = captureSave();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<AddNotificationModal provider={pushoverProvider()} onClose={onClose} />);
+
+    const input = await screen.findByLabelText(/notification sound/i);
+    await user.type(input, 'printer_done_chime');
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(captured.body!.config).toMatchObject({ sound: 'printer_done_chime' });
+  });
+
+  it('saves the sound name without surrounding spaces', async () => {
+    const captured = captureSave();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<AddNotificationModal provider={pushoverProvider()} onClose={onClose} />);
+
+    await user.type(await screen.findByLabelText(/notification sound/i), '  siren ');
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(captured.body!.config).toMatchObject({ sound: 'siren' });
+  });
+});
+
+/**
  * Signal, via a self-hosted signal-cli-rest-api instance. Its recipients
  * don't fit the generic scalar-field config: signal-cli-rest-api can't mix
  * individual numbers and a group ID in one request, so the form is a type
  * switch between a dynamic list of numbers and a single group field, and
  * only the active shape is required to be non-empty.
  */
+/**
+ * A channel leaves its camera photo out of chosen events (upstream #2877). The events offered are
+ * the ones the API marks `photo`, among those the channel sends; a Telegram channel's chats choose
+ * their own events, so it is offered every one.
+ */
+describe('AddNotificationModal – photo per event', () => {
+  const ntfyProvider = (over: Partial<NotificationProvider> = {}) =>
+    ({
+      ...buildProvider('ntfy', 'My ntfy', { topic: 'bamdude' }),
+      attach_photo: true,
+      on_print_start: true,
+      on_print_complete: true,
+      on_bed_cooled: true,
+      photo_skip_events: ['print_start'],
+      ...over,
+    }) as NotificationProvider;
+
+  const captureSave = () => {
+    const box: { body: Record<string, unknown> | null } = { body: null };
+    server.use(
+      http.patch('*/api/v1/notifications/1', async ({ request }) => {
+        box.body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ id: 1 });
+      }),
+    );
+    return box;
+  };
+
+  it('offers the photo events the channel sends, ticked unless skipped, and saves the skipped ones', async () => {
+    const saved = captureSave();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<AddNotificationModal provider={ntfyProvider()} onClose={onClose} />);
+
+    const group = await screen.findByRole('group', { name: 'Attach the photo to' });
+    const boxes = within(group).getAllByRole('checkbox');
+    expect(boxes.map((box) => box.parentElement?.textContent)).toEqual(['Print Completed', 'Print Started']);
+    expect(within(group).getByRole('checkbox', { name: 'Print Started' })).not.toBeChecked();
+    expect(within(group).getByRole('checkbox', { name: 'Print Completed' })).toBeChecked();
+
+    await user.click(within(group).getByRole('checkbox', { name: 'Print Completed' }));
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(saved.body?.photo_skip_events).toEqual(['print_start', 'print_complete']);
+  });
+
+  it('offers nothing while photos are off', async () => {
+    render(<AddNotificationModal provider={ntfyProvider({ attach_photo: false })} onClose={() => undefined} />);
+
+    await screen.findByDisplayValue('My ntfy');
+    await screen.findByRole('switch', { name: 'Print Started' });
+    expect(screen.queryByRole('group', { name: 'Attach the photo to' })).not.toBeInTheDocument();
+  });
+
+  it('offers a Telegram channel every photo event', async () => {
+    render(
+      <AddNotificationModal
+        provider={{ ...buildProvider('telegram', 'My bot', {}), attach_photo: true, photo_skip_events: [] } as NotificationProvider}
+        onClose={() => undefined}
+      />,
+    );
+
+    const group = await screen.findByRole('group', { name: 'Attach the photo to' });
+    expect(within(group).getAllByRole('checkbox')).toHaveLength(PROVIDER_EVENTS.filter((event) => event.photo).length);
+  });
+});
+
 describe('AddNotificationModal – Signal', () => {
   const signalProvider = (config: Record<string, unknown>) => buildProvider('signal', 'My Signal', config);
 

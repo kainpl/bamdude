@@ -410,6 +410,19 @@ async def test_reset_reconfigures_mqtt_with_cleared_snapshot_and_preserves_ancho
     assert "mqtt_password" not in response.json()
 
 
+async def test_reset_keeps_the_home_assistant_prefixes_still_to_sweep(async_client, db_session, monkeypatch):
+    """They are the broker's state, not a preference (upstream #3724)."""
+    from backend.app.services.mqtt_relay import STALE_SCOPES_SETTING, mqtt_relay
+
+    await seed(db_session, {STALE_SCOPES_SETTING: '[["ha", "bamdude"]]', "currency": "EUR"})
+    monkeypatch.setattr(mqtt_relay, "configure", AsyncMock(return_value=True))
+    response = await async_client.post("/api/v1/settings/reset")
+    assert response.status_code == 200, response.text
+    db_session.expire_all()
+    assert await settings.get_setting(db_session, STALE_SCOPES_SETTING) == '[["ha", "bamdude"]]'
+    assert await settings.get_setting(db_session, "currency") is None
+
+
 @pytest.mark.parametrize("field", ["ha_url", "obico_ml_url", "ldap_server_url"])
 async def test_legacy_opaque_urls_are_private_and_metadata_edit_preserves_exact_raw_value(
     async_client, db_session, field

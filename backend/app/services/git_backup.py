@@ -729,6 +729,7 @@ class GitBackupService:
 
         # Filter out sensitive settings
         from backend.app.core.credential_config import CONFIG_GUARD_KEY
+        from backend.app.services.mqtt_relay import STALE_SCOPES_SETTING
         from backend.app.services.spoolman_usage_history import SOURCE_SETTING
 
         # SOURCE_SETTING holds this installation's own token for its Spoolman:
@@ -748,6 +749,8 @@ class GitBackupService:
             "auth_secret_key",
             CONFIG_GUARD_KEY,
             SOURCE_SETTING,
+            # The Home Assistant discovery prefixes still to be swept on this installation's own broker.
+            STALE_SCOPES_SETTING,
         }
         from backend.app.core.schema_repair_state import private_setting
 

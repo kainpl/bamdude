@@ -447,6 +447,173 @@ class TestSettingsAPI:
         assert result["mqtt_topic_prefix"] == "bamdude"
         assert result["mqtt_use_tls"] is False
 
+    # Home Assistant MQTT discovery (upstream #3724, N46)
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_ha_discovery_is_off_with_the_default_prefix(self, async_client: AsyncClient):
+        result = (await async_client.get("/api/v1/settings/")).json()
+
+        assert result["mqtt_ha_discovery_enabled"] is False
+        assert result["mqtt_ha_discovery_prefix"] == "homeassistant"
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_ha_discovery_settings_are_saved(self, async_client: AsyncClient):
+        response = await async_client.put(
+            "/api/v1/settings/",
+            json={"mqtt_ha_discovery_enabled": True, "mqtt_ha_discovery_prefix": "ha"},
+        )
+
+        assert response.status_code == 200
+        result = response.json()
+        assert result["mqtt_ha_discovery_enabled"] is True
+        assert result["mqtt_ha_discovery_prefix"] == "ha"
+
+    _DISCOVERY_ON = {"mqtt_enabled": True, "mqtt_ha_discovery_enabled": True}
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    @pytest.mark.parametrize(
+        "update",
+        [
+            {"mqtt_topic_prefix": "homeassistant"},
+            # Slashes and blanks around a prefix do not make it another one.
+            {"mqtt_topic_prefix": " homeassistant/ "},
+            {"mqtt_ha_discovery_prefix": "bamdude"},
+            {"mqtt_topic_prefix": "printers", "mqtt_ha_discovery_prefix": "printers"},
+        ],
+    )
+    async def test_a_topic_prefix_equal_to_the_discovery_prefix_is_refused_with_discovery_on(
+        self, async_client: AsyncClient, db_session, update
+    ):
+        response = await async_client.put("/api/v1/settings/", json={**self._DISCOVERY_ON, **update})
+
+        assert response.status_code == 400
+        assert "discovery prefix" in response.json()["detail"]
+        for key in update:
+            assert await get_setting(db_session, key) is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    @pytest.mark.parametrize(
+        "update",
+        [
+            {"mqtt_topic_prefix": "homeassistant"},
+            {"mqtt_enabled": True, "mqtt_topic_prefix": "homeassistant"},
+            # The switch on, but the relay off: nothing is published.
+            {"mqtt_ha_discovery_enabled": True, "mqtt_topic_prefix": "homeassistant"},
+        ],
+    )
+    async def test_equal_prefixes_are_saved_while_discovery_is_off(self, async_client: AsyncClient, db_session, update):
+        """An install already using "homeassistant" as its topic prefix keeps saving its settings."""
+        response = await async_client.put("/api/v1/settings/", json=update)
+
+        assert response.status_code == 200
+        assert await get_setting(db_session, "mqtt_topic_prefix") == "homeassistant"
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_turning_discovery_on_with_equal_prefixes_is_refused(self, async_client: AsyncClient):
+        await async_client.put("/api/v1/settings/", json={"mqtt_enabled": True, "mqtt_topic_prefix": "homeassistant"})
+
+        response = await async_client.put("/api/v1/settings/", json={"mqtt_ha_discovery_enabled": True})
+
+        assert response.status_code == 400
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_a_prefix_is_checked_against_the_stored_one(self, async_client: AsyncClient):
+        await async_client.put("/api/v1/settings/", json={**self._DISCOVERY_ON, "mqtt_topic_prefix": "printers"})
+
+        response = await async_client.put("/api/v1/settings/", json={"mqtt_ha_discovery_prefix": "printers"})
+
+        assert response.status_code == 400
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    @pytest.mark.parametrize("prefix", ["home+assistant", "homeassistant/#", "+"])
+    async def test_a_discovery_prefix_with_a_wildcard_is_refused(self, async_client: AsyncClient, db_session, prefix):
+        response = await async_client.put("/api/v1/settings/", json={"mqtt_ha_discovery_prefix": prefix})
+
+        assert response.status_code == 400
+        assert "+ or #" in response.json()["detail"]
+        assert await get_setting(db_session, "mqtt_ha_discovery_prefix") is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_the_relay_is_given_the_discovery_settings_and_the_external_url(self, async_client: AsyncClient):
+        """The relay is reconfigured with what discovery reads, the device link included."""
+        from unittest.mock import AsyncMock, patch
+
+        from backend.app.services.mqtt_relay import mqtt_relay
+
+        with patch.object(mqtt_relay, "configure", AsyncMock(return_value=True)) as configure:
+            response = await async_client.put(
+                "/api/v1/settings/",
+                json={
+                    "mqtt_ha_discovery_enabled": True,
+                    "mqtt_ha_discovery_prefix": "ha",
+                    "external_url": "http://farm.local:8000",
+                },
+            )
+
+        assert response.status_code == 200
+        given = configure.await_args.args[0]
+        assert given["mqtt_ha_discovery_enabled"] is True
+        assert given["mqtt_ha_discovery_prefix"] == "ha"
+        assert given["external_url"] == "http://farm.local:8000"
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_the_external_url_waits_for_a_relay_apply_in_flight(self, db_session, monkeypatch):
+        """An apply in flight sets its own, older URL: this one lands after it."""
+        import asyncio
+
+        from backend.app.api.routes import settings as settings_routes
+        from backend.app.models.settings import Settings
+        from backend.app.services.mqtt_relay import mqtt_relay
+
+        # A lock of this test's own: one waited on binds to its event loop for the process.
+        monkeypatch.setattr(settings_routes, "_mqtt_apply_lock", asyncio.Lock())
+
+        db_session.add(Settings(key="external_url", value="http://farm.local:8000"))
+        await db_session.commit()
+        before = mqtt_relay._external_url
+        try:
+            async with settings_routes._mqtt_apply_lock:
+                task = asyncio.create_task(settings_routes._apply_external_url(db_session))
+                await asyncio.sleep(0.05)
+                assert not task.done()
+                mqtt_relay.set_external_url("http://older.local")
+            await task
+            assert mqtt_relay._external_url == "http://farm.local:8000"
+        finally:
+            mqtt_relay._external_url = before
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_a_save_that_only_carries_the_external_url_does_not_reconnect_the_relay(
+        self, async_client: AsyncClient
+    ):
+        """The page sends the External URL with every autosave: the relay takes it as the device link."""
+        from unittest.mock import AsyncMock, patch
+
+        from backend.app.services.mqtt_relay import mqtt_relay
+
+        before = mqtt_relay._external_url
+        try:
+            with patch.object(mqtt_relay, "configure", AsyncMock(return_value=True)) as configure:
+                response = await async_client.put(
+                    "/api/v1/settings/", json={"external_url": "http://farm.local:8000", "currency": "EUR"}
+                )
+
+            assert response.status_code == 200
+            configure.assert_not_called()
+            assert mqtt_relay._external_url == "http://farm.local:8000"
+        finally:
+            mqtt_relay._external_url = before
+
     # ========================================================================
     # Camera settings tests
     # ========================================================================

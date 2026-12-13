@@ -117,6 +117,19 @@ export function humaniseFlag(flag: string): string {
   return [words[0].charAt(0).toUpperCase() + words[0].slice(1), ...words.slice(1)].join(' ');
 }
 
+/**
+ * The events a channel may send without its camera frame (upstream #2877): the ones that can carry
+ * one (`photo`, from the server) among those the channel sends. A Telegram channel's chats choose
+ * their own events, so it is offered every one.
+ */
+export function photoEventRows(
+  events: ProviderEventInfo[] | undefined,
+  isOn: (flag: string) => boolean,
+  telegram: boolean,
+): ProviderEventInfo[] {
+  return (events ?? []).filter((event) => event.photo && (telegram || isOn(event.flag)));
+}
+
 /** Shared by the dialog and the card so one list feeds the toggles and the chips. */
 export function useProviderEvents() {
   return useQuery({

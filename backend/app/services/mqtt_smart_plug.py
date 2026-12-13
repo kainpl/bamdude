@@ -146,6 +146,16 @@ class MQTTSmartPlugService:
         """Establish MQTT connection."""
         import asyncio
 
+        # configure() calls this whenever the service is not connected, which includes while the client of a
+        # failed attempt (broker unreachable, wrong credentials) is still auto-reconnecting on its network
+        # thread. Overwriting it left that client running: every client of this service uses the same client
+        # ID, so once the broker was reachable they took each other's session over in an endless
+        # connect/disconnect loop (upstream #3747). One client at a time: the old one is retired first.
+        if self.client is not None:
+            retire_paho_client(self.client, "smart-plugs")
+            self.client = None
+        self.connected = False
+
         try:
             # Create client with callback API version 2
             self.client = mqtt.Client(

@@ -75,6 +75,8 @@ ADMIN_SETTING_FIELDS = frozenset(
         "mqtt_topic_prefix",
         "mqtt_use_tls",
         "mqtt_tls_verify",
+        "mqtt_ha_discovery_enabled",
+        "mqtt_ha_discovery_prefix",
         "ldap_enabled",
         "ldap_server_url",
         "ldap_bind_dn",
@@ -118,6 +120,8 @@ ADMIN_SETTING_FIELDS = frozenset(
         "obico_ml_token",
         "octoeverywhere_enabled",
         "octoeverywhere_api_key",
+        # Every submitter's email to a webhook of the caller's choosing (``{submitted_by_email}``).
+        "notification_submitter_email_enabled",
     }
 )
 
@@ -319,6 +323,8 @@ async def _apply_mqtt_runtime(db: AsyncSession, *, smart_plug_only: bool = False
         await lock_credential_config(db)
         snapshot = (await _load_settings(db, effective_env=False)).model_dump()
         mqtt_settings = {key: value for key, value in snapshot.items() if key.startswith("mqtt_")}
+        # The link on the Home Assistant device (upstream #3724).
+        mqtt_settings["external_url"] = snapshot.get("external_url") or ""
         await db.rollback()
         if smart_plug_only:
             # Plug subscriptions are independently enabled by their owning
@@ -327,6 +333,16 @@ async def _apply_mqtt_runtime(db: AsyncSession, *, smart_plug_only: bool = False
             await mqtt_relay.smart_plug_service.configure(mqtt_settings)
         else:
             await mqtt_relay.configure(mqtt_settings)
+
+
+async def _apply_external_url(db: AsyncSession) -> None:
+    from backend.app.services.mqtt_relay import mqtt_relay
+
+    # Under the apply lock, read after it is taken: a configure() in flight sets the URL of its
+    # own, older snapshot, and must not land after this one.
+    async with _mqtt_apply_lock:
+        snapshot = await _load_settings(db, effective_env=False)
+        mqtt_relay.set_external_url(snapshot.external_url)
 
 
 def _ldap_credential_scope(config: dict) -> tuple:
@@ -490,10 +506,12 @@ def _parse_stored(key: str, value: str):
         "mqtt_enabled",
         "mqtt_use_tls",
         "mqtt_tls_verify",
+        "mqtt_ha_discovery_enabled",
         "ha_enabled",
         "per_printer_mapping_expanded",
         "prometheus_enabled",
         "user_notifications_enabled",
+        "notification_submitter_email_enabled",
         "prefer_lowest_filament",
         "queue_shortest_first",
         "queue_group_batches",
@@ -823,8 +841,39 @@ async def _update_settings(settings_update: AppSettingsUpdate, db: AsyncSession,
         "mqtt_topic_prefix",
         "mqtt_use_tls",
         "mqtt_tls_verify",
+        "mqtt_ha_discovery_enabled",
+        "mqtt_ha_discovery_prefix",
     }
     mqtt_updated = bool(mqtt_keys & set(update_data.keys()))
+
+    # Home Assistant discovery (upstream #3724). Checked against what will be stored,
+    # whichever of these this save changes.
+    discovery_keys = {"mqtt_enabled", "mqtt_topic_prefix", "mqtt_ha_discovery_enabled", "mqtt_ha_discovery_prefix"}
+    if discovery_keys & set(update_data.keys()):
+        from backend.app.services.mqtt_ha_discovery import DEFAULT_DISCOVERY_PREFIX, normalize_prefix
+
+        async def _effective(key: str) -> str:
+            if key in update_data:
+                value = update_data[key]
+                return ("true" if value else "false") if isinstance(value, bool) else str(value or "")
+            return await get_setting(db, key) or ""
+
+        discovery_prefix = normalize_prefix(await _effective("mqtt_ha_discovery_prefix"), DEFAULT_DISCOVERY_PREFIX)
+        # MQTT wildcards: the relay could neither publish under it nor subscribe to it.
+        if "+" in discovery_prefix or "#" in discovery_prefix:
+            raise HTTPException(status_code=400, detail="The Home Assistant discovery prefix cannot contain + or #.")
+        # Printer status under Home Assistant's own discovery topics would be read
+        # as broken discovery messages. Only while discovery will be on: an install
+        # whose topic prefix is already "homeassistant" must still save its settings.
+        discovery_on = (
+            await _effective("mqtt_enabled") == "true" and await _effective("mqtt_ha_discovery_enabled") == "true"
+        )
+        topic_prefix = normalize_prefix(await _effective("mqtt_topic_prefix"), "bamdude")
+        if discovery_on and topic_prefix == discovery_prefix:
+            raise HTTPException(
+                status_code=400,
+                detail="The MQTT topic prefix must differ from the Home Assistant discovery prefix.",
+            )
 
     if change.held:
         # After every validation, before the first write (C047 §C1, S44).
@@ -914,6 +963,13 @@ async def _update_settings(settings_update: AppSettingsUpdate, db: AsyncSession,
             await _apply_mqtt_runtime(db)
         except Exception:
             pass  # Don't fail the settings update if MQTT reconfiguration fails
+    elif "external_url" in update_data:
+        # The settings page sends the External URL with every save. To the relay it is only the
+        # link on the Home Assistant devices (upstream #3724), taken without reconnecting.
+        try:
+            await _apply_external_url(db)
+        except Exception:
+            logger.warning("Could not hand the External URL to the MQTT relay", exc_info=True)
 
     # Return updated settings
     return await get_settings(db)
@@ -1020,8 +1076,12 @@ async def _reset_settings(db: AsyncSession, change) -> None:
     # The price goes back to its default with its row: a change like any other, recorded before
     # the row is deleted (the history is not a setting and survives the reset).
     await energy_price.note_setting_write(db, None, "manual")
+    from backend.app.services.mqtt_relay import STALE_SCOPES_SETTING
+
     for setting in result.scalars().all():
-        if not private_setting(setting.key):
+        # The Home Assistant prefixes still to sweep are the broker's state, not a preference: a
+        # reset that dropped them would leave those devices in Home Assistant after a restart.
+        if not private_setting(setting.key) and setting.key != STALE_SCOPES_SETTING:
             await db.delete(setting)
 
     await db.commit()
@@ -1782,6 +1842,12 @@ async def _restore_backup(
         from backend.app.services.failure_detection_restore import turn_off_in_prepared_copy
 
         await _file_work(turn_off_in_prepared_copy, prepared.path)
+        # The Home Assistant prefixes still to sweep are this broker's state, not the backup's (a
+        # reset keeps them too): the restored copy takes them, with the pair in use now, so after
+        # the restart a restored discovery that is off or elsewhere clears these devices.
+        from backend.app.services.mqtt_relay import carry_stale_scopes_into, mqtt_relay
+
+        await _file_work(carry_stale_scopes_into, prepared.path, await mqtt_relay.scopes_to_carry())
         if is_sqlite():
             from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -1971,6 +2037,10 @@ async def _restore_backup(
                     # Durable, outside the storage being replaced: until the restored database has a new
                     # storage epoch, no start may answer the connector's old namespace (spec r2 §8.4).
                     await _file_work(connector_runtime.write_restore_fence)
+                    # The restored copy carries the Home Assistant pairs still to sweep: from here to the
+                    # restart no save of that row starts in this process. One already running is not waited
+                    # for: it began before this point and is a few milliseconds of work.
+                    mqtt_relay.hold_stale_scopes_row(True)
                     await db.close()
                     await close_all_connections()
                     await _file_work(files.apply)
@@ -1993,6 +2063,9 @@ async def _restore_backup(
                         await import_sqlite_to_postgres(engine, Base.metadata, prepared, acceptance=acceptance)
                         files.committed = True  # No await between DB success and this flag.
             finally:
+                if not files.committed:
+                    # Nothing was replaced: the relay stores its pairs again, even if the finish below fails.
+                    mqtt_relay.hold_stale_scopes_row(False)
                 await _file_work(files.finish)
                 if not files.committed:
                     # Nothing was replaced: the old storage and its storage epoch stand.

@@ -98,6 +98,7 @@ const createMockProvider = (
   quiet_hours_start: null,
   quiet_hours_end: null,
   attach_photo: true,
+  photo_skip_events: [],
   daily_digest_enabled: false,
   daily_digest_time: null,
   printer_ids: null,

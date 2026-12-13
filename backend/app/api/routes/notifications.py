@@ -17,6 +17,7 @@ from backend.app.models.notification_live_activity import NotificationLiveActivi
 from backend.app.models.notification_lock_screen_widget import NotificationLockScreenWidget
 from backend.app.models.user import User
 from backend.app.schemas.notification import (
+    PHOTO_EVENTS,
     ExternalMessageIn,
     ExternalMessageOut,
     NotificationLogResponse,
@@ -132,6 +133,7 @@ def _provider_to_dict(provider: NotificationProvider) -> dict:
         "quiet_hours_start": provider.quiet_hours_start,
         "quiet_hours_end": provider.quiet_hours_end,
         "attach_photo": provider.attach_photo is not False,
+        "photo_skip_events": provider.photo_skip_events or [],
         # Daily digest
         "daily_digest_enabled": provider.daily_digest_enabled,
         "daily_digest_time": provider.daily_digest_time,
@@ -277,6 +279,7 @@ async def create_notification_provider(
         quiet_hours_end=provider_data.quiet_hours_end,
         # Daily digest
         attach_photo=provider_data.attach_photo,
+        photo_skip_events=provider_data.photo_skip_events,
         daily_digest_enabled=provider_data.daily_digest_enabled,
         daily_digest_time=provider_data.daily_digest_time,
         # Printer filter
@@ -472,7 +475,14 @@ async def list_provider_events(
         rows.append(
             (
                 min((order[e] for e in events), default=len(order)),
-                ProviderEventInfo(flag=flag, event_types=events, group=group, severity=severity, default=default),
+                ProviderEventInfo(
+                    flag=flag,
+                    event_types=events,
+                    group=group,
+                    severity=severity,
+                    default=default,
+                    photo=bool(events) and set(events) <= PHOTO_EVENTS,
+                ),
             )
         )
     rows.sort(key=lambda r: r[0])

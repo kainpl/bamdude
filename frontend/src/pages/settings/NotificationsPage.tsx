@@ -12,6 +12,7 @@ import { NotificationTemplateEditor } from '../../components/NotificationTemplat
 import { NotificationLogViewer } from '../../components/NotificationLogViewer';
 import { Toggle } from '../../components/Toggle';
 import { useToast } from '../../contexts/ToastContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { useState } from 'react';
 import { type NotificationsSubPage } from '../../components/settings/tree/settingsTree';
 import { useSettingsDraft } from './settingsDraftContext';
@@ -21,6 +22,7 @@ export function NotificationsPage({ sub }: { sub: NotificationsSubPage }) {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const { localSettings, updateSetting } = useSettingsDraft();
+  const { isAdmin } = useAuth();
 
   const [showNotificationModal, setShowNotificationModal] = useState(false);
   const [editingProvider, setEditingProvider] = useState<NotificationProvider | null>(null);
@@ -121,6 +123,27 @@ export function NotificationsPage({ sub }: { sub: NotificationsSubPage }) {
                 </CardContent>
               </Card>
             )}
+
+            {/* The submitter's email in print notifications: an administrator's consent */}
+            <Card>
+              <CardContent className="py-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-white text-sm font-medium">{t('settings.notificationSubmitterEmail')}</p>
+                    <p className="text-xs text-bambu-gray">{t('settings.notificationSubmitterEmailDescription')}</p>
+                    {!isAdmin && (
+                      <p className="text-xs text-bambu-gray mt-1">{t('settings.notificationSubmitterEmailAdminOnly')}</p>
+                    )}
+                  </div>
+                  <Toggle
+                    label={t('settings.notificationSubmitterEmail')}
+                    checked={localSettings.notification_submitter_email_enabled ?? false}
+                    disabled={!isAdmin}
+                    onChange={(checked) => updateSetting('notification_submitter_email_enabled', checked)}
+                  />
+                </div>
+              </CardContent>
+            </Card>
 
             {/* Test All Results */}
             {testAllResult && (

@@ -4838,6 +4838,9 @@ export default {
     outcomeReminderMinutesHelp: 'How long a completed print may stay unchecked before the “Result not checked” event is sent, once per print. Recording defects or marking the print “No defects” makes it checked.',
     userNotificationsEnabled: 'User Notifications',
     userNotificationsEnabledDescription: 'Enable the user notifications menu and email notifications for print job events. Requires Advanced Authentication.',
+    notificationSubmitterEmail: "Submitter's email in notifications",
+    notificationSubmitterEmailDescription: "Fills {submitted_by_email} in print notifications. Anyone who can edit notification templates or providers can then send people's emails to any server.",
+    notificationSubmitterEmailAdminOnly: 'Only an administrator can change this.',
     addProvider: 'Add Provider',
     // Smart Plugs
     // Filament Tracking Mode
@@ -5908,6 +5911,15 @@ export default {
     passwordOptional: 'Password (optional)',
     topicPrefix: 'Topic prefix',
     topicPrefixHint: 'Topics will be: {{prefix}}/printers/<serial>/status, etc.',
+    // Home Assistant MQTT discovery (upstream #3724)
+    haDiscovery: {
+      title: 'Home Assistant discovery',
+      hint: 'Printers and AMS units appear in Home Assistant as devices with sensors, without any YAML. Read-only: Home Assistant cannot control the printer through it.',
+      prefix: 'Discovery prefix',
+      prefixHint: "Home Assistant's default is homeassistant. Change it only if you changed it there.",
+      prefixConflict: 'The discovery prefix must differ from the topic prefix.',
+      prefixWildcard: 'The discovery prefix cannot contain + or #.',
+    },
     // Prometheus
     prometheusMetrics: 'Prometheus Metrics',
     prometheusEndpointDescription: 'Expose printer metrics at <code>/api/v1/metrics</code> for Prometheus/Grafana monitoring.',
@@ -14332,6 +14344,8 @@ export default {
     batchNotifications: 'Batch notifications into a single daily summary',
     attachPhoto: 'Attach photos',
     attachPhotoHint: 'Send camera frames with the notifications of this channel. Off: text only.',
+    attachPhotoEvents: 'Attach the photo to',
+    attachPhotoSkipped: 'No photo for: {{events}}',
     sendAt: 'Send at {{time}}',
     editProviderToChangeDigestTime: 'Edit provider to change digest time',
     // Actions
@@ -14384,6 +14398,18 @@ export default {
     fieldRequired: '{{field}} is required',
     haDataLabel: 'Data (JSON, optional)',
     haDataInvalid: 'The Data field must be a valid JSON object, for example {"priority": "high", "ttl": 0}',
+    pushoverSound: 'Notification Sound',
+    pushoverSoundPlaceholder: 'Device default',
+    pushoverSoundHelp: 'Pick a built-in sound or type the name of a custom sound from your Pushover account, then use Test Configuration to check it. Clear the field to see every built-in sound. Leave empty to use the device\'s default sound.',
+    haMode: 'Mode',
+    haModeNotification: 'Notification',
+    haModeAction: 'Action',
+    haModeHelp: 'Notification sends the title and message. Action calls the service with only the Data object, for services like light.turn_off or script.turn_on; Home Assistant then handles the timing and conditions.',
+    haDataHelp: 'Placeholders such as {printer} or {filename} in text values are filled in for each event. A test sends them as written.',
+    haActionNeedsService: 'Action mode needs a service, e.g. light.turn_off or script.turn_on.',
+    haActionNoPhoto: 'An action sends only the Data object, so no photo is attached.',
+    haActionNoDigest: 'An action runs on each event, so it has no daily digest.',
+    webhookFormatHelp: 'Generic JSON also carries the event name and all its variables (printer, filename, ...), so tools like Home Assistant or Node-RED can act on it.',
     // Config field labels
     // NotificationTemplateEditor
     editTemplate: 'Edit Template: {{name}}',

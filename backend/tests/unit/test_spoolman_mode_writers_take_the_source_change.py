@@ -156,6 +156,9 @@ NOT_THE_MODE = {
         "octoeverywhere_enabled and the private restore marker, in the prepared restore copy"
     ),
     ("services/library_trash.py", "LibraryTrashService.set_retention_days"): "the library trash retention",
+    ("services/mqtt_relay.py", "carry_stale_scopes_into"): (
+        "mqtt_ha_discovery_stale_scopes, in the prepared restore copy"
+    ),
     ("services/obico_detection.py", "drop_printer_from_watch_list"): (
         "obico_enabled_printers, octoeverywhere_enabled_printers"
     ),

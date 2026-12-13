@@ -634,6 +634,10 @@ class AppSettings(BaseModel):
         default=False,
         description="Check the broker's certificate and host name against the system's trusted authorities",
     )
+    mqtt_ha_discovery_enabled: bool = Field(
+        default=False, description="Publish Home Assistant MQTT discovery messages for the printers (upstream #3724)"
+    )
+    mqtt_ha_discovery_prefix: str = Field(default="homeassistant", description="Home Assistant's MQTT discovery prefix")
 
     # External URL for notifications
     # Where the compose file lives on the host, for the update instructions.
@@ -799,6 +803,14 @@ class AppSettings(BaseModel):
     user_notifications_enabled: bool = Field(
         default=True,
         description="Enable user email notifications for print job events (requires Advanced Authentication)",
+    )
+    notification_submitter_email_enabled: bool = Field(
+        default=False,
+        description=(
+            "Fill {submitted_by_email} in print notifications with the email of the person who sent the job. "
+            "Off, it stays empty: whoever may edit templates or providers could otherwise send every "
+            "submitter's email to a server of their choosing. Administrators only."
+        ),
     )
 
     # Local login (#1589 / G8-H1) — when False, /auth/login rejects username+password
@@ -1140,6 +1152,8 @@ class AppSettingsUpdate(BaseModel):
     mqtt_topic_prefix: str | None = None
     mqtt_use_tls: bool | None = None
     mqtt_tls_verify: bool | None = None
+    mqtt_ha_discovery_enabled: bool | None = None
+    mqtt_ha_discovery_prefix: str | None = None
     external_url: str | None = None
     docker_compose_dir: str | None = None
     ha_enabled: bool | None = None
@@ -1164,6 +1178,7 @@ class AppSettingsUpdate(BaseModel):
     location_sensor_poll_interval: int | None = Field(default=None, ge=60, le=3600)
     location_sensor_alert_defaults: str | None = Field(default=None, max_length=2000)
     user_notifications_enabled: bool | None = None
+    notification_submitter_email_enabled: bool | None = None
     ldap_enabled: bool | None = None
     ldap_server_url: str | None = None
     ldap_bind_dn: str | None = None

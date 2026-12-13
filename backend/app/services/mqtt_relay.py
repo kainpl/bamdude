@@ -15,14 +15,55 @@ from typing import Any
 
 import paho.mqtt.client as mqtt
 
+from backend.app.services import mqtt_ha_discovery as ha_discovery
 from backend.app.utils.paho_teardown import retire_paho_client
 
 logger = logging.getLogger(__name__)
 
+# Internal setting: the prefixes whose Home Assistant discovery configs are still to be swept (upstream #3724).
+# A fact about this installation's broker: the Git backup leaves it out.
+STALE_SCOPES_SETTING = "mqtt_ha_discovery_stale_scopes"
 
 # Fields the printer status topic takes from the same dict the REST status and the
 # WebSocket send, so a subscriber reads them in the shape it already knows (#3401).
 _STATUS_FIELDS_FROM_STATE = ("door_open", "active_extruder", "tray_now", "ams", "vt_tray", "hms_errors")
+
+
+def carry_stale_scopes_into(path, scopes: set[tuple[str, str]]) -> None:
+    """In a full restore's prepared SQLite copy: add ``scopes`` to the pairs still to sweep.
+
+    A file in a worker thread, before the copy replaces the database or is loaded into
+    PostgreSQL in the restore's one transaction (as ``failure_detection_restore`` does).
+    The pairs are the broker's state, not the backup's: after the restart the relay clears
+    the devices of a discovery the restored settings turn off or move, and keeps those of
+    the pair they use (``configure``).
+    """
+    if not scopes:
+        return
+    import sqlite3
+
+    conn = sqlite3.connect(path)
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (STALE_SCOPES_SETTING,)).fetchone()
+        try:
+            pairs = json.loads(row[0]) if row and row[0] else []
+        except ValueError:
+            pairs = []
+        if not isinstance(pairs, list):
+            pairs = []
+        kept = {
+            (pair[0], pair[1])
+            for pair in pairs
+            if isinstance(pair, list) and len(pair) == 2 and all(isinstance(p, str) for p in pair)
+        }
+        with conn:
+            conn.execute("DELETE FROM settings WHERE key = ?", (STALE_SCOPES_SETTING,))
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?)",
+                (STALE_SCOPES_SETTING, json.dumps(sorted(kept | set(scopes)))),
+            )
+    finally:
+        conn.close()
 
 
 def configure_broker_tls(client: mqtt.Client, *, verify: bool) -> None:
@@ -76,14 +117,104 @@ class MQTTRelayService:
         self._smart_plug_service = None  # Lazy import to avoid circular dependency
         self._settings: dict = {}  # Store settings for smart plug service
         self._disconnection_event: threading.Event | None = None
+        # Home Assistant MQTT discovery (upstream #3724)
+        self.ha_discovery_enabled = False
+        self.ha_discovery_prefix = ha_discovery.DEFAULT_DISCOVERY_PREFIX
+        self._external_url = ""
+        # What the last configure() applied: the same settings again leave the connection alone.
+        self._applied: tuple | None = None
+        # Counts successful connects: a sweep releases its prefixes only when its
+        # connection lasted the whole sweep.
+        self._connects = 0
+        # Guards the four below: the paho thread reads and writes them too.
+        self._discovery_lock = threading.Lock()
+        self._discovery_sent: dict[str, dict] = {}  # discovery topic -> the config published on it
+        # Our retained configs as the broker holds them, which is what is left
+        # of them after a restart: cleared along with _discovery_sent.
+        self._discovery_seen: set[str] = set()
+        self._discovery_signatures: dict[str, tuple] = {}  # printer serial -> what its configs were built from
+        # (discovery prefix, topic prefix) pairs whose configs must go: published
+        # under prefixes that are no longer in use, possibly while the broker was
+        # unreachable. Swept on the next connect and released once a sweep has run
+        # its course; kept in the settings table so a restart before the broker is
+        # back does not forget them.
+        self._stale_scopes: set[tuple[str, str]] = set()
+        self._stale_scopes_loaded = False
+        # A full restore carried the pairs into the database that replaces this one (hold_stale_scopes_row).
+        self._stale_scopes_row_held = False
 
     async def configure(self, settings: dict) -> bool:
         """Configure MQTT connection from settings.
 
         Returns True if connection was successful or MQTT is disabled.
         """
-        self.enabled = settings.get("mqtt_enabled", False)
+        enabled = bool(settings.get("mqtt_enabled", False))
+        topic_prefix = settings.get("mqtt_topic_prefix", "bamdude")
+        discovery_prefix = ha_discovery.normalize_prefix(
+            settings.get("mqtt_ha_discovery_prefix"), ha_discovery.DEFAULT_DISCOVERY_PREFIX
+        )
+        discovery_enabled = bool(enabled and settings.get("mqtt_ha_discovery_enabled", False))
+        if discovery_enabled and ha_discovery.normalize_prefix(topic_prefix) == discovery_prefix:
+            # The settings route refuses this; a hand-edited value must not put
+            # printer status under Home Assistant's discovery topics.
+            logger.warning(
+                "Home Assistant discovery is off: the topic prefix and the discovery prefix are both %r",
+                discovery_prefix,
+            )
+            discovery_enabled = False
+
+        # What Home Assistant was told so far is wrong from here on: clear it
+        # over the connection that is still up, before the prefixes change.
+        if not self._stale_scopes_loaded:
+            loaded = await self._load_stale_scopes()
+            with self._discovery_lock:
+                self._stale_scopes |= loaded
+            self._stale_scopes_loaded = True
+        with self._discovery_lock:
+            stale_before = set(self._stale_scopes)
+        old_scope = (self.ha_discovery_prefix, self.topic_prefix)
+        if self.ha_discovery_enabled and (not discovery_enabled or (discovery_prefix, topic_prefix) != old_scope):
+            await self._clear_discovery()
+            # The clear above reaches nothing while the broker is down: sweep
+            # the old prefixes once it is back.
+            with self._discovery_lock:
+                self._stale_scopes.add(old_scope)
+        # Back to prefixes used before: what is there now is ours to keep.
+        if discovery_enabled:
+            with self._discovery_lock:
+                self._stale_scopes.discard((discovery_prefix, topic_prefix))
+        with self._discovery_lock:
+            scopes_changed = self._stale_scopes != stale_before
+        if scopes_changed:
+            await self._save_stale_scopes()
+
+        applied = (
+            enabled,
+            settings.get("mqtt_broker", ""),
+            settings.get("mqtt_port", 1883),
+            settings.get("mqtt_username", ""),
+            settings.get("mqtt_password", ""),
+            topic_prefix,
+            bool(settings.get("mqtt_use_tls", False)),
+            bool(settings.get("mqtt_tls_verify", False)),
+            discovery_enabled,
+            discovery_prefix,
+        )
+        unchanged = applied == self._applied and self.client is not None and self.connected
+        self._applied = applied
+
+        self._loop = asyncio.get_running_loop()
+        self.enabled = enabled
+        self.ha_discovery_enabled = discovery_enabled
+        self.ha_discovery_prefix = discovery_prefix
+        self.set_external_url(settings.get("external_url"))
         self._settings = settings  # Store for smart plug service
+
+        if unchanged:
+            # Nothing the connection depends on changed (a restore or a reset that
+            # wrote the same values): reconnecting would only drop the bridge
+            # offline, flap every Home Assistant entity and lose what is in flight.
+            return True
 
         if not self.enabled:
             await self.disconnect()
@@ -96,7 +227,7 @@ class MQTTRelayService:
         port = settings.get("mqtt_port", 1883)
         username = settings.get("mqtt_username", "")
         password = settings.get("mqtt_password", "")
-        self.topic_prefix = settings.get("mqtt_topic_prefix", "bamdude")
+        self.topic_prefix = topic_prefix
         use_tls = settings.get("mqtt_use_tls", False)
         self._tls_verify = bool(settings.get("mqtt_tls_verify", False))
 
@@ -119,6 +250,14 @@ class MQTTRelayService:
         await self._configure_smart_plug_service(settings)
 
         return result
+
+    def set_external_url(self, url: str | None):
+        """The link on the Home Assistant devices (upstream #3724): taken without reconnecting.
+
+        It only goes into the discovery configs, whose signature includes it, so each
+        printer's next status publishes them again with the new link.
+        """
+        self._external_url = (url or "").strip()
 
     async def _configure_smart_plug_service(self, settings: dict):
         """Configure the MQTT smart plug service with the same broker settings."""
@@ -154,6 +293,7 @@ class MQTTRelayService:
             # Set up callbacks
             self.client.on_connect = self._on_connect
             self.client.on_disconnect = self._on_disconnect
+            self.client.on_message = self._on_message
 
             # The broker publishes this for us when the connection is lost without a clean
             # disconnect (a crash, a cut cable): the retained service status must not stay "online".
@@ -211,10 +351,16 @@ class MQTTRelayService:
         rc = reason_code if isinstance(reason_code, int) else reason_code.value
         if rc == 0:
             self.connected = True
+            self._connects += 1
             logger.info("MQTT relay connected successfully")
             # Publish online status
             self._publish_status("online")
             self.publish_plate_clear_snapshot()
+            # Here rather than once after connecting: paho reconnects on its
+            # own, and a broker that restarted has lost the subscriptions.
+            self._subscribe_discovery(client)
+            if self.ha_discovery_enabled:
+                self._resend_discovery()
         else:
             self.connected = False
             logger.error("MQTT relay connection failed: %s", reason_code)
@@ -276,6 +422,390 @@ class MQTTRelayService:
         except Exception as e:
             logger.debug("MQTT publish error: %s", e)
 
+    # =========================================================================
+    # Home Assistant discovery (upstream #3724)
+    # =========================================================================
+
+    def _publish_clear(self, topic: str):
+        """Remove a retained message: an empty retained payload on its topic."""
+        if not self.client or not self.connected:
+            return None
+        try:
+            with self._lock:
+                return self.client.publish(topic, b"", qos=1, retain=True)
+        except Exception as e:
+            logger.debug("MQTT publish error: %s", e)
+            return None
+
+    # How long a prefix that is only swept stays subscribed: long enough for the
+    # broker to send its retained configs.
+    SWEEP_SECONDS = 10.0
+
+    def _sweep_scopes(self) -> set[tuple[str, str]]:
+        """The (discovery prefix, topic prefix) pairs whose configs of ours must go.
+
+        Only prefixes given up here (``configure``): an installation that never
+        turned discovery on subscribes to nothing of Home Assistant's, so it
+        neither touches another installation's devices nor meets a broker ACL
+        that refuses the subscription.
+        """
+        with self._discovery_lock:
+            return set(self._stale_scopes)
+
+    def _subscribe_discovery(self, client: mqtt.Client):
+        """Subscribe to what discovery reads, and to the configs to sweep.
+
+        The retained configs come with the subscription. After a while the
+        sweep is over: a prefix that was only swept is unsubscribed again (with
+        discovery off there is no reason to keep receiving every device config
+        other integrations keep on the broker), and the swept pairs are released.
+        """
+        stale = self._sweep_scopes()
+        active = {self.ha_discovery_prefix} if self.ha_discovery_enabled else set()
+        sweep_only = {prefix for prefix, _ in stale} - active
+        topics = [(f"{prefix}/device/+/config", 1) for prefix in sorted(active | sweep_only)]
+        if self.ha_discovery_enabled:
+            topics.append((f"{self.ha_discovery_prefix}/status", 1))
+        if not topics:
+            return
+        try:
+            client.subscribe(topics)
+        except Exception as e:
+            logger.debug("MQTT discovery subscribe error: %s", e)
+            return
+        if stale:
+            timer = threading.Timer(
+                self.SWEEP_SECONDS,
+                self._end_sweep,
+                args=(client, self._connects, [f"{prefix}/device/+/config" for prefix in sorted(sweep_only)], stale),
+            )
+            timer.daemon = True
+            timer.start()
+
+    def _end_sweep(self, client: mqtt.Client, connects: int, topics: list[str], swept: set[tuple[str, str]]):
+        # Another connection since (paho reconnects the same client on its own): its
+        # own sweep holds these subscriptions now and ends them, and its retained
+        # configs may still be on the way.
+        if client is not self.client or connects != self._connects:
+            return
+        active = f"{self.ha_discovery_prefix}/device/+/config" if self.ha_discovery_enabled else None
+        topics = [topic for topic in topics if topic != active]
+        try:
+            if topics:
+                client.unsubscribe(topics)
+        except Exception as e:
+            logger.debug("MQTT discovery unsubscribe error: %s", e)
+        # Every retained config of ours under these pairs came with the
+        # subscription and was cleared: they are done. Not when the connection
+        # dropped meanwhile: the next connect sweeps them again.
+        if not self.connected:
+            return
+        with self._discovery_lock:
+            remaining = self._stale_scopes - swept
+            released = remaining != self._stale_scopes
+            self._stale_scopes = remaining
+        if released and self._loop is not None and not self._loop.is_closed():
+            try:
+                asyncio.run_coroutine_threadsafe(self._save_stale_scopes(), self._loop)
+            except RuntimeError as e:
+                logger.debug("Could not store the swept Home Assistant discovery prefixes: %s", e)
+
+    def _on_message(self, client: mqtt.Client, userdata: Any, message: mqtt.MQTTMessage):
+        """Home Assistant's birth message, and retained discovery configs of ours."""
+        try:
+            topic = message.topic
+            if self.ha_discovery_enabled and topic == f"{self.ha_discovery_prefix}/status":
+                # Home Assistant (re)started and has forgotten every device.
+                if message.payload.decode("utf-8", errors="replace").strip() == "online":
+                    self._resend_discovery()
+                return
+            if not topic.endswith("/config") or "/device/" not in topic:
+                return
+            discovery_prefix = topic[: topic.rindex("/device/")]
+            if ha_discovery.device_id_from_topic(discovery_prefix, topic) is None:
+                return
+            if not message.payload:
+                with self._discovery_lock:
+                    self._discovery_seen.discard(topic)
+                return
+            config = json.loads(message.payload)
+            # Whose it is, from what it reads: <topic prefix>/printers/<serial>/status.
+            # A BamDude with another topic prefix reads other topics.
+            state_topic = config.get("state_topic") if isinstance(config, dict) else None
+            if (
+                not isinstance(state_topic, str)
+                or not state_topic.endswith("/status")
+                or "/printers/" not in state_topic
+            ):
+                return
+            topic_prefix, serial = state_topic[: -len("/status")].rsplit("/printers/", 1)
+            if not serial or "/" in serial:
+                return
+
+            if (discovery_prefix, topic_prefix) in self._sweep_scopes():
+                self._publish_clear(topic)
+                with self._discovery_lock:
+                    self._discovery_seen.discard(topic)
+                return
+            if not self.ha_discovery_enabled or (discovery_prefix, topic_prefix) != (
+                self.ha_discovery_prefix,
+                self.topic_prefix,
+            ):
+                return
+            with self._discovery_lock:
+                self._discovery_seen.add(topic)
+                if topic in self._discovery_sent:
+                    return
+                # Left from before a restart, and its printer may have been
+                # announced already: have the next status compare again, so an
+                # AMS that went meanwhile is cleared.
+                self._discovery_signatures.clear()
+            # Possibly a printer deleted while the broker was unreachable, which
+            # no status will ever come for: ask the database.
+            if self._loop is not None and not self._loop.is_closed():
+                asyncio.run_coroutine_threadsafe(self._clear_if_orphaned(topic, serial), self._loop)
+        except Exception as e:
+            logger.debug("MQTT discovery message ignored: %s", e)
+
+    @staticmethod
+    async def _load_stale_scopes() -> set[tuple[str, str]]:
+        try:
+            from sqlalchemy import select
+
+            from backend.app.core import database
+            from backend.app.models.settings import Settings
+
+            async with database.async_session() as db:
+                value = await db.scalar(select(Settings.value).where(Settings.key == STALE_SCOPES_SETTING))
+            pairs = json.loads(value) if value else []
+            return {
+                (str(pair[0]), str(pair[1]))
+                for pair in pairs
+                if isinstance(pair, list) and len(pair) == 2 and all(isinstance(p, str) for p in pair)
+            }
+        except Exception as e:
+            logger.debug("Could not read the stale Home Assistant discovery prefixes: %s", e)
+            return set()
+
+    async def _save_stale_scopes(self):
+        if self._stale_scopes_row_held:
+            return
+        try:
+            from backend.app.core import database
+            from backend.app.core.db_dialect import upsert_setting
+            from backend.app.models.settings import Settings
+
+            with self._discovery_lock:
+                value = json.dumps(sorted(self._stale_scopes))
+            async with database.async_session() as db:
+                await upsert_setting(db, Settings, STALE_SCOPES_SETTING, value)
+                await db.commit()
+        except Exception as e:
+            logger.debug("Could not store the stale Home Assistant discovery prefixes: %s", e)
+
+    @staticmethod
+    async def _printer_exists(serial: str) -> bool | None:
+        """Whether a printer with this serial is in the database; None if it can't be told.
+
+        The serial is read from a config of ours, which carries it as the printer record held it:
+        compared as it is. A printer whose serial was edited no longer owns the old config.
+        """
+        try:
+            from sqlalchemy import func, select
+
+            from backend.app.core import database
+            from backend.app.models.printer import Printer
+
+            async with database.async_session() as db:
+                count = await db.scalar(
+                    select(func.count()).select_from(Printer).where(Printer.serial_number == serial)
+                )
+            return bool(count)
+        except Exception as e:
+            logger.debug("Could not look up printer %s: %s", serial, e)
+            return None
+
+    async def _clear_if_orphaned(self, topic: str, serial: str):
+        """Clear a retained config of ours whose printer is not in the database."""
+        if await self._printer_exists(serial) is not False:
+            return
+        with self._discovery_lock:
+            if topic in self._discovery_sent:
+                return
+            self._discovery_seen.discard(topic)
+        logger.info("Removing the Home Assistant discovery config of deleted printer %s", serial)
+        self._publish_clear(topic)
+
+    def _resend_discovery(self):
+        """Publish every discovery config again, as it was last published."""
+        with self._discovery_lock:
+            configs = list(self._discovery_sent.items())
+        for topic, config in configs:
+            self._publish(topic, config, retain=True)
+
+    async def _clear_discovery(self, printer_serial: str | None = None):
+        """Remove our discovery configs from the broker, so Home Assistant drops
+        the devices: all of them, or one printer's with its AMS units."""
+        await self._publish_clears(self._forget_discovery(printer_serial))
+
+    def _forget_discovery(self, printer_serial: str | None = None) -> list[str]:
+        """Forget our discovery configs, all or one printer's, so nothing announces
+        them again; returns their topics to clear, AMS units before their printer."""
+        prefix = self.ha_discovery_prefix
+        with self._discovery_lock:
+            topics = set(self._discovery_sent) | self._discovery_seen
+            if printer_serial is not None:
+                # Also when nothing is known of it: its config may be on the
+                # broker from before a restart, the subscription not answered yet.
+                topics.add(ha_discovery.discovery_topic(prefix, ha_discovery.printer_device_id(printer_serial)))
+                topics = {
+                    topic
+                    for topic in topics
+                    if ha_discovery.belongs_to_printer(
+                        ha_discovery.device_id_from_topic(prefix, topic) or "", printer_serial
+                    )
+                }
+                self._discovery_signatures.pop(printer_serial, None)
+            else:
+                self._discovery_signatures.clear()
+            for topic in topics:
+                self._discovery_sent.pop(topic, None)
+                self._discovery_seen.discard(topic)
+        # AMS units before their printer, so no device is left pointing at one that is gone.
+        return sorted(topics, key=len, reverse=True)
+
+    async def _publish_clears(self, topics: list[str]):
+        pending = [self._publish_clear(topic) for topic in topics]
+        pending = [info for info in pending if info is not None]
+        if not pending:
+            return
+
+        def wait():
+            # configure() disconnects right after this: let the broker have them first.
+            deadline = time.monotonic() + 2.0
+            for info in pending:
+                try:
+                    info.wait_for_publish(timeout=max(0.0, deadline - time.monotonic()))
+                except Exception:
+                    return
+
+        await asyncio.to_thread(wait)
+
+    async def _sync_discovery(
+        self,
+        printer_name: str,
+        printer_serial: str,
+        printer_model: str | None,
+        snapshot: dict,
+        temperatures: dict | None,
+    ):
+        """Publish a printer's discovery configs when they are new or have changed.
+
+        Called with every status: a rename, a firmware update and an AMS added
+        or removed all change what the configs are built from. An AMS that is
+        gone has its config cleared.
+        """
+        units = snapshot.get("ams") or []
+        signature = (
+            self.ha_discovery_prefix,
+            self.topic_prefix,
+            self._external_url,
+            printer_name,
+            printer_model,
+            snapshot.get("firmware_version"),
+            "nozzle_2" in (temperatures or {}),
+            tuple(
+                (
+                    unit.get("id"),
+                    unit.get("is_ams_ht"),
+                    unit.get("module_type"),
+                    unit.get("ams_type"),
+                    unit.get("serial_number"),
+                    unit.get("sw_ver"),
+                    tuple(tray.get("id") for tray in unit.get("tray") or []),
+                )
+                for unit in units
+            ),
+            tuple(tray.get("id") for tray in snapshot.get("vt_tray") or []),
+        )
+        with self._discovery_lock:
+            if self._discovery_signatures.get(printer_serial) == signature:
+                return
+
+        configs = ha_discovery.build_configs(
+            discovery_prefix=self.ha_discovery_prefix,
+            topic_prefix=self.topic_prefix,
+            serial=printer_serial,
+            name=printer_name,
+            model=printer_model,
+            snapshot=snapshot,
+            temperatures=temperatures,
+            external_url=self._external_url or None,
+        )
+        with self._discovery_lock:
+            self._discovery_signatures[printer_serial] = signature
+            changed = {topic: config for topic, config in configs.items() if self._discovery_sent.get(topic) != config}
+            gone = [
+                topic
+                for topic in set(self._discovery_sent) | self._discovery_seen
+                if topic not in configs
+                and ha_discovery.belongs_to_printer(
+                    ha_discovery.device_id_from_topic(self.ha_discovery_prefix, topic) or "", printer_serial
+                )
+            ]
+            self._discovery_sent.update(changed)
+            for topic in gone:
+                self._discovery_sent.pop(topic, None)
+                self._discovery_seen.discard(topic)
+        # The printer first: its AMS units name it as their via_device.
+        for topic, config in changed.items():
+            self._publish(topic, config, retain=True)
+        for topic in gone:
+            self._publish_clear(topic)
+
+    def forget_printer(self, printer_serial: str) -> list[str]:
+        """A printer was deleted: forget it and its AMS units, so no reconnect and no
+        Home Assistant restart announces them again. Returns the topics to clear
+        (``clear_forgotten``); synchronous, so it cannot be cut short. Whatever is not
+        cleared then is cleared when it arrives over the next connection's
+        subscription and its printer is not in the database (_on_message).
+        """
+        if not self.ha_discovery_enabled:
+            return []
+        return self._forget_discovery(printer_serial)
+
+    async def clear_forgotten(self, topics: list[str]):
+        """Clear what ``forget_printer`` returned: Home Assistant drops the devices.
+
+        A topic published again meanwhile (a printer added back with the same
+        serial number) is that printer's now and stays.
+        """
+        with self._discovery_lock:
+            topics = [topic for topic in topics if topic not in self._discovery_sent]
+        await self._publish_clears(topics)
+
+    def hold_stale_scopes_row(self, held: bool):
+        """While held, the pairs still to sweep are not stored.
+
+        A full restore holds the row from just before the database is replaced to the
+        restart: the restored database carries the pairs (``carry_stale_scopes_into``),
+        and a sweep or a configure() of this process would write its own over them.
+        Released when the restore failed and the database stands as it was.
+        """
+        self._stale_scopes_row_held = held
+
+    async def scopes_to_carry(self) -> set[tuple[str, str]]:
+        """The pairs a full restore must keep sweeping: those still to sweep (stored and
+        in memory), and the pair in use. The restored database's own row says nothing
+        of what this broker holds: a backup from before discovery was turned on has none.
+        """
+        scopes = await self._load_stale_scopes()
+        with self._discovery_lock:
+            scopes |= self._stale_scopes
+        if self.ha_discovery_enabled:
+            scopes.add((self.ha_discovery_prefix, self.topic_prefix))
+        return scopes
+
     def get_status(self) -> dict:
         """Get current MQTT relay status for API."""
         return {
@@ -298,6 +828,7 @@ class MQTTRelayService:
         printer_serial: str,
         awaiting_plate_clear: bool = False,
         force: bool = False,
+        printer_model: str | None = None,
     ):
         """Publish printer status change (throttled to 1 update/sec per printer).
 
@@ -323,7 +854,7 @@ class MQTTRelayService:
         # Ours: the AMS drying targets, as REST and the WebSocket pass them — upstream's call has none,
         # so during a cycle BamDude started the unit showed no filament or target (owner 2026-11-27).
         snapshot = printer_state_to_dict(
-            state, printer_id, drying_targets=printer_manager.get_drying_targets(printer_id)
+            state, printer_id, printer_model, drying_targets=printer_manager.get_drying_targets(printer_id)
         )
 
         # Build status payload from PrinterState
@@ -331,9 +862,14 @@ class MQTTRelayService:
             "printer_id": printer_id,
             "printer_name": printer_name,
             "printer_serial": printer_serial,
+            # For the device Home Assistant discovery describes (upstream #3724).
+            "model": printer_model,
+            "firmware_version": snapshot["firmware_version"],
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "connected": state.connected,
             "state": state.state,
+            # What the printer is doing within that state, as the printer card names it.
+            "stg_cur_name": snapshot["stg_cur_name"],
             "progress": state.progress,
             "remaining_time": state.remaining_time,
             "layer_num": state.layer_num,
@@ -362,6 +898,14 @@ class MQTTRelayService:
             payload,
             retain=True,
         )
+
+        # Only once the printer has reported: before that its AMS units are not
+        # known, and Home Assistant would be told of a printer without any.
+        if self.ha_discovery_enabled and state.connected and state.state != "unknown":
+            try:
+                await self._sync_discovery(printer_name, printer_serial, printer_model, snapshot, state.temperatures)
+            except Exception as e:
+                logger.warning("Home Assistant discovery failed for printer %s: %s", printer_serial, e)
 
     async def on_plate_clear_state(self, printer_id: int, printer_name: str, printer_serial: str, awaiting: bool):
         if not self.enabled or not self.connected:
