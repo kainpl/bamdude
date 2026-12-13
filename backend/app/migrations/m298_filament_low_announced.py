@@ -12,7 +12,7 @@ from sqlalchemy import text
 
 from backend.app.migrations.helpers import add_column
 
-version = 297
+version = 298
 name = "filament_low_announced"
 
 

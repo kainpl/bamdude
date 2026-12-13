@@ -1,4 +1,4 @@
-"""A Spoolman-bound slot announced low stays announced through a restart (upstream #3877, m297).
+"""A Spoolman-bound slot announced low stays announced through a restart (upstream #3877, m298).
 
 The memory lived only in the process, so every restart announced each slot that was still low once more,
 on every printer, at its first AMS frame. It is kept with the printer record now, as the HMS faults are.
@@ -123,11 +123,11 @@ async def test_a_deleted_printer_s_memory_is_not_written(factory, sent, monkeypa
 
 
 async def test_the_migration_adds_the_column_once(test_engine):
-    from backend.app.migrations import m297_filament_low_announced
+    from backend.app.migrations import m298_filament_low_announced
 
     async with test_engine.begin() as conn:
         await conn.execute(text("ALTER TABLE printers DROP COLUMN filament_low_announced"))
-        await m297_filament_low_announced.upgrade(conn)
-        await m297_filament_low_announced.upgrade(conn)
+        await m298_filament_low_announced.upgrade(conn)
+        await m298_filament_low_announced.upgrade(conn)
         columns = {row[1] for row in (await conn.execute(text("PRAGMA table_info(printers)"))).all()}
     assert "filament_low_announced" in columns

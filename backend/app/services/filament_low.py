@@ -31,7 +31,7 @@ spool, or Spoolman's. An unbound slot is unknown, and unknown is silent.
 below the threshold and is re-armed when the tray identity changes (a new spool
 went in), the binding goes away, or remaining climbs back to threshold +
 ``HYSTERESIS``. The memory is kept with the printer record
-(``printers.filament_low_announced``, m297, upstream #3877), as the bound
+(``printers.filament_low_announced``, m298, upstream #3877), as the bound
 spools' is (``spools.low_stock_notified``, m117): a restart used to announce
 every slot that was still low once more, on every printer, at its first AMS
 frame. It is read once per printer before its first check and written only when
@@ -175,7 +175,7 @@ async def _load(db: AsyncSession | None, printer_id: int, life: int) -> None:
         return
     try:
         stored = await db.scalar(select(Printer.filament_low_announced).where(Printer.id == printer_id))
-    except Exception as e:  # noqa: BLE001 — without the memory the slot announces, as before m297
+    except Exception as e:  # noqa: BLE001 — without the memory the slot announces, as before m298
         logger.warning("Could not read the low-filament memory of printer %s: %s", printer_id, e)
         return
     if not printer_manager.life_holds(printer_id, life):

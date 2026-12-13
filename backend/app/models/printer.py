@@ -33,7 +33,7 @@ class Printer(Base):
     )
     hms_notified_faults: Mapped[dict[str, float | None] | None] = mapped_column(JSON)
     # ``{global tray id: tray identity}`` of the Spoolman-bound slots already announced low
-    # (``services/filament_low.py``, m297), so a restart does not announce them again.
+    # (``services/filament_low.py``, m298), so a restart does not announce them again.
     filament_low_announced: Mapped[dict[str, str] | None] = mapped_column(JSON)
     name: Mapped[str] = mapped_column(String(100))
     serial_number: Mapped[str] = mapped_column(String(50), unique=True)
