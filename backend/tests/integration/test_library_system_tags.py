@@ -263,6 +263,7 @@ async def test_every_library_file_construction_syncs_its_tags():
     it asserted nothing. Put it back the moment orders learn to ingest a file
     again.
     """
+    import ast
     import re
     from pathlib import Path
 
@@ -273,23 +274,41 @@ async def test_every_library_file_construction_syncs_its_tags():
         "backend/app/services/virtual_printer/manager.py",
     ):
         source = (root / rel).read_text(encoding="utf-8")
+        line_starts = [0]
+        for line in source.splitlines(keepends=True):
+            line_starts.append(line_starts[-1] + len(line))
+        functions = [
+            node for node in ast.walk(ast.parse(source)) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
         for match in re.finditer(r"LibraryFile\(", source):
-            following = source[match.end() : match.end() + 3000]
+            # ⚠️ Scoped to the ENCLOSING FUNCTION (the innermost def holding the
+            # constructor), not a character window. The deduplication decision
+            # has to happen before a row is built, so ``find_reusable_row``
+            # precedes the constructor at every site — a forward-only window
+            # would pass all of them while asserting nothing, and a fixed window
+            # either misses a long function (``save_3mf_bytes_to_library`` puts
+            # 80 lines of metadata and thumbnail work in between; the VP's
+            # ``_save_to_library`` asks the sender and the reuse between the
+            # constructor and its sync) or reaches into the next or previous one
+            # and passes on somebody else's call.
+            line = source.count("\n", 0, match.start()) + 1
+            enclosing = max(
+                (f for f in functions if f.lineno <= line <= f.end_lineno),
+                key=lambda f: f.lineno,
+                default=None,
+            )
+            assert enclosing is not None, (
+                f"{rel}: a LibraryFile is constructed at offset {match.start()} outside a function"
+            )
+            body_start = line_starts[enclosing.lineno - 1]
+            body_end = line_starts[enclosing.end_lineno]
+            following = source[match.end() : body_end]
             assert "sync_system_tags" in following, (
                 f"{rel}: a LibraryFile is constructed at offset {match.start()} with no "
-                "sync_system_tags within the next 3000 characters – that file would carry "
+                f"sync_system_tags after it in {enclosing.name}() – that file would carry "
                 "no system tags and vanish from every tag filter."
             )
-            # ⚠️ Scoped to the ENCLOSING FUNCTION, not a character window. The
-            # deduplication decision has to happen before a row is built, so
-            # ``find_reusable_row`` precedes the constructor at every site — a
-            # forward-only window would pass all of them while asserting
-            # nothing, and a fixed backward window either misses a long function
-            # (``save_3mf_bytes_to_library`` puts 80 lines of metadata and
-            # thumbnail work in between) or reaches into the previous one and
-            # passes on somebody else's call.
-            body_start = max(source.rfind("\nasync def ", 0, match.start()), source.rfind("\ndef ", 0, match.start()))
-            around = source[max(body_start, 0) : match.end() + 3000]
+            around = source[body_start:body_end]
             assert "find_reusable_row" in around, (
                 f"{rel}: a LibraryFile is constructed at offset {match.start()} without consulting "
                 "library_ingest – that path can still create a byte-identical duplicate row, and "
