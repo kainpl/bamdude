@@ -902,6 +902,8 @@ class TestFullRestore:
         assert source.index("hold_stale_scopes_row(True)") < source.index("close_all_connections()")
         released = source.index("hold_stale_scopes_row(False)")
         assert source.rindex("if not files.committed:", 0, released) > source.index("hold_stale_scopes_row(True)")
+        # Before the finish, which may raise.
+        assert released < source.index("await _file_work(files.finish)")
 
     async def test_a_held_row_is_not_written_over_the_carried_pairs(self, relay, db_session):
         """A sweep that ends after the restore, before the restart, keeps to memory."""

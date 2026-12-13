@@ -2038,7 +2038,8 @@ async def _restore_backup(
                     # storage epoch, no start may answer the connector's old namespace (spec r2 §8.4).
                     await _file_work(connector_runtime.write_restore_fence)
                     # The restored copy carries the Home Assistant pairs still to sweep: from here to the
-                    # restart nothing of this process writes that row over them.
+                    # restart no save of that row starts in this process. One already running is not waited
+                    # for: it began before this point and is a few milliseconds of work.
                     mqtt_relay.hold_stale_scopes_row(True)
                     await db.close()
                     await close_all_connections()
@@ -2062,10 +2063,12 @@ async def _restore_backup(
                         await import_sqlite_to_postgres(engine, Base.metadata, prepared, acceptance=acceptance)
                         files.committed = True  # No await between DB success and this flag.
             finally:
+                if not files.committed:
+                    # Nothing was replaced: the relay stores its pairs again, even if the finish below fails.
+                    mqtt_relay.hold_stale_scopes_row(False)
                 await _file_work(files.finish)
                 if not files.committed:
                     # Nothing was replaced: the old storage and its storage epoch stand.
-                    mqtt_relay.hold_stale_scopes_row(False)
                     await _file_work(connector_runtime.clear_restore_fence)
 
             import backend.app.core.encryption as _enc_mod
