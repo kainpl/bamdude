@@ -42,6 +42,7 @@ LEFT_BEHIND = [
     ("backend.app.main", "_active_print_identities"),
     ("backend.app.main", "_last_projection_broadcast"),
     ("backend.app.main", "_projection_repeat_available"),
+    ("backend.app.main", "_timelapse_baseline_rereads"),
     ("backend.app.services.wled", "wled_manager._configs"),
     ("backend.app.services.wled", "wled_manager._require_plate_clear"),
     ("backend.app.services.wled", "wled_manager._runtime"),

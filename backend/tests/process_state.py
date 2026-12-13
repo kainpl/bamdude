@@ -83,6 +83,7 @@ PRINTER_KEYED_REGISTRIES = (
     ("backend.app.main", "_unknown_tag_last_broadcast"),
     ("backend.app.main", "_untrusted_timelapse_baselines"),
     ("backend.app.main", "_timelapse_baseline_owners"),
+    ("backend.app.main", "_timelapse_baseline_rereads"),
     ("backend.app.main", "_user_stopped_printers"),
     ("backend.app.services.layer_timelapse", "_active_sessions"),
     ("backend.app.services.preheat", "_pinned"),
@@ -128,7 +129,21 @@ def clean_printer_keyed_registries() -> None:
     for module_name, path in PRINTER_KEYED_REGISTRIES:
         registry = _resolve(module_name, path)
         if registry is not None:
+            if isinstance(registry, dict):
+                _cancel_pending_tasks(registry.values())
             registry.clear()
+
+
+def _cancel_pending_tasks(values) -> None:
+    """A task a test left waiting (a baseline re-read sleeps for minutes) is cancelled, not only forgotten."""
+    import asyncio
+
+    for value in list(values):
+        if isinstance(value, asyncio.Task) and not value.done():
+            try:
+                value.cancel()
+            except RuntimeError:
+                pass  # its loop is already closed: nothing of it can run again
 
 
 def clean_print_lifecycle_state() -> None:

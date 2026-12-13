@@ -609,9 +609,22 @@ _timelapse_baselines: dict[int, set[str]] = {}
 # refuses to guess between several new recordings.
 _untrusted_timelapse_baselines: set[int] = set()
 # Whose baseline that is: (archive incarnation, process storage epoch) of the
-# capture. A numeric printer id alone would hand one print's list to the next
-# print — or to the next printer — that got the id (G10 C3).
-_timelapse_baseline_owners: dict[int, tuple[str | None, int]] = {}
+# capture, then what each medium said and — for a LATE list only — each
+# recording's size (``timelapse_baseline.still_vouched``, upstream #3788). A
+# numeric printer id alone would hand one print's list to the next print — or
+# to the next printer — that got the id (G10 C3).
+_timelapse_baseline_owners: dict[int, tuple] = {}
+# The re-read of a boundary taken off storage that did not answer, per printer
+# (upstream #3412/#3474): cancelled when the print's scan takes the boundary,
+# when the printer is deleted and at shutdown.
+_timelapse_baseline_rereads: dict[int, asyncio.Task] = {}
+_TIMELAPSE_BASELINE_REREAD_INTERVAL_SECONDS = 120.0
+_TIMELAPSE_BASELINE_REREAD_MAX_INTERVAL_SECONDS = 1800.0
+_TIMELAPSE_BASELINE_REREAD_MAX_FAILED_ROUNDS = 5
+_TIMELAPSE_BASELINE_REREAD_MAX_ROUNDS = 720
+# Before the print has ended there is no finished video yet: a long PREPARE
+# (heating, levelling) counts as much as the print itself.
+_TIMELAPSE_BASELINE_REREAD_STATES = frozenset({"PREPARE", "SLICING", "RUNNING", "PAUSE"})
 
 # Track active bed cooldown monitoring tasks: {printer_id: asyncio.Task}
 _bed_cooldown_tasks: dict[int, asyncio.Task] = {}
@@ -6877,6 +6890,11 @@ async def _capture_timelapse_baseline_at_start(
     the archive already keeps: a trusted boundary addressed to this very
     execution is taken back into memory and the card is not read again — a
     reread that fails must not replace it.
+
+    A list read off storage that did not answer is read again during the print
+    (:func:`_reread_timelapse_baseline`), so the scan after it may attach by
+    itself on every model. A late list keeps each recording's size: a recording
+    whose size changed since is this print's (upstream #3788).
     """
     from backend.app.services import queue_sources, timelapse_baseline
 
@@ -6902,6 +6920,7 @@ async def _capture_timelapse_baseline_at_start(
                     archive_identity,
                     epoch,
                     timelapse_baseline.media_of(kept_row.extra_data),
+                    timelapse_baseline.late_sizes(kept_row.extra_data),
                 )
                 logger.info(
                     "[TIMELAPSE] Baseline for printer %s restored from archive %s (%s recordings)",
@@ -6954,16 +6973,25 @@ async def _capture_timelapse_baseline_at_start(
                     archive_id,
                 )
                 return
+        late_sizes = timelapse_baseline.sizes_of(baseline_files) if taken == timelapse_baseline.TAKEN_LATE else None
         _timelapse_baselines[printer_id] = keys
-        _timelapse_baseline_owners[printer_id] = (archive_identity, epoch, media)
+        _timelapse_baseline_owners[printer_id] = (archive_identity, epoch, media, late_sizes)
         if trusted:
             _untrusted_timelapse_baselines.discard(printer_id)
         else:
             _untrusted_timelapse_baselines.add(printer_id)
             logger.warning(
-                "[TIMELAPSE] Baseline for printer %s taken while its storage did not answer — nothing will be "
-                "attached automatically at completion; Scan for timelapse stays available",
+                "[TIMELAPSE] Baseline for printer %s taken while its storage did not answer — it is read again "
+                "during the print; until then nothing would be attached automatically at completion",
                 printer_id,
+            )
+            _start_timelapse_baseline_reread(
+                printer_id,
+                keys,
+                archive_id=archive_id,
+                archive_identity=archive_identity,
+                epoch=epoch,
+                may_run=may_run,
             )
         logger.info(
             "[TIMELAPSE] Baseline at print start: %s video files for printer %s",
@@ -6982,29 +7010,226 @@ def _pop_timelapse_baseline(printer_id: int, *, archive_identity: str | None = N
     storage epoch. The scan then reads the one kept with the archive.
     """
 
-    recordings, trusted, _media = _take_timelapse_baseline(printer_id, archive_identity=archive_identity)
+    recordings, trusted, _media, _sizes = _take_timelapse_baseline(printer_id, archive_identity=archive_identity)
     return recordings, trusted
 
 
 def _take_timelapse_baseline(
     printer_id: int, *, archive_identity: str | None = None
-) -> tuple[set[str] | None, bool, dict | None]:
-    """``(recordings, trusted, media)`` — :func:`_pop_timelapse_baseline` plus what each medium said at the capture."""
+) -> tuple[set[str] | None, bool, dict | None, dict[str, int] | None]:
+    """``(recordings, trusted, media, late sizes)`` — :func:`_pop_timelapse_baseline` plus what each
+    medium said at the capture and, for a late list, each recording's size. Ends the boundary's re-read."""
     from backend.app.services import queue_sources
 
+    reread = _timelapse_baseline_rereads.pop(printer_id, None)
+    if reread is not None and not reread.done():
+        reread.cancel()
     trusted = printer_id not in _untrusted_timelapse_baselines
     _untrusted_timelapse_baselines.discard(printer_id)
     recordings = _timelapse_baselines.pop(printer_id, None)
     owner = _timelapse_baseline_owners.pop(printer_id, None)
-    media = None
+    media = sizes = None
     if recordings is not None and owner is not None:
         owner_identity, owner_epoch, *rest = owner
         media = rest[0] if rest else None
+        sizes = rest[1] if len(rest) > 1 else None
         if owner_epoch != queue_sources.current_epoch() or (
             archive_identity is not None and owner_identity is not None and owner_identity != archive_identity
         ):
-            return None, True, None
-    return recordings, trusted, media
+            return None, True, None, None
+    return recordings, trusted, media, sizes
+
+
+def _start_timelapse_baseline_reread(
+    printer_id: int,
+    keys: set[str],
+    *,
+    archive_id: int | None,
+    archive_identity: str | None,
+    epoch: int,
+    may_run: Callable[[], bool] | None,
+) -> None:
+    """Read an unread boundary again during the print — one re-read per printer, the newest list's."""
+    previous = _timelapse_baseline_rereads.pop(printer_id, None)
+    if previous is not None and not previous.done():
+        previous.cancel()
+    task = spawn_background_task(
+        _reread_timelapse_baseline(
+            printer_id,
+            keys,
+            archive_id=archive_id,
+            archive_identity=archive_identity,
+            epoch=epoch,
+            may_run=may_run,
+        ),
+        name=f"timelapse-baseline-reread-{printer_id}",
+    )
+    _timelapse_baseline_rereads[printer_id] = task
+
+
+async def stop_timelapse_baseline_rereads() -> None:
+    """Shutdown: every re-read still waiting for its next round is cancelled and awaited."""
+    tasks = {task for task in _timelapse_baseline_rereads.values() if not task.done()}
+    _timelapse_baseline_rereads.clear()
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.wait(tasks, timeout=5)
+
+
+def _timelapse_reread_round(
+    printer_id: int, keys: set[str], archive_identity: str | None, epoch: int, may_run: Callable[[], bool] | None
+) -> bool | None:
+    """Whether to read the card again now: True to read, None to skip this round, False once it is over.
+
+    Over once the boundary is no longer this very unread list (the scan took it,
+    a newer print or a restore replaced it), the run lost its proof, or the
+    printer has stopped printing. A printer momentarily off the network says
+    nothing about its print and only skips the round; so does a print that is
+    not recording — the flag can arrive after the start (upstream #3474).
+    """
+    from backend.app.services import queue_sources
+
+    owner = _timelapse_baseline_owners.get(printer_id)
+    if (
+        _timelapse_baselines.get(printer_id) is not keys
+        or printer_id not in _untrusted_timelapse_baselines
+        or owner is None
+        or owner[0] != archive_identity
+        or owner[1] != epoch
+        or queue_sources.current_epoch() != epoch
+        or (may_run is not None and not may_run())
+    ):
+        return False
+    state = printer_manager.get_status(printer_id)
+    if state is None or not getattr(state, "connected", False):
+        return None
+    if getattr(state, "state", None) not in _TIMELAPSE_BASELINE_REREAD_STATES:
+        return False
+    return True if getattr(state, "timelapse", False) else None
+
+
+async def _reread_timelapse_baseline(
+    printer_id: int,
+    keys: set[str],
+    *,
+    archive_id: int | None,
+    archive_identity: str | None,
+    epoch: int,
+    may_run: Callable[[], bool] | None,
+) -> None:
+    """Read again a boundary taken off storage that did not answer (upstream #3412, #3474, #3788).
+
+    Without it the scan after the print attaches nothing by itself — an unread
+    card is not an empty one. Most printers close their video only once the
+    print has ended, so a list read during the print holds what was there
+    before; a P1S writes its AVI from the first layer on, so the list may hold
+    this print's own file — it is kept as a LATE boundary with each recording's
+    size, and the scan counts a recording whose size changed since as new.
+
+    A round that cannot read the storage doubles the wait before the next one,
+    and ``_TIMELAPSE_BASELINE_REREAD_MAX_FAILED_ROUNDS`` of them end the re-read:
+    the boundary stays unread and Scan for timelapse stays available. Each round
+    is checked again after the listing returns (:func:`_timelapse_reread_round`);
+    the archive keeps the new list first and memory takes it only after, under
+    the same checks — the rule of :func:`_capture_timelapse_baseline_at_start`.
+    """
+    from backend.app.models.printer import Printer
+    from backend.app.services import timelapse_baseline
+
+    log = logging.getLogger(__name__)
+    interval = _TIMELAPSE_BASELINE_REREAD_INTERVAL_SECONDS
+    failed_rounds = 0
+    for _ in range(_TIMELAPSE_BASELINE_REREAD_MAX_ROUNDS):
+        await asyncio.sleep(interval)
+        now = _timelapse_reread_round(printer_id, keys, archive_identity, epoch, may_run)
+        if now is False:
+            return
+        if now is None:
+            continue
+        answered = False
+        videos: list[dict] = []
+        media: dict = {}
+        try:
+            async with async_session() as db:
+                printer = await db.get(Printer, printer_id)
+            if printer is None:
+                return
+            videos, _ = await _list_timelapse_videos(printer, automatic=True)
+            answered = bool(_last_listing_answered(printer_id))
+            media = _last_listing_media(printer_id)
+        except Exception as exc:  # noqa: BLE001 — a failed round is an unread card, never a broken print
+            log.debug("[TIMELAPSE] Re-reading the baseline of printer %s failed: %s", printer_id, exc)
+        kept = False
+        if answered:
+            now = _timelapse_reread_round(printer_id, keys, archive_identity, epoch, may_run)
+            if now is False:
+                return
+            if now is None:
+                # The printer dropped off while the listing was out: nothing says
+                # the print did not end meanwhile — a later round vouches for it.
+                continue
+            kept = archive_id is None
+            if archive_id is not None:
+                try:
+                    async with async_session() as db:
+                        address = (
+                            timelapse_baseline.Address(
+                                archive_identity,
+                                printer.connector_identity,
+                                await timelapse_baseline.storage_epoch(db),
+                            )
+                            if archive_identity and getattr(printer, "connector_identity", None)
+                            else None
+                        )
+                        await db.rollback()
+                        kept = await timelapse_baseline.save(
+                            db,
+                            archive_id,
+                            archive_identity,
+                            timelapse_baseline.record(
+                                {f.get("name", "") for f in videos},
+                                trusted=True,
+                                taken=timelapse_baseline.TAKEN_LATE,
+                                entries=videos,
+                                media=media,
+                                address=address,
+                            ),
+                            expected_epoch=epoch,
+                            may_run=may_run,
+                        )
+                except Exception as exc:  # noqa: BLE001 — not kept is a failed round, never a broken print
+                    log.warning("[TIMELAPSE] Could not keep the re-read baseline of archive %s: %s", archive_id, exc)
+        if not kept:
+            failed_rounds += 1
+            if failed_rounds >= _TIMELAPSE_BASELINE_REREAD_MAX_FAILED_ROUNDS:
+                log.warning(
+                    "[TIMELAPSE] Storage of printer %s still not read after %s tries — the baseline of this print "
+                    "stays unread; Scan for timelapse stays available",
+                    printer_id,
+                    failed_rounds,
+                )
+                return
+            interval = min(interval * 2, _TIMELAPSE_BASELINE_REREAD_MAX_INTERVAL_SECONDS)
+            continue
+        if _timelapse_reread_round(printer_id, keys, archive_identity, epoch, may_run) is False:
+            return  # overtaken while the archive kept it: memory is the newer print's
+        _timelapse_baselines[printer_id] = {_recording_key(f) for f in videos}
+        _timelapse_baseline_owners[printer_id] = (
+            archive_identity,
+            epoch,
+            media,
+            timelapse_baseline.sizes_of(videos),
+        )
+        _untrusted_timelapse_baselines.discard(printer_id)
+        if _timelapse_baseline_rereads.get(printer_id) is asyncio.current_task():
+            _timelapse_baseline_rereads.pop(printer_id, None)
+        log.info(
+            "[TIMELAPSE] Baseline for printer %s read during the print: %s video files",
+            printer_id,
+            len(videos),
+        )
+        return
 
 
 async def _scan_for_timelapse_with_retries(
@@ -7013,6 +7238,7 @@ async def _scan_for_timelapse_with_retries(
     *,
     baseline_trusted: bool = True,
     baseline_media: dict | None = None,
+    baseline_sizes: dict[str, int] | None = None,
     expected_identity: str | None = None,
     expected_epoch: int | None = None,
     may_run: Callable[[], bool] | None = None,
@@ -7049,6 +7275,11 @@ async def _scan_for_timelapse_with_retries(
     not asked then, or did not answer, is not known to be new: the listing stops
     at the card when the card has videos, so internal storage may never have
     been looked at. Such a recording is left to the operator.
+
+    *baseline_sizes* — each recording's size, for a boundary taken LATE only: a
+    recording of it whose size changed since is this print's, still being
+    written when the list was read (``timelapse_baseline.still_vouched``,
+    upstream #3788). A start boundary has none.
 
     ⚠️ Each attempt captures the video the archive shows before it lists and
     downloads, and publishes only over that; a recording on a printer that has
@@ -7101,6 +7332,7 @@ async def _scan_for_timelapse_with_retries(
                 if kept is not None:
                     baseline_names, baseline_trusted = kept
                     baseline_media = timelapse_baseline.media_of(archive.extra_data)
+                    baseline_sizes = timelapse_baseline.late_sizes(archive.extra_data)
             refusal = timelapse_baseline.automatic_attach_refusal(baseline_names, baseline_trusted)
             if refusal is not None:
                 logger.warning(
@@ -7199,7 +7431,17 @@ async def _scan_for_timelapse_with_retries(
                         archive_id,
                     )
                 video_files = observed
-            target = _pick_new_recording(video_files, baseline_names, _last_recording_path(printer))
+            from backend.app.services.timelapse_baseline import still_vouched
+
+            standing = still_vouched(baseline_names, baseline_sizes, video_files)
+            if standing != baseline_names:
+                logger.info(
+                    "[TIMELAPSE] %s recording(s) of the late baseline of archive %s changed size since — this "
+                    "print's own, still being written then",
+                    len(baseline_names - standing),
+                    archive_id,
+                )
+            target = _pick_new_recording(video_files, standing, _last_recording_path(printer))
 
             if target is not None:
                 file_name = target.get("name")
@@ -11940,7 +12182,7 @@ async def _on_print_complete_impl(
         logger.info("[TIMELAPSE] Timelapse was active during print, scheduling auto-scan for archive %s", archive_id)
         # Schedule timelapse scan as background task with retries
         # The printer needs time to encode the video after print completion
-        baseline, baseline_trusted, baseline_media = _take_timelapse_baseline(
+        baseline, baseline_trusted, baseline_media, baseline_sizes = _take_timelapse_baseline(
             printer_id, archive_identity=terminal_archive_identity
         )
         spawn_background_task(
@@ -11949,6 +12191,7 @@ async def _on_print_complete_impl(
                 baseline,
                 baseline_trusted=baseline_trusted,
                 baseline_media=baseline_media,
+                baseline_sizes=baseline_sizes,
                 expected_identity=terminal_archive_identity,
                 expected_epoch=completion_epoch,
                 # A newer print on this printer ends the scan (G10 C3).
@@ -14297,6 +14540,7 @@ async def _application_lifespan(app: FastAPI):
         stop_event_macro_tasks(),
         smart_plug_manager.stop_auto_off_tasks(),
         stop_bed_cooldown_tasks(),
+        stop_timelapse_baseline_rereads(),
     )
     await smart_plug_manager.stop_scheduler()
     await ha_sensor_manager.stop()

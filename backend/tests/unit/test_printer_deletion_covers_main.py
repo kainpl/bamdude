@@ -17,6 +17,7 @@ NOT_TAKEN = {
     "_HMS_FAILURE_REASONS": "constant",
     "_HMS_NOTIFICATION_SUPPRESS": "constant",
     "_SENSOR_TARGET_KEYS": "constant",
+    "_TIMELAPSE_BASELINE_REREAD_STATES": "constant",
     "PUBLIC_API_ROUTES": "constant",
     "SETUP_WHITELIST_ROUTES": "constant",
     "_print_ams_mappings": "keyed by ARCHIVE id; taking 'printer N' out of it dropped archive N's mapping",
