@@ -381,6 +381,17 @@ async def state(
     counters = await part_stock.line_part_stock(
         db, [line.id for line in ctx.lines if line.mode == "parts" or line.extra_percentages]
     )
+    return state_from_context(ctx, figures, counters, to_stock=project.customer_id is None if to_stock is None else to_stock)
+
+
+def state_from_context(
+    ctx: OrderContext,
+    figures: dict[int, LineFigures],
+    counters: dict[int, dict[int, ProjectLinePartStock]],
+    *,
+    to_stock: bool,
+) -> OrderState:
+    """Use the same snapshot for the order summary and the issue dialog."""
     usable, received = _order_parts(ctx, figures, counters)
     # What the order's prints hold beyond what its lines received — shared out in line order.
     room: dict[int, int] = defaultdict(int, {pid: usable[pid] - received[pid] for pid in set(usable) | set(received)})
@@ -392,7 +403,7 @@ async def state(
             lines.append(_parts_line(line, figures[line.id], name, counters.get(line.id, {}), room))
         else:
             lines.append(_product_line(ctx, line, figures[line.id], name, room, counters.get(line.id, {})))
-    closes = project.customer_id is None if to_stock is None else to_stock
+    closes = to_stock
     fully_issued = all(row.fully_issued for row in lines)
     return OrderState(
         lines=lines,

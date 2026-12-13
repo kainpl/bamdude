@@ -122,6 +122,7 @@ from backend.app.schemas.project import (
     BatchPartsLineIn,
     BatchProductLineIn,
     BatchStockIn,
+    DispatchProgressOut,
     DroppedPartOut,
     FulfilmentIn,
     FulfilmentOut,
@@ -421,7 +422,9 @@ async def _response(db: AsyncSession, project_id: int) -> ProjectResponse:
         raise HTTPException(status_code=404, detail="Project not found")
     figs, other = attribute(ctx)
     configurations = await _configurations(db, ctx)
-    part_counters = await part_stock.line_part_stock(db, [line.id for line in ctx.lines if line.mode == "parts"])
+    part_counters = await part_stock.line_part_stock(
+        db, [line.id for line in ctx.lines if line.mode == "parts" or line.extra_percentages]
+    )
     # WS-13 E4 H04: what each line already has waiting — ONE call of the plan's own
     # map over every line, recipes from one batch and the counted parts from the same
     # ``attribute`` pass, so the card and the plan subtract the same thing. The counted
@@ -508,6 +511,26 @@ async def _response(db: AsyncSession, project_id: int) -> ProjectResponse:
         for line in ctx.lines
     ]
     pf = project_figures(ctx, figs, other)
+    dispatch = None
+    if project.customer_id is not None and project.status != "cancelled":
+        fulfilment = order_fulfilment.state_from_context(ctx, figs, part_counters, to_stock=False)
+        outstanding = max(0, fulfilment.ordered - fulfilment.issued)
+        # The issue dialog also accepts purchases on trust. They are not output on hand
+        # until received. Keep its shared print budget, kit and extra-part accounting.
+        unreceived_purchases = sum(
+            row.can_receive
+            for row in fulfilment.lines
+            if row.mode == "product" and not any(part.per > 0 for part in figs[row.line_id].parts)
+        )
+        available = min(outstanding, max(0, fulfilment.can_issue - unreceived_purchases))
+        dispatch = DispatchProgressOut(
+            ordered=fulfilment.ordered,
+            issued=fulfilment.issued,
+            held=fulfilment.held,
+            available=available,
+            outstanding=outstanding,
+            shortfall=outstanding - available,
+        )
     procurement = procurement_figures(ctx)
     counters = [_line_counters(line, part_counters.get(line.id, {})) for line in ctx.lines]
     # CN1: the «Prints» tab lists ``/archives`` — the order's prints outside the trash,
@@ -559,6 +582,7 @@ async def _response(db: AsyncSession, project_id: int) -> ProjectResponse:
         lines=lines,
         procurement=[ProcurementOut(**p.__dict__) for p in procurement],
         figures=ProjectFiguresOut(
+            dispatch=dispatch,
             **pf.__dict__,
             issued_units=sum(c["issued"] for c in counters),
             held_units=sum(c["held"] for c in counters),

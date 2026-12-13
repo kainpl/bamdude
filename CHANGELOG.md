@@ -2,6 +2,8 @@
 
 ### Added
 
+- **Order progress in Settings → General → Appearance.** Keep the original summary, see dispatches in a stacked bar, show production and dispatch separately, or combine both views. Customer orders show what has been issued, what is available by calculation and what is still owed. This display setting leaves stock and production untouched.
+
 - **«Group batches» in Settings › Printing.** Copies of one job sit in the queue as a batch that moves as one and that nothing can be dragged into. Switch the setting off and the copies show as separate rows: each moves on its own, another job can go between them, and the printers take them strictly in queue order. On by default, so nothing changes until you switch it.
 - **Record a print's result without answering the plate.** Beside **Clear plate** and **Repeat print**, the defects row now has **No defects** — or, once counts are typed, **Confirm: N defective** — which records the result at once, as the Telegram buttons do; the plate keeps waiting for its answer. It asks the right to edit the print in Archives.
 - **A slicer can control the printer through BamDude.** An API key with **Control Printer** may now also change a printer's print options, AI detection, camera recording and AMS settings, and read, save, select and delete its K-profiles — what OrcaSlicer's Device tab does. Switching the AMS's firmware stays with the people who may edit printers; no key can. The connector tells the OrcaSlicer plugin what its key may do, so the plugin offers only that. A slot's filament and its K-profile can now be set one without the other (`POST /api/v1/printers/{id}/slots/{ams}/{tray}/filament` and `…/k-profile`), as the slicer sends them.

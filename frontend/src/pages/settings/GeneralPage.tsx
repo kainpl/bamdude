@@ -406,6 +406,26 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
               </h2>
             </CardHeader>
             <CardContent className="space-y-4">
+              <div className="space-y-1.5">
+                <label htmlFor="order-progress-view" className="block text-sm font-medium text-white">
+                  {t('settings.orderProgress.label')}
+                </label>
+                <Select
+                  id="order-progress-view"
+                  aria-describedby="order-progress-help"
+                  className="w-full sm:max-w-md"
+                  value={localSettings.order_progress_view ?? 'classic'}
+                  onChange={(e) => updateSetting('order_progress_view', e.target.value as typeof localSettings.order_progress_view)}
+                >
+                  <option value="classic">{t('settings.orderProgress.classic')}</option>
+                  <option value="stacked">{t('settings.orderProgress.stacked')}</option>
+                  <option value="separate">{t('settings.orderProgress.separate')}</option>
+                  <option value="both">{t('settings.orderProgress.both')}</option>
+                </Select>
+                <p id="order-progress-help" className="text-xs text-bambu-gray">
+                  {t('settings.orderProgress.help')}
+                </p>
+              </div>
               {/* Theme Mode Selector */}
               <div className="flex items-center gap-2 mb-2">
                 <label className="text-sm text-bambu-gray">{t('settings.theme')}:</label>

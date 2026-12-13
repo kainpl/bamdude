@@ -2850,6 +2850,14 @@ export interface ProcurementRow {
 }
 
 export interface ProjectFigures {
+  dispatch?: {
+    ordered: number;
+    issued: number;
+    held: number;
+    available: number;
+    outstanding: number;
+    shortfall: number;
+  } | null;
   ordered: number;
   printed: number;
   /** Sum of each line's capped printed-and-stock coverage. */
@@ -5643,6 +5651,7 @@ export interface AppSettings {
   // Print modal settings
   per_printer_mapping_expanded: boolean;  // Whether custom mapping is expanded by default in print modal
   // Date/time format settings
+  order_progress_view?: 'classic' | 'stacked' | 'separate' | 'both';
   date_format: 'system' | 'us' | 'eu' | 'iso';
   time_format: 'system' | '12h' | '24h';
   // Filament tracking
