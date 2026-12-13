@@ -126,3 +126,43 @@ def test_network_thread_alive_reads_the_paho_thread() -> None:
     finally:
         stop.set()
         running.join()
+
+
+def test_network_thread_alive_and_the_failure_on_the_real_paho() -> None:
+    """Both read paho internals — ``_thread`` and the ``except OSError`` around an attempt — so
+    they are pinned against the installed paho, not a stand-in: an upgrade that renamed
+    ``_thread`` would make every silent disconnected client look stopped and be rebuilt."""
+    import socket
+
+    from backend.tests.bounds import EVENTUALLY
+
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()  # nothing listens there: every attempt is refused
+
+    c = bambu_mqtt.BambuMQTTClient("127.0.0.1", "SN-R", "fake")
+    paho = bambu_mqtt.mqtt.Client(callback_api_version=bambu_mqtt.mqtt.CallbackAPIVersion.VERSION2, client_id="t-r")
+    failed = threading.Event()
+
+    def on_connect_fail(client, userdata):
+        c._on_connect_fail(client, userdata)
+        failed.set()
+
+    paho.on_connect_fail = on_connect_fail
+    paho.reconnect_delay_set(min_delay=1, max_delay=1)
+    c._client = paho
+    assert c.network_thread_alive() is False, "no loop started yet"
+
+    paho.connect_async("127.0.0.1", port, 30)
+    paho.loop_start()
+    thread = paho._thread
+    try:
+        assert failed.wait(EVENTUALLY), "paho reported no failed attempt"
+        assert c.network_thread_alive() is True, "retrying between attempts is not stopped"
+        assert c._last_connect_error and c._last_connect_error.startswith("ConnectionRefusedError")
+    finally:
+        paho.disconnect()
+        thread.join(EVENTUALLY)
+    assert not thread.is_alive()
+    assert c.network_thread_alive() is False, "paho clears _thread when its loop ends"
