@@ -77,3 +77,21 @@ async def test_order_progress_view_round_trip(async_client: AsyncClient):
     for invalid in (None, "other"):
         assert (await async_client.put(path, json={key: invalid})).status_code == 422
         assert await view() == "classic"
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_queue_printer_view_round_trip(async_client: AsyncClient):
+    path = "/api/v1/settings/"
+    key = "queue_printer_view"
+
+    async def view():
+        return (await async_client.get(path + "ui-preferences")).json()[key]
+
+    assert await view() == "classic"
+    for mode in ("conveyor", "classic"):
+        assert (await async_client.put(path, json={key: mode})).status_code == 200
+        assert await view() == mode
+    for invalid in (None, "other"):
+        assert (await async_client.put(path, json={key: invalid})).status_code == 422
+        assert await view() == "classic"

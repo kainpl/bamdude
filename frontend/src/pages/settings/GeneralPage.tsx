@@ -426,6 +426,24 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
                   {t('settings.orderProgress.help')}
                 </p>
               </div>
+              <div className="space-y-1.5">
+                <label htmlFor="queue-printer-view" className="block text-sm font-medium text-white">
+                  {t('settings.queuePrinterView.label')}
+                </label>
+                <Select
+                  id="queue-printer-view"
+                  aria-describedby="queue-printer-help"
+                  className="w-full sm:max-w-md"
+                  value={localSettings.queue_printer_view ?? 'classic'}
+                  onChange={(e) => updateSetting('queue_printer_view', e.target.value as typeof localSettings.queue_printer_view)}
+                >
+                  <option value="classic">{t('settings.queuePrinterView.classic')}</option>
+                  <option value="conveyor">{t('settings.queuePrinterView.conveyor')}</option>
+                </Select>
+                <p id="queue-printer-help" className="text-xs text-bambu-gray">
+                  {t('settings.queuePrinterView.help')}
+                </p>
+              </div>
               {/* Theme Mode Selector */}
               <div className="flex items-center gap-2 mb-2">
                 <label className="text-sm text-bambu-gray">{t('settings.theme')}:</label>

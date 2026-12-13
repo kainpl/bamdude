@@ -58,7 +58,7 @@ const TONE: Record<IssueStatus, { accent: string; border: string; fill: string; 
 
 const statusOf = (item: PrintQueueItem) => item.status as IssueStatus;
 
-function Actions({ items, actions, all = false }: { items: PrintQueueItem[]; actions: QueueActions; all?: boolean }) {
+export function FailedJobActions({ items, actions, all = false }: { items: PrintQueueItem[]; actions: QueueActions; all?: boolean }) {
   const { t } = useTranslation();
   const { hasPermission, canModify } = useAuth();
   const canUpdate = hasPermission('queue:update_all');
@@ -152,7 +152,7 @@ export function FailedQueueRow({ row, actions, timeFormat, showLane, nested = fa
           kind={item.return_kind} autoItemId={item.returned_auto_item_id} />
       </div>
       <Pill status={status} />
-      <Actions items={[item]} actions={actions} />
+      <FailedJobActions items={[item]} actions={actions} />
     </Frame>
   );
 }
@@ -192,7 +192,7 @@ function FailedGroupRow({ group, actions, timeFormat, showLane }: { group: Faile
           </div>
         </div>
         <Pill status={status} />
-        <Actions all items={group.rows.map((row) => row.item)} actions={actions} />
+        <FailedJobActions all items={group.rows.map((row) => row.item)} actions={actions} />
       </div>
       {open && (
         <div className={`space-y-1 border-t p-1.5 pl-3 ${tone.divider}`}>

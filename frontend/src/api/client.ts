@@ -5653,6 +5653,8 @@ export interface AppSettings {
   preheat_soak_seconds: number;  // Hold time at temperature after target reached / max-wait elapsed (0-1800)
   // Print modal settings
   per_printer_mapping_expanded: boolean;  // Whether custom mapping is expanded by default in print modal
+  // Queue → By printer: the classic sections or the compact Conveyor rows
+  queue_printer_view?: 'classic' | 'conveyor';
   // Customer order progress display
   order_progress_view?: 'classic' | 'stacked' | 'separate' | 'both';
 

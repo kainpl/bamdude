@@ -167,6 +167,20 @@ describe('SettingsPage', () => {
     await userEvent.selectOptions(view, 'both');
     await waitFor(() => expect(saved.at(-1)?.order_progress_view).toBe('both'), { timeout: 5000 });
   });
+  it('saves the printer queue layout from General → Appearance', async () => {
+    const saved: Record<string, unknown>[] = [];
+    server.use(http.put('/api/v1/settings/', async ({ request }) => {
+      const body = await request.json() as Record<string, unknown>;
+      saved.push(body);
+      return HttpResponse.json({ ...mockSettings, ...body });
+    }));
+    render(<SettingsPage />);
+    const view = await screen.findByRole('combobox', { name: 'Queue by printer' });
+    expect(view).toHaveValue('classic');
+    expect(within(view).getAllByRole('option')).toHaveLength(2);
+    await userEvent.selectOptions(view, 'conveyor');
+    await waitFor(() => expect(saved.at(-1)?.queue_printer_view).toBe('conveyor'), { timeout: 5000 });
+  });
 
   it('keeps a changed MQTT destination and secret draft out of unrelated preference autosaves', async () => {
     const saved: Record<string, unknown>[] = [];

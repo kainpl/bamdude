@@ -30,6 +30,7 @@ import { Button } from '../components/Button';
 import { WindowVirtualGrid } from '../components/WindowVirtualGrid';
 import { staggerBannerShown, useStaggerState } from '../components/Queue/staggerState';
 import { QueueStatsBar } from '../components/Queue/QueueStatsBar';
+import { ConveyorSummary } from '../components/QueueNew/ConveyorSummary';
 import { ActivePrintRow } from '../components/QueueNew/ActivePrintRow';
 import { FailedEntries } from '../components/QueueNew/FailedQueueRow';
 import { QueueIssueActions } from '../components/QueueNew/QueueIssueActions';
@@ -81,6 +82,7 @@ interface QueuePagePrefs extends Record<string, unknown> {
   view: View;
   /** The sections «By printer» shows folded to their header: a printer queue's id, or `auto`. */
   collapsed: string[];
+  conveyorOpen: string[];
   /** The timeline draws the AutoQueue's forecast bars. */
   timelineAuto: boolean;
   /** The toolbar's filters, as the old page had them: they pick the printers «List» and «By printer» show. */
@@ -103,12 +105,12 @@ type SearchMode = 'printers' | 'jobs';
 type ListSort = 'start' | QueueSortOption;
 const QUEUE_PREFS_KEY = 'queueNewPrefs';
 const PREFS_DEFAULTS: QueuePagePrefs = {
-  view: 'list', collapsed: [], timelineAuto: true,
+  view: 'list', collapsed: [], conveyorOpen: [], timelineAuto: true,
   search: '', searchMode: 'printers', statusFilter: 'all', locationFilter: 'all', hideOffline: false,
   listSort: 'start', listSortAsc: true, printerSort: 'name', printerSortAsc: true,
 };
 const PREFS_SCHEMA: PrefsSchema<QueuePagePrefs> = {
-  view: parseView, collapsed: aStringList, timelineAuto: aBoolean,
+  view: parseView, collapsed: aStringList, conveyorOpen: aStringList, timelineAuto: aBoolean,
   search: (raw) => (typeof raw === 'string' ? raw : undefined),
   searchMode: oneOf<SearchMode>(['printers', 'jobs']),
   statusFilter: oneOf<StatusFilter>(['all', 'printing', 'paused', 'idle', 'error']),
@@ -214,6 +216,7 @@ export function QueueNewPage() {
   const canChangeShortestFirst = hasPermission('settings:update');
   const toggleShortestFirst = () => shortestFirstMutation.mutate(!shortestFirst);
   // The farm's «Group batches» (on unless switched off): off, every copy is its own row and moves alone.
+  const conveyor = view === 'printer' && settings?.queue_printer_view === 'conveyor';
   const groupBatches = settings?.queue_group_batches !== false;
   const timeFormat = (settings?.time_format ?? 'system') as TimeFormat;
 
@@ -441,9 +444,16 @@ export function QueueNewPage() {
   });
 
   // ---- folded sections («By printer») ----
-  const isCollapsed = (lane: Lane) => prefs.collapsed.includes(String(lane));
+  const isCollapsed = (lane: Lane) => conveyor && lane !== 'auto'
+    ? !prefs.conveyorOpen.includes(String(lane))
+    : prefs.collapsed.includes(String(lane));
   const toggleCollapsed = (lane: Lane) => {
     const key = String(lane);
+    if (conveyor && lane !== 'auto') {
+      updatePrefs({ conveyorOpen: isCollapsed(lane)
+        ? [...prefs.conveyorOpen, key] : prefs.conveyorOpen.filter((other) => other !== key) });
+      return;
+    }
     updatePrefs({ collapsed: isCollapsed(lane) ? prefs.collapsed.filter((other) => other !== key) : [...prefs.collapsed, key] });
   };
 
@@ -550,7 +560,11 @@ export function QueueNewPage() {
     const fold = { collapsed: isCollapsed(section.lane), onToggleCollapsed: () => toggleCollapsed(section.lane) };
     return section.queue ? (
       <PrinterSection key={section.lane} section={section} queue={section.queue}
-        status={statuses.get(section.queue.printer_id)} now={now} {...fold}>
+        status={statuses.get(section.queue.printer_id)} now={now} {...fold}
+        conveyor={conveyor
+          ? <ConveyorSummary section={section} actions={actions} timeFormat={timeFormat}
+              onExpand={fold.onToggleCollapsed} filtered={!!jobTerm} />
+          : undefined}>
         {body}
       </PrinterSection>
     ) : (
@@ -597,6 +611,10 @@ export function QueueNewPage() {
     ]
     : shownSections.map(sectionBlock);
 
+  // Keep the original AutoSection, including its drop target and #auto-job anchors.
+  const autoBlock = conveyor ? printerBlocks.find((block) => block.autoJobs !== undefined) : undefined;
+  const lanes = conveyor ? printerBlocks.filter((block) => block !== autoBlock) : printerBlocks;
+
   // ---- a link into the AutoQueue (`#auto-job-N`): once its rows are read, unfold it and bring the job into view ----
   const followedAnchor = useRef<string | null>(null);
   const [anchorTarget, setAnchorTarget] = useState<{ hash: string; block: string | null } | null>(null);
@@ -636,7 +654,7 @@ export function QueueNewPage() {
 
   return (
     <FarmQueueScope rows={{ pending, printing }}>
-      <div className="space-y-4 p-4">
+      <div className={conveyor ? 'space-y-1.5 p-2' : 'space-y-4 p-4'}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="flex items-center gap-3 text-2xl font-bold text-white">
             <Calendar className="h-6 w-6 text-bambu-green" />
@@ -703,7 +721,7 @@ export function QueueNewPage() {
             waiting for a person. */}
         {!isLoading && queues && queues.length > 0 && (
           <QueueStatsBar
-            className={staggerShown ? 'mb-2' : ''}
+            className={conveyor ? 'mb-0' : staggerShown ? 'mb-2' : ''}
             queues={queues}
             unassignedCount={(autoItems ?? []).filter((item) => item.status === 'pending').length}
             belowQueues={failed}
@@ -781,13 +799,17 @@ export function QueueNewPage() {
                     />
                   </SortableContext>
                 ) : (
+                  <div className={conveyor ? 'grid min-w-0 grid-cols-1 items-start gap-2 min-[2200px]:grid-cols-[minmax(0,1fr)_32%]' : 'contents'}
+                    data-testid={conveyor ? 'queue-conveyor' : undefined}>
+                  {autoBlock && <div className="min-w-0 min-[2200px]:col-start-2 min-[2200px]:row-start-1">{autoBlock.render()}</div>}
+                  <div className={conveyor ? 'min-w-0 min-[2200px]:col-start-1 min-[2200px]:row-start-1' : 'contents'}>
                   <WindowVirtualGrid
-                    items={printerBlocks}
+                    items={lanes}
                     columns={1}
-                    estimateRowHeight={SECTION_ESTIMATE}
-                    rowGap={16}
+                    estimateRowHeight={conveyor ? 36 : SECTION_ESTIMATE}
+                    rowGap={conveyor ? 2 : 16}
                     virtualizeAfter={SECTIONS_VIRTUALIZE_AFTER}
-                    className="space-y-4"
+                    className={conveyor ? 'space-y-0.5' : 'space-y-4'}
                     rowClassName=""
                     getItemKey={(block) => block.key}
                     renderItem={(block) => <Fragment key={block.key}>{block.render()}</Fragment>}
@@ -795,6 +817,8 @@ export function QueueNewPage() {
                     testId="queue-sections"
                     debugId="queue-sections"
                   />
+                  </div>
+                  </div>
                 )}
               </DndContext>
             )}

@@ -33,7 +33,7 @@ describe('QueueNewPage', () => {
       ])),
       http.get('/api/v1/queue/summary', () => HttpResponse.json({ pending_count: 3, groups: [] })),
       http.get('/api/v1/auto-queue/', () => HttpResponse.json([{
-        id: 900, position: 1, status: 'pending', batch_id: null, waiting_reason: null, target_model: 'P1S',
+        id: 900, position: 1, status: 'pending', batch_id: null, waiting_reason: null, target_model: 'P1S', project_line_id: 47,
         library_file_id: 9, library_file_name: 'clip.3mf', archive_id: null, been_jumped: false, created_at: '',
       }])),
     );
@@ -100,6 +100,33 @@ describe('QueueNewPage', () => {
     for (let i = 1; i < order.length; i++) {
       expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
+  });
+
+  it('keeps quick controls, vertical job details and AutoQueue in Conveyor without changing Classic folds', async () => {
+    server.use(http.get('/api/v1/settings/ui-preferences', () => HttpResponse.json({ queue_printer_view: 'conveyor' })));
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    await screen.findByText('hook.3mf');
+    expect(screen.queryByTestId('queue-conveyor')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
+    const lanes = await screen.findByTestId('queue-conveyor');
+    expect(within(lanes).getAllByTestId('conveyor-summary')).toHaveLength(2);
+    expect(within(lanes).getByText('clip.3mf')).toBeInTheDocument();
+    expect(within(lanes).getByText('running.3mf')).toBeInTheDocument();
+    expect(within(lanes).getByRole('button', { name: 'Rebalance' })).toBeInTheDocument();
+    await user.click(within(lanes).getByRole('button', { name: /Selected jobs will be cancelled: 2/ }));
+    expect(await screen.findByText(/Alpha.*Selected jobs will be cancelled: 2/)).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(getAllByHint('Pause queue')).toHaveLength(2);
+    expect(getAllByHint('Load from library')).toHaveLength(3);
+    await user.click(within(lanes).getByRole('button', { name: /Cancel item.*hook/ }));
+    expect(await screen.findByText(/Beta.*hook/)).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await user.click(within(lanes).getAllByText('bracket.3mf')[0]);
+    expect(await screen.findByText('bracket – copies: 2')).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('queueNewPrefs')!).collapsed).toEqual([]);
+    await user.click(screen.getByRole('button', { name: /^list$/i }));
+    expect(screen.queryByTestId('queue-conveyor')).not.toBeInTheDocument();
   });
 
   it('shows a section per printer, the AutoQueue last', async () => {
@@ -280,7 +307,7 @@ describe('QueueNewPage', () => {
     render(<QueueNewPage />);
     expect(await screen.findByRole('button', { name: /by printer/i })).toHaveAttribute('aria-pressed', 'true');
     expect(JSON.parse(localStorage.getItem('queueNewPrefs')!)).toEqual({
-      view: 'printer', collapsed: [], timelineAuto: true,
+      view: 'printer', collapsed: [], conveyorOpen: [], timelineAuto: true,
       search: '', searchMode: 'printers', statusFilter: 'all', locationFilter: 'all', hideOffline: false,
       listSort: 'start', listSortAsc: true, printerSort: 'name', printerSortAsc: true,
     });

@@ -2,6 +2,7 @@
 
 ### Added
 
+- **Optional Conveyor layout for Queue → By printer.** Choose it under Settings → General → Appearance. See the running print and upcoming jobs in one row per printer, expand for the full queue, and keep the AutoQueue alongside the printers on wide screens. Classic remains the default.
 - **Order progress in Settings → General → Appearance.** Keep the original summary, see dispatches in a stacked bar, show production and dispatch separately, or combine both views. Customer orders show what has been issued, what is available by calculation and what is still owed. This display setting leaves stock and production untouched.
 - **«Group batches» in Settings › Printing.** Copies of one job sit in the queue as a batch that moves as one and that nothing can be dragged into. Switch the setting off and the copies show as separate rows: each moves on its own, another job can go between them, and the printers take them strictly in queue order. On by default, so nothing changes until you switch it.
 - **Record a print's result without answering the plate.** Beside **Clear plate** and **Repeat print**, the defects row now has **No defects** — or, once counts are typed, **Confirm: N defective** — which records the result at once, as the Telegram buttons do; the plate keeps waiting for its answer. It asks the right to edit the print in Archives. Once the result is recorded – there, in Archives or from Telegram – the row says *Result recorded*, also after a page reload, and offers no defect counters: a later change is made in Archives.

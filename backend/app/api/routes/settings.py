@@ -1098,6 +1098,7 @@ _UI_PREFERENCE_FIELDS: tuple[str, ...] = (
     "time_format",
     "date_format",
     "order_progress_view",
+    "queue_printer_view",
     # The Workshop's prices (WS-13 E13 T17): its readers are not settings readers.
     "currency",
     "spool_display_template",

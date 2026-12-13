@@ -4810,6 +4810,12 @@ export default {
         disabled: 'Disabled'
       }
     },
+    queuePrinterView: {
+      label: 'Queue by printer',
+      classic: 'Classic',
+      conveyor: 'Conveyor',
+      help: 'Conveyor shows compact printer rows with quick actions. Expand a printer to work with its jobs. List and Timeline stay the same.',
+    },
     orderProgress: {
       label: 'Order progress',
       classic: 'Standard · production',
