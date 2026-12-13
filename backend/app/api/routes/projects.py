@@ -514,23 +514,7 @@ async def _response(db: AsyncSession, project_id: int) -> ProjectResponse:
     dispatch = None
     if project.customer_id is not None and project.status != "cancelled":
         fulfilment = order_fulfilment.state_from_context(ctx, figs, part_counters, to_stock=False)
-        outstanding = max(0, fulfilment.ordered - fulfilment.issued)
-        # The issue dialog also accepts purchases on trust. They are not output on hand
-        # until received. Keep its shared print budget, kit and extra-part accounting.
-        unreceived_purchases = sum(
-            row.can_receive
-            for row in fulfilment.lines
-            if row.mode == "product" and not any(part.per > 0 for part in figs[row.line_id].parts)
-        )
-        available = min(outstanding, max(0, fulfilment.can_issue - unreceived_purchases))
-        dispatch = DispatchProgressOut(
-            ordered=fulfilment.ordered,
-            issued=fulfilment.issued,
-            held=fulfilment.held,
-            available=available,
-            outstanding=outstanding,
-            shortfall=outstanding - available,
-        )
+        dispatch = DispatchProgressOut(**asdict(order_fulfilment.dispatch_progress(fulfilment)))
     procurement = procurement_figures(ctx)
     counters = [_line_counters(line, part_counters.get(line.id, {})) for line in ctx.lines]
     # CN1: the «Prints» tab lists ``/archives`` — the order's prints outside the trash,

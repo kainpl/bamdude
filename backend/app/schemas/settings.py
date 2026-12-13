@@ -575,8 +575,10 @@ class AppSettings(BaseModel):
         default=False, description="Expand custom filament mapping by default in print modal"
     )
 
-    # Date/time display format
+    # Customer order progress display
     order_progress_view: Literal["classic", "stacked", "separate", "both"] = "classic"
+
+    # Date/time display format
     date_format: str = Field(default="system", description="Date format: system, us, eu, iso")
     time_format: str = Field(default="system", description="Time format: system, 12h, 24h")
 

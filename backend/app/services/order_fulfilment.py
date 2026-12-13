@@ -102,6 +102,8 @@ class LineState:
     written_off: int = 0
     #: A parts line's parts, each counted on its own; empty for a product line.
     parts: list[PartState] = field(default_factory=list)
+    #: A product without printed components can be received on trust.
+    bought_only: bool = False
 
     @property
     def fully_issued(self) -> bool:
@@ -137,6 +139,32 @@ class OrderState:
     closes_to_stock: bool = False
     #: What completing asks — fully issued, or fully on the shelf when it closes to stock (rule 40).
     can_complete: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DispatchProgress:
+    ordered: int
+    issued: int
+    held: int
+    available: int
+    outstanding: int
+    shortfall: int
+
+
+def dispatch_progress(state: OrderState) -> DispatchProgress:
+    """Count goods available for dispatch using the issue dialog's shared print budget."""
+    outstanding = max(0, state.ordered - state.issued)
+    # The dialog can receive purchases on trust. Only received ones are on hand.
+    on_trust = sum(row.can_receive for row in state.lines if row.mode == "product" and row.bought_only)
+    available = min(outstanding, max(0, state.can_issue - on_trust))
+    return DispatchProgress(
+        ordered=state.ordered,
+        issued=state.issued,
+        held=state.held,
+        available=available,
+        outstanding=outstanding,
+        shortfall=outstanding - available,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,6 +321,7 @@ def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: d
         issued=line.issued or 0,
         written_off=written_off,
         parts=extras,
+        bought_only=not kit,
     )
 
 
