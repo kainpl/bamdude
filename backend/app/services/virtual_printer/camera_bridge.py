@@ -12,8 +12,9 @@ code is one it accepts:
 
 * RTSPS (port 322, X1/X2/H2/P2S): the printer asks for Digest auth, so the code never crosses
   the wire, only a hash of it. Each ``Authorization`` header is checked against the accepted
-  codes and, on a match, its hash is computed anew with the printer's code. Nonce and URI stay
-  the slicer's.
+  codes and, on a match, its hash is computed anew with the printer's code and the header
+  written again from the parameters checked, so the printer reads no other response (review
+  r4). Nonce and URI stay the slicer's.
 * Chamber image (port 6000, A1/P1): the code is in plain text in the first 80 bytes; it is
   checked and replaced by the printer's.
 
@@ -32,7 +33,7 @@ frame, so a request body or part of a frame becomes a request of its own (review
 takes RTSP-over-HTTP tunnelling on its RTSP port, whose requests are Base64 that no scan can
 read. So the guarantee rests on what the bytes say, not on where a server cuts them. Of all it
 passes on, the bridge lets the word "authorization" through only in a request head it judged,
-and "x-sessioncookie" never: the header a tunnel's two connections are bound by, in plain text,
+with the Digest it re-signed written again from what it judged, and "x-sessioncookie" never: the header a tunnel's two connections are bound by, in plain text,
 without which no tunnel opens. Each word is looked for together with the bytes before it, so
 one split between two pieces is seen, and either ends the connection as a failed sign-in.
 The bridge also frames only an RTSP request whose head it reads one way
@@ -65,8 +66,12 @@ _CHAMBER_AUTH = struct.Struct("<II8s32s32s")
 _CHAMBER_MAGIC = 0x40
 _CHAMBER_COMMAND = 0x3000
 
-_DIGEST_PARAM = re.compile(r'(\w+)\s*=\s*(?:"([^"]*)"|([^\s,]+))')
-_DIGEST_RESPONSE = re.compile(r'(response\s*=\s*)(?:"[^"]*"|[^\s,]+)', re.IGNORECASE)
+# A Digest value as clients write it: the scheme, then RFC 2617 parameters joined by commas, each
+# a name, "=", and a quoted string (no quote, backslash or line end in it) or a token.
+_DIGEST_SCHEME = re.compile(r"[ \t]*digest[ \t]+", re.IGNORECASE)
+_DIGEST_ITEM = re.compile(
+    r'[ \t]*([A-Za-z][A-Za-z0-9_-]*)[ \t]*=[ \t]*(?:"([^"\\\r\n]*)"|([!#$%&\'*+.^_`|~0-9A-Za-z-]+))[ \t]*'
+)
 _MAX_RTSP_BODY = 1 << 20
 # A client's request methods (RFC 2326). Anything else -- an HTTP GET or POST opening a tunnel,
 # a line of Base64 -- is no RTSP request.
@@ -109,14 +114,42 @@ class AcceptedCode:
     user_id: int | None = None
 
 
-def parse_digest(value: str) -> dict[str, str] | None:
-    """The parameters of a ``Digest ...`` Authorization value, or None for another scheme."""
-    scheme, _, rest = value.strip().partition(" ")
-    if scheme.lower() != "digest":
+def _digest_items(value: str) -> list[tuple[str, str, bool]] | None:
+    """A ``Digest ...`` Authorization value's parameters in order: (name in lower case, value,
+    whether it was quoted).
+
+    None for another scheme, a name given twice in any case, or anything that is not exactly a
+    list of parameters joined by commas. A server may read such a value otherwise -- live555
+    compares names in their own case and keeps the last, and stops at a separator it does not
+    know -- so the bridge would judge one response while the printer reads another (review r4).
+    It is refused, not guessed.
+    """
+    scheme = _DIGEST_SCHEME.match(value)
+    if scheme is None:
         return None
-    return {
-        m.group(1).lower(): m.group(2) if m.group(2) is not None else m.group(3) for m in _DIGEST_PARAM.finditer(rest)
-    }
+    items: list[tuple[str, str, bool]] = []
+    position = scheme.end()
+    while True:
+        item = _DIGEST_ITEM.match(value, position)
+        if item is None:
+            return None
+        name = item.group(1).lower()
+        if any(name == seen for seen, _, _ in items):
+            return None
+        quoted = item.group(2) is not None
+        items.append((name, item.group(2) if quoted else item.group(3), quoted))
+        position = item.end()
+        if position == len(value):
+            return items
+        if value[position] != ",":
+            return None
+        position += 1
+
+
+def parse_digest(value: str) -> dict[str, str] | None:
+    """The parameters of a ``Digest ...`` Authorization value, or None (see :func:`_digest_items`)."""
+    items = _digest_items(value)
+    return None if items is None else {name: text for name, text, _ in items}
 
 
 def digest_response(params: dict[str, str], method: str, password: str) -> str | None:
@@ -171,7 +204,9 @@ def rewrite_rtsp_auth(
     code. The printer's server finds a Digest header wherever it is in the request (in another
     header's value, or after a Basic one), so a request the bridge does not re-sign must never
     reach it: its answer would tell whether a guessed code is right, without the guess being
-    counted.
+    counted. The header it re-signs is written again from the parameters it judged -- each name
+    once, in lower case, each value as the slicer gave it, the response the printer's -- so the
+    printer reads nothing the bridge did not judge (review r4).
     """
     if b"authorization" not in head.lower():
         return head, None, False
@@ -184,17 +219,21 @@ def rewrite_rtsp_auth(
         name, sep, value = line.partition(":")
         if not sep or name.strip().lower() != "authorization":
             continue
-        params = parse_digest(value)
-        if params is None:
+        items = _digest_items(value)
+        if items is None:
             return head, None, True
+        params = {key: text for key, text, _ in items}
         matched = match_digest(params, method, accepted)
         if matched is None:
             return head, None, True
         new = digest_response(params, method, printer_code)
         if new is None:
             return head, None, True
-        signed = _DIGEST_RESPONSE.sub(lambda m, new=new: m.group(1) + '"' + new + '"', value, count=1)
-        lines[i] = f"{name}:{signed}"
+        fields = (
+            f'{key}="{new}"' if key == "response" else f'{key}="{text}"' if quoted else f"{key}={text}"
+            for key, text, quoted in items
+        )
+        lines[i] = "Authorization: Digest " + ", ".join(fields)
         return "\r\n".join(lines).encode("latin-1"), matched, True
     return head, None, True
 

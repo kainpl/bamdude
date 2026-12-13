@@ -137,6 +137,94 @@ def test_a_sign_in_it_does_not_re_sign_counts_as_one(request_bytes):
     assert rewrite_rtsp_auth(head, ACCEPTED, PRINTER_CODE) == (head, None, True)
 
 
+def _as_live555_reads(head: bytes) -> dict[str, str] | None:
+    """What live555's ``parseAuthorizationHeader`` (liveMedia/RTSPServer.cpp) keeps from a request.
+
+    The first "Authorization: Digest " in any case, then ``<name>="<value>"`` pairs while a ","
+    follows: spaces and tabs skipped, a name running to a space, a tab or "=", a value only in
+    quotes, names compared in their own case and a later one kept. None when it fails.
+    """
+    text = head.decode("latin-1")
+    at = text.lower().find("authorization: digest ")
+    if at < 0:
+        return None
+    fields, p, kept = text[at + 22 :], 0, {}
+
+    def skip(p: int) -> int:
+        while p < len(fields) and fields[p] in " \t":
+            p += 1
+        return p
+
+    while True:
+        p = skip(p)
+        start = p
+        while p < len(fields) and fields[p] not in " \t=":
+            p += 1
+        name = fields[start:p]
+        p = skip(p)
+        if p >= len(fields) or fields[p] != "=":
+            return None
+        p = skip(p + 1)
+        if p >= len(fields) or fields[p] != '"':
+            return None
+        start = p = p + 1
+        while p < len(fields) and fields[p] != '"':
+            p += 1
+        if p >= len(fields):
+            return None
+        if name in ("username", "realm", "nonce", "uri", "response"):
+            kept[name] = fields[start:p]
+        p = skip(p + 1)
+        if p < len(fields) and fields[p] == ",":
+            p += 1
+            continue
+        return kept
+
+
+_FIELDS = f'username="bblp", realm="{REALM}", nonce="{NONCE}", uri="{URI}"'
+
+
+@pytest.mark.parametrize(
+    ("digest", "signed"),
+    [
+        # As live555's client and ffmpeg write it.
+        (lambda ok, guess: f'{_FIELDS}, response="{ok}"', True),
+        (lambda ok, guess: f'{_FIELDS}, response="{ok}", algorithm="MD5", opaque="5ccc069c"', True),
+        # A name the printer does not read keeps its value; the response is the bridge's.
+        (lambda ok, guess: f'{_FIELDS}, xresponse="{guess}", response="{ok}"', True),
+        # Names that differ only in case: the bridge judged the last, rewrote the first, and
+        # live555 reads the one spelt "response" -- a guess nobody checked (review r4).
+        (lambda ok, guess: f'{_FIELDS}, Response="0", response="{guess}", RESPONSE="{ok}"', False),
+        (lambda ok, guess: f'{_FIELDS}, xresponse="0", response="{guess}", Response="{ok}"', False),
+        # A separator live555 does not know ends its parse; text after the last parameter.
+        (lambda ok, guess: f'{_FIELDS}, response="{guess}"; response="{ok}"', False),
+        (lambda ok, guess: f'{_FIELDS}; response="{ok}"', False),
+        (lambda ok, guess: f'{_FIELDS}, response="{ok}" x', False),
+        (lambda ok, guess: f'{_FIELDS}, response="{ok}",', False),
+        # A backslash in a quoted value: a server reading it as an escape ends the value elsewhere.
+        (lambda ok, guess: f'{_FIELDS}, opaque="a\\", response="{ok}"', False),
+    ],
+)
+def test_the_printer_reads_only_the_response_the_bridge_signed(digest, signed):
+    """Read as live555 reads it, a re-signed header holds the fields the bridge judged and the
+    printer's response, nothing else; a header it could read otherwise is refused (review r4)."""
+    ok, guess = _signed(PERSONAL)["response"], _signed("00000000")["response"]
+    head = f"DESCRIBE {URI} RTSP/1.0\r\nCSeq: 2\r\nAuthorization: Digest {digest(ok, guess)}\r\n\r\n".encode()
+    out, matched, had_auth = rewrite_rtsp_auth(head, ACCEPTED, PRINTER_CODE)
+    assert had_auth
+    if not signed:
+        assert (out, matched) == (head, None)
+        return
+    assert matched is not None
+    assert _as_live555_reads(out) == {
+        "username": "bblp",
+        "realm": REALM,
+        "nonce": NONCE,
+        "uri": URI,
+        "response": _signed(PRINTER_CODE)["response"],
+    }
+
+
 @pytest.mark.parametrize(
     ("head", "length"),
     [
@@ -523,6 +611,20 @@ async def test_a_tunnel_never_reaches_the_printer_wherever_a_server_starts_a_req
     writer.write(smuggle(PRINTER_CODE))
     await asyncio.wait_for(reader.read(), timeout=5)  # the bridge ends the connection
     assert b"x-sessioncookie" not in bytes(printer.received).lower()
+    assert len(camera.limiter._recent("127.0.0.1")) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_digest_the_printer_could_read_otherwise_never_reaches_it(bridge):
+    """A personal code's holder must not guess the printer's own code through the bridge: a
+    header whose names differ only in case is refused and counted, not re-signed (review r4)."""
+    camera, printer = bridge
+    ok, guess = _signed(PERSONAL)["response"], _signed("00000000")["response"]
+    digest = f'{_FIELDS}, Response="0", response="{guess}", RESPONSE="{ok}"'
+    reader, writer = await _connect(camera.listen_port)
+    writer.write(f"DESCRIBE {URI} RTSP/1.0\r\nCSeq: 2\r\nAuthorization: Digest {digest}\r\n\r\n".encode())
+    assert await asyncio.wait_for(reader.read(), timeout=5) == b""
+    assert b"authorization" not in bytes(printer.received).lower()
     assert len(camera.limiter._recent("127.0.0.1")) == 1
 
 
