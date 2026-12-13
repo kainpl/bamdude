@@ -133,7 +133,10 @@ async def test_failed_listener_cleans_up_without_attaching_bridge(startup, caplo
         assert await asyncio.wait_for(startup.instance.start_server(), timeout=1) is False
     assert_stopped(startup)
     startup.client.register_raw_message_handler.assert_not_called()
-    assert "Server-mode startup failed" in caplog.text
+    # A listener that could not start is named, without a traceback.
+    assert "[VP Startup VP] Not started on 192.0.2.10:" in caplog.text
+    assert "could not start" in caplog.text
+    assert startup.instance.ended_services()
     assert "services started" not in caplog.text
 
     # After the configuration is fixed, the same object can start cleanly.

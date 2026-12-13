@@ -293,6 +293,25 @@ def _captured_ams_mapping(slicer_opts: dict | None, *, dual_nozzle: bool, vp_nam
     return json.dumps(resolved)
 
 
+# A service task's name is ``vp_<id>_<key>``; the log and the supervisor name it by this.
+_SERVICE_NAMES = {
+    "ftp": "FTP",
+    "mqtt": "MQTT",
+    "bind": "Bind",
+    "ssdp": "SSDP",
+    "ssdp_proxy": "SSDP Proxy",
+    "proxy": "Proxy",
+}
+
+
+class ServicesNotStarted(RuntimeError):
+    """Listeners that could not start (an address not assigned yet, a port taken)."""
+
+    def __init__(self, names):
+        self.names = list(names)
+        super().__init__(", ".join(self.names))
+
+
 class VirtualPrinterInstance:
     """Per-printer state and file handling logic.
 
@@ -371,6 +390,12 @@ class VirtualPrinterInstance:
         self.activities = Activities()
         self._config_pending = False  # Display only; never an admission authority.
         self._stop_task = None
+        # Set only by this VP's owner (a stop, a retirement). A service that ends
+        # closes the shared ``activities`` too, so ``closing`` cannot tell them apart.
+        self._owner_closed = False
+        # The services a failed start or a supervisor restart found down; read by
+        # ``ended_services`` once the stop is proven, cleared by the next start.
+        self._down_services: list[str] = []
         self._camera_task = None
         self._options_seen = set()
         self.missing_options = 0
@@ -440,6 +465,26 @@ class VirtualPrinterInstance:
     @property
     def is_running(self) -> bool:
         return len(self._tasks) > 0 and all(not t.done() for t in self._tasks)
+
+    def _service_name(self, task) -> str:
+        key = task.get_name().removeprefix(f"vp_{self.id}_")
+        return _SERVICE_NAMES.get(key, key)
+
+    def _stop_proven(self) -> bool:
+        task = self._stop_task
+        return task is not None and task.done() and not task.cancelled() and task.exception() is None
+
+    def ended_services(self) -> list[str]:
+        """The core services that are down, by name; empty while the VP runs or is stopping.
+
+        Every service task is core: the slicer cannot reach the VP without it. The
+        camera is a worker lease, not one of them; the VP works without it. A
+        start that failed releases every service (``start_server``), so after a
+        proven stop the VP is down as a whole, named by what could not start.
+        """
+        if self._stop_task is not None:
+            return list(self._down_services) if self._stop_proven() else []
+        return [self._service_name(task) for task in self._tasks if task.done()]
 
     def generate_certificates(self) -> tuple[Path, Path]:
         """Generate certificates for this instance."""
@@ -2073,6 +2118,8 @@ class VirtualPrinterInstance:
             # never reaches this reset because its canonical latch stays set.
             self.activities = Activities()
             self._stop_task = None
+            self._owner_closed = False
+        self._down_services = []
         return True
 
     async def start_server(self) -> bool:
@@ -2083,7 +2130,21 @@ class VirtualPrinterInstance:
         try:
             await self._start_server()
             started = True
+        except (ServicesNotStarted, AdmissionClosed) as exc:
+            if self._owner_closed or restore_required():
+                # Retired or restoring while it started: closed, not down.
+                logger.info("[VP %s] Start abandoned: the VP is closing", self.name)
+            else:
+                # Each service logged its own bind error; this line says the VP is down.
+                self._down_services = getattr(exc, "names", [])
+                logger.warning(
+                    "[VP %s] Not started on %s: %s could not start",
+                    self.name,
+                    self.bind_ip or "0.0.0.0",  # nosec B104
+                    ", ".join(self._down_services),
+                )
         except Exception:
+            self._down_services = ["FTP", "MQTT", "Bind", "SSDP"]
             logger.exception(
                 "[VP %s] Server-mode startup failed on %s; check that the bind IP is assigned "
                 "to this host and the required ports are available",
@@ -2257,13 +2318,11 @@ class VirtualPrinterInstance:
                 timeout=5.0,
                 return_when=asyncio.FIRST_COMPLETED,
             )
-            exited = [task.get_name() for task in self._tasks if task.done()]
+            exited = [self._service_name(task) for task in self._tasks if task.done()]
             if ready not in done or exited:
+                # Settled by the first service that ended, not by the timeout.
                 not_ready = [name for name, event in ready_targets if not event.is_set()]
-                raise RuntimeError(
-                    f"VP listeners not ready: {', '.join(not_ready) or '(none)'}; "
-                    f"exited tasks: {', '.join(exited) or '(none)'}"
-                )
+                raise ServicesNotStarted(not_ready or exited)
         finally:
             ready.cancel()
             await asyncio.gather(ready, return_exceptions=True)
@@ -2323,6 +2382,7 @@ class VirtualPrinterInstance:
             logger.warning("[VP %s] Camera worker proxy unavailable: %s", self.name, type(exc).__name__)
 
     def close_admission(self):
+        self._owner_closed = True
         self.activities.closing = True
         for service in (self._ftp, self._mqtt, self._bind, self._rtsp_proxy, self._proxy):
             if service:
@@ -2376,10 +2436,24 @@ class VirtualPrinterInstance:
             self._worker_camera_lease = None
             self.camera_leases_released += 1
 
-    async def start_proxy(self) -> None:
-        """Start proxy mode services for this instance."""
+    async def start_proxy(self) -> bool:
+        """Start proxy mode services, or release what a failed start began."""
         if not self._prepare_start():
-            return
+            return False
+        started = False
+        try:
+            self._start_proxy_services()
+            started = True
+        except Exception:
+            self._down_services = ["Proxy"]
+            logger.exception("[VP %s] Proxy mode failed to start", self.name)
+        finally:
+            if not started:
+                await self.stop_server()
+        return started
+
+    def _start_proxy_services(self) -> None:
+        """Create the proxy and its SSDP and start their tasks; no await."""
         logger.info("[VP %s] Starting proxy mode to %s", self.name, self.target_printer_ip)
 
         # Self-signed cert path; the advertise_addr is unused by proxy SSDP
@@ -2506,6 +2580,13 @@ class VirtualPrinterManager:
     Every VP runs its own independent services on a dedicated bind IP.
     """
 
+    # How often the supervisor looks for a VP whose services are down, and how
+    # long it waits between restarts of one: doubling from the shortest delay to
+    # the longest, back to the shortest once the VP runs again.
+    SUPERVISE_INTERVAL = 10.0
+    RESTART_BACKOFF_MIN = 10.0
+    RESTART_BACKOFF_MAX = 300.0
+
     def __init__(self):
         self._session_factory: Callable | None = None
         self._printer_manager: PrinterManager | None = None
@@ -2525,6 +2606,9 @@ class VirtualPrinterManager:
         self._drain_task = None
         self._drain_instances = set()
         self.drain_timeout = DRAIN_TIMEOUT
+        self._supervisor_task = None
+        # vp_id -> (delay, due): the restart backoff of a VP that is down.
+        self._restart_backoff: dict[int, tuple[float, float]] = {}
 
         # Directories
         self._base_dir = app_settings.base_dir / "virtual_printer"
@@ -2778,8 +2862,8 @@ class VirtualPrinterManager:
                     self._instances[vp.id] = instance
                     start = asyncio.create_task(instance.start_proxy())
                     self._starts[vp.id] = start
-                await start
-                logger.info("Started proxy VP: %s → %s (bind=%s)", instance.name, target_ip, instance.bind_ip)
+                if await start:
+                    logger.info("Started proxy VP: %s → %s (bind=%s)", instance.name, target_ip, instance.bind_ip)
             else:
                 async with self._sync_lock:
                     if self._admission_closed():
@@ -2811,6 +2895,90 @@ class VirtualPrinterManager:
                     self._starts[vp.id] = start
                 if await start:
                     logger.info("Started server-mode VP: %s on %s", instance.name, vp.bind_ip)
+
+    def start_supervisor(self):
+        """Restart, from now on, any VP whose services are down.
+
+        A VP whose bind address is not assigned yet when BamDude starts (a DHCP
+        interface still waiting for its lease) cannot bind; nothing else would
+        try again until the VP was turned off and on.
+        """
+        if self._admission_closed():
+            return
+        if self._supervisor_task is None or self._supervisor_task.done():
+            self._supervisor_task = asyncio.create_task(self._supervise(), name="vp_supervisor")
+
+    async def _supervise(self):
+        loop = asyncio.get_running_loop()
+        while not self._admission_closed():
+            await asyncio.sleep(self.SUPERVISE_INTERVAL)
+            try:
+                await self._restart_ended(loop.time())
+            except Exception:
+                logger.exception("Virtual printer supervisor check failed")
+
+    async def _restart_ended(self, now):
+        """Restart each VP whose core services are down, with a backoff.
+
+        Decided under ``_sync_lock`` and published in ``_starts`` as a sync's
+        start is, so a retirement joins it; awaited outside the lock. A VP a
+        sync is about to change, a deletion holds, or whose start is still
+        running is left to its owner. Logs once when a VP goes down and once
+        when it runs again; the attempts between log only what the services say.
+        """
+        restarts = []
+        async with self._sync_lock:
+            if self._admission_closed():
+                return
+            for vp_id in list(self._restart_backoff):
+                if vp_id not in self._instances:
+                    del self._restart_backoff[vp_id]
+            if self._sync_task is not None and not self._sync_task.done():
+                return
+            for vp_id, instance in self._instances.items():
+                start = self._starts.get(vp_id)
+                if (start is not None and not start.done()) or instance._config_pending or vp_id in self._deletions:
+                    continue
+                ended = instance.ended_services()
+                backoff = self._restart_backoff.get(vp_id)
+                if not ended:
+                    if backoff is not None and instance.is_running and instance._stop_task is None:
+                        del self._restart_backoff[vp_id]
+                        logger.info("[VP %s] Running again", instance.name)
+                    continue
+                if backoff is None:
+                    logger.warning(
+                        "[VP %s] %s stopped, the VP is unreachable; restarting it until it starts",
+                        instance.name,
+                        ", ".join(ended),
+                    )
+                    delay = self.RESTART_BACKOFF_MIN
+                else:
+                    delay, due = backoff
+                    if now < due:
+                        continue
+                    delay = min(delay * 2, self.RESTART_BACKOFF_MAX)
+                self._restart_backoff[vp_id] = (delay, now + delay)
+                task = asyncio.create_task(self._restart_owned(instance, ended), name=f"vp_restart_{vp_id}")
+                self._starts[vp_id] = task
+                restarts.append((instance, task))
+        if restarts:
+            # Observed, never cancelled: a drain cancels the supervisor, not a start it joins.
+            await asyncio.wait([task for _, task in restarts])
+            for instance, task in restarts:
+                if not task.cancelled() and task.exception() is not None:
+                    logger.error("[VP %s] Restart failed", instance.name, exc_info=task.exception())
+
+    async def _restart_owned(self, instance, ended):
+        """Stop a VP whose services are down and start it again with the same settings."""
+        if instance._stop_task is None:
+            # Named before the stop: a stop that outlives its wait still leaves the VP down.
+            instance._down_services = list(ended)
+            await instance.stop_server()
+        # A sync, a deletion or a drain may have retired it meanwhile; a retired VP never starts.
+        if self._admission_closed() or self._instances.get(instance.id) is not instance:
+            return False
+        return await (instance.start_proxy() if instance.is_proxy else instance.start_server())
 
     def _retire_locked(self, vp_id):
         # Synchronous helper: an already-locked caller MUST NOT reacquire Lock.
@@ -2890,6 +3058,7 @@ class VirtualPrinterManager:
         record["done"].set()
 
     async def remove_instance(self, vp_id):
+        self._restart_backoff.pop(vp_id, None)
         if self._admission_closed():
             return False
         if vp_id in self._unproven:
@@ -2947,6 +3116,11 @@ class VirtualPrinterManager:
             tasks = [task for _, task in self._retiring.values()]
             sync = self._sync_task
             cameras = tuple(self._camera_tasks)
+            supervisor, self._supervisor_task = self._supervisor_task, None
+        if supervisor is not None:
+            # Its restarts are in ``_starts``, joined by the retirements below.
+            supervisor.cancel()
+            await asyncio.gather(supervisor, return_exceptions=True)
         cleanup = Teardown()
         for task in tasks:
             await cleanup.run(task)
