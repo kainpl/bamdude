@@ -1644,6 +1644,8 @@ export default {
     connection: {
       connected: 'Підключено',
       offline: 'Офлайн',
+      pending: 'Перевірка…',
+      unavailable: 'Статус недоступний',
       ethernet: 'Ethernet',
     },
     // Бейдж AI-детекції збоїв на картці принтера

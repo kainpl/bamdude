@@ -1620,6 +1620,8 @@ export default {
     connection: {
       connected: 'Connected',
       offline: 'Offline',
+      pending: 'Checking…',
+      unavailable: 'Status unavailable',
       ethernet: 'Ethernet',
     },
     // AI failure detection badge on the printer card
