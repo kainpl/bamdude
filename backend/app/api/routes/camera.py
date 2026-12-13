@@ -17,7 +17,6 @@ from backend.app.core import database
 from backend.app.core.auth import (
     CameraAccess,
     RequestCredentials,
-    RequireCameraStreamToken,
     RequirePermission,
     create_camera_stream_token,
     request_credentials,
@@ -1509,12 +1508,13 @@ async def get_reference_thumbnail(
     printer_id: int,
     index: int,
     db: AsyncSession = Depends(get_db),
-    _token: None = RequireCameraStreamToken,
+    _access: CameraAccess = Depends(require_camera_token_or_headers()),
 ):
     """Get thumbnail image for a calibration reference.
 
     Gated by ``?token=...`` query param (short-lived camera-stream token)
-    since ``<img src>`` cannot send Authorization headers.
+    since ``<img src>`` cannot send Authorization headers — or, for a server, by
+    the ordinary headers (upstream #3707), as the stream and the snapshot are.
     """
     from fastapi.responses import Response
 

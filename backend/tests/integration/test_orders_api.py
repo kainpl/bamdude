@@ -826,7 +826,7 @@ async def test_a_traversing_attachment_name_is_refused_before_the_path_join():
 
 @pytest.mark.asyncio
 async def test_cover_image_upload_stream_and_delete(committing_client):
-    """The GET is gated by ``RequireCameraStreamToken``, not by the JWT.
+    """The GET is gated by a media token, not by the JWT.
 
     ``<img src>`` cannot carry an Authorization header, so the route takes a
     media token in ``?token=``, like ``/archives/{id}/thumbnail`` (audit D9 a2).

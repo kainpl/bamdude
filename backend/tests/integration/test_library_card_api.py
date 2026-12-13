@@ -245,7 +245,7 @@ async def test_the_browser_reaches_card_file_with_only_a_media_token(committing_
 
     ``main.py``'s ``auth_middleware`` runs BEFORE any route dependency, so a
     token-gated ``<img>`` route answers 401 from the middleware — never reaching
-    its own ``RequireCameraStreamToken`` — unless its path matches an entry in
+    its own token check — unless its path matches an entry in
     ``PUBLIC_API_PATTERNS``. The ``committing_client`` fixture carries an admin
     JWT and sails past that middleware, so it cannot see the bug at all: it
     would report a green ``<img>`` route no browser can load.

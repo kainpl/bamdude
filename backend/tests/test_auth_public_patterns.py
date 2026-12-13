@@ -163,12 +163,12 @@ PUBLIC_ROUTES: dict[str, tuple[str, str]] = {
     "/api/v1/printers/{printer_id}/camera/stream": ("token-or-headers", "MJPEG stream"),
     "/api/v1/printers/{printer_id}/camera/snapshot": ("token-or-headers", "snapshot"),
     # A standalone camera — one that belongs to no printer — serves the same two
-    # things through its own routes, behind the same stream token. Its CRUD is
+    # things through its own routes, behind the same two doors. Its CRUD is
     # settings work and is deliberately absent from this table.
-    "/api/v1/cameras/{camera_id}/stream": ("stream-token", "standalone camera MJPEG stream"),
-    "/api/v1/cameras/{camera_id}/snapshot": ("stream-token", "standalone camera snapshot"),
+    "/api/v1/cameras/{camera_id}/stream": ("token-or-headers", "standalone camera MJPEG stream"),
+    "/api/v1/cameras/{camera_id}/snapshot": ("token-or-headers", "standalone camera snapshot"),
     "/api/v1/printers/{printer_id}/camera/plate-detection/references/{index}/thumbnail": (
-        "stream-token",
+        "token-or-headers",
         "calibration reference picture",
     ),
     "/api/v1/printers/{printer_id}/overlay-status": ("overlay-token", "OBS overlay feed"),

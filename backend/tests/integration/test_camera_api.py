@@ -14,7 +14,7 @@ from backend.tests.auth_helpers import mint_test_authority
 
 @pytest.fixture(autouse=True)
 async def _inject_camera_stream_token(async_client: AsyncClient):
-    """Camera image-asset endpoints are gated by ``RequireCameraStreamToken``.
+    """Camera image-asset endpoints take the camera stream token (``require_camera_token_or_headers``).
 
     Tests in this module hit ``/camera/stream``, ``/camera/snapshot``, and the
     plate-detection reference thumbnail via ``async_client.get(...)`` without
