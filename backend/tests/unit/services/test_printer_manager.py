@@ -1358,6 +1358,11 @@ class TestSupportsChamberTemp:
         assert supports_chamber_temp("H2DPRO") is True
         assert supports_chamber_temp("H2S") is True
 
+    def test_h3c_and_p3c_supported(self):
+        """The H3C heats its chamber on this sensor; the P3C reports it like the P2S (upstream #3737)."""
+        for model in ("H3C", "N10", "P3C", "N11"):
+            assert supports_chamber_temp(model) is True, model
+
     def test_p1_series_not_supported(self):
         """Verify P1 series printers do NOT support chamber temp."""
         assert supports_chamber_temp("P1P") is False

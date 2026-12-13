@@ -175,6 +175,8 @@ async def _prime_kprofile_tables(printer_id: int, diameters: list[str]) -> int:
 # Based on Home Assistant Bambu Lab integration
 # P1P/P1S and A1/A1Mini do NOT have chamber temp sensors
 # Includes both display names and internal codes from MQTT/SSDP
+# ⚠️ A list, not the mirrored config's ``support_chamber``: that flag is the enclosure, and
+# the P1S has it set with no sensor in it.
 CHAMBER_TEMP_SUPPORTED_MODELS = frozenset(
     [
         # Display names
@@ -183,6 +185,8 @@ CHAMBER_TEMP_SUPPORTED_MODELS = frozenset(
         "X1E",  # X1 series
         "X2D",  # X2 series
         "P2S",  # P2 series
+        "H3C",  # H3 series – its chamber heater runs on this sensor
+        "P3C",  # P3 series – reports its chamber like the P2S (upstream #3737)
         "H2C",
         "H2D",
         "H2DPRO",
@@ -201,6 +205,8 @@ CHAMBER_TEMP_SUPPORTED_MODELS = frozenset(
         "O1E",  # H2D Pro
         "O2D",  # H2D Pro (alternate code)
         "N7",  # P2S
+        "N10",  # H3C
+        "N11",  # P3C
     ]
 )
 
@@ -280,6 +286,7 @@ CHAMBER_HEATER_MODELS = frozenset(
         "H2D",
         "H2DPRO",
         "H2S",
+        "H3C",
         # Internal codes (from MQTT/SSDP)
         "C13",  # X1E
         "N6",  # X2D
@@ -289,6 +296,7 @@ CHAMBER_HEATER_MODELS = frozenset(
         "O1E",  # H2D Pro
         "O2D",  # H2D Pro (alternate code)
         "O1S",  # H2S
+        "N10",  # H3C
     ]
 )
 
@@ -303,10 +311,10 @@ def supports_chamber_heater(model: str | None) -> bool:
     this set; sensor-only models wait for radiant warm-up, no-sensor models soak on a timer.
 
     **Answered from the mirrored config.** ``support_chamber_temp_edit`` is
-    exactly this question, and its value across the fifteen shipped files
-    reproduces the hardcoded set exactly — X1E, X2D, H2C, H2D, H2D Pro, H2S —
-    so the set was a transcription with nothing of its own to say. The list is
-    kept only as the fallback for a model we ship no config for.
+    exactly this question, and its value across the shipped files reproduces
+    the hardcoded set exactly — X1E, X2D, H2C, H2D, H2D Pro, H2S, H3C — so the
+    set was a transcription with nothing of its own to say. The list is kept
+    only as the fallback for a model we ship no config for.
     """
     cfg = get_device_support_flags(model)
     if "support_chamber_temp_edit" in cfg:

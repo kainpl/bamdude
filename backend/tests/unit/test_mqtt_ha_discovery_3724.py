@@ -194,9 +194,9 @@ class TestPublish:
             # printer card shows no door on an H2D either, and a door that never opens is no entity.
             ("H2D", True, False),
             ("X2D", True, True),
-            # The chamber follows supports_chamber_temp, the REST status's own filter; ours has no
-            # H3C / P3C yet (upstream #3737, audit N34).
-            ("H3C", False, False),
+            # The chamber follows supports_chamber_temp, the REST status's own filter (upstream #3737).
+            ("H3C", True, False),
+            ("P3C", True, False),
         ],
     )
     async def test_chamber_and_door_only_on_models_that_have_them(self, relay, model, chamber, door):
