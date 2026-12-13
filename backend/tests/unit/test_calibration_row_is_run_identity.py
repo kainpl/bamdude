@@ -169,6 +169,7 @@ ALLOWED: dict[str, str] = {
     "services/print_scheduler.py::PrintScheduler._dispatch_and_finalize": RUN,
     "services/print_state_recovery_store.py::read_facts": RUN,
     "services/print_state_recovery_store.py::list_issues_page": RUN,
+    "services/printer_file_guard.py::release_own_unacknowledged": RUN,
     "services/printer_manager.py::PrinterManager.arm_awaiting_plate_clear": RUN,
     "services/queue_batch.py::direct_print_capture_plan": RUN,
     "services/queue_batch.py::claim_printer_for_direct_print": RUN,
