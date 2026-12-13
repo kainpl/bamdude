@@ -224,7 +224,8 @@ class PandaBreathService:
                 from backend.app.services.mqtt_relay import configure_broker_tls
 
                 configure_broker_tls(client, verify=self._tls_verify)
-            self.client = client
+            with self._lock:
+                self.client = client
             try:
                 await asyncio.wait_for(
                     asyncio.to_thread(client.connect_async, self._broker, self._port, 60),
@@ -239,14 +240,18 @@ class PandaBreathService:
 
     # A callback of a client already replaced (a save that changed the broker) may still be
     # running on its old thread: it must not set ``connected`` or bring back a device of the
-    # old broker after ``_forget_devices``. Each callback asks first.
+    # old broker after ``_forget_devices``. Each callback asks ``client is self.client`` under
+    # ``_lock`` and writes in the same hold: ``self.client`` is changed only under ``_lock``,
+    # and ``disconnect`` lets go of the old client before ``_forget_devices`` takes the lock,
+    # so in every order an old callback either lands before the forget or is refused.
 
     def _on_connect(self, client, userdata, flags, reason_code, properties=None) -> None:
-        if client is not self.client:
-            return
         rc = reason_code if isinstance(reason_code, int) else reason_code.value
-        self.connected = rc == 0
-        if self.connected:
+        with self._lock:
+            if client is not self.client:
+                return
+            self.connected = rc == 0
+        if rc == 0:
             client.subscribe(f"{TOPIC_PREFIX}/+/state", qos=1)
             client.subscribe(f"{TOPIC_PREFIX}/+/availability", qos=1)
             logger.info("Panda Breath: listening on %s:%s", self._broker, self._port)
@@ -254,10 +259,11 @@ class PandaBreathService:
             logger.warning("Panda Breath: broker refused the connection: %s", reason_code)
 
     def _on_disconnect(self, client, userdata, flags_or_rc, reason_code=None, properties=None) -> None:
-        if client is not self.client:
-            return
-        was_connected = self.connected
-        self.connected = False
+        with self._lock:
+            if client is not self.client:
+                return
+            was_connected = self.connected
+            self.connected = False
         if self._disconnection_event:
             self._disconnection_event.set()
         if was_connected:
@@ -276,20 +282,19 @@ class PandaBreathService:
         except Exception as e:
             logger.debug("Panda Breath disconnect error (ignored): %s", e)
         finally:
-            self.client = None
-            self.connected = False
+            with self._lock:
+                self.client = None
+                self.connected = False
 
     # -- incoming ---------------------------------------------------------
 
     def _on_message(self, client, userdata, msg) -> None:
         """Never raises: an exception here would end paho's network thread for good."""
-        if client is not self.client:
-            return
         topic = ""
         try:
             topic = str(msg.topic or "")
             payload = msg.payload.decode("utf-8", errors="replace")
-            printer_ids = self.apply_message(topic, payload)
+            printer_ids = self._take(client, topic, payload)
             if printer_ids:
                 from backend.app.services.printer_manager import printer_manager
 
@@ -305,12 +310,18 @@ class PandaBreathService:
             )
 
     def apply_message(self, topic: str, payload: str) -> set[int]:
-        """Take one message in; return the printers whose card changed."""
+        """Take one message of the current connection in; return the printers whose card changed."""
+        return self._take(self.client, topic, payload)
+
+    def _take(self, source: object, topic: str, payload: str) -> set[int]:
+        """Take one message that ``source`` delivered, unless it is no longer the client."""
         parts = topic.split("/")
         if len(parts) != 3 or parts[0] != TOPIC_PREFIX or not parts[1]:
             return set()
         device_id, kind = parts[1], parts[2]
         with self._lock:
+            if source is not self.client:
+                return set()
             device = self.devices.get(device_id) or PandaBreathDevice(device_id=device_id)
             before = (device.to_dict(), device.printer_sn)
             if kind == "availability":
@@ -390,9 +401,7 @@ class PandaBreathService:
         info = printer_manager.get_printer(printer_id)
         return self.state_for_serial(info.serial_number if info else None)
 
-    def get_status(
-        self, printers: dict[str, tuple[int, str]], hidden: set[str] | frozenset[str] = frozenset()
-    ) -> dict[str, Any]:
+    def get_status(self, printers: dict[str, tuple[int, str]], hidden: set[str] | frozenset[str]) -> dict[str, Any]:
         """For Settings: the connection and the devices heard from that the caller may see.
 
         ``printers`` maps an upper-case serial number to (id, name) for the
@@ -400,7 +409,8 @@ class PandaBreathService:
         numbers of every other BamDude printer. A device bound to one of those
         is a row of a printer outside the caller's scope and is left out
         (printer scope, N62); a device bound to no BamDude printer, or to none,
-        stays, without a name.
+        stays, without a name. ``hidden`` has no default: a caller that forgot
+        it would show every device.
         """
         with self._lock:
             devices = list(self.devices.values())

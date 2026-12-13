@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from backend.app.services.panda_breath import PandaBreathService
+from backend.tests.bounds import EVENTUALLY
 
 STATE = {
     "chamber_temp": 41.5,
@@ -128,7 +129,7 @@ class TestApplyMessage:
         state = {**STATE, "printer_sn": ""}
         assert service.apply_message("panda_breath/AABBCC/state", json.dumps(state)) == set()
         assert service.state_for_printer(7) is None
-        assert service.get_status({})["devices"][0]["bound"] is False
+        assert service.get_status({}, set())["devices"][0]["bound"] is False
 
     def test_serial_matches_regardless_of_case(self, printers):
         service = _service()
@@ -174,7 +175,7 @@ class TestStatus:
     def test_lists_devices_with_their_printer(self, printers):
         service = _service()
         service.apply_message("panda_breath/AABBCC/state", json.dumps(STATE))
-        status = service.get_status({"01P00A123456789": (7, "P7")})
+        status = service.get_status({"01P00A123456789": (7, "P7")}, set())
 
         assert status["enabled"] is True
         [row] = status["devices"]
@@ -340,6 +341,63 @@ class TestAReplacedClient:
 
         assert service.connected is True
 
+    async def test_a_message_in_flight_across_a_save_brings_back_no_device(self, printers):
+        """The old client's thread was already taking a message when the save replaced the
+        client, and was switched out before the device lock (review r2): the fence is asked
+        under the lock, so the device of the old broker does not come back."""
+        service = _service()
+        old = MagicMock()
+        service.client = old
+        reading, saved = threading.Event(), threading.Event()
+
+        class InFlight:
+            payload = json.dumps(STATE).encode()
+
+            @property
+            def topic(self):
+                reading.set()
+                saved.wait(EVENTUALLY)
+                return "panda_breath/AABBCC/state"
+
+        thread = threading.Thread(target=service._on_message, args=(old, None, InFlight()))
+        thread.start()
+        assert reading.wait(EVENTUALLY)
+        with patch("backend.app.services.panda_breath.mqtt.Client", return_value=MagicMock()):
+            await service.configure(ON)
+        saved.set()
+        thread.join(EVENTUALLY)
+
+        assert service.client is not old
+        assert service.devices == {}
+        printers.schedule_status_broadcast.assert_not_called()
+
+    async def test_a_connect_in_flight_across_a_save_sets_nothing(self):
+        """The same for the old client's connect: it neither says connected nor subscribes."""
+        service = _service()
+        old = MagicMock()
+        service.client = old
+        reading, saved = threading.Event(), threading.Event()
+
+        class Success:
+            @property
+            def value(self):
+                reading.set()
+                saved.wait(EVENTUALLY)
+                return 0
+
+        thread = threading.Thread(target=service._on_connect, args=(old, None, {}, Success()))
+        thread.start()
+        assert reading.wait(EVENTUALLY)
+        new = MagicMock()
+        with patch("backend.app.services.panda_breath.mqtt.Client", return_value=new):
+            await service.configure(ON)
+        saved.set()
+        thread.join(EVENTUALLY)
+
+        assert service.client is new
+        assert service.connected is False
+        old.subscribe.assert_not_called()
+
 
 class TestDisconnect:
     async def test_the_client_is_retired_never_stopped_on_the_loop(self):
@@ -472,7 +530,7 @@ class TestUntrustedPayloads:
                 assert value is None or math.isfinite(value)
             assert device.mode is None or isinstance(device.mode, str)
         # The Settings status (a raw dict) and the WebSocket frame both serialise.
-        json.dumps(service.get_status({}), allow_nan=False)
+        json.dumps(service.get_status({}, set()), allow_nan=False)
 
         # And the next ordinary state is still heard.
         service._on_message(
@@ -485,7 +543,7 @@ class TestUntrustedPayloads:
         msg = MagicMock(topic="panda_breath/AABBCC/state", payload=json.dumps(STATE).encode())
         caplog.set_level(logging.DEBUG, logger="backend.app.services.panda_breath")
 
-        with patch.object(service, "apply_message", side_effect=RuntimeError("boom")):
+        with patch.object(service, "_take", side_effect=RuntimeError("boom")):
             service._on_message(None, None, msg)
             service._on_message(None, None, msg)
 
