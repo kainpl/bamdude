@@ -109,7 +109,8 @@ const HEADER_OVER_BODY = 'border-b border-bambu-dark-tertiary';
  * resume, AutoQueue routing, add from the library, copy the queue, drop files, the plate
  * answer, the previous-failure hold, the problems list and the archive counters.
  */
-export function PrinterSection({ section, queue, status, now, collapsed, onToggleCollapsed, children }: {
+export function PrinterSection({ section, queue, status, now, collapsed, onToggleCollapsed, conveyor, children }: {
+  conveyor?: ReactNode;
   section: Section;
   queue: PrinterQueue;
   status: PrinterStatus | undefined;
@@ -163,15 +164,18 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
   const hasBody = !collapsed && (!empty || !!queue.previous_print_failed || queue.completed_count > 0);
 
   return (
-    <section className={FRAME} data-live-status-printer-id={queue.printer_id} {...drop.handlers}>
-      <div className={`${HEADER} ${hasBody ? HEADER_OVER_BODY : ''}`}>
+    <section className={conveyor ? 'relative rounded-md border border-bambu-dark-tertiary bg-bambu-dark-secondary' : FRAME} data-live-status-printer-id={queue.printer_id} {...drop.handlers}>
+      <div className={conveyor
+        ? 'flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-0.5 text-sm'
+        : `${HEADER} ${hasBody ? HEADER_OVER_BODY : ''}`}>
         <CollapseButton collapsed={collapsed} onToggle={onToggleCollapsed} />
         <Link to={`/#printer-${queue.printer_id}`} data-hint={t('queueCard.goToPrinter')}
-          className="flex items-center gap-2 text-sm font-semibold text-white hover:text-bambu-green">
+          className={`flex min-w-0 items-center gap-2 text-sm font-semibold text-white hover:text-bambu-green ${conveyor ? 'w-44' : ''}`}>
           <Printer className="h-4 w-4 text-bambu-green" />
-          {queue.printer_name ?? `#${queue.printer_id}`}
+          <span className="truncate" data-hint={queue.printer_name}>{queue.printer_name ?? `#${queue.printer_id}`}</span>
         </Link>
-        <SectionFigures section={section} now={now} />
+        {collapsed && conveyor}
+        {(!conveyor || !collapsed) && <SectionFigures section={section} now={now} />}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <StatusBadge status={queue.status} />
           {queue.is_paused && (
@@ -206,6 +210,7 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
           </HeaderButton>
         </div>
       </div>
+      {conveyor && collapsed && queue.previous_print_failed && <PreviousFailureHold queue={queue} />}
       {hasBody && <div className="space-y-2 p-2">
         <PreviousFailureHold queue={queue} />
         {children}

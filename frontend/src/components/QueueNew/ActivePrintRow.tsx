@@ -27,7 +27,8 @@ function itemPicture(row: ActiveRow): string | null {
 }
 
 /** A print running now: what it is, how far it got, when it ends, and the printer's pause / resume / stop. */
-export function ActivePrintRow({ row, actions, timeFormat, showLane }: {
+export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = false }: {
+  compact?: boolean;
   row: ActiveRow;
   actions: QueueActions;
   timeFormat: TimeFormat;
@@ -55,8 +56,18 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane }: {
   const printerId = queue.printer_id;
 
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-bambu-dark-tertiary bg-bambu-dark-secondary px-2 py-1.5"
+    <div className={compact ? 'flex min-w-0 flex-1 items-center gap-1 rounded bg-bambu-dark pl-2'
+      : 'flex items-center gap-2 rounded-lg border border-bambu-dark-tertiary bg-bambu-dark-secondary px-2 py-1.5'}
       style={{ borderLeft: `3px solid ${paused ? PAUSED_ACCENT : PRINTING_ACCENT}` }}>
+      {compact ? (
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+          <span className="truncate font-medium text-white" data-hint={name}>{name}</span>
+          {live && <span className={paused ? 'text-amber-400' : 'text-bambu-green'}>{progress}%</span>}
+          {live && !paused && row.endMs != null && (
+            <span className="ml-auto whitespace-nowrap tabular-nums text-bambu-green">{clockTime(row.endMs, timeFormat)}</span>
+          )}
+        </div>
+      ) : <>
       <ThumbnailHoverPreview src={picture && !pictureFailed ? picture : null}
         className="relative h-11 w-11 shrink-0 overflow-hidden rounded-md border border-bambu-dark-tertiary bg-bambu-dark">
         {picture && !pictureFailed && (
@@ -109,6 +120,7 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane }: {
         : 'bg-bambu-green/15 text-bambu-green'}`}>
         {t(paused ? 'queueNew.status.paused' : 'queueNew.status.printing')}
       </span>
+      </>}
       {canControl && (
         <div className="flex shrink-0 items-center gap-0.5">
           {paused ? (
@@ -134,7 +146,7 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane }: {
       {confirmStop && (
         <ConfirmModal
           title={t('queueCard.stopPrint')}
-          message={t('queueCard.confirmStopPrint')}
+          message={compact ? [queue.printer_name, name, t('queueCard.confirmStopPrint')].join(' · ') : t('queueCard.confirmStopPrint')}
           confirmText={t('queueCard.stopPrint')}
           variant="danger"
           onConfirm={() => {

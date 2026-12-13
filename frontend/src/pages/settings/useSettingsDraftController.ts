@@ -254,6 +254,7 @@ export function useSettingsDraftController() {
       (baseline.preheat_soak_seconds ?? 300) !== (localSettings.preheat_soak_seconds ?? 300) ||
       baseline.per_printer_mapping_expanded !== localSettings.per_printer_mapping_expanded ||
       baseline.order_progress_view !== localSettings.order_progress_view ||
+      baseline.queue_printer_view !== localSettings.queue_printer_view ||
       baseline.date_format !== localSettings.date_format ||
       baseline.time_format !== localSettings.time_format ||
       baseline.ftp_retry_enabled !== localSettings.ftp_retry_enabled ||
@@ -384,6 +385,7 @@ export function useSettingsDraftController() {
         preheat_soak_seconds: localSettings.preheat_soak_seconds,
         per_printer_mapping_expanded: localSettings.per_printer_mapping_expanded,
         order_progress_view: localSettings.order_progress_view,
+        queue_printer_view: localSettings.queue_printer_view,
         date_format: localSettings.date_format,
         time_format: localSettings.time_format,
         ftp_retry_enabled: localSettings.ftp_retry_enabled,

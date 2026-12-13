@@ -575,6 +575,8 @@ class AppSettings(BaseModel):
         default=False, description="Expand custom filament mapping by default in print modal"
     )
 
+    queue_printer_view: Literal["classic", "conveyor"] = "classic"
+
     # Customer order progress display
     order_progress_view: Literal["classic", "stacked", "separate", "both"] = "classic"
 
@@ -1129,6 +1131,15 @@ class AppSettingsUpdate(BaseModel):
     per_printer_mapping_expanded: bool | None = None
     date_format: str | None = None
     order_progress_view: Literal["classic", "stacked", "separate", "both"] | None = None
+
+    queue_printer_view: Literal["classic", "conveyor"] | None = None
+
+    @field_validator("queue_printer_view")
+    @classmethod
+    def queue_printer_view_not_null(cls, value):
+        if value is None:
+            raise ValueError("The printer queue view cannot be null")
+        return value
 
     @field_validator("order_progress_view")
     @classmethod

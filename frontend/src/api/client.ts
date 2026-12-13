@@ -5654,6 +5654,7 @@ export interface AppSettings {
   // Print modal settings
   per_printer_mapping_expanded: boolean;  // Whether custom mapping is expanded by default in print modal
   // Customer order progress display
+  queue_printer_view?: 'classic' | 'conveyor';
   order_progress_view?: 'classic' | 'stacked' | 'separate' | 'both';
 
   // Date/time format settings
