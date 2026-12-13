@@ -37,6 +37,10 @@ MQTT_PORT = 8883
 # responses can't leak memory.
 _PENDING_REQUEST_MAX_ENTRIES = 256
 
+#: How often an open connection signed in with a personal code is asked again (``recheck_user``):
+#: a slicer stays connected for days, receiving the printer's live status.
+SENDER_RECHECK_SECONDS = 30.0
+
 # Grace window after a ``project_file`` command during which a ``PREPARE`` with
 # no upload yet in flight is still considered live. Covers the gap between the
 # slicer's MQTT print command and it opening the FTP data connection (TLS
@@ -103,7 +107,7 @@ class SimpleMQTTServer:
         cert_path: Path,
         key_path: Path,
         port: int = MQTT_PORT,
-        on_print_command: Callable[[str, dict], None] | None = None,
+        on_print_command: Callable[[str, dict, "Sender | None"], None] | None = None,
         model: str = "",
         bind_address: str = "0.0.0.0",  # nosec B104
         vp_name: str = "",
@@ -113,6 +117,7 @@ class SimpleMQTTServer:
         activities: Activities | None = None,
         authenticate_user: "Callable[[str], Awaitable[Sender | None]] | None" = None,
         authorize_control: "Callable[[Sender], Awaitable[bool]] | None" = None,
+        recheck_user: "Callable[[Sender], Awaitable[bool]] | None" = None,
         limiter: SignInLimiter | None = None,
     ):
         self.activities = activities or Activities()
@@ -127,6 +132,9 @@ class SimpleMQTTServer:
         # slicer's commands (stop, pause, G-code, AMS) to the real printer; a personal code alone
         # only lets someone send files.
         self.authorize_control = authorize_control
+        # Whether a connection's personal code still signs its person in; one it no longer does is
+        # closed (``_recheck_signed_in_users``).
+        self.recheck_user = recheck_user
         # Who each connection signed in as, for those that used a personal code (by its writer).
         self._connection_users: dict[asyncio.StreamWriter, Sender] = {}
         self.model = model
@@ -333,9 +341,13 @@ class SimpleMQTTServer:
     async def _periodic_status_push(self) -> None:
         """Send periodic status updates to all connected clients."""
         logger.info("Starting periodic status push task")
+        next_recheck = time.monotonic() + SENDER_RECHECK_SECONDS
         while self._running:
             try:
                 await asyncio.sleep(1)  # Push every 1 second like real printers
+                if time.monotonic() >= next_recheck:
+                    next_recheck = time.monotonic() + SENDER_RECHECK_SECONDS
+                    await self._recheck_signed_in_users()
 
                 # Send status to all connected clients
                 disconnected = []
@@ -361,6 +373,36 @@ class SimpleMQTTServer:
                 logger.error("Periodic status push error: %s", e)
 
         logger.info("Periodic status push task stopped")
+
+    async def _recheck_signed_in_users(self) -> None:
+        """Close each open connection whose personal code no longer signs its person in.
+
+        Commands and uploads ask the one rule (``user_codes``) at once; the live status a connection
+        receives is the rest. So what the sign-in found is asked again here, and a person
+        deactivated, without the mode's rights or the printer, or with a renewed code loses the open
+        session within ``SENDER_RECHECK_SECONDS``. The virtual printer's own code is not asked.
+        """
+        if self.recheck_user is None:
+            return
+        for writer, sender in list(self._connection_users.items()):
+            if writer.is_closing() or await self.recheck_user(sender):
+                continue
+            if self._connection_users.get(writer) is not sender:
+                continue  # gone, or signed in anew, while it was asked
+            logger.info(
+                "%sMQTT session of user %s closed: their access code no longer signs them in here",
+                self._log_prefix,
+                sender.user_id,
+            )
+            self._connection_users.pop(writer, None)
+            for client_id, client_writer in list(self._clients.items()):
+                if client_writer is writer:
+                    self._clients.pop(client_id, None)
+                    self._client_serials.pop(client_id, None)
+            try:
+                writer.close()
+            except (OSError, RuntimeError):
+                pass
 
     async def push_raw_to_clients(self, topic, payload):
         if self.activities.closed:
@@ -1337,7 +1379,7 @@ class SimpleMQTTServer:
                         # filename (WITH extension) rides in ``print_data["file"]``
                         # for ``on_print_command`` to use as its queue-stash key,
                         # matching ``_add_to_print_queue``'s lookup (#1780).
-                        await self._notify_print_command(filename, print_data)
+                        await self._notify_print_command(filename, print_data, self._connection_users.get(writer))
                     handled_locally = True
 
             # Forward anything the synthetic flow didn't handle to the real
@@ -1364,11 +1406,11 @@ class SimpleMQTTServer:
         except (IndexError, ValueError, OSError) as e:
             logger.debug("MQTT PUBLISH error: %s", e)
 
-    async def _notify_print_command(self, filename: str, data: dict) -> None:
-        """Notify callback of print command."""
+    async def _notify_print_command(self, filename: str, data: dict, sender: "Sender | None" = None) -> None:
+        """Notify callback of print command, naming the person whose personal code sent it (or None)."""
         if self.on_print_command:
             try:
-                result = self.on_print_command(filename, data)
+                result = self.on_print_command(filename, data, sender)
                 if asyncio.iscoroutine(result):
                     await result
             except Exception as e:

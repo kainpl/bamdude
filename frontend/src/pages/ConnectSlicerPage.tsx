@@ -99,7 +99,7 @@ function ConnectPrinterCard({ printer }: { printer: VPConnectPrinter }) {
         ? t('connectSlicer.destination.autoQueue')
         : printer.target_printer_name
           ? t('connectSlicer.destination.queuePrinter', { printer: printer.target_printer_name })
-          : t('connectSlicer.destination.queueModel', { model: printer.model_name });
+          : t('connectSlicer.destination.queueModel');
 
   return (
     <Card>

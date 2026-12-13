@@ -23,6 +23,14 @@ with the lease, and again at least once a minute while the lease lives (:meth:`C
 A sign-in the bridge does not accept is never passed on: it counts against the worker's own
 sign-in limit and ends the connection. Otherwise the camera would be a way to guess codes, the
 printer's own among them, with no limit.
+
+That holds only if no sign-in reaches the printer in bytes the bridge did not judge. An RTSP
+server may frame a stream differently from the bridge (another ``Content-Length``, bare line
+ends, ``$`` bytes read as text), and then a request body or an interleaved frame becomes a
+request of its own. So the bridge frames only heads no server can read otherwise
+(:func:`request_body_length`), and the word "authorization" anywhere outside a request head it
+judged -- in a body, in a ``$`` frame, or running from one piece into the next -- ends the
+connection as a failed sign-in.
 """
 
 from __future__ import annotations
@@ -53,6 +61,9 @@ _CHAMBER_COMMAND = 0x3000
 _DIGEST_PARAM = re.compile(r'(\w+)\s*=\s*(?:"([^"]*)"|([^\s,]+))')
 _DIGEST_RESPONSE = re.compile(r'(response\s*=\s*)(?:"[^"]*"|[^\s,]+)', re.IGNORECASE)
 _MAX_RTSP_BODY = 1 << 20
+_AUTH_WORD = b"authorization"
+# The bytes kept from one piece of the stream to the next, so a word split between them is seen.
+_CARRY = len(_AUTH_WORD) - 1
 
 FIRST_BYTES_TIMEOUT = 15.0
 PRINTER_CONNECT_TIMEOUT = 10.0
@@ -160,6 +171,33 @@ def rewrite_rtsp_auth(
     return head, None, True
 
 
+def request_body_length(head: bytes) -> int | None:
+    """The body length an RTSP request head declares, or None for a head the bridge will not frame.
+
+    The bridge must find the end of a request where the printer's server finds it, or a body
+    becomes a request the bridge never judged. So it frames only a head no server reads two
+    ways: CRLF line ends only, no folded line, and "content-length" at most once in the whole
+    head, as a header of its own with a value of digits. Anything else is refused, not guessed.
+    """
+    bare = head.replace(b"\r\n", b"")
+    if b"\r" in bare or b"\n" in bare:
+        return None
+    lines = head.split(b"\r\n")[1:]
+    if any(line[:1] in (b" ", b"\t") for line in lines):
+        return None
+    count = head.lower().count(b"content-length")
+    if count == 0:
+        return 0
+    if count > 1:
+        return None
+    for line in lines:
+        name, sep, value = line.partition(b":")
+        if sep and name.lower() == b"content-length":
+            value = value.strip()
+            return int(value) if value.isdigit() else None
+    return None
+
+
 def rewrite_chamber_auth(
     payload: bytes, accepted: list[AcceptedCode], printer_code: str
 ) -> tuple[bytes, AcceptedCode | None]:
@@ -235,6 +273,7 @@ class CameraBridge:
         self.ready = asyncio.Event()
         self._server: asyncio.Server | None = None
         self._handlers: set[asyncio.Task] = set()
+        self._stopped = False
 
     def set_codes(self, codes: list[AcceptedCode], printer_code: str) -> None:
         """Replace the accepted codes; every check after this reads the new ones."""
@@ -264,7 +303,14 @@ class CameraBridge:
             await self.stop()
 
     async def stop(self) -> None:
-        """Stop listening and end every open camera connection."""
+        """Stop listening and end every open camera connection.
+
+        A connection whose TLS handshake ends after this finds the bridge stopped and opens
+        nothing (:meth:`_handle`), and the codes are dropped, so nothing signs in after a stop.
+        """
+        self._stopped = True
+        self._codes = []
+        self._printer_code = ""
         self.ready.clear()
         server, self._server = self._server, None
         if server is not None:
@@ -285,6 +331,8 @@ class CameraBridge:
         source_ip = peer[0] if peer else "?"
         printer_writer = None
         try:
+            if self._stopped:
+                return
             if not self._printer_code:
                 logger.warning("%s camera: the target printer's access code is not known", self.name)
                 return
@@ -344,6 +392,11 @@ class CameraBridge:
         """A sign-in the camera does not accept: its attempt stays counted, the caller ends the connection."""
         logger.warning("%s camera from %s: access code not accepted", self.name, source_ip)
 
+    def _unjudged_sign_in(self, source_ip: str) -> None:
+        """A sign-in outside a request head: counted as a failed one; the caller ends the connection."""
+        self.limiter.admit(source_ip)
+        logger.warning("%s camera from %s: a sign-in outside a request head, not passed on", self.name, source_ip)
+
     async def _pump_rtsp(
         self,
         first: bytes,
@@ -355,23 +408,38 @@ class CameraBridge:
         """Slicer -> printer: RTSP requests (Digest re-signed) and interleaved ``$`` frames as they are.
 
         A sign-in that is not re-signed ends the connection: it is never passed on (see
-        ``rewrite_rtsp_auth``).
+        ``rewrite_rtsp_auth``). Neither is one the bridge would not judge: a head it cannot frame
+        as any server would (``request_body_length``), or "authorization" in a body or a ``$``
+        frame, or running into the next piece -- bytes a server framing the stream otherwise
+        would read as a request of its own.
         """
+        tail = b""  # the last bytes passed on, lower-cased
         try:
             while True:
                 if first == b"$":
                     header = await reader.readexactly(3)
                     frame = await reader.readexactly(int.from_bytes(header[1:3], "big"))
-                    writer.write(first + header + frame)
+                    piece = first + header + frame
+                    if _AUTH_WORD in tail + piece.lower():
+                        self._unjudged_sign_in(source_ip)
+                        return
+                    tail = (tail + piece.lower())[-_CARRY:]
+                    writer.write(piece)
                 else:
                     head = first + await reader.readuntil(b"\r\n\r\n")
-                    body = b""
-                    match = re.search(rb"\r\ncontent-length\s*:\s*(\d+)", head, re.IGNORECASE)
-                    if match:
-                        length = int(match.group(1))
-                        if length > _MAX_RTSP_BODY:
-                            return
-                        body = await reader.readexactly(length)
+                    length = request_body_length(head)
+                    if length is None or length > _MAX_RTSP_BODY:
+                        logger.warning(
+                            "%s camera from %s: a request it cannot frame, not passed on", self.name, source_ip
+                        )
+                        return
+                    body = await reader.readexactly(length) if length else b""
+                    # The head's own "authorization" is judged below; a word that runs into it from
+                    # the bytes before, or sits in its body, is not.
+                    if _AUTH_WORD in tail + head[:_CARRY].lower() or _AUTH_WORD in body.lower():
+                        self._unjudged_sign_in(source_ip)
+                        return
+                    tail = (head + body)[-_CARRY:].lower()
                     if b"authorization" in head.lower():
                         if not self.limiter.admit(source_ip):
                             logger.warning("%s camera from %s refused: too many failed attempts", self.name, source_ip)

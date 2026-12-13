@@ -154,6 +154,17 @@ def model_serial_families() -> dict[str, str]:
 # Default model
 DEFAULT_VIRTUAL_PRINTER_MODEL = "BL-P001"  # X1C
 
+
+def _options_key(name: str, sender: "Sender | None") -> str:
+    """The slicer-options stash key: the FTP name, per sender (review r1, G07).
+
+    A person's print command meets only their own upload of that name: another person sending a
+    file of the same name within the window never takes their options. The virtual printer's own
+    code is one sender of no person: the bare name. An FTP name is a basename, so "/" cannot clash.
+    """
+    return name if sender is None else f"{sender.user_id}/{name}"
+
+
 # Bound on the per-instance ``_slicer_print_options`` cache. Each print_queue
 # ``project_file`` command stashes one entry keyed by filename; the queue path
 # pops it on consume, but a project_file whose file is never uploaded/queued
@@ -566,6 +577,25 @@ class VirtualPrinterInstance:
             logger.warning("[VP %s] Personal code sign-in failed: %s", self.name, type(exc).__name__)
             return None
 
+    async def user_still_signed_in(self, sender: "Sender") -> bool:
+        """Whether an open connection signed in with ``sender``'s code may stay open (``user_codes.holds``).
+
+        Asked by the MQTT server while the connection lives. A failure answers False: the slicer
+        signs in again, and the sign-in asks the same rule.
+        """
+        if self.is_proxy or not self._session_factory:
+            return False
+        from backend.app.services.virtual_printer import user_codes
+
+        try:
+            async with self._session_factory() as db:
+                return await user_codes.holds(db, sender, mode=self.mode, target_printer_id=self.target_printer_id)
+        except Exception as exc:
+            logger.warning(
+                "[VP %s] Session check for user %s failed: %s", self.name, sender.user_id, type(exc).__name__
+            )
+            return False
+
     async def user_may_control_target(self, sender: "Sender") -> bool:
         """Whether a slicer signed in with ``sender``'s code may send commands to the target printer now."""
         if self.target_printer_id is None or not self._session_factory:
@@ -581,24 +611,32 @@ class VirtualPrinterInstance:
             )
             return False
 
-    async def _sender_holds(self, db, sender: "Sender | None") -> None:
+    async def _sender_holds(self, db, sender: "Sender | None", *, placed_on: int | None = None):
         """The sender again on the session about to write their upload (``user_codes.current_sender``).
 
-        Raises ``SenderRefused``. Nothing to ask for the virtual printer's own code.
+        ``placed_on``: the printer whose queue the job goes to, when that is not the target.
+        Returns their ``User``, None for the virtual printer's own code (nothing to ask). Raises
+        ``SenderRefused``.
         """
         if sender is None:
-            return
+            return None
         from backend.app.services.virtual_printer import user_codes
 
-        await user_codes.current_sender(db, sender, mode=self.mode, target_printer_id=self.target_printer_id)
+        return await user_codes.current_sender(
+            db, sender, mode=self.mode, target_printer_id=self.target_printer_id, placed_on=placed_on
+        )
 
-    def _sender_check(self, sender: "Sender | None"):
-        """The publication's ``source_access`` for a personal code's job: the sender, asked again."""
+    def _sender_check(self, sender: "Sender | None", *, placed_on: int | None = None):
+        """The publication's ``source_access`` for a personal code's job: the sender, asked again.
+
+        ``placed_on`` is the printer the job's queue belongs to: picked on an earlier session, it
+        is asked again here, as the target is.
+        """
         if sender is None:
             return None
 
         async def check(db, _principal) -> None:
-            await self._sender_holds(db, sender)
+            await self._sender_holds(db, sender, placed_on=placed_on)
 
         return check
 
@@ -671,14 +709,15 @@ class VirtualPrinterInstance:
             # refs into ``_pending_files`` (inflating the status counter) until a
             # later successful upload of the same name (upstream v0.2.4.5).
             self._pending_files.pop(file_path.name, None)
+            options_key = _options_key(file_path.name, sender)
             if (
                 self.activities.closing
                 and self.mode in ("print_queue", "auto_queue")
                 and file_path.suffix.lower() == ".3mf"
-                and file_path.name not in self._options_seen
+                and options_key not in self._options_seen
             ):
                 self.missing_options += 1
-            self._options_seen.discard(file_path.name)
+            self._options_seen.discard(options_key)
             # Always resolve the upload state machine to a terminal state, in a
             # ``finally`` so it runs for every mode and even if a handler raised
             # — otherwise the ``PREPARE`` set by the slicer's ``project_file``
@@ -745,8 +784,11 @@ class VirtualPrinterInstance:
             if service is not None and hasattr(service, "vp_name"):
                 service.vp_name = name
 
-    async def on_print_command(self, filename: str, data: dict) -> None:
+    async def on_print_command(self, filename: str, data: dict, sender: "Sender | None" = None) -> None:
         """Handle print command from MQTT.
+
+        ``sender``: the person whose personal code signed in the connection that sent it (None for
+        the virtual printer's own code); its options are stashed for that sender's upload only.
 
         Captures the slicer's ``project_file`` options (``timelapse``,
         ``bed_leveling``, ``flow_cali``, ``layer_inspect``, ``use_ams``,
@@ -792,7 +834,7 @@ class VirtualPrinterInstance:
         # dropped every captured slicer field (#1780 root cause). The FTP
         # filename rides in ``data["file"]``; fall back to ``filename`` for
         # legacy slicers / non-3MF uploads that omit it.
-        stash_key = data.get("file") or filename
+        stash_key = _options_key(data.get("file") or filename, sender)
         # FIFO-evict the oldest entry when at the cap so a stream of
         # never-consumed project_file captures can't grow unbounded. Dicts
         # preserve insertion order, so iter() yields the oldest key first.
@@ -800,7 +842,7 @@ class VirtualPrinterInstance:
             stale_key = next(iter(self._slicer_print_options))
             self._slicer_print_options.pop(stale_key, None)
             self._slicer_print_options_events.pop(stale_key, None)
-            if stale_key not in self._pending_files:
+            if stale_key.rpartition("/")[2] not in self._pending_files:
                 self._options_seen.discard(stale_key)
         self._options_seen.add(stash_key)
         self._slicer_print_options[stash_key] = dict(data)
@@ -1172,8 +1214,9 @@ class VirtualPrinterInstance:
         argument list so callers don't have to know it became a no-op).
 
         A personal code's upload (``sender``, N37) is the person's file: they are asked once more on
-        the session that writes it, the row names them as its creator, and it becomes only a file
-        of theirs they may still read. The virtual printer's own code makes a file of no person.
+        the session that writes it, the row names them as its creator, it goes into the virtual
+        printer's folder only when they may put a file there (else the root), and it becomes only a
+        file of theirs they may still read. The virtual printer's own code makes a file of no person.
         """
         if not self._session_factory:
             logger.error("Cannot save to library: no database session factory configured")
@@ -1290,13 +1333,16 @@ class VirtualPrinterInstance:
                 # A personal code's upload: the sender once more, first on this session (the
                 # account guard is its first lock), before anything is written.
                 try:
-                    await self._sender_holds(db_session, sender)
+                    holder = await self._sender_holds(db_session, sender)
                 except user_codes.SenderRefused as refused:
                     drop_arrival()
                     logger.warning("[VP %s] %s not stored: %s", self.name, filename, refused)
                     return None
-                if sender is not None:
-                    library_file.created_by_id = sender.user_id
+                if holder is not None:
+                    library_file.created_by_id = holder.id
+                    library_file.folder_id = await user_codes.upload_folder_id(
+                        db_session, holder, self.target_folder_id
+                    )
                 # The slicer sends the same plate again more often than any
                 # other path — "Send to printer", tweak nothing, send again.
                 # ``find_reusable_row`` is the one place that decides; it sees only
@@ -1332,7 +1378,7 @@ class VirtualPrinterInstance:
                     self.name,
                     filename,
                     library_file.id,
-                    self.target_folder_id,
+                    library_file.folder_id,
                 )
 
                 # Notify frontend to refresh File Manager
@@ -1454,7 +1500,8 @@ class VirtualPrinterInstance:
         # attached — covers unit tests that invoke ``_add_to_print_queue``
         # directly without going through ``on_print_command``, so they
         # don't pay the wait tax.
-        slicer_opts = await self._take_slicer_options(file_path.name)
+        options_key = _options_key(file_path.name, sender)
+        slicer_opts = await self._take_slicer_options(options_key)
 
         from fastapi import HTTPException
 
@@ -1773,7 +1820,7 @@ class VirtualPrinterInstance:
                 # The rows and the blob's own row are committed together, after the
                 # file is in its final place (§5 step 6). A personal code's sender is
                 # asked once more inside that transaction, before its first lock.
-                await publish_staged(staged, attach, source_access=self._sender_check(sender))
+                await publish_staged(staged, attach, source_access=self._sender_check(sender, placed_on=printer_id))
             except BaseException:
                 # Bytes captured for an upload that is not going to be queued are
                 # handed straight back rather than left for the grace window.
@@ -1788,11 +1835,11 @@ class VirtualPrinterInstance:
             now = time.monotonic()
             cutoff = now - _RECENT_QUEUE_ITEM_TTL
             self._recent_queue_items = {k: v for k, v in self._recent_queue_items.items() if v[1] > cutoff}
-            self._recent_queue_items[file_path.name] = (list(queue_item_ids), now)
+            self._recent_queue_items[options_key] = (list(queue_item_ids), now)
             # Last-chance check for a command that landed while we were
             # saving/committing — shared with the auto-queue path so the
             # two cannot drift (see ``_consume_late_slicer_options``).
-            await self._consume_late_slicer_options(file_path.name)
+            await self._consume_late_slicer_options(options_key)
             from backend.app.services.queue_add_effects import announce_queue_add
 
             await announce_queue_add(staged.receipt.display_filename, printer_id, sessions=self._session_factory)
@@ -1905,7 +1952,8 @@ class VirtualPrinterInstance:
         # Same stash, same wait, same key as ``_add_to_print_queue`` — the
         # asymmetry here was the vault-tracked hole where a farm-distributed
         # print lost every option picked in the slicer's Send dialog.
-        slicer_opts = await self._take_slicer_options(file_path.name)
+        options_key = _options_key(file_path.name, sender)
+        slicer_opts = await self._take_slicer_options(options_key)
 
         from fastapi import HTTPException
 
@@ -2070,11 +2118,11 @@ class VirtualPrinterInstance:
             now = time.monotonic()
             cutoff = now - _RECENT_QUEUE_ITEM_TTL
             self._recent_auto_items = {k: v for k, v in self._recent_auto_items.items() if v[1] > cutoff}
-            self._recent_auto_items[file_path.name] = (list(created_ids), now)
+            self._recent_auto_items[options_key] = (list(created_ids), now)
             # ...and the same last-chance: the registry above did not exist
             # while the library save and commit were running, so a command
             # that landed in that window is still sitting in the stash.
-            await self._consume_late_slicer_options(file_path.name)
+            await self._consume_late_slicer_options(options_key)
             from backend.app.services.queue_add_effects import announce_queue_add
 
             await announce_queue_add(staged.receipt.display_filename, sessions=self._session_factory)
@@ -2458,6 +2506,7 @@ class VirtualPrinterInstance:
             has_target=self.target_printer_id is not None,
             authenticate_user=self.authenticate_user_code,
             authorize_control=self.user_may_control_target,
+            recheck_user=self.user_still_signed_in,
         )
         self._tasks.append(
             asyncio.create_task(

@@ -142,6 +142,43 @@ class TestTheSignIn:
         assert await user_codes.sign_in(db_session, code, mode="print_queue", target_printer_id=reached.id)
         assert await user_codes.sign_in(db_session, code, mode="print_queue", target_printer_id=other.id) is None
 
+    async def test_the_printer_a_job_was_placed_on_is_asked_again(
+        self, people, committing_client, db_session, printer_factory
+    ):
+        """No target, or the target could not take it: the queue's printer was picked on an earlier
+        session among the person's printers, so publication asks it again (review r1, G07)."""
+        reached = (await printer_factory(name="Reached")).id
+        other = (await printer_factory(name="Other")).id
+        limited = await _group(
+            committing_client, "Only one", SENDER_PERMISSIONS, restrict_printers=True, printer_ids=[reached]
+        )
+        kim = await _user(committing_client, "kim", [limited])
+        sender = await _sender(db_session, kim)
+
+        await user_codes.current_sender(
+            db_session, sender, mode="print_queue", target_printer_id=None, placed_on=reached
+        )
+        await db_session.rollback()
+        with pytest.raises(user_codes.SenderRefused):
+            await user_codes.current_sender(
+                db_session, sender, mode="print_queue", target_printer_id=None, placed_on=other
+            )
+        await db_session.rollback()
+
+    async def test_an_open_session_is_asked_the_same_rule(self, people, db_session):
+        """The slicer's MQTT session stays open for days: ``holds`` is the sign-in's rule, asked again."""
+        sender = await _sender(db_session, people.sam)
+        assert await user_codes.holds(db_session, sender, mode="print_queue", target_printer_id=None)
+        # Another mode's rights, a renewed code, a disabled account: each one closes it.
+        files_only = await _sender(db_session, people.fay, mode="file_manager")
+        assert not await user_codes.holds(db_session, files_only, mode="print_queue", target_printer_id=None)
+        await user_codes.code_for(db_session, await db_session.get(User, people.sam), renew=True)
+        assert not await user_codes.holds(db_session, sender, mode="print_queue", target_printer_id=None)
+        renewed = await _sender(db_session, people.sam)
+        await db_session.execute(update(User).where(User.id == people.sam).values(is_active=False))
+        await db_session.commit()
+        assert not await user_codes.holds(db_session, renewed, mode="print_queue", target_printer_id=None)
+
     async def test_a_new_code_retires_the_old_one_at_once(self, people, db_session):
         sender = await _sender(db_session, people.sam)
         old = sender.code
@@ -193,6 +230,35 @@ class TestTheFile:
         assert shared.id not in (first.id, theirs.id) and shared.created_by_id is None  # the VP's code: no person
         assert (await _send_file(vp, tmp_path, "part.gcode.3mf", content)).id == shared.id
         assert not list((tmp_path / "vp-in").iterdir())
+
+    async def test_the_file_goes_only_into_a_folder_the_sender_may_put_it_in(
+        self, people, db_session, test_engine, tmp_path
+    ):
+        """The person's file follows the folder rule of every library door (review r1, G07): a private
+        folder of someone else would show it to them, so the file goes to the root instead."""
+        from backend.app.models.library import LibraryFolder
+
+        private = LibraryFolder(name="Fay's", created_by_id=people.fay, shared=False)
+        everyone = LibraryFolder(name="Everyone's", created_by_id=people.fay, shared=True)
+        own = LibraryFolder(name="Sam's", created_by_id=people.sam, shared=False)
+        db_session.add_all([private, everyone, own])
+        await db_session.commit()
+        vp = _vp(test_engine, tmp_path, "file_manager")
+        sam = await _sender(db_session, people.sam, mode="file_manager")
+
+        def content(grams: int) -> bytes:
+            plates = {1: [{"id": 1, "type": "PLA", "color": "#FFFFFF", "used_g": str(grams)}]}
+            return write_routing_3mf(tmp_path / f"src{grams}.gcode.3mf", plates).read_bytes()
+
+        placed = {}
+        for grams, folder in enumerate((private, everyone, own), start=1):
+            vp.target_folder_id = folder.id
+            row = await _send_file(vp, tmp_path, f"part{grams}.gcode.3mf", content(grams), sender=sam)
+            placed[folder.name] = row.folder_id
+        assert placed == {"Fay's": None, "Everyone's": everyone.id, "Sam's": own.id}
+        # The virtual printer's own code makes a file of no person: it stays where the VP puts it.
+        vp.target_folder_id = private.id
+        assert (await _send_file(vp, tmp_path, "part9.gcode.3mf", content(9))).folder_id == private.id
 
     async def test_a_sender_refused_at_the_write_stores_nothing(self, people, db_session, test_engine, tmp_path):
         content = write_routing_3mf(
@@ -359,6 +425,25 @@ class TestTheBridge:
         assert bridge.forward_to_printer.called is may_control
         authorize.assert_awaited_once()
 
+    async def test_a_session_that_no_longer_holds_is_closed(self):
+        """Review r1, G07: an open session received the printer's live status after its person lost
+        the right to it; it is asked again and closed."""
+        server, _, writer = _server(AsyncMock(return_value=False))
+        kept, kept_sender = MagicMock(), SimpleNamespace(user_id=8)
+        kept.is_closing = MagicMock(return_value=False)
+        writer.is_closing = MagicMock(return_value=False)
+        lost_sender = SimpleNamespace(user_id=7)
+        server._connection_users.update({writer: lost_sender, kept: kept_sender})
+        server._clients.update({"lost": writer, "kept": kept, "own-code": MagicMock()})
+        server.recheck_user = AsyncMock(side_effect=lambda sender: sender is kept_sender)
+
+        await server._recheck_signed_in_users()
+
+        writer.close.assert_called_once()
+        kept.close.assert_not_called()
+        assert set(server._clients) == {"kept", "own-code"}
+        assert server._connection_users == {kept: kept_sender}
+
     async def test_the_virtual_printers_own_code_is_passed_on_as_before(self):
         authorize = AsyncMock(return_value=False)
         server, bridge, writer = _server(authorize)
@@ -367,6 +452,25 @@ class TestTheBridge:
 
         bridge.forward_to_printer.assert_called_once()
         authorize.assert_not_awaited()
+
+
+class TestTheSlicerOptions:
+    async def test_a_print_command_meets_only_its_senders_upload(self, test_engine, tmp_path):
+        """Review r1, G07: the stash was keyed by the file's name only, so one person's print command
+        could stamp its options on another person's job of the same name."""
+        from backend.app.services.virtual_printer.manager import _options_key
+
+        vp = _vp(test_engine, tmp_path, "print_queue")
+        sam, pat = SimpleNamespace(user_id=7), SimpleNamespace(user_id=8)
+
+        await vp.on_print_command("part", {"file": "part.gcode.3mf", "timelapse": True}, sam)
+
+        assert await vp._take_slicer_options(_options_key("part.gcode.3mf", pat)) is None
+        assert await vp._take_slicer_options(_options_key("part.gcode.3mf", None)) is None
+        assert (await vp._take_slicer_options(_options_key("part.gcode.3mf", sam)))["timelapse"] is True
+        # The virtual printer's own code keeps the bare name, as before.
+        await vp.on_print_command("part", {"file": "part.gcode.3mf", "timelapse": False})
+        assert (await vp._take_slicer_options("part.gcode.3mf"))["timelapse"] is False
 
 
 class TestTheCamera:

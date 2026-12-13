@@ -328,10 +328,10 @@ export function VirtualPrinterCard({ printer, models, modelSerialPrefixes = {}, 
   const modeLabel = t(`virtualPrinter.mode.${MODE_LABELS[displayMode] || 'fileManager'}`);
   const targetPrinter = printers?.find(p => p.id === localTargetPrinterId);
   const targetPrinterName = targetPrinter?.name;
-  // The non-proxy bridge forwards the slicer's auth bytes to the real printer,
-  // so when a target is set the VP's access code IS the target's. Surface it
-  // read-only — the user types it into the slicer but can't diverge it from the
-  // printer (#—, VP access-code auto-inherit).
+  // With a target, a non-proxy VP's access code is the target's (the backend
+  // force-inherits it, as upstream does). It began because the camera passed the
+  // slicer's auth bytes through; the camera bridge now signs in with the printer's
+  // own code, so the reason is upstream parity. Surface it read-only.
   const inheritsAccessCodeFromTarget = !!localTargetPrinterId;
   const inheritedAccessCode = inheritsAccessCodeFromTarget ? (targetPrinter?.access_code ?? '') : '';
 

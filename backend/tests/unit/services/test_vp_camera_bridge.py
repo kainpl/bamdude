@@ -23,6 +23,7 @@ from backend.app.services.virtual_printer.camera_bridge import (
     CameraBridge,
     digest_response,
     parse_digest,
+    request_body_length,
     rewrite_chamber_auth,
     rewrite_rtsp_auth,
 )
@@ -133,6 +134,26 @@ def _hidden_digest(code: str) -> bytes:
 def test_a_sign_in_it_does_not_re_sign_counts_as_one(request_bytes):
     head = request_bytes()
     assert rewrite_rtsp_auth(head, ACCEPTED, PRINTER_CODE) == (head, None, True)
+
+
+@pytest.mark.parametrize(
+    ("head", "length"),
+    [
+        (b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n", 0),
+        (b"GET_PARAMETER * RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 0\r\n\r\n", 0),
+        (b"SET_PARAMETER * RTSP/1.0\r\nCSeq: 1\r\ncontent-length: 12\r\n\r\n", 12),
+        # Another server could take the second length, or the one inside a value.
+        (b"OPTIONS * RTSP/1.0\r\nContent-Length: 5\r\nContent-Length: 0\r\n\r\n", None),
+        (b"OPTIONS * RTSP/1.0\r\nContent-Length: 5\r\nX-Pad: Content-Length: 0\r\n\r\n", None),
+        (b"OPTIONS * RTSP/1.0\r\nContent-Length : 5\r\n\r\n", None),
+        (b"OPTIONS * RTSP/1.0\r\nContent-Length: 5x\r\n\r\n", None),
+        # A bare line end, or a folded line.
+        (b"OPTIONS * RTSP/1.0\nContent-Length: 5\r\n\r\n", None),
+        (b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n Content-Length: 5\r\n\r\n", None),
+    ],
+)
+def test_only_a_head_no_server_frames_otherwise_is_framed(head, length):
+    assert request_body_length(head) == length
 
 
 def _chamber_payload(code: str) -> bytes:
@@ -362,6 +383,37 @@ async def test_unknown_codes_never_reach_the_printer_and_are_rate_limited(bridge
     assert await asyncio.wait_for(reader.read(), timeout=5) == b""
 
 
+def _in_a_body(guess: str) -> bytes:
+    smuggled = _request(guess, cseq=1000)
+    return f"OPTIONS {URI} RTSP/1.0\r\nCSeq: 1\r\nContent-Length: {len(smuggled)}\r\n\r\n".encode() + smuggled
+
+
+def _in_a_frame(guess: str) -> bytes:
+    data = b"X\r\n\r\n" + _request(guess, cseq=1000)
+    return b"$\x00" + len(data).to_bytes(2, "big") + data
+
+
+def _run_from_a_frame_into_a_head(guess: str) -> bytes:
+    # The frame ends "...Autho" and what the bridge reads next as a head goes on "rization: ...":
+    # a server reading the stream as text sees one request with a Digest header.
+    data = b"X\r\n\r\n" + _request(guess, cseq=1000)
+    cut = data.lower().index(b"authorization") + 5
+    return b"$\x00" + cut.to_bytes(2, "big") + data[:cut] + data[cut:]
+
+
+@pytest.mark.parametrize("smuggle", [_in_a_body, _in_a_frame, _run_from_a_frame_into_a_head])
+@pytest.mark.asyncio
+async def test_a_sign_in_outside_a_request_head_never_reaches_the_printer(bridge, smuggle):
+    """A printer that frames the stream otherwise would read these bytes as a request of its own,
+    and its answer would say whether a guess at its code was right (review r1, finding 1)."""
+    camera, printer = bridge
+    reader, writer = await _connect(camera.listen_port)
+    writer.write(smuggle(PRINTER_CODE))
+    assert await asyncio.wait_for(reader.read(), timeout=5) == b""
+    assert b"authorization" not in bytes(printer.received).lower()
+    assert len(camera.limiter._recent("127.0.0.1")) == 1
+
+
 @pytest.mark.asyncio
 async def test_new_codes_reach_the_next_sign_in(bridge):
     """A renewed or withdrawn personal code is out as soon as the main process sends the new list."""
@@ -457,6 +509,38 @@ async def test_stopping_ends_a_connection_still_open(bridge):
 
     await asyncio.wait_for(camera.stop(), timeout=5)
     assert await asyncio.wait_for(reader.read(), timeout=5) == b""
+
+
+class _LateWriter:
+    """The slicer's side of a connection whose TLS handshake ended after the bridge stopped."""
+
+    def __init__(self):
+        self.closed = False
+
+    def get_extra_info(self, name):
+        return ("127.0.0.1", 50000) if name == "peername" else None
+
+    def is_closing(self):
+        return self.closed
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.asyncio
+async def test_a_connection_that_arrives_after_stop_opens_nothing(bridge):
+    camera, printer = bridge
+    await camera.stop()
+    reader = asyncio.StreamReader()
+    reader.feed_data(_request(PERSONAL))
+    reader.feed_eof()
+    writer = _LateWriter()
+
+    await asyncio.wait_for(camera._handle(reader, writer), timeout=5)
+
+    assert writer.closed
+    assert printer.connections == 0
+    assert camera._handlers == set()
 
 
 @pytest.mark.asyncio

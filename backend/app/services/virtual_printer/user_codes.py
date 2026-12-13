@@ -12,8 +12,10 @@ page never lists a virtual printer the sign-in would refuse, and the other way r
 fresh at every sign-in, again on the publication session before an upload is written
 (:func:`current_sender`), and before every command the bridge would pass to the printer
 (:func:`may_control_printer`). So deactivating someone, taking a permission away, moving a
-printer out of their reach or replacing their code takes effect at once. Never in proxy mode: the
-real printer checks that sign-in itself.
+printer out of their reach or replacing their code stops their next sign-in, upload and command at
+once; a slicer session already open, which only receives the printer's live status, is asked again
+every 30 s (:func:`holds`) and closed. Never in proxy mode: the real printer checks that sign-in
+itself.
 
 A code is never logged and never answered to anyone but its owner.
 """
@@ -161,15 +163,26 @@ async def sign_in(db: AsyncSession, code: str, *, mode: str | None, target_print
     return Sender(capture_account(user, independent=True), code)
 
 
-async def current_sender(db: AsyncSession, sender: Sender, *, mode: str | None, target_printer_id: int | None) -> User:
+async def current_sender(
+    db: AsyncSession,
+    sender: Sender,
+    *,
+    mode: str | None,
+    target_printer_id: int | None,
+    placed_on: int | None = None,
+) -> User:
     """The sender again, on the session that is about to write their upload; raises SenderRefused.
 
     The code is a long-lived credential of the person, so what the sign-in found is read once more
     where the file and the jobs are written: the account guard first (the publication's first lock,
     as for every delayed writer), then the same rule as the sign-in, and the code they signed in
-    with must still be theirs.
+    with must still be theirs. ``placed_on`` is the printer a job's queue belongs to when it is not
+    the target (no target, or the target could not take it): picked among the person's printers on
+    an earlier session, so asked again here.
     """
     from fastapi import HTTPException
+
+    from backend.app.core import printer_scope
 
     try:
         await guard_accounts(db, [sender.account])
@@ -183,7 +196,30 @@ async def current_sender(db: AsyncSession, sender: Sender, *, mode: str | None, 
     reason = await refusal(db, user, mode=mode, target_printer_id=target_printer_id)
     if reason is not None:
         raise SenderRefused(f"user {sender.user_id}: {reason}")
+    if (
+        placed_on is not None
+        and placed_on != target_printer_id
+        and not printer_scope.allows(await printer_scope.user_scope(db, user), placed_on)
+    ):
+        raise SenderRefused(f"user {sender.user_id}: printer {placed_on} is outside their printers")
     return user
+
+
+async def holds(db: AsyncSession, sender: Sender, *, mode: str | None, target_printer_id: int | None) -> bool:
+    """Whether what ``sender`` signed in as still holds: the same account, the same code, the one rule.
+
+    For a connection that stays open after its sign-in (the slicer's MQTT session, which receives the
+    printer's live status): asked again while it lives, and a False closes it. Read only, so no
+    account guard; :func:`current_sender` is the check where something is written.
+    """
+    user = await _user_with_groups(db, id=sender.user_id)
+    if (
+        user is None
+        or user.account_identity != sender.account.account_identity
+        or user.slicer_access_code != sender.code
+    ):
+        return False
+    return await refusal(db, user, mode=mode, target_printer_id=target_printer_id) is None
 
 
 @dataclass(frozen=True)
@@ -209,6 +245,20 @@ async def reuse_access(db: AsyncSession, sender: Sender | None) -> OwnFiles:
     if sender is None:
         return OwnFiles(LibraryReadAccess("all"), None)
     return OwnFiles(await read_access(db, user_id=sender.user_id), sender.user_id)
+
+
+async def upload_folder_id(db: AsyncSession, user: User, folder_id: int | None) -> int | None:
+    """Where a personal code's upload goes: the virtual printer's folder, or the root.
+
+    The upload is the person's file, so it goes only where the folder rule of every library door
+    (``library_folder_access``) lets the person put one: their own folder, a shared one, or any when
+    they see every file. A file of theirs in someone's private folder would show them that folder.
+    """
+    from backend.app.services.library_folder_access import FolderActor, result_folder_id
+    from backend.app.services.library_ingest import read_access
+
+    access = await read_access(db, user_id=user.id)
+    return await result_folder_id(db, folder_id, FolderActor(user, access.scope == "all"))
 
 
 async def may_control_printer(db: AsyncSession, sender: Sender, printer_id: int) -> bool:

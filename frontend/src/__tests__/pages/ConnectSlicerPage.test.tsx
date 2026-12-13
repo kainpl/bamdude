@@ -85,7 +85,11 @@ describe('ConnectSlicerPage', () => {
     expect(screen.getByText('VPN').tagName).toBe('STRONG');
     expect(await screen.findByTestId('slicer-access-code')).toBeInTheDocument();
 
-    expect(screen.getByText('Files you send are queued for P1S one.')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Files you send are queued for P1S one. When it is offline or does not fit a file, the file goes to the least busy of your printers that fits it; with none, it stays in the File Manager.',
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText('Files you send are saved to the File Manager.')).toBeInTheDocument();
     expect(
       screen.getByText('Files you send go to the Auto Queue, which picks one of your printers by model and filaments.'),
