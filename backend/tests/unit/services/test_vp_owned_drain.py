@@ -326,7 +326,9 @@ async def test_late_camera_acquisition_is_owned_and_failed_ack_refuses(tmp_path,
 
     inst = instance(tmp_path)
     inst.target_printer_id = 1
-    inst._printer_manager = SimpleNamespace(get_client=lambda _: SimpleNamespace(ip_address="127.0.0.1", model="A1"))
+    # A synthetic code: the camera bridge is leased only with the printer's own (N37).
+    client = SimpleNamespace(ip_address="127.0.0.1", model="A1", access_code="12345678")
+    inst._printer_manager = SimpleNamespace(get_client=lambda _: client)
     runtime = object.__new__(camera_runtime.WorkerCameraRuntime)
     entered, release = asyncio.Event(), asyncio.Event()
 

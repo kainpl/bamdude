@@ -104,6 +104,8 @@ ADMIN_SETTING_FIELDS = frozenset(
         "virtual_printer_access_code",
         "virtual_printer_mode",
         "virtual_printer_archive_name_source",
+        # Shown to every person on the Connect slicer page (N37).
+        "virtual_printer_connect_instructions",
         "docker_compose_dir",
         "external_url",
         "zigbee_enabled",

@@ -295,7 +295,7 @@ describe('Layout', () => {
 
       await waitFor(() => expect(footerButtons()).toEqual(expect.arrayContaining([
         'Sensors', 'Smart Switches', 'Install app', 'View on GitHub', 'Documentation',
-        'Keyboard shortcuts (?)', 'Change Password', 'Logout',
+        'Keyboard shortcuts (?)', 'Account', 'Logout',
       ])));
     });
   });

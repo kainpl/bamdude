@@ -282,8 +282,12 @@ class WorkerCameraRuntime:
         listen_port: int,
         target_host: str,
         target_port: int,
+        bridge: dict | None = None,
     ) -> str:
-        """Delegate Virtual Printer's byte-for-byte camera endpoint to the worker."""
+        """Delegate a Virtual Printer's camera endpoint to the worker.
+
+        Byte-for-byte without ``bridge`` (proxy mode); a camera bridge with it (N37).
+        """
 
         uuid.UUID(identity)
         return await self.supervisor.start_raw_proxy(
@@ -292,7 +296,11 @@ class WorkerCameraRuntime:
             listen_port=listen_port,
             target_host=target_host,
             target_port=target_port,
+            bridge=bridge,
         )
+
+    async def update_camera_codes(self, lease_id: str, *, codes: list, printer_code: str) -> bool:
+        return await self.supervisor.update_camera_codes(lease_id, codes=codes, printer_code=printer_code)
 
     async def stop_raw_proxy(self, lease_id: str) -> None:
         await self.supervisor.stop_raw_proxy(lease_id)

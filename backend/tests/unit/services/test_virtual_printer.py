@@ -78,7 +78,9 @@ def publishing_into(mock_db, *, max_position=None):
     if max_position is not None:
         mock_db.scalar = AsyncMock(return_value=max_position)
 
-    async def publish(staged, attach):
+    async def publish(staged, attach, *, source_access=None):
+        # A personal code's sender is asked again inside the publication (N37); these jobs have none.
+        assert source_access is None
         source = SimpleNamespace(
             id=1,
             sha256=staged.receipt.sha256,
@@ -318,7 +320,7 @@ class TestVirtualPrinterInstance:
         with patch.object(instance, "_save_to_library", new_callable=AsyncMock) as mock_save:
             await instance.on_file_received(file_path, "192.168.1.100")
 
-            mock_save.assert_called_once_with(file_path, "192.168.1.100")
+            mock_save.assert_called_once_with(file_path, "192.168.1.100", sender=None)
         # The pending-file marker is cleared in on_file_received's finally once
         # handling completes (V16 leak fix) — it's only live during processing.
         assert "test.3mf" not in instance._pending_files
@@ -332,7 +334,7 @@ class TestVirtualPrinterInstance:
         with patch.object(instance, "_add_to_print_queue", new_callable=AsyncMock) as mock_q:
             await instance.on_file_received(file_path, "192.168.1.100")
 
-            mock_q.assert_called_once_with(file_path, "192.168.1.100")
+            mock_q.assert_called_once_with(file_path, "192.168.1.100", sender=None)
 
     # ========================================================================
     # Tests for upload state-machine finalisation (no stuck PREPARE → "busy")
@@ -632,7 +634,7 @@ class TestVirtualPrinterInstance:
         with patch.object(instance, "_add_to_auto_queue", new_callable=AsyncMock) as mock_q:
             await instance.on_file_received(file_path, "192.168.1.100")
 
-            mock_q.assert_called_once_with(file_path, "192.168.1.100")
+            mock_q.assert_called_once_with(file_path, "192.168.1.100", sender=None)
 
     @pytest.mark.asyncio
     async def test_add_to_auto_queue_creates_auto_queue_item(self, tmp_path):

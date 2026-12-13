@@ -49,7 +49,8 @@ async def prepare_routing(
     ``filament_scope`` — keyword-only, no default (N52 §6.3): the scope of the person a door
     writes for, and the job is refused 403 when one of its channels is outside it — a direct print
     too, in its claim (``queue_batch.claim_printer_for_direct_print``, by its writer). ``None`` is a
-    caller that is no door and says so (a Virtual Printer job, which has no person; the version
+    caller that is no door and says so (a Virtual Printer job sent with the printer's own access
+    code, which has no person -- one sent with a person's own code passes theirs, N37; the version
     wizard, whose jobs keep their author).
 
     Three ways to name those bytes, and they are mutually exclusive:
@@ -128,7 +129,8 @@ async def routing_update(db, item, changes, cache=None, *, snapshot=None, filame
     an edit that changes what the job asks for -- its overrides or its plate (C02) -- and refuses
     403 when a channel is outside it; moving, rescheduling or re-pinning somebody else's job is not
     judged by the editor (the author's scope goes on judging it in the background). ``None``: no
-    person (the Virtual Printer)."""
+    person (the Virtual Printer re-stamping the slicer's late options, which never change what the
+    job asks for)."""
     changes = dict(changes)
     relevant = CHOICE_FIELDS | {"ams_mapping", "use_ams", "queue_id", "plate_id"}
     if not relevant.intersection(changes):

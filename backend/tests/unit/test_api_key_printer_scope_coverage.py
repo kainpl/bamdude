@@ -94,6 +94,7 @@ NOT_A_PRINTER = {
     "can_manage_archives": "an API key's permission flag",
     "backup_archives": "a Git export setting",
     "archive_name_source": "a Virtual Printer setting",
+    "virtual_printer_connect_instructions": "a Virtual Printer setting: the Connect slicer page's text",
     "archive_3mf_retention_days": "an installation setting",
     "archive_3mf_retention_enabled": "an installation setting",
     "runout_archive_spool_enabled": "an installation setting",

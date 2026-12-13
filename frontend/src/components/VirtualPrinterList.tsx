@@ -5,6 +5,8 @@ import { Loader2, Plus, Printer, ExternalLink, AlertTriangle, Info } from 'lucid
 import { multiVirtualPrinterApi } from '../api/client';
 import { Card, CardContent } from './Card';
 import { Button } from './Button';
+import { ConnectSlicerInstructionsCard } from './ConnectSlicerInstructionsCard';
+import { SlicerAccessCodeCard } from './SlicerAccessCodeCard';
 import { SlicerCaCertCard } from './SlicerCaCertCard';
 import { VirtualPrinterCard } from './VirtualPrinterCard';
 import { VirtualPrinterAddDialog } from './VirtualPrinterAddDialog';
@@ -87,6 +89,11 @@ export function VirtualPrinterList() {
           {t('virtualPrinter.list.add')}
         </Button>
       </div>
+
+      {/* The person's own code, which any of them may type instead of a VP's
+          code (N37), and the Connect slicer page with its instructions. */}
+      <SlicerAccessCodeCard />
+      <ConnectSlicerInstructionsCard />
 
       {/* Slicer CA certificate — shared by every VP, imported into the
           slicer's trust store once, by hand or by the downloaded script. */}

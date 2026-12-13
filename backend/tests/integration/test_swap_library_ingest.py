@@ -285,8 +285,13 @@ async def test_same_hash_ingest_and_rename_preserve_fact(committing_client, db_s
     assert response.status_code == 200, response.text
     assert (await fresh(db_session, row.id)).swap_compatible is False, "a display rename re-declares nothing"
     await via_upload(committing_client, "plate.swaps.3mf", plain)
-    await via_vp(tmp_path, test_engine, "plate.swaps.3mf", plain)
     assert await rows_of(db_session, plain) == 1
+    # The virtual printer's own code makes a file of no person, never somebody's own upload (N37,
+    # upstream #1430): the same bytes become a row of their own, which a resend then reuses.
+    vp_row = await via_vp(tmp_path, test_engine, "plate.swaps.3mf", plain)
+    assert vp_row.id != row.id and vp_row.created_by_id is None
+    assert (await via_vp(tmp_path, test_engine, "plate.swaps.3mf", plain)).id == vp_row.id
+    assert await rows_of(db_session, plain) == 2
     assert (await fresh(db_session, row.id)).swap_compatible is False, "a same-hash re-ingest is not a repair"
 
     marked = a_3mf(tmp_path / "src" / "marked.3mf", "marked")

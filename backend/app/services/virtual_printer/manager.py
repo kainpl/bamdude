@@ -36,6 +36,7 @@ from .lifecycle import (
 if TYPE_CHECKING:
     from backend.app.services.print_option_defaults import PrintProfile
     from backend.app.services.printer_manager import PrinterManager
+    from backend.app.services.virtual_printer.user_codes import Sender
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +176,11 @@ _SLICER_OPTIONS_WAIT_TIMEOUT = 5.0
 # wireless slicer, NIC drop+retry) and the scheduler tick interval before
 # dispatch picks the item up.
 _RECENT_QUEUE_ITEM_TTL = 30.0
+
+# How often the camera worker's bridge gets the accepted codes anew while its lease lives (N37):
+# a person who loses the camera, the printer or their code is out within this, a new one is in.
+# Upstream reads them again after 60 s; this keeps every refresh well inside that.
+CAMERA_CODES_REFRESH_SECONDS = 30.0
 
 
 def _get_serial_for_model(model: str, serial_suffix: str) -> str:
@@ -338,6 +344,13 @@ _SERVICE_NAMES = {
 }
 
 
+def _is_routing_refusal(exc) -> bool:
+    """A door's filament refusal (N52, ``filament_intake.ensure_job_allowed``): 403 in the routing shape."""
+    from backend.app.i18n.filament_routing import restate
+
+    return exc.status_code == 403 and restate(exc.detail, "en") is not None
+
+
 class ServicesNotStarted(RuntimeError):
     """Listeners that could not start (an address not assigned yet, a port taken)."""
 
@@ -431,6 +444,7 @@ class VirtualPrinterInstance:
         # ``ended_services`` once the stop is proven, cleared by the next start.
         self._down_services: list[str] = []
         self._camera_task = None
+        self._camera_codes_task: asyncio.Task | None = None
         self._options_seen = set()
         self.missing_options = 0
         self.camera_leases_released = 0
@@ -532,9 +546,100 @@ class VirtualPrinterInstance:
 
     # -- File handling callbacks --
 
-    async def on_file_received(self, file_path: Path, source_ip: str) -> None:
-        """Handle file upload completion from FTP."""
-        logger.info("[VP %s] Received file: %s from %s", self.name, file_path.name, source_ip)
+    # -- Personal access codes (N37, ``user_codes``) --
+
+    async def authenticate_user_code(self, code: str) -> "Sender | None":
+        """Who a personal access code typed into the slicer stands for here, or None to refuse it.
+
+        The FTP and MQTT servers ask it when the code is not this virtual printer's own. Never in
+        proxy mode: the real printer checks that sign-in. A failure refuses and logs only the
+        error's type -- a database error can carry its statement's parameters, the code among them.
+        """
+        if self.is_proxy or not self._session_factory:
+            return None
+        from backend.app.services.virtual_printer import user_codes
+
+        try:
+            async with self._session_factory() as db:
+                return await user_codes.sign_in(db, code, mode=self.mode, target_printer_id=self.target_printer_id)
+        except Exception as exc:
+            logger.warning("[VP %s] Personal code sign-in failed: %s", self.name, type(exc).__name__)
+            return None
+
+    async def user_may_control_target(self, sender: "Sender") -> bool:
+        """Whether a slicer signed in with ``sender``'s code may send commands to the target printer now."""
+        if self.target_printer_id is None or not self._session_factory:
+            return False
+        from backend.app.services.virtual_printer import user_codes
+
+        try:
+            async with self._session_factory() as db:
+                return await user_codes.may_control_printer(db, sender, self.target_printer_id)
+        except Exception as exc:
+            logger.warning(
+                "[VP %s] Command check for user %s failed: %s", self.name, sender.user_id, type(exc).__name__
+            )
+            return False
+
+    async def _sender_holds(self, db, sender: "Sender | None") -> None:
+        """The sender again on the session about to write their upload (``user_codes.current_sender``).
+
+        Raises ``SenderRefused``. Nothing to ask for the virtual printer's own code.
+        """
+        if sender is None:
+            return
+        from backend.app.services.virtual_printer import user_codes
+
+        await user_codes.current_sender(db, sender, mode=self.mode, target_printer_id=self.target_printer_id)
+
+    def _sender_check(self, sender: "Sender | None"):
+        """The publication's ``source_access`` for a personal code's job: the sender, asked again."""
+        if sender is None:
+            return None
+
+        async def check(db, _principal) -> None:
+            await self._sender_holds(db, sender)
+
+        return check
+
+    async def _tell_sender_not_queued(self, sender: "Sender", filename: str, detail: dict) -> None:
+        """Tell the person why their upload was not queued; the file stays in the File Manager.
+
+        A personal code's job is judged by its sender's filament scope (N52) at the door, as a job
+        added on the web is; a refused one is not queued (owner, 2026-12-13). The reason is the
+        routing refusal said in the system's language -- an inbox row is stored text.
+        """
+        from backend.app.i18n import current_language
+        from backend.app.i18n.filament_routing import restate
+        from backend.app.services.notification_service import notification_service
+
+        reason = (restate(detail, current_language()) or detail).get("message") or ""
+        logger.info("[VP %s] %s from user %s not queued: %s", self.name, filename, sender.user_id, detail.get("code"))
+        try:
+            async with self._session_factory() as db:
+                await notification_service.notify_in_app(
+                    db,
+                    "vp_upload_not_queued",
+                    {"filename": filename, "virtual_printer": self.name, "reason": reason},
+                    only_user_id=sender.user_id,
+                )
+        except Exception:
+            logger.exception(
+                "[VP %s] Could not tell user %s that %s was not queued", self.name, sender.user_id, filename
+            )
+
+    async def on_file_received(self, file_path: Path, source_ip: str, sender: "Sender | None" = None) -> None:
+        """Handle file upload completion from FTP.
+
+        ``sender``: the person whose personal access code signed the slicer in (``user_codes``) --
+        the file and the jobs are theirs. None for the virtual printer's own code: a job of no person.
+        """
+        if sender is None:
+            logger.info("[VP %s] Received file: %s from %s", self.name, file_path.name, source_ip)
+        else:
+            logger.info(
+                "[VP %s] Received file: %s from %s (user %s)", self.name, file_path.name, source_ip, sender.user_id
+            )
 
         self._pending_files[file_path.name] = file_path
 
@@ -554,11 +659,11 @@ class VirtualPrinterInstance:
         # silently dropping the file.
         try:
             if self.mode == "print_queue":
-                await self._add_to_print_queue(file_path, source_ip)
+                await self._add_to_print_queue(file_path, source_ip, sender=sender)
             elif self.mode == "auto_queue":
-                await self._add_to_auto_queue(file_path, source_ip)
+                await self._add_to_auto_queue(file_path, source_ip, sender=sender)
             else:
-                await self._save_to_library(file_path, source_ip)
+                await self._save_to_library(file_path, source_ip, sender=sender)
         finally:
             # Drop the pending-file marker here so it's cleared for every mode
             # even if the handler raised partway through — the scattered per-path
@@ -1053,7 +1158,7 @@ class VirtualPrinterInstance:
         if self._mqtt:
             self._mqtt.upload_finished()
 
-    async def _save_to_library(self, file_path: Path, source_ip: str):  # noqa: ARG002
+    async def _save_to_library(self, file_path: Path, source_ip: str, sender: "Sender | None" = None):  # noqa: ARG002
         """Save file to the File Manager library.
 
         Returns the persisted ``LibraryFile`` row (or ``None`` on failure /
@@ -1065,6 +1170,10 @@ class VirtualPrinterInstance:
 
         ``source_ip`` is currently informational only (preserved in the
         argument list so callers don't have to know it became a no-op).
+
+        A personal code's upload (``sender``, N37) is the person's file: they are asked once more on
+        the session that writes it, the row names them as its creator, and it becomes only a file
+        of theirs they may still read. The virtual printer's own code makes a file of no person.
         """
         if not self._session_factory:
             logger.error("Cannot save to library: no database session factory configured")
@@ -1094,7 +1203,8 @@ class VirtualPrinterInstance:
                 skip_objects_supported_from_metadata,
                 sync_system_tags,
             )
-            from backend.app.services.library_ingest import LibraryReadAccess, find_reusable_row
+            from backend.app.services.library_ingest import find_reusable_row
+            from backend.app.services.virtual_printer import user_codes
 
             async with self._session_factory() as db_session:
                 filename = file_path.name
@@ -1159,20 +1269,43 @@ class VirtualPrinterInstance:
                     source_type=detected_source_type,
                 )
                 swap_compatibility.declare_ingest(library_file, declared_swap, origin="classifier")
-                # The slicer sends the same plate again more often than any
-                # other path — "Send to printer", tweak nothing, send again.
-                # ``find_reusable_row`` is the one place that decides.
-                reusable = await find_reusable_row(db_session, content_hash=file_hash, access=LibraryReadAccess("all"))
-                if reusable is not None and reusable[1]:
-                    # ⚠️ Clean up exactly what the success path below cleans up:
-                    # the copy written into the library dir, and the staged
-                    # upload. Otherwise every resend leaves two orphans.
+
+                def drop_arrival() -> None:
+                    # ⚠️ Everything this arrival wrote that no row will hold: the copy in the
+                    # library dir, its thumbnail, and the staged upload. Otherwise every resend
+                    # leaves three orphans.
                     dest_path.unlink(missing_ok=True)
+                    if thumbnail_path:
+                        from backend.app.api.routes.library import to_absolute_path
+
+                        thumbnail_file = to_absolute_path(thumbnail_path)
+                        if thumbnail_file is not None:
+                            thumbnail_file.unlink(missing_ok=True)
                     try:
                         file_path.unlink()
                     except OSError:
                         pass
                     self._pending_files.pop(file_path.name, None)
+
+                # A personal code's upload: the sender once more, first on this session (the
+                # account guard is its first lock), before anything is written.
+                try:
+                    await self._sender_holds(db_session, sender)
+                except user_codes.SenderRefused as refused:
+                    drop_arrival()
+                    logger.warning("[VP %s] %s not stored: %s", self.name, filename, refused)
+                    return None
+                if sender is not None:
+                    library_file.created_by_id = sender.user_id
+                # The slicer sends the same plate again more often than any
+                # other path — "Send to printer", tweak nothing, send again.
+                # ``find_reusable_row`` is the one place that decides; it sees only
+                # the files of the same owner (``user_codes.OwnFiles``).
+                reusable = await find_reusable_row(
+                    db_session, content_hash=file_hash, access=await user_codes.reuse_access(db_session, sender)
+                )
+                if reusable is not None and reusable[1]:
+                    drop_arrival()
                     logger.info(
                         "[VP %s] %s is already in the library as %r (id=%s) — using that row",
                         self.name,
@@ -1279,7 +1412,7 @@ class VirtualPrinterInstance:
             return json.dumps(raw)
         return None
 
-    async def _add_to_print_queue(self, file_path: Path, source_ip: str) -> None:
+    async def _add_to_print_queue(self, file_path: Path, source_ip: str, sender: "Sender | None" = None) -> None:
         """Save file to library and add to a per-printer queue.
 
         Audit-2 redesign (0.4.2): the file lands in the library FIRST
@@ -1288,6 +1421,10 @@ class VirtualPrinterInstance:
         ``_run_print_library_file`` path creates the archive at print-start
         with ``status='printing'`` — we no longer pre-create a synthetic
         ``status='archived'`` placeholder.
+
+        A personal code's job (``sender``, N37) is its sender's: it goes only to a printer they
+        reach (N62), asks only filaments they may print (N52 -- else it is not queued and they are
+        told why, the file stays), and the sender is asked once more where the rows are written.
         """
         if not self._session_factory:
             logger.error("Cannot add to print queue: no database session factory configured")
@@ -1319,11 +1456,16 @@ class VirtualPrinterInstance:
         # don't pay the wait tax.
         slicer_opts = await self._take_slicer_options(file_path.name)
 
+        from fastapi import HTTPException
+
+        from backend.app.services.virtual_printer import user_codes
+
+        library_file = None
         try:
             # Step 1: save to library (handles file copy + metadata extraction
             # + cleanup of source temp + WS broadcast). Returns the persisted
             # ``LibraryFile`` row or None on failure.
-            library_file = await self._save_to_library(file_path, source_ip)
+            library_file = await self._save_to_library(file_path, source_ip, sender=sender)
             if not library_file:
                 logger.error("[VP %s] Failed to save to library: %s", self.name, file_path.name)
                 return
@@ -1348,7 +1490,13 @@ class VirtualPrinterInstance:
                 sliced_nozzle = library_file.file_metadata.get("nozzle_diameter")
 
             async with self._session_factory() as db:
-                queue = await self._find_best_queue(db, sliced_model, sliced_nozzle)
+                # A personal code's job goes only to a printer its sender reaches (N62).
+                scope = None
+                if sender is not None:
+                    from backend.app.core import printer_scope
+
+                    scope = await printer_scope.author_scope(db, sender.user_id)
+                queue = await self._find_best_queue(db, sliced_model, sliced_nozzle, scope=scope)
                 if not queue:
                     # File already in library; just no auto-queue placement.
                     # Operator can pick it up from the File Manager and queue
@@ -1480,6 +1628,14 @@ class VirtualPrinterInstance:
                 from backend.app.services.filament_requirements import PrintRequirementsCache
 
                 async with self._session_factory() as db:
+                    # The sender's filaments (N52 §6.3): a personal code's job is judged as a
+                    # job its person added on the web; the virtual printer's own code has no
+                    # person to judge by.
+                    filament_scope = None
+                    if sender is not None:
+                        from backend.app.core.filament_scope import author_filament_scope
+
+                        filament_scope = await author_filament_scope(db, sender.user_id)
                     # §5 step 4 — the routing, and with it the resolved plate, come
                     # out of the CAPTURED bytes. A plate the file does not have is
                     # refused here, with the copy still in hand and nothing
@@ -1502,8 +1658,7 @@ class VirtualPrinterInstance:
                             },
                             cache=cache,
                             staged=staged,
-                            # No person (N52 §6.3): a Virtual Printer job has no author.
-                            filament_scope=None,
+                            filament_scope=filament_scope,
                         )
                         for plate in plate_ids
                     ]
@@ -1563,17 +1718,16 @@ class VirtualPrinterInstance:
                             )
                             or 0
                         )
-                        # ⚠️ No ``created_by_id`` here, and that is the answer rather
-                        # than a gap. A VirtualPrinter carries no owner, and the obvious
-                        # substitute is wrong rather than incomplete: one admin
-                        # typically configures the VP while everyone slices through it,
-                        # so crediting these to that admin would make the "added by"
-                        # column lie and drop other people's jobs into their queue.
-                        # Every other path that builds a queue item DOES set it —
-                        # ``queue:read_own`` filters on it — so a missing value here has
-                        # to stay a deliberate, documented one.
+                        # ⚠️ ``created_by_id`` is the sender of a personal code (N37), and
+                        # NULL for the virtual printer's own code -- deliberately. A
+                        # VirtualPrinter carries no owner, and the obvious substitute is
+                        # wrong rather than incomplete: one admin typically configures the
+                        # VP while everyone slices through it, so crediting these to that
+                        # admin would make the "added by" column lie and drop other people's
+                        # jobs into their queue. ``queue:read_own`` filters on it.
                         for offset, (routing, plate_id) in enumerate(routed_plates, start=1):
                             queue_item = PrintQueueItem(
+                                created_by_id=sender.user_id if sender is not None else None,
                                 queue_source_id=source.id,
                                 source_snapshot=queue_sources.snapshot_for(staged.receipt, source),
                                 queue_id=queue_id,
@@ -1617,8 +1771,9 @@ class VirtualPrinterInstance:
                         await update_queue_counters(db, queue_id)
 
                 # The rows and the blob's own row are committed together, after the
-                # file is in its final place (§5 step 6).
-                await publish_staged(staged, attach)
+                # file is in its final place (§5 step 6). A personal code's sender is
+                # asked once more inside that transaction, before its first lock.
+                await publish_staged(staged, attach, source_access=self._sender_check(sender))
             except BaseException:
                 # Bytes captured for an upload that is not going to be queued are
                 # handed straight back rather than left for the grace window.
@@ -1661,6 +1816,13 @@ class VirtualPrinterInstance:
                     queue_item_ids,
                     library_file.id,
                 )
+        except user_codes.SenderRefused as refused:
+            logger.warning("[VP %s] %s not queued: %s", self.name, file_path.name, refused)
+        except HTTPException as exc:
+            if sender is not None and library_file is not None and _is_routing_refusal(exc):
+                await self._tell_sender_not_queued(sender, library_file.filename, exc.detail)
+            else:
+                logger.exception("[VP %s] Error adding to print queue: %s", self.name, exc)
         except Exception as e:
             logger.exception("[VP %s] Error adding to print queue: %s", self.name, e)
 
@@ -1710,7 +1872,7 @@ class VirtualPrinterInstance:
         print_options = options.get("print_options")
         return print_options if isinstance(print_options, dict) else None
 
-    async def _add_to_auto_queue(self, file_path: Path, source_ip: str) -> None:
+    async def _add_to_auto_queue(self, file_path: Path, source_ip: str, sender: "Sender | None" = None) -> None:
         """Save file to library and drop it into the global auto-queue layer.
 
         Audit-2 redesign (0.4.2): mirrors ``_add_to_print_queue`` — file
@@ -1722,6 +1884,11 @@ class VirtualPrinterInstance:
         printer matches model + filaments + colors. ``target_printer_id``
         on the VP config is intentionally ignored in this mode (use
         ``print_queue`` mode for specific-printer routing).
+
+        A personal code's job (``sender``, N37) is its sender's: its filaments are judged by their
+        scope at the door (N52 -- else it is not queued and they are told why, the file stays), the
+        distributor places it only on a printer they reach (N62, by ``created_by_id``), and the
+        sender is asked once more where the row is written.
         """
         if not self._session_factory:
             logger.error("Cannot add to auto-queue: no database session factory configured")
@@ -1740,10 +1907,15 @@ class VirtualPrinterInstance:
         # print lost every option picked in the slicer's Send dialog.
         slicer_opts = await self._take_slicer_options(file_path.name)
 
+        from fastapi import HTTPException
+
+        from backend.app.services.virtual_printer import user_codes
+
+        library_file = None
         try:
             # Step 1: save to library. Returns the persisted LibraryFile or
             # None on failure (handles file copy + metadata + cleanup).
-            library_file = await self._save_to_library(file_path, source_ip)
+            library_file = await self._save_to_library(file_path, source_ip, sender=sender)
             if not library_file:
                 logger.error("[VP %s] Failed to save to library: %s", self.name, file_path.name)
                 return
@@ -1786,6 +1958,16 @@ class VirtualPrinterInstance:
                     sliced_model = library_file.file_metadata.get("sliced_for_model")
 
                 async with self._session_factory() as db:
+                    # The sender's filaments (N52 §6.3), judged before anything is published,
+                    # as ``auto_queue_add`` judges a job added on the web.
+                    if sender is not None:
+                        from backend.app.core.filament_scope import author_filament_scope
+                        from backend.app.services.filament_intake import ensure_job_allowed
+                        from backend.app.services.filament_policy import choices_policy
+
+                        ensure_job_allowed(
+                            await author_filament_scope(db, sender.user_id), strict_requirements, choices_policy({})
+                        )
                     # Precedence per flag: slicer value -> system fallback row for
                     # the TARGET MODEL -> column default — the same ladder as
                     # ``_add_to_print_queue``, resolved before a printer exists.
@@ -1834,6 +2016,8 @@ class VirtualPrinterInstance:
                         )
                     )
                     item = AutoQueueItem(
+                        # The sender of a personal code (N37); NULL for the virtual printer's own.
+                        created_by_id=sender.user_id if sender is not None else None,
                         queue_source_id=source.id,
                         source_snapshot=queue_sources.snapshot_for(staged.receipt, source),
                         library_file_id=library_file.id,
@@ -1866,8 +2050,9 @@ class VirtualPrinterInstance:
                     created_ids.append(item.id)
 
                 # The row and the blob's own row are committed together, after the
-                # file is in its final place (§5 step 6).
-                await publish_staged(staged, attach)
+                # file is in its final place (§5 step 6). A personal code's sender is
+                # asked once more inside that transaction, before its first lock.
+                await publish_staged(staged, attach, source_access=self._sender_check(sender))
             except BaseException:
                 # ⚠️ ONE handler over everything between the copy and the
                 # publication — the requirements read, the options session, the
@@ -1902,6 +2087,13 @@ class VirtualPrinterInstance:
                 required_types_json,
                 bool(filament_overrides_json),
             )
+        except user_codes.SenderRefused as refused:
+            logger.warning("[VP %s] %s not queued: %s", self.name, file_path.name, refused)
+        except HTTPException as exc:
+            if sender is not None and library_file is not None and _is_routing_refusal(exc):
+                await self._tell_sender_not_queued(sender, library_file.filename, exc.detail)
+            else:
+                logger.exception("[VP %s] Error adding to auto-queue: %s", self.name, exc)
         except Exception as e:
             logger.exception("[VP %s] Error adding to auto-queue: %s", self.name, e)
 
@@ -1983,8 +2175,13 @@ class VirtualPrinterInstance:
                     return indices
         return [None]
 
-    async def _find_best_queue(self, db, sliced_model: str | None, sliced_nozzle: float | str | None = None):
+    async def _find_best_queue(
+        self, db, sliced_model: str | None, sliced_nozzle: float | str | None = None, *, scope=None
+    ):
         """Find the best printer queue for this job.
+
+        ``scope``: the printers a personal code's sender reaches (``core/printer_scope``); a printer
+        outside it is never chosen, the target included. None -- every printer.
 
         If target_printer_id is set, online, and model-compatible → use it.
         Otherwise, find the least busy online exact printer, then a compatible
@@ -2001,6 +2198,7 @@ class VirtualPrinterInstance:
         from sqlalchemy import select as sa_select
         from sqlalchemy.sql import func as sa_func
 
+        from backend.app.core import printer_scope
         from backend.app.models.archive import PrintArchive
         from backend.app.models.library import LibraryFile
         from backend.app.models.print_queue import PrintQueueItem
@@ -2030,7 +2228,7 @@ class VirtualPrinterInstance:
         # If explicit target is set and printer is online, use it directly
         if self.target_printer_id:
             state = printer_manager.get_status(self.target_printer_id)
-            if state and state.connected:
+            if state and state.connected and printer_scope.allows(scope, self.target_printer_id):
                 result = await db.execute(
                     sa_select(PrinterQueue, Printer.model)
                     .join(Printer, Printer.id == PrinterQueue.printer_id)
@@ -2072,6 +2270,8 @@ class VirtualPrinterInstance:
         # Filter to online and calculate total queue time
         candidates: list[tuple[int, int, PrinterQueue]] = []
         for queue, physical_model in matching_queues:
+            if not printer_scope.allows(scope, queue.printer_id):
+                continue
             state = printer_manager.get_status(queue.printer_id)
             if not state or not state.connected:
                 continue
@@ -2233,6 +2433,7 @@ class VirtualPrinterInstance:
             on_upload_end=self.on_upload_end,
             passive_port_min=passive_port_min,
             passive_port_max=passive_port_max,
+            authenticate_user=self.authenticate_user_code,
         )
         self._tasks.append(
             asyncio.create_task(
@@ -2255,6 +2456,8 @@ class VirtualPrinterInstance:
             nozzle_diameter=self.nozzle_diameter,
             nozzle_flow=self.nozzle_flow,
             has_target=self.target_printer_id is not None,
+            authenticate_user=self.authenticate_user_code,
+            authorize_control=self.user_may_control_target,
         )
         self._tasks.append(
             asyncio.create_task(
@@ -2367,6 +2570,69 @@ class VirtualPrinterInstance:
         if self._mqtt_bridge:
             await self._mqtt_bridge.start()
 
+    def _target_access_code(self) -> str | None:
+        """The target printer's own access code, which its camera checks."""
+        if self._printer_manager is None or self.target_printer_id is None:
+            return None
+        client = self._printer_manager.get_client(self.target_printer_id)
+        code = getattr(client, "access_code", None) if client is not None else None
+        return code if isinstance(code, str) and code else None
+
+    async def _camera_accepted_codes(self, printer_code: str) -> list[list] | None:
+        """The codes the camera bridge accepts, as the worker takes them: ``[code, user id or None]``.
+
+        The VP's own, the target printer's own, and the personal codes of the people who may
+        watch the target printer now (``user_codes.camera_codes``). None once admission is
+        closed; a failed lookup leaves the shared codes.
+        """
+        accepted: list[list] = [[self.access_code, None]] if self.access_code else []
+        if printer_code != self.access_code:
+            accepted.append([printer_code, None])
+        if self._session_factory is None or self.target_printer_id is None:
+            return accepted
+        from backend.app.services.virtual_printer import user_codes
+
+        try:
+            with self.activities.business():
+                async with self._session_factory() as db:
+                    personal = await user_codes.camera_codes(db, self.target_printer_id)
+        except AdmissionClosed:
+            return None
+        except Exception as exc:  # noqa: BLE001 -- a lookup error leaves only the shared codes
+            logger.error("[VP %s] Personal camera code lookup failed: %s", self.name, type(exc).__name__)
+            return accepted
+        return accepted + [[code, user_id] for code, user_id in personal]
+
+    def _ensure_camera_codes_refresh(self) -> None:
+        if self._camera_codes_task is None or self._camera_codes_task.done():
+            self._camera_codes_task = asyncio.create_task(
+                self._refresh_camera_codes(), name=f"vp_{self.id}_camera_codes"
+            )
+
+    async def _refresh_camera_codes(self) -> None:
+        """Give the worker's camera bridge its accepted codes again while its lease lives.
+
+        The worker cannot ask the database, so this is how a renewed code, a disabled person or
+        a lost permission reaches it. A failed round is tried again at the next; a new worker
+        generation is leased anew by ``reconcile_camera_proxy``.
+        """
+        from backend.app.services.camera_runtime import WorkerCameraRuntime, get_camera_runtime
+
+        while not self.activities.closed:
+            await asyncio.sleep(CAMERA_CODES_REFRESH_SECONDS)
+            lease = self._worker_camera_lease
+            runtime = get_camera_runtime()
+            printer_code = self._target_access_code()
+            if lease is None or printer_code is None or not isinstance(runtime, WorkerCameraRuntime):
+                continue
+            codes = await self._camera_accepted_codes(printer_code)
+            if codes is None or lease != self._worker_camera_lease:
+                continue
+            try:
+                await runtime.update_camera_codes(lease, codes=codes, printer_code=printer_code)
+            except Exception as exc:  # noqa: BLE001 -- the next round tries again
+                logger.warning("[VP %s] Camera codes not refreshed: %s", self.name, type(exc).__name__)
+
     async def reconcile_camera_proxy(self):
         if self.activities.closed:
             return
@@ -2398,6 +2664,15 @@ class VirtualPrinterInstance:
             return
         camera_port = get_camera_port(target_model)
         self._worker_camera_lease = None  # old generation's lease is not reusable
+        # The bridge signs the slicer in with the printer's own code, so the camera works with
+        # the VP's code and personal codes too (N37, upstream 3711fa42a).
+        printer_code = self._target_access_code()
+        if printer_code is None:
+            logger.warning("[VP %s] Camera: the target printer's access code is not known", self.name)
+            return
+        codes = await self._camera_accepted_codes(printer_code)
+        if codes is None:
+            return
         try:
             self._worker_camera_lease = await runtime.start_raw_proxy(
                 identity=str(uuid.uuid5(uuid.NAMESPACE_URL, f"bamdude:printer:{self.target_printer_id}:builtin")),
@@ -2405,11 +2680,20 @@ class VirtualPrinterInstance:
                 listen_port=camera_port,
                 target_host=target_ip,
                 target_port=camera_port,
+                bridge={
+                    "protocol": "rtsp" if camera_port == 322 else "chamber",
+                    "cert_path": str(self.cert_path),
+                    "key_path": str(self.key_path),
+                    "printer_code": printer_code,
+                    "codes": codes,
+                },
             )
             if self.activities.closed:
                 await runtime.stop_raw_proxy(self._worker_camera_lease)
                 self._worker_camera_lease = None
                 self.camera_leases_released += 1
+            else:
+                self._ensure_camera_codes_refresh()
         except Exception as exc:
             if self.activities.closing:
                 raise
@@ -2434,6 +2718,9 @@ class VirtualPrinterInstance:
         if self._camera_task is not None:
             await cleanup.run(self._camera_task)
         timers = self._finish_tasks | ({self._finish_release_task} if self._finish_release_task is not None else set())
+        if self._camera_codes_task is not None:
+            timers.add(self._camera_codes_task)
+            self._camera_codes_task = None
         for task in timers:
             task.cancel()
         await asyncio.gather(*timers, return_exceptions=True)

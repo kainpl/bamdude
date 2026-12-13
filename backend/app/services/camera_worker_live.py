@@ -46,22 +46,128 @@ class RawCameraLease:
     lease_id: str
 
 
+# A camera bridge's accepted codes travel as ``[code, user id or null]`` pairs inside one
+# control frame (64 KiB): 2000 of them stay well under it.
+MAX_CAMERA_CODES = 2000
+_MAX_CODE_LENGTH = 32  # the chamber image sign-in's code field
+_MAX_PATH_LENGTH = 4096
+
+
+def _valid_code(value: object) -> str:
+    if (
+        not isinstance(value, str)
+        or not 0 < len(value) <= _MAX_CODE_LENGTH
+        or any(not 0x21 <= ord(c) <= 0x7E for c in value)
+    ):
+        raise ValueError("camera code is invalid")
+    return value
+
+
+def _accepted_codes(value: object) -> tuple[tuple[str, int | None], ...]:
+    if not isinstance(value, list) or len(value) > MAX_CAMERA_CODES:
+        raise ValueError("camera codes are invalid")
+    codes = []
+    for item in value:
+        if not isinstance(item, list) or len(item) != 2:
+            raise ValueError("camera code entry is invalid")
+        code, user_id = item
+        if user_id is not None and (not isinstance(user_id, int) or isinstance(user_id, bool) or user_id < 1):
+            raise ValueError("camera code owner is invalid")
+        codes.append((_valid_code(code), user_id))
+    return tuple(codes)
+
+
+@dataclass(frozen=True, kw_only=True)
+class CameraBridgeSpec:
+    """What a Virtual Printer's camera bridge needs besides its listener (N37).
+
+    ``codes`` are the codes the slicer may sign in with, each with its person (None for the
+    virtual printer's and the printer's own); ``printer_code`` is what the printer is signed in
+    with. Neither is ever in a repr or a log.
+    """
+
+    protocol: str
+    cert_path: str
+    key_path: str
+    printer_code: str = field(repr=False)
+    codes: tuple[tuple[str, int | None], ...] = field(repr=False)
+
+    @classmethod
+    def from_payload(cls, payload: object) -> CameraBridgeSpec:
+        if not isinstance(payload, dict) or set(payload) != {
+            "protocol",
+            "cert_path",
+            "key_path",
+            "printer_code",
+            "codes",
+        }:
+            raise CameraWorkerProtocolError("camera bridge has an invalid schema")
+        try:
+            return cls(
+                protocol=payload["protocol"],
+                cert_path=payload["cert_path"],
+                key_path=payload["key_path"],
+                printer_code=_valid_code(payload["printer_code"]),
+                codes=_accepted_codes(payload["codes"]),
+            )
+        except (TypeError, ValueError) as exc:
+            raise CameraWorkerProtocolError("camera bridge is invalid") from exc
+
+    def __post_init__(self) -> None:
+        if self.protocol not in ("rtsp", "chamber"):
+            raise ValueError("camera bridge protocol is invalid")
+        for value in (self.cert_path, self.key_path):
+            if not isinstance(value, str) or not 0 < len(value) <= _MAX_PATH_LENGTH or "\x00" in value:
+                raise ValueError("camera bridge path is invalid")
+
+
+@dataclass(frozen=True, kw_only=True)
+class CameraCodesUpdate:
+    """New accepted codes for a running camera bridge, sent at least once a minute (N37)."""
+
+    lease_id: str
+    printer_code: str = field(repr=False)
+    codes: tuple[tuple[str, int | None], ...] = field(repr=False)
+
+    @classmethod
+    def from_payload(cls, payload: dict) -> CameraCodesUpdate:
+        if set(payload) != {"lease_id", "printer_code", "codes"}:
+            raise CameraWorkerProtocolError("camera codes have an invalid schema")
+        try:
+            uuid.UUID(payload["lease_id"])
+            return cls(
+                lease_id=payload["lease_id"],
+                printer_code=_valid_code(payload["printer_code"]),
+                codes=_accepted_codes(payload["codes"]),
+            )
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise CameraWorkerProtocolError("camera codes are invalid") from exc
+
+
 @dataclass(frozen=True, kw_only=True)
 class RawProxyCommand:
-    """Validated transparent TCP lease for a Virtual Printer camera endpoint."""
+    """Validated worker lease for a Virtual Printer camera endpoint.
+
+    Without ``bridge`` the listener passes bytes through (proxy mode: the printer checks the
+    slicer's code itself); with it, the listener is a camera bridge that signs the slicer in
+    with the printer's code (``virtual_printer.camera_bridge``).
+    """
 
     identity: str
     bind_address: str
     listen_port: int
     target_host: str = field(repr=False)
     target_port: int
+    bridge: CameraBridgeSpec | None = None
 
     @classmethod
     def from_payload(cls, payload: dict) -> RawProxyCommand:
-        if set(payload) != {"identity", "bind_address", "listen_port", "target_host", "target_port"}:
+        base = {"identity", "bind_address", "listen_port", "target_host", "target_port"}
+        if set(payload) not in (base, base | {"bridge"}):
             raise CameraWorkerProtocolError("raw proxy has an invalid schema")
+        bridge = CameraBridgeSpec.from_payload(payload["bridge"]) if "bridge" in payload else None
         try:
-            return cls(**payload)
+            return cls(**{key: payload[key] for key in base}, bridge=bridge)
         except (TypeError, ValueError) as exc:
             raise CameraWorkerProtocolError("raw proxy is invalid") from exc
 

@@ -11,27 +11,25 @@ import logging
 import socket
 import ssl
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .lifecycle import TLS_CLOSE_GRACE, TLS_HANDSHAKE_TIMEOUT, Activities, AdmissionClosed, Connections, close_writer
+from .sign_in_limit import MAX_ATTEMPTS, SIGN_IN_LIMIT, WINDOW_SECONDS, SignInLimiter
 
 if TYPE_CHECKING:
     from backend.app.services.virtual_printer.mqtt_bridge import MQTTBridge
+    from backend.app.services.virtual_printer.user_codes import Sender
 
 logger = logging.getLogger(__name__)
 
 # Default MQTT port for Bambu printers (MQTT over TLS)
 MQTT_PORT = 8883
 
-# Per-IP brute-force guard on the slicer-facing MQTT auth (upstream Bambuddy
-# v0.2.4.5). The 8-char access code is reachable by anyone who can hit the VP's
-# bind IP (LAN / Tailscale / tunnel); without a limit it is brute-forceable.
-# Sliding window, auto-recovers, cleared on a successful auth. Module-level so
-# ops can tune them.
-_AUTH_RATE_LIMIT_MAX_ATTEMPTS = 5
-_AUTH_RATE_LIMIT_WINDOW_SECONDS = 60.0
+# The per-IP brute-force guard on the slicer-facing sign-in (upstream Bambuddy v0.2.4.5) is
+# ``sign_in_limit.SIGN_IN_LIMIT``: one count for the FTP and MQTT servers of every virtual printer,
+# as personal access codes work on each of them (upstream #1430).
 
 # Cap on the sequence_id → client_id map used to route a bridge-forwarded
 # response back to only the slicer that issued the request (upstream Bambuddy
@@ -113,6 +111,9 @@ class SimpleMQTTServer:
         nozzle_flow: str = "standard",
         has_target: bool = False,
         activities: Activities | None = None,
+        authenticate_user: "Callable[[str], Awaitable[Sender | None]] | None" = None,
+        authorize_control: "Callable[[Sender], Awaitable[bool]] | None" = None,
+        limiter: SignInLimiter | None = None,
     ):
         self.activities = activities or Activities()
         self.connections = Connections()
@@ -120,6 +121,14 @@ class SimpleMQTTServer:
         self._stop_task = None
         self.serial = serial
         self.access_code = access_code
+        # A personal access code (``user_codes``): who it stands for, or None.
+        self.authenticate_user = authenticate_user
+        # Whether that person may send commands to the target printer now. The bridge forwards a
+        # slicer's commands (stop, pause, G-code, AMS) to the real printer; a personal code alone
+        # only lets someone send files.
+        self.authorize_control = authorize_control
+        # Who each connection signed in as, for those that used a personal code (by its writer).
+        self._connection_users: dict[asyncio.StreamWriter, Sender] = {}
         self.model = model
         self.cert_path = cert_path
         self.key_path = key_path
@@ -135,9 +144,8 @@ class SimpleMQTTServer:
         self._running = False
         self._server = None
         self._clients: dict[str, asyncio.StreamWriter] = {}
-        # Per-IP failed-CONNECT timestamps (monotonic) for the brute-force guard.
-        # Pruned to the sliding window on each check so the dict stays bounded.
-        self._auth_failures: dict[str, list[float]] = {}
+        # Sign-in attempts per IP for the brute-force guard, shared by every VP (``sign_in_limit``).
+        self._limiter = limiter or SIGN_IN_LIMIT
         # sequence_id → originating client_id, so a bridge-forwarded response is
         # routed only to the slicer that asked (not fanned out to every slicer).
         # FIFO-evicted at _PENDING_REQUEST_MAX_ENTRIES.
@@ -464,22 +472,23 @@ class SimpleMQTTServer:
                 # Handle packet types
                 if packet_type == 1:  # CONNECT
                     source_ip = addr[0] if addr else "unknown"
-                    if self._is_auth_rate_limited(source_ip):
+                    # Counted before the code is checked, so connections in parallel cannot all
+                    # pass the limit first; a sign-in that succeeds takes back only its own attempt.
+                    if not self._limiter.admit(source_ip):
                         logger.warning(
                             "%sMQTT auth rate-limited from %s (>=%d failures in %ds)",
                             self._log_prefix,
                             source_ip,
-                            _AUTH_RATE_LIMIT_MAX_ATTEMPTS,
-                            int(_AUTH_RATE_LIMIT_WINDOW_SECONDS),
+                            MAX_ATTEMPTS,
+                            int(WINDOW_SECONDS),
                         )
                         writer.write(bytes([0x20, 0x02, 0x00, 0x05]))  # Not authorized
                         await writer.drain()
                         break
                     authenticated, keep_alive = await self._handle_connect(payload, writer)
                     if not authenticated:
-                        self._record_auth_failure(source_ip)
                         break
-                    self._clear_auth_failures(source_ip)
+                    self._limiter.release(source_ip)
                     # Drop the application-level read timeout; rely on
                     # SO_KEEPALIVE below for dead-connection detection. Real
                     # Bambu firmware does the same — accept any negotiated
@@ -562,6 +571,7 @@ class SimpleMQTTServer:
             logger.debug("MQTT client disconnected: %s", client_id)
             self._clients.pop(client_id, None)
             self._client_serials.pop(client_id, None)
+            self._connection_users.pop(writer, None)
             try:
                 writer.close()
                 await close_writer(writer)
@@ -587,22 +597,6 @@ class SimpleMQTTServer:
                 return None
 
         return None
-
-    def _is_auth_rate_limited(self, source_ip: str) -> bool:
-        """Return True if ``source_ip`` has hit the per-IP failure cap.
-
-        Prunes timestamps older than the window so ``_auth_failures`` can't grow
-        unbounded. Uses ``time.monotonic()`` so a wall-clock jump can't extend
-        or shorten the window.
-        """
-        now = time.monotonic()
-        window_start = now - _AUTH_RATE_LIMIT_WINDOW_SECONDS
-        recent = [t for t in self._auth_failures.get(source_ip, []) if t >= window_start]
-        if recent:
-            self._auth_failures[source_ip] = recent
-        else:
-            self._auth_failures.pop(source_ip, None)
-        return len(recent) >= _AUTH_RATE_LIMIT_MAX_ATTEMPTS
 
     def _record_pending_request(self, data: dict, client_id: str) -> None:
         """Stash sequence_id → client_id for any nested block carrying a seq id.
@@ -642,14 +636,6 @@ class SimpleMQTTServer:
                 if seq is not None:
                     return self._pending_requests.pop(str(seq), None)
         return None
-
-    def _record_auth_failure(self, source_ip: str) -> None:
-        """Append a timestamp for ``source_ip``'s failed auth attempt."""
-        self._auth_failures.setdefault(source_ip, []).append(time.monotonic())
-
-    def _clear_auth_failures(self, source_ip: str) -> None:
-        """Reset ``source_ip``'s failure history after a successful auth."""
-        self._auth_failures.pop(source_ip, None)
 
     async def _handle_connect(self, payload: bytes, writer: asyncio.StreamWriter) -> tuple[bool, int]:
         """Handle MQTT CONNECT packet.
@@ -695,11 +681,23 @@ class SimpleMQTTServer:
 
             # Authenticate. ``hmac.compare_digest`` is constant-time so the auth
             # check can't leak the access code via response timing.
-            if username == "bblp" and hmac.compare_digest(password, self.access_code):
+            authenticated = username == "bblp" and hmac.compare_digest(password, self.access_code)
+            sender = None
+            if not authenticated and username == "bblp" and self.authenticate_user is not None:
+                # A personal access code (``user_codes``): the same sign-in, and the commands this
+                # connection sends are that person's.
+                sender = await self.authenticate_user(password)
+                if sender is not None:
+                    authenticated = True
+                    self._connection_users[writer] = sender
+            if authenticated:
                 # Send CONNACK with success
                 writer.write(bytes([0x20, 0x02, 0x00, 0x00]))
                 await writer.drain()
-                logger.info("%sMQTT client authenticated successfully", self._log_prefix)
+                if sender is None:
+                    logger.info("%sMQTT client authenticated successfully", self._log_prefix)
+                else:
+                    logger.info("%sMQTT client authenticated as user %s", self._log_prefix, sender.user_id)
 
                 # Send immediate status report after auth - slicer expects this
                 await self._send_status_report(writer)
@@ -1344,6 +1342,22 @@ class SimpleMQTTServer:
 
             # Forward anything the synthetic flow didn't handle to the real
             # printer. AMS load / dry / xcam / system / extrusion_cali_get etc.
+            # A connection signed in with a personal code passes a command on only while its
+            # person may control the printer (``printers:control`` on it), asked for each command.
+            sender = self._connection_users.get(writer)
+            if (
+                not handled_locally
+                and self._bridge is not None
+                and self._bridge.is_active
+                and sender is not None
+                and (self.authorize_control is None or not await self.authorize_control(sender))
+            ):
+                logger.info(
+                    "%sMQTT command from user %s not passed to the printer: no printers:control",
+                    self._log_prefix,
+                    sender.user_id,
+                )
+                handled_locally = True
             if not handled_locally and self._bridge is not None and self._bridge.is_active:
                 self._bridge.forward_to_printer(data)
 

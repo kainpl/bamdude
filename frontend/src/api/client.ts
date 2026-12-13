@@ -5544,6 +5544,8 @@ export interface AppSettings {
   octoeverywhere_api_key_configured?: boolean;
   prometheus_token_configured?: boolean;
   virtual_printer_access_code_configured?: boolean;
+  /** Markdown the administrator shows at the top of the Connect slicer page (N37). */
+  virtual_printer_connect_instructions?: string;
   mcp_enabled?: boolean;
   mcp_allow_http?: boolean;
   mcp_endpoint_url?: string;
@@ -18975,6 +18977,24 @@ export interface VirtualPrinterModels {
 }
 
 // Virtual Printer API
+/** A virtual printer the signed-in person may send to with their own code (N37). */
+export interface VPConnectPrinter {
+  id: number;
+  name: string;
+  mode: 'file_manager' | 'print_queue' | 'auto_queue';
+  model: string;
+  model_name: string;
+  serial: string;
+  address: string;
+  target_printer_name: string | null;
+  running: boolean;
+}
+
+export interface VPConnectInfo {
+  instructions: string;
+  printers: VPConnectPrinter[];
+}
+
 /** The shared CA certificate every virtual printer presents — imported once
  *  into the slicer's trust store. Only the public certificate is returned. */
 export interface VPCaCertificate {
@@ -19103,6 +19123,13 @@ export const multiVirtualPrinterApi = {
 
   getCaCertificate: () =>
     request<VPCaCertificate>('/virtual-printers/ca-certificate'),
+
+  // The signed-in person's own access code for the virtual printers (N37); renewing replaces it.
+  getMyAccessCode: () => request<{ code: string }>('/virtual-printers/my-access-code'),
+  renewMyAccessCode: () => request<{ code: string }>('/virtual-printers/my-access-code', { method: 'POST' }),
+
+  // What the signed-in person enters in their slicer (N37).
+  getConnectInfo: () => request<VPConnectInfo>('/virtual-printers/connect-info'),
 
   // A script that adds the CA to Bambu Studio and OrcaSlicer, with the CA
   // written into it: 'windows' (.cmd) or 'unix' (.sh, Linux and macOS).

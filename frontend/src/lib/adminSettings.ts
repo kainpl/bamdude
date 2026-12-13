@@ -55,6 +55,7 @@ export const ADMIN_SETTING_FIELDS = new Set<string>([
   'telegram_registration_open',
   'virtual_printer_access_code',
   'virtual_printer_archive_name_source',
+  'virtual_printer_connect_instructions',
   'virtual_printer_enabled',
   'virtual_printer_mode',
   'zigbee_enabled',

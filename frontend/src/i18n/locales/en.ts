@@ -6514,6 +6514,62 @@ export default {
     success: 'Password changed successfully',
     failed: 'Failed to change password'
   },
+  accountMenu: {
+    title: 'Account',
+  },
+  connectSlicer: {
+    title: 'Connect slicer',
+    subtitle: 'What to enter in Bambu Studio or OrcaSlicer to send prints to BamDude.',
+    loadFailed: 'Could not load the connection details.',
+    steps: {
+      certificate: 'Install the CA certificate below once, so your slicer trusts the virtual printers.',
+      addPrinter: 'In your slicer, add a printer by IP address and enter the address of a virtual printer listed here. If the slicer asks for a serial number or a model, use the ones shown.',
+      accessCode: 'As the access code, enter your own code below, not the printer\'s.',
+    },
+    printers: 'Virtual printers you can send to',
+    noPrinters: 'There is no virtual printer you can send to. Ask your administrator.',
+    notRunning: 'Not running',
+    field: {
+      address: 'Address',
+      serial: 'Serial number',
+      model: 'Model',
+    },
+    copyField: 'Copy: {{field}}',
+    copyFailed: 'Could not copy',
+    destination: {
+      fileManager: 'Files you send are saved to the File Manager.',
+      queuePrinter: 'Files you send are queued for {{printer}}.',
+      queueModel: 'Files you send are queued for one of your {{model}} printers.',
+      autoQueue: 'Files you send go to the Auto Queue, which picks one of your printers by model and filaments.',
+    },
+    liveStatus: 'Your slicer shows the live status of {{printer}}.',
+    noLiveStatus: 'Your slicer shows no live printer status.',
+    instructions: {
+      description: 'Everyone signed in finds their access code, the virtual printers they may send to and the CA certificate on this page, without Settings access. Send them its link.',
+      label: 'Instructions for everyone',
+      placeholder: 'For example: connect to the VPN first.',
+      markdownHint: 'Markdown. Shown at the top of the page.',
+      openPage: 'Open page',
+      saved: 'Instructions saved',
+      saveFailed: 'Could not save the instructions',
+    },
+  },
+  slicerAccessCode: {
+    title: 'Slicer access code',
+    description: 'Enter this code in Bambu Studio or OrcaSlicer instead of the virtual printer\'s own access code. What you send to the virtual printer is then yours.',
+    show: 'Show code',
+    hide: 'Hide code',
+    copy: 'Copy code',
+    copyFailed: 'Could not copy the code',
+    loadFailed: 'Could not load your access code',
+    renew: 'New code',
+    renewTitle: 'Replace your access code?',
+    renewConfirm: 'Your current code stops working at once. Bind the virtual printer in your slicer again with the new code.',
+    renewed: 'New access code ready',
+    hintChecked: 'Every sign-in checks that you may send to that virtual printer and its printer.',
+    hintCamera: 'The slicer\'s camera view works with this code too, if you may watch that printer\'s camera.',
+    hintSecret: 'It works like a password: don\'t share it.',
+  },
 
   // Plate detection alert
   plateAlert: {
@@ -13442,7 +13498,8 @@ export default {
       hint: 'Must be exactly 8 characters. Used by slicers to authenticate.',
       charCount: '({{count}}/8)',
       inheritedFromTarget: 'Inherited from target',
-      derivedFromTargetHint: 'Uses the target printer\'s access code. The bridge forwards slicer auth to the real printer, so the codes must match – edit the printer\'s access code to change this value.',
+      derivedFromTargetHint: 'Uses the target printer\'s access code – edit the printer\'s access code to change this value.',
+      personalHint: 'A person may type their own access code instead (account menu → Connect slicer): what they send is then theirs.',
       reveal: 'Show access code',
       hide: 'Hide access code'
     },
@@ -14572,7 +14629,8 @@ export default {
         location_ha_sensor_alert: 'Storage HA sensor alert',
         plug_meter_stalled: 'Plug energy counter stalled',
         credentials_reissue_required: "Integration credentials need reissuing",
-        external_app_message: 'Message from an external app'
+        external_app_message: 'Message from an external app',
+        vp_upload_not_queued: 'Upload through a virtual printer not queued'
       }
     },
     // User email notification preferences

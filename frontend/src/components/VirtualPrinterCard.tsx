@@ -819,6 +819,8 @@ export function VirtualPrinterCard({ printer, models, modelSerialPrefixes = {}, 
                     )}
                   </>
                 )}
+                {/* Personal access codes (N37): a person may type their own instead. */}
+                <p className="text-xs text-bambu-gray mt-1">{t('virtualPrinter.accessCode.personalHint')}</p>
               </div>
             )}
 

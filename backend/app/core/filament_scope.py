@@ -16,8 +16,9 @@ FILAMENTS. The twin of the printer scope, and read the same way:
 * **A Telegram chat at a door** (:func:`chat_filament_scope`): the policy of its group, when that
   group is restricted, ∩ the scope of its linked person (П3).
 * **Background work on a person's behalf** (:func:`author_filament_scope`): the author's scope,
-  read again at every decision; no author (a Virtual Printer's job, a chat without a user, an
-  old row) is no person — every filament; an author whose row is gone — none (a deletion holds
+  read again at every decision; no author (a Virtual Printer's job sent with its own access code,
+  a chat without a user, an old row) is no person — every filament (a job sent with a person's own
+  code is theirs, N37); an author whose row is gone — none (a deletion holds
   the person's rows first, ``core/printer_scope.hold_departing_author``).
 
 A policy is an allow list or a block list (``filament_rule_mode``). A rule names a material
