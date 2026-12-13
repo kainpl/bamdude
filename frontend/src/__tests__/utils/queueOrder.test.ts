@@ -36,6 +36,13 @@ const queues = [queue(1, 'Alpha'), queue(2, 'Bravo'), queue(3, 'Charlie')];
 const connected = { connected: true, state: 'RUNNING', remaining_time: 600 };
 
 describe('sortQueues', () => {
+  it('orders numbered printers naturally by name and when primary keys tie', () => {
+    const numbered = [queue(1, 'A1Mini-10'), queue(2, 'A1Mini-2'), queue(3, 'A1Mini-1')];
+    for (const key of ['name', 'eta', 'freeAt', 'status', 'tag'] as const) {
+      expect(sortQueues(numbered, key, true).map((q) => q.printer_name)).toEqual(['A1Mini-1', 'A1Mini-2', 'A1Mini-10']);
+    }
+  });
+
   it('orders by the server free-at with the queue counted, soonest free first', () => {
     const forecast: Record<number, { free_seconds: number; unknown_prints: number }> = {
       1: { free_seconds: 7200, unknown_prints: 0 },

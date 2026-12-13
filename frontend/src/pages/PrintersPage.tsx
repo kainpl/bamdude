@@ -23,6 +23,7 @@ import { readStoredCardSize, storeCardSize } from '../utils/cardSize';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { formatFileSize } from '../utils/file';
 import { refusedBy } from '../utils/refusedControl';
+import { comparePrinterNames } from '../utils/printerLabel';
 import { compareLocationNames } from '../utils/locationOrder';
 import { compareCurrentJobEta, compareFreeAt, forecastById, type EtaStatus } from '../utils/etaSort';
 import { buildLocationIndex } from '../utils/locationTree';
@@ -10650,11 +10651,12 @@ export function PrintersPage() {
 
   const sortedPrinters = useMemo(() => {
     const sorted = [...filteredPrinters];
+    const byName = (a: Printer, b: Printer) => comparePrinterNames(a.name, b.name);
     const statusOf = (printer: Printer) => statusByPrinter.get(printer.id);
 
     switch (sortBy) {
       case 'name':
-        sorted.sort((a, b) => a.name.localeCompare(b.name));
+        sorted.sort(byName);
         break;
       case 'model':
         sorted.sort((a, b) => (a.model || '').localeCompare(b.model || ''));
@@ -10666,7 +10668,7 @@ export function PrintersPage() {
           const locB = b.location?.path || '';
           if (!locA && locB) return 1;
           if (locA && !locB) return -1;
-          return compareLocationNames(locA, locB) || a.name.localeCompare(b.name);
+          return compareLocationNames(locA, locB) || byName(a, b);
         });
         break;
       case 'tag': {
@@ -10680,7 +10682,7 @@ export function PrintersPage() {
           const tb = firstTag(b);
           if (!ta && tb) return 1;
           if (ta && !tb) return -1;
-          return ta.localeCompare(tb) || a.name.localeCompare(b.name);
+          return ta.localeCompare(tb) || byName(a, b);
         });
         break;
       }
@@ -10708,7 +10710,7 @@ export function PrintersPage() {
         // yet > idle > offline, from the cached remaining_time the per-card ETA
         // label already reads — no new backend round-trip. The comparator is
         // shared with the queue page so the two orders never drift apart.
-        sorted.sort((a, b) => compareCurrentJobEta(statusOf(a), statusOf(b)) || a.name.localeCompare(b.name));
+        sorted.sort((a, b) => compareCurrentJobEta(statusOf(a), statusOf(b)) || byName(a, b));
         break;
       case 'freeAt':
         // The printer free SOONEST on top — its running print plus everything
@@ -10717,7 +10719,7 @@ export function PrintersPage() {
         sorted.sort(
           (a, b) =>
             compareFreeAt(forecastRows.get(a.id), forecastRows.get(b.id), statusOf(a), statusOf(b)) ||
-            a.name.localeCompare(b.name),
+            byName(a, b),
         );
         break;
     }

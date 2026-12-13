@@ -1,5 +1,8 @@
 import type { Printer } from '../api/client';
 
+// Compare digit runs as numbers (Printer 2 before Printer 10) in the browser's locale.
+export const comparePrinterNames = new Intl.Collator(undefined, { numeric: true }).compare;
+
 /** Minimal shape needed to label/order a printer — the full `Printer` satisfies it. */
 export interface PrinterLike {
   id: number;

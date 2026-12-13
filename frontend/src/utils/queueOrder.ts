@@ -1,4 +1,5 @@
 import type { PrinterQueue } from '../api/client';
+import { comparePrinterNames } from './printerLabel';
 import { byLocationName } from './locationOrder';
 import { compareCurrentJobEta, compareFreeAt, type EtaStatus, type FreeAtRow } from './etaSort';
 
@@ -55,7 +56,7 @@ export function sortQueues<T extends PrinterQueue>(
   context: QueueSortContext = {},
 ): T[] {
   const sorted = [...queues];
-  const byName = (a: T, b: T) => (a.printer_name || '').localeCompare(b.printer_name || '');
+  const byName = (a: T, b: T) => comparePrinterNames(a.printer_name || '', b.printer_name || '');
 
   switch (sortBy) {
     case 'name':
@@ -88,7 +89,7 @@ export function sortQueues<T extends PrinterQueue>(
         const bOrder = STATUS_ORDER[b.status] ?? 4;
         if (aOrder !== bOrder) return aOrder - bOrder;
         if (b.pending_count !== a.pending_count) return b.pending_count - a.pending_count;
-        return (a.printer_name || '').localeCompare(b.printer_name || '');
+        return byName(a, b);
       });
       break;
     case 'model':
