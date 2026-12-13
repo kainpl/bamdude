@@ -31,7 +31,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core import database
-from backend.app.core.auth import RequireAnyPermission, RequireCameraStreamToken, RequirePermission
+from backend.app.core.auth import (
+    CameraAccess,
+    RequireAnyPermission,
+    RequirePermission,
+    require_camera_token_or_headers,
+)
 from backend.app.core.credential_config import lock_credential_config
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -374,13 +379,15 @@ async def camera_stream(
     request: Request,
     fps: int = 10,
     viewer: str | None = None,
-    _token: None = RequireCameraStreamToken,
+    access: CameraAccess = Depends(require_camera_token_or_headers()),
 ):
     """MJPEG multipart, one upstream shared by every viewer.
 
     Gated by ``?token=…`` like the printers' streams, because an ``<img>`` tag
-    cannot send an Authorization header. ``viewer`` is the view's correlation id for this stream
-    (not a secret, not authority): its status read asks whether THIS viewer is still attached.
+    cannot send an Authorization header — or, for a server, by the ordinary headers, the
+    printers' two doors (upstream #3707). An API key's stream runs on the printers' lease, and
+    ``live_authority`` ends it when the key changes. ``viewer`` is the view's correlation id for this
+    stream (not a secret, not authority): its status read asks whether THIS viewer is still attached.
     """
     # Short-lived session: a stream stays open for as long as the tab does, and
     # holding a pooled connection across it is #2572 all over again.
@@ -389,7 +396,7 @@ async def camera_stream(
         if not camera.enabled:
             raise HTTPException(404, "This camera is switched off.")
         url, camera_type = camera.url, camera.camera_type
-        bind_camera(request, camera)
+        bind_camera(request, camera, access)
 
     fps = min(max(fps, 1), 15)
 
@@ -436,7 +443,11 @@ async def camera_stream(
             broadcaster, queue, is_disconnected=stopped, before_yield=stopped, request_cleanup=viewer.request_cleanup
         )
 
-    return mjpeg_response(request, _prepare)
+    from backend.app.api.routes import camera as printer_camera
+
+    return mjpeg_response(
+        request, _prepare, lease_seconds=printer_camera.API_KEY_STREAM_LEASE_SECONDS if access.api_key else None
+    )
 
 
 # Declared once per method rather than as a single
@@ -510,9 +521,11 @@ async def camera_stream_status(
 async def camera_snapshot(
     camera_id: int,
     request: Request,
-    _token: None = RequireCameraStreamToken,
+    access: CameraAccess = Depends(require_camera_token_or_headers()),
 ):
     """One JPEG: the live stream's last frame, a recent capture, or a fresh one.
+
+    The stream's two doors: ``?token=…`` for an ``<img>``, the ordinary headers for a server.
 
     The live frame comes first for the same reason it does on a printer: many
     of these sources allow a single reader, and opening a competing one while
@@ -523,7 +536,7 @@ async def camera_snapshot(
         if not camera.enabled:
             raise HTTPException(404, "This camera is switched off.")
         url, camera_type, snapshot_url = camera.url, camera.camera_type, camera.snapshot_url
-        bind_camera(request, camera)
+        bind_camera(request, camera, access)
 
     # A camera with its own snapshot URL answers with that still even while it is watched — ``capture`` fetches
     # it beside the stream and falls back to the view's frame itself (owner, 2026-11-15). The short cache

@@ -77,6 +77,8 @@ ADMIN_SETTING_FIELDS = frozenset(
         "mqtt_tls_verify",
         "mqtt_ha_discovery_enabled",
         "mqtt_ha_discovery_prefix",
+        # Turns on listening to and commanding devices on the admin's broker, like the MQTT settings around it.
+        "panda_breath_enabled",
         "ldap_enabled",
         "ldap_server_url",
         "ldap_bind_dn",
@@ -327,6 +329,8 @@ async def _apply_mqtt_runtime(db: AsyncSession, *, smart_plug_only: bool = False
         mqtt_settings = {key: value for key, value in snapshot.items() if key.startswith("mqtt_")}
         # The link on the Home Assistant device (upstream #3724).
         mqtt_settings["external_url"] = snapshot.get("external_url") or ""
+        # Panda Breath heaters follow the same broker (upstream #1466).
+        mqtt_settings["panda_breath_enabled"] = bool(snapshot.get("panda_breath_enabled"))
         await db.rollback()
         if smart_plug_only:
             # Plug subscriptions are independently enabled by their owning
@@ -509,6 +513,7 @@ def _parse_stored(key: str, value: str):
         "mqtt_use_tls",
         "mqtt_tls_verify",
         "mqtt_ha_discovery_enabled",
+        "panda_breath_enabled",
         "ha_enabled",
         "per_printer_mapping_expanded",
         "prometheus_enabled",
@@ -845,6 +850,7 @@ async def _update_settings(settings_update: AppSettingsUpdate, db: AsyncSession,
         "mqtt_tls_verify",
         "mqtt_ha_discovery_enabled",
         "mqtt_ha_discovery_prefix",
+        "panda_breath_enabled",
     }
     mqtt_updated = bool(mqtt_keys & set(update_data.keys()))
 
@@ -2307,3 +2313,36 @@ async def get_mqtt_status(
     from backend.app.services.mqtt_relay import mqtt_relay
 
     return mqtt_relay.get_status()
+
+
+@router.get("/panda-breath/status")
+async def get_panda_breath_status(
+    request: Request,
+    _: User | None = RequirePermission(Permission.SETTINGS_READ),
+    db: AsyncSession = Depends(get_db),
+):
+    """Panda Breath heaters heard on the MQTT broker and their printers (upstream #1466).
+
+    A heater bound to a printer outside the caller's printer scope is a row of
+    that printer and is left out (N62); one bound to no BamDude printer stays.
+    """
+    from backend.app.core.printer_scope import allows, request_printer_scope
+    from backend.app.models.printer import Printer
+    from backend.app.services.panda_breath import panda_breath_service
+
+    scope = request_printer_scope(request)
+    rows = await db.execute(select(Printer.id, Printer.name, Printer.serial_number))
+    printers: dict[str, tuple[int, str]] = {}
+    hidden: set[str] = set()
+    for pid, name, serial in rows.all():
+        key = (serial or "").strip().upper()
+        if not key:
+            continue
+        if allows(scope, pid):
+            printers[key] = (pid, name)
+        else:
+            hidden.add(key)
+    # A serial two records share (one in scope, one not) is hidden: the device cannot tell them apart.
+    for key in hidden & printers.keys():
+        del printers[key]
+    return panda_breath_service.get_status(printers, hidden)

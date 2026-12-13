@@ -1020,10 +1020,14 @@ class TestH3cProgressCountsTheStartSequence:
         notify.assert_not_awaited()
 
     def test_the_h3c_completion_event_says_so(self):
-        """The one producer marks the event by the client's model; an X1C's event is unmarked."""
+        """The one producer marks the event by the client's model; an X1C's event is unmarked.
+
+        The P3C counts its start too (upstream #3737 measured 43 % at layer 73 of 240).
+        """
         from backend.app.services.bambu_mqtt import BambuMQTTClient
 
-        for model, expected in (("H3C", True), ("N10", True), ("P3C", False), ("X1C", False)):
+        cases = (("H3C", True), ("N10", True), ("P3C", True), ("N11", True), ("X1C", False))
+        for model, expected in cases:
             client = BambuMQTTClient(ip_address="192.168.1.100", serial_number="TEST123", access_code="1", model=model)
             client.on_print_start = lambda data: None
             events: list[dict] = []

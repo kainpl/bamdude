@@ -140,14 +140,13 @@ LINEAR_RAIL_MODELS = frozenset(
 )
 
 # ``mc_percent`` counts the start sequence on these models — upstream measured an H3C at ~20 %
-# on layer 0 — so a stopped print is charged by its layers there, never by the percentage
-# (``tray_split.CompletionSnapshot.progress_percent``). P3C: no evidence either way, so it keeps
-# the printer's percentage (N01 stage D §4).
-PROGRESS_INCLUDES_START_SEQUENCE_MODELS = frozenset(["H3C", "N10"])
+# on layer 0 and a P3C at 43 % on layer 73 of 240 (#3737) — so a stopped print is charged by its
+# layers there, never by the percentage (``tray_split.CompletionSnapshot.progress_percent``).
+PROGRESS_INCLUDES_START_SEQUENCE_MODELS = frozenset(["H3C", "N10", "P3C", "N11"])
 
 
 def progress_includes_start_sequence(model: str | None) -> bool:
-    """True when the model's progress percentage counts its start sequence (H3C)."""
+    """True when the model's progress percentage counts its start sequence (H3C, P3C)."""
     if not model:
         return False
     keys = (model, normalize_model_name(model) or "")

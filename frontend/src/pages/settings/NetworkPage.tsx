@@ -37,6 +37,15 @@ export function NetworkPage() {
     refetchInterval: 5000, // Poll every 5s while the page is open
   });
 
+  // BIQU Panda Breath heaters heard on the broker (upstream #1466), by the saved switches.
+  const pandaBreathOn = settings?.mqtt_enabled === true && settings?.panda_breath_enabled === true;
+  const { data: pandaBreathStatus } = useQuery({
+    queryKey: ['panda-breath-status'],
+    queryFn: api.getPandaBreathStatus,
+    enabled: pandaBreathOn,
+    refetchInterval: pandaBreathOn ? 5000 : false,
+  });
+
   const haConnectionDraft = (): AppSettingsUpdate => {
     if (!localSettings) return {};
     const token = localSettings.ha_token_from_env ? {} : credentialDraft('ha_token', localSettings.ha_token,
@@ -74,7 +83,7 @@ export function NetworkPage() {
   });
 
   const mqttConnectionFields = ['mqtt_enabled', 'mqtt_broker', 'mqtt_port', 'mqtt_use_tls', 'mqtt_tls_verify', 'mqtt_username', 'mqtt_topic_prefix',
-    'mqtt_ha_discovery_enabled', 'mqtt_ha_discovery_prefix'] as const;
+    'mqtt_ha_discovery_enabled', 'mqtt_ha_discovery_prefix', 'panda_breath_enabled'] as const;
   // Discovery prefixes the backend refuses (upstream #3724), to say why next to the field and keep the save back.
   const trimMqttPrefix = (value: string | undefined, fallback: string) =>
     (value ?? '').trim().replace(/^\/+|\/+$/g, '') || fallback;
@@ -101,6 +110,7 @@ export function NetworkPage() {
       mqtt_use_tls: localSettings.mqtt_use_tls, mqtt_tls_verify: localSettings.mqtt_tls_verify ?? false, mqtt_username: localSettings.mqtt_username, mqtt_topic_prefix: localSettings.mqtt_topic_prefix,
       mqtt_ha_discovery_enabled: localSettings.mqtt_ha_discovery_enabled ?? false,
       mqtt_ha_discovery_prefix: localSettings.mqtt_ha_discovery_prefix ?? 'homeassistant',
+      panda_breath_enabled: localSettings.panda_breath_enabled ?? false,
       ...credentialDraft('mqtt_password', localSettings.mqtt_password, secretActions.mqtt_password, localSettings.mqtt_password_configured) };
   };
   const saveManualConnection = useMutation({
@@ -588,6 +598,47 @@ export function NetworkPage() {
                           <p className="text-xs text-bambu-gray mt-1">{t('settings.haDiscovery.prefixHint')}</p>
                         )}
                       </div>
+                    )}
+                  </div>
+
+                  {/* BIQU Panda Breath heaters on this broker (upstream #1466) */}
+                  <div className="pt-3 mt-3 border-t border-bambu-dark-tertiary space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-white text-sm">{t('settings.pandaBreath.title')}</p>
+                        <p className="text-xs text-bambu-gray">{t('settings.pandaBreath.hint')}</p>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                        <input disabled={!isAdmin || !hasPermission('settings:update')}
+                          type="checkbox"
+                          aria-label={t('settings.pandaBreath.title')}
+                          checked={localSettings.panda_breath_enabled ?? false}
+                          onChange={(e) => updateSetting('panda_breath_enabled', e.target.checked)}
+                          className="sr-only peer"
+                        />
+                        <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green"></div>
+                      </label>
+                    </div>
+                    {pandaBreathOn && pandaBreathStatus && (
+                      pandaBreathStatus.devices.length === 0 ? (
+                        <p className="text-xs text-bambu-gray">{t('settings.pandaBreath.noDevices')}</p>
+                      ) : (
+                        <ul className="space-y-1" data-testid="panda-breath-devices">
+                          {pandaBreathStatus.devices.map((device) => (
+                            <li key={device.device_id} className="flex items-center gap-2 text-xs">
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${device.online === false ? 'bg-red-400' : 'bg-green-400'}`} />
+                              <span className="text-white font-mono">{device.device_id}</span>
+                              <span className="text-bambu-gray truncate">
+                                {device.printer_name
+                                  ? t('settings.pandaBreath.boundTo', { printer: device.printer_name })
+                                  : device.bound
+                                    ? t('settings.pandaBreath.unknownPrinter')
+                                    : t('settings.pandaBreath.notBound')}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )
                     )}
                   </div>
 

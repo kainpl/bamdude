@@ -1620,6 +1620,8 @@ export default {
     connection: {
       connected: 'Connected',
       offline: 'Offline',
+      pending: 'Checking…',
+      unavailable: 'Status unavailable',
       ethernet: 'Ethernet',
     },
     // AI failure detection badge on the printer card
@@ -1702,6 +1704,21 @@ export default {
       homeZ: 'Auto Home',
       limitWarning: 'Travel limits may not stop this move – keep an eye on the printer.',
       homingStarted: 'Auto-homing printer…'
+    },
+    // BIQU Panda Breath chamber heater (upstream #1466)
+    pandaBreath: {
+      name: 'Panda Breath',
+      sent: 'Sent to the Panda Breath',
+      offline: 'Offline',
+      turnOn: 'Turn on',
+      turnOff: 'Turn off',
+      mode: 'Mode',
+      modeAuto: 'Auto',
+      modeOn: 'Always on',
+      modeDrying: 'Drying',
+      dryingLeft: 'Drying, {{minutes}} min left',
+      target: 'Target temperature (0–{{max}} °C)',
+      setTarget: 'Set',
     },
     // Permissions
     permission: {
@@ -5940,6 +5957,15 @@ export default {
       prefixHint: "Home Assistant's default is homeassistant. Change it only if you changed it there.",
       prefixConflict: 'The discovery prefix must differ from the topic prefix.',
       prefixWildcard: 'The discovery prefix cannot contain + or #.',
+    },
+    // BIQU Panda Breath heaters on this broker (upstream #1466)
+    pandaBreath: {
+      title: 'BIQU Panda Breath',
+      hint: 'Show and control Panda Breath heaters that use this broker (firmware 1.0.4 or later, Home Assistant binding). Each one appears on the card of the printer it is bound to.',
+      noDevices: 'No Panda Breath has reported yet.',
+      boundTo: 'bound to {{printer}}',
+      unknownPrinter: 'bound to a printer not added here',
+      notBound: 'not bound to a printer',
     },
     // Prometheus
     prometheusMetrics: 'Prometheus Metrics',

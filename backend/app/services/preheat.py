@@ -30,9 +30,9 @@ Resolution order:
      flap is still put back to cooling. An explicit per-item 0 ("bed and soak, no
      chamber") and a per-item 'on' keep the bed phase + soak.
   3. Three hardware tiers branch the wait:
-     - Chamber heater (H2C/H2D/H2D Pro/H2S/X2D/X1E → ``supports_chamber_heater``):
+     - Chamber heater (H2C/H2D/H2D Pro/H2S/X2D/X1E/H3C → ``supports_chamber_heater``):
        ``set_ctt`` to target, then wait for the chamber sensor to reach it (or timeout).
-     - Chamber sensor only (X1C/P2S → ``supports_chamber_temp`` ∧ ¬heater): no setpoint,
+     - Chamber sensor only (X1C/P2S/P3C → ``supports_chamber_temp`` ∧ ¬heater): no setpoint,
        wait for radiant bed warm-up to raise the sensor OR fall through on timeout.
      - No chamber sensor (P1S/P1P/A1/A1 Mini): bed only, hold for the soak timer.
   4. Airduct flap (H2C/H2D/H2D Pro/H2S/X2D/P2S → ``supports_airduct``) is flipped to

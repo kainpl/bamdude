@@ -37,9 +37,16 @@ Three rules decide whether the scan may attach anything by itself
 * **a boundary read off storage that did not answer** — nothing is attached,
   not even a single new recording: an unread card is not an empty card;
 * a boundary taken **late**, while this same print was still running (after a
-  restart), is a boundary: what existed then is not new. It may include the
-  print's own unfinished file, in which case nothing is new and nothing is
-  attached — the safe direction.
+  restart, or read again during the print because the card did not answer at
+  its start), is a boundary: what existed then is not new — unless it has
+  changed since. A P1S writes its video from the first layer on, so a late list
+  can hold the print's own unfinished file: a late record keeps each
+  recording's size, and a listed recording whose size is no longer the one
+  recorded is this print's (:func:`still_vouched`, upstream #3788). One whose
+  size was not recorded stays old — the safe direction. A changed size can
+  also be the previous print's video, still being encoded at the late read,
+  so once one counts as new the scan does not guess among several. A start boundary is
+  read before the print recorded anything and keeps its plain rule.
 
 ⚠️ **A later capture never destroys a proven one** (:func:`save`). The start
 boundary that was read off answering storage stays when a capture after a
@@ -183,6 +190,53 @@ def media_of(extra_data: dict | None) -> dict | None:
     if not isinstance(media, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in media.items()):
         return None
     return dict(media)
+
+
+def late_sizes(extra_data: dict | None) -> dict[str, int] | None:
+    """``{recording key: size}`` of a stored LATE boundary, or ``None`` for a start one or a record without sizes.
+
+    Only a late list can hold the print's own recording, so only a late list
+    lets a recording that changed size since count as new (:func:`still_vouched`).
+    """
+    stored = (extra_data or {}).get(KEY)
+    if _parse(stored) is None or stored.get("taken") != TAKEN_LATE or not isinstance(stored.get("entries"), list):
+        return None
+    return sizes_of(stored["entries"])
+
+
+def sizes_of(entries) -> dict[str, int]:
+    """``{recording key: size}`` of listed (or stored) recordings; one without a whole-number size is left out."""
+    from backend.app.services.timelapse_files import recording_key  # noqa: PLC0415
+
+    sizes: dict[str, int] = {}
+    for entry in entries:
+        size = entry.get("size")
+        if isinstance(size, int) and not isinstance(size, bool):
+            key = entry.get("key")
+            sizes[key if isinstance(key, str) else recording_key(entry)] = size
+    return sizes
+
+
+def still_vouched(baseline: set[str], sizes: dict[str, int] | None, videos) -> set[str]:
+    """The part of *baseline* that still stands for recordings that were there before the print.
+
+    Without *sizes* (a start boundary) all of it. With them (a late one), a
+    listed recording of the baseline whose size differs from the recorded one
+    is the print's own, still being written when the list was read, and is left
+    out. A recording with no recorded size, or no longer listed, stays.
+    """
+    if not sizes:
+        return set(baseline)
+    from backend.app.services.timelapse_files import recording_key  # noqa: PLC0415
+
+    changed = set()
+    for video in videos:
+        key = recording_key(video)
+        size = video.get("size")
+        if key in baseline and key in sizes and isinstance(size, int) and not isinstance(size, bool):
+            if size != sizes[key]:
+                changed.add(key)
+    return set(baseline) - changed
 
 
 def automatic_attach_refusal(baseline: set[str] | None, trusted: bool) -> str | None:

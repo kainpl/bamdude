@@ -266,6 +266,7 @@ import { PrinterConditions } from '../components/zigbee/PrinterConditions';
 import { PrinterHASensorRow } from '../components/PrinterHASensorRow';
 import { AirductModal } from '../components/AirductModal';
 import { TemperatureModal } from '../components/TemperatureModal';
+import { PandaBreathTile } from '../components/PandaBreathTile';
 import { MotionModal } from '../components/MotionModal';
 import { invalidateQueueViews } from '../utils/queryInvalidation';
 
@@ -1362,14 +1363,15 @@ function StatusSummaryBar({ printers }: { printers: Printer[] | undefined }) {
               <span className="text-white font-medium">{nextFinish.name}</span>
             </div>
             <div className="flex items-center gap-2 w-full sm:w-auto">
-              <div className="w-full sm:w-16 bg-bambu-dark-tertiary rounded-full h-1.5">
+              {/* The percentage and the time never wrap; the bar takes what is left, from 64px (upstream #3663). */}
+              <div className="w-16 flex-1 min-w-0 sm:flex-none bg-bambu-dark-tertiary rounded-full h-1.5">
                 <div
                   className="bg-bambu-green h-1.5 rounded-full transition-all"
                   style={{ width: `${nextFinish.progress}%` }}
                 />
               </div>
-              <span className="text-white font-medium">{Math.round(nextFinish.progress)}%</span>
-              <span className="text-bambu-gray">({formatDuration(nextFinish.remainingMin * 60)})</span>
+              <span className="shrink-0 whitespace-nowrap text-white font-medium">{Math.round(nextFinish.progress)}%</span>
+              <span className="shrink-0 whitespace-nowrap text-bambu-gray">({formatDuration(nextFinish.remainingMin * 60)})</span>
             </div>
           </div>
         </>
@@ -2427,7 +2429,7 @@ const PrinterCard = memo(function PrinterCard({
   const [isSavingRoi, setIsSavingRoi] = useState(false);
   const plateCheckHeadingId = useId();
 
-  const { data: status } = useQuery({
+  const { data: status, isError: statusFailed } = useQuery({
     queryKey: ['printerStatus', printer.id],
     queryFn: ({ signal }) => api.getPrinterStatus(printer.id, signal),
     refetchInterval: query => farmStatusPollInterval(30_000, query), // Fallback polling, WebSocket handles real-time
@@ -2552,6 +2554,11 @@ const PrinterCard = memo(function PrinterCard({
     }
   }, [status?.connected]);
   const isConnected = status?.connected ?? cachedConnected.current;
+  // Before the first status arrives the printer is neither connected nor offline: a red Offline
+  // and Run diagnostic then were wrong (upstream #3570).
+  const connectionState: 'connected' | 'offline' | 'pending' | 'unavailable' =
+    isConnected === true ? 'connected' : isConnected === false ? 'offline' : statusFailed ? 'unavailable' : 'pending';
+  const connectionUnknown = connectionState === 'pending' || connectionState === 'unavailable';
 
   // Cache ams_extruder_map to prevent L/R indicators bouncing on updates
   const cachedAmsExtruderMap = useRef<Record<string, number>>({});
@@ -2808,9 +2815,13 @@ const PrinterCard = memo(function PrinterCard({
         : undefined;
   // An offline card fades — its content, not the header actions or the menu.
   const compactDim = compact && status?.connected === false ? 'card-dimmed' : '';
-  const compactStatusWord = !status?.connected
-    ? t('printers.status.offline')
-    : getStatusDisplay(status.state, status.stg_cur_name, t);
+  const compactStatusWord = connectionState === 'pending'
+    ? t('printers.connection.pending')
+    : connectionState === 'unavailable'
+      ? t('printers.connection.unavailable')
+      : !status?.connected
+        ? t('printers.status.offline')
+        : getStatusDisplay(status.state, status.stg_cur_name, t);
   const compactJobName = compact && status?.connected && (status.state === 'RUNNING' || status.state === 'PAUSE')
     ? formatPrintName(status.subtask_name || status.current_print, status.gcode_file, t, activePlateLabel)
     : '';
@@ -3815,7 +3826,13 @@ const PrinterCard = memo(function PrinterCard({
                   <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
                     <span
                       className={`min-w-0 truncate text-xs ${
-                        !status?.connected ? 'text-red-400' : compactPaused ? 'text-amber-400' : 'text-bambu-gray'
+                        connectionUnknown
+                          ? 'text-bambu-gray'
+                          : !status?.connected
+                            ? 'text-red-400'
+                            : compactPaused
+                              ? 'text-amber-400'
+                              : 'text-bambu-gray'
                       }`}
                     >
                       {compactStatusWord}
@@ -4273,26 +4290,38 @@ const PrinterCard = memo(function PrinterCard({
                 </span>
               ) : (
                 <span
+                  data-testid="printer-connection-badge"
+                  data-connection={connectionState}
                   className={`flex items-center gap-1.5 px-2 py-1 rounded-full text-xs ${
-                    status?.connected
+                    connectionState === 'connected'
                       ? 'bg-status-ok/20 text-status-ok'
-                      : 'bg-status-error/20 text-status-error'
+                      : connectionState === 'offline'
+                        ? 'bg-status-error/20 text-status-error'
+                        : 'bg-bambu-dark-tertiary text-bambu-gray'
                   }`}
                 >
-                  {status?.connected ? (
+                  {connectionState === 'connected' ? (
                     <Link className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
+                  ) : connectionState === 'pending' ? (
+                    <Loader2 className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] animate-spin" />
                   ) : (
                     <Unlink className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
                   )}
-                  {status?.connected ? t('printers.connection.connected') : t('printers.connection.offline')}
+                  {connectionState === 'connected'
+                    ? t('printers.connection.connected')
+                    : connectionState === 'offline'
+                      ? t('printers.connection.offline')
+                      : connectionState === 'pending'
+                        ? t('printers.connection.pending')
+                        : t('printers.connection.unavailable')}
                 </span>
               )}
               {/* Renders itself only when detection is on AND watching this
                   printer — a printer outside the monitored subset shows nothing
                   rather than a badge implying it is covered (#1546). */}
               <AiDetectionBadge printerId={printer.id} />
-              {/* Run connection diagnostic — offered when the printer is offline, NOT in maintenance */}
-              {printer.is_active !== false && !status?.connected && (
+              {/* Run connection diagnostic — offered once the printer is known to be offline, NOT in maintenance */}
+              {printer.is_active !== false && connectionState === 'offline' && (
                 <button
                   onClick={() => setShowDiagnostic(true)}
                   className="flex items-center gap-1 px-2 py-1 rounded-full text-xs cursor-pointer bg-bambu-dark-tertiary text-bambu-gray hover:text-white transition-colors"
@@ -4883,6 +4912,13 @@ const PrinterCard = memo(function PrinterCard({
                         {Math.round(status.temperatures.chamber || 0)}°C
                       </p>
                     </div>
+                  )}
+                  {status.panda_breath && (
+                    <PandaBreathTile
+                      printerId={printer.id}
+                      panda={status.panda_breath}
+                      canControl={hasPermission('printers:control')}
+                    />
                   )}
                   {/* Setpoints — the readout above is the display, this is the
                       control surface, the same division BambuStudio makes. */}
@@ -6871,6 +6907,18 @@ const PrinterCard = memo(function PrinterCard({
             sends nothing to the printer. The live-status body above renders
             nothing without a connection, so the answer gets its own slot. */}
         {printer.is_active !== false && !status?.connected && plateClearButtons}
+
+        {/* The Panda Breath keeps running with the printer off, so its tile
+            stays reachable on the card of a printer that is not connected (upstream #1466). */}
+        {!status?.connected && viewMode === 'expanded' && status?.panda_breath && (
+          <div className="flex items-stretch gap-1.5 mt-3">
+            <PandaBreathTile
+              printerId={printer.id}
+              panda={status.panda_breath}
+              canControl={hasPermission('printers:control')}
+            />
+          </div>
+        )}
 
         {/* Smart Plug Controls - hidden in compact mode */}
         {smartPlug && viewMode === 'expanded' && (

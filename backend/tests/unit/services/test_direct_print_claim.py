@@ -120,7 +120,9 @@ async def test_the_owner_is_carried(db_session, printer_factory, raw_gcode_sourc
     from backend.app.models.user import User
 
     printer, queue = await _queue(db_session, printer_factory)
-    user = User(username="claimant")
+    # groups=[]: the claim asks the author's filament scope (N52), which reads ``is_admin``; a
+    # row built here holds no loaded groups, and a lazy load on the async session cannot run.
+    user = User(username="claimant", groups=[])
     db_session.add(user)
     await db_session.commit()
 

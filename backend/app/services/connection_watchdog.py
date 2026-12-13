@@ -20,7 +20,14 @@ happens only when the client is disconnected, has had a message or a recorded
 connect attempt, is silent past the grace period, **and its MQTT port still answers**. Without
 that last one a farm powered down overnight would churn clients and spam the log
 every minute for every machine; with it, a switched-off printer is simply left to
-paho, which is the right owner for that case.
+paho, which is the right owner for that case — said once per outage at INFO, so a
+printer the sweep passes over is visible in the log (upstream #3946).
+
+⚠️ **Except when paho has stopped.** Its network thread is what retries; once it has
+ended nothing ever reconnects the client, so a client without one is rebuilt even
+while its port is silent — the new client keeps retrying and connects when the printer
+comes back (upstream #3946). And only the sweep's own cancel ends the loop: a stray
+``CancelledError`` from something awaited inside a sweep used to end it for good.
 
 The grace period sits well past both the 60 s staleness timeout and the 30 s
 maximum reconnect backoff, so a session recovering on its own is never
@@ -62,6 +69,9 @@ SILENCE_GRACE_SECONDS = 300.0
 REBUILD_COOLDOWN_SECONDS = 600.0
 
 _last_rebuild: dict[int, float] = {}
+#: Printers already reported, in the current outage, as left to paho because their MQTT port is
+#: not answering — said once per outage, not every sweep (upstream #3946).
+_port_closed_noted: set[int] = set()
 _task: asyncio.Task | None = None
 
 
@@ -101,8 +111,30 @@ async def should_rebuild(printer: Printer, client, *, now: float | None = None) 
     if not printer.ip_address:
         return False
 
+    # paho's network thread is what reconnects; once it has ended nothing will, port or no port.
+    if not _network_thread_alive(client):
+        return True
+
     # Last, because it is the only condition that costs a network round trip.
-    return await check_port(printer.ip_address, PORT_MQTT)
+    if await check_port(printer.ip_address, PORT_MQTT):
+        return True
+    if printer.id not in _port_closed_noted:
+        _port_closed_noted.add(printer.id)
+        logger.info(
+            "Printer %s (id=%s) offline and silent for %.0fs, and its MQTT port %s is not answering — "
+            "leaving the reconnect to paho",
+            printer.name,
+            printer.id,
+            silence,
+            PORT_MQTT,
+        )
+    return False
+
+
+def _network_thread_alive(client) -> bool:
+    """The client's own answer; a client that cannot say is taken as retrying (the old rule)."""
+    alive = getattr(client, "network_thread_alive", None)
+    return bool(alive()) if callable(alive) else True
 
 
 async def sweep_once() -> int:
@@ -121,19 +153,32 @@ async def sweep_once() -> int:
                 # suppressed by an old one.
                 if client is not None and client.state.connected:
                     _last_rebuild.pop(printer.id, None)
+                    _port_closed_noted.discard(printer.id)
                 continue
 
             silence = _silence_seconds(client)
-            logger.warning(
-                "Rebuilding MQTT session for %s (id=%s, ip=%s): disconnected and silent for %.0fs, "
-                "but port %s still answers. Last connect error: %s",
-                printer.name,
-                printer.id,
-                printer.ip_address,
-                silence or 0,
-                PORT_MQTT,
-                getattr(client, "_last_connect_error", None) or "none recorded",
-            )
+            _port_closed_noted.discard(printer.id)
+            if _network_thread_alive(client):
+                logger.warning(
+                    "Rebuilding MQTT session for %s (id=%s, ip=%s): disconnected and silent for %.0fs, "
+                    "but port %s still answers. Last connect error: %s",
+                    printer.name,
+                    printer.id,
+                    printer.ip_address,
+                    silence or 0,
+                    PORT_MQTT,
+                    getattr(client, "_last_connect_error", None) or "none recorded",
+                )
+            else:
+                logger.warning(
+                    "Rebuilding MQTT session for %s (id=%s, ip=%s): disconnected and silent for %.0fs, and its "
+                    "MQTT network thread has stopped, so nothing would reconnect it. Last connect error: %s",
+                    printer.name,
+                    printer.id,
+                    printer.ip_address,
+                    silence or 0,
+                    getattr(client, "_last_connect_error", None) or "none recorded",
+                )
             _last_rebuild[printer.id] = time.time()
             if await printer_manager.connect_printer(printer):
                 rebuilt += 1
@@ -175,7 +220,13 @@ async def _run() -> None:
             await asyncio.sleep(SWEEP_INTERVAL_SECONDS)
             await sweep_once()
         except asyncio.CancelledError:
-            break
+            # Only a cancel of this task (shutdown) ends the loop. One raised by something awaited
+            # inside a sweep used to end it as well, silently, and every later recovery with it
+            # (upstream #3946).
+            task = asyncio.current_task()
+            if task is None or task.cancelling():
+                break
+            logger.warning("Connection watchdog sweep was cancelled from inside; continuing")
         except Exception as exc:  # noqa: BLE001 — the sweep must outlive its own failures
             logger.warning("Connection watchdog sweep failed: %s", exc)
 
@@ -202,3 +253,4 @@ async def stop_connection_watchdog() -> None:
         except asyncio.CancelledError:
             pass
         _task = None
+    _port_closed_noted.clear()

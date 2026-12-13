@@ -258,12 +258,15 @@ def pick_new_recording(
     print. Where they disagree — or where the printer reported nothing — the
     baseline answer stands, exactly as before.
 
-    *require_unambiguous* — the baseline was taken off a card that did not
-    answer, so "new since the baseline" narrows nothing down (audit D6 part 4,
-    upstream 59d2713a). One new recording, or the one the printer names, still
-    answers; between several others this refuses to guess and leaves them for
-    Scan for timelapse — the first of them would be an arbitrary video attached
-    to this print, and with the tidy-up on, deleted off the printer.
+    *require_unambiguous* — "new since the baseline" does not say which one is
+    this print's: the baseline was taken off a card that did not answer, so it
+    narrows nothing down (audit D6 part 4, upstream 59d2713a), or a recording
+    is new only because its size changed since a late baseline listed it, and
+    it may be the previous print's video, still being finished then. One new
+    recording, or the one the printer names, still answers; between several
+    others this refuses to guess and leaves them for Scan for timelapse — the
+    first of them would be an arbitrary video attached to this print, and with
+    the tidy-up on, deleted off the printer.
     """
     new_files = [f for f in video_files if not _is_in_baseline(f, baseline_names)]
     if not new_files:
@@ -277,7 +280,7 @@ def pick_new_recording(
 
     if require_unambiguous and len(new_files) > 1:
         logger.warning(
-            "[TIMELAPSE] %s new recordings (%s) and no trustworthy baseline to tell them apart — "
+            "[TIMELAPSE] %s new recordings (%s) and the baseline cannot tell which is this print's — "
             "leaving them on the printer for Scan for timelapse",
             len(new_files),
             ", ".join(str(f.get("name")) for f in new_files),

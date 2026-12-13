@@ -5,6 +5,7 @@
 - No headers: the existing ``?token=`` for an ``<img>`` keeps working.
 - ``X-BamDude-Printer-Identity`` that does not match is a 404 before the camera is touched.
 - An API-key stream ends at its presented credential expiry; it cannot renew itself.
+- The OrcaBamDude connector switch is not asked: a key names no client.
 """
 
 from __future__ import annotations
@@ -194,6 +195,56 @@ async def test_the_token_door_is_unchanged(async_client, printer_factory, captur
 
     assert with_token.status_code == 200 and with_token.content == JPEG
     assert without.status_code == 401
+
+
+async def test_the_connector_switch_never_closes_a_key_camera(
+    async_client, db_session, printer_factory, monkeypatch, capture
+):
+    """A key names no client: the OrcaBamDude switch would stop Home Assistant's view as well, so neither the
+    snapshot nor the stream asks it (G06, owner 2026-12-14). The key's own authority still ends a stream."""
+    from backend.app.api.routes import camera
+    from backend.app.models.settings import Settings
+    from backend.app.services import live_authority
+
+    printer = await printer_factory()
+    raw = await _key(db_session)
+    db_session.add(Settings(key="connector_enabled", value="false"))
+    await db_session.commit()
+    await db_session.close()
+    # The stream ends at its lease, as in the deadline test below.
+    monkeypatch.setattr(camera, "API_KEY_STREAM_LEASE_SECONDS", 1.0)
+    monkeypatch.setattr(live_authority, "RECHECK_SECONDS", 0.05)
+
+    async with _headerless(async_client) as client:
+        snapshot = await client.get(f"/api/v1/printers/{printer.id}/camera/snapshot", headers={"X-API-Key": raw})
+    assert snapshot.status_code == 200 and snapshot.content == JPEG
+
+    class FakeRuntime:
+        async def stream_builtin(self, *, on_frame, disconnect_event, **_kwargs):
+            while not disconnect_event.is_set():
+                on_frame(JPEG)
+                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + JPEG + b"\r\n"
+                await asyncio.sleep(0.05)
+
+    monkeypatch.setattr("backend.app.services.camera_runtime.get_camera_runtime", lambda: FakeRuntime())
+    req = make_request(f"/api/v1/printers/{printer.id}/camera/stream", headers=[(b"x-api-key", raw.encode())])
+    req.scope["http_version"] = "1.1"
+    req.scope["root_path"] = ""
+    statuses, received = [], []
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            statuses.append(message["status"])
+        if message["type"] == "http.response.body":
+            received.append(message["body"])
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    await asyncio.wait_for(async_client._transport.app(req.scope, receive, send), timeout=6)
+    assert statuses == [200]
+    assert JPEG in b"".join(received)
+    await camera.shutdown_broadcaster(f"printer-{printer.id}")
 
 
 @pytest.mark.parametrize("deadline", ["credential", "absolute_lease"])

@@ -187,6 +187,10 @@ export function getWifiStrength(rssi: number): { labelKey: string; color: string
 // a flat number there would be a step backwards.
 export const MAX_CHAMBER_TEMP_C = 65;
 
+/** Highest target a BIQU Panda Breath takes, from its firmware (upstream #1466).
+ *  Mirrors backend `panda_breath.MAX_TARGET_TEMP_C` and the command schema's bound. */
+export const PANDA_BREATH_MAX_TARGET_C = 60;
+
 /**
  * True when a job queued for this printer would start now rather than wait.
  *

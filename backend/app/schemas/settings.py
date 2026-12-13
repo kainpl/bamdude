@@ -587,8 +587,8 @@ class AppSettings(BaseModel):
     # Default printer for operations
     default_printer_id: int | None = Field(default=None, description="Default printer ID for uploads, reprints, etc.")
 
-    # Slicer connector (OrcaBamDude): the kill switch stops new submissions, uploads and API-key camera streams;
-    # reading and cancelling what exists stays available. The upload cap never exceeds the measured ceiling.
+    # Slicer connector (OrcaBamDude): the kill switch stops new submissions and uploads; reading and cancelling
+    # what exists stays available. Camera streams by API key are not connector work and do not ask it. The upload cap never exceeds the measured ceiling.
     connector_enabled: bool = Field(default=True, description="Accept new work from the slicer connector")
     connector_max_upload_bytes: int = Field(
         default=100 * 1024 * 1024,
@@ -648,6 +648,9 @@ class AppSettings(BaseModel):
         default=False, description="Publish Home Assistant MQTT discovery messages for the printers (upstream #3724)"
     )
     mqtt_ha_discovery_prefix: str = Field(default="homeassistant", description="Home Assistant's MQTT discovery prefix")
+    panda_breath_enabled: bool = Field(
+        default=False, description="Follow BIQU Panda Breath heaters on the MQTT broker above (upstream #1466)"
+    )
 
     # External URL for notifications
     # Where the compose file lives on the host, for the update instructions.
@@ -1183,6 +1186,7 @@ class AppSettingsUpdate(BaseModel):
     mqtt_tls_verify: bool | None = None
     mqtt_ha_discovery_enabled: bool | None = None
     mqtt_ha_discovery_prefix: str | None = None
+    panda_breath_enabled: bool | None = None
     external_url: str | None = None
     docker_compose_dir: str | None = None
     ha_enabled: bool | None = None

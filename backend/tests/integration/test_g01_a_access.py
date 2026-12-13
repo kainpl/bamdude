@@ -113,6 +113,7 @@ def protected_changes():
         "mqtt_use_tls": True,
         "mqtt_ha_discovery_enabled": True,
         "mqtt_ha_discovery_prefix": "ha",
+        "panda_breath_enabled": True,
         "ldap_enabled": True,
         "ldap_server_url": "ldaps://new.example",
         "ldap_bind_dn": "cn=new",

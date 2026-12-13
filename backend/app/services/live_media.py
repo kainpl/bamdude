@@ -452,12 +452,17 @@ def bind_printer(request, printer, access_guard=None):
     request.state.live_media_binding = binding
 
 
-def bind_camera(request, camera):
-    request.state.live_media_binding = {
+def bind_camera(request, camera, access=None):
+    binding = {
         "resource_kind": "camera",
         "resource_id": camera.id,
         "resource_stamp": (camera.created_at, camera.camera_type, camera.url, camera.snapshot_url, camera.enabled),
     }
+    # An API key's view is the key it was opened with: a key rewritten under the same identity ends it,
+    # as on a printer's camera. Not the connector's namespace — a standalone camera is no connector work.
+    if access is not None and access.key_identity is not None:
+        binding["key_hash"] = access.key_identity.key_hash
+    request.state.live_media_binding = binding
 
 
 async def capture_initial_media_binding(request: Request):

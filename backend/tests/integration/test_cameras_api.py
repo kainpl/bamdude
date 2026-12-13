@@ -215,9 +215,15 @@ class TestCameraStream:
     @pytest.mark.asyncio
     @pytest.mark.integration
     async def test_the_stream_needs_the_token_and_a_switched_on_camera(self, async_client: AsyncClient, stream_token):
+        from httpx import ASGITransport
+
         camera_id = (await async_client.post("/api/v1/cameras/", json=MJPEG)).json()["id"]
 
-        unauthenticated = await async_client.get(f"/api/v1/cameras/{camera_id}/stream")
+        # Without the token and without headers (the client here carries a sign-in, which the header door takes).
+        async with AsyncClient(
+            transport=ASGITransport(app=async_client._transport.app), base_url="http://test"
+        ) as bare:
+            unauthenticated = await bare.get(f"/api/v1/cameras/{camera_id}/stream")
         assert unauthenticated.status_code == 401
 
         await async_client.patch(f"/api/v1/cameras/{camera_id}", json={"enabled": False})

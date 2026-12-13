@@ -508,19 +508,19 @@ class LiveAuthority:
                 )
             namespace = None
             if any(h.descriptor.namespace for h in batch):
+                # The server and its storage epoch: a restore ends a printer camera's key stream. Not the
+                # connector's switch -- a key names no client, and the switch would end every integration's
+                # view (G06, owner 2026-12-14).
                 config = dict(
                     (
                         await db.execute(
                             select(Settings.key, Settings.value).where(
-                                Settings.key.in_(
-                                    ["connector_server_id", "connector_storage_epoch", "connector_enabled"]
-                                )
+                                Settings.key.in_(["connector_server_id", "connector_storage_epoch"])
                             )
                         )
                     ).all()
                 )
-                if (config.get("connector_enabled") or "true").strip().lower() != "false":
-                    namespace = (config.get("connector_server_id"), config.get("connector_storage_epoch"))
+                namespace = (config.get("connector_server_id"), config.get("connector_storage_epoch"))
             outcomes = {}
             permission_cache = {}
             scope_cache = {}

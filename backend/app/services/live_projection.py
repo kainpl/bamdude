@@ -167,6 +167,9 @@ STATUS_FIELDS = frozenset(
         "macro_executing",
         "airduct_modes",
         "supports_cooling_filter",
+        # The BIQU Panda Breath bound to this printer (upstream #1466): a device id and its
+        # readings, no names — what the REST status gives the same readers.
+        "panda_breath",
     ]
 )
 # Sent by the producer only when it can answer from memory, so they are not

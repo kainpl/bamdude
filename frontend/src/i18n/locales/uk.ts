@@ -1644,6 +1644,8 @@ export default {
     connection: {
       connected: 'Підключено',
       offline: 'Офлайн',
+      pending: 'Перевірка…',
+      unavailable: 'Статус недоступний',
       ethernet: 'Ethernet',
     },
     // Бейдж AI-детекції збоїв на картці принтера
@@ -1728,6 +1730,21 @@ export default {
       homeZ: 'Авто-відгомлення',
       limitWarning: 'Обмежувачі ходу можуть не зупинити цей рух – стежте за принтером.',
       homingStarted: 'Авто-відгомлення принтера…'
+    },
+    // BIQU Panda Breath chamber heater (upstream #1466)
+    pandaBreath: {
+      name: 'Panda Breath',
+      sent: 'Надіслано на Panda Breath',
+      offline: 'Офлайн',
+      turnOn: 'Увімкнути',
+      turnOff: 'Вимкнути',
+      mode: 'Режим',
+      modeAuto: 'Авто',
+      modeOn: 'Завжди увімкнено',
+      modeDrying: 'Сушіння',
+      dryingLeft: 'Сушіння, залишилось {{minutes}} хв',
+      target: 'Цільова температура (0–{{max}} °C)',
+      setTarget: 'Задати',
     },
     // Permissions
     permission: {
@@ -6044,6 +6061,15 @@ export default {
       prefixHint: 'Типове значення в Home Assistant – homeassistant. Змінюйте його, лише якщо змінили там.',
       prefixConflict: 'Префікс виявлення має відрізнятися від префікса теми.',
       prefixWildcard: 'Префікс виявлення не може містити + або #.',
+    },
+    // BIQU Panda Breath heaters on this broker (upstream #1466)
+    pandaBreath: {
+      title: 'BIQU Panda Breath',
+      hint: 'Показувати обігрівачі Panda Breath, що працюють через цей брокер, і керувати ними (прошивка 1.0.4 або новіша, прив’язка Home Assistant). Кожен з’являється на картці принтера, до якого прив’язаний.',
+      noDevices: 'Жоден Panda Breath ще не відгукнувся.',
+      boundTo: 'прив’язано до {{printer}}',
+      unknownPrinter: 'прив’язано до принтера, якого тут не додано',
+      notBound: 'не прив’язано до принтера',
     },
     // Prometheus
     prometheusMetrics: 'Метрики Prometheus',

@@ -2389,8 +2389,8 @@ def require_overlay_token():
 def require_camera_stream_token():
     """Dependency that validates a camera-stream token passed as ``?token=...``.
 
-    Used for camera stream / snapshot endpoints loaded via ``<img>`` / ``<video>``
-    tags — those can't send Authorization headers, so the frontend obtains a
+    The token door of :func:`require_camera_token_or_headers`, for camera endpoints loaded via
+    ``<img>`` / ``<video>`` tags — those can't send Authorization headers, so the frontend obtains a
     token from ``POST /printers/camera/stream-token`` and appends it to the URL.
 
     Camera routes only. Every other picture takes a media token
@@ -2413,9 +2413,6 @@ def require_camera_stream_token():
     return checker
 
 
-RequireCameraStreamToken = Depends(require_camera_stream_token())
-
-
 @dataclass(frozen=True, repr=False)
 class CameraKeyIdentity:
     """An authenticated incarnation, without the raw credential or a request/session reference."""
@@ -2429,7 +2426,7 @@ class CameraKeyIdentity:
 
 @dataclass(frozen=True)
 class CameraAccess:
-    """How a printer camera request was let in: ``api_key`` streams run on a lease (OrcaBamDude spec r2 §11)."""
+    """How a camera request was let in: ``api_key`` streams run on a lease (OrcaBamDude spec r2 §11)."""
 
     via: str  # "token" | "headers"
     api_key: bool = False
@@ -2437,7 +2434,8 @@ class CameraAccess:
 
 
 def require_camera_token_or_headers():
-    """A printer camera stream/snapshot gate with two doors, never one falling back on the other.
+    """A camera gate with two doors, never one falling back on the other — a printer's stream, snapshot
+    and plate-detection reference picture, a standalone camera's stream and snapshot (upstream #3707).
 
     With auth headers (``X-API-Key``, or ``Authorization``): the ordinary ``camera:view`` gate -- an API key's
     ``can_read_status`` scope, its owner's ceiling and its printer list hold, and an invalid header is refused even

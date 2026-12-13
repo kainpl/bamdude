@@ -22,6 +22,7 @@ class _Wedged:
         self.released = threading.Event()
         self.disconnect_called = threading.Event()
         self.on_connect = self.on_disconnect = self.on_subscribe = self.on_message = "sentinel"
+        self.on_connect_fail = "sentinel"
 
     def disconnect(self):
         self.disconnect_called.set()
@@ -34,12 +35,13 @@ def test_callbacks_are_gone_before_it_returns():
     wedged = _Wedged()
     try:
         retire_paho_client(wedged, "TESTSERIAL")
-        assert (wedged.on_connect, wedged.on_disconnect, wedged.on_subscribe, wedged.on_message) == (
-            None,
-            None,
-            None,
-            None,
-        )
+        assert (
+            wedged.on_connect,
+            wedged.on_disconnect,
+            wedged.on_subscribe,
+            wedged.on_message,
+            wedged.on_connect_fail,
+        ) == (None, None, None, None, None)
     finally:
         wedged.released.set()
 

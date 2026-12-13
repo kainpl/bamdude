@@ -28,13 +28,16 @@ from backend.tests.unit.test_h3c_p3c_telemetry import H3C_FRAME, P3C_FRAME
         ("H3C", True),
         ("N10", True),
         ("Bambu Lab H3C", True),
-        ("P3C", False),
-        ("N11", False),
+        ("P3C", True),
+        ("N11", True),
+        ("Bambu Lab P3C", True),
         ("X1C", False),
+        ("H2D", False),
         (None, False),
     ],
 )
-def test_only_the_h3c_s_percentage_counts_its_start_sequence(model, expected):
+def test_the_h3c_and_p3c_percentages_count_their_start_sequence(model, expected):
+    """Upstream measured an H3C at ~20 % on layer 0 and a P3C at 43 % on layer 73 of 240 (#3737)."""
     assert progress_includes_start_sequence(model) is expected
 
 

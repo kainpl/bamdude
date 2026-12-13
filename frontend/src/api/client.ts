@@ -1603,6 +1603,35 @@ export interface StorageCapability {
 /** Where a timelapse is recorded. Mirrors the backend `TimelapseStorage`. */
 export type TimelapseStorage = 'internal' | 'external';
 
+/** The three working modes a Panda Breath takes, as its firmware names them. */
+export type PandaBreathMode = 'auto mode' | 'power on' | 'filament drying';
+
+/** What a BIQU Panda Breath last reported (upstream #1466). Mirrors the backend `PandaBreathState`. */
+export interface PandaBreathState {
+  device_id: string;
+  online: boolean | null;
+  chamber_temp: number | null;
+  target_temp: number | null;
+  work_on: boolean | null;
+  mode: string | null;
+  filament_drying_mode: string | null;
+  drying_running: boolean | null;
+  drying_remaining_min: number | null;
+}
+
+/** Exactly one change per command. */
+export type PandaBreathCommand =
+  | { work_on: boolean }
+  | { mode: PandaBreathMode }
+  | { target_temp: number };
+
+/** Settings: the heaters heard on the broker; a printer is named only inside the caller's scope. */
+export interface PandaBreathStatus {
+  enabled: boolean;
+  connected: boolean;
+  devices: (PandaBreathState & { bound: boolean; printer_id: number | null; printer_name: string | null })[];
+}
+
 export interface PrinterStatus {
   id: number;
   name: string;
@@ -1833,6 +1862,9 @@ export interface PrinterStatus {
   // 3MF), and Repeat then answered 409 to a button the card itself had drawn.
   // Optional: an older backend does not send it, and then the button stays.
   repeat_available?: boolean;
+  // BIQU Panda Breath bound to this printer (upstream #1466); null when none is
+  // heard or the switch in Settings is off. Sent with the printer offline too.
+  panda_breath?: PandaBreathState | null;
   // AMS drying support
   supports_drying: boolean;
   // AMS "Print While Drying" — drying that runs concurrently with an active print
@@ -5695,6 +5727,8 @@ export interface AppSettings {
   // Home Assistant MQTT discovery for the relay (upstream #3724)
   mqtt_ha_discovery_enabled?: boolean;
   mqtt_ha_discovery_prefix?: string;
+  // BIQU Panda Breath heaters on the relay broker (upstream #1466)
+  panda_breath_enabled?: boolean;
   // External URL for notifications
   external_url: string;
   /** Host directory holding docker-compose.yml. ⚠️ Never read by BamDude —
@@ -12705,6 +12739,13 @@ export const api = {
       method: 'POST',
     }),
 
+  // The BIQU Panda Breath bound to this printer (upstream #1466): one change per call.
+  sendPandaBreathCommand: (printerId: number, command: PandaBreathCommand) =>
+    request<{ success: boolean }>(`/printers/${printerId}/panda-breath`, {
+      method: 'POST',
+      body: JSON.stringify(command),
+    }),
+
   // Airduct fan speed. Addressed by the part id the status reports, because the
   // same id is a different fan on different models (part 10 is the left aux on
   // a P2S and the right one on an X2D).
@@ -13891,6 +13932,7 @@ export const api = {
       body: JSON.stringify(data),
     }),
   getMQTTStatus: () => request<MQTTStatus>('/settings/mqtt/status'),
+  getPandaBreathStatus: () => request<PandaBreathStatus>('/settings/panda-breath/status'),
   resetSettings: () =>
     request<AppSettings>('/settings/reset', { method: 'POST' }),
   exportBackup: async (): Promise<{ blob: Blob; filename: string; residualObjects?: number }> => {

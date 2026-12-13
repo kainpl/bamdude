@@ -239,7 +239,7 @@ function isTheSameInEveryLanguage(value) {
   if (/^https?:\/\//.test(value)) return true; // URL
   // Brand, product and technical names written the same in every language.
   if (
-    /^(BamDude|Bambu|Bambu Lab|Bambu Cloud|Bambu Studio|Orca|OrcaSlicer|Orca Slicer|MakerWorld|Printables|Thingiverse|Manyfold|Spoolman|Obico|OctoEverywhere|Tailscale|Zigbee|Zigbee2MQTT|Home Assistant|Tasmota|Shelly|WLED|Niimbot|Telegram|MarkdownV2|Discord|ntfy|Pushover|Gotify|Webhook|GitHub|GitLab|Gitea|Forgejo|Python|Ethernet|Wi-Fi|WiFi|MQTT|FTP|FTPS|HTTPS?|JSON|YAML|RTSP|TLS|SSL|OIDC|SSO|LDAP|TOTP|2FA|MFA|API|AMS|AMS 2 Pro|AMS-HT|AMS Lite|CRC|SHA-?256|kWh|dBm|MB|GB|KB|RGBA?|HSL|UTC|ISO|UI|G-code|gcode|GCODE|3MF|STL|STEP|PETG|PLA|ABS|PA|TPU|PEI|PA-CF|PVA|HIPS|ASA|PC|cm³|°C|°F|Esc|X1 Carbon|H2D Pro|A1 Mini|Swagger UI)$/.test(
+    /^(BamDude|Bambu|Bambu Lab|Bambu Cloud|Bambu Studio|Orca|OrcaSlicer|Orca Slicer|MakerWorld|Printables|Thingiverse|Manyfold|Spoolman|Obico|OctoEverywhere|Tailscale|Zigbee|Zigbee2MQTT|Home Assistant|Panda Breath|BIQU Panda Breath|Tasmota|Shelly|WLED|Niimbot|Telegram|MarkdownV2|Discord|ntfy|Pushover|Gotify|Webhook|GitHub|GitLab|Gitea|Forgejo|Python|Ethernet|Wi-Fi|WiFi|MQTT|FTP|FTPS|HTTPS?|JSON|YAML|RTSP|TLS|SSL|OIDC|SSO|LDAP|TOTP|2FA|MFA|API|AMS|AMS 2 Pro|AMS-HT|AMS Lite|CRC|SHA-?256|kWh|dBm|MB|GB|KB|RGBA?|HSL|UTC|ISO|UI|G-code|gcode|GCODE|3MF|STL|STEP|PETG|PLA|ABS|PA|TPU|PEI|PA-CF|PVA|HIPS|ASA|PC|cm³|°C|°F|Esc|X1 Carbon|H2D Pro|A1 Mini|Swagger UI)$/.test(
       value,
     )
   )
