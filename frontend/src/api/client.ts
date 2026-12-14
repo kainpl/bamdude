@@ -8813,6 +8813,7 @@ export interface NotificationProvider {
   on_ams_humidity_high: boolean;
   on_ams_temperature_high: boolean;
   on_ams_drying_suspended: boolean;
+  on_ams_drying_complete: boolean;
   // Scheduled drying
   on_scheduled_drying_started: boolean;
   on_scheduled_drying_completed: boolean;
@@ -8902,6 +8903,7 @@ export interface NotificationProviderCreate {
   on_ams_humidity_high?: boolean;
   on_ams_temperature_high?: boolean;
   on_ams_drying_suspended?: boolean;
+  on_ams_drying_complete?: boolean;
   // Scheduled drying
   on_scheduled_drying_started?: boolean;
   on_scheduled_drying_completed?: boolean;
@@ -8979,6 +8981,7 @@ export interface NotificationProviderUpdate {
   on_ams_humidity_high?: boolean;
   on_ams_temperature_high?: boolean;
   on_ams_drying_suspended?: boolean;
+  on_ams_drying_complete?: boolean;
   // Scheduled drying
   on_scheduled_drying_started?: boolean;
   on_scheduled_drying_completed?: boolean;

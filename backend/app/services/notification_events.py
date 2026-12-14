@@ -72,6 +72,8 @@ EVENT_CATALOG: dict[str, EventMeta] = {
     "ams_humidity_high": _e("error", "ams"),
     "ams_ht_humidity_high": _e("error", "ams"),
     "ams_drying_suspended": _e("warning", "ams"),
+    # A drying cycle that ran to term (upstream #3714); ``info``: the inbox shows it only to whoever asks.
+    "ams_drying_complete": _e("info", "ams"),
     "scheduled_drying_started": _e("info", "ams"),
     "scheduled_drying_completed": _e("info", "ams"),
     "scheduled_drying_failed": _e("warning", "ams"),

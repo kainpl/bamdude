@@ -169,6 +169,7 @@ export function AddTelegramChatModal({ chat, providerId, onClose }: AddTelegramC
     ams_ht_humidity_high: 'notifications.amsHtHumidityHigh',
     ams_ht_temperature_high: 'notifications.amsHtTemperatureHigh',
     ams_drying_suspended: 'notifications.amsDryingSuspended',
+    ams_drying_complete: 'notifications.amsDryingComplete',
     scheduled_drying_started: 'notifications.scheduledDryingStarted',
     scheduled_drying_completed: 'notifications.scheduledDryingCompleted',
     scheduled_drying_failed: 'notifications.scheduledDryingFailed',

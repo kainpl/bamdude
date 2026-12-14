@@ -170,6 +170,13 @@ DEFAULT_TEMPLATES = [
         ),
     },
     {
+        # A cycle that ran to term, whoever started it (upstream #3714).
+        "event_type": "ams_drying_complete",
+        "name": "AMS Drying Complete",
+        "title_template": "AMS Drying Complete",
+        "body_template": "{printer} {ams_label}: drying complete (duration: {duration} h, temperature: {temperature}°C)",
+    },
+    {
         "event_type": "scheduled_drying_started",
         "name": "Scheduled Drying Started",
         "title_template": "Drying started",

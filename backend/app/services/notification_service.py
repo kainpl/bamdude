@@ -3285,6 +3285,36 @@ class NotificationService:
             variables=variables,
         )
 
+    async def on_ams_drying_complete(self, printer_id: int, printer_name: str, cycle, db: AsyncSession):
+        """An AMS drying cycle ran to term (upstream #3714), whoever started it.
+
+        ``cycle`` is the MQTT client's ``DryingCycleEnd``. Only a cycle that
+        ended on its own with its countdown all but run out is announced
+        (``spool_drying.ran_to_term``): one cut off by a power loss or stopped
+        by BamDude is not, however little was left on its clock. The duration
+        and temperature are the spool record's; unknown reads ``?``. A
+        scheduled drying sends this as well as ``scheduled_drying_completed``.
+        """
+        from backend.app.services.spool_drying import drying_record, ran_to_term
+        from backend.app.utils.tray_ids import unit_name
+
+        if not ran_to_term(cycle):
+            return
+        providers = await self._get_providers_for_event(db, "on_ams_drying_complete", printer_id)
+        if not providers:
+            return
+        record = drying_record(cycle)
+        variables = {
+            "printer": printer_name,
+            "ams_label": unit_name(cycle.ams_id),
+            "duration": str(record.hours) if record is not None and record.hours is not None else "?",
+            "temperature": str(record.temp) if record is not None and record.temp is not None else "?",
+        }
+        title, message = await self._build_message_from_template(db, "ams_drying_complete", variables)
+        await self._send_to_providers(
+            providers, title, message, db, "ams_drying_complete", printer_id, printer_name, variables=variables
+        )
+
     async def _send_scheduled_drying(self, event: str, printer_id: int, printer_name: str, variables: dict, db):
         providers = await self._get_providers_for_event(db, f"on_{event}", printer_id)
         if not providers:

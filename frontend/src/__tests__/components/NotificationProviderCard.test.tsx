@@ -83,6 +83,7 @@ const createMockProvider = (
   on_filament_runout: false,
   on_filament_deficit: false,
   on_ams_drying_suspended: false,
+  on_ams_drying_complete: false,
   on_scheduled_drying_started: false,
   on_scheduled_drying_completed: false,
   on_scheduled_drying_failed: false,

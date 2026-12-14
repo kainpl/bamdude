@@ -192,3 +192,63 @@ def test_a_frame_that_does_not_name_the_unit_leaves_the_gap_open(client):
     _report(client, 0)
 
     assert client._completed == []
+
+
+# ── How the cycle ended, for its record (upstream #3714) ─────────────────────
+
+
+def test_a_cut_off_cycle_is_recorded_as_interrupted(client):
+    _report(client, 668)
+    _drop(client)
+    _minutes(client, 31)
+    client.state.connected = True
+    _report(client, 0)
+
+    assert [cycle.interrupted for cycle in client._ended] == [True]
+
+
+def test_a_cycle_that_ran_out_is_not_interrupted(client):
+    _report(client, 2)
+    _minutes(client, 1)
+    _report(client, 1)
+    _minutes(client, 1)
+    _report(client, 0)
+
+    assert client._completed == [128]
+    assert [cycle.interrupted for cycle in client._ended] == [False]
+
+
+def test_a_stop_sent_near_the_end_is_still_an_interrupted_cycle(client):
+    _report(client, 3)
+    client._drying_stops_sent.add(128)
+    _report(client, 0)
+
+    assert client._completed == [128]  # the drying auto-off behaves as before
+    assert [cycle.interrupted for cycle in client._ended] == [True]
+
+
+def test_a_late_stop_does_not_interrupt_the_next_cycle_the_printer_starts(client):
+    from backend.app.services.spool_drying import ran_to_term
+
+    _report(client, 1)
+    _report(client, 0)
+    client._client = MagicMock()
+    assert client.send_drying_command(128, temp=0, duration=0, mode=0)
+    _report(client, 60)
+    _report(client, 1)
+    _report(client, 0)
+
+    assert [ran_to_term(cycle) for cycle in client._ended] == [True, True]
+    assert client._completed == [128, 128]
+
+
+def test_a_start_sent_after_a_stop_clears_it(client):
+    client._client = MagicMock()
+    _report(client, 120)
+    assert client.send_drying_command(128, temp=0, duration=0, mode=0)
+    assert client.send_drying_command(128, temp=55, duration=2, mode=1, filament="PLA")
+    _report(client, 120)
+    _report(client, 1)
+    _report(client, 0)
+
+    assert [cycle.interrupted for cycle in client._ended] == [False]

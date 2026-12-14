@@ -1537,6 +1537,10 @@ class DryingCycleEnd:
     when it was not (the cycle was met already counting) the peak is only a
     lower bound on the length. ``target_temp`` / ``target_hours`` are known
     only for a cycle BamDude started — the printer never reports them.
+    ``interrupted`` says the cycle did not end on its own (upstream #3714): it
+    was cut off while the printer was out of sight (a power loss, #3662), or
+    BamDude sent its stop. A countdown that was all but run out when the stop
+    went is still a stopped cycle, never a finished one.
     """
 
     ams_id: int
@@ -1545,6 +1549,7 @@ class DryingCycleEnd:
     start_seen: bool
     target_temp: int | None = None
     target_hours: int | None = None
+    interrupted: bool = False
 
 
 @dataclass
@@ -2874,6 +2879,12 @@ class BambuMQTTClient:
         # the connection dropped after that: the power really went (#3662).
         self._dry_power_cut = False
         self._dry_power_cut_disconnected = False
+        # How a cycle ended, for its record (``_observe_dry_cycles``), which
+        # reads the end after the drying-complete edge has decided it: units
+        # whose countdown the edge found cut off while out of sight, and units
+        # BamDude sent a stop for that have not been seen to end (upstream #3714).
+        self._dry_cut_off: set[int] = set()
+        self._drying_stops_sent: set[int] = set()
         # Fires when the printer's K-profile push contains content that
         # differs from the last seen hash — covers MQTT (re)connect (first
         # push fills empty hash), set/edit/delete from extrusion_cali_*
@@ -6309,6 +6320,7 @@ class BambuMQTTClient:
                     # minutes after the power came back (#3662). Its end is still
                     # recorded (``_observe_dry_cycles``): the cycle is over.
                     self._drying_targets.pop(ams_id, None)
+                    self._dry_cut_off.add(ams_id)
                     logger.info(
                         "[%s] AMS %d drying was cut off while the printer was out of sight, with %d minutes "
                         "still on the clock (power loss?); not treated as a finished cycle",
@@ -11300,6 +11312,8 @@ class BambuMQTTClient:
         for ams_id in [known for known in self._dry_cycles if gone(known)]:
             del self._dry_cycles[ams_id]
             self._drying_targets.pop(ams_id, None)
+            self._dry_cut_off.discard(ams_id)
+            self._drying_stops_sent.discard(ams_id)
             self._dry_cycle_gone.add(ams_id)
         carried = self._units_carrying_dry_time(reported)
         for ams_unit in ams_units:
@@ -11326,6 +11340,11 @@ class BambuMQTTClient:
             cycle = self._dry_cycles.get(ams_id)
             if current > 0:
                 if cycle is None:
+                    if seen_before:
+                        # Rising from an observed 0: whatever stop was sent
+                        # belonged to a cycle that is over (upstream #3714).
+                        self._drying_stops_sent.discard(ams_id)
+                        self._dry_cut_off.discard(ams_id)
                     self._dry_cycles[ams_id] = {
                         "peak": current,
                         "last": current,
@@ -11340,6 +11359,9 @@ class BambuMQTTClient:
                         cycle["peak"] = current
                 continue
             self._dry_cycles[ams_id] = None
+            interrupted = ams_id in self._dry_cut_off or ams_id in self._drying_stops_sent
+            self._dry_cut_off.discard(ams_id)
+            self._drying_stops_sent.discard(ams_id)
             if cycle is None or not self.on_drying_cycle_end:
                 continue
             target = cycle.get("target")
@@ -11358,6 +11380,7 @@ class BambuMQTTClient:
                     start_seen=bool(cycle["start_seen"]),
                     target_temp=target_temp,
                     target_hours=target_hours,
+                    interrupted=interrupted,
                 )
             )
 
@@ -11469,8 +11492,12 @@ class BambuMQTTClient:
             # record, so the new target and length are the ones reported.
             if self._dry_cycles.get(ams_id) is not None:
                 self._dry_cycles[ams_id] = None
+            self._drying_stops_sent.discard(ams_id)
         else:
             self._drying_targets.pop(ams_id, None)
+            # The cycle's end is ours: its record says interrupted, so a stop
+            # near the end is never announced as a finished drying (upstream #3714).
+            self._drying_stops_sent.add(ams_id)
         self._restart_dry_countdown_watch(ams_id)
         return True
 
