@@ -9945,15 +9945,49 @@ export interface LabelDevice {
   /** 0 = the printer says it has none; null = it did not say. */
   paper_state: number | null;
   power_level: number | null;
-  /** The bridge answered but the printer behind it did not. */
+  /** The bridge answered but the printer behind it did not. For a network
+   *  printer: whether it answered the last label sent to it. */
   printer_reachable: boolean;
   queued: number;
+  /** The resolution it prints at. */
+  dots_per_mm: number;
+  /** A network printer's tape (a code of the media catalogue); null for a bridge. */
+  media: string | null;
+  /** Reached by the server over the network, not through a bridge (upstream #3612).
+   *  Its ``address`` is null for whoever may not manage devices. */
+  network: boolean;
 }
 
 export interface LabelDeviceUpdate {
   name?: string | null;
   enabled?: boolean;
   density?: number;
+  /** A network printer only: ``host`` or ``host:port``. */
+  address?: string;
+  model?: string;
+  media?: string;
+}
+
+export interface LabelNetworkDeviceCreate {
+  name?: string | null;
+  address: string;
+  model: string;
+  media: string;
+}
+
+export interface LabelNetworkMedia {
+  id: string;
+  die_cut: boolean;
+  tape_mm: number;
+  length_mm: number | null;
+  printable_width_mm: number;
+  printable_length_mm: number | null;
+}
+
+export interface LabelNetworkOptions {
+  models: string[];
+  media: LabelNetworkMedia[];
+  default_port: number;
 }
 
 export interface LabelJob {
@@ -15351,6 +15385,10 @@ export const api = {
     request<LabelDevice>(`/label-devices/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteLabelDevice: (id: number) =>
     request<void>(`/label-devices/${id}`, { method: 'DELETE' }),
+  getLabelNetworkOptions: () => request<LabelNetworkOptions>('/label-devices/network-options'),
+  createNetworkLabelDevice: (body: LabelNetworkDeviceCreate) =>
+    request<LabelDevice>('/label-devices/network', { method: 'POST', body: JSON.stringify(body) }),
+  testLabelDevice: (id: number) => request<LabelJob>(`/label-devices/${id}/test`, { method: 'POST' }),
   getLabelJobs: (deviceId?: number) =>
     request<LabelJob[]>(deviceId ? `/label-jobs?device_id=${deviceId}` : '/label-jobs'),
   createLabelJobs: (body: LabelJobCreate) =>

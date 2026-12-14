@@ -24,6 +24,8 @@ import { ColorSection } from './spool-form/ColorSection';
 import { AdditionalSection } from './spool-form/AdditionalSection';
 import { SpoolmanFilamentPicker } from './spool-form/SpoolmanFilamentPicker';
 import { ThreeDfpSection } from './spool-form/ThreeDfpSection';
+import { PrintLabelAfterSaveRow } from './spool-form/PrintLabelAfterSave';
+import { useLabelAfterSave } from './spool-form/useLabelAfterSave';
 import { PAProfileSection } from './spool-form/PAProfileSection';
 import { SpoolUsageHistory } from './SpoolUsageHistory';
 import { parseUTCDate, toDateTimeLocalValue } from '../utils/date';
@@ -115,6 +117,8 @@ export function SpoolFormModal({
     enabled: showAssignToSlot,
   });
   const [coreWeightTouched, setCoreWeightTouched] = useState(false);
+  // «Print a label after saving» – a new spool of the built-in inventory (upstream #3612).
+  const labelAfterSave = useLabelAfterSave(isOpen && !isEditing && !spoolmanMode);
   // The 3D Filament Profiles filament the spool is linked to (upstream #2981).
   // Loaded with its own request, saved after the spool.
   const [threedfpFilamentId, setThreedfpFilamentId] = useState<number | null>(null);
@@ -830,6 +834,7 @@ export function SpoolFormModal({
       await refreshSpoolQueries();
       if (onSpoolsCreated) onSpoolsCreated([newSpool]);
       showToast(t('inventory.spoolCreated'), 'success');
+      if (newSpool?.id) labelAfterSave.printFor([newSpool.id]);
       onClose();
     },
     onError: (error: Error) => {
@@ -891,6 +896,7 @@ export function SpoolFormModal({
       } else {
         showToast(t('inventory.spoolsCreated', { count: createdSpools.length }), 'success');
       }
+      labelAfterSave.printFor(createdSpools.map((s) => s.id));
       onClose();
     },
     onError: (error: Error) => {
@@ -1308,6 +1314,8 @@ export function SpoolFormModal({
           </span>
         </button>
       )}
+
+      <PrintLabelAfterSaveRow state={labelAfterSave} />
 
       {/* Tabs */}
       <div className="flex border-b border-bambu-dark-tertiary flex-shrink-0">

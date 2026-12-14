@@ -13,6 +13,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { LabelDevice } from '../api/client';
 import { DEFAULT_SPOOL_DISPLAY_TEMPLATE, formatSpoolDisplayName } from '../utils/spoolName';
+import { labelMediaName } from '../utils/labelMedia';
 
 /** Subset of InventorySpool the modal needs. The label name is composed via
  *  ``formatSpoolDisplayName`` against ``spoolDisplayTemplate`` so the bold
@@ -298,14 +299,21 @@ export function LabelTemplatePickerModal({
     const design = designs.find((row) => row.id === deviceTemplateId);
     if (!design || device.fitting_design_ids === null) return null;
     const fits = device.fitting_design_ids.includes(design.id);
-    return fits
-      ? null
-      : t('inventory.labels.doesNotFitCassette', {
-          w: design.width_mm,
-          h: design.height_mm,
-          cw: device.cassette_width_mm,
-          ch: device.cassette_height_mm,
-        });
+    if (fits) return null;
+    // A network printer's stock is the tape a person set, turned or not.
+    if (device.network) {
+      return t('inventory.labels.doesNotFitMedia', {
+        w: design.width_mm,
+        h: design.height_mm,
+        media: labelMediaName(device.media, t),
+      });
+    }
+    return t('inventory.labels.doesNotFitCassette', {
+      w: design.width_mm,
+      h: design.height_mm,
+      cw: device.cassette_width_mm,
+      ch: device.cassette_height_mm,
+    });
   };
 
   /** Why this design cannot go on the chosen paper, or null if it can.
@@ -1058,13 +1066,18 @@ export function LabelTemplatePickerModal({
                         }`}
                       >
                         {complaint ??
-                          (device.cassette_width_mm && device.cassette_height_mm
-                            ? t('inventory.labels.deviceCassette', {
-                                width: device.cassette_width_mm,
-                                height: device.cassette_height_mm,
-                              })
-                            : t('inventory.labels.deviceCassetteUnknown'))}
-                        {!complaint && !device.printer_reachable && ` – ${t('inventory.labels.deviceOffline')}`}
+                          (device.network
+                            ? t('inventory.labels.deviceMedia', { media: labelMediaName(device.media, t) })
+                            : device.cassette_width_mm && device.cassette_height_mm
+                              ? t('inventory.labels.deviceCassette', {
+                                  width: device.cassette_width_mm,
+                                  height: device.cassette_height_mm,
+                                })
+                              : t('inventory.labels.deviceCassetteUnknown'))}
+                        {/* A network printer is asked when a label goes out; until then
+                            nothing says it is offline. */}
+                        {!complaint && !device.network && !device.printer_reachable &&
+                          ` – ${t('inventory.labels.deviceOffline')}`}
                       </div>
                     </div>
                     {sending === device.id && (

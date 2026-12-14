@@ -114,4 +114,9 @@ export const CATALOG_COLOR_ORDER_KEY = 'bamdude-catalog-color-order';
 // Separate keys: the two inventories have different catalogues and ids.
 export const LAST_SPOOL_KEY = 'bamdude-last-spool';
 export const LAST_SPOOL_SPOOLMAN_KEY = 'bamdude-last-spool-spoolman';
+
+// «Print a label after saving» and the label printer it goes to (upstream #3612).
+// Remembered in this browser.
+export const PRINT_LABEL_AFTER_SAVE_KEY = 'bamdude-print-label-after-save';
+export const LABEL_DEVICE_KEY = 'bamdude-label-device';
 export const MAX_RECENT_COLORS = 8;

@@ -4393,11 +4393,11 @@ export default {
   },
   labelDevices: {
     title: 'Label printers',
-    enableSubsystem: 'Print labels on printers attached to a desktop',
+    enableSubsystem: 'Print labels on label printers',
     enableSubsystemHint:
-      'BamDude draws the label and queues it; the BamDude Bridge app running on that computer comes and takes it. Nothing connects to your desktop, so this works on a laptop or behind a firewall.',
-    offHint: 'Switch this on to see the machines running BamDude Bridge.',
-    none: 'No bridge has introduced itself yet. Start BamDude Bridge on the computer with the printer, switch on its label role, and give it an API key that can print labels.',
+      'BamDude draws the label and queues it. A printer attached to a desktop is reached through the BamDude Bridge app on that computer, which comes and takes its labels – nothing connects to the desktop, so this works on a laptop or behind a firewall. A Brother QL on your network is reached by BamDude itself, like your 3D printers.',
+    offHint: 'Switch this on to add a network label printer or to see the machines running BamDude Bridge.',
+    none: 'No label printer yet. Add a Brother QL on your network below, or start BamDude Bridge on the computer with the printer, switch on its label role, and give it an API key that can print labels.',
     waitingHeading: 'Waiting for approval',
     waitingHint:
       'Match the id below to the one BamDude Bridge shows in its own window, then enable it. Until you do, this machine is listed but gets no work – signing in proves the app is yours, not that this printer should be given your labels.',
@@ -4434,6 +4434,30 @@ export default {
     teach: 'Save',
     jobsHeading: 'Recent labels',
     forSpool: 'spool #{{id}}',
+    network: {
+      heading: 'Network label printers',
+      hint: 'A Brother QL on your network: a QL-810W or QL-820NWB, or a USB QL-600 / QL-800 behind something that serves it on TCP 9100. BamDude sends each label to it itself and reads the printer’s status first.',
+      add: 'Add network printer',
+      name: 'Name',
+      namePlaceholder: 'Shelf printer',
+      address: 'Address',
+      addressPlaceholder: '192.168.1.40 or printer.local:9100',
+      model: 'Model',
+      media: 'Tape',
+      save: 'Save',
+      added: 'Label printer added.',
+      saved: 'Label printer saved.',
+      edit: 'Edit',
+      test: 'Test label',
+      testQueued: 'Test label queued – its outcome shows under Recent labels.',
+      answered: 'Answered {{when}}',
+      notAnswered: 'Did not answer the last label',
+      noAnswerYet: 'No answer from it yet',
+    },
+    media: {
+      continuous: '{{width}} mm continuous tape',
+      dieCut: '{{width}} × {{length}} mm die-cut labels',
+    },
     status: {
       queued: 'Queued',
       claimed: 'Printing',
@@ -12462,7 +12486,8 @@ export default {
       design: 'Design',
       pickDesign: 'Choose a label…',
       deviceDesignAuto: 'Match whatever is loaded',
-      deviceDesignAutoHint: 'Uses the design whose size matches the stock this printer reports.',
+      deviceDesignAutoHint:
+        'Uses the design whose size matches the stock this printer reports; on a network printer, the largest design that fits its tape.',
       doesNotFitCassette:
         'This design is {{w}} × {{h}} mm and this printer has {{cw}} × {{ch}} mm loaded. A label prints at its own size or not at all – change the roll, or pick a design that fits it.',
       doesNotFitCell:
@@ -12471,6 +12496,12 @@ export default {
       deviceCassette: 'Loaded: {{width}} × {{height}} mm',
       deviceCassetteUnknown: 'Cassette size not known yet – teach it in Settings',
       deviceOffline: 'printer not answering',
+      doesNotFitMedia:
+        'This design is {{w}} × {{h}} mm and fits this printer’s tape ({{media}}) neither way round. A label prints at its own size or not at all – load other tape, or pick a design that fits it.',
+      deviceMedia: 'Tape: {{media}}',
+      printAfterSave: 'Print a label after saving',
+      printAfterSaveDevice: 'Label printer',
+      notQueuedAfterSave: 'The spool is saved, but its label was not queued: {{reason}}',
       queuedOnDevice: '{{count}} label(s) queued.',
       searchPlaceholder: 'Search name, brand, or #ID',
       filterByMaterial: 'Material:',

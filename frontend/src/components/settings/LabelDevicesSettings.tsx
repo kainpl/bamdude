@@ -10,15 +10,27 @@
  * proves the app is ours, not that the printer behind it should be given our
  * labels. Everything else here is reported by the device and read-only.
  *
+ * A label printer on the farm's network (upstream #3612) is the other kind: a
+ * person adds it here with its address, model and tape, it is adopted at once,
+ * and the server delivers its labels itself.
+ *
  * Lives inside an existing Card so it draws no page chrome of its own.
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Loader2, Plus, Printer, Trash2, X } from 'lucide-react';
-import { api, type LabelCassette, type LabelDevice, type LabelJob } from '../../api/client';
+import { Check, Loader2, Pencil, Plus, Printer, Trash2, X } from 'lucide-react';
+import {
+  api,
+  type LabelCassette,
+  type LabelDevice,
+  type LabelJob,
+  type LabelNetworkOptions,
+} from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
+import { labelMediaName } from '../../utils/labelMedia';
 import { Button } from '../Button';
+import { Select } from '../Select';
 
 /** Fast enough to feel live while somebody is adopting a device, slow enough
  *  that leaving the tab open is not a poll every second forever. */
@@ -91,8 +103,9 @@ export function LabelDevicesSettings() {
   });
 
   const rows = devices ?? [];
-  const waiting = rows.filter((d) => !d.enabled);
-  const adopted = rows.filter((d) => d.enabled);
+  const bridged = rows.filter((d) => !d.network);
+  const waiting = bridged.filter((d) => !d.enabled);
+  const adopted = bridged.filter((d) => d.enabled);
 
   return (
     <div className="space-y-4">
@@ -151,7 +164,16 @@ export function LabelDevicesSettings() {
         </div>
       )}
 
-      {enabled && <CassetteCatalogue devices={rows} />}
+      {enabled && (
+        <NetworkPrinters
+          devices={rows.filter((d) => d.network)}
+          onEnable={(id) => update.mutate({ id, body: { enabled: true } })}
+          onDisable={(id) => update.mutate({ id, body: { enabled: false } })}
+          onForget={(id) => remove.mutate(id)}
+          busy={update.isPending || remove.isPending}
+        />
+      )}
+      {enabled && <CassetteCatalogue devices={bridged} />}
       {enabled && <RecentJobs />}
     </div>
   );
@@ -241,6 +263,256 @@ function DeviceRow({
         </li>
       </ul>
     </div>
+  );
+}
+
+/**
+ * Label printers on the farm's network: the server reaches them itself, so they
+ * have an address, a model and a tape a person sets, and no bridge in between.
+ */
+function NetworkPrinters({
+  devices,
+  onEnable,
+  onDisable,
+  onForget,
+  busy,
+}: {
+  devices: LabelDevice[];
+  onEnable: (id: number) => void;
+  onDisable: (id: number) => void;
+  onForget: (id: number) => void;
+  busy: boolean;
+}) {
+  const { t } = useTranslation();
+  const [adding, setAdding] = useState(false);
+  const { data: options } = useQuery({
+    queryKey: ['label-network-options'],
+    queryFn: api.getLabelNetworkOptions,
+    staleTime: Infinity,
+  });
+
+  return (
+    <div className="space-y-2 pt-2 border-t border-bambu-dark-tertiary">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-sm font-medium text-white">{t('labelDevices.network.heading')}</h4>
+        {!adding && (
+          <Button size="sm" variant="secondary" disabled={!options} onClick={() => setAdding(true)}>
+            <Plus className="w-4 h-4" />
+            {t('labelDevices.network.add')}
+          </Button>
+        )}
+      </div>
+      <p className="text-xs text-bambu-gray">{t('labelDevices.network.hint')}</p>
+      {adding && options && <NetworkPrinterForm options={options} onDone={() => setAdding(false)} />}
+      {devices.map((device) => (
+        <NetworkPrinterRow
+          key={device.id}
+          device={device}
+          options={options}
+          onEnable={() => onEnable(device.id)}
+          onDisable={() => onDisable(device.id)}
+          onForget={() => onForget(device.id)}
+          busy={busy}
+        />
+      ))}
+    </div>
+  );
+}
+
+function NetworkPrinterRow({
+  device,
+  options,
+  onEnable,
+  onDisable,
+  onForget,
+  busy,
+}: {
+  device: LabelDevice;
+  options: LabelNetworkOptions | undefined;
+  onEnable: () => void;
+  onDisable: () => void;
+  onForget: () => void;
+  busy: boolean;
+}) {
+  const { t } = useTranslation();
+  const { showToast } = useToast();
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState(false);
+
+  const test = useMutation({
+    mutationFn: () => api.testLabelDevice(device.id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['label-jobs'] });
+      qc.invalidateQueries({ queryKey: ['label-devices'] });
+      showToast(t('labelDevices.network.testQueued'), 'success');
+    },
+    onError: (e: Error) => showToast(e.message, 'error'),
+  });
+
+  // What the printer did with the last label the server sent it. Its job in
+  // Recent labels says why, in the printer's own terms.
+  const state = !device.last_seen_at
+    ? t('labelDevices.network.noAnswerYet')
+    : device.printer_reachable
+      ? t('labelDevices.network.answered', { when: relative(device.last_seen_at, t) })
+      : t('labelDevices.network.notAnswered');
+
+  return (
+    <div className="p-3 bg-bambu-dark rounded-lg space-y-2">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Printer className="w-4 h-4 text-bambu-gray shrink-0" />
+            <span className="text-white truncate">{device.name || device.model || t('labelDevices.unnamed')}</span>
+            {device.enabled && device.queued > 0 && (
+              <span className="px-1.5 py-0.5 text-xs bg-bambu-green/20 text-bambu-green rounded">
+                {t('labelDevices.queued', { count: device.queued })}
+              </span>
+            )}
+          </div>
+          <ul className="text-xs text-bambu-gray space-y-0.5 mt-1">
+            <li>
+              {device.model}
+              {device.media && ` · ${labelMediaName(device.media, t)}`}
+            </li>
+            {device.address && (
+              <li>
+                <code className="break-all">{device.address}</code>
+              </li>
+            )}
+            <li>{state}</li>
+          </ul>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+          {device.enabled && (
+            <Button size="sm" variant="secondary" disabled={test.isPending} onClick={() => test.mutate()}>
+              {test.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+              {t('labelDevices.network.test')}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!options}
+            onClick={() => setEditing(!editing)}
+            aria-label={t('labelDevices.network.edit')}
+            data-hint={t('labelDevices.network.edit')}
+          >
+            <Pencil className="w-4 h-4" />
+          </Button>
+          {device.enabled ? (
+            <Button variant="secondary" size="sm" disabled={busy} onClick={onDisable}>
+              <X className="w-4 h-4" />
+              {t('labelDevices.disable')}
+            </Button>
+          ) : (
+            <Button size="sm" disabled={busy} onClick={onEnable}>
+              <Check className="w-4 h-4" />
+              {t('labelDevices.enable')}
+            </Button>
+          )}
+          <Button variant="secondary" size="sm" disabled={busy} onClick={onForget}>
+            <Trash2 className="w-4 h-4 text-red-600 dark:text-red-400" />
+          </Button>
+        </div>
+      </div>
+      {editing && options && (
+        <NetworkPrinterForm options={options} device={device} onDone={() => setEditing(false)} />
+      )}
+    </div>
+  );
+}
+
+function NetworkPrinterForm({
+  options,
+  device,
+  onDone,
+}: {
+  options: LabelNetworkOptions;
+  device?: LabelDevice;
+  onDone: () => void;
+}) {
+  const { t } = useTranslation();
+  const { showToast } = useToast();
+  const qc = useQueryClient();
+  const [name, setName] = useState(device?.name ?? '');
+  const [address, setAddress] = useState(device?.address ?? '');
+  const [model, setModel] = useState(
+    device?.model ?? (options.models.includes('QL-820NWB') ? 'QL-820NWB' : options.models[0] ?? ''),
+  );
+  const [media, setMedia] = useState(device?.media ?? options.media[0]?.id ?? '');
+
+  const save = useMutation({
+    mutationFn: () => {
+      const body = { name: name.trim() || null, address: address.trim(), model, media };
+      return device ? api.updateLabelDevice(device.id, body) : api.createNetworkLabelDevice(body);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['label-devices'] });
+      showToast(t(device ? 'labelDevices.network.saved' : 'labelDevices.network.added'), 'success');
+      onDone();
+    },
+    onError: (e: Error) => showToast(e.message, 'error'),
+  });
+
+  const field = 'w-full px-2 py-1 text-sm bg-bambu-dark border border-bambu-dark-tertiary rounded text-white';
+  return (
+    <form
+      className="grid gap-2 sm:grid-cols-2 p-3 bg-bambu-dark rounded-lg"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (address.trim()) save.mutate();
+      }}
+    >
+      <label className="text-xs text-bambu-gray space-y-1">
+        <span>{t('labelDevices.network.name')}</span>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder={t('labelDevices.network.namePlaceholder')}
+          className={field}
+        />
+      </label>
+      <label className="text-xs text-bambu-gray space-y-1">
+        <span>{t('labelDevices.network.address')}</span>
+        <input
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          placeholder={t('labelDevices.network.addressPlaceholder')}
+          className={field}
+          required
+        />
+      </label>
+      <label className="text-xs text-bambu-gray space-y-1">
+        <span>{t('labelDevices.network.model')}</span>
+        <Select size="sm" value={model} onChange={(e) => setModel(e.target.value)} className="w-full min-w-0">
+          {options.models.map((code) => (
+            <option key={code} value={code}>
+              {code}
+            </option>
+          ))}
+        </Select>
+      </label>
+      <label className="text-xs text-bambu-gray space-y-1">
+        <span>{t('labelDevices.network.media')}</span>
+        <Select size="sm" value={media} onChange={(e) => setMedia(e.target.value)} className="w-full min-w-0">
+          {options.media.map((row) => (
+            <option key={row.id} value={row.id}>
+              {labelMediaName(row.id, t)}
+            </option>
+          ))}
+        </Select>
+      </label>
+      <div className="sm:col-span-2 flex justify-end gap-2">
+        <Button type="button" variant="secondary" size="sm" onClick={onDone}>
+          {t('common.cancel')}
+        </Button>
+        <Button type="submit" size="sm" disabled={!address.trim() || save.isPending}>
+          {save.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+          {t('labelDevices.network.save')}
+        </Button>
+      </div>
+    </form>
   );
 }
 
