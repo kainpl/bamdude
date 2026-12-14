@@ -49,6 +49,7 @@ from backend.app.schemas.location import LocationCreate, LocationResponse, Locat
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 from backend.app.schemas.spool import (
     InventoryStatsResponse,
+    PresetNozzleRangeResponse,
     SpoolAssignmentCreate,
     SpoolAssignmentResponse,
     SpoolBulkCreate,
@@ -1759,6 +1760,31 @@ async def spool_facets(
 class SpoolFamilyColor(BaseModel):
     hex_color: str
     color_name: str
+
+
+@router.get("/preset-nozzle-range", response_model=PresetNozzleRangeResponse)
+async def get_preset_nozzle_range(
+    slicer_filament: str = Query(..., min_length=1, max_length=200),
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.INVENTORY_READ),
+    api_key_cloud_owner: User | None = Depends(resolve_api_key_cloud_owner),
+) -> PresetNozzleRangeResponse:
+    """The nozzle temperature range of the filament ``slicer_filament`` names (upstream #3769).
+
+    The spool dialog fills its optional range in from this; nothing is stored.
+    A filament that is unknown, states no range or whose presets disagree
+    answers empty values, never an error. The caller's own cloud mirrors count
+    only when they may use the cloud, as when they assign a spool; an API key
+    asks for its owner's, only with "Allow Cloud Access".
+    """
+    from backend.app.services.preset_nozzle_range import resolve_preset_nozzle_range
+
+    owner = current_user or api_key_cloud_owner
+    owner_user_id = owner.id if owner is not None and owner.has_permission(Permission.CLOUD_AUTH.value) else None
+    found = await resolve_preset_nozzle_range(db, slicer_filament, owner_user_id=owner_user_id)
+    if found is None:
+        return PresetNozzleRangeResponse()
+    return PresetNozzleRangeResponse(nozzle_temp_min=found.min, nozzle_temp_max=found.max, source=found.source)
 
 
 @router.get("/spools/family-colors", response_model=list[SpoolFamilyColor])

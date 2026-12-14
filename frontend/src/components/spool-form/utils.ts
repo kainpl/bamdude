@@ -1,7 +1,7 @@
 import { api } from '../../api/client';
 import type { SlicerSetting, LocalPreset, BuiltinFilament } from '../../api/client';
 import { installedNozzleDiameters } from '../../utils/amsHelpers';
-import type { CalibrationProfile, ColorPreset, FilamentOption } from './types';
+import type { CalibrationProfile, ColorPreset, FilamentOption, NozzleTemps } from './types';
 import { KNOWN_VARIANTS, DEFAULT_BRANDS, RECENT_COLORS_KEY, MAX_RECENT_COLORS } from './constants';
 
 /**
@@ -402,6 +402,57 @@ export function loadRecentColors(): ColorPreset[] {
     // Ignore errors
   }
   return [];
+}
+
+// Nozzle temperature range (upstream #3769) ------------------------------------
+
+// What a nozzle can be set to, with room above the hottest filaments (PEEK, PEI).
+const NOZZLE_TEMP_MAX_C = 500;
+
+export interface ReadNozzleTemps {
+  min: number | null;
+  max: number | null;
+  // An i18n key under `inventory.`, or null when the range can be saved.
+  error: 'nozzleTempIncomplete' | 'nozzleTempInvalid' | null;
+}
+
+/**
+ * The range as numbers, or why it cannot be saved. Both empty is no range; one
+ * alone is not a range, and neither is a pair that does not ascend.
+ */
+export function readNozzleTemps(temps: NozzleTemps): ReadNozzleTemps {
+  const rawMin = temps.min.trim();
+  const rawMax = temps.max.trim();
+  if (!rawMin && !rawMax) return { min: null, max: null, error: null };
+  if (!rawMin || !rawMax) return { min: null, max: null, error: 'nozzleTempIncomplete' };
+  const min = Number(rawMin);
+  const max = Number(rawMax);
+  const whole = (n: number) => Number.isInteger(n) && n > 0 && n <= NOZZLE_TEMP_MAX_C;
+  if (!whole(min) || !whole(max) || min > max) return { min: null, max: null, error: 'nozzleTempInvalid' };
+  return { min, max, error: null };
+}
+
+/**
+ * The nozzle range a save carries. A range the user typed, or a picked filament
+ * filled in, is sent (empty included: it clears the stored one). Without that an
+ * edit sends nothing, so it keeps what a tag, the API or an import set (upstream
+ * #3768); a copy takes the source spool's. Spoolman keeps the range on the
+ * filament and Quick Add has no field for it: neither sends one.
+ */
+export function nozzleTempsPayload(
+  temps: NozzleTemps,
+  { isCopying, omit }: { isCopying: boolean; omit: boolean },
+): { nozzle_temp_min?: number | null; nozzle_temp_max?: number | null } {
+  if (omit) return {};
+  if (temps.source === 'own') {
+    // Handed on exactly as stored, whatever it holds: the user did not enter it.
+    if (!isCopying) return {};
+    const stored = (raw: string) => (raw.trim() ? Number(raw) : null);
+    return { nozzle_temp_min: stored(temps.min), nozzle_temp_max: stored(temps.max) };
+  }
+  if (temps.source === 'none') return {};
+  const { min, max } = readNozzleTemps(temps);
+  return { nozzle_temp_min: min, nozzle_temp_max: max };
 }
 
 export function saveRecentColor(color: ColorPreset, currentRecent: ColorPreset[]): ColorPreset[] {

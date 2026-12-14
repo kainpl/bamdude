@@ -1,4 +1,4 @@
-import { useState, useEffect, useId, useMemo } from 'react';
+import { useState, useEffect, useId, useMemo, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Save, Beaker, Palette, Zap, Tag, Unlink, Link2, History } from 'lucide-react';
@@ -10,9 +10,9 @@ import { AssignToSlotModal } from './AssignToSlotModal';
 import { formatSpoolDisplayName } from '../utils/spoolName';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
-import type { SpoolFormData, PrinterWithCalibrations, ColorPreset, SpoolFormMode } from './spool-form/types';
-import { defaultFormData, spoolDetailsRequired, validateForm, SPOOLMAN_LINKED_FIELDS } from './spool-form/types';
-import { calibrationSelectionKey, extractBrandsFromPresets, fetchPrinterCalibrations, loadRecentColors, normalizeSlicerCodeToFilamentId, parsePresetName, parseProfileSelectionKey, profileSelectionKey, resolveTargetFilamentId, saveRecentColor } from './spool-form/utils';
+import type { SpoolFormData, PrinterWithCalibrations, ColorPreset, SpoolFormMode, NozzleTemps } from './spool-form/types';
+import { defaultFormData, emptyNozzleTemps, spoolDetailsRequired, validateForm, SPOOLMAN_LINKED_FIELDS } from './spool-form/types';
+import { calibrationSelectionKey, extractBrandsFromPresets, fetchPrinterCalibrations, loadRecentColors, normalizeSlicerCodeToFilamentId, nozzleTempsPayload, parsePresetName, parseProfileSelectionKey, profileSelectionKey, readNozzleTemps, resolveTargetFilamentId, saveRecentColor } from './spool-form/utils';
 import { MATERIALS } from './spool-form/constants';
 import { FilamentSection } from './spool-form/FilamentSection';
 import { FamilyPicker } from './FamilyPicker';
@@ -109,6 +109,16 @@ export function SpoolFormModal({
   const [lastDriedTouched, setLastDriedTouched] = useState(false);
   const [quickAdd, setQuickAdd] = useState(false);
   const [quantity, setQuantity] = useState(1);
+  // Optional nozzle range (upstream #3769). Not part of SpoolFormData: where it
+  // came from decides whether it is sent. See NozzleTemps.
+  const [nozzleTemps, setNozzleTemps] = useState<NozzleTemps>(emptyNozzleTemps);
+  const [nozzleTempsError, setNozzleTempsError] = useState<'nozzleTempIncomplete' | 'nozzleTempInvalid' | null>(null);
+  // The filament the range was last looked up for, so the form's own load of a
+  // spool's filament does not count as picking one. `rangeSeed` holds what an
+  // open is waiting for the form to load: the filament it will show, and
+  // whether that filament (a new spool's) still gets its range looked up.
+  const presetRangeFor = useRef('');
+  const rangeSeed = useRef<{ expected: string; lookup: boolean } | null>(null);
 
   // Same rule the validator enforces, so the " *" markers can never advertise
   // a requirement that is not checked — or hide one that is (#1905).
@@ -412,6 +422,11 @@ export function SpoolFormModal({
           spoolman_filament_id: null,
         });
         setPickedFamily(undefined);
+        const ownMin = spool.nozzle_temp_min != null ? String(spool.nozzle_temp_min) : '';
+        const ownMax = spool.nozzle_temp_max != null ? String(spool.nozzle_temp_max) : '';
+        setNozzleTemps(ownMin || ownMax ? { min: ownMin, max: ownMax, source: 'own' } : emptyNozzleTemps);
+        // An edited or copied spool's filament is not a pick: its range is its own.
+        rangeSeed.current = { expected: spool.filament_family_id || spool.slicer_filament || '', lookup: false };
 
         // Load K-profiles for this spool
         if (spool.k_profiles && spool.k_profiles.length > 0) {
@@ -428,11 +443,15 @@ export function SpoolFormModal({
       } else {
         setFormData(defaultFormData);
         setPickedFamily(undefined);
+        // A new spool starts with no range; the filament it is given fills it in.
+        setNozzleTemps(emptyNozzleTemps);
+        rangeSeed.current = { expected: defaultFormData.filament_family_id || defaultFormData.slicer_filament, lookup: true };
         setSelectedProfiles(new Set());
         setQuickAdd(false);
         setQuantity(1);
       }
       setErrors({});
+      setNozzleTempsError(null);
       setActiveTab('filament');
       setWeightTouched(false);
       setUnlockWeight(false);
@@ -453,6 +472,42 @@ export function SpoolFormModal({
       setFormData((prev) => (prev.location_id === match.id ? prev : { ...prev, location_id: match.id }));
     }
   }, [isOpen, spool, storageLocations, formData.location_id, locationIdTouched]);
+
+  // Fill the nozzle range in from the chosen filament (upstream #3769). Only for a
+  // filament picked in this dialog, or a new spool's: the range of an existing
+  // spool that is merely opened stays as it is. It fills only what nobody has
+  // set, so a range the user typed or the spool already had is never replaced;
+  // and it is not saved unless it is still there on save (nozzleTempsPayload).
+  const presetForRange = formData.filament_family_id || formData.slicer_filament;
+  useEffect(() => {
+    if (!isOpen || spoolmanMode) return;
+    const seed = rangeSeed.current;
+    if (seed) {
+      // The form still shows the previous spool until its own load has rendered.
+      if (presetForRange !== seed.expected) return;
+      rangeSeed.current = null;
+      presetRangeFor.current = seed.lookup ? '' : seed.expected;
+    }
+    if (presetForRange === presetRangeFor.current) return;
+    presetRangeFor.current = presetForRange;
+    // The previous filament's range is not this one's: drop it now, not when the
+    // lookup answers, so it is gone if that is slow or fails. A range that was
+    // typed or came with the spool stays.
+    setNozzleTemps((prev) => (prev.source === 'preset' ? emptyNozzleTemps : prev));
+    if (!presetForRange) return;
+    let cancelled = false;
+    api.getPresetNozzleRange(presetForRange).then((range) => {
+      if (cancelled) return;
+      setNozzleTemps((prev) => {
+        if (prev.source !== 'none' && prev.source !== 'preset') return prev;
+        if (range.nozzle_temp_min == null || range.nozzle_temp_max == null) return prev;
+        return { min: String(range.nozzle_temp_min), max: String(range.nozzle_temp_max), source: 'preset' };
+      });
+    }).catch(() => {
+      // No range is not an error: the field stays as it is.
+    });
+    return () => { cancelled = true; };
+  }, [isOpen, spoolmanMode, presetForRange]);
 
   // Expand all printers in PA profile section when calibrations are available
   useEffect(() => {
@@ -814,6 +869,19 @@ export function SpoolFormModal({
       return;
     }
 
+    // A range the user typed or a picked filament filled in has to be a range
+    // (upstream #3769). One that was only loaded with the spool is handed on as
+    // stored. Quick Add hides the field, so it is neither checked nor sent there.
+    if (!spoolmanMode && !quickAdd && (nozzleTemps.source === 'typed' || nozzleTemps.source === 'preset')) {
+      const { error } = readNozzleTemps(nozzleTemps);
+      if (error) {
+        setNozzleTempsError(error);
+        // The field is on the Filament Info tab.
+        setActiveTab('filament');
+        return;
+      }
+    }
+
     const presetCode = formData.slicer_filament || formData.filament_family_id || null;
     const data: Record<string, unknown> = {
       material: formData.material || null,
@@ -840,8 +908,12 @@ export function SpoolFormModal({
           || resolveTargetFilamentId(formData.slicer_filament, resolveCloudDetailQuery.data)
           || null,
       } : {}),
-      nozzle_temp_min: null,
-      nozzle_temp_max: null,
+      // The nozzle range goes out only when the user typed it or picked a filament
+      // that filled it in (upstream #3769). An update that sent it as null wiped
+      // the one a tag, the API or an import had set (upstream #3768): an untouched
+      // edit leaves it out and keeps it, a copy takes the source spool's. Spoolman
+      // keeps it on the filament, which a copy shares anyway.
+      ...nozzleTempsPayload(nozzleTemps, { isCopying, omit: spoolmanMode || quickAdd }),
       note: formData.note || null,
       cost_per_kg: formData.cost_per_kg,
       // Stamp date input as midnight UTC so the server stores a DATETIME
@@ -1068,6 +1140,12 @@ export function SpoolFormModal({
                 quantity={quantity}
                 onQuantityChange={setQuantity}
                 errors={errors}
+                nozzleTemps={spoolmanMode ? undefined : nozzleTemps}
+                nozzleTempsError={nozzleTempsError}
+                onNozzleTempsChange={(min, max) => {
+                  setNozzleTemps({ min, max, source: 'typed' });
+                  setNozzleTempsError(null);
+                }}
               />
             </div>
 

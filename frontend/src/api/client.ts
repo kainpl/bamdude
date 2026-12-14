@@ -6476,6 +6476,13 @@ export interface MakerworldImportsListParams {
 }
 
 // Local preset types (OrcaSlicer imports)
+// The nozzle range a spool's filament carries (upstream #3769).
+export interface PresetNozzleRange {
+  nozzle_temp_min: number | null;
+  nozzle_temp_max: number | null;
+  source: 'system' | 'cloud' | 'local' | null;
+}
+
 export interface FilamentFamily {
   filament_id: string;
   ecosystem: string;
@@ -15346,6 +15353,15 @@ export const api = {
   /** Distinct dropdown values under one archived tab (task 2). */
   getSpoolFacets: (archived?: 'active' | 'archived') =>
     request<SpoolFacets>(`/inventory/spools/facets${archived ? `?archived=${archived}` : ''}`),
+  /**
+   * The nozzle temperature range of the filament `slicerFilament` names (upstream #3769):
+   * its family's, when all of the family's presets agree on one. All fields are null when
+   * the filament is unknown, states no range or its presets disagree; nothing is stored.
+   */
+  getPresetNozzleRange: (slicerFilament: string) =>
+    request<PresetNozzleRange>(
+      `/inventory/preset-nozzle-range?${new URLSearchParams({ slicer_filament: slicerFilament })}`,
+    ),
   getSpoolFamilyColors: (filamentFamilyId: string) =>
     request<{ hex_color: string; color_name: string }[]>(
       `/inventory/spools/family-colors?filament_family_id=${encodeURIComponent(filamentFamilyId)}`,
