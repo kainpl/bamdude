@@ -24,6 +24,7 @@ from backend.app.services.print_usage_journal import without_stale_refill_runout
 from backend.app.utils.filament_remaining import usable_remain_percent
 from backend.app.utils.tray_ids import (
     TrayLayout,
+    ams_ht_from_flat_mapping,
     decode_wire_slot,
     global_tray_id,
     names_loaded_source,
@@ -654,7 +655,8 @@ async def restore_session(
         tray_uuid_start=tray_uuid_start,
         tray_now_at_start=row.tray_now_at_start,
         spool_assignments=_tray_map_from_json(row.spool_assignments),
-        ams_mapping=list(row.ams_mapping) if row.ams_mapping else None,
+        # A row stored before the AMS-HT fold can hold its tray as ``ams_id * 4``.
+        ams_mapping=ams_ht_from_flat_mapping(list(row.ams_mapping)) if row.ams_mapping else None,
         archive_identity=row.archive_identity,
         owner_tracked=bool(row.owner_tracked),
     )

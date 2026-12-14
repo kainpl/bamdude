@@ -57,6 +57,7 @@
 
 ### Fixed
 
+- **A print started on the printer's screen charges the AMS-HT's spool.** The printer names an AMS-HT tray in such a print's mapping as its unit number times four (512 for the first AMS-HT), which named no tray: the AMS-HT's spool was charged nothing and left to its remain reading. The mapping now names it as BamDude does, for the built-in inventory and Spoolman, a print running across an update included.
 - **A stopped print sliced with absolute extrusion is weighed layer by layer.** G-code that sets positions instead of steps (M82, as some slicers write it) was not read for what each filament fed, so a stopped print of such a file was charged by its progress alone; it is now read like the relative G-code Bambu's slicers write.
 - **A used-up spool shows empty on the printer card.** A spool the inventory had at 0 % showed the AMS slot's own figure instead – full, for a spool without an RFID tag, whose figure the AMS only makes up. The card now shows the assigned spool's figure whatever the slot reports.
 - **A K profile stored for another filament shows on the spool.** The spool form's PA profiles listed only the calibrations of the spool's own filament, so a link to another filament's profile stayed hidden and was saved back on every edit. It now shows, marked "Other filament", and unchecking it removes the link.

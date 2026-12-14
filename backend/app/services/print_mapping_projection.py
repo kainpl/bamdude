@@ -22,10 +22,13 @@ from collections.abc import Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.utils.tray_ids import ams_ht_from_flat_mapping
+
 ACTIVE_STATES = ("RUNNING", "PAUSE")
 
 
 def _clean(mapping: object) -> list[int]:
+    mapping = ams_ht_from_flat_mapping(mapping)
     if not isinstance(mapping, list):
         return []
     return [value for value in mapping if isinstance(value, int) and not isinstance(value, bool)]

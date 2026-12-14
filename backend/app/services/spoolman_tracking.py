@@ -24,6 +24,7 @@ from backend.app.services.spoolman_spool_identity import FROM_ROWS, ChargeCheck
 from backend.app.services.spoolman_weights import spool_net_weight, spool_price_per_gram
 from backend.app.utils.filament_remaining import usable_remain_percent
 from backend.app.utils.tray_ids import (
+    ams_ht_from_flat_mapping,
     external_slot_index,
     global_tray_id as stored_global_tray,
     is_external_id,
@@ -659,7 +660,7 @@ async def _attach_recovered_3mf(
         return "unchanged"
     state = printer_manager.get_status(printer_id)
     ams_trays = build_ams_tray_lookup(state.raw_data) if state and state.raw_data else {}
-    slot_to_tray = session_row.ams_mapping or None
+    slot_to_tray = ams_ht_from_flat_mapping(session_row.ams_mapping) or None
     slot_to_tray = unlose_external_markers(slot_to_tray, queue_map) if slot_to_tray else queue_map
     made = ActivePrintSpoolman(
         printer_id=printer_id,
@@ -1765,7 +1766,8 @@ async def _report_partial_usage(
     layer_usage = tracking.layer_usage
     filament_usage = tracking.filament_usage or []
     ams_trays = {int(k): v for k, v in (tracking.ams_trays or {}).items()}
-    slot_to_tray = tracking.slot_to_tray
+    # A row stored before the AMS-HT fold can hold its tray as ``ams_id * 4``.
+    slot_to_tray = ams_ht_from_flat_mapping(tracking.slot_to_tray)
     tray_remain_start = tracking.tray_remain_start or {}
     printer_serial = await _get_printer_serial(printer_id)
 
@@ -2099,7 +2101,7 @@ async def _report_usage(printer_id: int, archive_id: int, completion: Completion
 
         filament_usage = tracking.filament_usage or []
         ams_trays = {int(k): v for k, v in (tracking.ams_trays or {}).items()}
-        slot_to_tray = tracking.slot_to_tray
+        slot_to_tray = ams_ht_from_flat_mapping(tracking.slot_to_tray)
         tray_remain_start = tracking.tray_remain_start or {}
         # ``layer_usage`` was added later than the base tracking fields; use
         # ``getattr`` so tests that stub ``tracking`` as a lightweight

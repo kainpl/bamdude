@@ -51,6 +51,7 @@ from backend.app.utils.tray_ids import (
     AmsType,
     TrayLayout,
     ams_exist_bit,
+    ams_ht_from_flat_mapping,
     ams_type_of,
     as_int,
     direct_rack_type_from_holder,
@@ -3955,8 +3956,11 @@ class BambuMQTTClient:
         own ``ams_mapping2`` (``resolve_external_spools_in_mapping``). The dispatched mapping
         stays the first authority for attribution — this only keeps it from losing WHICH holder.
         An A2L AMS-Lite tray, flat on the wire as its local slot, gets its global id the same way
-        (``resolve_lite_trays_in_mapping``)."""
-        flat = resolve_lite_trays_in_mapping(print_data.get("ams_mapping"), print_data.get("ams_mapping2"))
+        (``resolve_lite_trays_in_mapping``), and an AMS-HT tray, which a print started on the printer's
+        screen names ``ams_id * 4``, its unit id (``ams_ht_from_flat_mapping``)."""
+        flat = resolve_lite_trays_in_mapping(
+            ams_ht_from_flat_mapping(print_data.get("ams_mapping")), print_data.get("ams_mapping2")
+        )
         if not isinstance(flat, list) or -1 not in flat:
             return flat
         return resolve_external_spools_in_mapping(
