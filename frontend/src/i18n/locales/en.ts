@@ -574,6 +574,7 @@ export default {
       "order_resources": "Printer excluded by this order’s restrictions",
       "printer_offline": "Printer offline",
       "maintenance": "Printer in maintenance mode",
+      "plate_changer_empty": "Plate changer empty",
       "plate_not_cleared": "Plate not cleared",
       "drying": "Waiting for drying",
       "scheduled": "Scheduled start",
@@ -1645,6 +1646,17 @@ export default {
       notCleared: 'Plate not Clear',
       inUse: 'Plate in Use'
     },
+    // A swap printer's plate changer (upstream #3575)
+    plateChanger: {
+      count: 'Plates {{remaining}} / {{capacity}}',
+      empty: 'Plate changer empty',
+      refill: 'Refilled / Emptied',
+      refillHint: 'The plate changer is refilled and its bin emptied: reset the count to {{capacity}}',
+      refilledToast: 'Plate changer count reset to {{capacity}}',
+      refillFailed: 'Could not reset the plate changer count',
+      refillConfirmTitle: 'Reset the plate changer count?',
+      refillConfirmMessage: 'Confirm only once the plate changer is refilled and its bin is empty. The count goes back to {{capacity}} and the queue sends this printer jobs again.',
+    },
     // Queue info
     // The size-S card's one-line queue strip
     queueStrip: {
@@ -1761,6 +1773,11 @@ export default {
       swapProfile: 'Swap profile',
       requirePlateClear: 'Require plate-clear confirmation',
       requirePlateClearHint: 'Queue waits for user to confirm plate is cleared before starting next print',
+      plateCapacityLabel: 'Plate changer capacity',
+      plateCapacityPlaceholder: 'Off',
+      plateCapacityHelp: 'How many plates the changer holds. Every plate change takes one – the change table macro, run by the queue or by hand, and a file’s own swap sequence alike. When none are left, the queue sends this printer nothing until someone presses “Refilled / Emptied” on the printer card. Leave empty or enter 0 to turn counting off.',
+      plateChangerShowCount: 'Show the plate count on the printer card',
+      plateChangerShowCountHelp: 'An empty plate changer shows on the card anyway.',
       fromPrinterSettings: 'From printer settings',
       modelOptional: 'Model (optional)',
       saveChanges: 'Save Changes',
@@ -3674,6 +3691,7 @@ export default {
         unknown: 'Unknown',
         plate_not_cleared: 'Plate not cleared',
         farm_startup_hold: 'New starts paused after restart',
+        plate_changer_empty: 'Plate changer empty',
       },
       approximate: 'BamDude was not watching then: this time is its estimate',
       notCounted: 'Not counted',
@@ -14610,6 +14628,8 @@ export default {
     printStarted: 'Print Started',
     plateNotEmpty: 'Plate Not Empty',
     plateNotEmptyDescription: 'Objects detected before print',
+    plateChangerEmpty: 'Plate Changer Empty',
+    plateChangerEmptyDescription: 'The plate changer used its last plate; the queue gives the printer no work',
     printCompleted: 'Print Completed',
     bedCooledLabel: 'Bed Cooled',
     bedCooledDescription: 'Bed cooled below threshold after print',

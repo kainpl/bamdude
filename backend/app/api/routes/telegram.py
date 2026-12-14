@@ -143,6 +143,7 @@ EVENT_CATEGORIES = {
         "label": "Print Events",
         "events": [
             "plate_not_empty",
+            "plate_changer_empty",
             "bed_cooled",
             "first_layer_complete",
             "pause_coming_up",
@@ -208,6 +209,7 @@ EVENT_LABELS = {
     "sensor_silent": "Sensor silent",
     "sensor_speaking_again": "Sensor reporting again",
     "plate_not_empty": "Plate not empty",
+    "plate_changer_empty": "Plate changer empty",
     "bed_cooled": "Bed cooled",
     "first_layer_complete": "First layer complete",
     "pause_coming_up": "Pause coming up",

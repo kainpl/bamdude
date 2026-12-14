@@ -1158,6 +1158,10 @@ export interface Printer {
   swap_mode_enabled: boolean;  // Automatic plate swapper (models with a swap profile)
   swap_profile: string | null;  // Active swap-mode variant (see /macros/swap-profiles)
   require_plate_clear: boolean;  // Require plate-clear confirmation before next queued print
+  // A swap printer's plate changer (upstream #3575): counted and shown in Swap mode only; null capacity counts nothing.
+  plate_capacity: number | null;
+  plates_remaining: number | null;
+  plate_changer_show_count: boolean;  // the count on the printer card; an empty changer shows regardless
   ams_policies: AmsPolicies;     // What this printer may be TOLD about its manually assigned slots
   created_at: string;
   updated_at: string;
@@ -1990,6 +1994,9 @@ export interface PrinterCreate {
   swap_mode_enabled?: boolean;
   swap_profile?: string | null;
   require_plate_clear?: boolean;
+  plate_capacity?: number | null;
+  plates_remaining?: number | null;
+  plate_changer_show_count?: boolean;
   ams_policies?: { backup_compatibility?: BackupCompatibilityPolicy; auto_stock_spool?: AutoStockSpoolPolicy };
 }
 
@@ -8990,6 +8997,7 @@ export interface NotificationProvider {
   on_location_ha_sensor_alert: boolean;
   // Build plate detection
   on_plate_not_empty: boolean;
+  on_plate_changer_empty: boolean;
   // Bed cooled
   on_bed_cooled: boolean;
   // First layer complete
@@ -9080,6 +9088,7 @@ export interface NotificationProviderCreate {
   on_location_ha_sensor_alert?: boolean;
   // Build plate detection
   on_plate_not_empty?: boolean;
+  on_plate_changer_empty?: boolean;
   // Bed cooled
   on_bed_cooled?: boolean;
   // First layer complete
@@ -9158,6 +9167,7 @@ export interface NotificationProviderUpdate {
   on_location_ha_sensor_alert?: boolean;
   // Build plate detection
   on_plate_not_empty?: boolean;
+  on_plate_changer_empty?: boolean;
   // Bed cooled
   on_bed_cooled?: boolean;
   // First layer complete
@@ -10877,7 +10887,8 @@ export type DowntimeWaitReason =
   | 'printer_message'
   | 'unknown'
   | 'plate_not_cleared'
-  | 'farm_startup_hold';
+  | 'farm_startup_hold'
+  | 'plate_changer_empty';
 
 /** A pause that was no incident: the printer stood for a person. */
 export interface DowntimeWait {
@@ -12903,6 +12914,9 @@ export const api = {
   // the ledger refused (already spent) — the answer's defects were saved either
   // way, and the operator is told there is a hand correction to make. 0 when no
   // defects travelled with the answer, and absent on an older backend.
+  // The plate changer was refilled and its bin emptied: its count starts full again (upstream #3575).
+  refillPlates: (printerId: number) =>
+    request<Printer>(`/printers/${printerId}/refill-plates`, { method: 'POST' }),
   clearPlate: (printerId: number, body?: PlateAnswerBody) =>
     request<{ success: boolean; message: string; ledger_refused_parts?: number }>(
       `/printers/${printerId}/clear-plate`,

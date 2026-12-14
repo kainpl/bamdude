@@ -1007,6 +1007,8 @@ async def load_snapshot(
                 Printer.awaiting_plate_clear,
                 Printer.swap_mode_enabled,
                 Printer.stagger_interval_minutes,
+                Printer.plate_capacity,
+                Printer.plates_remaining,
                 PrinterQueue.status,
                 PrinterQueue.is_paused,
                 PrinterQueue.auto_distribute_eligible,
@@ -1023,6 +1025,8 @@ async def load_snapshot(
             archive.id: archive
             for archive in (await db.scalars(select(PrintArchive).where(PrintArchive.id.in_(held_ids)))).all()
         }
+    from backend.app.services import plate_changer
+
     machines: dict[int, MachineState] = {}
     for (
         printer_id,
@@ -1032,6 +1036,8 @@ async def load_snapshot(
         awaiting_plate_clear,
         swap_mode_enabled,
         interval_minutes,
+        plate_capacity,
+        plates_remaining,
         queue_status,
         is_paused,
         auto_distribute_eligible,
@@ -1061,12 +1067,14 @@ async def load_snapshot(
         # an inactive/error lane does not become eligible by pausing it.
         accepts_auto = bool(is_active) and auto_distribute_eligible is not False and queue_status != "error"
         paused = bool(is_paused) or queue_status == "paused"
+        # A swap printer whose plate changer is empty takes no work until a refill (N14): as a halted queue.
+        plates_empty = plate_changer.reads_empty(printer_id, swap_mode_enabled, plate_capacity, plates_remaining)
         machines[printer_id] = MachineState(
             printer_id=printer_id,
             model=printer_manager.effective_model_for(printer_id, model),
-            accepts_new_work=accepts_auto and not paused,
+            accepts_new_work=accepts_auto and not paused and not plates_empty,
             queue_paused=accepts_auto and paused,
-            queue_halted=paused or queue_status == "error",
+            queue_halted=paused or queue_status == "error" or plates_empty,
             plate_clear_seconds=float(gap),
             waiting_seconds=float(waiting),
             stagger_interval_seconds=(int(interval_minutes) * 60) if interval_minutes else None,

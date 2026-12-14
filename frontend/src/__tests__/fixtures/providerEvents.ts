@@ -28,6 +28,7 @@ export const PROVIDER_EVENTS: ProviderEventInfo[] = [
   { flag: 'on_printer_offline', event_types: ['printer_offline'], group: 'printer', severity: 'error', default: false, photo: false },
   { flag: 'on_maintenance_due', event_types: ['maintenance_due'], group: 'printer', severity: 'warning', default: false, photo: false },
   { flag: 'on_plate_not_empty', event_types: ['plate_not_empty'], group: 'printer', severity: 'warning', default: true, photo: true },
+  { flag: 'on_plate_changer_empty', event_types: ['plate_changer_empty'], group: 'printer', severity: 'warning', default: true, photo: false },
   { flag: 'on_filament_runout', event_types: ['filament_runout'], group: 'filament', severity: 'error', default: false, photo: false },
   { flag: 'on_filament_deficit', event_types: ['filament_deficit'], group: 'filament', severity: 'warning', default: true, photo: false },
   { flag: 'on_filament_low', event_types: ['filament_low'], group: 'filament', severity: 'warning', default: false, photo: false },

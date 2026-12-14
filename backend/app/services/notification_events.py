@@ -61,6 +61,7 @@ EVENT_CATALOG: dict[str, EventMeta] = {
     "printer_offline": _e("error", "printer"),
     "ai_failure_detection": _e("error", "printer"),
     "plate_not_empty": _e("warning", "printer"),
+    "plate_changer_empty": _e("warning", "printer"),
     "maintenance_due": _e("warning", "printer"),
     # filament
     "filament_runout": _e("error", "filament"),

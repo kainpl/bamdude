@@ -61,6 +61,7 @@ KNOWN_EVENTS = (
             "stagger_changed",
             "background_dispatch",
             "plate_not_empty",
+            "printer_plates_changed",
             "inventory_changed",
             "firmware_upload_progress",
             "firmware_batch_progress",
@@ -590,6 +591,15 @@ def shape(event: PreparedEvent, access: Entitlements, *, personal=False, credent
                 "data": {k: data[k] for k in ("printer_id", "printer_name", "status", "success") if k in data},
             }
         )
+    if kind == "printer_plates_changed":
+        # A count and a capacity of a printer the reader sees (its scope is asked above): no names.
+        if not access.allows("printers:read"):
+            return None
+        return {
+            "type": kind,
+            "printer_id": message.get("printer_id"),
+            "data": {k: data.get(k) for k in ("plates_remaining", "plate_capacity")},
+        }
     if kind == "plate_not_empty":
         if not access.allows("printers:read"):
             return None

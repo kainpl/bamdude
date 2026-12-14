@@ -285,7 +285,24 @@ class PrinterUpdate(IgnoresNullForRequiredColumns):
     swap_mode_enabled: bool | None = None
     swap_profile: str | None = None
     require_plate_clear: bool | None = None
+    # Plate changer (upstream #3575, G02 N14), counted in Swap mode only. A nullable column: an explicit null
+    # capacity turns counting off. ``plates_remaining`` null with a capacity means "unchanged"; the count is
+    # normally reset through ``POST /printers/{id}/refill-plates``.
+    plate_capacity: int | None = Field(default=None, ge=1, le=999)
+    plates_remaining: int | None = Field(default=None, ge=0, le=999)
+    plate_changer_show_count: bool | None = None
     ams_policies: AmsPoliciesPatch | None = None
+
+    @model_validator(mode="after")
+    def _remaining_within_capacity(self):
+        """Plates left can't exceed the capacity sent with them."""
+        if (
+            self.plate_capacity is not None
+            and self.plates_remaining is not None
+            and self.plates_remaining > self.plate_capacity
+        ):
+            raise ValueError("plates_remaining cannot exceed plate_capacity")
+        return self
 
 
 class PrinterResponse(PrinterBase):
@@ -350,6 +367,9 @@ class PrinterResponse(PrinterBase):
     stagger_interval_minutes: int = 0
     swap_mode_enabled: bool = False
     swap_profile: str | None = None
+    plate_capacity: int | None = None
+    plates_remaining: int | None = None
+    plate_changer_show_count: bool = True
     # The whole namespaced object, defaults filled in — a row written before
     # m175, or one whose namespace was never set, still answers with the
     # policy that is in force rather than with an empty dict.

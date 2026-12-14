@@ -425,3 +425,60 @@ class TestThePassGoesOnWhileAPrinterBoots:
             await scheduler.check_queue()
 
         start.assert_awaited_once()
+
+    async def test_an_empty_plate_changer_holds_its_queue_and_is_never_switched_on(
+        self, db_session, printer_factory, smart_plug_factory, scheduler, monkeypatch
+    ):
+        """Upstream #3575 (G02 N14): a swap printer with no plate left waits for a person's refill, like maintenance."""
+        from unittest.mock import AsyncMock, patch
+
+        from backend.app.models.print_queue import PrintQueueItem
+        from backend.app.models.printer_queue import PrinterQueue
+
+        printer = await printer_factory(swap_mode_enabled=True, plate_capacity=5, plates_remaining=0, model="A1MINI")
+        db_session.add(PrinterQueue(id=printer.id, printer_id=printer.id))
+        await smart_plug_factory(name="power", printer_id=printer.id)
+        item = PrintQueueItem(queue_id=printer.id, status="pending", position=1)
+        db_session.add(item)
+        await db_session.commit()
+
+        monkeypatch.setattr(print_scheduler, "asyncio", _NeverSleeps())
+        service = _Service()
+
+        async def for_plug(_plug, _db):
+            return service
+
+        monkeypatch.setattr(print_scheduler.smart_plug_manager, "get_service_for_plug", for_plug)
+        monkeypatch.setattr("backend.app.services.smart_plug_manager.plug_switched", AsyncMock())
+        connected = {"up": False}
+        start = AsyncMock(return_value=False)
+        with (
+            patch.multiple(
+                "backend.app.services.print_scheduler.printer_manager",
+                is_connected=lambda pid: connected["up"],
+                get_status=lambda pid: SimpleNamespace(state="IDLE", raw_data={}) if connected["up"] else None,
+                is_awaiting_plate_clear=lambda pid: False,
+            ),
+            patch.object(scheduler, "_start_print", start),
+            patch("backend.app.services.print_scheduler.preflight_item", AsyncMock(return_value=None)),
+            patch.object(scheduler, "_check_auto_drying", AsyncMock()),
+        ):
+            await scheduler.check_queue()
+            await db_session.refresh(item)
+            assert item.status == "pending"
+            assert item.waiting_reason_code == "plate_changer_empty"
+            assert item.waiting_reason == print_scheduler._PLATE_CHANGER_EMPTY_REASON
+            assert service.turned_on == [], "a printer that cannot take work is never switched on"
+            start.assert_not_awaited()
+
+            # Connected, still empty: still held.
+            connected["up"] = True
+            await scheduler.check_queue()
+            start.assert_not_awaited()
+
+            # Refilled: the held job starts.
+            printer.plates_remaining = 5
+            await db_session.commit()
+            await scheduler.check_queue()
+
+        start.assert_awaited_once()

@@ -1858,8 +1858,15 @@ async def _resolve_pending_swaps(printer_id: int, archive_ids: list[int]) -> Non
                     printer_id,
                     archive_id,
                 )
+                from backend.app.services import plate_changer
+
                 swapped, msg = await printer_manager.execute_macro_and_wait(
-                    printer_id, macro.gcode, macro.name, may_run=no_dispatch_here
+                    printer_id,
+                    macro.gcode,
+                    macro.name,
+                    may_run=no_dispatch_here,
+                    # Any change_table that goes out spends a plate (N14).
+                    on_send=lambda: plate_changer.spend_plate(printer_id, cause=plate_changer.CAUSE_CHANGE_TABLE),
                 )
                 await swap_terminal.finish_change_table(async_session, archive_id, ok=bool(swapped))
                 state.answered = True

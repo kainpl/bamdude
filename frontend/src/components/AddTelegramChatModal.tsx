@@ -181,6 +181,7 @@ export function AddTelegramChatModal({ chat, providerId, onClose }: AddTelegramC
     ha_sensor_alert: 'notifications.haSensorAlert',
     location_ha_sensor_alert: 'notifications.locationHaSensorAlert',
     plate_not_empty: 'notifications.plateNotEmpty',
+    plate_changer_empty: 'notifications.plateChangerEmpty',
     bed_cooled: 'notifications.bedCooledLabel',
     first_layer_complete: 'notifications.firstLayerCompleteLabel',
     pause_coming_up: 'notifications.pauseComingUpLabel',

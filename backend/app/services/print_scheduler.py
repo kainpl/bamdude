@@ -390,6 +390,8 @@ _POWERING_ON_REASON = "Printer powering on"
 _SCHEDULED_WAIT_MESSAGE = "Scheduled start"
 #: The row's waiting reason while its printer is in maintenance mode (upstream #3922).
 _MAINTENANCE_REASON = "Printer in maintenance mode"
+# A swap printer's plate changer has no plate left (upstream #3575, G02 N14): its queue holds until a refill.
+_PLATE_CHANGER_EMPTY_REASON = "Plate changer empty"
 
 
 @dataclass
@@ -640,6 +642,11 @@ class PrintScheduler:
                     .scalars()
                     .all()
                 )
+            # A swap printer whose plate changer is empty (N14) holds its queue the same way, and is never
+            # switched on for it: waking a printer that cannot take work buys nothing.
+            from backend.app.services import plate_changer
+
+            plates_empty = await plate_changer.empty_printer_ids(db, queue_printer_ids)
             # Why each printer sits out this pass — a claim and an obstruction
             # are opposite facts, and the summary below must not call a printer
             # this pass just dispatched to "not available" (upstream #3018).
@@ -756,6 +763,11 @@ class PrintScheduler:
                 if printer_id in in_maintenance:
                     await self._wait(db, item, "maintenance", _MAINTENANCE_REASON)
                     skip_reasons["maintenance"] = skip_reasons.get("maintenance", 0) + 1
+                    continue
+
+                if printer_id in plates_empty:
+                    await self._wait(db, item, plate_changer.EMPTY, _PLATE_CHANGER_EMPTY_REASON)
+                    skip_reasons[plate_changer.EMPTY] = skip_reasons.get(plate_changer.EMPTY, 0) + 1
                     continue
 
                 # Check scheduled time first (scheduled_time is stored in UTC from ISO string)

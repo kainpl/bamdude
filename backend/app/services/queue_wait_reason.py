@@ -20,6 +20,8 @@ WaitCode = Literal[
     "order_resources",
     # The printer is in maintenance mode: its queue holds until it ends (upstream #3922).
     "maintenance",
+    # A swap printer's plate changer has no plate left: its queue holds until a refill (upstream #3575).
+    "plate_changer_empty",
 ]
 
 

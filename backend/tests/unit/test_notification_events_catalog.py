@@ -31,7 +31,7 @@ AGGREGATE_FLAGS = {
 
 
 def test_the_catalog_has_exactly_the_agreed_events():
-    assert len(EVENT_CATALOG) == 52  # ams_drying_complete
+    assert len(EVENT_CATALOG) == 53  # plate_changer_empty
     for key, meta in EVENT_CATALOG.items():
         assert meta.severity in SEVERITIES, key
         assert meta.group in GROUPS, key

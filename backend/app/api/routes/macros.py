@@ -372,6 +372,12 @@ async def execute_macro(
         client.state.state,
     )
 
+    if macro.event == "swap_mode_change_table":
+        # A person's change_table changes the plate as the queue's does: it spends one (N14, owner 2026-12-14).
+        from backend.app.services import plate_changer
+
+        await plate_changer.spend_plate(printer.id, cause=plate_changer.CAUSE_MANUAL)
+
     if macro.action_type == "mqtt_action":
         success, error_msg = dispatch_mqtt_action(client, macro.mqtt_action or "", macro.name, macro.mqtt_action_param)
     else:

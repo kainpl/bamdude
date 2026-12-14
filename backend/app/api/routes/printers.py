@@ -768,8 +768,18 @@ async def update_printer(
     camera_before = camera_source_of(printer)
     # The hours offset has one writer, which lets the spare parts on the printer keep their hours.
     hours_offset = update_data.pop("print_hours_offset", None)
+    # The plate changer's capacity and count (upstream #3575): written by their one writer, not the loop below.
+    from backend.app.services import plate_changer
+
+    plates_before = (printer.plate_capacity, printer.plates_remaining)
+    try:
+        plates_reset, plates_clamp = plate_changer.apply_edit(printer, update_data)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     for field, value in update_data.items():
         setattr(printer, field, value)
+    if plates_clamp is not None:
+        await plate_changer.clamp(db, printer_id, plates_clamp)
     if hours_offset is not None:
         from backend.app.services import printer_hours
 
@@ -797,6 +807,10 @@ async def update_printer(
 
     await db.commit()
     await db.refresh(printer)
+    if plates_reset:
+        plate_changer.after_reset(printer_id)
+    if (printer.plate_capacity, printer.plates_remaining) != plates_before:
+        await plate_changer.broadcast(printer_id, printer.plates_remaining, printer.plate_capacity)
 
     # A live view keeps the upstream it was opened on; a camera that changed must not go on being served
     # (and lent to captures) as the new one. After the commit, so a viewer that reconnects reads the saved
@@ -1259,9 +1273,10 @@ async def _delete_printer(
     # and never get a rebuild of its own.
     ams_advertised_overlay.forget_printer(printer_id)
     forget_printer_rebuild(printer_id)
-    from backend.app.services import slot_person_write
+    from backend.app.services import plate_changer, slot_person_write
 
     slot_person_write.forget_printer(printer_id)
+    plate_changer.forget_printer(printer_id)
     # Home Assistant: forgotten now, so no reconnect announces the printer and its AMS units again; their
     # configs are cleared last (upstream #3724).
     from backend.app.services.mqtt_relay import mqtt_relay
@@ -4398,6 +4413,34 @@ def _plate_owner_requeued(e: PlateOwnerRequeued) -> HTTPException:
             "item_id": e.item_id,
         },
     )
+
+
+@router.post("/{printer_id}/refill-plates", response_model=PrinterResponse)
+async def refill_plates(
+    printer_id: int,
+    _=RequirePermission(Permission.PRINTERS_CLEAR_PLATE),
+    db: AsyncSession = Depends(get_db),
+):
+    """The plate changer was refilled and its bin emptied: its count starts full again (upstream #3575).
+
+    Like clear-plate, not gated on the printer being connected: it changes only BamDude's own count.
+    """
+    from backend.app.services import plate_changer
+
+    printer = await db.scalar(select(Printer).where(Printer.id == printer_id).with_for_update())
+    if not printer:
+        raise HTTPException(404, "Printer not found")
+    if not plate_changer.counts(printer):
+        raise HTTPException(400, "This printer counts no plates: it is not in Swap mode or has no plate capacity")
+    plate_changer.refill(printer)
+    await db.commit()
+    await db.refresh(printer)
+    plate_changer.after_reset(printer_id)
+    await plate_changer.broadcast(printer_id, printer.plates_remaining, printer.plate_capacity)
+    from backend.app.services import downtime_triggers
+
+    await downtime_triggers.plates_refilled(printer_id)
+    return printer
 
 
 @router.post("/{printer_id}/clear-plate")

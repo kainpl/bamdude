@@ -378,6 +378,20 @@ def _bind_conflict(printer_id: int) -> RoutingDeferred:
 STAGE_PREPARING = "preparing"
 
 
+async def refuse_empty_plate_changer(db, printer_id: int) -> None:
+    """No start on a swap printer whose plate changer has no plate left (upstream #3575, G02 N14).
+
+    The queue pass already keeps such a printer out, but it read the count once and an upload is slow; this
+    reads it fresh. Before the swap start macro and again before the print command: the changer moves a plate
+    for either, and one with none can damage the printer. A deferral, so a queued job goes back to waiting.
+    """
+    from backend.app.services import plate_changer
+
+    reason = await plate_changer.refusal(db, printer_id)
+    if reason is not None:
+        raise RoutingDeferred(reason)
+
+
 class StartRefused(RoutingDeferred):
     """``start_print`` published nothing: the printer was busy or not connected at the last moment.
 
@@ -3496,6 +3510,7 @@ class BackgroundDispatchService:
                     job.routing_guard, job.printer_id, bind_generation=bind_generation
                 )
                 await self._verify_routing_claim(db, job)
+                await refuse_empty_plate_changer(db, job.printer_id)
                 from backend.app.services.order_auto_eject import dispatch_check
 
                 await dispatch_check(db, job, printer, self._verify_routing_claim, self._raise_if_cancel_requested)
@@ -3981,6 +3996,7 @@ class BackgroundDispatchService:
         """
         self._raise_if_cancel_requested(job)
         await self._verify_routing_claim(db, job)
+        await refuse_empty_plate_changer(db, job.printer_id)
         await settle_plan(
             job.routing_guard,
             job.printer_id,
@@ -4577,6 +4593,7 @@ class BackgroundDispatchService:
                     job.routing_guard, job.printer_id, bind_generation=bind_generation
                 )
                 await self._verify_routing_claim(db, job)
+                await refuse_empty_plate_changer(db, job.printer_id)
                 from backend.app.services.order_auto_eject import dispatch_check
 
                 await dispatch_check(db, job, printer, self._verify_routing_claim, self._raise_if_cancel_requested)

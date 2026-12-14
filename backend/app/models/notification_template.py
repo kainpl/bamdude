@@ -120,6 +120,16 @@ DEFAULT_TEMPLATES = [
         "body_template": "{printer}: Objects detected on build plate. Print has been paused. Clear plate and resume.",
     },
     {
+        # A swap printer's plate changer used its last plate (upstream #3575).
+        "event_type": "plate_changer_empty",
+        "name": "Plate Changer Empty",
+        "title_template": "Plate Changer Empty",
+        "body_template": (
+            "{printer}: all {capacity} plates used. Refill the plate changer and empty its bin, then reset the count "
+            "on the printer card. The queue sends this printer nothing until then."
+        ),
+    },
+    {
         "event_type": "filament_deficit",
         "name": "Filament Will Run Out",
         "title_template": "Filament Will Run Out",

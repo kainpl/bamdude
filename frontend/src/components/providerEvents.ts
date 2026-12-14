@@ -29,6 +29,7 @@ import type { ProviderEventInfo } from '../api/client';
 const LABEL_KEYS: Record<string, string> = {
   on_print_start: 'printStarted',
   on_plate_not_empty: 'plateNotEmpty',
+  on_plate_changer_empty: 'plateChangerEmpty',
   on_print_complete: 'printCompleted',
   on_bed_cooled: 'bedCooledLabel',
   on_first_layer_complete: 'firstLayerCompleteLabel',
@@ -76,6 +77,7 @@ const LABEL_KEYS: Record<string, string> = {
 /** Flag → the card's description key, for the flags that have one. */
 export const DESCRIPTION_KEYS: Record<string, string> = {
   on_plate_not_empty: 'plateNotEmptyDescription',
+  on_plate_changer_empty: 'plateChangerEmptyDescription',
   on_bed_cooled: 'bedCooledDescription',
   on_first_layer_complete: 'firstLayerCompleteDescription',
   on_pause_coming_up: 'pauseComingUpDescription',

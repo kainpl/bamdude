@@ -1550,6 +1550,8 @@
   "This printer already has a Tasmota plug assigned": "До цього принтера вже призначено розетку Tasmota",
   "This printer already has an open downtime record": "Цей принтер уже має відкритий запис простою",
   "This printer already holds 16 Flow Dynamics results for this nozzle. Delete old results first, or continue – the calibration runs, but the printer keeps no new history entry.": "Принтер уже зберігає 16 результатів динаміки потоку для цього сопла. Спершу видаліть старі результати або продовжте: калібрування пройде, але новий запис в історії принтера не з'явиться.",
+  "This printer counts no plates: it is not in Swap mode or has no plate capacity": "Цей принтер не рахує пластин: він не в режимі Swap або не має місткості змінювача",
+  "plates_remaining cannot exceed plate_capacity": "Залишок пластин не може перевищувати місткість змінювача",
   "This printer does not report an air duct": "Цей принтер не повідомляє про повітровід",
   "This printer does not support automatic Flow Dynamics calibration.": "Цей принтер не підтримує автоматичне калібрування динаміки потоку.",
   "This printer does not support skipping objects": "Цей принтер не підтримує пропуск обʼєктів",

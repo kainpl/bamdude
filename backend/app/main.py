@@ -10546,8 +10546,15 @@ async def _on_print_complete_impl(
                         _swap_hold = swap_terminal.HOLD_ATTEMPT_UNKNOWN
                 if _sw_attempted:
                     logger.info("[SWAP] Running change_table macro '%s' for printer %s", macro.name, printer_id)
+                    from backend.app.services import plate_changer
+
                     _sw_ok, _sw_msg = await printer_manager.execute_macro_and_wait(
-                        printer_id, macro.gcode, macro.name, may_run=_owns_printer_effect
+                        printer_id,
+                        macro.gcode,
+                        macro.name,
+                        may_run=_owns_printer_effect,
+                        # Any change_table that goes out spends a plate (N14, owner 2026-12-14).
+                        on_send=lambda: plate_changer.spend_plate(printer_id, cause=plate_changer.CAUSE_CHANGE_TABLE),
                     )
                     _sw_swapped = bool(_sw_ok)
                     # The answer, the event off the checklist and (on success) an earlier hold cleared -- one write.
@@ -10594,6 +10601,11 @@ async def _on_print_complete_impl(
             logger.info(
                 "[SWAP] baked swap sequence of archive %s — plate auto-cleared for printer %s", archive_id, printer_id
             )
+            if _owns_printer_effect():
+                # The file's own sequence changed the plate, as our change_table would have (N14).
+                from backend.app.services import plate_changer
+
+                await plate_changer.spend_plate(printer_id, cause=plate_changer.CAUSE_BAKED)
             # Nobody takes this print off the plate, so nobody is asked to grade it -- as after our change_table.
             try:
                 await swap_terminal.note_baked_clear(async_session, archive_id)

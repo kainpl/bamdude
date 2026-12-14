@@ -82,6 +82,9 @@ PROVIDER_EVENT_DEFAULTS: dict[str, bool] = {
     "on_ha_sensor_alert": False,
     "on_location_ha_sensor_alert": False,
     "on_plate_not_empty": True,
+    # A swap printer's plate changer used its last plate (upstream #3575): on, as upstream -- it only fires for a
+    # printer in Swap mode with a capacity set, and the queue stops sending it work.
+    "on_plate_changer_empty": True,
     "on_bed_cooled": False,
     "on_first_layer_complete": False,
     # A heads-up before a pause the slicer put into the print: opt-in.

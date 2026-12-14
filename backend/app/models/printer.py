@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, func
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, func, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.core.database import Base
@@ -201,6 +201,12 @@ class Printer(Base):
     swap_profile: Mapped[str | None] = mapped_column(String(50), nullable=True)
     # Require user to confirm plate is cleared before next queued print starts
     require_plate_clear: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Plate changer (upstream #3575, G02 N14): counted and shown only in Swap mode. A NULL capacity counts
+    # nothing; ``plates_remaining`` has one writer, ``services/plate_changer.py``.
+    plate_capacity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    plates_remaining: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Show the count on the printer card; an empty changer shows regardless.
+    plate_changer_show_count: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     # Persisted per-printer AMS policies, ONE namespaced JSON object (m175):
     # {"backup_compatibility": {...}}. Read through
     # services/ams_backup_compatibility.BackupCompatibilityPolicy.from_printer;

@@ -2,9 +2,9 @@
 
 A wait is a stretch a printer that had work stood waiting for a person: paused mid-print — a
 runout, an open door, a pause in the file, a person's pause, BamDude's own plate check — holding
-its next job behind a plate nobody cleared, or holding work it could take while the farm stands on
-its startup hold. It is no incident: the failure figures never see it, but the statistics count the
-time the printer stood.
+its next job behind a plate nobody cleared or behind a swap plate changer with no plate left, or
+holding work it could take while the farm stands on its startup hold. It is no incident: the failure
+figures never see it, but the statistics count the time the printer stood.
 
 **Every pause is an incident or a wait, never both.** No wait opens while the printer has an open
 downtime record, and opening a record — or joining an open one — closes the printer's open wait
@@ -56,13 +56,16 @@ REASONS: tuple[str, ...] = (
     "unknown",
     "plate_not_cleared",
     "farm_startup_hold",
+    "plate_changer_empty",
 )
 #: The printer holds its next job behind a plate nobody cleared.
 PLATE = "plate_not_cleared"
 #: The printer holds work it could take while the farm stands on its startup hold (2026-12-11).
 FARM_HOLD = "farm_startup_hold"
+#: A swap printer holds its next job behind a plate changer with no plate left (upstream #3575, G02 N14).
+CHANGER = "plate_changer_empty"
 #: The reasons of a pause mid-print.
-PAUSE_REASONS: frozenset[str] = frozenset(REASONS) - {PLATE, FARM_HOLD}
+PAUSE_REASONS: frozenset[str] = frozenset(REASONS) - {PLATE, FARM_HOLD, CHANGER}
 #: A wait shorter than this is deleted when it closes.
 MIN_SECONDS = 60
 #: A plate wait of the same print (owner, 2026-12-10) or a farm-hold wait (2026-12-11) that closed this
@@ -371,6 +374,18 @@ async def settle_plate(db: AsyncSession, waiting: Mapping[int, int | None], *, a
         await close_open(db, printer_id, at=at, reasons={PLATE})
 
 
+async def settle_changer(db: AsyncSession, waiting: Collection[int], *, at: datetime) -> None:
+    """The plate-changer waits follow ``waiting`` — the printers a job waits for behind an empty swap plate
+    changer: each without an open one has its last one go on (:func:`_resume_wait`, a restart or a short drop
+    of the connection) or opens one (when it may), every other printer's closes."""
+    open_now = await held(db, {CHANGER})
+    for printer_id in sorted(set(waiting) - open_now):
+        if not await _resume_wait(db, printer_id, CHANGER, None, at=at):
+            await open_wait(db, printer_id, reason=CHANGER, at=at)
+    for printer_id in sorted(open_now - set(waiting)):
+        await close_open(db, printer_id, at=at, reasons={CHANGER})
+
+
 async def settle_queue_waits(
     db: AsyncSession,
     *,
@@ -378,17 +393,20 @@ async def settle_queue_waits(
     farm_hold: Collection[int] | None,
     at: datetime,
     still_held: Callable[[], bool] | None = None,
+    changer: Collection[int] = (),
 ) -> None:
     """A queue pass's waits: the plate waits follow ``plate`` (:func:`settle_plate`) and the farm-hold
     waits follow ``farm_hold`` — the printers with work they could take while a person's startup
     pause holds the farm; None leaves them as they are (BamDude starting or stopping waits for no
     person). A hold wait no longer seen closes first, so a printer that turned to its plate gets its
     plate wait in the same pass; a new one opens last, behind any other open wait, and only while
-    ``still_held`` says the pause stands — a release while the pass read the queue opens none."""
+    ``still_held`` says the pause stands — a release while the pass read the queue opens none. The
+    plate-changer waits follow ``changer`` (:func:`settle_changer`), after the plate waits."""
     if farm_hold is not None:
         for printer_id in sorted(await held(db, {FARM_HOLD}) - set(farm_hold)):
             await close_open(db, printer_id, at=at, reasons={FARM_HOLD})
     await settle_plate(db, plate, at=at)
+    await settle_changer(db, changer, at=at)
     if not farm_hold or (still_held is not None and not still_held()):
         return
     open_now = await held(db, {FARM_HOLD})

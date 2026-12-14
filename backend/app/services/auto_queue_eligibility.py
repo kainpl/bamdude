@@ -266,6 +266,7 @@ async def printers_for_item(
     *,
     halted: list[Printer] | None = None,
     headers: dict[int, str | None] | None = None,
+    plates_empty: list[Printer] | None = None,
 ) -> tuple[list[Printer], str, str]:
     """Every printer this item is allowed to run on, before any readiness is asked.
 
@@ -286,6 +287,10 @@ async def printers_for_item(
     resumed, the category ``is_paused`` already belongs to. A caller that names the
     halted printers in its waiting reason passes ``halted``: the printers that would
     otherwise qualify are appended to it, never returned.
+
+    ⚠️ **A swap printer whose plate changer is empty gets no work either** (upstream #3575, G02 N14): like a
+    halted queue, until a person refills the changer (``plate_changer.is_empty``). ``plates_empty``, when given,
+    receives them for the waiting reason; never returned -- so nothing wakes one either.
 
     ``headers``, when given, receives each candidate printer's queue header incarnation (``recovery_identity``) from
     this very read (G03 B, A25): a placement lands only in the header its eligibility judged, never in a header
@@ -353,7 +358,9 @@ async def printers_for_item(
     resources = await policy_for(db, item.project_id, project_line_id=item.project_line_id)
     setting = await db.scalar(select(Settings.value).where(Settings.key == "auto_queue_compatible_models"))
     allow_compatible = isinstance(setting, str) and setting.lower() == "true"
-    exact, compatible, stopped = [], [], []
+    from backend.app.services import plate_changer
+
+    exact, compatible, stopped, emptied = [], [], [], []
     for printer, queue_status, is_paused, queue_identity in result.all():
         if headers is not None:
             headers[printer.id] = queue_identity
@@ -364,12 +371,16 @@ async def printers_for_item(
             continue
         if is_paused or queue_status in HALTED_QUEUE_STATUSES:
             stopped.append(printer)
+        elif plate_changer.is_empty(printer):
+            emptied.append(printer)
         elif verdict == "exact":
             exact.append(printer)
         else:
             compatible.append(printer)
     if halted is not None:
         halted.extend(stopped)
+    if plates_empty is not None:
+        plates_empty.extend(emptied)
     printers = exact + compatible
     return printers, normalized_model, location_suffix
 
@@ -470,7 +481,9 @@ async def find_eligible_printer(
     """
     if item.target_model:
         stopped: list[Printer] = []
-        printers, normalized_model, location_suffix = await printers_for_item(db, item, halted=stopped)
+        printers, normalized_model, location_suffix = await printers_for_item(
+            db, item, halted=stopped, plates_empty=stopped
+        )
         if not printers and not stopped:
             reason = t(
                 routing_language(),
@@ -494,10 +507,14 @@ async def find_eligible_printer(
     # The printers whose queue is halted are no candidates (G03 E-3), but the job's waiting
     # reason names each of them: the operator's Resume is what would let them take it.
     halted: list[Printer] = []
+    emptied: list[Printer] = []
     headers: dict[int, str | None] = {}
-    printers, normalized_model, location_suffix = await printers_for_item(db, item, halted=halted, headers=headers)
+    printers, normalized_model, location_suffix = await printers_for_item(
+        db, item, halted=halted, headers=headers, plates_empty=emptied
+    )
     halted_ids = {printer.id for printer in halted}
-    if not printers and not halted:
+    emptied_ids = {printer.id for printer in emptied}
+    if not printers and not halted and not emptied:
         reason = t(
             routing_language(),
             "filament_routing",
@@ -550,7 +567,7 @@ async def find_eligible_printer(
             )
         )
 
-    for printer in [*printers, *halted]:
+    for printer in [*printers, *halted, *emptied]:
         verdict = model_compatibility(req.model, printer_manager.effective_model_for(printer.id, printer.model))
         if verdict not in ("exact", "compatible"):
             refuse(printer, "model_mismatch", routing_detail("model_mismatch")["message"], {"file_model": req.model})
@@ -558,6 +575,10 @@ async def find_eligible_printer(
         if printer.id in halted_ids:
             # Before "busy": a halted queue with rows left in it is first of all halted.
             refuse(printer, "queue_halted", routing_detail("queue_halted")["message"])
+            continue
+        if printer.id in emptied_ids:
+            # Like a halted queue: only a person's refill gives it work again (N14).
+            refuse(printer, "plate_changer_empty", routing_detail("plate_changer_empty")["message"])
             continue
         if printer.id in busy_printers:
             code = (exclusion_reasons or {}).get(printer.id, "printer_busy")

@@ -7,7 +7,7 @@ import re
 import secrets
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 
 from pydantic import ValidationError
@@ -2034,8 +2034,12 @@ class PrinterManager:
         macro_name: str,
         *,
         may_run: Callable[[], bool] | None = None,
+        on_send: Callable[[], Awaitable[None]] | None = None,
     ) -> tuple[bool, str]:
         """Send a macro and block until ``on_macro_complete`` fires or the printer disconnects.
+
+        ``on_send`` is awaited once, right before the command goes out -- after the connection and ``may_run``
+        let it -- for what a sent macro means whatever its answer (a swap's ``change_table`` spends a plate).
 
         Uses :func:`macro_executor.send_macro_and_await_ack` for the initial
         send+ACK, then waits for the ``stg_cur`` idle transition (reported by
@@ -2080,6 +2084,8 @@ class PrinterManager:
         offline_since: float | None = None
         watched = client  # identity, so a swap can be named rather than guessed at
         try:
+            if on_send is not None:
+                await on_send()
             ack_ok, ack_msg = await send_macro_and_await_ack(client, gcode, macro_name, model)
             if may_run is not None and not may_run():
                 return False, "Print superseded"

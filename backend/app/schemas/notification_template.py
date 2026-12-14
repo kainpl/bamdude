@@ -143,6 +143,7 @@ EVENT_VARIABLES: dict[str, list[str]] = {
     "print_outcome_unchecked": ["printer", "filename", "finished_at", "archive_url", "timestamp", "app_name"],
     # Events whose templates are editable like the rest (the variables each default template uses).
     "plate_not_empty": ["printer", "timestamp", "app_name"],
+    "plate_changer_empty": ["printer", "capacity", "timestamp", "app_name"],
     "filament_deficit": ["printer", "print_name", "needed", "slot", "available", "missing", "timestamp", "app_name"],
     "ams_drying_suspended": ["printer", "ams_label", "cycles", "humidity", "threshold", "timestamp", "app_name"],
     "ams_drying_not_heating": ["printer", "ams_label", "cycles", "humidity", "threshold", "timestamp", "app_name"],
@@ -207,6 +208,12 @@ EVENT_VARIABLES: dict[str, list[str]] = {
 SAMPLE_DATA: dict[str, dict[str, str]] = {
     "plate_not_empty": {
         "printer": "Bambu X1C",
+        "timestamp": "2024-01-15 14:30",
+        "app_name": "BamDude",
+    },
+    "plate_changer_empty": {
+        "printer": "Bambu A1 mini",
+        "capacity": "5",
         "timestamp": "2024-01-15 14:30",
         "app_name": "BamDude",
     },
