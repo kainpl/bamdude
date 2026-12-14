@@ -5382,7 +5382,7 @@ export default {
     autoDryingSustainedDescription: 'Start an automatic drying cycle only after humidity has stayed above the threshold for a set time – rides out the spike from opening the AMS lid. Drying ahead of a scheduled print starts at once.',
     autoDryingSustainedMinutes: 'Sustained time (minutes)',
     dryingPresets: 'Drying Presets',
-    dryingPresetsDescription: "Fallback temperature and duration per filament type, for spools without a Bambu Studio profile; Bambu Studio's own settings are used for the rest. AMS 2 Pro uses lower temps, AMS-HT, AMS 3H and AMS 3P support higher temps.",
+    dryingPresetsDescription: "Fallback temperature and duration per filament type, for spools without a Bambu Studio profile; Bambu Studio's own settings are used for the rest. AMS 2 Pro uses lower temps and AMS-HT higher ones; an AMS 3H reads the AMS-HT column, an AMS 3P the AMS 2 Pro one.",
     dryingSchedules: {
       title: 'Drying schedules',
       empty: 'No drying schedules yet',
