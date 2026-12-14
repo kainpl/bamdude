@@ -262,6 +262,13 @@ DEFAULT_TEMPLATES = [
         "body_template": "{job_name} · {target_model}\n{waiting_reason}",
     },
     {
+        # A queued job waits for a filament the inventory has none of (upstream #3590, G02 N16).
+        "event_type": "filament_out_of_stock",
+        "name": "Filament Out of Stock",
+        "title_template": "Filament Out of Stock",
+        "body_template": "{job_name} · {target_model}\nWaits for {filament} – none left in inventory",
+    },
+    {
         "event_type": "queue_job_skipped",
         "name": "Queue Job Skipped",
         "title_template": "Job Skipped",

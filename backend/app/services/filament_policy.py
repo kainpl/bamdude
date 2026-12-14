@@ -124,9 +124,12 @@ def asked_overrides(value) -> tuple:
     out = []
     for override in decode(value, []) or []:
         try:
-            out.append(FilamentOverride.model_validate(override).model_dump())
+            # A colour's name (G02 N16) is how a reason reads, not what the job asks for.
+            out.append(FilamentOverride.model_validate(override).model_dump(exclude={"color_name"}))
         except (ValidationError, TypeError):
-            out.append(override)
+            out.append(
+                {k: v for k, v in override.items() if k != "color_name"} if isinstance(override, dict) else override
+            )
     return tuple(out)
 
 

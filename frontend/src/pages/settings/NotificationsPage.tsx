@@ -267,6 +267,7 @@ export function NotificationsPage({ sub }: { sub: NotificationsSubPage }) {
                   queue_job_added: { group: 'queue', channel: 'all' },
                   queue_job_started: { group: 'queue', channel: 'all' },
                   queue_job_waiting: { group: 'queue', channel: 'all' },
+                  filament_out_of_stock: { group: 'queue', channel: 'all' },
                   queue_job_skipped: { group: 'queue', channel: 'all' },
                   queue_job_failed: { group: 'queue', channel: 'all' },
                   queue_completed: { group: 'queue', channel: 'all' },

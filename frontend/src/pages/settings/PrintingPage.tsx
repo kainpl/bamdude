@@ -34,6 +34,9 @@ export function PrintingPage() {
   const { showToast } = useToast();
   const { isAdmin, hasPermission } = useAuth();
   const { settings, localSettings, setLocalSettings, updateSetting, updateMutation } = useSettingsDraft();
+  // In Spoolman mode there is no built-in stock to list (G02 N16), so its toggle is not offered.
+  const { data: spoolmanSettings } = useQuery({ queryKey: ['spoolman-settings'], queryFn: api.getSpoolmanSettings });
+  const spoolmanMode = (spoolmanSettings?.spoolman_enabled ?? '').trim().toLowerCase() === 'true';
 
   const macroHeadingId = useId();
 
@@ -770,6 +773,27 @@ export function PrintingPage() {
                   <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green"></div>
                 </label>
               </div>
+
+              {/* Inventory colours in AutoQueue's filament override (upstream #3590, G02 N16): the dialog lists the
+                  inventory's stock, and a waiting job names a pinned colour the inventory has none of. */}
+              {!spoolmanMode && (
+                <div className="flex items-center justify-between gap-4 pt-4 border-t border-bambu-dark-tertiary" data-testid="filament-override-inventory-setting">
+                  <div>
+                    <label htmlFor="filament-override-inventory" className="block text-sm text-white">{t('settings.filamentOverrideInventory')}</label>
+                    <p className="text-xs text-bambu-gray mt-0.5">{t('settings.filamentOverrideInventoryDescription')}</p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      id="filament-override-inventory"
+                      type="checkbox"
+                      checked={localSettings.filament_override_inventory ?? false}
+                      onChange={(e) => updateSetting('filament_override_inventory', e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green"></div>
+                  </label>
+                </div>
+              )}
 
               {/* ETA forecast allowances (vault 60-specs/farm-forecast-v2-spec 7).
                   Stagger, preheat and each printer's plate-clear setting are read

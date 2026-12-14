@@ -164,7 +164,11 @@ class TestWhenItIsPassedOver:
         missing = offline_shortfall(
             _req(("PLA", "FF0000FF")), policy, _feed(("ams", "PLA", "00FF00FF")), filament_scope=ALL_FILAMENTS
         )
-        assert missing == [{"slot": 1, "wanted": "PLA (#FF0000)"}]
+        # The colour travels as facts, so a waiting reason can name it (G02 N16): the catalogue's name
+        # by hex + variant, else the hex itself.
+        assert missing == [
+            {"slot": 1, "wanted": "PLA", "colour": "#FF0000", "colour_hex": "FF0000", "colour_variant": ""}
+        ]
 
     def test_a_preferred_colour_is_not_a_reason(self):
         assert (

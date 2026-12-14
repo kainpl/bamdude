@@ -73,6 +73,9 @@
     "wanted_and_loaded": "Channel {slot} needs {wanted}; loaded: {loaded}.",
     "wanted_nothing_loaded": "Channel {slot} needs {wanted}; nothing is loaded.",
     "wanted_only": "Channel {slot} needs {wanted}.",
+    "wanted_in_colour": "{wanted} in {colour}",
+    "none_left": "{wanted} – none left in inventory",
+    "on_printer": "{printer}: {message}",
     "print_tools": "PrintTool: {print_tools}.",
     "filament": "Filament: {filament}.",
     "blocked": "Not allowed: {blocked}."

@@ -91,6 +91,8 @@ ALL_NOTIFY_EVENTS = [
     "queue_job_added",
     "queue_job_started",
     "queue_job_waiting",
+    # A filament the inventory has none of (upstream #3590). Not in DEFAULT_NOTIFY_EVENTS: a chat asks for it.
+    "filament_out_of_stock",
     "queue_job_skipped",
     "queue_job_failed",
     "queue_completed",

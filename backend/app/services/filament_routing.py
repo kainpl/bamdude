@@ -153,7 +153,28 @@ def describe_source(material: str | None, variant: str | None) -> str:
     return f"{material or '?'} ({variant})" if variant else (material or "?")
 
 
-def _refusal_params(sid: int, target_type: str, variant: str | None, snapshot: PrinterFeedSnapshot) -> dict:
+def channel_colour(slot: dict) -> dict:
+    """The colour a strict channel names in a refusal (G02 N16), as refusal params.
+
+    ``{"colour": name}`` when the job saved the colour's name with its override,
+    else ``{"colour": "#RRGGBB", "colour_hex": …, "colour_variant": …}`` for a
+    caller that can ask the colour catalogue (``color_catalog_lookup.ColourNames``)
+    -- the hex is the answer when it cannot. ``{}`` for a channel whose colour is
+    no requirement: naming it would tell the operator to load a colour any
+    colour would do for.
+    """
+    if not slot.get("strict"):
+        return {}
+    hex_colour = normalized_color(slot.get("color"))
+    if hex_colour is None:
+        return {}
+    name = (slot.get("color_name") or "").strip()
+    if name:
+        return {"colour": name}
+    return {"colour": f"#{hex_colour}", "colour_hex": hex_colour, "colour_variant": slot.get("tray_info_idx") or ""}
+
+
+def _refusal_params(slot: dict, target_type: str, variant: str | None, snapshot: PrinterFeedSnapshot) -> dict:
     # The profile the rule READ — the declared one when an advertisement is
     # applied — or the sentence contradicts the verdict it explains.
     dual = is_dual_nozzle_model(snapshot.model)
@@ -170,7 +191,12 @@ def _refusal_params(sid: int, target_type: str, variant: str | None, snapshot: P
     loaded = ", ".join(listed)
     if len(sources) > _LISTED_SOURCES:
         loaded = f"{loaded}, +{len(sources) - _LISTED_SOURCES}"
-    return {"slot": sid, "wanted": describe_source(target_type, variant), "loaded": loaded}
+    return {
+        "slot": slot["slot_id"],
+        "wanted": describe_source(target_type, variant),
+        "loaded": loaded,
+        **channel_colour(slot),
+    }
 
 
 def _required_diameter(requirements, nozzle):
@@ -220,6 +246,8 @@ def effective_slots(requirements: "PrintRequirements", policy: RoutingPolicy) ->
             slot["tray_info_idx"] = override["tray_info_idx"]
         if override.get("color"):
             slot["color"] = override["color"]
+            # The name the colour was picked by (G02 N16) belongs to that colour only.
+            slot["color_name"] = (override.get("color_name") or "").strip() or None
         slot["strict"] = policy.force_color_match or bool(override.get("force_color_match"))
         if "nozzle_diameter" not in slot and isinstance(getattr(requirements, "nozzle_constraints", None), dict):
             # A slice without per-filament hotend data (another slicer): the
@@ -863,7 +891,7 @@ def resolve_filament_routing(
                 or (not snapshot.external_known and policy.feed_policy != "ams_only")
                 or snapshot.incomplete
             )
-            params = _refusal_params(sid, target_type, slot.get("tray_info_idx"), snapshot)
+            params = _refusal_params(slot, target_type, slot.get("tray_info_idx"), snapshot)
             if held_tools:
                 params["print_tools"] = ", ".join(map(str, sorted(held_tools)))
             if reason == "source_not_allowed":

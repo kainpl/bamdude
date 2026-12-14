@@ -49,7 +49,7 @@ Returns a tuple ``(printer, waiting_reason)``:
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from sqlalchemy import or_, select
@@ -58,7 +58,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from backend.app.core.filament_scope import author_filament_scope
 from backend.app.i18n import current_language, t
-from backend.app.i18n.filament_routing import routing_language, speaking
+from backend.app.i18n.filament_routing import routing_language, speaking, wanted_phrase
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
@@ -73,11 +73,13 @@ from backend.app.services.auto_queue_waiting import (
     offline_params,
     routing_params,
 )
+from backend.app.services.color_catalog_lookup import ColourNames
 from backend.app.services.filament_intake import read_item_requirements, routing_detail
 from backend.app.services.filament_policy import auto_policy
 from backend.app.services.filament_preflight import feed_signature
 from backend.app.services.filament_requirements import PrintRequirementsCache
-from backend.app.services.filament_routing import filament_refusal, resolve_filament_routing
+from backend.app.services.filament_routing import effective_slots, filament_refusal, resolve_filament_routing
+from backend.app.services.inventory_stock import OutOfStock, StockLookup, none_left_channel
 from backend.app.services.offline_feed import offline_shortfall
 from backend.app.services.print_scheduler import scheduler
 from backend.app.services.printer_location_service import load_tree, path_of, subtree_ids
@@ -440,6 +442,9 @@ class EligiblePrinter:
     #: told to ignore.
     snapshot_signature: tuple[int, str] | None = None
     facts: tuple[WaitingFact, ...] = ()
+    #: The strict channels the job waits for whose filament the inventory has none of (G02 N16) -- asked only
+    #: with a ``stock`` lookup (the setting on), one entry per channel and filament.
+    out_of_stock: tuple[OutOfStock, ...] = ()
     #: The chosen printer's queue header incarnation as this eligibility read it (A25): the placement refuses a
     #: header that is not this one.
     queue_identity: str | None = None
@@ -464,8 +469,15 @@ async def find_eligible_printer(
     deferred_printers: set[int] | None = None,
     pick_order: PickOrder | None = None,
     author_scopes=None,
+    colour_names: ColourNames | None = None,
+    stock: StockLookup | None = None,
 ) -> EligiblePrinter:
     """The best printer for ``item`` now, or why there is none.
+
+    ``colour_names`` -- the pass's memo of the colour catalogue, naming a strict channel's colour in
+    a refusal; without one it is read here when a refusal asks. ``stock`` -- the pass's inventory
+    lookup, given only while ``filament_override_inventory`` is on: a strict channel the inventory
+    has none of says so and is returned in ``out_of_stock`` (G02 N16).
 
     ``author_scopes`` (``core.filament_scope.AuthorScopes``) — the pass's memo of authors'
     filament scopes (N52 §6.4); without one the author's scope is read here.
@@ -552,6 +564,19 @@ async def find_eligible_printer(
     # still takes the job when it is the only fit one, and the wait then shows
     # on its row (see the module docstring: routing is not dispatching).
     drying_held = await scheduler.drying_held_printer_ids(db)
+    names = colour_names if colour_names is not None else ColourNames()
+    stock_slots = effective_slots(req, policy) if stock is not None else None
+    out_of_stock: dict[tuple, OutOfStock] = {}
+
+    async def described(params: dict, slot_id) -> dict:
+        """A refusal's facts as its sentence names them: the colour's name, «none left» (G02 N16)."""
+        params = await names.named(db, params)
+        found = await none_left_channel(db, stock, stock_slots, slot_id)
+        if found is not None and params.get("wanted"):
+            params["none_left"] = True
+            text = wanted_phrase({k: params[k] for k in ("wanted", "colour") if k in params}, routing_language())
+            out_of_stock.setdefault(found.key, replace(found, text=text))
+        return params
 
     def refuse(printer, code, message, params=None, *, uncertain=False):
         if code not in KNOWN_REASONS:
@@ -603,14 +628,13 @@ async def find_eligible_printer(
             missing = offline_shortfall(req, policy, feed, filament_scope=scope)
             if missing:
                 loaded = ", ".join(dict.fromkeys(s.material for s in feed.sources))
+                channel = {k: v for k, v in missing[0].items() if k != "not_allowed"}
                 refuse(
                     printer,
                     "printer_off_missing_filament",
                     routing_detail(
                         "printer_off_missing_filament",
-                        slot=missing[0]["slot"],
-                        wanted=missing[0]["wanted"],
-                        loaded=loaded,
+                        **await described({**channel, "loaded": loaded}, missing[0]["slot"]),
                     )["message"],
                     offline_params(req, policy, snapshot, missing, feed),
                 )
@@ -625,7 +649,9 @@ async def find_eligible_printer(
             refuse(
                 printer,
                 result.reason,
-                routing_detail(result.reason, **result.params)["message"],
+                routing_detail(
+                    result.reason, **await described(dict(result.params), result.slots[0] if result.slots else None)
+                )["message"],
                 routing_params(result.reason, req, policy, snapshot, result.slots),
                 uncertain=result.status == "unknown" and result.reason != "printer_offline",
             )
@@ -671,7 +697,12 @@ async def find_eligible_printer(
     facts.sort(key=lambda item: (item.printer_id or 0, item.code, repr(item.params)))
     if not facts:
         facts.append(fact("routing_unclassified", message=routing_detail("routing_unclassified")["message"]))
-    return EligiblePrinter(reason=" | ".join(item.message for item in facts), requirements=req, facts=tuple(facts))
+    return EligiblePrinter(
+        reason=" | ".join(item.message for item in facts),
+        requirements=req,
+        facts=tuple(facts),
+        out_of_stock=tuple(out_of_stock.values()),
+    )
 
 
 async def reason_for_the_reader(

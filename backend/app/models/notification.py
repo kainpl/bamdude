@@ -94,6 +94,9 @@ PROVIDER_EVENT_DEFAULTS: dict[str, bool] = {
     "on_queue_job_added": False,
     "on_queue_job_started": False,
     "on_queue_job_waiting": True,
+    # A queued job waits for a filament the inventory has none of (upstream #3590): opt-in, and only sent
+    # while ``filament_override_inventory`` is on.
+    "on_filament_out_of_stock": False,
     "on_queue_job_skipped": True,
     "on_queue_job_failed": True,
     "on_queue_completed": False,

@@ -185,6 +185,10 @@ class NotificationProviderBase(BaseModel):
     on_queue_job_waiting: bool = Field(
         default=True, description="Notify about actionable AutoQueue obstacles, not ordinary printer occupancy"
     )
+    on_filament_out_of_stock: bool = Field(
+        default=False,
+        description="Notify when a queued job waits for a filament with none left in the inventory",
+    )
     on_queue_job_skipped: bool = Field(default=True, description="Notify when job is skipped")
     on_queue_job_failed: bool = Field(default=True, description="Notify when job fails to start")
     on_queue_completed: bool = Field(default=False, description="Notify when every printer's queue is empty")
@@ -312,6 +316,7 @@ class NotificationProviderUpdate(IgnoresNullForRequiredColumns):
     on_queue_job_added: bool | None = None
     on_queue_job_started: bool | None = None
     on_queue_job_waiting: bool | None = None
+    on_filament_out_of_stock: bool | None = None
     on_queue_job_skipped: bool | None = None
     on_queue_job_failed: bool | None = None
     on_queue_completed: bool | None = None

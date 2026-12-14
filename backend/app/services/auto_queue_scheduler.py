@@ -72,6 +72,7 @@ from backend.app.services.auto_queue_eligibility import (
 )
 from backend.app.services.auto_queue_placement_basis import placement_basis
 from backend.app.services.auto_queue_waiting import WaitingNotice, more_issues
+from backend.app.services.color_catalog_lookup import ColourNames
 from backend.app.services.filament_intake import (
     fail_auto_source,
     item_descriptor,
@@ -85,6 +86,7 @@ from backend.app.services.filament_policy import auto_policy, serialize_policy
 from backend.app.services.filament_preflight import feed_signature
 from backend.app.services.filament_requirements import PrintRequirementsCache, probe_identity
 from backend.app.services.filament_routing import resolve_filament_routing
+from backend.app.services.inventory_stock import SETTING_KEY as INVENTORY_HINTS_SETTING_KEY, StockLookup
 from backend.app.services.offline_feed import OfflineFeedCache, offline_shortfall
 from backend.app.services.order_print_options import override_options
 from backend.app.services.print_option_defaults import preference_options
@@ -107,6 +109,7 @@ logger = logging.getLogger(__name__)
 
 
 SJF_SETTING_KEY = "queue_shortest_first"
+STOCK_SETTING_KEY = INVENTORY_HINTS_SETTING_KEY
 PREFER_LOWEST_SETTING_KEY = "prefer_lowest_filament"
 _READ_HEADER_IDENTITY = object()
 
@@ -202,6 +205,9 @@ class AutoQueueScheduler:
         self._last_stall: tuple[str, float] | None = None
         self._active_waiting_facts: set[tuple] = set()
         self._waiting_contributors: dict[int, tuple[tuple, tuple]] = {}
+        # (item id, channel, filament) a «Filament Out of Stock» notice went out for (G02 N16): an observed
+        # fact like the waiting keys, replaced only by a complete projection, cleared by stop.
+        self._active_out_of_stock: set[tuple] = set()
         self._notification_generation = 0
         self._wake_cooldowns: dict[int, float] = {}
         self._confirmed_wakes: dict[int, float] = {}
@@ -223,6 +229,7 @@ class AutoQueueScheduler:
         self._notification_generation += 1
         self._active_waiting_facts.clear()
         self._waiting_contributors.clear()
+        self._active_out_of_stock.clear()
         self._confirmed_wakes.clear()
         self._wake_cooldowns.clear()
         logger.info("Auto-queue scheduler stopped")
@@ -247,6 +254,9 @@ class AutoQueueScheduler:
         async with async_session() as db:
             sjf = await _get_bool_setting(db, SJF_SETTING_KEY)
             prefer_lowest = await _get_bool_setting(db, PREFER_LOWEST_SETTING_KEY, default=True)
+            # The inventory hint (G02 N16): only with the setting on is the stock asked at all.
+            stock = StockLookup() if await _get_bool_setting(db, STOCK_SETTING_KEY) else None
+            colour_names = ColourNames()
 
             # One routing snapshot; _assign proves the lane again before writing.
             now = datetime.now(timezone.utc)
@@ -272,6 +282,7 @@ class AutoQueueScheduler:
                 if notification_generation == self._notification_generation:
                     self._active_waiting_facts.clear()
                     self._waiting_contributors.clear()
+                    self._active_out_of_stock.clear()
                     self._last_stall = None
                 return
 
@@ -283,6 +294,7 @@ class AutoQueueScheduler:
             waiting_writes: dict[int, tuple] = {}
             blocked: list[str] = []
             observations = {}
+            stock_observations: dict[int, tuple] = {}
             complete = True
             exclusion_reasons: dict[int, str] = {}
             woken_printer_ids: set[int] = set()
@@ -319,6 +331,8 @@ class AutoQueueScheduler:
                         deferred_printers=deferred_printers,
                         pick_order=pick_order,
                         author_scopes=author_scopes,
+                        colour_names=colour_names,
+                        stock=stock,
                     )
                     printer, reason = eligible
                     if (
@@ -379,6 +393,7 @@ class AutoQueueScheduler:
                             waiting_writes[view.id] = (view, values)
                         blocked.append(reason or "no reason reported")
                         observations[view.id] = (router_row_revision(item), facts)
+                        stock_observations[view.id] = eligible.out_of_stock
                         break
 
                     # A placement that fails rolls its transaction back, which expires every row the pass's session
@@ -521,6 +536,7 @@ class AutoQueueScheduler:
                 try:
                     current = {}
                     contributors = {}
+                    current_stock = {}
                     pending_now = await self._fetch_pending(db, sjf)
                     for item in pending_now:
                         observation = observations.get(item.id)
@@ -539,19 +555,28 @@ class AutoQueueScheduler:
                         for fact in contributors[item.id][1]:
                             key = fact.key(item.target_model, item.target_location_id)
                             current.setdefault(key, (item, fact))
+                        for found in stock_observations.get(item.id, ()):
+                            current_stock.setdefault((item.id, *found.key), (item, found))
                     notice = None
+                    stock_notices = []
                     if current is not None:
                         new = set(current) - self._active_waiting_facts
                         if new:
                             notice = await self._waiting_notice(db, current, new)
+                        stock_new = set(current_stock) - self._active_out_of_stock
+                        if stock_new:
+                            stock_notices = await self._out_of_stock_notices(db, current_stock, stock_new)
                     # Close the read transaction before provider I/O. No ORM
                     # object is retained in the in-memory contributor ledger.
                     await db.commit()
                     if current is not None and notification_generation == self._notification_generation:
                         self._waiting_contributors = contributors
                         self._active_waiting_facts = set(current)
+                        self._active_out_of_stock = set(current_stock)
                         if notice is not None:
                             await self._notify_stall(db, notice)
+                        for stock_notice in stock_notices:
+                            await self._notify_out_of_stock(db, stock_notice)
                 except Exception as exc:
                     await db.rollback()
                     logger.warning("AutoQueue notification projection failed error_type=%s", type(exc).__name__)
@@ -633,6 +658,42 @@ class AutoQueueScheduler:
             models[0] if len(models) == 1 else t(current_language(), "filament_routing", "autoqueue_multiple_models")
         )
         return WaitingNotice((await self._job_name(db, representative))[:160], target, "\n".join(lines))
+
+    async def _out_of_stock_notices(self, db, current_stock, new) -> list[WaitingNotice]:
+        """One «Filament Out of Stock» notice per job with a new out-of-stock channel (G02 N16): its name,
+        its model, and every channel of it the inventory has none of. Built before the commit, like the
+        waiting digest; ``waiting_reason`` carries the filaments."""
+        language = current_language()
+        by_item: dict[int, list] = {}
+        for key in sorted(new, key=repr):
+            item, found = current_stock[key]
+            by_item.setdefault(item.id, [item])
+        notices = []
+        for item_id, (item, *_) in sorted(by_item.items()):
+            filaments = sorted(
+                {found.text for key, (row, found) in current_stock.items() if row.id == item_id and found.text}
+            )
+            target = (
+                normalize_model_name(item.target_model)
+                or item.target_model
+                or t(language, "filament_routing", "autoqueue_any_model")
+            )
+            notices.append(WaitingNotice((await self._job_name(db, item))[:160], target, ", ".join(filaments)[:320]))
+        return notices
+
+    async def _notify_out_of_stock(self, db: AsyncSession, notice: WaitingNotice) -> None:
+        """Sent after the commit to the providers of every printer (a model's job has no printer)."""
+        from backend.app.services.notification_service import notification_service
+
+        try:
+            await notification_service.on_filament_out_of_stock(
+                job_name=notice.job_name,
+                target_model=notice.target_model,
+                filament=notice.waiting_reason,
+                db=db,
+            )
+        except Exception:
+            logger.exception("Failed to send the filament_out_of_stock notification")
 
     async def _notify_stall(self, db: AsyncSession, notice: WaitingNotice) -> None:
         """One committed scalar digest through existing provider/per-chat policy."""

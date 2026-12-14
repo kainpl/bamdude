@@ -44,6 +44,7 @@ export const PROVIDER_EVENTS: ProviderEventInfo[] = [
   { flag: 'on_queue_job_failed', event_types: ['queue_job_failed'], group: 'queue', severity: 'error', default: true, photo: false },
   { flag: 'on_queue_job_skipped', event_types: ['queue_job_skipped'], group: 'queue', severity: 'warning', default: true, photo: false },
   { flag: 'on_queue_job_waiting', event_types: ['queue_job_waiting'], group: 'queue', severity: 'warning', default: true, photo: false },
+  { flag: 'on_filament_out_of_stock', event_types: ['filament_out_of_stock'], group: 'queue', severity: 'warning', default: false, photo: false },
   { flag: 'on_printer_queue_completed', event_types: ['printer_queue_completed'], group: 'queue', severity: 'info', default: true, photo: false },
   { flag: 'on_queue_completed', event_types: ['queue_completed'], group: 'queue', severity: 'info', default: false, photo: false },
   { flag: 'on_queue_job_added', event_types: ['queue_job_added'], group: 'queue', severity: 'info', default: false, photo: false },

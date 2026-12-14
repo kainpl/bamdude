@@ -107,6 +107,10 @@ export const handlers = [
   // G10 D: the file manager and the archive's video dialog ask whether a download of theirs is
   // still running; a test that does not care sees none.
   http.get('/api/v1/printers/:id/files/download-jobs', () => HttpResponse.json({ jobs: [] })),
+  // G02 N16: AutoQueue's filament override asks what is loaded and what the inventory holds; a test
+  // that does not care sees nothing loaded and the farm's setting off.
+  http.get('/api/v1/printers/available-filaments', () => HttpResponse.json([])),
+  http.get('/api/v1/inventory/filament-stock', () => HttpResponse.json({ enabled: false, inventory_available: true, filaments: [] })),
   http.get('/api/v1/archives/:id/media-download-jobs', () => HttpResponse.json({ jobs: [] })),
   // The bug-report form asks what the install detects about itself; a test that does not care sees SQLite, no survey.
   http.get('/api/v1/bug-report/environment', () => HttpResponse.json({

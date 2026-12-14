@@ -5798,6 +5798,7 @@ export interface AppSettings {
   queue_loaded_filament_first: boolean;  // Printer queues: a job waiting for filament lets the jobs behind it run (upstream #3587)
   queue_max_wait_hours: number | null;  // ...until it has waited this long and its queue holds for it again; null = no limit
   queue_reread_unidentified_spools: boolean;  // Read the AMS spools loaded during a print before a queued job (upstream #3131)
+  filament_override_inventory: boolean;  // AutoQueue's filament override offers the inventory's colours with their stock (upstream #3590)
   queue_group_batches: boolean;  // Queues: a batch's copies standing together are one group that moves whole (default on)
   auto_queue_rebalance_models: boolean;  // Move an order line's pending prints to idle printers of another model when that finishes sooner (spec 2026-09-10)
   auto_queue_compatible_models: boolean;
@@ -8754,6 +8755,33 @@ export interface AutoQueueFilamentOverride {
   // apart — they all report tray_type "PLA". Blank = no variant constraint.
   tray_info_idx?: string | null;
   force_color_match?: boolean;
+  /** The name the colour was picked by ("Jade White", upstream #3590): what a waiting reason calls it. */
+  color_name?: string | null;
+}
+
+/** One entry of the built-in inventory's stock (upstream #3590): type + colour, plus the variant where variants
+ *  differ. `spool_count` counts active spools not known to be empty; `remaining_grams` leaves out unknown weights. */
+export interface FilamentStockEntry {
+  type: string;
+  color: string;
+  tray_info_idx: string;
+  subtype: string;
+  color_name: string;
+  rgba: string | null;
+  extra_colors: string | null;
+  effect_type: string | null;
+  spool_count: number;
+  remaining_grams: number;
+  /** Of `spool_count`, the spools of unknown weight: with any, `remaining_grams` is a lower bound. */
+  unknown_weight_spools: number;
+}
+
+/** `GET /inventory/filament-stock`: the farm's setting, whether a built-in inventory exists (not in Spoolman
+ *  mode), and the stock -- listed only with the setting on. */
+export interface FilamentStock {
+  enabled: boolean;
+  inventory_available: boolean;
+  filaments: FilamentStockEntry[];
 }
 
 export interface AutoQueueItem {
@@ -9052,6 +9080,7 @@ export interface NotificationProvider {
   on_queue_job_added: boolean;
   on_queue_job_started: boolean;
   on_queue_job_waiting: boolean;
+  on_filament_out_of_stock: boolean;
   on_queue_job_skipped: boolean;
   on_queue_job_failed: boolean;
   on_queue_completed: boolean;
@@ -9143,6 +9172,7 @@ export interface NotificationProviderCreate {
 
   on_queue_job_started?: boolean;
   on_queue_job_waiting?: boolean;
+  on_filament_out_of_stock?: boolean;
   on_queue_job_skipped?: boolean;
   on_queue_job_failed?: boolean;
   on_queue_completed?: boolean;
@@ -9222,6 +9252,7 @@ export interface NotificationProviderUpdate {
 
   on_queue_job_started?: boolean;
   on_queue_job_waiting?: boolean;
+  on_filament_out_of_stock?: boolean;
   on_queue_job_skipped?: boolean;
   on_queue_job_failed?: boolean;
   on_queue_completed?: boolean;
@@ -12913,6 +12944,7 @@ export const api = {
   deletePrinterTag: (id: number) => request<{ deleted: number }>(`/printer-tags/${id}`, { method: 'DELETE' }),
   getDeveloperModeWarnings: () =>
     request<{ printer_id: number; name: string }[]>('/printers/developer-mode-warnings'),
+  getFilamentStock: () => request<FilamentStock>('/inventory/filament-stock'),
   getAvailableFilaments: (model: string, locationId?: number) => {
     const params = new URLSearchParams({ model });
     if (locationId) params.set('location_id', String(locationId));

@@ -393,6 +393,11 @@ class AppSettings(BaseModel):
         description="Before a queued job starts, have the AMS read the spools it holds but has not read, such as "
         "ones loaded during a print (upstream #3131)",
     )
+    filament_override_inventory: bool = Field(
+        default=False,
+        description="AutoQueue's filament override offers the built-in inventory's colours with their stock, and a "
+        "job waiting for a filament the inventory has none of says so (upstream #3590). Farm-wide, off by default",
+    )
     queue_group_batches: bool = Field(
         default=True,
         description="Queues: show a batch's copies standing together as one group that moves whole; "
@@ -1105,6 +1110,7 @@ class AppSettingsUpdate(BaseModel):
     # A null is sent on purpose here: it is "no limit", stored as "None" and read back as null.
     queue_max_wait_hours: int | None = Field(default=None, ge=1, le=8760)
     queue_reread_unidentified_spools: bool | None = None
+    filament_override_inventory: bool | None = None
     queue_group_batches: bool | None = None
     auto_queue_rebalance_models: bool | None = None
     auto_queue_return_failed: StrictBool | None = None

@@ -3950,6 +3950,44 @@ class NotificationService:
             chat_filter=_unscoped_chat,
         )
 
+    async def on_filament_out_of_stock(
+        self,
+        job_name: str,
+        target_model: str,
+        filament: str,
+        db: AsyncSession,
+        printer_id: int | None = None,
+        printer_name: str | None = None,
+    ):
+        """A queued job waits for a filament the inventory has none of (upstream #3590, G02 N16).
+
+        Sent by the queues only while ``filament_override_inventory`` is on, once for each channel a job newly
+        waits for with none left. A model's job (AutoQueue) names no printer: unscoped recipients and the
+        inbox get it, as ``queue_job_waiting`` without one. A printer queue's job is that printer's news.
+        """
+        if printer_id is None:
+            providers = await self._get_providers_for_event(db, "on_filament_out_of_stock", unscoped_only=True)
+        else:
+            providers = await self._get_providers_for_event(db, "on_filament_out_of_stock", printer_id)
+        if not providers:
+            return
+        variables = {"job_name": job_name, "target_model": target_model, "filament": filament}
+        title, message = await self._build_message_from_template(db, "filament_out_of_stock", variables)
+        if printer_id is not None:
+            await self._send_to_providers(
+                providers, title, message, db, "filament_out_of_stock", printer_id, printer_name, variables=variables
+            )
+            return
+        await self._send_to_providers(
+            providers,
+            title,
+            message,
+            db,
+            "filament_out_of_stock",
+            variables=variables,
+            chat_filter=_unscoped_chat,
+        )
+
     async def on_queue_job_skipped(
         self,
         job_name: str,

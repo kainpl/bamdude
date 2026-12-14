@@ -3125,6 +3125,7 @@ export function PrintModal({
                 onRetry={() => { void routingPreview.refetch(); }}
                 overrides={autoOverrides}
                 onOverridesChange={setAutoOverrides}
+                copiesForPlate={quantityForPlate}
                 onChange={next => {
                   if (next.force_color_match !== autoModeOptions.force_color_match) answerColorMatch();
                   setAutoModeOptions(next);

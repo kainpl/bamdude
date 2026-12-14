@@ -73,6 +73,9 @@
     "wanted_and_loaded": "Канал {slot} потребує {wanted}; у лотках: {loaded}.",
     "wanted_nothing_loaded": "Канал {slot} потребує {wanted}; лотки порожні.",
     "wanted_only": "Канал {slot} потребує {wanted}.",
+    "wanted_in_colour": "{wanted} кольору {colour}",
+    "none_left": "{wanted} – немає в інвентарі",
+    "on_printer": "{printer}: {message}",
     "print_tools": "PrintTool: {print_tools}.",
     "filament": "Філамент: {filament}.",
     "blocked": "Не дозволено: {blocked}."

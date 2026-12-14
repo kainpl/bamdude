@@ -82,6 +82,8 @@ EVENT_CATALOG: dict[str, EventMeta] = {
     "queue_job_failed": _e("error", "queue"),
     "queue_job_skipped": _e("warning", "queue"),
     "queue_job_waiting": _e("warning", "queue"),
+    # A queued job waits for a filament the inventory has none of (upstream #3590, G02 N16): only with the setting on.
+    "filament_out_of_stock": _e("warning", "queue"),
     "queue_job_added": _e("info", "queue"),
     # Told only to the person whose personal access code sent the file through a virtual printer.
     "vp_upload_not_queued": _e("warning", "queue"),

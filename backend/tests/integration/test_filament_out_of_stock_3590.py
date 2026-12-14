@@ -1,0 +1,207 @@
+"""«Filament Out of Stock» through the queues' real passes (upstream #3590, G02 N16).
+
+A job pinned to a colour that no printer holds waits in either queue. With the
+farm's ``filament_override_inventory`` on and the inventory holding none of that
+filament, its waiting reason says «none left in inventory» and the event is sent
+once per channel the job newly waits for -- never while the setting is off, and
+never for a filament the inventory still holds or never knew. A printer queue's
+filament wait names its printer and the colour, whatever the setting.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import select
+
+from backend.app.models.print_queue import PrintQueueItem
+from backend.app.models.settings import Settings
+from backend.app.models.spool import Spool
+from backend.app.services import print_scheduler as print_pass
+from backend.app.services.filament_routing import RoutingDeferred
+from backend.app.services.inventory_stock import OutOfStock
+from backend.tests.integration.queue_test_database import test_engine as test_engine
+from backend.tests.integration.test_auto_queue_scheduler import (
+    _idle_status,
+    _make_printer_with_queue,
+    _patch_printer_manager,
+    routing_item as routing_item,
+    scheduler as scheduler,
+)
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
+
+NOW = datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+@pytest.fixture
+def out_of_stock(monkeypatch):
+    spy = AsyncMock()
+    monkeypatch.setattr("backend.app.services.notification_service.notification_service.on_filament_out_of_stock", spy)
+    monkeypatch.setattr(
+        "backend.app.services.notification_service.notification_service.on_queue_job_waiting", AsyncMock()
+    )
+    return spy
+
+
+async def _setting_on(db) -> None:
+    db.add(Settings(key="filament_override_inventory", value="true"))
+    await db.commit()
+
+
+def _white_pla(*, archived: bool) -> Spool:
+    return Spool(
+        material="PLA", rgba="FFFFFFFF", label_weight=1000, weight_used=0, archived_at=NOW if archived else None
+    )
+
+
+class TestAutoQueue:
+    async def _waiting_job(self, db_session, printer_factory, routing_item):
+        printer, _ = await _make_printer_with_queue(db_session, printer_factory, model="A1MINI")
+        item = routing_item(target_model="A1MINI", status="pending", position=1, force_color_match=True)
+        db_session.add(item)
+        await db_session.commit()
+        # Loaded: red PLA only. The job wants white.
+        return printer, item, {printer.id: _idle_status(["PLA"], ["FF0000FF"])}
+
+    async def test_none_left_is_said_and_sent_once(
+        self, db_session, printer_factory, scheduler, routing_item, out_of_stock
+    ):
+        printer, item, states = await self._waiting_job(db_session, printer_factory, routing_item)
+        db_session.add(_white_pla(archived=True))
+        await _setting_on(db_session)
+
+        one, two = _patch_printer_manager({printer.id}, states)
+        with one, two:
+            await scheduler.tick()
+            await scheduler.tick()
+
+        assert item.status == "pending"
+        assert "none left in inventory" in item.waiting_reason
+        assert out_of_stock.await_count == 1
+        kwargs = out_of_stock.await_args.kwargs
+        assert kwargs["target_model"] == "A1 Mini"
+        # The filament as the reason names it; the template itself says «none left in inventory».
+        assert kwargs["filament"].startswith("PLA in ") and "none left" not in kwargs["filament"]
+        assert "printer_id" not in kwargs  # a job aimed at a model: no printer's providers
+
+    async def test_nothing_is_said_while_the_setting_is_off(
+        self, db_session, printer_factory, scheduler, routing_item, out_of_stock
+    ):
+        printer, item, states = await self._waiting_job(db_session, printer_factory, routing_item)
+        db_session.add(_white_pla(archived=True))
+        await db_session.commit()
+
+        one, two = _patch_printer_manager({printer.id}, states)
+        with one, two:
+            await scheduler.tick()
+
+        assert item.waiting_reason and "none left" not in item.waiting_reason
+        out_of_stock.assert_not_awaited()
+
+    @pytest.mark.parametrize("archived", [False, None])
+    async def test_stock_left_or_never_held_is_not_out_of_stock(
+        self, db_session, printer_factory, scheduler, routing_item, out_of_stock, archived
+    ):
+        printer, item, states = await self._waiting_job(db_session, printer_factory, routing_item)
+        if archived is not None:
+            db_session.add(_white_pla(archived=archived))
+        await _setting_on(db_session)
+
+        one, two = _patch_printer_manager({printer.id}, states)
+        with one, two:
+            await scheduler.tick()
+
+        assert item.waiting_reason and "none left" not in item.waiting_reason
+        out_of_stock.assert_not_awaited()
+
+
+@pytest.fixture
+def dispatcher(monkeypatch, test_engine):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    factory = async_sessionmaker(test_engine, expire_on_commit=False)
+    monkeypatch.setattr(print_pass, "async_session", factory)
+    scheduler = print_pass.PrintScheduler()
+    monkeypatch.setattr(scheduler, "_check_auto_drying", AsyncMock())
+    monkeypatch.setattr(scheduler, "_start_print", AsyncMock(return_value=True))
+    return scheduler
+
+
+class TestPrinterQueue:
+    DEFERRED = RoutingDeferred(
+        "color_mismatch",
+        params={"slot": 1, "wanted": "PLA", "colour": "Jade White", "loaded": "PLA (#FF0000)"},
+    )
+
+    async def _row(self, db_session, printer_factory, monkeypatch, *, none_left: bool):
+        printer, _ = await _make_printer_with_queue(db_session, printer_factory, model="A1MINI", name="Bench A1 mini")
+        item = PrintQueueItem(queue_id=printer.id, position=1)
+        db_session.add(item)
+        await db_session.commit()
+
+        async def preflight(db, row, printer_id, *, cache=None, prefer_lowest=None):
+            raise self.DEFERRED
+
+        asked = AsyncMock(return_value=OutOfStock(1, "PLA", "#FFFFFF", "") if none_left else None)
+        monkeypatch.setattr(print_pass, "preflight_item", preflight)
+        monkeypatch.setattr(print_pass, "none_left_channel", asked)
+        monkeypatch.setattr(
+            "backend.app.services.filament_intake.read_item_requirements",
+            AsyncMock(return_value=SimpleNamespace(status="ok")),
+        )
+        monkeypatch.setattr(print_pass, "effective_slots", lambda requirements, policy: [{"slot_id": 1}])
+        return printer, item, asked
+
+    async def _pass(self, dispatcher, printer):
+        one, two = _patch_printer_manager({printer.id})
+        with one, two:
+            await dispatcher.check_queue()
+
+    async def _reason(self, db_session, item_id) -> str:
+        row = await db_session.scalar(
+            select(PrintQueueItem).where(PrintQueueItem.id == item_id).execution_options(populate_existing=True)
+        )
+        assert row.waiting_reason_code == "filament_unavailable"
+        return row.waiting_reason
+
+    async def test_the_wait_names_its_printer_and_colour_whatever_the_setting(
+        self, db_session, printer_factory, dispatcher, monkeypatch, out_of_stock
+    ):
+        printer, item, asked = await self._row(db_session, printer_factory, monkeypatch, none_left=True)
+
+        await self._pass(dispatcher, printer)
+
+        reason = await self._reason(db_session, item.id)
+        assert reason.startswith("Bench A1 mini: ")
+        assert "PLA in Jade White" in reason and "none left" not in reason
+        asked.assert_not_awaited()  # the setting is off: the inventory is not asked
+        out_of_stock.assert_not_awaited()
+
+    async def test_none_left_is_said_and_sent_once_to_the_printers_providers(
+        self, db_session, printer_factory, dispatcher, monkeypatch, out_of_stock
+    ):
+        printer, item, _asked = await self._row(db_session, printer_factory, monkeypatch, none_left=True)
+        await _setting_on(db_session)
+
+        await self._pass(dispatcher, printer)
+        await self._pass(dispatcher, printer)
+
+        assert "PLA in Jade White – none left in inventory" in await self._reason(db_session, item.id)
+        assert out_of_stock.await_count == 1
+        kwargs = out_of_stock.await_args.kwargs
+        assert (kwargs["printer_id"], kwargs["printer_name"]) == (printer.id, "Bench A1 mini")
+        assert kwargs["filament"] == "PLA in Jade White"
+
+    async def test_stock_left_sends_nothing(self, db_session, printer_factory, dispatcher, monkeypatch, out_of_stock):
+        printer, item, asked = await self._row(db_session, printer_factory, monkeypatch, none_left=False)
+        await _setting_on(db_session)
+
+        await self._pass(dispatcher, printer)
+
+        assert "none left" not in await self._reason(db_session, item.id)
+        asked.assert_awaited()
+        out_of_stock.assert_not_awaited()

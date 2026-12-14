@@ -455,6 +455,51 @@ class ColorByMaterialResult(BaseModel):
     color_name: str | None = None
 
 
+# ── Filament stock for AutoQueue's override (upstream #3590, G02 N16) ─────
+
+
+@router.get("/filament-stock")
+async def get_filament_stock(
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.QUEUE_CREATE, Permission.INVENTORY_READ),
+):
+    """The built-in inventory's stock per type + colour (+ variant where variants differ), for the filament
+    override of AutoQueue's dialog (G02 N16).
+
+    It is the inventory's stock, so the caller needs ``inventory:read`` beside ``queue:create``; no printer is
+    named, so no printer scope applies. ``enabled`` is the farm's ``filament_override_inventory``: the list
+    comes only with it on, and a person who may not read the settings learns it here. In Spoolman mode there is
+    no built-in stock: ``inventory_available`` is false and the list empty.
+    """
+    from backend.app.api.routes.settings import get_setting  # noqa: PLC0415
+    from backend.app.services import spoolman_source_changes  # noqa: PLC0415
+    from backend.app.services.inventory_stock import SETTING_KEY, inventory_stock  # noqa: PLC0415
+
+    enabled = ((await get_setting(db, SETTING_KEY)) or "").lower() == "true"
+    entries = await inventory_stock(db) if enabled else None
+    available = entries is not None if enabled else not await spoolman_source_changes.mode_on(db)
+    return {
+        "enabled": enabled,
+        "inventory_available": available,
+        "filaments": [
+            {
+                "type": e.type,
+                "color": e.color,
+                "tray_info_idx": e.tray_info_idx,
+                "subtype": e.subtype,
+                "color_name": e.color_name,
+                "rgba": e.rgba,
+                "extra_colors": e.extra_colors,
+                "effect_type": e.effect_type,
+                "spool_count": e.spool_count,
+                "remaining_grams": e.remaining_grams,
+                "unknown_weight_spools": e.unknown_weight_spools,
+            }
+            for e in entries or []
+        ],
+    }
+
+
 # ── Spool Catalog CRUD ─────────────────────────────────────────────────────
 
 

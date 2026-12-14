@@ -189,6 +189,7 @@ export function AddTelegramChatModal({ chat, providerId, onClose }: AddTelegramC
     queue_job_added: 'notifications.jobAdded',
     queue_job_started: 'notifications.jobStarted',
     queue_job_waiting: 'notifications.jobWaiting',
+    filament_out_of_stock: 'notifications.filamentOutOfStock',
     queue_job_skipped: 'notifications.jobSkipped',
     queue_job_failed: 'notifications.jobFailed',
     queue_completed: 'notifications.queueComplete',
