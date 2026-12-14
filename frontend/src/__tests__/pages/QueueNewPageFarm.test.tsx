@@ -10,6 +10,7 @@ import { render, findAllByHint, findByHint, getByHint, queryByHint } from '../ut
 import { server } from '../mocks/server';
 import { QueueNewPage } from '../../pages/QueueNewPage';
 import { ApiError, api } from '../../api/client';
+import { getColorName } from '../../utils/colors';
 import type { AutoQueueItem, LibraryFileListItem, LibraryGroupingMetadata, OrderCandidate } from '../../api/client';
 
 const queue = (id: number, name: string) => ({
@@ -315,6 +316,26 @@ describe('adding to the AutoQueue from the library: the order a routed print is 
     await user.click(screen.getByRole('button', { name: /^add to queue$/i }));
     expect(await screen.findByText('Nothing was added to the queue. The queue is already saving other files – try again in a moment.'))
       .toBeInTheDocument();
+  });
+});
+
+describe('a printer job’s filaments', () => {
+  // upstream #3742: the row says what to load – each filament as its material and its colour by name.
+  it('name each filament as its material and its colour', async () => {
+    serve({ rows: { pending: [job(501, 1, 'lamp.3mf', {
+      filament_type: 'PLA, PETG', filament_color: '#FFFFFF,#FF0000',
+      filaments: [{ type: 'PLA', color: '#FFFFFF' }, { type: 'PETG', color: 'FF0000FF' }],
+    })] } });
+    render(<QueueNewPage />);
+    expect(await screen.findByText(`PLA · ${getColorName('#FFFFFF', 'PLA')}`)).toBeInTheDocument();
+    expect(screen.getByText(`PETG · ${getColorName('#FF0000', 'PETG')}`)).toBeInTheDocument();
+    expect(screen.queryByText('PLA, PETG')).toBeNull();
+  });
+
+  it('keep the file’s description when the plate’s filaments are not known', async () => {
+    serve({ rows: { pending: [job(502, 1, 'lamp.3mf', { filament_type: 'PLA', filament_color: '#FFFFFF', filaments: null })] } });
+    render(<QueueNewPage />);
+    expect(await screen.findByText('PLA')).toBeInTheDocument();
   });
 });
 

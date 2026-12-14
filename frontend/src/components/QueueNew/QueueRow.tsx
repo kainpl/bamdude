@@ -24,6 +24,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useQueueRowPicture } from '../../hooks/useQueueRowPicture';
 import { useAnchoredPosition } from '../../hooks/useAnchoredPosition';
 import { getBedTypeInfo } from '../../utils/bedType';
+import { getColorName } from '../../utils/colors';
 import { displayHex } from '../../utils/displayHex';
 import { formatDateTime, formatDuration, type TimeFormat } from '../../utils/date';
 import { batchName, clockTime, rowName } from './format';
@@ -239,6 +240,12 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
   const bed = getBedTypeInfo(item.bed_type);
   // Every colour the row's plate prints with: the server lists them comma-separated.
   const colors = [...new Set((item.filament_color ?? '').split(',').map((part) => displayHex(part.trim())).filter(Boolean))];
+  // Material and colour name together, «PLA · Bone White», so the row says what to load (#3742).
+  const filaments = (item.filaments ?? []).map((filament) => {
+    const hex = displayHex(filament.color);
+    const type = (filament.type ?? '').trim();
+    return { hex, label: [type, hex ? getColorName(hex, type) : ''].filter(Boolean).join(' · ') };
+  }).filter((filament) => filament.label);
   const scheduled = item.scheduled_time ? Date.parse(item.scheduled_time) : NaN;
   const pill: 'queued' | 'held' = row.held || row.blocked ? 'held' : 'queued';
 
@@ -289,7 +296,15 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
           {(item.filament_used_grams ?? 0) > 0 && (
             <Meta icon={<Weight className="h-3 w-3" />}>{t('queueNew.grams', { grams: Math.round(item.filament_used_grams ?? 0) })}</Meta>
           )}
-          {(item.filament_type || colors.length > 0) && (
+          {filaments.map(({ hex, label }) => (
+            <Meta key={`${hex}|${label}`} icon={hex ? (
+              <span className="h-2.5 w-2.5 rounded-full border border-bambu-gray/60" style={{ backgroundColor: hex }}
+                data-hint={hex} />
+            ) : undefined}>
+              {label}
+            </Meta>
+          ))}
+          {filaments.length === 0 && (item.filament_type || colors.length > 0) && (
             <Meta icon={colors.length > 0 ? (
               <span className="inline-flex items-center gap-0.5">
                 {colors.map((color) => (

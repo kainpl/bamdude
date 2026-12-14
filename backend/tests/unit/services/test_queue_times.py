@@ -430,3 +430,25 @@ def test_a_rotted_member_is_no_picture_and_not_an_exception(tmp_path):
 
     # No plate named, so the reader has to read slice_info to resolve one.
     assert queue_times.plate_picture_for_row(plate_id=None, descriptor=a_descriptor(rotted)) is None
+
+
+def test_the_filament_pairs_keep_each_material_with_its_colour():
+    # upstream #3742: «PLA · Bone White». The badge lists types and colours apart, each
+    # once, so the pairs are their own reading of the same filaments: positive usage only,
+    # in order, a pair once, and a filament with neither half is no pair.
+    filaments = [
+        {"type": "PLA", "color": "#FFFFFF", "used_g": 3.0},
+        {"type": "PETG", "color": "#FFFFFF", "used_grams": 2},
+        {"type": "PLA", "color": "#000000", "used_g": 0},
+        {"type": "PLA", "color": "#FFFFFF", "used_g": 1.0},
+        {"type": " ", "color": "", "used_g": 1.0},
+        {"type": "PLA", "color": None, "used_g": 1.0},
+    ]
+    assert queue_times.filament_badge(filaments) == ("PLA, PETG", "#FFFFFF")
+    assert queue_times.filament_pairs(filaments) == [
+        {"type": "PLA", "color": "#FFFFFF"},
+        {"type": "PETG", "color": "#FFFFFF"},
+        {"type": "PLA", "color": None},
+    ]
+    assert queue_times.filament_pairs([{"type": "PLA", "color": "#FFFFFF", "used_g": 0}]) is None
+    assert queue_times.filament_pairs(None) is None

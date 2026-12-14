@@ -391,3 +391,24 @@ def filament_badge(filaments: list[dict] | None) -> tuple[str | None, str | None
     if not types and not colors:
         return None
     return ", ".join(types) or None, ",".join(colors) or None
+
+
+def filament_pairs(filaments: list[dict] | None) -> list[dict] | None:
+    """Each filament a plate uses as its material and colour together (upstream #3742).
+
+    The badge above lists types and colours apart, each once, so «PLA · Bone White»
+    cannot be read back off it. Same filter and order as the badge: positive usage,
+    as listed; a pair is listed once. ``None`` when the plate names none in use.
+    """
+    pairs: list[dict] = []
+    for filament in filaments or ():
+        grams = filament.get("used_g", filament.get("used_grams"))
+        if type(grams) not in (int, float) or not grams > 0:
+            continue
+        pair = {
+            "type": str(filament.get("type") or "").strip() or None,
+            "color": str(filament.get("color") or "").strip() or None,
+        }
+        if (pair["type"] or pair["color"]) and pair not in pairs:
+            pairs.append(pair)
+    return pairs or None

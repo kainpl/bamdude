@@ -316,6 +316,9 @@ class PrintQueueItemResponse(BaseModel):
     filament_used_grams: float | None = None
     filament_type: str | None = None
     filament_color: str | None = None
+    # Each filament the row's plate uses, its material and colour together, so the card can say
+    # «PLA · Bone White» (upstream #3742); the two lines above list them apart. None when unknown.
+    filaments: list[dict] | None = None
     layer_height: float | None = None
     nozzle_diameter: float | None = None
     sliced_for_model: str | None = None

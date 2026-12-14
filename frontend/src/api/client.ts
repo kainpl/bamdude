@@ -8125,6 +8125,8 @@ export interface PrintQueueItem {
   filament_used_grams?: number | null;
   filament_type?: string | null;
   filament_color?: string | null;
+  /** Each filament the row's plate uses, material and colour together (#3742); null when unknown. */
+  filaments?: { type: string | null; color: string | null }[] | null;
   sliced_for_model?: string | null;
   bed_type?: string | null; // Build plate type for this item/plate (#1281)
   created_by_id?: number | null;
