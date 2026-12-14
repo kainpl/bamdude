@@ -18,6 +18,9 @@ export interface CatalogDisplayColor {
   // to a flat solid swatch.
   extra_colors?: string | null;
   effect_type?: string | null;
+  // Catalog hex incl. alpha (RRGGBBAA) for ordering: `hex` has the alpha
+  // stripped, which would hide a Clear entry from the colour sort (upstream #3633).
+  sortHex?: string;
 }
 
 // Form data structure
@@ -240,6 +243,11 @@ export interface AdditionalSectionProps extends SectionProps {
   weightLocked?: boolean;
   unlockWeight?: boolean;
   onUnlockWeightChange?: (unlock: boolean) => void;
+  // Chosen brand: empty spools named after it are listed first (upstream #3619).
+  brand?: string;
+  // Colour catalog: tells which product lines / manufacturer the brand goes by,
+  // so spool names of those are suggested too. Without it only the brand matches.
+  catalogColors?: ColorSectionProps['catalogColors'];
 }
 
 // PA Profile section props

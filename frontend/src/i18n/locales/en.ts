@@ -12129,6 +12129,14 @@ export default {
     commonColors: 'Common colors',
     showLess: 'Show less',
     showAll: 'Show all',
+    catalogColors: {
+      showAll: 'Show all colors',
+      showMatching: 'Show matching only',
+      allBrand: 'All {{brand}} colors',
+      sortBy: 'Sort catalog colors',
+      sortByName: 'Sort by name',
+      sortByColor: 'Sort by color',
+    },
     noColorsFound: 'No colors match your search',
     noResults: 'No matches found',
     // PA Profiles

@@ -2,7 +2,8 @@ import { api } from '../../api/client';
 import type { SlicerSetting, LocalPreset, BuiltinFilament } from '../../api/client';
 import { installedNozzleDiameters } from '../../utils/amsHelpers';
 import type { CalibrationProfile, ColorPreset, FilamentOption, NozzleTemps } from './types';
-import { KNOWN_VARIANTS, DEFAULT_BRANDS, RECENT_COLORS_KEY, MAX_RECENT_COLORS } from './constants';
+import type { CatalogColorOrder } from './catalogColors';
+import { KNOWN_VARIANTS, DEFAULT_BRANDS, RECENT_COLORS_KEY, CATALOG_COLOR_ORDER_KEY, MAX_RECENT_COLORS } from './constants';
 
 /**
  * Fetch a printer's K-profiles across every nozzle it actually has installed
@@ -402,6 +403,53 @@ export function loadRecentColors(): ColorPreset[] {
     // Ignore errors
   }
   return [];
+}
+
+// Catalog colour order (upstream #3633): anything but 'color' means 'name'.
+export function loadCatalogColorOrder(): CatalogColorOrder {
+  try {
+    return localStorage.getItem(CATALOG_COLOR_ORDER_KEY) === 'color' ? 'color' : 'name';
+  } catch {
+    return 'name';
+  }
+}
+
+export function saveCatalogColorOrder(order: CatalogColorOrder): void {
+  try {
+    localStorage.setItem(CATALOG_COLOR_ORDER_KEY, order);
+  } catch {
+    // Storage unavailable: the order is kept for this form only.
+  }
+}
+
+// Split a dropdown's options into the ones the catalog pairs with the other
+// field's current value and everything else (upstream #1905, #3619). Suggestions
+// are only a sort order — nothing is ever hidden. `key` lets non-string options
+// be matched by a text key.
+export function splitSuggested<T = string>(
+  options: T[],
+  suggested: string[],
+  key: (option: T) => string = (o) => String(o),
+): { top: T[]; rest: T[] } {
+  if (suggested.length === 0) return { top: [], rest: options };
+  const keys = new Set(suggested.map(s => s.toLowerCase()));
+  return {
+    top: options.filter(o => keys.has(key(o).toLowerCase())),
+    rest: options.filter(o => !keys.has(key(o).toLowerCase())),
+  };
+}
+
+// Catalog entries whose name starts with the brand, or one of its aliases (see
+// catalogColors.brandAliases), as a whole word: brand "Polymaker" →
+// "PolyMaker - Cardboard" and "PolyTerra PLA - Cardboard", brand "PolyTerra" →
+// both as well (upstream #3619). Returns the matching names (case-insensitive).
+export function brandSuggestedNames(names: string[], brand: string, aliases: string[] = []): string[] {
+  const prefixes = [brand, ...aliases].map(p => p.trim().toLowerCase()).filter(Boolean);
+  if (!brand.trim()) return [];
+  return names.filter(n => {
+    const l = n.trim().toLowerCase();
+    return prefixes.some(b => l.startsWith(b) && (l.length === b.length || !/[a-z0-9]/.test(l[b.length])));
+  });
 }
 
 // Nozzle temperature range (upstream #3769) ------------------------------------

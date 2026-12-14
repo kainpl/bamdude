@@ -12449,6 +12449,14 @@ export default {
     commonColors: 'Поширені кольори',
     showLess: 'Показати менше',
     showAll: 'Показати все',
+    catalogColors: {
+      showAll: 'Показати всі кольори',
+      showMatching: 'Лише відповідні',
+      allBrand: 'Усі кольори {{brand}}',
+      sortBy: 'Порядок кольорів каталогу',
+      sortByName: 'За назвою',
+      sortByColor: 'За кольором',
+    },
     noColorsFound: 'Немає кольорів, що відповідають пошуку',
     noResults: 'Збігів не знайдено',
     // PA Profiles

@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { FilamentSectionProps } from './types';
 import { KNOWN_VARIANTS } from './constants';
+import { GroupHeading } from './GroupHeading';
 
 /** Emit a "Suggested" / "All" heading when the ranked list crosses from the
  * catalog-paired entries to the rest. The two groups are a hint about which
@@ -17,11 +18,7 @@ function groupHeading(
   if (!isFirstOfGroup) return null;
   // A single ungrouped run needs no heading at all.
   if (entries.every((e) => e.suggested === entries[0].suggested)) return null;
-  return (
-    <div className="px-3 pt-2 pb-1 text-[11px] uppercase tracking-wide text-bambu-gray/70">
-      {entries[index].suggested ? t('inventory.suggested', 'Suggested') : t('inventory.allOptions', 'All')}
-    </div>
-  );
+  return <GroupHeading label={entries[index].suggested ? t('inventory.suggested', 'Suggested') : t('inventory.allOptions', 'All')} />;
 }
 
 /** Rank the entries the catalog knows to pair with the other field's value

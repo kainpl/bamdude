@@ -1190,6 +1190,8 @@ export function SpoolFormModal({
                 formData={formData}
                 updateField={updateField}
                 spoolCatalog={spoolCatalog}
+                brand={formData.brand}
+                catalogColors={colorCatalog}
                 currencySymbol={currencySymbol}
                 quickAdd={quickAdd}
                 categories={knownCategories}
