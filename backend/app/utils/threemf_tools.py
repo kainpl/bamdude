@@ -1196,7 +1196,10 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
 
     Returns:
         List of filament usage dictionaries:
-        [{"slot_id": 1, "used_g": 50.5, "type": "PLA", "color": "#FF0000", "slicer_used": True}, ...]
+        [{"slot_id": 1, "used_g": 50.5, "type": "PLA", "color": "#FF0000", "tray_info_idx": "GFA00",
+          "slicer_used": True}, ...]
+        ``tray_info_idx`` is the slot's preset id — what ``usage_attribution.filament_of_slicer``
+        reads as the slot's material (G03 §H0).
         ``slicer_used`` is ``slice_filament_is_used``: a support filament weighed at
         0.00 g that the G-code still switches to is marked used (upstream #3939).
     """
@@ -1234,6 +1237,7 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                                             "used_g": used_amount,
                                             "type": f.get("type", ""),
                                             "color": f.get("color", ""),
+                                            "tray_info_idx": f.get("tray_info_idx", ""),
                                             "slicer_used": slice_filament_is_used(f, used_amount),
                                         }
                                     )
@@ -1254,6 +1258,7 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                                     "used_g": used_amount,
                                     "type": f.get("type", ""),
                                     "color": f.get("color", ""),
+                                    "tray_info_idx": f.get("tray_info_idx", ""),
                                     "slicer_used": slice_filament_is_used(f, used_amount),
                                 }
                             )

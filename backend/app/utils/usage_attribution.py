@@ -617,3 +617,143 @@ def empty_at_start(snapshot: dict | None, tray: int | None) -> bool:
     """True only when the slot's own presence bit said "no reel" at the start; anything else is unknown."""
     entry = snapshot_tray(snapshot, tray)
     return entry is not None and entry.get("present") is False
+
+
+# ── The same filament (G03 §H0) ──────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class FilamentFacts:
+    """What is known of the filament a tray held: its preset id, its declared material and its
+    colour stops (``RRGGBB``, alpha dropped). ``colors`` None is a colour nobody may compare —
+    the slicer's own colour is never set against a reel's (r5 N-L3)."""
+
+    idx: str | None
+    material: str | None
+    colors: tuple[str, ...] | None
+
+
+def _rgb_stops(values) -> tuple[str, ...] | None:
+    stops = []
+    for value in values or ():
+        text = str(value or "").strip().lstrip("#").upper()
+        if len(text) < 6 or any(ch not in "0123456789ABCDEF" for ch in text[:6]):
+            return None
+        stops.append(text[:6])
+    return tuple(stops) or None
+
+
+def _facts(idx, material, colors) -> FilamentFacts | None:
+    idx = str(idx or "").strip() or None
+    material = str(material or "").strip() or None
+    if idx is None and material is None:
+        return None
+    return FilamentFacts(idx, material, colors)
+
+
+def filament_of_snapshot(entry: dict | None) -> FilamentFacts | None:
+    """The filament a tray declared at the start (the H8 snapshot); None when it declared none."""
+    if not isinstance(entry, dict) or not str(entry.get("type") or "").strip():
+        return None
+    cols = entry.get("cols")
+    stops = _rgb_stops(cols if isinstance(cols, list) and len(cols) > 1 else [entry.get("color")])
+    return _facts(entry.get("idx"), entry.get("type"), stops)
+
+
+def filament_of_slicer(slot: dict | None) -> FilamentFacts | None:
+    """The slicer's filament of a slot — its material only: a project's colour is often not the
+    colour a third-party reel declares, so it is never compared (r5 N-L3)."""
+    if not isinstance(slot, dict):
+        return None
+    return _facts(slot.get("tray_info_idx") or slot.get("filament_id"), slot.get("type"), None)
+
+
+def filament_of_reel(*, idx, material, rgba=None, extra_colors=None) -> FilamentFacts | None:
+    """A reel's own filament (an inventory spool, a Spoolman spool): ``extra_colors`` is the
+    comma-separated stops of a multicolour reel, else ``rgba`` is its one colour."""
+    stops = [part for part in str(extra_colors or "").split(",") if part.strip()]
+    return _facts(idx, material, _rgb_stops(stops if len(stops) > 1 else [rgba]) if (stops or rgba) else None)
+
+
+def _catalog_family(idx: str | None):
+    if not idx:
+        return None
+    from backend.app.utils.filament_catalog import get_family
+
+    return get_family(idx)
+
+
+def _base_material(facts: FilamentFacts) -> str | None:
+    """The base material, support-aware: Bambu's Support For PLA is PLA-S, never PLA."""
+    from backend.app.utils.filament_types import canonical_filament_type, routing_filament_type
+
+    family = _catalog_family(facts.idx)
+    raw = (family.filament_type if family is not None and family.filament_type else facts.material) or ""
+    return canonical_filament_type(routing_filament_type(raw.strip(), facts.idx).strip()) or None
+
+
+def _is_generic(idx: str | None) -> bool | None:
+    family = _catalog_family(idx)
+    return None if family is None else (family.vendor or "").strip().lower() == "generic"
+
+
+def _same_material(a: FilamentFacts, b: FilamentFacts) -> bool | None:
+    if a.idx and b.idx and a.idx == b.idx:
+        return True
+    base_a, base_b = _base_material(a), _base_material(b)
+    if base_a and base_b and base_a != base_b:
+        return False  # another material, whatever the presets say
+    if a.idx and b.idx:
+        generic_a, generic_b = _is_generic(a.idx), _is_generic(b.idx)
+        if generic_a or generic_b:
+            return True if base_a and base_b else None  # a Generic profile: the base decides
+        if generic_a is False and generic_b is False:
+            return False  # two named presets, not the same
+    return None
+
+
+def same_filament(a: FilamentFacts | None, b: FilamentFacts | None) -> bool | None:
+    """Do two trays hold the same filament (G03 §H0): True, False or None (unknown).
+
+    The same preset id, or — a Generic profile on either side — the same base material
+    (``filament_catalog`` family type); and the same colour stops when both colours are known
+    (alpha aside; a multicolour reel compares its stops). A colour on one side only is no veto.
+    """
+    if a is None or b is None:
+        return None
+    material = _same_material(a, b)
+    if material is False:
+        return False
+    if a.colors is not None and b.colors is not None and a.colors != b.colors:
+        return False
+    return material
+
+
+def trays_hold_same_filament(
+    a: int,
+    b: int,
+    *,
+    snapshot: dict | None,
+    slicer: dict[int, dict] | None = None,
+    reels: dict[int, FilamentFacts | None] | None = None,
+) -> bool | None:
+    """``same_filament`` of trays ``a`` and ``b``, like with like (G03 §H0).
+
+    Declared with declared when the start snapshot knows both. A mapped tray whose snapshot is
+    silent (an empty reel reports nothing, #3840) is its slot's slicer filament, material only
+    (``slicer``: the start mapping's tray → its ``filament_usage`` entry) — the firmware backs up
+    only the same filament, so the material deciding is the firmware's own reason (r6 R5-I3).
+    Otherwise the reels the journal froze for both (``reels``). Otherwise unknown. Never the
+    live state: the booking may come late, and trays change meanwhile (F15).
+    """
+    declared_a = filament_of_snapshot(snapshot_tray(snapshot, a))
+    declared_b = filament_of_snapshot(snapshot_tray(snapshot, b))
+    if declared_a is not None and declared_b is not None:
+        return same_filament(declared_a, declared_b)
+    slicer = slicer or {}
+    if declared_a is None and declared_b is not None and a in slicer:
+        return same_filament(filament_of_slicer(slicer[a]), declared_b)
+    if declared_b is None and declared_a is not None and b in slicer:
+        return same_filament(declared_a, filament_of_slicer(slicer[b]))
+    reels = reels or {}
+    return same_filament(reels.get(a), reels.get(b))
