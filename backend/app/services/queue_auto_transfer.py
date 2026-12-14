@@ -65,6 +65,7 @@ _CARRY = (
     "auto_off_after",
     "require_previous_success",
     "batch_id",
+    "label",
     "auto_eject",
     "auto_eject_settings",
     "nozzle_mapping",

@@ -92,6 +92,7 @@ def copy_fields(src: AutoQueueItem, position: int) -> AutoQueueItem:
         manual_start=src.manual_start,
         auto_off_after=src.auto_off_after,
         require_previous_success=src.require_previous_success,
+        label=src.label,
         print_time_seconds=src.print_time_seconds,
         batch_id=src.batch_id,
         position=position,

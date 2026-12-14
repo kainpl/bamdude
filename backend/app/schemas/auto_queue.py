@@ -19,7 +19,7 @@ from backend.app.schemas.calibration_mode import CalibrationMode
 from backend.app.schemas.filament_routing import FilamentOverride
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 from backend.app.schemas.order_auto_eject import AutoEjectSelection, AutoEjectSettings
-from backend.app.schemas.print_queue import serialize_utc_datetime
+from backend.app.schemas.print_queue import QueueLabel, serialize_utc_datetime
 from backend.app.schemas.printer_location import PrinterLocationOut, reject_legacy_key
 from backend.app.schemas.timelapse import TimelapseStorage
 from backend.app.services.queue_source_descriptor import SourceStorageState
@@ -76,6 +76,7 @@ class AutoQueueItemCreate(AutoEjectSelection):
     manual_start: bool = False
     auto_off_after: bool = False
     require_previous_success: bool = False
+    label: QueueLabel = None
 
     # Batch: create N copies sharing a batch_id (1..999), like print_queue
     quantity: int = Field(default=1, ge=1, le=999)
@@ -130,6 +131,7 @@ class AutoQueueItemUpdate(IgnoresNullForRequiredColumns):
     manual_start: bool | None = None
     auto_off_after: bool | None = None
     require_previous_success: bool | None = None
+    label: QueueLabel = None  # null or blank clears it
     bed_levelling: CalibrationMode | None = None
     flow_cali: CalibrationMode | None = None
     layer_inspect: bool | None = None
@@ -178,6 +180,7 @@ class AutoQueueItemResponse(BaseModel):
     manual_start: bool
     auto_off_after: bool
     require_previous_success: bool
+    label: str | None = None
 
     bed_levelling: CalibrationMode
     flow_cali: CalibrationMode

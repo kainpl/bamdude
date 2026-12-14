@@ -230,6 +230,10 @@ class PrintQueueItem(Base):
     # Nullable: single-copy adds (quantity=1) leave this unset.
     batch_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
+    # The person's own label, such as an order number (m308, upstream #3847): every copy of the job keeps
+    # it, and the print it starts takes it as its note (job_lineage.stamp_execution).
+    label: Mapped[str | None] = mapped_column(String(100), nullable=True)
+
     # Tracking
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # The deferral proof (m253): the start token of the attempt a no-effect deferral sent back to pending,

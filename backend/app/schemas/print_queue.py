@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, PlainSerializer, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, PlainSerializer, model_validator
 
 from backend.app.schemas.calibration_mode import CalibrationMode
 from backend.app.schemas.filament_routing import FilamentRoutingChoices
@@ -27,6 +27,16 @@ def serialize_utc_datetime(dt: datetime | None) -> str | None:
 
 
 UTCDatetime = Annotated[datetime | None, PlainSerializer(serialize_utc_datetime)]
+
+
+def _blank_label_is_none(value: object) -> object:
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+# A job's own label, such as an order number (m308, upstream #3847): trimmed, blank clears it, at most 100.
+QueueLabel = Annotated[Annotated[str, Field(max_length=100)] | None, BeforeValidator(_blank_label_is_none)]
 
 
 class PrintQueueBulkRetry(BaseModel):
@@ -59,6 +69,7 @@ class PrintQueueItemCreate(FilamentRoutingChoices, AutoEjectSelection):
     scheduled_time: datetime | None = None  # None = ASAP
     auto_off_after: bool = False
     manual_start: bool = False
+    label: QueueLabel = None
     # Refuse to dispatch while the last finished print on this printer is a
     # failure (m116). Off by default — a gate nobody asked for is a stalled farm.
     require_previous_success: bool = False
@@ -152,6 +163,7 @@ class PrintQueueItemUpdate(IgnoresNullForRequiredColumns, FilamentRoutingChoices
     scheduled_time: datetime | None = None
     auto_off_after: bool | None = None
     manual_start: bool | None = None
+    label: QueueLabel = None  # null or blank clears it
     require_previous_success: bool | None = None
     ams_mapping: list[int] | None = None
     plate_id: int | None = Field(default=None, ge=0)
@@ -239,6 +251,7 @@ class PrintQueueItemResponse(BaseModel):
     scheduled_time: UTCDatetime
     auto_off_after: bool
     manual_start: bool
+    label: str | None = None
     require_previous_success: bool = False
     ams_mapping: list[int] | None = None
     plate_id: int | None = Field(default=None, ge=0)
@@ -434,6 +447,7 @@ class PrintQueueBulkUpdate(IgnoresNullForRequiredColumns, FilamentRoutingChoices
     scheduled_time: datetime | None = None
     auto_off_after: bool | None = None
     manual_start: bool | None = None
+    label: QueueLabel = None  # sent null or blank, it clears every row's
     require_previous_success: bool | None = None
     # Print options — tri-state calibration (off/auto/on) or legacy bool.
     bed_levelling: CalibrationMode | None = None

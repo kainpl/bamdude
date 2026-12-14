@@ -9,6 +9,8 @@ type Act<V> = { mutate: (variables: V) => void };
 type Order = { id: number; position: number }[];
 /** One selected job to copy: its own queue's Clone, with or without its order. */
 export type CloneEntry = { kind: 'printer' | 'auto'; id: number; keepOrder: boolean };
+/** The selection's Label: one text for every selected job, or `null` to clear it. */
+export type LabelChange = { printerIds: number[]; autoIds: number[]; label: string | null };
 
 /** The page's commands. */
 export interface QueueActions {
@@ -35,6 +37,8 @@ export interface QueueActions {
   stopPrint: Act<number>;
   /** The selection's Clone: each job copied into its own queue, one toast for all. */
   cloneSelected: Act<CloneEntry[]>;
+  /** The selection's Label; `onSuccess` runs once every request has answered. */
+  labelSelected: { mutate: (variables: LabelChange, options?: { onSuccess?: () => void }) => void };
   autoCancel: Act<number>;
   autoClone: Act<{ id: number; keepOrder: boolean }>;
   autoAssign: Act<AutoQueueItem>;
@@ -140,6 +144,36 @@ export function useQueueActions(): QueueActions {
     },
     onError: fail,
   });
+  // The printer rows in one bulk edit (only waiting ones change), the AutoQueue's one by one.
+  const labelSelected = useMutation({
+    mutationFn: async ({ printerIds, autoIds, label }: LabelChange) => {
+      let labelled = 0;
+      let reason: string | null = null;
+      if (printerIds.length > 0) {
+        try {
+          labelled += (await api.bulkUpdateQueue({ item_ids: printerIds, label })).updated_count;
+        } catch (err) {
+          reason = err instanceof Error ? err.message : String(err);
+        }
+      }
+      for (const id of autoIds) {
+        try {
+          await api.updateAutoQueueItem(id, { label });
+          labelled += 1;
+        } catch (err) {
+          reason ??= err instanceof Error ? err.message : String(err);
+        }
+      }
+      return { labelled, total: printerIds.length + autoIds.length, reason };
+    },
+    onSuccess: ({ labelled, total, reason }) => {
+      refreshQueues();
+      refreshAuto();
+      if (labelled === total) showToast(t('queueNew.selection.labelled', { count: labelled }), 'success');
+      else showToast(t('queueNew.selection.labelledSome', { labelled, total, reason: reason ?? t('queueNew.selection.labelWaitingOnly') }), 'error');
+    },
+    onError: fail,
+  });
   const reorderPrinter = useMutation({
     mutationFn: (entries: { id: number; position: number }[]) => api.reorderQueue(entries),
     onSuccess: refreshQueues,
@@ -235,11 +269,11 @@ export function useQueueActions(): QueueActions {
   });
 
   const busy = [start, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch,
-    ungroup, group, cloneSelected, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoClone, autoAssign, autoRebalance,
+    ungroup, group, cloneSelected, labelSelected, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoClone, autoAssign, autoRebalance,
     reorderAuto].some((m) => m.isPending);
 
   return {
     start, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch, ungroup, group,
-    cloneSelected, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoClone, autoAssign, autoRebalance, reorderAuto, busy,
+    cloneSelected, labelSelected, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoClone, autoAssign, autoRebalance, reorderAuto, busy,
   };
 }

@@ -8058,6 +8058,8 @@ export interface PrintQueueItem {
   auto_off_after: boolean;
   manual_start: boolean;
   require_previous_success: boolean;
+  /** The person's own label, such as an order number (m308). */
+  label?: string | null;
   ams_mapping: number[] | null;
   /** Which rack position each filament group prints from, on a nozzle-rack
    *  machine (upstream #1784): `{ [group_id]: 1-based position }`. Re-checked
@@ -8412,6 +8414,8 @@ export interface PrintQueueItemCreate {
   auto_off_after?: boolean;
   manual_start?: boolean;
   require_previous_success?: boolean;
+  /** Blank = none. */
+  label?: string | null;
   ams_mapping?: number[] | null;
   /** Which rack position each filament group prints from, on a nozzle-rack
    *  machine (upstream #1784): `{ [group_id]: 1-based position }`. Re-checked
@@ -8466,6 +8470,8 @@ export interface PrintQueueItemUpdate {
   auto_off_after?: boolean;
   manual_start?: boolean;
   require_previous_success?: boolean;
+  /** Sent empty or null, it clears the label. */
+  label?: string | null;
   ams_mapping?: number[];
   /** Which rack position each filament group prints from, on a nozzle-rack
    *  machine (upstream #1784): `{ [group_id]: 1-based position }`. Re-checked
@@ -8566,6 +8572,8 @@ export interface PrintQueueBulkUpdate {
   auto_off_after?: boolean;
   manual_start?: boolean;
   require_previous_success?: boolean;
+  /** Sent empty or null, it clears every row's label. */
+  label?: string | null;
   // Print options — tri-state calibration (off/auto/on)
   bed_levelling?: CalibrationMode;
   flow_cali?: CalibrationMode;
@@ -8724,6 +8732,8 @@ export interface AutoQueueItem {
   manual_start: boolean;
   auto_off_after: boolean;
   require_previous_success: boolean;
+  /** The person's own label, such as an order number (m308). */
+  label?: string | null;
   bed_levelling: CalibrationMode;
   flow_cali: CalibrationMode;
   layer_inspect: boolean;
@@ -8812,6 +8822,8 @@ export interface AutoQueueItemCreate {
   manual_start?: boolean;
   auto_off_after?: boolean;
   require_previous_success?: boolean;
+  /** Blank = none. */
+  label?: string | null;
   quantity?: number;
 }
 
@@ -8828,6 +8840,8 @@ export interface AutoQueueItemUpdate {
   manual_start?: boolean | null;
   auto_off_after?: boolean | null;
   require_previous_success?: boolean | null;
+  /** Sent empty or null, it clears the label. */
+  label?: string | null;
   bed_levelling?: CalibrationMode | null;
   flow_cali?: CalibrationMode | null;
   layer_inspect?: boolean | null;

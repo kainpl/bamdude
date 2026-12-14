@@ -11,6 +11,7 @@ import { QueuedImg } from '../QueuedImg';
 import { ThumbnailHoverPreview } from '../ThumbnailHoverPreview';
 import { BatchTag } from './QueueRow';
 import { batchName, clockTime, rowName } from './format';
+import { JobLabel } from './JobLabel';
 import { FAILED_ACCENT, type FailedEntry, type FailedGroup, type FailedRow, type IssueStatus } from './model';
 import type { QueueActions } from './useQueueActions';
 import { PrinterLaneLink } from './PrinterLaneLink';
@@ -132,6 +133,7 @@ export function FailedQueueRow({ row, actions, timeFormat, showLane, nested = fa
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold text-white" data-hint={rowName(item)}>{rowName(item)}</span>
+          <JobLabel label={item.label} />
           {shownTag && <BatchTag label={shownTag} color={tone.accent} />}
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-bambu-gray">

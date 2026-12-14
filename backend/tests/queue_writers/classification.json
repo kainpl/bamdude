@@ -2472,5 +2472,15 @@
   "owner": "-",
   "r3": "n/a",
   "rule": "a spool CSV import row, not a queue row (candidate)"
+ },
+ "backend/app/services/assembly/job.py::_prepare_rows": {
+  "candidates": {
+   "orm-attr:AutoQueueItem|PrintQueueItem[label]@row": "other: an assembly printer row"
+  },
+  "class": "n/a",
+  "lock": "n/a",
+  "owner": "-",
+  "r3": "n/a",
+  "rule": "an assembly printer row, not a queue row (candidate)"
  }
 }

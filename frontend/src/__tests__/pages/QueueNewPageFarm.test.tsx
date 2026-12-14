@@ -646,3 +646,77 @@ describe('cloning jobs (#3441, #3440)', () => {
     expect(calls).toEqual(['/api/v1/queue/1/clone?scope=single']);
   });
 });
+
+describe('job labels (m308, upstream #3847)', () => {
+  let bulk: Record<string, unknown>[];
+  let autoEdits: { id: string; body: Record<string, unknown> }[];
+  beforeEach(() => {
+    bulk = [];
+    autoEdits = [];
+    server.use(
+      http.patch('/api/v1/queue/bulk', async ({ request }) => {
+        const body = (await request.json()) as { item_ids: number[] };
+        bulk.push(body);
+        return HttpResponse.json({ updated_count: body.item_ids.length, skipped_count: 0, message: '' });
+      }),
+      http.put('/api/v1/auto-queue/:id', async ({ request, params }) => {
+        autoEdits.push({ id: String(params.id), body: (await request.json()) as Record<string, unknown> });
+        return HttpResponse.json(routerRow({ id: Number(params.id) }));
+      }),
+    );
+  });
+
+  it('shows a job\'s label beside its name, and the job search finds the job by it', async () => {
+    serve({
+      queues: [queue(7, 'A1-07')],
+      rows: { pending: [job(1, 7, 'First.3mf', { label: 'Order #7652' }), job(2, 7, 'Second.3mf')] },
+      auto: [routerRow({ id: 5, label: 'Order #7652', library_file_name: 'Auto.3mf', project_id: null, project_line_id: null })],
+    });
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    await screen.findByText('Second.3mf');
+    expect(await screen.findAllByTestId('queue-item-label')).toHaveLength(2);
+    await user.click(screen.getByTestId('queue-search-mode-jobs'));
+    await user.type(screen.getByRole('textbox', { name: 'Search jobs by name or label…' }), '7652');
+    await waitFor(() => expect(screen.queryByText('Second.3mf')).not.toBeInTheDocument());
+    expect(screen.getByText('First.3mf')).toBeInTheDocument();
+    expect(screen.getByText('Auto.3mf')).toBeInTheDocument();
+  });
+
+  it('«Label» sets one label on the selected jobs: the printer rows in one edit, the AutoQueue\'s by its own', async () => {
+    serve({
+      queues: [queue(7, 'A1-07')],
+      rows: { pending: [job(1, 7, 'First.3mf'), job(2, 7, 'Second.3mf')] },
+      auto: [routerRow({ id: 5, position: 3, project_id: null, project_line_id: null })],
+    });
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    await screen.findByText('Second.3mf');
+    for (const button of await findAllByHint('Select for grouping')) fireEvent.click(button);
+    fireEvent.click(await screen.findByTestId('queue-selection-label'));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByTestId('queue-label-set')).toBeDisabled();
+    await user.type(within(dialog).getByRole('textbox', { name: 'Label' }), '  Order #7652 ');
+    await user.click(within(dialog).getByTestId('queue-label-set'));
+    expect(await screen.findByText('Labels changed: 3')).toBeInTheDocument();
+    expect(bulk).toEqual([{ item_ids: [1, 2], label: 'Order #7652' }]);
+    expect(autoEdits).toEqual([{ id: '5', body: { label: 'Order #7652' } }]);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('queue-selection-label')).not.toBeInTheDocument();
+  });
+
+  it('«Remove» clears the label, and a job that took none is counted out', async () => {
+    serve({ queues: [queue(7, 'A1-07')], rows: { pending: [job(1, 7, 'First.3mf', { label: 'Order #7652' }), job(2, 7, 'Second.3mf')] } });
+    server.use(http.patch('/api/v1/queue/bulk', async ({ request }) => {
+      bulk.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json({ updated_count: 1, skipped_count: 1, message: '' });
+    }));
+    render(<QueueNewPage />);
+    await screen.findByText('Second.3mf');
+    for (const button of await findAllByHint('Select for grouping')) fireEvent.click(button);
+    fireEvent.click(await screen.findByTestId('queue-selection-label'));
+    fireEvent.click(await screen.findByTestId('queue-label-clear'));
+    expect(await screen.findByText('Labels changed: 1 of 2 – only a waiting job takes a label')).toBeInTheDocument();
+    expect(bulk).toEqual([{ item_ids: [1, 2], label: null }]);
+  });
+});

@@ -22,9 +22,10 @@ def test_every_printer_queue_column_is_classified():
         "plate_id",
         "archive_id",
         "library_file_id",
-        # Queue order and grouping do not change print intent.
+        # Queue order, grouping and the person's own label (m308) do not change print intent.
         "position",
         "batch_id",
+        "label",
         # Lifecycle fields and diagnostics.
         "status",
         "started_at",

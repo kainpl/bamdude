@@ -366,6 +366,8 @@ export interface ScheduleOptions {
   autoOffAfter: boolean;
   /** Hold this job when the printer's last print failed (m116). */
   requirePreviousSuccess: boolean;
+  /** The person's own label, such as an order number (m308, upstream #3847); empty = none. */
+  label: string;
 }
 
 /**
@@ -378,6 +380,7 @@ export const DEFAULT_SCHEDULE_OPTIONS: ScheduleOptions = {
   autoOffAfter: false,
   // Off by default: a gate nobody asked for is a stalled farm.
   requirePreviousSuccess: false,
+  label: '',
 };
 
 /**

@@ -11,6 +11,7 @@ import { ThumbnailHoverPreview } from '../ThumbnailHoverPreview';
 import { UsageProjection } from '../UsageProjection';
 import { useQueueRowPicture } from '../../hooks/useQueueRowPicture';
 import { clockTime, rowName } from './format';
+import { JobLabel } from './JobLabel';
 import type { ActiveRow } from './model';
 import type { QueueActions } from './useQueueActions';
 import { PrinterLaneLink } from './PrinterLaneLink';
@@ -87,6 +88,7 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = f
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold text-white" data-hint={name}>{name}</span>
+          <JobLabel label={item.label} />
           {item.source && item.source !== 'bamdude_queue' && (
             <span className="shrink-0 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/20 dark:text-amber-400">
               {t(`queue.source.${item.source}`)}

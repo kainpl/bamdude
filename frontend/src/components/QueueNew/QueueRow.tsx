@@ -28,6 +28,7 @@ import { getColorName } from '../../utils/colors';
 import { displayHex } from '../../utils/displayHex';
 import { formatDateTime, formatDuration, type TimeFormat } from '../../utils/date';
 import { batchName, clockTime, rowName } from './format';
+import { JobLabel } from './JobLabel';
 import { keepsOrderOnCopy } from '../../utils/workshopRights';
 import { AutoEjectBadge } from '../AutoEjectBadge';
 import { AutoQueueReturnInfo } from '../AutoQueueReturnInfo';
@@ -275,6 +276,7 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold text-white" data-hint={rowName(item)}>{rowName(item)}</span>
           <FileLink item={item} />
+          <JobLabel label={item.label} />
           {batchTag && <BatchTag {...batchTag} />}
           <ModelCompatChip fileModel={item.sliced_for_model} targetModel={status?.effective_model || queue?.printer_model} />
           <OnPreviousVersionMark item={item} />
@@ -405,6 +407,7 @@ function AutoQueueRow({ row, actions, nested = false, accent, batchTag: groupTag
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold text-white" data-hint={rowName(item)}>{rowName(item)}</span>
           <FileLink item={item} />
+          <JobLabel label={item.label} />
           {batchTag && <BatchTag {...batchTag} />}
           <OnPreviousVersionMark item={item} />
         </div>

@@ -288,6 +288,7 @@ export function PrintModal({
         enqueuePosition: 'end',
         autoOffAfter: autoQueueItem.auto_off_after,
         requirePreviousSuccess: autoQueueItem.require_previous_success ?? false,
+        label: autoQueueItem.label ?? '',
       };
     }
     if (mode === 'edit-queue-item' && queueItem) {
@@ -313,6 +314,7 @@ export function PrintModal({
         // ?? false: a response cached from before this field existed would make
         // the checkbox uncontrolled for the rest of the modal's life.
         requirePreviousSuccess: queueItem.require_previous_success ?? false,
+        label: queueItem.label ?? '',
       };
     }
     // ⚠️ The one carry whose absence was silently DANGEROUS rather than merely
@@ -1847,6 +1849,7 @@ export function PrintModal({
           manual_start: scheduleOptions.scheduleType === 'manual',
           auto_off_after: scheduleOptions.autoOffAfter,
           require_previous_success: scheduleOptions.requirePreviousSuccess,
+          label: scheduleOptions.label,
         };
         if ((autoQueueBatchCount ?? 1) > 1 && autoQueueItem.batch_id) {
           await api.updateAutoQueueBatch(autoQueueItem.batch_id, payload);
@@ -1893,6 +1896,7 @@ export function PrintModal({
           manual_start: scheduleOptions.scheduleType === 'manual',
           auto_off_after: scheduleOptions.autoOffAfter,
           require_previous_success: scheduleOptions.requirePreviousSuccess,
+          label: scheduleOptions.label,
           quantity,
           // Auto-queue takes every plate in ONE request, so per-plate counts
           // have to travel as a map. (The per-printer tier gets one request per
@@ -2171,6 +2175,7 @@ export function PrintModal({
       auto_off_after: scheduleOptions.autoOffAfter,
       manual_start: scheduleOptions.scheduleType === 'manual',
       require_previous_success: scheduleOptions.requirePreviousSuccess,
+      label: scheduleOptions.label,
       ams_mapping: ((mode === 'edit-queue-item' && queueItem?.filament_routing?.mode === 'auto') || initialRouting?.mode === 'auto') &&
         Object.keys(manualMappings).length === 0 && Object.keys(manualMappingsByPlate).length === 0 &&
         !Object.values(perPrinterConfigs).some(config => !config.useDefault && !config.autoConfigured)
@@ -2315,6 +2320,7 @@ export function PrintModal({
               auto_off_after: scheduleOptions.autoOffAfter,
               manual_start: scheduleOptions.scheduleType === 'manual',
               require_previous_success: scheduleOptions.requirePreviousSuccess,
+              label: scheduleOptions.label,
               ams_mapping: mappingReviewed ? printerMapping : undefined,
               // null, not undefined: a pick that was cleared — or one made for
               // the printer this item is moving away from — means "assign them

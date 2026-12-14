@@ -5,7 +5,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Activity, Calendar, Copy, FileText, Group as GroupIcon, List, Printer, Snail, X } from 'lucide-react';
+import { Activity, Calendar, Copy, FileText, Group as GroupIcon, List, Printer, Snail, Tag, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { AutoQueueItem, PrinterQueue, PrinterStatus, PrintQueueItem } from '../api/client';
 import { farmPollInterval, farmQueryResumeOptions, farmRead, farmReadRetry, farmReadRetryDelay, farmStatusPollInterval } from '../api/farmReadBudget';
@@ -46,6 +46,7 @@ import { buildLocationIndex } from '../utils/locationTree';
 import { compareLocationNames } from '../utils/locationOrder';
 import { groupByLocation } from '../utils/locationGroups';
 import { FinishedPrintRow } from '../components/QueueNew/FinishedPrintRow';
+import { LabelSelectionModal } from '../components/QueueNew/LabelSelectionModal';
 import { useQueueActions } from '../components/QueueNew/useQueueActions';
 import { rowName } from '../components/QueueNew/format';
 
@@ -311,17 +312,17 @@ export function QueueNewPage() {
     now,
   }), [orderedQueues, pending, printing, failed, autoItems, statuses, shortestFirst, groupBatches, printerSort, now]);
 
-  // ---- the job search: the rows whose job is named so, the AutoQueue's too ----
+  // ---- the job search: the rows whose job is named or labelled so, the AutoQueue's too ----
   const jobTerm = filtering && prefs.searchMode === 'jobs' ? prefs.search.trim().toLowerCase() : '';
   const jobMatch = useMemo(() => {
     if (!jobTerm) return null;
     const named = (...names: (string | null | undefined)[]) => names.some((name) => (name ?? '').toLowerCase().includes(jobTerm));
     return {
       // A batch is found whole when any of its copies is.
-      entry: (entry: Entry) => entryRows(entry).some((row) => named(rowName(row.item))),
-      active: (row: ActiveRow) => named(row.status?.subtask_name, row.status?.current_print, rowName(row.item)),
+      entry: (entry: Entry) => entryRows(entry).some((row) => named(rowName(row.item), row.item.label)),
+      active: (row: ActiveRow) => named(row.status?.subtask_name, row.status?.current_print, rowName(row.item), row.item.label),
       finished: (row: FinishedRow) => named(row.status.subtask_name, row.status.current_print),
-      failed: (entry: FailedEntry) => (entry.kind === 'failedGroup' ? entry.rows : [entry]).some((row) => named(rowName(row.item))),
+      failed: (entry: FailedEntry) => (entry.kind === 'failedGroup' ? entry.rows : [entry]).some((row) => named(rowName(row.item), row.item.label)),
     };
   }, [jobTerm]);
   const autoListShown = useMemo(() => (jobMatch ? model.autoList.filter(jobMatch.entry) : model.autoList), [model.autoList, jobMatch]);
@@ -447,6 +448,20 @@ export function QueueNewPage() {
           : keepsOrderOnCopy(row.item.project_id, hasPermission),
       })));
     setSelected(new Set());
+  };
+  // One label for every selected job, or none: the printer rows in one bulk edit, the AutoQueue's one by one.
+  const [labelSelectedOpen, setLabelSelectedOpen] = useState(false);
+  const labelSelected = (label: string | null) => {
+    actions.labelSelected.mutate({
+      printerIds: selectedRows.filter((row) => row.kind === 'printer').map((row) => row.item.id),
+      autoIds: selectedRows.filter((row) => row.kind === 'auto').map((row) => row.item.id),
+      label,
+    }, {
+      onSuccess: () => {
+        setLabelSelectedOpen(false);
+        setSelected(new Set());
+      },
+    });
   };
 
   // ---- groups ----
@@ -776,6 +791,7 @@ export function QueueNewPage() {
                 groupable={groupable && canUpdate}
                 canCancel={selectedRows.every((row) => row.kind === 'printer' ? canUpdate : canDelete)}
                 canClone={canClone}
+                canLabel={canUpdate}
                 busy={actions.busy}
                 onGroup={() => {
                   actions.group.mutate(selectedRows.map((row) => row.item.id));
@@ -783,8 +799,13 @@ export function QueueNewPage() {
                 }}
                 onCancel={() => setConfirmCancelSelected(true)}
                 onClone={cloneSelected}
+                onLabel={() => setLabelSelectedOpen(true)}
                 onClear={() => setSelected(new Set())}
               />
+            )}
+            {labelSelectedOpen && (
+              <LabelSelectionModal count={selectedRows.length} busy={actions.busy}
+                onApply={labelSelected} onClose={() => setLabelSelectedOpen(false)} />
             )}
 
             {filtersActive && filteredQueues.length === 0 && (
@@ -883,15 +904,17 @@ export function QueueNewPage() {
   );
 }
 
-function SelectionBar({ count, groupable, canCancel, canClone, busy, onGroup, onCancel, onClone, onClear }: {
+function SelectionBar({ count, groupable, canCancel, canClone, canLabel, busy, onGroup, onCancel, onClone, onLabel, onClear }: {
   count: number;
   groupable: boolean;
   canCancel: boolean;
   canClone: boolean;
+  canLabel: boolean;
   busy: boolean;
   onGroup: () => void;
   onCancel: () => void;
   onClone: () => void;
+  onLabel: () => void;
   onClear: () => void;
 }) {
   const { t } = useTranslation();
@@ -909,6 +932,13 @@ function SelectionBar({ count, groupable, canCancel, canClone, busy, onGroup, on
           className="inline-flex items-center gap-1 rounded px-2 py-1 text-white hover:bg-bambu-dark-tertiary disabled:opacity-40">
           <Copy className="h-3.5 w-3.5" />
           {t('queueNew.selection.clone')}
+        </button>
+      )}
+      {canLabel && (
+        <button type="button" disabled={busy} onClick={onLabel} data-testid="queue-selection-label"
+          className="inline-flex items-center gap-1 rounded px-2 py-1 text-white hover:bg-bambu-dark-tertiary disabled:opacity-40">
+          <Tag className="h-3.5 w-3.5" />
+          {t('queueNew.selection.label')}
         </button>
       )}
       <button type="button" disabled={!canCancel || busy} onClick={onCancel}

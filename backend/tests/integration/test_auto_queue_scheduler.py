@@ -670,6 +670,23 @@ class TestRequirePreviousSuccessRoutesAround:
 
     @pytest.mark.asyncio
     @pytest.mark.integration
+    async def test_the_label_is_carried_onto_the_per_printer_row(
+        self, db_session, scheduler, printer_factory, routing_item
+    ) -> None:
+        """A job's own label, such as an order number, stays with it on the printer it is routed to (#3847)."""
+        printer, _ = await _make_printer_with_queue(db_session, printer_factory, model="A1MINI")
+        db_session.add(routing_item(target_model="A1MINI", status="pending", position=1, label="Order #7652"))
+        await db_session.commit()
+
+        p_elig, p_sched = _patch_printer_manager({printer.id})
+        with p_elig, p_sched:
+            await scheduler.tick()
+
+        placed = (await db_session.execute(select(PrintQueueItem))).scalars().one()
+        assert placed.label == "Order #7652"
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
     async def test_acknowledging_the_failure_lets_the_waiting_job_through(
         self, db_session, scheduler, printer_factory, routing_item
     ) -> None:

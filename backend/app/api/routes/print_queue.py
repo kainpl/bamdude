@@ -311,6 +311,7 @@ def _enrich_response(item: PrintQueueItem, fresh_shares: frozenset[int] = frozen
         "scheduled_time": item.scheduled_time,
         "auto_off_after": item.auto_off_after,
         "manual_start": item.manual_start,
+        "label": item.label,
         "require_previous_success": item.require_previous_success,
         "ams_mapping": ams_mapping_parsed,
         "filament_routing": (value if isinstance(value := decode(item.filament_routing), dict) else None),

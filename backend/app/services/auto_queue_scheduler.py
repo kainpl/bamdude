@@ -1085,6 +1085,7 @@ class AutoQueueScheduler:
                     # moment of routing, and another print can fail in between.
                     require_previous_success=item.require_previous_success,
                     auto_off_after=item.auto_off_after,
+                    label=item.label,
                     ams_mapping=ams_mapping_json,
                     filament_routing=serialize_policy(
                         policy,

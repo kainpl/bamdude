@@ -236,6 +236,7 @@ def _to_response(item: AutoQueueItem, fresh_shares: frozenset[int] = frozenset()
         manual_start=item.manual_start,
         auto_off_after=item.auto_off_after,
         require_previous_success=item.require_previous_success,
+        label=item.label,
         bed_levelling=derive_mode(None, item.bed_levelling),
         flow_cali=derive_mode(None, item.flow_cali),
         layer_inspect=item.layer_inspect,
