@@ -780,8 +780,10 @@ interface EmptySlotHoverCardProps {
   emptyKind?: 'physical' | 'reset' | null;
   /** The spool BamDude holds for a slot the printer reports blank — one put in
    *  after a runout, or assigned before the reel went in. The card names it;
-   *  `onAssignSpool` then replaces it instead of assigning. */
-  assigned?: { label: string; colorHex?: string | null; onUnassign?: () => void } | null;
+   *  `onAssignSpool` then replaces it instead of assigning. `notLoaded`: a
+   *  dryer slot the printer reports physically empty, the spool put in without
+   *  feeding its filament, which drying still counts (upstream #3892). */
+  assigned?: { label: string; colorHex?: string | null; notLoaded?: boolean; onUnassign?: () => void } | null;
 }
 
 export function EmptySlotHoverCard({ children, className = '', configureSlot, onAssignSpool, emptyKind, assigned }: EmptySlotHoverCardProps) {
@@ -832,11 +834,15 @@ export function EmptySlotHoverCard({ children, className = '', configureSlot, on
                 <div className="flex items-center gap-1.5 text-white">
                   <span
                     className="w-2.5 h-2.5 rounded-full border border-dashed border-amber-500 flex-shrink-0"
-                    style={{ backgroundColor: assigned.colorHex ? `#${assigned.colorHex.slice(0, 6)}` : 'transparent' }}
+                    // The whole RRGGBBAA, as a filled slot's card draws it: a
+                    // clear spool keeps its alpha instead of turning black.
+                    style={{ backgroundColor: assigned.colorHex ? `#${assigned.colorHex.replace('#', '')}` : 'transparent' }}
                   />
                   <span className="min-w-0 break-words">{assigned.label}</span>
                 </div>
-                <div className="text-amber-700 dark:text-amber-400 max-w-[14rem] whitespace-normal">{t('ams.assignedNotConfigured')}</div>
+                <div className="text-amber-700 dark:text-amber-400 max-w-[14rem] whitespace-normal">
+                  {t(assigned.notLoaded ? 'printers.drying.notLoadedTitle' : 'ams.assignedNotConfigured')}
+                </div>
               </div>
             ) : (
               <div className="px-3 py-1.5 text-xs">

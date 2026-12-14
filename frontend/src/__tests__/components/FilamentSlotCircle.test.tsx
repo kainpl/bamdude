@@ -118,3 +118,30 @@ describe('FilamentSlotCircle', () => {
     expect(container.querySelector('[data-pending-config="true"]')).toBeNull();
   });
 });
+
+describe('FilamentSlotCircle – a clear or translucent spool (RRGGBBAA)', () => {
+  it('draws a clear spool see-through, with the number and border of an unpainted disc', () => {
+    const { container } = render(<FilamentSlotCircle trayColor="00000000" trayType="PLA" isEmpty={false} slotNumber={2} />);
+    const disc = container.firstChild as HTMLElement;
+    expect(disc.style.borderColor).toBe('rgba(255, 255, 255, 0.35)');
+    expectColor(screen.getByText('2').style.color, '#fff', 'rgb(255, 255, 255)');
+  });
+
+  it('judges a mostly opaque colour by its RGB', () => {
+    render(<FilamentSlotCircle trayColor="FFFFFFC0" trayType="PLA" isEmpty={false} slotNumber={3} />);
+    expectColor(screen.getByText('3').style.color, '#000', 'rgb(0, 0, 0)');
+  });
+});
+
+describe('FilamentSlotCircle – size and placement', () => {
+  it("keeps the card tile's size and centring by default", () => {
+    const { container } = render(<FilamentSlotCircle trayColor="FF0000" isEmpty={false} slotNumber={1} />);
+    expect(container.firstChild).toHaveClass('w-3.5', 'mx-auto');
+  });
+
+  it('takes a list row size and its own placement', () => {
+    const { container } = render(<FilamentSlotCircle trayColor="FF0000" isEmpty={false} slotNumber={1} size="md" className="" />);
+    expect(container.firstChild).not.toHaveClass('w-3.5');
+    expect(container.firstChild).not.toHaveClass('mx-auto');
+  });
+});

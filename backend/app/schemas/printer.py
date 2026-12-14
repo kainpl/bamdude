@@ -558,6 +558,12 @@ class AMSUnit(BaseModel):
     drying_zones: list[AMSDryingZone] = []  # rack AMS only
     # A rack AMS with its dryer: an AMS 3H's two-slot zone, an AMS 3P's P3C "ht" module.
     rack_dryer: bool = False
+    # A rack AMS's dryer (upstream #3892): the slots it heats (``direct_rack.dry_zone_slots``,
+    # empty until reported), its humidity (%) and its zone's temperature.
+    # None for a unit that dries as a whole or cannot dry.
+    dryer_slots: list[int] | None = None
+    dryer_humidity: int | None = None
+    dryer_temp: float | None = None
 
 
 class DryingPlanTray(BaseModel):

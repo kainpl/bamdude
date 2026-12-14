@@ -53,12 +53,19 @@ function mount(unit: Record<string, unknown> = {}) {
   return posted;
 }
 
+/** Start / Schedule waits for the drying plan's answer (upstream #3892). */
+async function confirm(scope: ParentNode = document.body) {
+  const button = within(scope as HTMLElement).getByTestId('drying-start-confirm');
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+}
+
 describe('PrintersPage – scheduling a drying', () => {
   it('After delay creates a one-shot run', async () => {
     const posted = mount();
     fireEvent.click(await findByHint('Start Drying'));
     fireEvent.click(await screen.findByRole('button', { name: 'After delay' }));
-    fireEvent.click(screen.getByTestId('drying-start-confirm'));
+    await confirm();
     await waitFor(() => expect(posted.map((p) => p.path)).toEqual(['run']));
     expect(typeof (posted[0].body as { start_after: string }).start_after).toBe('string');
   });
@@ -67,7 +74,7 @@ describe('PrintersPage – scheduling a drying', () => {
     const posted = mount();
     fireEvent.click(await findByHint('Start Drying'));
     fireEvent.click(await screen.findByRole('button', { name: 'Repeat' }));
-    fireEvent.click(screen.getByTestId('drying-start-confirm'));
+    await confirm();
     await waitFor(() => expect(posted.map((p) => p.path)).toEqual(['rule']));
     expect(posted[0].body).toMatchObject({ start_time: '01:00', weekdays: 127 });
   });
@@ -75,7 +82,8 @@ describe('PrintersPage – scheduling a drying', () => {
   it('Now still starts immediately', async () => {
     const posted = mount();
     fireEvent.click(await findByHint('Start Drying'));
-    fireEvent.click(screen.getByTestId('drying-start-confirm'));
+    await screen.findByTestId('ams-drying-popover');
+    await confirm();
     await waitFor(() => expect(posted.map((p) => p.path)).toEqual(['now']));
   });
 
@@ -91,18 +99,22 @@ describe('PrintersPage – scheduling while the unit cannot dry now', () => {
     fireEvent.click(await findByHint(/Retract the filament at the AMS outlet/));
     const popover = await screen.findByTestId('ams-drying-popover');
     expect(within(popover).getByRole('button', { name: 'Now' })).toBeDisabled();
-    fireEvent.click(within(popover).getByTestId('drying-start-confirm'));
+    await confirm(popover);
     await waitFor(() => expect(posted.map((p) => p.path)).toEqual(['run']));
     expect((posted[0].body as { start_after: string | null }).start_after).toBeNull();
   });
 
-  it('a drying unit opens the popover to plan the next cycle', async () => {
+  it('a drying unit opens its running cycle; Change plans the next one', async () => {
     const posted = mount({ dry_time: 120 });
-    fireEvent.click(await findByHint('Schedule the next drying'));
+    fireEvent.click(await findByHint('Drying status'));
     const popover = await screen.findByTestId('ams-drying-popover');
-    expect(within(popover).getByRole('button', { name: 'Now' })).toBeDisabled();
+    expect(within(popover).getByTestId('drying-status-view')).toBeInTheDocument();
+    fireEvent.click(within(popover).getByTestId('drying-status-change'));
+    // In the running cycle's settings Now restarts it; the other modes schedule.
+    expect(within(popover).getByRole('button', { name: 'Now' })).toBeEnabled();
+    expect(within(popover).getByTestId('drying-start-confirm')).toHaveTextContent('Restart with these settings');
     fireEvent.click(within(popover).getByRole('button', { name: 'Repeat' }));
-    fireEvent.click(within(popover).getByTestId('drying-start-confirm'));
+    await confirm(popover);
     await waitFor(() => expect(posted.map((p) => p.path)).toEqual(['rule']));
   });
 

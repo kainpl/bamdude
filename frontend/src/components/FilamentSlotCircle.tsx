@@ -3,8 +3,10 @@
  * number centered inside, matching the style used on AMS cards in PrintersPage.
  *
  * Props:
- *   trayColor  - 6-char hex color string WITHOUT leading '#' (e.g. "FF0000").
- *                Pass undefined / empty string when the slot is empty.
+ *   trayColor  - 6- or 8-char hex color string WITHOUT leading '#' (e.g.
+ *                "FF0000", or "00000000" for a clear spool). An alpha byte is
+ *                drawn as the disc's opacity. Pass undefined / empty string
+ *                when the slot is empty.
  *   trayType   - Filament material string (e.g. "PLA").  Used to decide the
  *                fallback background when there is no color but a type is known.
  *   isEmpty    - Whether the slot contains no filament.
@@ -17,6 +19,10 @@
  *   pendingColor - Colour (hex, no '#') of a spool BamDude holds for a slot the
  *                printer reports blank. Drawn with an amber dashed border:
  *                assigned here, not configured on the printer yet.
+ *   size       - "sm" (default, the printer card's slot tiles) or "md" (a list
+ *                row next to body text, the drying popover's; upstream #3892).
+ *   className  - Layout classes for the wrapper; defaults to the card tile's
+ *                centred placement.
  */
 
 interface FilamentSlotCircleProps {
@@ -37,7 +43,16 @@ interface FilamentSlotCircleProps {
   slotNumber: number | string;
   emptyKind?: 'physical' | 'reset' | null;
   pendingColor?: string | null;
+  size?: 'sm' | 'md';
+  className?: string;
 }
+
+// The circle and its number per size: the card's tiles keep theirs; a list row
+// sits next to ~11px text and follows the card scale.
+const SIZE: Record<'sm' | 'md', { box: string; number: string }> = {
+  sm: { box: 'w-3.5 h-3.5', number: 'text-[6px]' },
+  md: { box: 'w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)]', number: 'text-[length:calc(var(--pc-i4,1rem)*0.5)]' },
+};
 
 /**
  * The fill for a spool that carries more than one colour.
@@ -95,6 +110,8 @@ export function FilamentSlotCircle({
   slotNumber,
   emptyKind,
   pendingColor,
+  size = 'sm',
+  className = 'mx-auto mb-0.5',
 }: FilamentSlotCircleProps) {
   const colours = (trayColors ?? []).filter(Boolean);
   const fill = isEmpty ? '' : multiColourFill(colours, ctype);
@@ -104,24 +121,32 @@ export function FilamentSlotCircle({
   // The spool BamDude holds for a blank slot: its colour, marked as not taken.
   const pending = isEmpty && pendingColor ? pendingColor.slice(0, 6) : null;
   const solid = pending ?? trayColor;
+  // Clear and translucent spools carry an alpha byte (RRGGBBAA, upstream #1545):
+  // a clear spool is 00000000 and must not draw as solid black. CSS reads the
+  // eight digits as the colour at that opacity; a mostly see-through colour
+  // shows the card through it, so its number and border are an unpainted disc's.
+  const seeThrough = !pending && !!solid && solid.length === 8 && parseInt(solid.slice(6, 8), 16) < 0x80;
+  const shown = seeThrough ? '' : (solid ?? '').slice(0, 6);
   return (
     <div
-      className="w-3.5 h-3.5 rounded-full mx-auto mb-0.5 border-2 flex items-center justify-center"
+      className={`${SIZE[size].box} shrink-0 rounded-full ${className} border-2 flex items-center justify-center`}
       data-pending-config={pending ? 'true' : undefined}
       style={{
         backgroundColor: solid ? `#${solid}` : (trayType ? '#333' : 'transparent'),
         backgroundImage: fill || undefined,
-        borderColor: pending || isUnconfigured ? '#f59e0b' : (isEmpty ? '#666' : 'rgba(255,255,255,0.1)'),
+        borderColor: pending || isUnconfigured
+          ? '#f59e0b'
+          : (isEmpty ? '#666' : (seeThrough ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.1)')),
         borderStyle: pending || (isEmpty && !isUnconfigured) ? 'dashed' : 'solid',
       }}
     >
       <span
-        className="text-[6px] font-bold leading-none select-none"
+        className={`${SIZE[size].number} font-bold leading-none select-none`}
         // ⚠️ Contrast is judged on the AVERAGE of the colours, not the first
         // one. On a banded dot the digit sits over all of them, and picking by
         // the first makes a black-and-white spool read as one or the other at
         // random depending on which colour firmware happened to list first.
-        style={{ color: isLightFilamentColor(averageHex(colours, solid)) ? '#000' : '#fff' }}
+        style={{ color: isLightFilamentColor(averageHex(colours.map((c) => c.slice(0, 6)), shown)) ? '#000' : '#fff' }}
       >
         {slotNumber}
       </span>

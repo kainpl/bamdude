@@ -2933,12 +2933,36 @@ def ams_units_for(
                     if ams_type == int(AmsType.ZMULTI_B)
                     else False
                 ),
+                **_rack_dryer_fields(ams_data, zones, is_rack_ams),
             )
         )
         if is_rack_ams and units[-1].temp is None and zones:
             ambient = next((z for z in zones if not z.can_dry), zones[0])
             units[-1].temp = ambient.temp
     return units
+
+
+def _rack_dryer_fields(ams_data: dict, zones: list[AMSDryingZone], is_rack_ams: bool) -> dict:
+    """``dryer_slots`` / ``dryer_humidity`` / ``dryer_temp`` of a rack AMS's dryer, for the drying popover (#3892).
+
+    The slots ``direct_rack.lift_rack_drying`` put on the unit (an AMS 3H's
+    drying zone, the P3C module's slots on an AMS 3P); the temperature of the
+    unit's zone of those slots, where it reports one.
+    """
+    if not is_rack_ams:
+        return {}
+    from backend.app.utils.direct_rack import dry_zone_slots
+
+    slots = list(dry_zone_slots(ams_data))
+    zone = next((z for z in zones if z.can_dry and sorted(z.slots) == slots), None)
+    humidity = ams_data.get("dry_zone_humidity")
+    return {
+        "dryer_slots": slots,
+        "dryer_humidity": int(round(humidity))
+        if isinstance(humidity, (int, float)) and not isinstance(humidity, bool)
+        else None,
+        "dryer_temp": zone.temp if zone is not None else None,
+    }
 
 
 def _drying_zones(ams_data: dict) -> list[AMSDryingZone]:
