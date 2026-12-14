@@ -43,6 +43,10 @@ vi.mock('../../api/client', () => ({
     createSpool: vi.fn().mockResolvedValue({ id: 99 }),
     updateSpool: vi.fn().mockResolvedValue({ id: 1 }),
     saveSpoolKProfiles: vi.fn().mockResolvedValue([]),
+    getAssignments: vi.fn().mockResolvedValue([]),
+    getSpoolmanStatus: vi.fn().mockResolvedValue({ enabled: false, connected: false }),
+    getSpoolsPaged: vi.fn().mockResolvedValue({ items: [], meta: { total: 0, current_page: 1, per_page: 0, last_page: 1 } }),
+    linkTagToSpool: vi.fn().mockResolvedValue({ id: 73 }),
   },
 }));
 
@@ -683,6 +687,86 @@ describe('SpoolFormModal Clear RFID Tag (upstream #3109)', () => {
   it('stays disabled for a spool with no identifier at all', async () => {
     render(<SpoolFormModal isOpen={true} onClose={vi.fn()} spool={existingSpool} currencySymbol="$" />);
     expect(await screen.findByRole('button', { name: /clear rfid tag/i })).toBeDisabled();
+  });
+});
+
+describe('SpoolFormModal — Move Tag (upstream #3658)', () => {
+  const tagged = {
+    ...existingSpool,
+    id: 61,
+    material: 'PETG',
+    rgba: '179CB0FF',
+    tag_uid: 'AABBCCDD11223344',
+    tray_uuid: 'AABBCCDDEEFF4011AABBCCDDEEFF0011',
+    tag_type: 'bambulab',
+    data_origin: 'rfid_linked',
+  } as InventorySpool;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSpoolmanStatus).mockResolvedValue({ enabled: false, connected: false } as never);
+  });
+
+  it('moves the tag, and the slot it holds, to the spool picked; the form stays open', async () => {
+    vi.mocked(api.getAssignments).mockResolvedValue([
+      { id: 1, spool_id: 61, printer_id: 3, ams_id: 0, tray_id: 1 },
+    ] as never);
+    const other = { ...tagged, id: 73, tag_uid: null, tray_uuid: null, tag_type: null, data_origin: null, weight_used: 175, archived_at: null };
+    vi.mocked(api.getSpoolsPaged).mockResolvedValue({
+      items: [tagged, other],
+      meta: { total: 2, current_page: 1, per_page: 2, last_page: 1 },
+    } as never);
+    const onClose = vi.fn();
+    render(<SpoolFormModal isOpen={true} onClose={onClose} spool={tagged} mode="edit" currencySymbol="$" />);
+
+    const trigger = await screen.findByRole('button', { name: 'Move Tag…' });
+    await waitFor(() => expect(trigger).toBeEnabled());
+    trigger.focus();
+    fireEvent.click(trigger);
+    await screen.findByText(/already booked to #61 stays with #61/);
+    // Esc closes the chooser only, and gives focus back to its button.
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText(/already booked to #61/)).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(trigger).toHaveFocus());
+
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('radio'));
+    fireEvent.click(screen.getByRole('button', { name: 'Move to #73' }));
+
+    await waitFor(() =>
+      expect(api.linkTagToSpool).toHaveBeenCalledWith(73, {
+        tag_uid: 'AABBCCDD11223344',
+        tray_uuid: 'AABBCCDDEEFF4011AABBCCDDEEFF0011',
+        tag_type: 'bambulab',
+        data_origin: 'rfid_linked',
+        move: true,
+        source_spool_id: 61,
+        printer_id: 3,
+        ams_id: 0,
+        tray_id: 1,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByText(/already booked to #61/)).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+    // The tag is gone from this spool: nothing more to move or clear here.
+    expect(screen.queryByRole('button', { name: 'Move Tag…' })).toBeNull();
+    expect(screen.getByRole('button', { name: /clear rfid tag/i })).toBeDisabled();
+  });
+
+  it('is not offered in Spoolman mode', async () => {
+    render(<SpoolFormModal isOpen={true} onClose={vi.fn()} spool={tagged} mode="edit" currencySymbol="$" spoolmanMode={true} />);
+
+    await screen.findByRole('button', { name: /clear rfid tag/i });
+    expect(screen.queryByRole('button', { name: 'Move Tag…' })).not.toBeInTheDocument();
+  });
+
+  it('is not offered for a spool with no tag', async () => {
+    render(<SpoolFormModal isOpen={true} onClose={vi.fn()} spool={existingSpool} mode="edit" currencySymbol="$" />);
+
+    await screen.findByRole('button', { name: /clear rfid tag/i });
+    await waitFor(() => expect(api.getSpoolmanStatus).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Move Tag…' })).not.toBeInTheDocument();
   });
 });
 

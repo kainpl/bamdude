@@ -7,6 +7,8 @@ import type { InventorySpool, SlicerSetting, SpoolCatalogEntry, LocalPreset, Spo
 import { Button } from './Button';
 import { Modal } from './Modal';
 import { AssignToSlotModal } from './AssignToSlotModal';
+import { LinkTagModal, type LinkTagTarget } from './LinkTagModal';
+import { hasRfidTag } from '../utils/rfidTagLink';
 import { formatSpoolDisplayName } from '../utils/spoolName';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -98,6 +100,13 @@ export function SpoolFormModal({
   // The operator's tick to release a hand-entered weight to the AMS sync again.
   const [unlockWeight, setUnlockWeight] = useState(false);
   const [showAssignToSlot, setShowAssignToSlot] = useState(false);
+  // Giving this spool's tag to the spool it belongs to (upstream #3658).
+  const [moveTarget, setMoveTarget] = useState<LinkTagTarget | null>(null);
+  const [movedTag, setMovedTag] = useState(false);
+  useEffect(() => {
+    setMoveTarget(null);
+    setMovedTag(false);
+  }, [isOpen, spool?.id]);
   // The spool is named in the assignment dialogs the way every list names it.
   const { data: uiPreferences } = useQuery({
     queryKey: ['ui-preferences'],
@@ -415,9 +424,16 @@ export function SpoolFormModal({
     return [own, ...baseAvailableMaterials];
   }, [baseAvailableMaterials, formData.material]);
 
-  // Reset form when modal opens/closes or spool changes
+  // Reset form when modal opens/closes or another spool is opened. A tag move
+  // refreshes this spool (upstream #3658): the edits made in the same open
+  // dialog stay.
+  const editingKey = useRef<string | null>(null);
   useEffect(() => {
+    if (!isOpen) editingKey.current = null;
     if (isOpen) {
+      const key = `${resolvedMode}-${spool?.id ?? ''}-${spoolmanMode}`;
+      if (editingKey.current === key) return;
+      editingKey.current = key;
       let rememberedTare = false;
       if (spool) {
         setFormData({
@@ -847,9 +863,16 @@ export function SpoolFormModal({
   // by ``spoolman_spool_id``, not in the legacy ``spool_assignments`` table
   // — upstream Bambuddy #1336 was the resulting "Unassign button is always
   // disabled in Spoolman mode" report.
-  const { data: assignments } = useQuery({
+  const { data: assignments, isSuccess: assignmentsReady } = useQuery({
     queryKey: ['spool-assignments'],
     queryFn: () => api.getAssignments(),
+    enabled: isOpen && isEditing && !spoolmanMode,
+  });
+  // Built-in inventory, read from the status every door asks: Move Tag is its action only.
+  const { data: spoolmanStatus } = useQuery({
+    queryKey: ['spoolman-status'],
+    queryFn: api.getSpoolmanStatus,
+    staleTime: 60 * 1000,
     enabled: isOpen && isEditing && !spoolmanMode,
   });
   const { data: spoolmanSlotAssignments } = useQuery({
@@ -879,13 +902,16 @@ export function SpoolFormModal({
       && formData.slicer_filament.startsWith('P'),
     staleTime: 60_000,
   });
+  const heldSlots = assignments?.filter(a => a.spool_id === spool?.id) ?? [];
   const spoolAssignment = (() => {
     if (!spool) return undefined;
     if (spoolmanMode) {
       return spoolmanSlotAssignments?.find(a => a.spoolman_spool_id === spool.id);
     }
-    return assignments?.find(a => a.spool_id === spool.id);
+    return heldSlots[0];
   })();
+  const canMoveTag = !spoolmanMode && spoolmanStatus?.enabled === false && !movedTag && hasRfidTag(spool) &&
+    hasPermission('inventory:read') && hasPermission('inventory:update') && hasPermission('inventory:view_assignments');
 
   const unassignMutation = useMutation({
     mutationFn: async () => {
@@ -1407,9 +1433,9 @@ export function SpoolFormModal({
       </div>
 
       {/* Footer */}
-      <div className="flex gap-2 p-4 border-t border-bambu-dark-tertiary flex-shrink-0">
+      <div className="flex flex-wrap gap-2 p-4 border-t border-bambu-dark-tertiary flex-shrink-0">
         {isEditing && (
-          <div className="flex gap-2 mr-auto">
+          <div className="flex flex-wrap gap-2 mr-auto">
             {/* Either identifier counts as "tagged": a Bambu Lab spool is linked by
                 its 32-char tray UUID and has no tag_uid — in Spoolman mode that is
                 every Bambu spool, since the tag is split by length. The payload
@@ -1417,11 +1443,21 @@ export function SpoolFormModal({
             <Button
               variant="secondary"
               onClick={() => deleteTagMutation.mutate()}
-              disabled={isPending || !(spool?.tag_uid || spool?.tray_uuid)}
+              disabled={isPending || movedTag || !(spool?.tag_uid || spool?.tray_uuid)}
             >
               <Tag className="w-4 h-4" />
               {t('inventory.clearRfid', 'Clear RFID Tag')}
             </Button>
+            {canMoveTag && spool && (
+              <Button
+                variant="secondary"
+                onClick={() => setMoveTarget({ holder: spool, assignments: heldSlots })}
+                disabled={isPending || !assignmentsReady}
+              >
+                <Tag className="w-4 h-4" />
+                {t('inventory.rfidLink.moveTagEllipsis')}
+              </Button>
+            )}
             <Button
               variant="secondary"
               onClick={() => unassignMutation.mutate()}
@@ -1481,6 +1517,16 @@ export function SpoolFormModal({
             // refreshes the lists it knows about.
             queryClient.invalidateQueries({ queryKey: ['spool-assignments'] });
             queryClient.invalidateQueries({ queryKey: ['spoolman-slot-assignments', 'all'] });
+            refreshSpoolQueries();
+          }}
+        />
+      )}
+      {moveTarget && !spoolmanMode && (
+        <LinkTagModal
+          target={moveTarget}
+          onClose={() => setMoveTarget(null)}
+          onLinked={() => {
+            setMovedTag(true);
             refreshSpoolQueries();
           }}
         />

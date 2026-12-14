@@ -218,7 +218,8 @@ export class ApiError extends Error {
    * `print_accounting` (a print accounts in Spoolman, after it ends). A caller picks its text by it.
    */
   reason?: string;
-  /** The spool a refusal names (C047 S37 `spool_created_not_bound`: created in Spoolman, not bound). */
+  /** The spool a refusal names (C047 S37 `spool_created_not_bound`: created in Spoolman, not bound;
+   *  `tag_already_linked`: the spool that carries the tag). */
   spoolId?: number;
   /** `stock_changed` (write-off / manual issue): each row whose shelf no longer shows what the
    *  dialog read — `expected` what it read, `current` what is there now. */
@@ -830,7 +831,7 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
   if (reasons) refusal.reasons = reasons;
   const detail = error.detail && typeof error.detail === 'object' && !Array.isArray(error.detail) ? error.detail : null;
   if (detail && typeof detail.reason === 'string') refusal.reason = detail.reason;
-  if (code === 'spool_created_not_bound' && Number.isSafeInteger(detail?.spool_id) && detail.spool_id > 0) {
+  if ((code === 'spool_created_not_bound' || code === 'tag_already_linked') && Number.isSafeInteger(detail?.spool_id) && detail.spool_id > 0) {
     refusal.spoolId = detail.spool_id;
   }
   if (code === 'stock_changed' && Array.isArray(detail?.rows)) {
@@ -15055,7 +15056,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  createSpoolFromSlot: (data: { printer_id: number; ams_id: number; tray_id: number }) =>
+  // tag_uid / tray_uuid: the tag the person was shown; another one in the slot now is a 409 (upstream #3658).
+  createSpoolFromSlot: (data: { printer_id: number; ams_id: number; tray_id: number; tag_uid?: string; tray_uuid?: string }) =>
     request<InventorySpool>(`/inventory/spools/from-slot`, {
       method: 'POST',
       body: JSON.stringify(data),
@@ -15690,7 +15692,19 @@ export const api = {
     request<ColorLookupResult>(`/inventory/colors/lookup?manufacturer=${encodeURIComponent(manufacturer)}&color_name=${encodeURIComponent(colorName)}${material ? `&material=${encodeURIComponent(material)}` : ''}`),
   searchColors: (manufacturer?: string, material?: string) =>
     request<ColorCatalogEntry[]>(`/inventory/colors/search?${manufacturer ? `manufacturer=${encodeURIComponent(manufacturer)}` : ''}${manufacturer && material ? '&' : ''}${material ? `material=${encodeURIComponent(material)}` : ''}`),
-  linkTagToSpool: (spoolId: number, data: { tag_uid?: string; tray_uuid?: string; tag_type?: string; data_origin?: string }) =>
+  // move: take the tag from the spool that has it instead of a 409. A slot:
+  // also assign the spool there, as an RFID match does (upstream #3658).
+  linkTagToSpool: (spoolId: number, data: {
+    tag_uid?: string;
+    tray_uuid?: string;
+    tag_type?: string;
+    data_origin?: string;
+    move?: boolean;
+    source_spool_id?: number;
+    printer_id?: number;
+    ams_id?: number;
+    tray_id?: number;
+  }) =>
     request<InventorySpool>(`/inventory/spools/${spoolId}/link-tag`, {
       method: 'PATCH',
       body: JSON.stringify(data),
