@@ -15,6 +15,9 @@ vi.mock('../../api/client', () => ({
   setAuthToken: vi.fn(),
   getAuthToken: vi.fn(() => 'test-admin-token'),
   api: {
+    // The spool's 3D Filament Profiles link (upstream #2981): none here.
+    getThreedfpSpoolLink: vi.fn().mockResolvedValue({ filament_id: null }),
+    threedfpStatus: vi.fn().mockResolvedValue({ connected: false, email: null, reconnect: false }),
     getCurrentUser: vi.fn().mockResolvedValue({ id: 1, username: 'admin', is_admin: true, permissions: [] }),
     getSpoolFacets: vi.fn().mockResolvedValue({ categories: [] }),
     getFilamentFamilies: vi.fn().mockResolvedValue([

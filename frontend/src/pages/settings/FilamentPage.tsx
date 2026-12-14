@@ -5,6 +5,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { Card, CardContent, CardHeader } from '../../components/Card';
 import { DryingSchedulesCard } from '../../components/settings/DryingSchedulesCard';
 import { SpoolmanSettings } from '../../components/SpoolmanSettings';
+import { ThreeDfpSettings } from '../../components/ThreeDfpSettings';
 import { SpoolDisplayNameSettings } from '../../components/SpoolDisplayNameSettings';
 import { SpoolSortOrderSettings } from '../../components/SpoolSortOrderSettings';
 import { SpoolCatalogSettings } from '../../components/SpoolCatalogSettings';
@@ -29,6 +30,7 @@ export function FilamentPage() {
     <>
         <div id="page-filament" className="space-y-4">
           <div id="card-spoolman"><SpoolmanSettings /></div>
+          <ThreeDfpSettings />
 
             <Card id="card-filament-checks">
               <CardHeader>

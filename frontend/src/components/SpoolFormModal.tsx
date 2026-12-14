@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Save, Beaker, Palette, Zap, Tag, Unlink, Link2, History } from 'lucide-react';
 import { type FilamentFamily, api, ApiError } from '../api/client';
-import type { InventorySpool, SlicerSetting, SpoolCatalogEntry, LocalPreset, SpoolmanBulkCreateResult, SpoolKProfileInput, SpoolmanFilamentEntry } from '../api/client';
+import type { InventorySpool, SlicerSetting, SpoolCatalogEntry, LocalPreset, SpoolmanBulkCreateResult, SpoolKProfileInput, SpoolmanFilamentEntry, ThreeDfpFilament } from '../api/client';
 import { Button } from './Button';
 import { Modal } from './Modal';
 import { AssignToSlotModal } from './AssignToSlotModal';
@@ -23,6 +23,7 @@ import { CreateFilamentFamilyModal } from './CreateFilamentFamilyModal';
 import { ColorSection } from './spool-form/ColorSection';
 import { AdditionalSection } from './spool-form/AdditionalSection';
 import { SpoolmanFilamentPicker } from './spool-form/SpoolmanFilamentPicker';
+import { ThreeDfpSection } from './spool-form/ThreeDfpSection';
 import { PAProfileSection } from './spool-form/PAProfileSection';
 import { SpoolUsageHistory } from './SpoolUsageHistory';
 import { parseUTCDate, toDateTimeLocalValue } from '../utils/date';
@@ -114,6 +115,11 @@ export function SpoolFormModal({
     enabled: showAssignToSlot,
   });
   const [coreWeightTouched, setCoreWeightTouched] = useState(false);
+  // The 3D Filament Profiles filament the spool is linked to (upstream #2981).
+  // Loaded with its own request, saved after the spool.
+  const [threedfpFilamentId, setThreedfpFilamentId] = useState<number | null>(null);
+  const [threedfpTouched, setThreedfpTouched] = useState(false);
+  const threedfpTouchedRef = useRef(false);
   const [locationIdTouched, setLocationIdTouched] = useState(false);
   // Sent only when changed, so saving an unrelated edit cannot put back a
   // drying date an AMS cycle stamped while the form was open.
@@ -579,6 +585,27 @@ export function SpoolFormModal({
     if (changed) setPendingLast(rest);
   }, [isOpen, isCreating, pendingLast, locationsLoaded, catalogLoaded, storageLocations, spoolCatalog, locationIdTouched]);
 
+  // The spool's 3DFP link (upstream #2981). A copy keeps it: it names the product.
+  useEffect(() => {
+    if (!isOpen) return;
+    setThreedfpFilamentId(null);
+    setThreedfpTouched(false);
+    threedfpTouchedRef.current = false;
+    if (!spool) return;
+    let cancelled = false;
+    api
+      .getThreedfpSpoolLink(spoolmanMode ? 'spoolman' : 'inventory', spool.id)
+      .then((link) => {
+        // A lookup made before this answered is the person's choice.
+        if (!cancelled && !threedfpTouchedRef.current) setThreedfpFilamentId(link.filament_id);
+      })
+      .catch((err) => console.error('Failed to load the 3D Filament Profiles link:', err));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, spool?.id, spoolmanMode]);
+
   // «Clear» on the last-spool hint: back to an empty Add Spool.
   const clearLastSpool = () => {
     setFormData(defaultFormData);
@@ -713,6 +740,68 @@ export function SpoolFormModal({
     showToast(t('inventory.spoolmanFilamentSelected'), 'success');
   };
 
+  const linkThreedfp = (filamentId: number | null) => {
+    threedfpTouchedRef.current = true;
+    setThreedfpTouched(true);
+    setThreedfpFilamentId(filamentId);
+  };
+
+  // Fill the form from a 3D Filament Profiles filament (upstream #2981) and link
+  // the spool to it. The preset is filled only when the spool has none, and
+  // only by its identity: 3DFP's ``bambu_filament_id`` must be a family of our
+  // catalogue (for other brands 3DFP gives the generic one, GFL99 for PLA, and
+  // a preset the person chose is more specific than that).
+  const applyThreedfp = async (filament: ThreeDfpFilament) => {
+    const presetId = filament.bambu_filament_id;
+    let family: FilamentFamily | null = null;
+    if (presetId && !formData.filament_family_id && !formData.slicer_filament) {
+      try {
+        family = (await api.getFilamentFamilies(presetId, 200)).find((f) => f.filament_id === presetId) ?? null;
+      } catch {
+        family = null;
+      }
+    }
+    if (spoolmanMode && formData.spoolman_filament_id !== null) {
+      showToast(t('inventory.spoolmanFilamentUnlinked'), 'info');
+    }
+    setFormData((prev) => ({
+      ...prev,
+      ...(filament.brand_name ? { brand: filament.brand_name } : {}),
+      ...(filament.material ? { material: filament.material } : {}),
+      subtype: filament.material_type ?? '',
+      ...(filament.color ? { color_name: filament.color } : {}),
+      ...(filament.rgb ? { rgba: `${filament.rgb.slice(1).toUpperCase()}FF`, extra_colors: '', effect_type: '' } : {}),
+      ...(filament.nominal_weight ? { label_weight: Math.round(filament.nominal_weight) } : {}),
+      ...(filament.spool_weight ? { core_weight: Math.round(filament.spool_weight), core_weight_catalog_id: null } : {}),
+      ...(family ? { filament_family_id: family.filament_id, slicer_filament: family.filament_id } : {}),
+      // A different product than the Spoolman catalogue entry picked before.
+      ...(spoolmanMode ? { spoolman_filament_id: null } : {}),
+    }));
+    if (family) setPickedFamily(family);
+    if (filament.spool_weight) setCoreWeightTouched(true);
+    setErrors({});
+    linkThreedfp(filament.id);
+    showToast(t('inventory.threedfp.applied'), 'success');
+  };
+
+  // The 3DFP link (upstream #2981): saved when changed, and on a copy, which
+  // carries the link of the spool it was copied from.
+  const shouldSaveThreedfpLink = threedfpTouched || (isCopying && threedfpFilamentId !== null);
+
+  const saveThreedfpLink = async (spoolId: number): Promise<boolean> => {
+    if (!shouldSaveThreedfpLink) return true;
+    // Nothing to remove on a spool that was just created.
+    if (!isEditing && threedfpFilamentId === null) return true;
+    try {
+      await api.setThreedfpSpoolLink(spoolmanMode ? 'spoolman' : 'inventory', spoolId, threedfpFilamentId);
+      return true;
+    } catch (err) {
+      console.error('SpoolFormModal.saveThreedfpLink failed:', err);
+      showToast(t('inventory.threedfp.linkSaveFailed'), 'error');
+      return false;
+    }
+  };
+
   // Handle color selection
   const handleColorUsed = (color: ColorPreset) => {
     setRecentColors(prev => saveRecentColor(color, prev));
@@ -736,6 +825,7 @@ export function SpoolFormModal({
       if (newSpool?.id) {
         const ok = await saveKProfiles(newSpool.id);
         if (!ok) return;
+        if (!(await saveThreedfpLink(newSpool.id))) return;
       }
       await refreshSpoolQueries();
       if (onSpoolsCreated) onSpoolsCreated([newSpool]);
@@ -783,6 +873,10 @@ export function SpoolFormModal({
           if (!(await saveKProfiles(s.id))) allSaved = false;
         }
       }
+      // Every copy is the same product, so every copy gets the 3DFP link.
+      for (const s of createdSpools) {
+        await saveThreedfpLink(s.id);
+      }
       await refreshSpoolQueries();
       if (!allSaved) return;
       if (onSpoolsCreated) onSpoolsCreated(createdSpools);
@@ -820,6 +914,7 @@ export function SpoolFormModal({
       if (spool?.id) {
         const ok = await saveKProfiles(spool.id);
         if (!ok) return;
+        if (!(await saveThreedfpLink(spool.id))) return;
       }
       await refreshSpoolQueries();
       showToast(t('inventory.spoolUpdated'), 'success');
@@ -1294,6 +1389,12 @@ export function SpoolFormModal({
                 )}
               </div>
             )}
+
+            <ThreeDfpSection
+              filamentId={threedfpFilamentId}
+              onApply={(filament) => void applyThreedfp(filament)}
+              onUnlink={() => linkThreedfp(null)}
+            />
 
             {/* Filament Info Section */}
             <div>

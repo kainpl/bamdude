@@ -6173,6 +6173,61 @@ export type OrcaDevicePollStatus =
   | 'expired_token'
   | 'complete';
 
+// 3D Filament Profiles (upstream #2981): a person's device-flow connection, the
+// filament lookup and the 3DFP filament a spool is linked to.
+export interface ThreeDfpDeviceStartResponse {
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete: string;
+  interval: number;
+  expires_in: number;
+}
+
+export type ThreeDfpDevicePollStatus = OrcaDevicePollStatus;
+
+export interface ThreeDfpStatusResponse {
+  connected: boolean;
+  email: string | null;
+  /** A token is stored for another 3DFP address than this server's: connect again. */
+  reconnect: boolean;
+}
+
+export interface ThreeDfpAccount {
+  email: string | null;
+  plan: string | null;
+  active_scopes: string[];
+  quota: { limit: number | null; remaining: number | null; resets_at: string | null } | null;
+  upgrade_url: string | null;
+}
+
+export interface ThreeDfpStore {
+  region: string | null;
+  price: number | null;
+  currency: string | null;
+  availability: string | null;
+  updated_at: string | null;
+  url: string;
+}
+
+export interface ThreeDfpFilament {
+  id: number;
+  brand_name: string | null;
+  material: string | null;
+  material_type: string | null;
+  color: string | null;
+  rgb: string | null;
+  bambu_filament_id: string | null;
+  discontinued: boolean;
+  url: string | null;
+  nominal_weight: number | null;
+  spool_weight: number | null;
+  temp_min: number | null;
+  temp_max: number | null;
+  stores: ThreeDfpStore[];
+}
+
+export type ThreeDfpInventory = 'inventory' | 'spoolman';
+
 export interface OrcaDevicePollResponse {
   status: OrcaDevicePollStatus;
   connected: boolean;
@@ -11244,7 +11299,7 @@ export type Permission =
   | 'farm:resume'
   | 'settings:read' | 'settings:update' | 'settings:backup' | 'settings:restore'
   | 'git:backup' | 'git:restore'
-  | 'cloud:auth' | 'orca_cloud:auth' | 'cloud_link:manage'
+  | 'cloud:auth' | 'orca_cloud:auth' | 'threedfp:auth' | 'cloud_link:manage'
   | 'makerworld:view' | 'makerworld:import'
   | 'manyfold:view' | 'manyfold:import'
   | 'api_keys:read' | 'api_keys:create' | 'api_keys:update' | 'api_keys:delete'
@@ -14105,6 +14160,23 @@ export const api = {
     request<OrcaDeviceStartResponse>('/orca-cloud/device/start', {
       method: 'POST',
     }),
+  threedfpDeviceStart: () =>
+    request<ThreeDfpDeviceStartResponse>('/threedfp/device/start', { method: 'POST' }),
+  threedfpDevicePoll: () =>
+    request<{ status: ThreeDfpDevicePollStatus; connected: boolean }>('/threedfp/device/poll', { method: 'POST' }),
+  threedfpStatus: () => request<ThreeDfpStatusResponse>('/threedfp/status'),
+  threedfpAccount: () => request<ThreeDfpAccount>('/threedfp/account'),
+  threedfpDisconnect: () => request<{ success: boolean }>('/threedfp/disconnect', { method: 'POST' }),
+  threedfpLookup: (query: string) =>
+    request<{ results: ThreeDfpFilament[] }>(`/threedfp/lookup?q=${encodeURIComponent(query)}`),
+  threedfpGetFilament: (id: number) => request<ThreeDfpFilament>(`/threedfp/filaments/${id}`),
+  getThreedfpSpoolLink: (inventory: ThreeDfpInventory, spoolId: number) =>
+    request<{ filament_id: number | null }>(`/threedfp/spool-links/${inventory}/${spoolId}`),
+  setThreedfpSpoolLink: (inventory: ThreeDfpInventory, spoolId: number, filamentId: number | null) =>
+    request<{ filament_id: number | null }>(`/threedfp/spool-links/${inventory}/${spoolId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ filament_id: filamentId }),
+    }),
   orcaCloudDevicePoll: async () => {
     const result = await request<OrcaDevicePollResponse>('/orca-cloud/device/poll', {
       method: 'POST',
@@ -15082,7 +15154,14 @@ export const api = {
   // What saving this Spoolman address would take away — a new address is another
   // Spoolman database, so the save removes every slot binding and K link.
   getSpoolmanAddressChangePreview: (url: string) =>
-    request<{ base_change: boolean; slot_bindings: number; k_links: number; blocked: boolean; printing: string[] }>(
+    request<{
+      base_change: boolean;
+      slot_bindings: number;
+      k_links: number;
+      threedfp_links: number;
+      blocked: boolean;
+      printing: string[];
+    }>(
       `/settings/spoolman/address-change-preview?url=${encodeURIComponent(url)}`,
     ),
   updateSpoolmanSettings: (data: { spoolman_enabled?: string; spoolman_url?: string; spoolman_sync_mode?: string; spoolman_disable_weight_sync?: string; spoolman_report_partial_usage?: string; auto_add_unknown_rfid?: string; }) =>
