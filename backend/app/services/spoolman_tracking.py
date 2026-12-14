@@ -912,8 +912,12 @@ async def _report_journal_splits(
     cost_out: _PrintCost | None = None,
     uncharged_out: list[tuple[int, float]] | None = None,
     identity=None,
+    plan=None,
 ) -> tuple[int, set[int], list[tuple[int, float]]]:
     """Charge slots whose tray has journal (runout) boundaries per-segment.
+
+    ``plan`` (``usage_attribution.SlotPlan``) is a multi-filament print's: its H3 search names
+    each runout's backup, and each runout's purge goes to the one slot it names (G03 §H2–§H3).
 
     ``identity`` (a ``spoolman_spool_identity.ChargeCheck``) confirms each frozen number
     through the slot rows that name it now before it is charged (m266).
@@ -945,7 +949,11 @@ async def _report_journal_splits(
         slot_id = usage.get("slot_id", 0)
         used_g = usage.get("used_g", 0)
         global_tray_id = _resolve_global_tray_id(slot_id, slot_to_tray, ams_trays)
-        boundaries = journal_boundaries_for_tray(journal_events, global_tray_id) if journal_events else []
+        boundaries = (
+            journal_boundaries_for_tray(journal_events, global_tray_id, plan.search if plan is not None else None)
+            if journal_events
+            else []
+        )
         # A single boundary is an answer, not "no split" — the whole print on the
         # spool that fed it while the mapped slot was empty from the start. Both
         # inventory backends must read the helper the same way or attribution
@@ -976,7 +984,12 @@ async def _report_journal_splits(
                 uncharged_out.append((global_tray_id, round(split.unknown_start, 2)))
         from backend.app.services.usage_tracker import _autoswitch_purge_for_tray
 
-        _purge = _autoswitch_purge_for_tray(journal_events or [], global_tray_id, runout_purge_grams)
+        _purge = _autoswitch_purge_for_tray(
+            journal_events or [],
+            global_tray_id,
+            runout_purge_grams,
+            plan.purge_runouts(slot_id) if plan is not None else None,
+        )
         if _purge > 0 and len(seg_grams) > 1:
             seg_grams[1] += _purge
         for (seg_start, _spool_id, spoolman_id), grams in zip(boundaries, seg_grams, strict=True):
@@ -1427,8 +1440,12 @@ async def _report_spool_usage_split_by_tray_changes(
     cost_out: _PrintCost | None = None,
     uncharged_out: list[tuple[int, float]] | None = None,
     identity=None,
+    purge_runouts: frozenset[int] | None = None,
 ) -> tuple[int, set[int]]:
     """Split each slot's grams across ``tray_changes`` and charge per-segment.
+
+    ``purge_runouts``: a multi-filament slot's own runouts (``SlotPlan.purge_runouts``, G03 §H2) —
+    each runout's purge once, to one slot; None is every runout.
 
     ``identity`` (a ``spoolman_spool_identity.ChargeCheck``) confirms a number the
     journal froze or the slot binding gave before it is charged (m266).
@@ -1497,7 +1514,7 @@ async def _report_spool_usage_split_by_tray_changes(
                 if uncharged_out is not None:
                     uncharged_out.append((UNKNOWN_FEED, round(split.unknown_start, 2)))
         slot_intervals, interval_grams = add_autoswitch_purge(
-            intervals, interval_grams, journal_events or [], runout_purge_grams
+            intervals, interval_grams, journal_events or [], runout_purge_grams, runouts=purge_runouts
         )
 
         for seg_idx, (interval, segment_grams) in enumerate(zip(slot_intervals, interval_grams, strict=True)):
@@ -2020,25 +2037,50 @@ def _single_slot_tray_from_state(state, tray_changes: list) -> int | None:
     return None
 
 
-async def _emptied_start_backup(
-    db, printer_id: int, archive_id: int, raw_tray_log, fed_slot, slot_to_tray, journal_events
-):
-    """``usage_tracker.emptied_start_backup_of`` with this execution's start snapshot (G03 §H5)."""
+def _layer_usage_of(layer_usage_raw: dict | None) -> dict | None:
+    """``tracking.layer_usage`` with its JSON string keys back to ints, or None when unreadable."""
+    if not layer_usage_raw:
+        return None
+    try:
+        return {
+            int(layer): {int(fid): mm for fid, mm in filaments.items()} for layer, filaments in layer_usage_raw.items()
+        }
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+async def _slot_plan(db, printer_id: int, archive_id: int, fed, slot_to_tray, journal_events):
+    """``usage_attribution.slot_plan`` of this print (G03 §H2): the live memory, the stored start mapping,
+    the start snapshot by the archive's recovery identity."""
+    from backend.app.services.printer_manager import printer_manager as _pm
+    from backend.app.services.usage_tracker import _log_slot_plan
+    from backend.app.utils.usage_attribution import chronology_with_journal, slot_plan
+
+    snapshot = await _start_snapshot(db, printer_id, archive_id)
+    state = _pm.get_status(printer_id)
+    memory = list(getattr(state, "tray_change_log", []) or []) if state is not None else None
+    plan = slot_plan(
+        chronology_with_journal(memory, journal_events),
+        fed=fed,
+        slot_to_tray=slot_to_tray,
+        start_mapping=bool(slot_to_tray),
+        snapshot=snapshot,
+        journal_events=journal_events,
+        live_raw=getattr(state, "raw_data", None),
+    )
+    _log_slot_plan("[SPOOLMAN]", archive_id, plan)
+    return plan
+
+
+async def _start_snapshot(db, printer_id: int, archive_id: int) -> dict | None:
+    """This execution's start snapshot (G03 §H8), read by the archive's recovery identity."""
     from backend.app.models.archive import PrintArchive
-    from backend.app.services.usage_tracker import emptied_start_backup_of, start_snapshot_of
+    from backend.app.services.usage_tracker import start_snapshot_of
 
     identity = (
         await db.execute(select(PrintArchive.recovery_identity).where(PrintArchive.id == archive_id))
     ).scalar_one_or_none()
-    snapshot = await start_snapshot_of(db, printer_id, identity)
-    return emptied_start_backup_of(
-        raw_tray_log,
-        fed_slot,
-        slot_to_tray,
-        start_mapping=True,
-        start_snapshot=snapshot,
-        journal_events=journal_events,
-    )
+    return await start_snapshot_of(db, printer_id, identity)
 
 
 def _completion_slot_to_tray(
@@ -2188,6 +2230,7 @@ async def _report_usage(printer_id: int, archive_id: int, completion: Completion
         tray_changes: list[tuple[int, int]] = []
         sole_tray: int | None = None
         _state = None
+        plan = None  # a multi-filament print's per-slot plan (G03 §H2-§H3)
 
         # The print's usage journal (m153): runout boundaries + frozen spool
         # ids, shared with the internal tracker so both backends attribute
@@ -2208,27 +2251,47 @@ async def _report_usage(printer_id: int, archive_id: int, completion: Completion
             # (BMCU tray_now=254 on every load) fed nothing. The journal's
             # unknown feed governs the memory (F5); with no printer state at
             # all, the journal is the chronology (F6).
+            from backend.app.services.usage_tracker import emptied_start_backup_of
             from backend.app.utils.usage_attribution import (
                 chronology_with_journal,
                 normalize_tray_changes,
+                print_chronology,
                 sole_feeding_tray,
             )
 
             memory = list(getattr(_state, "tray_change_log", []) or []) if _state is not None else None
-            raw_tray_log = chronology_with_journal(memory, journal_events)
+            start_snapshot = await _start_snapshot(db, printer_id, archive_id)
+            # A passing external input is the tail of the tray before it (G03 §H4).
+            raw_tray_log = print_chronology(
+                chronology_with_journal(memory, journal_events),
+                fed=fed,
+                slot_to_tray=slot_to_tray,
+                snapshot=start_snapshot,
+                live_raw=getattr(_state, "raw_data", None),
+                journal_events=journal_events,
+            )
             tray_changes = normalize_tray_changes(raw_tray_log)
             sole_tray = sole_feeding_tray(raw_tray_log)
             if sole_tray is None and len(raw_tray_log) == 1 and slot_to_tray:
                 # #3840 (G03 §H5): the mapped reel empty at the start, its backup fed the print. The
                 # stored mapping is the start's (command, then queue); none means no H5.
-                backup = await _emptied_start_backup(
-                    db, printer_id, archive_id, raw_tray_log, fed[0], slot_to_tray, journal_events
+                backup = emptied_start_backup_of(
+                    raw_tray_log,
+                    fed[0],
+                    slot_to_tray,
+                    start_mapping=True,
+                    start_snapshot=start_snapshot,
+                    journal_events=journal_events,
                 )
                 if backup is not None:
                     logger.info(
                         "[SPOOLMAN] Archive %s: mapped reel empty at the start; tray %d fed it", archive_id, backup
                     )
                     sole_tray, tray_changes = backup, []
+        elif len(fed) > 1:
+            # A multi-filament print reads each slot's own chronology (G03 §H2); the stored mapping is
+            # the start's, and none refuses every slot to today's attribution.
+            plan = await _slot_plan(db, printer_id, archive_id, fed, slot_to_tray, journal_events)
         # The boundary every split divides up to, from the completion event: the plate's layer
         # count, else — P1S firmware resets it at print end — the terminal or captured layer.
         # The printer is not asked: by now it may be running the next print.
@@ -2354,13 +2417,49 @@ async def _report_usage(printer_id: int, archive_id: int, completion: Completion
                     handled_global_tray_ids |= _every_global_tray(tray_remain_start, ams_trays)
             else:
                 logger.info("[SPOOLMAN] Reporting per-filament usage for archive %s", archive_id)
+                rest_usage = filament_usage
+                charge_slot_to_tray = slot_to_tray
+                if plan is not None:
+                    # A multi-filament slot split by its own chronology (G03 §H2), charged as the
+                    # single-filament split charges; a slot a backup fed from the start, to it.
+                    for plan_slot, chron in sorted(plan.changes.items()):
+                        slot_usage = [u for u in filament_usage if u.get("slot_id") == plan_slot]
+                        split_updated, split_handled = await _report_spool_usage_split_by_tray_changes(
+                            client,
+                            slot_usage,
+                            chron,
+                            ams_trays,
+                            _layer_usage_of(layer_usage_raw),
+                            bound,
+                            f"Archive {archive_id}",
+                            printer_serial,
+                            printer_id=printer_id,
+                            slot_colors_out=slot_colors,
+                            slot_materials_out=slot_materials,
+                            journal_events=journal_events,
+                            runout_purge_grams=runout_purge_grams,
+                            cost_out=print_cost,
+                            uncharged_out=uncharged,
+                            identity=identity,
+                            purge_runouts=plan.purge_runouts(plan_slot),
+                        )
+                        spools_updated += split_updated
+                        handled_global_tray_ids |= split_handled
+                        if UNKNOWN_FEED in split_handled:
+                            handled_global_tray_ids |= _every_global_tray(tray_remain_start, ams_trays)
+                    rest_usage = [u for u in filament_usage if u.get("slot_id") not in plan.changes]
+                    if plan.sole:
+                        charge_slot_to_tray = list(slot_to_tray or [])
+                        for plan_slot, tray in plan.sole.items():
+                            charge_slot_to_tray.extend([-2] * (plan_slot - len(charge_slot_to_tray)))
+                            charge_slot_to_tray[plan_slot - 1] = tray
                 # Slots whose tray has journal (runout) boundaries are split
                 # per-segment on the frozen spoolman ids; the rest go through
                 # the normal single-charge path below.
                 split_updated, split_handled, usage_items = await _report_journal_splits(
                     client,
-                    filament_usage,
-                    slot_to_tray,
+                    rest_usage,
+                    charge_slot_to_tray,
                     ams_trays,
                     journal_events,
                     layer_usage_raw,
@@ -2370,6 +2469,7 @@ async def _report_usage(printer_id: int, archive_id: int, completion: Completion
                     cost_out=print_cost,
                     uncharged_out=uncharged,
                     identity=identity,
+                    plan=plan,
                 )
                 spools_updated += split_updated
                 handled_global_tray_ids |= split_handled
@@ -2377,7 +2477,7 @@ async def _report_usage(printer_id: int, archive_id: int, completion: Completion
                     client,
                     usage_items,
                     ams_trays,
-                    slot_to_tray,
+                    charge_slot_to_tray,
                     f"Archive {archive_id}",
                     printer_serial,
                     printer_id=printer_id,
@@ -2393,7 +2493,7 @@ async def _report_usage(printer_id: int, archive_id: int, completion: Completion
                 # tray — the remain%-delta path stays free to cover it (#2953).
                 for slot_id, used in usage_items:
                     if used > 0:
-                        handled_global_tray_ids.add(_resolve_global_tray_id(slot_id, slot_to_tray, ams_trays))
+                        handled_global_tray_ids.add(_resolve_global_tray_id(slot_id, charge_slot_to_tray, ams_trays))
                 # Except a slot the slicer marks used at 0.00 g beside weighed ones, on a tray the
                 # dispatched mapping names: a support filament used for a few millimetres
                 # (upstream #3939, C26). That is the answer for its tray, and Path 2 charged the
@@ -2406,6 +2506,10 @@ async def _report_usage(printer_id: int, archive_id: int, completion: Completion
                         zero_slot = u.get("slot_id", 0)
                         if _mapped_global_tray_id(zero_slot, slot_to_tray) is not None:
                             handled_global_tray_ids.add(_resolve_global_tray_id(zero_slot, slot_to_tray, ams_trays))
+
+        if plan is not None:
+            # G03 §H2a: no remain% fallback charges a tray of the owner table.
+            handled_global_tray_ids |= {tray for tray in plan.owners if tray >= 0}
 
         # Belt-and-braces against the multicolour runout double-count: every
         # tray the journal names is off-limits to the remain%-delta path.

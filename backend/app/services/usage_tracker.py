@@ -1018,8 +1018,15 @@ def loaded_trays_in_slicer_order(lookup: dict, presence: dict[int, bool]) -> lis
     return sorted(gid for gid, info in lookup.items() if presence.get(gid, bool(info.get("tray_type"))))
 
 
-def journal_boundaries_for_tray(events: list, global_tray_id: int) -> list[tuple[int, int | None, int | None]]:
+def journal_boundaries_for_tray(
+    events: list, global_tray_id: int, search=None
+) -> list[tuple[int, int | None, int | None]]:
     """Spool-change boundaries for ONE tray: ``[(start_layer, spool_id, spoolman_id)]``.
+
+    ``search`` (``usage_attribution.JournalSearch``) is a multi-filament print's H3 rule (G03
+    §H3): a backup is a candidate tray — the runout tray's feed path, no other fed slot's mapped
+    tray — in the rescue's start, ``moved_elsewhere`` and an episode's backup alike, and an
+    episode's backup is the peak the slot plan judged. None (a single-filament print): as before.
 
     Handles MULTIPLE runout episodes of the same tray in one print (two short
     reels back-to-back is real). Per episode, in event order: the origin runs
@@ -1081,6 +1088,7 @@ def journal_boundaries_for_tray(events: list, global_tray_id: int) -> list[tuple
             e.event == EVENT_TRAY_CHANGE
             and e.global_tray_id is not None
             and e.global_tray_id != global_tray_id
+            and (search is None or search.is_candidate(e.global_tray_id, global_tray_id))
             and any(e.id > r.id and e.layer_num <= r.layer_num + 1 for r in runouts)
             for e in events
         )
@@ -1091,6 +1099,7 @@ def journal_boundaries_for_tray(events: list, global_tray_id: int) -> list[tuple
             and start.spool_id is not None
             and start.global_tray_id is not None
             and start.global_tray_id != global_tray_id
+            and (search is None or search.is_candidate(start.global_tray_id, global_tray_id))
         ):
             return [(0, start.spool_id, start.spoolman_spool_id)]
 
@@ -1131,8 +1140,15 @@ def journal_boundaries_for_tray(events: list, global_tray_id: int) -> list[tuple
         # 838, slot 3 empty at layer 0, backed up to slot 2 at layer 0, refilled
         # by hand at layer 28 — and the whole stretch booked to the layer-28
         # reel while its five sibling prints had each charged the backup.
-        backup = (
-            next(
+        if runout.kind != KIND_AUTOSWITCH:
+            backup = None
+        elif search is not None:
+            # The multi-filament rule (G03 §H3): the peak the slot plan judged, else the window's.
+            from backend.app.utils.usage_attribution import h3_peak
+
+            backup = search.peaks[runout.id] if runout.id in search.peaks else h3_peak(events, runout, search)
+        else:
+            backup = next(
                 (
                     e
                     for e in events
@@ -1144,9 +1160,6 @@ def journal_boundaries_for_tray(events: list, global_tray_id: int) -> list[tuple
                 ),
                 None,
             )
-            if runout.kind == KIND_AUTOSWITCH
-            else None
-        )
         if backup is not None:
             segments.append((runout.layer_num, backup.spool_id, backup.spoolman_spool_id))
         elif loaded is not None:
@@ -1185,14 +1198,25 @@ def journal_boundaries_for_tray(events: list, global_tray_id: int) -> list[tuple
     return merged if len(merged) > 1 else []
 
 
-def _autoswitch_purge_for_tray(events: list, global_tray_id: int, purge_grams: float) -> float:
-    """The purge grams owed to a journal-split backup segment on this tray."""
+def _autoswitch_purge_for_tray(
+    events: list, global_tray_id: int, purge_grams: float, runouts: frozenset[int] | None = None
+) -> float:
+    """The purge grams owed to a journal-split backup segment on this tray.
+
+    ``runouts``: only the runouts whose purge is this slot's (``SlotPlan.purge_runouts``, G03
+    §H2 — once per runout, never to both slots of a shared tray); None is every runout.
+    """
     from backend.app.models.print_usage_event import EVENT_RUNOUT, KIND_AUTOSWITCH
 
     if purge_grams <= 0 or not events:
         return 0.0
     for e in without_stale_refill_runouts(events):
-        if e.event == EVENT_RUNOUT and e.kind == KIND_AUTOSWITCH and e.global_tray_id == global_tray_id:
+        if (
+            e.event == EVENT_RUNOUT
+            and e.kind == KIND_AUTOSWITCH
+            and e.global_tray_id == global_tray_id
+            and (runouts is None or e.id in runouts)
+        ):
             return purge_grams
     return 0.0
 
@@ -2390,6 +2414,21 @@ def _every_ams_tray_key(state) -> set[tuple[int, int]]:
     return keys
 
 
+def _log_slot_plan(prefix: str, archive_id, plan) -> None:
+    """One line for what a multi-filament print's slot plan decided (G03 §H2): the slots split by
+    their own chronology, those a backup fed from the start, and each refusal with its reason."""
+    if plan.changes or plan.sole:
+        logger.info(
+            "%s 3MF: archive %s slot chronologies %s, fed from the start by a backup %s",
+            prefix,
+            archive_id,
+            plan.changes,
+            plan.sole,
+        )
+    for slot, reason in sorted(plan.refused.items()):
+        logger.info("%s 3MF: archive %s slot %d keeps its mapping and journal: %s", prefix, archive_id, slot, reason)
+
+
 # The mapping sources of the print's start (G03 §H0); ``mqtt`` and ``color_match`` are read late.
 _START_MAPPING_SOURCES = frozenset({"print_cmd", "queue", "print_cmd+queue_external"})
 
@@ -2615,6 +2654,8 @@ async def _track_from_3mf(
     tray_now_override: int | None = None
     tray_changes: list[tuple[int, int]] = []  # [(global_tray_id, layer_num), ...]
     sole_tray: int | None = None
+    # A multi-filament print's per-slot plan (G03 §H2-§H3); None for a single-filament print.
+    plan = None
     state = (
         printer_manager.get_status(printer_id)
         if single_filament or (not slot_to_tray and len(nonzero_slots) == 1)
@@ -2629,13 +2670,22 @@ async def _track_from_3mf(
             chronology_splits,
             chronology_with_journal,
             normalize_tray_changes,
+            print_chronology,
             sole_feeding_tray,
         )
 
         # The journal's unknown feed governs a memory that never heard of it (post-rebuild F5) —
         # and with no printer state at all, the journal is the chronology (F6).
         memory = (getattr(state, "tray_change_log", []) or []) if state is not None else None
-        raw_tray_log = chronology_with_journal(memory, journal_events)
+        # A passing external input is the tail of the tray before it (G03 §H4).
+        raw_tray_log = print_chronology(
+            chronology_with_journal(memory, journal_events),
+            fed=fed,
+            slot_to_tray=slot_to_tray,
+            snapshot=start_snapshot,
+            live_raw=getattr(state, "raw_data", None),
+            journal_events=journal_events,
+        )
         tray_changes = normalize_tray_changes(raw_tray_log)
         sole_tray = sole_feeding_tray(raw_tray_log)
         if sole_tray is None and len(raw_tray_log) == 1:
@@ -2652,21 +2702,24 @@ async def _track_from_3mf(
                 logger.info("[UsageTracker] 3MF: mapped reel empty at the start; tray %d fed the print", backup)
                 sole_tray, tray_changes = backup, []
     elif len(fed) > 1:
-        # Multi-material print: every filament change moves tray_now, so the log
-        # can't be read as "this slot moved to that tray" and splitting would
-        # attribute worse than the mapping does. Say so rather than silently
-        # dropping the evidence — a runout mid-print on a multi-material job
-        # still lands entirely on the mapped tray.
+        # Multi-material print: every filament change moves tray_now, so the log is read per
+        # slot (G03 §H2): each fed slot's own chronology, its backups by the feed path and the
+        # filament, the journal judged against it. A slot the plan refuses keeps today's
+        # attribution — its journal (§H3), else its mapping — and the log line says why.
+        from backend.app.utils.usage_attribution import chronology_with_journal, slot_plan
+
         _multi_state = printer_manager.get_status(printer_id)
-        if len(getattr(_multi_state, "tray_change_log", []) or []) > 1:
-            logger.warning(
-                "[UsageTracker] 3MF: %d tray changes observed but %d filament slots used — "
-                "splitting needs a single slot, attributing by mapping alone (printer %d, archive %s)",
-                len(_multi_state.tray_change_log),
-                len(fed),
-                printer_id,
-                archive_id,
-            )
+        memory = list(getattr(_multi_state, "tray_change_log", []) or []) if _multi_state is not None else None
+        plan = slot_plan(
+            chronology_with_journal(memory, journal_events),
+            fed=fed,
+            slot_to_tray=slot_to_tray,
+            start_mapping=mapping_source in _START_MAPPING_SOURCES,
+            snapshot=start_snapshot,
+            journal_events=journal_events or [],
+            live_raw=getattr(_multi_state, "raw_data", None),
+        )
+        _log_slot_plan("[UsageTracker]", archive_id, plan)
 
     from backend.app.utils.usage_attribution import chronology_splits
 
@@ -2779,7 +2832,9 @@ async def _track_from_3mf(
         # is charged exactly once — a tray the print returns to is charged
         # again for its new stretch, to the reel that sat in it then; skipping
         # it as "already handled" lost that stretch (BMCU refill, 2026-10-21).
-        if used_g > 0 and chronology_splits(tray_changes):
+        # A multi-filament print splits a slot by its own chronology (G03 §H2), never the print's.
+        slot_changes = plan.changes.get(slot_id, []) if plan is not None else tray_changes
+        if used_g > 0 and chronology_splits(slot_changes):
             # Compute total weight for this slot (same logic as normal path)
             if layer_grams and slot_id in layer_grams:
                 total_weight = layer_grams[slot_id]
@@ -2796,7 +2851,7 @@ async def _track_from_3mf(
                 not_recorded_tray,
             )
 
-            layer_intervals = feed_intervals(tray_changes, journal_events or [])
+            layer_intervals = feed_intervals(slot_changes, journal_events or [])
             # Every tray of this slot's stretches is this split's, whatever share it ends up
             # with: a stretch that printed nothing or went unrecorded is not the remain-delta
             # fallback's to charge afterwards.
@@ -2834,7 +2889,11 @@ async def _track_from_3mf(
             # A purge whose backup normalized away comes back as an interval of
             # its own, after the layer intervals.
             intervals, interval_grams = add_autoswitch_purge(
-                layer_intervals, interval_grams, journal_events or [], runout_purge_grams
+                layer_intervals,
+                interval_grams,
+                journal_events or [],
+                runout_purge_grams,
+                runouts=plan.purge_runouts(slot_id) if plan is not None else None,
             )
             if any(iv.tray == UNKNOWN_FEED for iv in intervals):
                 # Nobody saw what fed part of this slot — a stretch, or the purge of a backup
@@ -2965,9 +3024,11 @@ async def _track_from_3mf(
 
         # Map 3MF slot_id to physical (ams_id, tray_id) using resolved mapping
         tray_is_a_guess = False
-        if tray_now_override is not None:
-            # Single-filament non-queue print: use actual tray from printer state
-            global_tray_id = tray_now_override
+        slot_override = plan.sole.get(slot_id, tray_now_override) if plan is not None else tray_now_override
+        if slot_override is not None:
+            # Single-filament non-queue print: use actual tray from printer state; a multi-filament
+            # slot the #3840 predecessor fed from its start (G03 §H2): that backup.
+            global_tray_id = slot_override
         else:
             # Explicit mapping (print command, MQTT, queue, color match)
             global_tray_id = None
@@ -3098,8 +3159,8 @@ async def _track_from_3mf(
         # single-slot multi-tray prints); the boundary math is the same
         # helper, so the two cannot drift.
         journal_segs = (
-            journal_boundaries_for_tray(journal_events, global_tray_id)
-            if journal_events and not chronology_splits(tray_changes)
+            journal_boundaries_for_tray(journal_events, global_tray_id, plan.search if plan is not None else None)
+            if journal_events and not chronology_splits(slot_changes)
             else []
         )
         # One segment is a real answer, not "no split": it is the whole print on
@@ -3141,7 +3202,12 @@ async def _track_from_3mf(
             _purge = (
                 0.0
                 if tray_already_charged
-                else _autoswitch_purge_for_tray(journal_events or [], global_tray_id, runout_purge_grams)
+                else _autoswitch_purge_for_tray(
+                    journal_events or [],
+                    global_tray_id,
+                    runout_purge_grams,
+                    plan.purge_runouts(slot_id) if plan is not None else None,
+                )
             )
             if _purge > 0 and len(seg_grams) > 1:
                 seg_grams[1] += _purge
@@ -3319,6 +3385,10 @@ async def _track_from_3mf(
             tray_id,
             status,
         )
+
+    if plan is not None:
+        # G03 §H2a: no remain% fallback charges a tray of the owner table, whatever this pass gave it.
+        handled_trays.update(_global_tray_key(tray, track_layout) for tray in plan.owners if tray >= 0)
 
     # --- Adopt the matched inventory spools' colours for the archive (#1494) ---
     # The archive's filament_color was set from the slicer's 3MF at creation

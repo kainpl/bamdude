@@ -1,0 +1,619 @@
+"""A multi-filament print's tray chronology read per slot (G03 §H2–§H4; upstream #3650, #3840, #3860).
+
+``tray_now`` moves on every colour change, so the print's chronology cannot be split as a
+single-filament one is. A backup still shows: the one kind of entry that loads a tray outside the
+mapping. ``slot_plan`` gives each fed slot its own list — an unmapped tray continues the slot of the
+entry before it on the same feed path, of the same filament — refuses what it cannot prove (each
+refusal with its reach), judges the journal's backups (H3) against one owner table (H2a) and the
+chronology (H2b), and both writers charge by it. A refused slot keeps today's attribution.
+
+Spec: vault ``60-specs/g03-ams-usage-spec.md`` §H2, §H2a, §H2b, §H3, §H4.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+import backend.app.models.printer_location  # noqa: F401 — resolves Printer's relationship
+from backend.app.models.archive import PrintArchive
+from backend.app.models.print_usage_event import (
+    EVENT_OBSERVATION_GAP,
+    EVENT_RUNOUT,
+    EVENT_START,
+    EVENT_TRAY_CHANGE,
+    KIND_AUTOSWITCH,
+)
+from backend.app.models.spool import Spool
+from backend.app.models.spool_assignment import SpoolAssignment
+from backend.app.services.usage_tracker import journal_boundaries_for_tray
+from backend.app.utils.usage_attribution import (
+    UNKNOWN_FEED,
+    JournalSearch,
+    normalize_tray_changes,
+    slot_plan,
+    without_passing_external,
+)
+
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("spoolman_charge_admitted")]
+
+A, B, C, D = 0, 1, 2, 3  # slot 1 maps A (black), slot 2 maps C (white); B and D are their backups
+EXT = 254
+BLACK, WHITE = "000000FF", "FFFFFFFF"
+
+
+def _tray(present=True, ftype="PLA", idx="GFA00", color=BLACK, path=0):
+    return {"present": present, "type": ftype, "color": color, "idx": idx, "path": path}
+
+
+def _snap(seen=True, **trays):
+    base = {
+        A: _tray(),
+        B: _tray(),
+        C: _tray(color=WHITE),
+        D: _tray(color=WHITE),
+        EXT: _tray(None, "", "", ""),
+    }
+    base.update({int(k.removeprefix("t")): v for k, v in trays.items()})
+    return {"version": 1, "start_seen": seen, "trays": {str(k): v for k, v in base.items()}}
+
+
+def _fed(*slots):
+    colours = {1: "#000000", 2: "#FFFFFF", 3: "#FF0000"}
+    return [
+        {
+            "slot_id": s,
+            "used_g": 10.0,
+            "type": "PLA",
+            "tray_info_idx": "GFA00",
+            "color": colours[s],
+            "slicer_used": True,
+        }
+        for s in slots
+    ]
+
+
+def _ev(id_, event, tray=None, layer=0, kind=None, spool=None, spoolman=None):
+    return SimpleNamespace(
+        id=id_,
+        event=event,
+        global_tray_id=tray,
+        layer_num=layer,
+        kind=kind,
+        spool_id=spool,
+        spoolman_spool_id=spoolman,
+    )
+
+
+def _plan(raw, *, snapshot=None, mapping=(A, C), fed=(1, 2), journal=(), start_mapping=True, live_raw=None):
+    return slot_plan(
+        list(raw),
+        fed=_fed(*fed),
+        slot_to_tray=list(mapping),
+        start_mapping=start_mapping,
+        snapshot=_snap() if snapshot is None else snapshot,
+        journal_events=list(journal),
+        live_raw=live_raw,
+    )
+
+
+# A black, C white; A runs out at layer 10 while slot 1 prints, its backup B takes over.
+BACKUP_AT_10 = [(A, 0), (C, 0), (A, 1), (C, 1), (A, 10), (B, 10), (C, 10), (B, 11), (C, 11)]
+
+
+class TestSlotChronologies:
+    def test_a_backup_continues_the_slot_before_it(self):
+        plan = _plan(BACKUP_AT_10)
+
+        assert plan.changes == {1: [(A, 0), (B, 10)]}
+        assert plan.refused == {}
+        assert plan.owners[B] == {1} and plan.owners[C] == {2}
+
+    def test_several_changes_in_one_layer_keep_the_backup(self):
+        """F1: the print's own normalization keeps a layer's last entry and loses the backup."""
+        assert B not in [tray for tray, _layer in normalize_tray_changes(BACKUP_AT_10)]
+        assert _plan(BACKUP_AT_10).changes[1] == [(A, 0), (B, 10)]
+
+    def test_a_chain_a_to_b_to_c(self):
+        raw = [*BACKUP_AT_10, (B, 20), (D, 20), (C, 21), (D, 22)]
+        snap = _snap(t3=_tray())  # D black too: slot 1's next backup
+        assert _plan(raw, snapshot=snap).changes == {1: [(A, 0), (B, 10), (D, 20)]}
+
+    def test_refilled_and_back(self):
+        """F4: A → B, A refilled, then B → A again: one return is a refill, not alternation."""
+        raw = [*BACKUP_AT_10, (A, 30), (C, 31), (A, 32)]
+        assert _plan(raw).changes == {1: [(A, 0), (B, 10), (A, 30)]}
+
+    def test_alternating_between_two_trays_refuses_that_slot(self):
+        raw = [*BACKUP_AT_10, (A, 30), (C, 31), (B, 40), (C, 41)]
+        plan = _plan(raw)
+        assert set(plan.refused) == {1}
+        assert 1 not in plan.changes
+
+    def test_another_filament_refuses_the_path(self):
+        plan = _plan(BACKUP_AT_10, snapshot=_snap(t1=_tray(ftype="PETG", idx="GFG00")))
+        assert set(plan.refused) == {1, 2} and plan.changes == {}
+
+    def test_an_unknown_filament_with_several_slots_on_the_path_refuses_it(self):
+        """N16: B reports no filament and the path feeds two slots."""
+        plan = _plan(BACKUP_AT_10, snapshot=_snap(t1=_tray(ftype="", idx="", color="")))
+        assert set(plan.refused) == {1, 2}
+
+    def test_an_unknown_filament_alone_on_its_path_is_accepted(self):
+        snap = _snap(t1=_tray(ftype="", idx="", color=""), t2=_tray(color=WHITE, path=1), t3=_tray(color=WHITE, path=1))
+        assert _plan(BACKUP_AT_10, snapshot=snap).changes == {1: [(A, 0), (B, 10)]}
+
+    def test_two_nozzles_keep_their_own_backups(self):
+        """F2 / N11: each nozzle's entries continue only that nozzle's slots."""
+        snap = _snap(t2=_tray(color=WHITE, path=1), t3=_tray(color=WHITE, path=1))
+        raw = [(A, 0), (C, 0), (A, 5), (C, 5), (D, 6), (A, 7), (B, 8), (D, 9)]
+        assert _plan(raw, snapshot=snap).changes == {1: [(A, 0), (B, 8)], 2: [(C, 0), (D, 6)]}
+
+    def test_a_tray_two_slots_share_refuses_both(self):
+        plan = _plan([(A, 0), (A, 5), (B, 10)], mapping=(A, A))
+        assert set(plan.refused) == {1, 2}
+
+    def test_a_slot_with_an_external_mapping_owns_the_external_entries(self):
+        plan = _plan([(A, 0), (EXT, 1), (A, 2), (EXT, 3)], mapping=(A, -1))
+        assert set(plan.refused) == {2} and plan.changes == {}
+
+    def test_an_unknown_feed_refuses_the_print(self):
+        assert set(_plan([(A, 0), (C, 1), (UNKNOWN_FEED, 5), (C, 6)]).refused) == {1, 2}
+
+    def test_a_tray_the_snapshot_does_not_know_refuses_the_print(self):
+        assert set(_plan([(A, 0), (C, 1), (7, 5)]).refused) == {1, 2}
+
+    def test_without_the_start_mapping_or_a_snapshot_every_slot_is_refused(self):
+        assert set(_plan(BACKUP_AT_10, start_mapping=False).refused) == {1, 2}
+        assert set(_plan(BACKUP_AT_10, snapshot={}).refused) == {1, 2}
+
+    def test_a_tray_first_seen_after_a_gap_refuses_the_path(self):
+        gap = [_ev(1, EVENT_OBSERVATION_GAP, layer=8)]
+        plan = _plan([(A, 0), (C, 0), (A, 9), (B, 9), (C, 10)], journal=gap)
+        assert set(plan.refused) == {1, 2}
+
+    def test_a_slot_whose_tray_changed_across_a_gap_is_refused(self):
+        gap = [_ev(1, EVENT_OBSERVATION_GAP, layer=8)]
+        raw = [(A, 0), (C, 0), (A, 3), (B, 3), (C, 4), (B, 5), (C, 6), (A, 9), (C, 10)]
+        plan = _plan(raw, journal=gap)
+        assert set(plan.refused) == {1}
+
+
+class TestTheStart:
+    def test_a_leftover_on_the_start_layer_fed_nothing(self):
+        plan = _plan([(D, 0), (A, 0), (C, 0), (A, 1)])
+        assert plan.refused == {} and plan.changes == {}
+
+    def test_a_leftover_that_outlived_the_start_layer_refuses_the_path(self):
+        assert set(_plan([(D, 0), (A, 3), (C, 3)]).refused) == {1, 2}
+
+    def test_the_predecessor_on_a_seen_start_takes_the_slot_from_layer_0(self):
+        """#3840 / N7: A empty, its backup B first reported at layer 3 — the slot is B's whole."""
+        plan = _plan([(B, 3), (C, 3), (B, 4), (C, 4)])
+        assert plan.sole == {1: B} and plan.changes == {}
+        assert plan.owners[A] == {1}  # r4 L2: the mapped tray stays its slot's
+
+    def test_the_predecessor_at_layer_0_needs_the_mapped_tray_empty(self):
+        empty = _snap(t0=_tray(present=False, ftype="", idx="", color=""))
+        assert _plan([(B, 0), (C, 0), (B, 1), (C, 1)], snapshot=empty).sole == {1: B}
+        # F6: a remnant of the last print, the load of A missed — A held a reel at the start.
+        plan = _plan([(B, 0), (C, 0), (C, 1)])
+        assert plan.sole == {} and plan.refused == {} and plan.changes == {}
+
+    def test_an_adopted_print_keeps_the_mapped_tray(self):
+        """r4 H1: an adoption makes up a start of its own — no predecessor, the slot on A."""
+        plan = _plan([(B, 3), (C, 3), (B, 4), (C, 4)], snapshot=_snap(seen=False))
+        assert plan.sole == {} and 1 not in plan.changes
+
+    def test_a_seed_after_a_restart_keeps_the_mapped_tray(self):
+        gap = [_ev(1, EVENT_OBSERVATION_GAP, layer=2)]
+        plan = _plan([(B, 3), (C, 3), (B, 4), (C, 4)], journal=gap)
+        assert plan.sole == {} and 1 not in plan.changes
+
+
+class TestPassingExternal:
+    def _drop(self, raw, *, snapshot=None, fed_trays=(A,), journal=(), live_raw=None):
+        return without_passing_external(
+            list(raw),
+            fed_trays=list(fed_trays),
+            snapshot=_snap() if snapshot is None else snapshot,
+            live_raw=live_raw,
+            journal_events=list(journal),
+        )
+
+    def test_the_tube_tail_of_a_run_out_tray_is_that_trays(self):
+        assert self._drop([(A, 0), (EXT, 10), (B, 12)]) == [(A, 0), (B, 12)]
+
+    def test_a_holder_with_a_configured_type_is_a_feed(self):
+        snap = _snap(t254=_tray(None, "PLA", "GFA00", BLACK))
+        assert self._drop([(A, 0), (EXT, 10), (B, 12)], snapshot=snap) == [(A, 0), (EXT, 10), (B, 12)]
+
+    def test_a_holder_no_source_knows_is_a_feed(self):
+        """N12: an adopted start's snapshot gives the path, not the holder's state."""
+        adopted = _snap(seen=False)
+        assert self._drop([(A, 0), (EXT, 10), (B, 12)], snapshot=adopted) == [(A, 0), (EXT, 10), (B, 12)]
+        # ... the live state reporting it empty is a source.
+        live = {"vt_tray": [{"id": EXT, "tray_type": ""}]}
+        assert self._drop([(A, 0), (EXT, 10), (B, 12)], snapshot=adopted, live_raw=live) == [(A, 0), (B, 12)]
+
+    def test_another_filament_after_it_keeps_it(self):
+        snap = _snap(t1=_tray(ftype="PETG", idx="GFG00"))
+        assert self._drop([(A, 0), (EXT, 10), (B, 12)], snapshot=snap) == [(A, 0), (EXT, 10), (B, 12)]
+
+    def test_a_reel_the_journal_names_keeps_it(self):
+        journal = [_ev(5, EVENT_TRAY_CHANGE, EXT, 10, spool=40)]
+        assert self._drop([(A, 0), (EXT, 10), (B, 12)], journal=journal) == [(A, 0), (EXT, 10), (B, 12)]
+
+    @pytest.mark.parametrize("fed_trays", [(A, EXT), (A, -1)])
+    def test_a_mapped_external_keeps_it(self, fed_trays):
+        assert self._drop([(A, 0), (EXT, 10), (B, 12)], fed_trays=fed_trays) == [(A, 0), (EXT, 10), (B, 12)]
+
+    def test_a_nozzle_switch_inside_the_tail(self):
+        """F2: X2D — the external's next entry on its own path decides, not the other nozzle's."""
+        snap = _snap(t2=_tray(color=WHITE, path=1))
+        assert self._drop([(A, 0), (EXT, 10), (C, 11), (B, 12)], snapshot=snap) == [(A, 0), (C, 11), (B, 12)]
+
+
+def _runout(id_, tray, layer, spool=None):
+    return _ev(id_, EVENT_RUNOUT, tray, layer, kind=KIND_AUTOSWITCH, spool=spool)
+
+
+class TestTheJournalSearch:
+    search = JournalSearch(mapped={1: A, 2: C}, snapshot=None)
+
+    def test_another_slots_tray_is_never_the_backup(self):
+        events = [
+            _ev(1, EVENT_START, A, 0, spool=11),
+            _ev(2, EVENT_TRAY_CHANGE, C, 0, spool=21),
+            _ev(3, EVENT_TRAY_CHANGE, A, 5, spool=11),
+            _runout(4, A, 10, spool=11),
+            _ev(5, EVENT_TRAY_CHANGE, C, 10, spool=21),
+            _ev(6, EVENT_TRAY_CHANGE, B, 11, spool=12),
+        ]
+        assert journal_boundaries_for_tray(events, A) == [(0, 11, None), (10, 21, None)]  # the old rule
+        assert journal_boundaries_for_tray(events, A, self.search) == [(0, 11, None), (10, 12, None)]
+
+    @pytest.mark.parametrize("runout_layer", [11, 13])
+    def test_a_late_runout_finds_its_backup_behind_it(self, runout_layer):
+        """N1, r5 N-I3: the backup's load row precedes the runout row, a layer or more."""
+        events = [
+            _ev(1, EVENT_START, A, 0, spool=11),
+            _ev(2, EVENT_TRAY_CHANGE, C, 0, spool=21),
+            _ev(3, EVENT_TRAY_CHANGE, A, 5, spool=11),
+            _ev(4, EVENT_TRAY_CHANGE, B, 10, spool=12),
+            _ev(5, EVENT_TRAY_CHANGE, C, 10, spool=21),
+            _runout(6, A, runout_layer, spool=11),
+        ]
+        assert journal_boundaries_for_tray(events, A, self.search) == [(0, 11, None), (runout_layer, 12, None)]
+
+    def test_without_an_earlier_load_of_its_tray_only_forward(self):
+        events = [
+            _ev(1, EVENT_START, C, 0, spool=21),
+            _ev(2, EVENT_TRAY_CHANGE, D, 1, spool=22),
+            _ev(3, EVENT_TRAY_CHANGE, C, 2, spool=21),
+            _runout(4, A, 5, spool=11),
+            _ev(5, EVENT_TRAY_CHANGE, B, 6, spool=12),
+        ]
+        assert journal_boundaries_for_tray(events, A, self.search)[-1] == (5, 12, None)
+
+    def test_a_gap_before_the_runout_bounds_the_search_behind_it(self):
+        """r6 R5-L2."""
+        events = [
+            _ev(1, EVENT_START, A, 0, spool=11),
+            _ev(2, EVENT_TRAY_CHANGE, C, 0, spool=21),
+            _ev(3, EVENT_TRAY_CHANGE, A, 2, spool=11),
+            _ev(4, EVENT_TRAY_CHANGE, D, 4, spool=22),
+            _ev(5, EVENT_OBSERVATION_GAP, None, 6),
+            _ev(6, EVENT_TRAY_CHANGE, B, 8, spool=12),
+            _runout(7, A, 9, spool=11),
+        ]
+        assert journal_boundaries_for_tray(events, A, self.search)[-1] == (9, 12, None)
+
+    def test_the_rescue_never_takes_another_slots_tray(self):
+        events = [_ev(1, EVENT_START, C, 0, spool=21), _runout(2, A, 0)]
+        assert journal_boundaries_for_tray(events, A) == [(0, 21, None)]  # the old rule
+        assert all(spool != 21 for _l, spool, _s in journal_boundaries_for_tray(events, A, self.search))
+
+
+def _journal_shared(d_spool=31):
+    """X → A and Y → C; A runs out at 10 and D feeds X; C runs out at 20 and D feeds Y."""
+    return [
+        _ev(1, EVENT_START, A, 0, spool=11),
+        _ev(2, EVENT_TRAY_CHANGE, C, 0, spool=21),
+        _ev(3, EVENT_TRAY_CHANGE, A, 5, spool=11),
+        _runout(4, A, 10, spool=11),
+        _ev(5, EVENT_TRAY_CHANGE, D, 10, spool=d_spool),
+        _ev(6, EVENT_TRAY_CHANGE, C, 15, spool=21),
+        _runout(7, C, 20, spool=21),
+        _ev(8, EVENT_TRAY_CHANGE, D, 20, spool=d_spool),
+    ]
+
+
+SHARED_RAW = [(A, 0), (C, 0), (A, 5), (D, 10), (C, 15), (D, 20)]
+
+
+class TestPeakAndJudge:
+    def test_a_shared_backup_of_the_same_filament_feeds_both_slots(self):
+        """r5 N-L2: D gets X's grams from the first runout and Y's from the second."""
+        same = _snap(t2=_tray(), t3=_tray())  # A, B, C, D all black PLA
+        plan = _plan(SHARED_RAW, snapshot=same, journal=_journal_shared())
+
+        assert plan.changes == {1: [(A, 0), (D, 10)], 2: [(C, 0), (D, 20)]}
+        assert plan.owners[D] == {1, 2}
+
+    def test_a_shared_backup_of_another_filament_is_a_dispute(self):
+        plan = _plan(SHARED_RAW, journal=_journal_shared())  # C white, A black
+
+        assert 1 in plan.refused or 2 in plan.refused
+        assert set(plan.search.peaks.values()) == {None}
+
+    def test_three_claimants_one_of_another_filament(self):
+        """r7 R6-L3: X and Y black, Z white, all pick D — None to all three."""
+        snap = _snap(t2=_tray(), t3=_tray(), t5=_tray(color=WHITE), t4=_tray())
+        journal = [
+            _ev(1, EVENT_START, A, 0, spool=11),
+            _runout(2, A, 5),
+            _runout(3, C, 6),
+            _runout(4, 5, 7),
+            _ev(5, EVENT_TRAY_CHANGE, D, 7, spool=31),
+        ]
+        fed = _fed(1, 2, 3)
+        fed[2]["color"] = "#FFFFFF"
+        plan = slot_plan(
+            [(A, 0), (C, 0), (5, 0)],
+            fed=fed,
+            slot_to_tray=[A, C, 5],
+            start_mapping=True,
+            snapshot=snap,
+            journal_events=journal,
+        )
+        assert set(plan.search.peaks.values()) == {None}
+
+    def test_two_refused_slots_picking_one_tray_of_another_filament(self):
+        """r4 L3 / r5 N-I1: a dispute — None to both, the first claim withdrawn too."""
+        plan = _plan(SHARED_RAW, snapshot={}, journal=_journal_shared())  # no snapshot: H2 refuses both
+        assert set(plan.refused) == {1, 2}
+        assert plan.search.peaks == {4: None, 7: None}
+
+    def test_a_late_runout_naming_another_slots_backup_is_a_dispute(self):
+        """N1 / r4 M2: C ran out, its backup's load never journaled; behind the late runout row the
+        search finds B, which the chronology gives slot 1 — slot 1 refused, slot 2 none."""
+        raw = [(A, 0), (C, 0), (A, 10), (B, 10), (C, 11), (B, 16)]
+        journal = [
+            _ev(1, EVENT_START, A, 0, spool=11),
+            _ev(2, EVENT_TRAY_CHANGE, C, 0, spool=21),
+            _ev(3, EVENT_TRAY_CHANGE, A, 10, spool=11),
+            _ev(4, EVENT_TRAY_CHANGE, B, 10, spool=12),
+            _ev(5, EVENT_TRAY_CHANGE, C, 11, spool=21),
+            _ev(6, EVENT_TRAY_CHANGE, B, 16, spool=12),
+            _runout(7, C, 16, spool=21),
+        ]
+        plan = _plan(raw, journal=journal)
+        assert 1 in plan.refused
+        assert plan.search.peaks[7] is None
+
+    def test_a_free_peak_enters_the_table_and_the_search_stops(self):
+        """A peak nobody holds is named; a later colour change of a third slot is no backup."""
+        journal = [
+            _ev(1, EVENT_START, A, 0, spool=11),
+            _ev(2, EVENT_TRAY_CHANGE, C, 0, spool=21),
+            _ev(3, EVENT_TRAY_CHANGE, A, 5, spool=11),
+            _runout(4, A, 10, spool=11),
+            _ev(5, EVENT_TRAY_CHANGE, B, 10, spool=12),
+        ]
+        journal.append(_ev(6, EVENT_TRAY_CHANGE, D, 11, spool=22))  # a third slot's colour change
+        plan = _plan([(A, 0), (C, 0), (A, 5)], snapshot={}, journal=journal)
+        assert plan.search.peaks[4].global_tray_id == B
+        assert plan.owners == {B: {1}}  # H2 refused both: the table holds only what the peak named
+
+    def test_the_journal_agreeing_with_the_chronology(self):
+        journal = [
+            _ev(1, EVENT_START, A, 0, spool=11),
+            _ev(2, EVENT_TRAY_CHANGE, C, 0, spool=21),
+            _ev(3, EVENT_TRAY_CHANGE, A, 10, spool=11),
+            _runout(4, A, 10, spool=11),
+            _ev(5, EVENT_TRAY_CHANGE, B, 10, spool=12),
+        ]
+        plan = _plan(BACKUP_AT_10, journal=journal)
+        assert plan.changes == {1: [(A, 0), (B, 10)]} and plan.refused == {}
+        assert plan.search.peaks[4].global_tray_id == B
+
+    def test_the_journal_naming_another_free_tray_refuses_the_slot(self):
+        """H2b: the chronology says B, the journal D (white, free) — the slot keeps its journal."""
+        journal = [
+            _ev(1, EVENT_START, A, 0, spool=11),
+            _ev(2, EVENT_TRAY_CHANGE, A, 10, spool=11),
+            _runout(3, A, 10, spool=11),
+            _ev(4, EVENT_TRAY_CHANGE, D, 10, spool=22),
+        ]
+        snap = _snap(t2=_tray(color=WHITE, path=1))  # C on the other nozzle: D is A's path's
+        plan = _plan(BACKUP_AT_10, snapshot=snap, journal=journal)
+        assert 1 in plan.refused and plan.owners[D] == {1}
+
+    def test_the_purge_is_once_to_the_lowest_slot_of_a_shared_tray(self):
+        """#3230: two slots on A, autoswitch to D of the same filament — the purge once, slot 1."""
+        snap = _snap(t3=_tray())
+        journal = [_ev(1, EVENT_START, A, 0, spool=11), _runout(2, A, 10, spool=11), _ev(3, EVENT_TRAY_CHANGE, D, 10)]
+        plan = _plan([(A, 0), (D, 10)], snapshot=snap, mapping=(A, A), journal=journal)
+
+        assert set(plan.refused) == {1, 2}
+        assert plan.search.peaks[2].global_tray_id == D  # agreed: the same filament
+        assert plan.purge_runouts(1) == {2} and plan.purge_runouts(2) == frozenset()
+
+
+# ── both writers ─────────────────────────────────────────────────────────────
+
+
+async def _setup(db, printer_factory):
+    printer = await printer_factory()
+    archive = PrintArchive(
+        printer_id=printer.id,
+        filename="plate.gcode.3mf",
+        print_name="plate",
+        file_path="x/plate.gcode.3mf",
+        file_size=1,
+        status="completed",
+    )
+    db.add(archive)
+    spools = {}
+    for tray in (A, B, C):
+        spool = Spool(material="PLA", subtype="Basic", brand=f"t{tray}", rgba=BLACK, label_weight=1000)
+        db.add(spool)
+        await db.flush()
+        db.add(
+            SpoolAssignment(
+                spool_id=spool.id,
+                printer_id=printer.id,
+                ams_id=0,
+                tray_id=tray,
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            )
+        )
+        spools[tray] = spool.id
+    await db.commit()
+    return printer.id, archive.id, spools
+
+
+def _state(chronology):
+    return SimpleNamespace(
+        raw_data={"ams": [{"id": 0, "tray": [{"id": t, "tray_type": "PLA"} for t in (A, B, C, D)]}]},
+        tray_change_log=list(chronology),
+        total_layers=20,
+        layer_num=20,
+        tray_now=C,
+        last_loaded_tray=C,
+    )
+
+
+USAGE = [
+    {"slot_id": 1, "used_g": 10.0, "type": "PLA", "tray_info_idx": "GFA00", "color": "#000000", "slicer_used": True},
+    {"slot_id": 2, "used_g": 6.0, "type": "PLA", "tray_info_idx": "GFA00", "color": "#FFFFFF", "slicer_used": True},
+]
+
+
+class TestTheInternalWriter:
+    async def _charge(self, db, printer_id, archive_id, snapshot):
+        from backend.app.services.usage_tracker import _track_from_3mf
+        from backend.app.utils.tray_split import CompletionSnapshot
+
+        state = _state(BACKUP_AT_10)
+        handled: set[tuple[int, int]] = set()
+        with patch("backend.app.services.usage_tracker._warn_if_low_stock", AsyncMock()):
+            result = await _track_from_3mf(
+                printer_id=printer_id,
+                archive_id=archive_id,
+                status="completed",
+                print_name="plate",
+                handled_trays=handled,
+                printer_manager=SimpleNamespace(get_status=lambda _pid: state),
+                db=db,
+                ams_mapping=[A, C],
+                file_analysis=SimpleNamespace(filament_usage=[dict(u) for u in USAGE], layer_usage=None),
+                analysis_attempted=True,
+                uncharged=[],
+                journal_events=[],
+                completion=CompletionSnapshot(layer_num=20, total_layers=20),
+                start_snapshot=snapshot,
+            )
+        charged: dict[int, float] = {}
+        for row in result:
+            charged[row["spool_id"]] = round(charged.get(row["spool_id"], 0) + row["weight_used"], 1)
+        return charged, handled
+
+    async def test_a_backup_without_a_runout_takes_its_share(self, db_session, printer_factory):
+        printer_id, archive_id, spools = await _setup(db_session, printer_factory)
+
+        charged, handled = await self._charge(db_session, printer_id, archive_id, _snap())
+
+        assert charged == {spools[A]: 5.0, spools[B]: 5.0, spools[C]: 6.0}
+        assert (0, B) in handled  # the remain% fallback leaves the backup alone
+
+    async def test_a_refused_slot_keeps_the_mapping(self, db_session, printer_factory):
+        printer_id, archive_id, spools = await _setup(db_session, printer_factory)
+
+        charged, _handled = await self._charge(db_session, printer_id, archive_id, None)  # no snapshot
+
+        assert charged == {spools[A]: 10.0, spools[C]: 6.0}
+
+
+class TestTheSpoolmanWriter:
+    async def _report(self, snapshot):
+        from backend.app.services.spoolman_tracking import report_usage
+        from backend.app.utils.tray_split import CompletionSnapshot
+        from backend.tests.unit.services.test_spoolman_tray_split import _AsyncCtx, _make_db
+
+        tracking = SimpleNamespace(
+            filament_usage=[dict(u) for u in USAGE],
+            ams_trays={t: {"tray_uuid": f"T{t}", "tag_uid": "", "tray_type": "PLA"} for t in (A, B, C, D)},
+            slot_to_tray=[A, C],
+            tray_remain_start={},
+            layer_usage={},
+            filament_properties={},
+        )
+        client = AsyncMock()
+        client.find_spool_by_tag = AsyncMock(side_effect=lambda tag: {"id": 100 + int(tag[1:]), "filament": {}})
+        client.use_spool = AsyncMock()
+        pm = MagicMock()
+        pm.get_status.return_value = _state(BACKUP_AT_10)
+        with (
+            patch("backend.app.services.spoolman_tracking.async_session", lambda: _AsyncCtx(_make_db(tracking))),
+            patch("backend.app.api.routes.settings.get_setting", AsyncMock(return_value="true")),
+            patch(
+                "backend.app.services.spoolman_tracking._get_spoolman_client_with_fallback",
+                AsyncMock(return_value=client),
+            ),
+            patch("backend.app.services.spoolman_tracking._get_printer_serial", AsyncMock(return_value="SERIAL")),
+            patch("backend.app.services.spoolman_tracking._load_journal_events", AsyncMock(return_value=[])),
+            patch("backend.app.services.spoolman_tracking._apply_spool_colors_to_archive", AsyncMock()),
+            patch("backend.app.services.spoolman_tracking._apply_spool_types_to_archive", AsyncMock()),
+            patch("backend.app.services.usage_tracker.start_snapshot_of", AsyncMock(return_value=snapshot)),
+            patch("backend.app.services.printer_manager.printer_manager", pm),
+        ):
+            await report_usage(
+                printer_id=1, archive_id=143, completion=CompletionSnapshot(layer_num=20, total_layers=20)
+            )
+        charged: dict[int, float] = {}
+        for call in client.use_spool.await_args_list:
+            charged[call.args[0]] = round(charged.get(call.args[0], 0) + call.args[1], 2)
+        return charged
+
+    async def test_a_backup_without_a_runout_takes_its_share(self):
+        assert await self._report(_snap()) == {100 + A: 5.0, 100 + B: 5.0, 100 + C: 6.0}
+
+    async def test_a_refused_slot_keeps_the_mapping(self):
+        assert await self._report(None) == {100 + A: 10.0, 100 + C: 6.0}
+
+
+class TestASingleFilamentPrintToo:
+    async def test_the_passing_external_is_the_run_out_trays(self, db_session, printer_factory):
+        """§H4 runs before both paths: X2D's 254 between A and its backup B is A's tail."""
+        from backend.app.services.usage_tracker import _track_from_3mf
+        from backend.app.utils.tray_split import CompletionSnapshot
+
+        printer_id, archive_id, spools = await _setup(db_session, printer_factory)
+        state = _state([(A, 0), (EXT, 10), (B, 12)])
+        state.raw_data["vt_tray"] = [{"id": EXT, "tray_type": ""}]
+        uncharged: list = []
+        with patch("backend.app.services.usage_tracker._warn_if_low_stock", AsyncMock()):
+            result = await _track_from_3mf(
+                printer_id=printer_id,
+                archive_id=archive_id,
+                status="completed",
+                print_name="plate",
+                handled_trays=set(),
+                printer_manager=SimpleNamespace(get_status=lambda _pid: state),
+                db=db_session,
+                ams_mapping=[A],
+                file_analysis=SimpleNamespace(filament_usage=[dict(USAGE[0])], layer_usage=None),
+                analysis_attempted=True,
+                uncharged=uncharged,
+                journal_events=[],
+                completion=CompletionSnapshot(layer_num=20, total_layers=20),
+                start_snapshot=_snap(),
+            )
+
+        assert {row["spool_id"]: row["weight_used"] for row in result} == {spools[A]: 6.0, spools[B]: 4.0}
+        assert uncharged == []
