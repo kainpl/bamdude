@@ -34,6 +34,7 @@ from backend.app.utils.direct_rack import (
     RackState,
     build_rack_state,
     dry_zone_slots,
+    dryable_zone,
     filament_setting_ids,
     project_file_entry,
 )
@@ -2882,6 +2883,11 @@ class BambuMQTTClient:
         # nothing.
         self._dry_seen_at: dict[int, float] = {}
         self._dry_unseen: dict[int, tuple[int, float]] = {}
+        # A P3C's ``device.ht`` named its dryer's countdown (``remain_time``)
+        # since the AMS block last read it: an AMS 3P's countdown is that
+        # module's, kept between frames, so only this says it was just reported
+        # (``_units_carrying_dry_time``).
+        self._ht_dry_time_fresh = False
         # BamDude switched the printer's plug off while one of them dried, and
         # the connection dropped after that: the power really went (#3662).
         self._dry_power_cut = False
@@ -5404,6 +5410,8 @@ class BambuMQTTClient:
         ht = device.get("ht")
         if isinstance(ht, dict):
             self.state.ht_dryer = {**(self.state.ht_dryer or {}), **ht}
+            if as_int(ht.get("remain_time")) is not None:
+                self._ht_dry_time_fresh = True
         nozzle = device.get("nozzle")
         if isinstance(nozzle, dict):
             if "state" in nozzle and (nozzle_state := as_int(nozzle.get("state"))) is not None:
@@ -5508,20 +5516,41 @@ class BambuMQTTClient:
         logger.debug("[%s] External spool identity changed, triggering sync callback", self.serial_number)
         self.on_ams_change(self.state.raw_data.get("ams") or [])
 
-    @staticmethod
-    def _units_carrying_dry_time(reported: object) -> set[int]:
-        """The AMS ids whose own entry in this frame carries ``dry_time``.
+    def _units_carrying_dry_time(self, reported: object, merged_ams: list) -> set[int]:
+        """The AMS ids whose countdown the printer reported itself since it was last read.
 
         The merged state keeps a unit's last countdown through a frame that does
-        not name it, so only these say what the printer just reported.
+        not name it, so only these say what the printer just reported. A regular
+        unit's is its own entry's ``dry_time``. A rack AMS's countdown is its
+        dryer's, lifted onto the unit (``direct_rack.lift_rack_drying``), so the
+        lifted value is no report: an AMS 3H's counts when its own entry's
+        drying zone named ``dry_time``, an AMS 3P's when the P3C's ``device.ht``
+        named ``remain_time`` (``_ht_dry_time_fresh``) - that module is kept
+        between frames.
         """
+        own: dict[int, dict] = {}
+        for entry in reported if isinstance(reported, list) else []:
+            if isinstance(entry, dict) and (entry_id := as_int(entry.get("id"))) is not None:
+                own[entry_id] = entry
+        ht_countdown = as_int((self.state.ht_dryer or {}).get("remain_time")) is not None
         carried: set[int] = set()
-        for unit in reported if isinstance(reported, list) else []:
-            if isinstance(unit, dict) and unit.get("dry_time") is not None:
-                try:
-                    carried.add(int(unit.get("id", -1)))
-                except (TypeError, ValueError):
+        for unit in merged_ams:
+            ams_id = as_int(unit.get("id")) if isinstance(unit, dict) else None
+            if ams_id is None:
+                continue
+            typed = unit_type(unit)
+            entry = own.get(ams_id)
+            if typed is not None and typed[1] == AmsType.ZMULTI_A and entry is not None:
+                found = dryable_zone(entry)
+                if found is not None and as_int(found[2].get("dry_time")) is not None:
+                    carried.add(ams_id)
                     continue
+            if typed is not None and typed[1] == AmsType.ZMULTI_B and unit.get("ht_dryer") and ht_countdown:
+                if self._ht_dry_time_fresh:
+                    carried.add(ams_id)
+                continue
+            if entry is not None and entry.get("dry_time") is not None:
+                carried.add(ams_id)
         return carried
 
     def _note_drying_out_of_sight(self, *, power_cut: bool = False, disconnected: bool = False) -> None:
@@ -5568,7 +5597,7 @@ class BambuMQTTClient:
         minutes_unseen = (now - seen_at) / 60
         return power_cut or remaining - minutes_unseen > _UNSEEN_DRY_END_SLACK_MINUTES
 
-    def _observe_dry_countdowns(self, merged_ams: list, reported: object) -> None:
+    def _observe_dry_countdowns(self, merged_ams: list, carried: set[int]) -> None:
         """Stamp ``dry_countdown_stalled`` on each unit of a status frame.
 
         A printer can take a drying command, keep its countdown and not heat
@@ -5577,12 +5606,12 @@ class BambuMQTTClient:
         ``DRY_COUNTDOWN_STALL_SECONDS``, in no live phase, is such a timer -
         read through ``utils/ams_drying.is_countdown_parked``.
 
-        Only a unit whose own entry in THIS frame carried ``dry_time`` is
-        judged: the merged value of a tray-only partial is what we remembered,
-        not what the printer just said, and may neither raise the flag nor
-        restart the wait. A live phase clears it on any frame.
+        Only a unit whose countdown the printer just reported (``carried``, from
+        ``_units_carrying_dry_time``) is judged: the merged value of a tray-only
+        partial is what we remembered, not what the printer just said, and may
+        neither raise the flag nor restart the wait. A live phase clears it on
+        any frame.
         """
-        carried = self._units_carrying_dry_time(reported)
         now = time.monotonic()
         for unit in merged_ams:
             try:
@@ -6261,10 +6290,15 @@ class BambuMQTTClient:
 
                 lift_rack_drying(ams_unit, _typed[1], self.state.ht_dryer)
 
+        # The units whose countdown the printer reported itself, read once for
+        # the three readers below; the P3C module's report is then used up.
+        own_dry_times = self._units_carrying_dry_time(ams_list, merged_ams)
+        self._ht_dry_time_fresh = False
+
         # A command's echo is not the printer's status: only a status frame
         # may say a countdown is - or is no longer - parked.
         if presence_is_status:
-            self._observe_dry_countdowns(merged_ams, ams_list)
+            self._observe_dry_countdowns(merged_ams, own_dry_times)
 
         # Detect AMS drying-complete falling edge per-unit (#1349). When an
         # AMS's ``dry_time`` transitions from >0 to 0 the cycle just
@@ -6274,7 +6308,6 @@ class BambuMQTTClient:
         # not our own intent. The countdown is remembered with or without a
         # callback: what a unit read when the printer went out of sight is
         # what decides how its cycle ended (upstream #3662).
-        own_dry_times = self._units_carrying_dry_time(ams_list)
         for ams_unit in merged_ams:
             try:
                 ams_id = int(ams_unit.get("id", -1))
@@ -6351,7 +6384,7 @@ class BambuMQTTClient:
         # cycle's record copies its target when the countdown starts.
         if presence_is_status:
             self._observe_dry_cycles(
-                merged_ams, ams_list, ams_data.get("ams_exist_bits") if isinstance(ams_data, dict) else None
+                merged_ams, own_dry_times, ams_data.get("ams_exist_bits") if isinstance(ams_data, dict) else None
             )
 
         # Drop cached drying-target params for any AMS that has stopped drying
@@ -11286,10 +11319,13 @@ class BambuMQTTClient:
             logger.exception("[%s] publish_raw failed for topic=%s", self.serial_number, topic)
             return False
 
-    def _observe_dry_cycles(self, ams_units: list, reported: object = None, ams_exist_bits: object = None) -> None:
+    def _observe_dry_cycles(
+        self, ams_units: list, carried: set[int] | frozenset[int] = frozenset(), ams_exist_bits: object = None
+    ) -> None:
         """Keep the per-unit drying-cycle record and report a cycle that ended.
 
-        Called for status frames only. A frame without ``dry_time`` says
+        Called for status frames only, with the units whose countdown the
+        printer just reported (``carried``). A frame without ``dry_time`` says
         nothing, and a 0 inside a live phase is the firmware's transient zero —
         the same two readings the drying-complete edge refuses. The report is
         what the printer showed of the cycle, whoever started it: BamDude, the
@@ -11322,7 +11358,6 @@ class BambuMQTTClient:
             self._dry_cut_off.discard(ams_id)
             self._drying_stops_sent.discard(ams_id)
             self._dry_cycle_gone.add(ams_id)
-        carried = self._units_carrying_dry_time(reported)
         for ams_unit in ams_units:
             try:
                 ams_id = int(ams_unit.get("id", -1))

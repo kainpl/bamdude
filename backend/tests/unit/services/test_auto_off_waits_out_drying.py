@@ -128,6 +128,46 @@ async def test_a_printer_that_never_reports_is_switched_off_as_before(run):
 
 
 @pytest.mark.asyncio
+async def test_a_printer_out_of_sight_under_a_cycle_is_waited_for(run):
+    # A ten-minute Wi-Fi drop in a ten-hour cycle: the plug stays on.
+    printer = _Printer([DRYING], *([None] * 20), [IDLE])
+    await run(printer, _delayed(after_drying_seconds=300))
+    assert printer.offs == [300 + 30 + 20 * 30 + 300]
+
+
+@pytest.mark.asyncio
+async def test_short_drops_never_add_up_to_an_off(run):
+    # Each drop used to spend the not-reported allowance, and the fifth one
+    # switched the plug off under the cycle.
+    printer = _Printer(*([[DRYING], None] * 6), [IDLE])
+    await run(printer, _delayed(after_drying_seconds=0))
+    assert printer.offs == [300 + 12 * 30]
+
+
+@pytest.mark.asyncio
+async def test_out_of_sight_past_the_cycle_s_own_countdown_goes_off(run):
+    # Two minutes were left: once they and the slack are over, the printer is
+    # given the not-reported allowance, then switched off as before.
+    printer = _Printer([{"dry_time": 2, "dry_status": 2}], None)
+    await run(printer, _delayed(after_drying_seconds=0))
+    assert printer.offs == [300 + 30 + 2 * 60 + spm._DRYING_UNSEEN_SLACK_SECONDS + spm._DRYING_UNKNOWN_WAIT_SECONDS]
+
+
+def test_the_minutes_a_printer_may_still_dry():
+    with patch.object(spm, "printer_manager") as pm:
+        for units, expected in (
+            ([IDLE], 0),
+            ([IDLE, DRYING, {"dry_time": 90, "dry_status": 2}], 600),
+            ([COOLING], 1),
+            ([{"dry_time": 600, "dry_countdown_stalled": True}], 0),
+        ):
+            pm.get_status.return_value = SimpleNamespace(connected=True, raw_data={"ams": units})
+            assert spm._printer_drying(7) == expected
+        pm.get_status.return_value = SimpleNamespace(connected=False, raw_data={"ams": [DRYING]})
+        assert spm._printer_drying(7) is None
+
+
+@pytest.mark.asyncio
 async def test_the_temperature_off_waits_for_drying_too(run):
     printer = _Printer([DRYING], [DRYING], [IDLE])
     slept = await run(printer, lambda m: m._temp_based_off(1, "tasmota", 7, 50, after_drying_seconds=0))

@@ -21,6 +21,8 @@ PASSWORD = "UserPass1!"
 AMS3H = {
     "id": 32,
     "module_type": "n10a",
+    # What the printer reports; ``dry_zone_slots`` is what the client lifts from it.
+    "zone_info": [{"zone_id": 0, "zone_slots": [5, 7]}, {"zone_id": 1, "zone_slots": [0, 1, 2, 3, 4, 6, 8]}],
     "dry_zone_slots": [5, 7],
     "tray": [
         {"id": "0", "tray_type": "TPU", "tray_info_idx": "GFU06"},
@@ -233,6 +235,35 @@ async def test_a_unit_that_cannot_dry_or_does_not_exist(
     assert response.status_code == status
     if detail is not None:
         assert response.json()["detail"] == detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "unit",
+    [
+        # An AMS 3P on a P3C without its drying module.
+        {"id": 33, "module_type": "n11a", "tray": [{"id": "1", "tray_type": "PLA", "tray_info_idx": "GFA00"}]},
+        # An AMS 3H whose report names no two-slot drying zone.
+        {**AMS3H, "zone_info": [{"zone_id": 1, "zone_slots": [0, 1, 2, 3, 4, 5, 6, 7, 8]}]},
+    ],
+    ids=["ams-3p-without-module", "ams-3h-without-zone"],
+)
+async def test_a_rack_ams_without_its_dryer_is_refused_as_the_start_is(
+    async_client: AsyncClient, printer_factory, unit
+):
+    printer = await printer_factory(model="H3C" if unit["id"] == 32 else "P3C")
+    state = MagicMock()
+    state.raw_data = {"ams": [unit]}
+    with (
+        patch("backend.app.services.printer_manager.printer_manager.get_status", new=MagicMock(return_value=state)),
+        patch(
+            "backend.app.services.printer_manager.printer_manager.is_print_active", new=MagicMock(return_value=False)
+        ),
+    ):
+        response = await async_client.get(_url(printer.id, unit["id"]))
+
+    assert (response.status_code, response.json()["detail"]) == (409, "This AMS has no dryer")
 
 
 @pytest.mark.asyncio

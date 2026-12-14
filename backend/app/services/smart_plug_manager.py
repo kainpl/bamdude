@@ -67,15 +67,20 @@ def _cooled_down(temps: dict, temp_source: str, nozzle_threshold: int, bed_thres
 
 
 # How often a postponed auto-off looks whether drying is over (upstream #3660),
-# and how long it waits for a printer that has not reported yet (just after a
-# restart) before switching off without knowing.
+# how long it waits for a printer that has not reported yet (just after a
+# restart) before switching off without knowing, and how long past the
+# countdown it last showed a cycle the wait saw is still waited for while the
+# printer is out of sight.
 _DRYING_POLL_SECONDS = 30
 _DRYING_UNKNOWN_WAIT_SECONDS = 120
+_DRYING_UNSEEN_SLACK_SECONDS = 300
 
 
-def _printer_drying(printer_id: int) -> bool | None:
-    """Is an AMS on this printer drying (upstream #3660)? None while the printer has not reported.
+def _printer_drying(printer_id: int) -> int | None:
+    """How many more minutes an AMS on this printer may dry (upstream #3660); None while the printer is out of sight.
 
+    0 when no unit dries, at least 1 while a cycle runs (its cooling phase
+    reads 0 minutes left), so the answer is true exactly when something dries.
     From the printer's own report, so a cycle started on the printer or in
     Bambu Handy counts as much as one BamDude started. A parked timer is not
     drying (``utils/ams_drying.is_drying_active``).
@@ -86,7 +91,16 @@ def _printer_drying(printer_id: int) -> bool | None:
     if status is None or not status.connected or not status.raw_data:
         return None
     units = status.raw_data.get("ams")
-    return isinstance(units, list) and any(is_drying_active(unit) for unit in units)
+    left = 0
+    for unit in units if isinstance(units, list) else []:
+        if not is_drying_active(unit):
+            continue
+        try:
+            minutes = int(unit.get("dry_time") or 0)
+        except (TypeError, ValueError):
+            minutes = 0
+        left = max(left, minutes, 1)
+    return left
 
 
 def _after_drying_seconds(plug) -> int:
@@ -913,19 +927,31 @@ class SmartPlugManager:
 
         A printer that has not reported yet (just after a restart) is given
         ``_DRYING_UNKNOWN_WAIT_SECONDS``; one still silent then is switched
-        off as before.
+        off as before. One that goes out of sight under a cycle this wait saw
+        (a Wi-Fi drop, a broker restart) is waited for while that cycle could
+        still run by the countdown it last showed, plus
+        ``_DRYING_UNSEEN_SLACK_SECONDS``: a drop never spends the allowance of
+        a printer that has not reported, and only after that time does it count.
         """
         waited_unknown = 0
+        # Seconds the cycle last seen may still run while the printer is out of sight.
+        unseen_left = 0
         while True:
             postponed = False
             while True:
                 drying = _printer_drying(printer_id)
+                if drying is None and unseen_left > 0:
+                    await asyncio.sleep(_DRYING_POLL_SECONDS)
+                    unseen_left -= _DRYING_POLL_SECONDS
+                    continue
                 if drying is None and waited_unknown < _DRYING_UNKNOWN_WAIT_SECONDS:
                     await asyncio.sleep(_DRYING_POLL_SECONDS)
                     waited_unknown += _DRYING_POLL_SECONDS
                     continue
                 if not drying:
+                    unseen_left = 0
                     break
+                unseen_left = drying * 60 + _DRYING_UNSEEN_SLACK_SECONDS
                 if not postponed:
                     logger.info(
                         "Postponing auto-off for plug %s: an AMS on printer %s is drying",

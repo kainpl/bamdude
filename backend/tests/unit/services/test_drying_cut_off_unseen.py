@@ -8,6 +8,7 @@ minutes after power-on.
 
 from __future__ import annotations
 
+import copy
 from unittest.mock import MagicMock
 
 import pytest
@@ -252,3 +253,128 @@ def test_a_start_sent_after_a_stop_clears_it(client):
     _report(client, 0)
 
     assert [cycle.interrupted for cycle in client._ended] == [False]
+
+
+# ── A rack AMS: its countdown is its dryer's (AMS 3H zone, P3C module) ───────
+
+
+@pytest.fixture
+def rack(monkeypatch):
+    """An H3C (AMS 3H, id 32) or a P3C (AMS 3P, id 33) on the client's clock."""
+    from backend.tests.unit.test_h3c_p3c_telemetry import H3C_FRAME, P3C_FRAME
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(mod.time, "monotonic", lambda: clock["now"])
+
+    def make(model):
+        completed: list[int] = []
+        ended: list[object] = []
+        c = mod.BambuMQTTClient(
+            ip_address="192.0.2.36",
+            serial_number=f"{model}-3662",
+            access_code="12345678",
+            model=model,
+            on_drying_complete=completed.append,
+            on_drying_cycle_end=ended.append,
+        )
+        c.state.connected = True
+        c._clock, c._completed, c._ended = clock, completed, ended
+        c._process_message({"print": copy.deepcopy(H3C_FRAME if model == "H3C" else P3C_FRAME)})
+        return c
+
+    return make
+
+
+def _rack_frame(model, minutes):
+    from backend.tests.unit.test_rack_drying_dries_its_slots import _h3c_frame, _p3c_frame
+
+    return _h3c_frame(minutes) if model == "H3C" else _p3c_frame(minutes)
+
+
+def _rack_report(client, model, minutes):
+    client._process_message({"print": _rack_frame(model, minutes)})
+
+
+RACKS = [("H3C", 32), ("P3C", 33)]
+
+
+@pytest.mark.parametrize(("model", "ams_id"), RACKS)
+def test_a_rack_ams_cut_off_unseen_is_not_a_finished_cycle(rack, model, ams_id):
+    client = rack(model)
+    _rack_report(client, model, 0)
+    _rack_report(client, model, 600)
+    _drop(client)
+    _minutes(client, 1)
+    client.state.connected = True
+    _rack_report(client, model, 0)
+
+    assert client._completed == []
+    assert [(cycle.ams_id, cycle.interrupted) for cycle in client._ended] == [(ams_id, True)]
+    assert client._dry_unseen == {}
+
+
+@pytest.mark.parametrize(("model", "ams_id"), RACKS)
+def test_a_rack_cycle_seen_again_after_a_gap_closes_the_gap(rack, model, ams_id):
+    # A rack unit left out of sight forever kept the power-cut flags set, and a
+    # later end of another unit across a blip read as cut off.
+    client = rack(model)
+    _rack_report(client, model, 600)
+    _drop(client)
+    _minutes(client, 5)
+    client.state.connected = True
+    _rack_report(client, model, 595)
+
+    assert client._dry_unseen == {}
+    _rack_report(client, model, 0)
+    assert client._completed == [ams_id]
+
+
+def test_a_p3c_frame_without_its_module_leaves_the_gap_open(rack):
+    # The module's countdown is kept between frames: an AMS block with no
+    # ``device.ht`` of its own reports nothing for the gap.
+    client = rack("P3C")
+    _rack_report(client, "P3C", 600)
+    _drop(client)
+    _minutes(client, 31)
+    client.state.connected = True
+    frame = _rack_frame("P3C", 0)
+    del frame["device"]["ht"]
+    client._process_message({"print": frame})
+    assert 33 in client._dry_unseen
+
+    _rack_report(client, "P3C", 0)
+    assert client._completed == []
+
+
+def test_a_p3c_module_report_in_a_frame_of_its_own_still_counts(rack):
+    # ``device.ht`` and the AMS block may arrive in different frames: the
+    # module's report is read by the next AMS block.
+    client = rack("P3C")
+    _rack_report(client, "P3C", 600)
+    _drop(client)
+    _minutes(client, 31)
+    client.state.connected = True
+    client._process_message({"print": {"command": "push_status", "device": {"ht": {"remain_time": 0, "state": 0}}}})
+    frame = _rack_frame("P3C", 0)
+    del frame["device"]["ht"]
+    client._process_message({"print": frame})
+
+    assert client._completed == []
+    assert [cycle.interrupted for cycle in client._ended] == [True]
+
+
+@pytest.mark.parametrize(("model", "ams_id"), RACKS)
+def test_a_parked_rack_countdown_is_seen(rack, model, ams_id):
+    # A countdown that holds still in no live phase is a parked timer, on a
+    # rack AMS as on any other.
+    client = rack(model)
+    for look in range(2):
+        if look:
+            _minutes(client, mod.DRY_COUNTDOWN_STALL_SECONDS / 60 + 1)
+        frame = _rack_frame(model, 600)
+        if model == "H3C":
+            frame["ams"]["ams"][0]["info"] = "240842006"  # idle phase, the countdown held
+        client._process_message({"print": frame})
+
+    [unit] = [u for u in client.state.raw_data["ams"] if str(u.get("id")) == str(ams_id)]
+    assert unit["dry_countdown_stalled"] is True

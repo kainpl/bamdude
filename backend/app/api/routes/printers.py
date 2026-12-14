@@ -3518,6 +3518,10 @@ async def get_drying_plan(
     # No status at all (never connected) has no unit either.
     if state is None or unit is None:
         raise HTTPException(404, "AMS unit not found")
+    # The start's own rule: an AMS 3P without its P3C module, or an AMS 3H
+    # reporting no drying zone, has no dryer to plan for.
+    if not drying_preflight.has_dryer(unit):
+        raise HTTPException(409, "This AMS has no dryer")
     if printing is None:
         printing = printer_manager.is_print_active(printer_id)
     plan = plan_drying(
