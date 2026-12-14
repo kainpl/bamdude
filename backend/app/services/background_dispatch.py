@@ -378,6 +378,21 @@ def _bind_conflict(printer_id: int) -> RoutingDeferred:
 STAGE_PREPARING = "preparing"
 
 
+async def _keep_preheat_note(db, archive_id: int, note: dict | None) -> None:
+    """The print's archive keeps a preheat that ran out of time (upstream #3839, m310), in the dispatch's
+    transaction, which commits it. Upstream keeps it on the queue job, whose row goes with its success here."""
+    if not isinstance(note, dict) or not note:
+        return
+    from backend.app.models.archive import PrintArchive
+
+    await db.execute(
+        update(PrintArchive)
+        .where(PrintArchive.id == archive_id)
+        .values(preheat_note=json.dumps(note))
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def refuse_empty_plate_changer(db, printer_id: int) -> None:
     """No start on a swap printer whose plate changer has no plate left (upstream #3575, G02 N14).
 
@@ -3390,14 +3405,17 @@ class BackgroundDispatchService:
                 # through to the normal start path.
                 from backend.app.services.preheat import preheat_and_soak
 
-                await preheat_and_soak(
+                preheat_note = await preheat_and_soak(
                     db,
                     printer,
                     archive,
                     options=job.options,
                     cancel_check=lambda: self._raise_if_cancel_requested(job),
                     on_heating=lambda: self._set_active_message(job, "Preheating...", phase="heating"),
+                    queue_item_id=job.queue_item_id,
+                    owner_id=job.requested_by_user_id,
                 )
+                await _keep_preheat_note(db, archive.id, preheat_note)
 
                 if not printer_manager.printer_life_is_current(job.printer_id, job.printer_life):
                     # The printer was deleted while this job uploaded or preheated; its id may already name
@@ -4475,14 +4493,17 @@ class BackgroundDispatchService:
                 # heat the chamber (ChamberHeatRefused) propagate, as on the reprint path.
                 from backend.app.services.preheat import preheat_and_soak
 
-                await preheat_and_soak(
+                preheat_note = await preheat_and_soak(
                     db,
                     printer,
                     archive,
                     options=job.options,
                     cancel_check=lambda: self._raise_if_cancel_requested(job),
                     on_heating=lambda: self._set_active_message(job, "Preheating...", phase="heating"),
+                    queue_item_id=job.queue_item_id,
+                    owner_id=job.requested_by_user_id,
                 )
+                await _keep_preheat_note(db, archive.id, preheat_note)
 
                 if not printer_manager.printer_life_is_current(job.printer_id, job.printer_life):
                     # The printer was deleted while this job uploaded or preheated; its id may already name

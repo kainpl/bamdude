@@ -9,6 +9,8 @@ import { ConfirmModal } from '../ConfirmModal';
 import { QueuedImg } from '../QueuedImg';
 import { ThumbnailHoverPreview } from '../ThumbnailHoverPreview';
 import { UsageProjection } from '../UsageProjection';
+import { PreheatStartNowButton, PreheatTemperatures } from '../QueuePreheat';
+import { formatCountdown, preheatProgress, preheatStageLabel, preheatTimedOutText, useSoakSecondsLeft } from '../../utils/queuePreheat';
 import { useQueueRowPicture } from '../../hooks/useQueueRowPicture';
 import { clockTime, rowName } from './format';
 import { JobLabel } from './JobLabel';
@@ -48,7 +50,15 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = f
   // Progress, time and layers are live only while RUNNING or PAUSE: while the file is still being
   // sent the printer reports the job it ran before.
   const live = status?.state === 'RUNNING' || paused;
-  const progress = live ? Math.round(status?.progress ?? 0) : 0;
+  // The job heating its printer before it starts (upstream #3839): the stage in place of the print's progress.
+  const preheat = !live && status?.queue_preheat && status.queue_preheat.queue_item_id === item.id ? status.queue_preheat : null;
+  const soakLeft = useSoakSecondsLeft(preheat);
+  const preheatTimedOut = preheat ? preheatTimedOutText(preheat, t) : null;
+  const progress = live
+    ? Math.round(status?.progress ?? 0)
+    : preheat
+      ? Math.round(preheatProgress(preheat, status?.temperatures, soakLeft))
+      : 0;
   const remaining = live && status?.remaining_time != null && status.remaining_time > 0 ? status.remaining_time * 60 : null;
   // The row's own name, its archive's. The printer's status names the run by its archive too, and only
   // for a viewer who may read it (live_projection.job_names); it serves a row with no name of its own.
@@ -69,6 +79,7 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = f
         <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
           <span className="truncate font-medium text-white" data-hint={name}>{name}</span>
           {live && <span className={paused ? 'text-amber-400' : 'text-bambu-green'}>{progress}%</span>}
+          {preheat && <span className="whitespace-nowrap text-orange-400" data-testid="queue-row-preheat">{preheatStageLabel(preheat, t)}</span>}
           {live && !paused && row.endMs != null && (
             <span className="ml-auto whitespace-nowrap tabular-nums text-bambu-green">{clockTime(row.endMs, timeFormat)}</span>
           )}
@@ -97,10 +108,22 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = f
         </div>
         <div className="mt-1 flex items-center gap-2">
           <div className="h-1.5 max-w-xs flex-1 rounded-full bg-bambu-dark-tertiary">
-            <div className={`h-1.5 rounded-full ${paused ? 'bg-amber-400' : 'bg-bambu-green'}`} style={{ width: `${progress}%` }} />
+            <div className={`h-1.5 rounded-full ${paused ? 'bg-amber-400' : preheat ? 'bg-orange-400' : 'bg-bambu-green'}`} style={{ width: `${progress}%` }} />
           </div>
-          <span className="shrink-0 text-xs font-medium tabular-nums text-white">{progress}%</span>
+          <span className="shrink-0 text-xs font-medium tabular-nums text-white">
+            {preheat ? (soakLeft != null ? t('printers.queuePreheat.soakLeft', { time: formatCountdown(soakLeft) }) : '') : `${progress}%`}
+          </span>
         </div>
+        {preheat && (
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" data-testid="queue-row-preheat-line">
+            {preheatTimedOut ? (
+              <span className="min-w-0 truncate text-amber-600 dark:text-amber-400" data-hint={preheatTimedOut}>{preheatTimedOut}</span>
+            ) : (
+              <PreheatTemperatures preheat={preheat} temperatures={status?.temperatures} className="text-bambu-gray" />
+            )}
+            <PreheatStartNowButton preheat={preheat} />
+          </div>
+        )}
         <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-bambu-gray">
           {showLane && <PrinterLaneLink printerId={queue.printer_id} name={queue.printer_name ?? `#${queue.printer_id}`} />}
           {remaining != null && (
@@ -124,8 +147,10 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = f
       </div>
       <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${paused
         ? 'bg-amber-400/15 text-amber-700 dark:text-amber-300'
-        : 'bg-bambu-green/15 text-bambu-green'}`}>
-        {t(paused ? 'queueNew.status.paused' : 'queueNew.status.printing')}
+        : preheat
+          ? 'bg-orange-400/15 text-orange-700 dark:text-orange-400'
+          : 'bg-bambu-green/15 text-bambu-green'}`}>
+        {preheat ? preheatStageLabel(preheat, t) : t(paused ? 'queueNew.status.paused' : 'queueNew.status.printing')}
       </span>
       </>}
       {(canClone || canControl) && (

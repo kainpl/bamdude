@@ -1868,6 +1868,38 @@ async def stop_queue_item(
     return {"message": "Print stopped" if stop_sent else "Queue item cancelled (printer was offline)"}
 
 
+@router.post("/{item_id}/start-now")
+async def start_queue_item_now(
+    item_id: int,
+    db: AsyncSession = Depends(get_db),
+    auth_result: tuple[User | None, bool] = Depends(
+        require_ownership_permission(
+            Permission.QUEUE_UPDATE_ALL,
+            Permission.QUEUE_UPDATE_OWN,
+        )
+    ),
+):
+    """End a job's preheat or heat soak and let its dispatch go on now (upstream #3839).
+
+    The rights of starting a job; an _OWN holder only for their own. 409 when the job is not heating (the
+    stage has just ended, or never ran), so a late press changes nothing. The stage itself lets go at its
+    next poll (``preheat.request_start_now``).
+    """
+    from backend.app.services import preheat
+
+    user, can_modify_all = auth_result
+    item = (await db.execute(select(PrintQueueItem).where(PrintQueueItem.id == item_id))).scalar_one_or_none()
+    if not item:
+        raise HTTPException(404, "Queue item not found")
+    if not can_modify_all and user is not None and item.created_by_id != user.id:
+        raise HTTPException(403, "You can only start your own queue items")
+    # The dispatch holds the job's row as printing while it uploads and heats.
+    if item.status != "printing" or not preheat.request_start_now(item_id):
+        raise HTTPException(409, "This job is not preheating")
+    logger.info("Queue item %s: Start now -- ending its preheat", item_id)
+    return {"message": "Starting now"}
+
+
 @router.post("/{item_id}/start")
 async def start_queue_item(
     item_id: int,

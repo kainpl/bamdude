@@ -35,6 +35,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/camwall", tags=["camwall"])
 
 
+def _kiosk_preheat(info: dict | None) -> dict | None:
+    if not info:
+        return None
+    return {
+        "stage": info.get("stage"),
+        "soak_seconds": info.get("soak_seconds", 0),
+        "soak_ends_at": info.get("soak_ends_at"),
+    }
+
+
 @router.get("/printers")
 async def list_camwall_printers(
     request: Request = None,
@@ -85,6 +95,8 @@ async def list_camwall_printers(
             # filterKnownHMSErrors() it uses on the authenticated wall, so the
             # error chip means the same thing in both modes.
             "hms_errors": [],
+            # A queue job heating the printer before its start (upstream #3839): the stage and its soak only.
+            "queue_preheat": _kiosk_preheat(printer_manager.get_queue_preheat(printer.id)),
         }
         if state is not None:
             from backend.app.services.layer_projection import resolve_layer_pair

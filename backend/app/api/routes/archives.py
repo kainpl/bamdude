@@ -159,6 +159,17 @@ def _parse_applied_patches(raw: str | None) -> list[AppliedPatch] | None:
     return value if isinstance(value, list) else None
 
 
+def _parse_preheat_note(raw: str | None) -> dict | None:
+    """The stored preheat note (upstream #3839); a value that is not a JSON object is none."""
+    if not raw:
+        return None
+    try:
+        note = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return note if isinstance(note, dict) else None
+
+
 def _object_count(archive: PrintArchive) -> int | None:
     """How many printable objects the archived plate carried, or None.
 
@@ -200,6 +211,7 @@ def archive_to_response(
         "content_hash": archive.content_hash,
         "source_content_hash": archive.source_content_hash,
         "applied_patches": _parse_applied_patches(archive.applied_patches),
+        "preheat_note": _parse_preheat_note(archive.preheat_note),
         "effective_hash": archive.source_content_hash or archive.content_hash,
         "thumbnail_path": archive.thumbnail_path,
         "timelapse_path": archive.timelapse_path,

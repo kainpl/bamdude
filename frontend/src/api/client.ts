@@ -1718,6 +1718,37 @@ export interface PandaBreathStatus {
   devices: (PandaBreathState & { bound: boolean; printer_id: number | null; printer_name: string | null })[];
 }
 
+/** A queue job heating the printer before its start (upstream #3839). Times are ISO UTC. No job name: the
+ * status names a job only by its bound run's archive, and the run is bound after this stage. */
+export interface QueuePreheat {
+  queue_item_id: number | null;
+  created_by_id?: number | null;
+  stage: 'preheat' | 'soak';
+  bed_target: number;
+  /** 0 when the job wants no chamber temperature. */
+  chamber_target: number;
+  /** The chamber target is waited for (the printer has a sensor). */
+  chamber_measured: boolean;
+  started_at: string;
+  wait_ends_at: string | null;
+  soak_seconds: number;
+  soak_ends_at: string | null;
+  /** The wait ended at the limit before the targets were reached. */
+  timed_out: boolean;
+  bed_reached: number | null;
+  chamber_reached: number | null;
+}
+
+/** A print whose preheat ran out of time and went anyway (upstream #3839), kept on its archive. */
+export interface PreheatNote {
+  kind: 'max_wait';
+  waited_seconds: number;
+  bed: number;
+  bed_target: number;
+  chamber: number | null;
+  chamber_target: number;
+}
+
 export interface PrinterStatus {
   id: number;
   name: string;
@@ -1942,6 +1973,8 @@ export interface PrinterStatus {
   // Queue plate-clear gate (#961): true means the printer is waiting on user
   // confirmation before the next auto-dispatch; false means the gate is released.
   awaiting_plate_clear: boolean;
+  // A queue job heating this printer before its start (upstream #3839).
+  queue_preheat?: QueuePreheat | null;
   // Whether "Repeat" has a finished queue row to re-arm. The gate can be armed
   // with nothing behind it (a print on a queue-less printer, one already
   // running when BamDude came up, a completion handler still fetching the
@@ -2217,6 +2250,8 @@ export interface Archive {
   // Patch identifiers applied before upload (v1: informational).
   /** Patches applied before upload: identifiers and descriptor objects, as the dispatch wrote them. */
   applied_patches: Array<string | Record<string, unknown>> | null;
+  /** The preheat's max wait ran out before its targets and the print went anyway (upstream #3839). */
+  preheat_note?: PreheatNote | null;
   // Group key for duplicate detection: source_content_hash ?? content_hash.
   effective_hash: string | null;
   thumbnail_path: string | null;
@@ -6131,6 +6166,8 @@ export interface CamWallPrinter {
   total_layers: number | null;
   total_layers_source?: 'mqtt' | 'file' | 'unknown';
   hms_errors: HMSError[];
+  // A queue job heating the printer (upstream #3839): the stage and its soak only.
+  queue_preheat?: Pick<QueuePreheat, 'stage' | 'soak_seconds' | 'soak_ends_at'> | null;
   // Stack entries the operator hid on this printer until the printer drops
   // them — excluded from hms_errors, listed here so the modal can un-hide.
   hms_muted?: HMSError[];
@@ -14942,6 +14979,9 @@ export const api = {
     request<{ message: string }>(`/queue/${id}/stop`, { method: 'POST' }),
   startQueueItem: (id: number) =>
     request<PrintQueueItem>(`/queue/${id}/start`, { method: 'POST' }),
+  /** End a job's preheat or heat soak and send it now (upstream #3839). 409 when it is not heating. */
+  startQueueItemNow: (id: number) =>
+    request<{ message: string }>(`/queue/${id}/start-now`, { method: 'POST' }),
   bulkUpdateQueue: (data: PrintQueueBulkUpdate) =>
     request<PrintQueueBulkUpdateResponse>('/queue/bulk', {
       method: 'PATCH',

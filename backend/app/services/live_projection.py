@@ -171,6 +171,8 @@ STATUS_FIELDS = frozenset(
         # The BIQU Panda Breath bound to this printer (upstream #1466): a device id and its
         # readings, no names — what the REST status gives the same readers.
         "panda_breath",
+        # A queue job's preheat / heat soak (upstream #3839): the stage, targets and times, no job name.
+        "queue_preheat",
     ]
 )
 # Sent by the producer only when it can answer from memory, so they are not

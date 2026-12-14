@@ -1284,7 +1284,22 @@ export default {
       error: 'Помилка',
       finished: 'Завершено',
       failed: 'Друк зупинено',
-      unknown: 'Невідомо'
+      unknown: 'Невідомо',
+      preheating: 'Попередній нагрів',
+      heatSoak: 'Прогрів'
+    },
+    // A queued job heating its printer before it starts (upstream #3839).
+    queuePreheat: {
+      bed: 'Стіл {{now}} / {{target}} °C',
+      chamber: 'Камера {{now}} / {{target}} °C',
+      soakLeft: 'лишилось {{time}}',
+      startNow: 'Почати зараз',
+      startNowHint: 'Не чекати й почати завдання на принтері зараз',
+      startNowGone: 'Завдання вже не прогрівається',
+      timedOut: 'Камера досягла {{reached}} з {{target}} °C, старт попри це',
+      timedOutBed: 'Стіл досяг {{reached}} з {{target}} °C, старт попри це',
+      noteMaxWait: 'Нагрів перестав чекати через {{minutes}} хв: камера {{reached}} з {{target}} °C, друк почато попри це',
+      noteMaxWaitBed: 'Нагрів перестав чекати через {{minutes}} хв: стіл {{reached}} з {{target}} °C, друк почато попри це'
     },
     // Pluralised labels used in the StatusSummaryBar. i18next resolves the
     // right plural form from the `count` option; the {{count}} isn't injected

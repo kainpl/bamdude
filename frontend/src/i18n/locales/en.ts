@@ -1268,7 +1268,22 @@ export default {
       error: 'Error',
       finished: 'Finished',
       failed: 'Print stopped',
-      unknown: 'Unknown'
+      unknown: 'Unknown',
+      preheating: 'Preheating',
+      heatSoak: 'Heat soak'
+    },
+    // A queued job heating its printer before it starts (upstream #3839).
+    queuePreheat: {
+      bed: 'Bed {{now}} / {{target}} °C',
+      chamber: 'Chamber {{now}} / {{target}} °C',
+      soakLeft: '{{time}} left',
+      startNow: 'Start now',
+      startNowHint: 'Stop waiting and start the job on the printer now',
+      startNowGone: 'The job is no longer preheating',
+      timedOut: 'Chamber reached {{reached}} of {{target}} °C, starting anyway',
+      timedOutBed: 'Bed reached {{reached}} of {{target}} °C, starting anyway',
+      noteMaxWait: 'Preheat stopped waiting after {{minutes}} min: chamber {{reached}} of {{target}} °C, started anyway',
+      noteMaxWaitBed: 'Preheat stopped waiting after {{minutes}} min: bed {{reached}} of {{target}} °C, started anyway'
     },
     // Pluralised labels used in the StatusSummaryBar. English has just
     // `_one` / `_other`; the words don't inflect for count but the key

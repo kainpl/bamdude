@@ -67,6 +67,7 @@ from backend.app.schemas.printer import (
     PrinterStatus,
     PrinterUpdate,
     PrintOptionsResponse,
+    QueuePreheat,
     WaitingPrintOut,
     WLEDConnectionInfo,
     WLEDPreset,
@@ -1870,6 +1871,12 @@ class _JobNames:
         return job_names(row if run_archive_visible(row, run.archive_identity, access, credential_kind) else None)
 
 
+def _queue_preheat_status(printer_id: int) -> QueuePreheat | None:
+    """The queue job heating the printer before its start, if any (upstream #3839)."""
+    info = printer_manager.get_queue_preheat(printer_id)
+    return QueuePreheat(**info) if isinstance(info, dict) else None
+
+
 def _panda_breath_state(printer: Printer) -> PandaBreathState | None:
     """The Panda Breath bound to this printer, for the status response (upstream #1466).
 
@@ -1910,6 +1917,7 @@ async def _build_printer_status(
             # home (upstream #2864): the schema default said "clean plate" and
             # hid the one control that releases it on a switched-off printer.
             awaiting_plate_clear=printer_manager.is_awaiting_plate_clear(printer_id),
+            queue_preheat=_queue_preheat_status(printer_id),
             # The heater keeps running with the printer off (upstream #1466).
             panda_breath=_panda_breath_state(printer),
         )
@@ -2136,6 +2144,7 @@ async def _build_printer_status(
         ext_has_nozzle=dict(state.ext_has_nozzle),
         supports_chamber_heater=supports_chamber_heater(printer.model),
         panda_breath=_panda_breath_state(printer),
+        queue_preheat=_queue_preheat_status(printer_id),
         axis_at_home=dict(state.axis_at_home),
         is_bed_slinger=is_bed_slinger(printer.model),
         ext_has_filament=dict(state.ext_has_filament),

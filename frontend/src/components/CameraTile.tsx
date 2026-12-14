@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Box, Expand, Flame, RectangleHorizontal, VideoOff, WifiOff } from 'lucide-react';
 import { api, getAuthToken, withStreamToken } from '../api/client';
 import { formatDuration, formatETA, type TimeFormat } from '../utils/date';
+import type { QueuePreheat } from '../api/client';
+import { formatCountdown, useSoakSecondsLeft } from '../utils/queuePreheat';
 import type { CamWallControlsMode } from './camWallControls';
 import { useCameraImageRef } from '../hooks/useCameraImageRef';
 import { useCameraStreamRecovery } from '../hooks/useCameraStreamRecovery';
@@ -49,6 +51,8 @@ interface CameraTileProps {
    *  browser ever holds. */
   streamToken?: string;
   hmsErrorCount?: number;
+  // A queue job heating the printer before its start (upstream #3839).
+  queuePreheat?: CameraTilePreheat | null;
   // Full overlay only (upstream #3479): the heaters, on every connected tile, and
   // the finish time beside the time left while printing. The kiosk feed carries
   // no temperatures, so a kiosk tile shows none.
@@ -69,10 +73,21 @@ interface CameraTileProps {
 const LIVE_FPS = 8;
 
 
-type StatusBucket = 'printing' | 'paused' | 'finished' | 'error' | 'idle';
+type StatusBucket = 'printing' | 'paused' | 'finished' | 'error' | 'idle' | 'preheating' | 'heatSoak';
 
-function classifyState(state: string | null | undefined, hmsErrorCount: number): StatusBucket {
+/** What a tile needs of a queue job's preheat stage (upstream #3839): the stage and its soak, no job name. */
+export type CameraTilePreheat = Pick<QueuePreheat, 'stage' | 'soak_seconds' | 'soak_ends_at'>;
+
+function classifyState(
+  state: string | null | undefined,
+  hmsErrorCount: number,
+  queuePreheat: CameraTilePreheat | null = null,
+): StatusBucket {
   if (hmsErrorCount > 0) return 'error';
+  // A queue job heating the printer before its start, in place of the finished print before it.
+  if (queuePreheat && state !== 'RUNNING' && state !== 'PAUSE') {
+    return queuePreheat.stage === 'soak' ? 'heatSoak' : 'preheating';
+  }
   switch (state) {
     case 'RUNNING':
       return 'printing';
@@ -93,6 +108,8 @@ const BUCKET_CHIP_CLASS: Record<StatusBucket, string> = {
   finished: 'bg-sky-500/80 text-white',
   error: 'bg-red-500/85 text-white',
   idle: 'bg-bambu-dark-tertiary/80 text-bambu-gray',
+  preheating: 'bg-orange-500/85 text-black',
+  heatSoak: 'bg-orange-500/85 text-black',
 };
 
 export function CameraTile({
@@ -113,6 +130,7 @@ export function CameraTile({
   totalLayers = null,
   printName = null,
   hmsErrorCount = 0,
+  queuePreheat = null,
   streamToken,
   temperatures = null,
   timeFormat = 'system',
@@ -217,7 +235,9 @@ export function CameraTile({
   const { boxRef: tileRef, box: tileBox } = useRotatedBox(cameraRotation);
   const pictureStyle = fillStyle(tileBox, cameraRotation);
 
-  const bucket = classifyState(printerState, hmsErrorCount);
+  const bucket = classifyState(printerState, hmsErrorCount, queuePreheat);
+  const isPreheat = bucket === 'preheating' || bucket === 'heatSoak';
+  const soakLeft = useSoakSecondsLeft(isPreheat ? queuePreheat : null);
   // Hide chip for idle to keep cold walls clean; always show when something
   // is happening (printing/paused/finished/error).
   // A wall may hide routine status chips, but an error or pause must still
@@ -368,6 +388,11 @@ export function CameraTile({
 
       {/* Bottom overlay: name + (when full) print info */}
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/55 to-transparent px-2 pb-1.5 pt-3 text-white">
+        {isPreheat && connected && statusMode === 'full' && soakLeft != null && (
+          <div className="mb-0.5 text-[11px] leading-tight text-orange-300" data-testid="camwall-soak-left">
+            {t('printers.queuePreheat.soakLeft', { time: formatCountdown(soakLeft) })}
+          </div>
+        )}
         {showInfoStrip && (
           <div className="mb-0.5 space-y-0.5 text-[11px] leading-tight text-white/90">
             {fileLabel && (

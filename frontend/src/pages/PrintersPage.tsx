@@ -1,4 +1,6 @@
 import { QueueStateBadge } from '../components/QueueStateBadge';
+import { PreheatStartNowButton, PreheatTemperatures } from '../components/QueuePreheat';
+import { formatCountdown, preheatProgress, preheatStageLabel, preheatTimedOutText, useSoakSecondsLeft } from '../utils/queuePreheat';
 import { NumberInput } from '../components/NumberInput';
 import { QueueDuration } from '../components/QueueDuration';
 import { useState, useEffect, useId, useLayoutEffect, useMemo, useRef, useCallback, memo } from 'react';
@@ -2838,6 +2840,12 @@ const PrinterCard = memo(function PrinterCard({
   // The setting controls future holds. An existing hold (including an
   // auto-eject run) must remain visible and manually answerable when it is off.
   const needsPlateClear = status?.awaiting_plate_clear === true;
+  // A queue job heating this printer before its start (upstream #3839): the card shows the stage in place
+  // of the print before it. No job name -- the queue row names it.
+  const queuePreheat = status?.connected && status.state !== 'RUNNING' && status.state !== 'PAUSE'
+    ? status.queue_preheat ?? null
+    : null;
+  const soakSecondsLeft = useSoakSecondsLeft(queuePreheat);
   // Repeat needs a finished queue row to re-arm, and the gate can be armed
   // over nothing — then the button only ever answered "nothing is waiting".
   // An older backend does not send the field; then the button stays as before.
@@ -2927,7 +2935,9 @@ const PrinterCard = memo(function PrinterCard({
       ? t('printers.connection.unavailable')
       : !status?.connected
         ? t('printers.status.offline')
-        : getStatusDisplay(status.state, status.stg_cur_name, t);
+        : queuePreheat
+          ? preheatStageLabel(queuePreheat, t)
+          : getStatusDisplay(status.state, status.stg_cur_name, t);
   const compactJobName = compact && status?.connected && (status.state === 'RUNNING' || status.state === 'PAUSE')
     ? formatPrintName(status.subtask_name || status.current_print, status.gcode_file, t, activePlateLabel)
     : '';
@@ -4303,7 +4313,9 @@ const PrinterCard = memo(function PrinterCard({
                             ? 'text-red-400'
                             : compactPaused
                               ? 'text-amber-400'
-                              : 'text-bambu-gray'
+                              : queuePreheat
+                                ? 'text-orange-400'
+                                : 'text-bambu-gray'
                       }`}
                     >
                       {compactStatusWord}
@@ -5146,7 +5158,35 @@ const PrinterCard = memo(function PrinterCard({
                   </>
                 ) : (
                   <>
-                    {(status.state === 'FINISH' || status.state === 'FAILED') && lastPrint && (() => {
+                    {queuePreheat && (() => {
+                      const timedOut = preheatTimedOutText(queuePreheat, t);
+                      return (
+                        <div data-testid="compact-preheat">
+                          <div className="mt-2 flex items-center gap-2">
+                            <div className="flex-1 bg-bambu-dark-tertiary rounded-full h-1.5">
+                              <div
+                                className="bg-orange-400 h-1.5 rounded-full transition-all"
+                                style={{ width: `${preheatProgress(queuePreheat, status.temperatures, soakSecondsLeft)}%` }}
+                              />
+                            </div>
+                            {soakSecondsLeft != null && (
+                              <span className="flex-shrink-0 text-xs text-white">
+                                {t('printers.queuePreheat.soakLeft', { time: formatCountdown(soakSecondsLeft) })}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex min-h-[14px] items-center gap-2 overflow-hidden text-[length:var(--pc-t11,11px)] leading-none text-bambu-gray">
+                            {timedOut ? (
+                              <span className="min-w-0 truncate text-amber-400" data-hint={timedOut}>{timedOut}</span>
+                            ) : (
+                              <PreheatTemperatures preheat={queuePreheat} temperatures={status.temperatures} />
+                            )}
+                            <PreheatStartNowButton preheat={queuePreheat} className="ml-auto" />
+                          </div>
+                        </div>
+                      );
+                    })()}
+                    {(status.state === 'FINISH' || status.state === 'FAILED') && lastPrint && !queuePreheat && (() => {
                       const finishedAt = lastPrint.completed_at ? parseUTCDate(lastPrint.completed_at) : null;
                       const name = lastPrint.print_name || lastPrint.filename;
                       return (
@@ -5274,6 +5314,35 @@ const PrinterCard = memo(function PrinterCard({
                             archiveId={status.current_archive_id}
                           />
                         </>
+                      ) : queuePreheat ? (
+                        <div data-testid="card-preheat">
+                          <p className="text-sm text-bambu-gray mb-1">{t('printers.sort.status')}</p>
+                          <div className="mb-2 flex items-center gap-2">
+                            <p className="text-orange-400 text-sm">{preheatStageLabel(queuePreheat, t)}</p>
+                            {plateStatusPill}
+                          </div>
+                          <div className="flex items-center justify-between text-sm">
+                            <div className="flex-1 bg-bambu-dark-tertiary rounded-full h-2 mr-3">
+                              <div
+                                className="bg-orange-400 h-2 rounded-full transition-all"
+                                style={{ width: `${preheatProgress(queuePreheat, status.temperatures, soakSecondsLeft)}%` }}
+                              />
+                            </div>
+                            <span className="text-white text-xs" data-testid="preheat-soak-left">
+                              {soakSecondsLeft != null ? t('printers.queuePreheat.soakLeft', { time: formatCountdown(soakSecondsLeft) }) : ''}
+                            </span>
+                          </div>
+                          <div className="mt-2 flex min-h-[16px] items-center gap-2 text-xs text-bambu-gray">
+                            {preheatTimedOutText(queuePreheat, t) ? (
+                              <span className="min-w-0 truncate text-amber-400" data-hint={preheatTimedOutText(queuePreheat, t) ?? undefined}>
+                                {preheatTimedOutText(queuePreheat, t)}
+                              </span>
+                            ) : (
+                              <PreheatTemperatures preheat={queuePreheat} temperatures={status.temperatures} />
+                            )}
+                            <PreheatStartNowButton preheat={queuePreheat} className="ml-auto" />
+                          </div>
+                        </div>
                       ) : (
                         <>
                           <p className="text-sm text-bambu-gray mb-1">{t('printers.sort.status')}</p>

@@ -795,6 +795,31 @@ class PandaBreathCommand(BaseModel):
     target_temp: int | None = Field(default=None, ge=0, le=60)
 
 
+class QueuePreheat(BaseModel):
+    """A queue job heating the printer before its start (upstream #3839). No job name: the status names a
+    job only by its bound run's archive, and the run is bound after this stage; the queue row names it."""
+
+    queue_item_id: int | None = None
+    # The job's owner, for whether Start now is offered; the route asks the row itself.
+    created_by_id: int | None = None
+    # "preheat": heating to the targets; "soak": holding them.
+    stage: Literal["preheat", "soak"]
+    bed_target: int
+    # 0 when the job wants no chamber temperature.
+    chamber_target: int = 0
+    # The printer has a chamber sensor, so the chamber target is waited for.
+    chamber_measured: bool = False
+    started_at: str
+    # When the wait for the targets gives up (the max wait setting).
+    wait_ends_at: str | None = None
+    soak_seconds: int = 0
+    soak_ends_at: str | None = None
+    # The wait ended at the limit before the targets were reached.
+    timed_out: bool = False
+    bed_reached: float | None = None
+    chamber_reached: float | None = None
+
+
 class PrinterStatus(BaseModel):
     id: int
     name: str
@@ -1011,6 +1036,8 @@ class PrinterStatus(BaseModel):
     # user confirmation before the next auto-dispatch. False means the gate
     # is released (either never armed, or user/swap cleared it).
     awaiting_plate_clear: bool = False
+    # A queue job's preheat / heat soak in progress (upstream #3839).
+    queue_preheat: QueuePreheat | None = None
     # Whether "Repeat" has a finished queue row to re-arm. The gate can be
     # armed with nothing behind it (a print on a queue-less printer, one that
     # was already running when BamDude came up, or a completion handler still

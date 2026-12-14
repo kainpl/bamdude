@@ -214,6 +214,10 @@ class PrintArchive(Base):
     # How far a print that stopped got, in percent, from its end (m295, ``printed_weight``): a 3MF
     # that lands after the end weighs the print by it. NULL = not stopped, or unknown.
     stopped_progress: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # The preheat stage's max wait ran out before its targets and the print went anyway (m310, upstream
+    # #3839): JSON -- kind "max_wait", waited_seconds, bed / bed_target, chamber / chamber_target.
+    # Written once, by the dispatch that ran the stage; NULL otherwise.
+    preheat_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Swap mode compatibility (processed for plate swapper)
     swap_compatible: Mapped[bool] = mapped_column(Boolean, default=False)

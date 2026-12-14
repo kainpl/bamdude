@@ -143,6 +143,9 @@ class ArchiveResponse(BaseModel):
     source_content_hash: str | None = None
     # JSON array of the patches applied before upload — identifiers and descriptor objects (informational).
     applied_patches: list[AppliedPatch] | None = None
+    # The preheat's max wait ran out before its targets and the print went anyway (upstream #3839):
+    # kind "max_wait", waited_seconds, bed / bed_target, chamber / chamber_target.
+    preheat_note: dict | None = None
     # Effective hash for dedup queries: source_content_hash or content_hash.
     # Computed at response time in the route; frontend groups by this.
     effective_hash: str | None = None

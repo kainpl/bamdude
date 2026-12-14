@@ -54,6 +54,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from backend.app.services import chamber_history
@@ -203,6 +204,40 @@ def pinned(printer_id: int) -> list[str] | None:
     """Read-only: what preheat sent and nothing has unwound yet -- a record, not a measured heater."""
     what = _pinned.get(printer_id)
     return sorted(what) if what else None
+
+
+# The queue jobs whose stage is running now (queue item id -> printer id), and those a person asked to start
+# now (upstream #3839). In memory: the stage is a coroutine of this process, and a restart ends it anyway.
+_heating: dict[int, int] = {}
+_start_now: set[int] = set()
+
+
+def request_start_now(queue_item_id: int) -> bool:
+    """End this job's preheat or heat soak at the next poll and let its dispatch go on (upstream #3839).
+
+    False when the job is not heating: the stage has just ended, or never ran for it, so a late press
+    changes nothing.
+    """
+    if queue_item_id not in _heating:
+        return False
+    _start_now.add(queue_item_id)
+    return True
+
+
+def _asked_to_start(queue_item_id: int | None) -> bool:
+    return queue_item_id is not None and queue_item_id in _start_now
+
+
+async def _show(printer_id: int, info: dict | None) -> None:
+    """The stage on the printer's status -- the card, the queue row and the Cam Wall. Never raises."""
+    try:
+        await printer_manager.publish_queue_preheat(printer_id, info)
+    except Exception:  # noqa: BLE001 -- a display; the stage goes on without it
+        logger.debug("Could not publish the preheat stage of printer %s", printer_id, exc_info=True)
+
+
+def _iso(moment: datetime) -> str:
+    return moment.isoformat()
 
 
 async def _get_setting_str(db: AsyncSession, key: str) -> str | None:
@@ -385,7 +420,9 @@ async def preheat_and_soak(
     options: dict[str, Any] | None = None,
     cancel_check: Callable[[], None] | None = None,
     on_heating: Callable[[], Awaitable[None]] | None = None,
-) -> None:
+    queue_item_id: int | None = None,
+    owner_id: int | None = None,
+) -> dict | None:
     """Run the preheat + heat-soak stage on the idle printer (see module docstring).
 
     ``options`` carries the per-item ``preheat_override`` /
@@ -393,17 +430,23 @@ async def preheat_and_soak(
     ``cancel_check`` — if given — is called each poll iteration and raises to abort a
     long wait/soak when the dispatch is cancelled; that exception is allowed to
     propagate, as is ``ChamberHeatRefused`` when the printer refuses the chamber
-    setpoint (everything else is swallowed)."""
+    setpoint (everything else is swallowed).
+
+    While the wait and the soak run, the stage is on the printer's status (``queue_preheat``,
+    upstream #3839): ``queue_item_id`` names the job for its queue row and for Start now
+    (:func:`request_start_now`), ``owner_id`` is its owner for the button. Returns the
+    preheat note when the wait ran out before the targets -- the print's archive keeps it --
+    else None."""
     from backend.app.services.farm_startup_guard import farm_startup_guard
 
     farm_startup_guard.require()
     opts = options or {}
     override = str(opts.get("preheat_override") or "inherit").lower()
     if override == "off":
-        return
+        return None
     if override == "inherit":
         if not await _get_bool_setting(db, "preheat_enabled", default=False):
-            return
+            return None
     # override == "on" forces the stage on regardless of the global setting.
 
     max_wait = await _get_int_setting(db, "preheat_max_wait_seconds", default=900)
@@ -444,7 +487,7 @@ async def preheat_and_soak(
             printer.model or "",
         )
         _flap_to_cooling(printer)
-        return
+        return None
 
     bed_target = int(archive.bed_temperature) if archive and archive.bed_temperature else 0
     if bed_target <= 0:
@@ -460,7 +503,7 @@ async def preheat_and_soak(
         # print's own gcode issues its M140/M190 at start.
         if chamber_target <= 0:
             logger.info("Preheat skipped for printer %s — archive has no bed_temperature metadata", printer.id)
-            return
+            return None
         bed_target = _CHAMBER_HEATING_BED_FLOOR
         logger.info(
             "Preheat on printer %s — no bed_temperature in the file, heating the bed to %d°C to drive the "
@@ -473,7 +516,7 @@ async def preheat_and_soak(
     client = printer_manager.get_client(printer.id)
     if client is None:
         logger.warning("Preheat skipped for printer %s — client unavailable", printer.id)
-        return
+        return None
 
     model = printer.model or ""
     has_heater = supports_chamber_heater(model)
@@ -500,7 +543,7 @@ async def preheat_and_soak(
         _pinned.setdefault(printer.id, set()).add("bed")
     except Exception as exc:  # noqa: BLE001 — best-effort
         logger.warning("Preheat bed M140 failed on printer %s: %s", printer.id, exc)
-        return
+        return None
 
     if on_heating:
         try:
@@ -551,103 +594,160 @@ async def preheat_and_soak(
     # There are no pending writes to lose here.
     await db.commit()
 
-    # Wait for convergence. Bed warm-up is fast; chamber via set_ctt a few minutes;
-    # chamber via bed radiation can take 20+. "Converged" = bed reached target AND
-    # (no chamber phase, no sensor, or sensor reached target).
-    deadline = asyncio.get_event_loop().time() + max_wait
-    refresh_chamber = chamber_target if do_chamber and has_heater else 0
-    since_refresh = 0.0
-    refreshes = 0
-    while True:
-        if cancel_check is not None:
-            cancel_check()
-        if refresh_chamber:
-            _raise_if_chamber_refused(printer, chamber_target)
-        state = printer_manager.get_status(printer.id)
-        if state is None:
-            logger.warning("Preheat lost state during wait on printer %s", printer.id)
-            break
-
-        temps = state.temperatures or {}
-        bed_now = float(temps.get("bed", 0) or 0)
-        chamber_now = float(temps.get("chamber", 0) or 0)
-        bed_ok = bed_now >= bed_target - _BED_TOLERANCE
-
-        if not do_chamber:
-            chamber_ok = True  # phase disabled or model has neither sensor nor heater
-        elif not has_sensor:
-            chamber_ok = True  # P1S etc — can't read, rely on the soak timer
-        else:
-            chamber_ok = chamber_now >= chamber_target - _CHAMBER_TOLERANCE
-
-        if bed_ok and chamber_ok:
-            logger.info(
-                "Preheat target reached on printer %s (bed=%.1f chamber=%.1f) — entering soak",
-                printer.id,
-                bed_now,
-                chamber_now,
-            )
-            break
-
-        if asyncio.get_event_loop().time() >= deadline:
-            logger.info(
-                "Preheat max_wait reached on printer %s (bed=%.1f/%d chamber=%.1f/%d) — falling through to soak",
-                printer.id,
-                bed_now,
-                bed_target,
-                chamber_now,
-                chamber_target if do_chamber else 0,
-            )
-            break
-
-        await asyncio.sleep(_POLL_INTERVAL)
-        since_refresh += _POLL_INTERVAL
-        if since_refresh >= _REFRESH_INTERVAL:
-            refreshes += 1
-            _refresh_targets(printer.id, bed_target, refresh_chamber, refreshes)
-            since_refresh = 0.0
-
-    # Credit the soak the chamber has already had. Back-to-back prints in a
-    # chamber-heated material used to pay a full soak from a chamber that never
-    # cooled; ``chamber_history`` knows how long it has been at temperature.
-    #
-    # ⚠️ Only when there is a sensor to have watched it. On a model that cannot
-    # read its chamber the soak IS the measurement, and crediting against a
-    # reading nobody took would start the print cold.
-    if do_chamber and has_sensor and soak_seconds > 0:
-        credited = chamber_history.soak_remaining(printer.id, float(chamber_target), soak_seconds)
-        if credited < soak_seconds:
-            logger.info(
-                "Preheat soak on printer %s shortened %ds → %ds — the chamber has already been at %d°C",
-                printer.id,
-                soak_seconds,
-                credited,
-                chamber_target,
-            )
-        soak_seconds = credited
-
-    # Soak — chunked so a cancel aborts within one poll interval instead of after
-    # the full hold.
-    if soak_seconds > 0:
-        logger.info("Preheat soak on printer %s — holding for %ds", printer.id, soak_seconds)
-        remaining = float(soak_seconds)
-        while remaining > 0:
+    # The stage on the printer's status from here to its end (upstream #3839): the card, the queue row
+    # and the Cam Wall show the heating, then the soak and its time left, and Start now can end it.
+    chamber_shown = chamber_target if do_chamber else 0
+    started = datetime.now(timezone.utc)
+    info: dict[str, Any] = {
+        "queue_item_id": queue_item_id,
+        "created_by_id": owner_id,
+        "stage": "preheat",
+        "bed_target": bed_target,
+        "chamber_target": chamber_shown,
+        "chamber_measured": bool(do_chamber and has_sensor),
+        "started_at": _iso(started),
+        "wait_ends_at": _iso(started + timedelta(seconds=max_wait)),
+        "soak_seconds": soak_seconds,
+        "soak_ends_at": None,
+        "timed_out": False,
+        "bed_reached": None,
+        "chamber_reached": None,
+    }
+    if queue_item_id is not None:
+        _heating[queue_item_id] = printer.id
+    await _show(printer.id, info)
+    note: dict | None = None
+    try:
+        # Wait for convergence. Bed warm-up is fast; chamber via set_ctt a few minutes;
+        # chamber via bed radiation can take 20+. "Converged" = bed reached target AND
+        # (no chamber phase, no sensor, or sensor reached target).
+        deadline = asyncio.get_event_loop().time() + max_wait
+        refresh_chamber = chamber_target if do_chamber and has_heater else 0
+        since_refresh = 0.0
+        refreshes = 0
+        started_now = False
+        while True:
             if cancel_check is not None:
                 cancel_check()
             if refresh_chamber:
                 _raise_if_chamber_refused(printer, chamber_target)
-            chunk = min(_POLL_INTERVAL, remaining)
-            await asyncio.sleep(chunk)
-            remaining -= chunk
-            since_refresh += chunk
+            if _asked_to_start(queue_item_id):
+                logger.info("Preheat on printer %s ended by Start now while heating", printer.id)
+                started_now = True
+                break
+            state = printer_manager.get_status(printer.id)
+            if state is None:
+                logger.warning("Preheat lost state during wait on printer %s", printer.id)
+                break
+
+            temps = state.temperatures or {}
+            bed_now = float(temps.get("bed", 0) or 0)
+            chamber_now = float(temps.get("chamber", 0) or 0)
+            bed_ok = bed_now >= bed_target - _BED_TOLERANCE
+
+            if not do_chamber:
+                chamber_ok = True  # phase disabled or model has neither sensor nor heater
+            elif not has_sensor:
+                chamber_ok = True  # P1S etc — can't read, rely on the soak timer
+            else:
+                chamber_ok = chamber_now >= chamber_target - _CHAMBER_TOLERANCE
+
+            if bed_ok and chamber_ok:
+                logger.info(
+                    "Preheat target reached on printer %s (bed=%.1f chamber=%.1f) — entering soak",
+                    printer.id,
+                    bed_now,
+                    chamber_now,
+                )
+                break
+
+            if asyncio.get_event_loop().time() >= deadline:
+                logger.info(
+                    "Preheat max_wait reached on printer %s (bed=%.1f/%d chamber=%.1f/%d) — falling through to soak",
+                    printer.id,
+                    bed_now,
+                    bed_target,
+                    chamber_now,
+                    chamber_shown,
+                )
+                # The print goes short of its targets: shown through the soak, kept on the print's archive.
+                measured_chamber = round(chamber_now, 1) if do_chamber and has_sensor else None
+                note = {
+                    "kind": "max_wait",
+                    "waited_seconds": int(max_wait),
+                    "bed": round(bed_now, 1),
+                    "bed_target": bed_target,
+                    "chamber": measured_chamber,
+                    "chamber_target": chamber_shown,
+                }
+                info = {**info, "timed_out": True, "bed_reached": note["bed"], "chamber_reached": measured_chamber}
+                break
+
+            await asyncio.sleep(_POLL_INTERVAL)
+            since_refresh += _POLL_INTERVAL
             if since_refresh >= _REFRESH_INTERVAL:
                 refreshes += 1
                 _refresh_targets(printer.id, bed_target, refresh_chamber, refreshes)
                 since_refresh = 0.0
 
-    # The last refresh may have been a dip: never hand the print a setpoint 1 °C under
-    # its target. The exact value is a change too, so it restarts the expiry as well.
-    if refreshes % 2:
-        _refresh_targets(printer.id, bed_target, refresh_chamber, refreshes + 1)
+        # Credit the soak the chamber has already had. Back-to-back prints in a
+        # chamber-heated material used to pay a full soak from a chamber that never
+        # cooled; ``chamber_history`` knows how long it has been at temperature.
+        #
+        # ⚠️ Only when there is a sensor to have watched it. On a model that cannot
+        # read its chamber the soak IS the measurement, and crediting against a
+        # reading nobody took would start the print cold.
+        if do_chamber and has_sensor and soak_seconds > 0 and not started_now:
+            credited = chamber_history.soak_remaining(printer.id, float(chamber_target), soak_seconds)
+            if credited < soak_seconds:
+                logger.info(
+                    "Preheat soak on printer %s shortened %ds → %ds — the chamber has already been at %d°C",
+                    printer.id,
+                    soak_seconds,
+                    credited,
+                    chamber_target,
+                )
+            soak_seconds = credited
+
+        # Soak — chunked so a cancel aborts within one poll interval instead of after
+        # the full hold. Start now ends it the same way.
+        if soak_seconds > 0 and not started_now:
+            logger.info("Preheat soak on printer %s — holding for %ds", printer.id, soak_seconds)
+            soak_start = datetime.now(timezone.utc)
+            info = {
+                **info,
+                "stage": "soak",
+                "soak_seconds": soak_seconds,
+                "soak_ends_at": _iso(soak_start + timedelta(seconds=soak_seconds)),
+            }
+            await _show(printer.id, info)
+            remaining = float(soak_seconds)
+            while remaining > 0:
+                if cancel_check is not None:
+                    cancel_check()
+                if refresh_chamber:
+                    _raise_if_chamber_refused(printer, chamber_target)
+                if _asked_to_start(queue_item_id):
+                    logger.info("Preheat soak on printer %s ended by Start now", printer.id)
+                    break
+                chunk = min(_POLL_INTERVAL, remaining)
+                await asyncio.sleep(chunk)
+                remaining -= chunk
+                since_refresh += chunk
+                if since_refresh >= _REFRESH_INTERVAL:
+                    refreshes += 1
+                    _refresh_targets(printer.id, bed_target, refresh_chamber, refreshes)
+                    since_refresh = 0.0
+
+        # The last refresh may have been a dip: never hand the print a setpoint 1 °C under
+        # its target. The exact value is a change too, so it restarts the expiry as well.
+        if refreshes % 2:
+            _refresh_targets(printer.id, bed_target, refresh_chamber, refreshes + 1)
+    finally:
+        if queue_item_id is not None:
+            _heating.pop(queue_item_id, None)
+            _start_now.discard(queue_item_id)
+        await _show(printer.id, None)
 
     logger.info("Preheat complete on printer %s — proceeding to start", printer.id)
+    return note
