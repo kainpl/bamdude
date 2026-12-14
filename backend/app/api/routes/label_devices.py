@@ -168,6 +168,7 @@ def _job_out(job: LabelJob) -> LabelJobOut:
         id=job.id,
         device_id=job.device_id,
         spool_id=job.spool_id,
+        project_id=job.project_id,
         template_id=job.template_id,
         width_mm=job.width_mm,
         height_mm=job.height_mm,

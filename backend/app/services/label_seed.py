@@ -363,10 +363,85 @@ NETWORK_STARTER_TEMPLATE: dict[str, Any] = {
 }
 
 
+def _order_elements(width_mm: float, height_mm: float) -> list[dict[str, Any]]:
+    """An order label's layout: the order's lines left, its link as a QR right.
+
+    The proportions of :func:`_device_elements`, so the order label reads like the
+    spool label beside it, and bare placeholders for the same reason: a row whose
+    fields are all empty (no customer, no due date) is skipped, never left as a
+    caption.
+    """
+    pad = 1.5
+    column_h = height_mm - 2 * pad
+    qr = min(column_h, width_mm * 0.34)
+    qr_x = width_mm - pad - qr
+    text_w = qr_x - pad - 1.0
+    name_mm = round(column_h * 0.26, 2)
+    line_mm = round(column_h * 0.145, 2)
+    gap = round((column_h - name_mm - 4 * line_mm) / 4, 2)
+
+    rows: list[dict[str, Any]] = []
+    y = pad
+    for content, size, bold, italic in (
+        ("{order_name}", name_mm, True, False),
+        ("{order_code} · {customer}", line_mm, False, False),
+        ("{quantity} · {order_note}", line_mm, True, False),
+        ("{parts_printed} / {parts_ordered}", line_mm, False, False),
+        ("{due_date}", line_mm, False, True),
+    ):
+        rows.append(
+            {
+                "type": "text",
+                "x_mm": pad,
+                "y_mm": round(y, 2),
+                "w_mm": round(text_w, 2),
+                "h_mm": size,
+                "content": content,
+                "size_mm": size,
+                "bold": bold,
+                "italic": italic,
+            }
+        )
+        y += size + gap
+
+    return [
+        *rows,
+        {
+            "type": "qr",
+            "x_mm": round(qr_x, 2),
+            "y_mm": round(pad + (column_h - qr) / 2, 2),
+            "w_mm": round(qr, 2),
+            "h_mm": round(qr, 2),
+            "content": "{order_link}",
+        },
+    ]
+
+
+#: The order label a fresh install starts with (m306, G04 · N30, upstream #3655).
+#:
+#: ⚠️ 58 × 22 so ONE design goes everywhere an order label is printed: a cell of
+#: both seeded sheets (Avery 5160 66.7 × 25.4, L7160 63.5 × 38.1) and both 62 mm
+#: Brother tapes (58.9 mm across; DK-11209 58.9 × 22.9). Thermal, so no swatch – a
+#: one-bit head has no colour – and a driver prints it as it is. A seeded row like
+#: the four built-ins: editable, and deleting it falls back to this definition.
+ORDER_TEMPLATE: dict[str, Any] = {
+    "builtin_key": "order_58x22",
+    "name": "Order label 58 × 22",
+    "description": "For the bag or box of an order's finished parts.",
+    "width_mm": 58.0,
+    "height_mm": 22.0,
+    "shape": "rect",
+    "target": "thermal",
+    "subject": "order",
+    "elements": _order_elements(58.0, 22.0),
+}
+
+
 __all__ = [
     "BUILTIN_SHEETS",
     "BUILTIN_TEMPLATES",
     "NETWORK_STARTER_TEMPLATE",
+    "ORDER_TEMPLATE",
     "STARTER_TEMPLATES",
     "sheet_cell_template",
 ]

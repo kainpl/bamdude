@@ -61,13 +61,14 @@ from backend.app.services.label_gate import (
 )
 from backend.app.services.label_raster import render_template_png
 from backend.app.services.label_template import (
-    PLACEHOLDERS,
+    SUBJECTS,
     LabelSheetSpec,
     LabelTemplateSpec,
     Placeholder,
     draft_sheet_problems,
     fits_within,
     fitting_ids,
+    placeholders_for,
     sheet_problems,
 )
 
@@ -85,6 +86,7 @@ def _to_out(row: LabelTemplate) -> LabelTemplateOut:
         height_mm=row.height_mm,
         shape=row.shape,
         target=row.target,
+        subject=row.subject or "spool",
         elements=row.elements or [],
         builtin_key=row.builtin_key,
         is_builtin=row.is_builtin,
@@ -93,14 +95,17 @@ def _to_out(row: LabelTemplate) -> LabelTemplateOut:
     )
 
 
-def _as_spec(body: LabelTemplateIn) -> LabelTemplateSpec:
+def _as_spec(body: LabelTemplateIn, subject: str | None = None) -> LabelTemplateSpec:
     """Validate a posted design as the renderers will see it.
 
     The two models carry the same fields on purpose — the API one exists to be
     a request body, the spec one is what every renderer takes — and this is the
-    single place they meet.
+    single place they meet. ``subject`` is the saved row's, for a body that
+    names none (G04 · N30); a new design is a spool's.
     """
-    return checked_design(body.model_dump())
+    raw = body.model_dump()
+    raw["subject"] = body.subject or subject or "spool"
+    return checked_design(raw)
 
 
 async def _load(db: AsyncSession, template_id: int) -> LabelTemplate:
@@ -115,8 +120,11 @@ async def _load(db: AsyncSession, template_id: int) -> LabelTemplate:
 #: exactly these two tables — asking only ``label_templates:read`` here left a
 #: group with the first right and not the second looking at "no designs yet"
 #: while the print API answered them by name. Only the two lists open this way:
-#: every door that draws or writes a design keeps its own right.
-_CatalogueReader = RequireAnyPermission(Permission.LABEL_TEMPLATES_READ, Permission.INVENTORY_READ)
+#: every door that draws or writes a design keeps its own right. ``orders:read``
+#: prints order labels (G04 · N30), from the same two lists.
+_CatalogueReader = RequireAnyPermission(
+    Permission.LABEL_TEMPLATES_READ, Permission.INVENTORY_READ, Permission.ORDERS_READ
+)
 
 
 @router.get("", response_model=list[LabelTemplateOut])
@@ -131,15 +139,19 @@ async def list_templates(
 
 @router.get("/placeholders", response_model=list[Placeholder])
 async def list_placeholders(
+    subject: str = "spool",
     _: User | None = RequirePermission(Permission.LABEL_TEMPLATES_READ),
 ) -> list[Placeholder]:
     """The vocabulary a template's text may use, with an example for each.
 
     Served rather than duplicated in the frontend: the editor's field picker and
     the renderer have to agree about what ``{remaining_g}`` means, and a second
-    hand-maintained list is how they stop agreeing.
+    hand-maintained list is how they stop agreeing. One subject's vocabulary –
+    a spool's or an order's (G04 · N30); ``spool`` when none is named.
     """
-    return list(PLACEHOLDERS)
+    if subject not in SUBJECTS:
+        raise HTTPException(422, f"Unknown label subject '{subject}'")
+    return list(placeholders_for(subject))
 
 
 async def _design_sizes(db: AsyncSession) -> list[tuple[int, float, float]]:
@@ -341,7 +353,7 @@ async def preview_sheet(
     spec = design_of(await _load(db, body.template_id))
 
     deeplink_base = f"{request.url.scheme}://{request.url.netloc}"
-    context = example_context(deeplink_base=deeplink_base)
+    context = example_context(deeplink_base=deeplink_base, subject=spec.subject)
     pdf, warnings = await draw(render_template_sheet_pdf, spec, [context] * sheet.per_page, sheet)
 
     if not fits_within(spec.width_mm, spec.height_mm, sheet.cell_width_mm, sheet.cell_height_mm):
@@ -373,7 +385,7 @@ async def create_template(
     db: AsyncSession = Depends(get_db),
     user: User | None = RequirePermission(Permission.LABEL_TEMPLATES_WRITE),
 ) -> LabelTemplateOut:
-    _as_spec(body)
+    spec = _as_spec(body)
     row = LabelTemplate(
         name=body.name,
         description=body.description,
@@ -381,6 +393,7 @@ async def create_template(
         height_mm=body.height_mm,
         shape=body.shape,
         target=body.target,
+        subject=spec.subject,
         elements=[e.model_dump() for e in body.elements],
         builtin_key=None,
         created_by=user.id if user else None,
@@ -399,7 +412,8 @@ async def update_template(
     _: User | None = RequirePermission(Permission.LABEL_TEMPLATES_WRITE),
 ) -> LabelTemplateOut:
     row = await _load(db, template_id)
-    _as_spec(body)
+    spec = _as_spec(body, row.subject)
+    row.subject = spec.subject
     row.name = body.name
     row.description = body.description
     row.width_mm = body.width_mm
@@ -430,6 +444,7 @@ async def duplicate_template(
         height_mm=source.height_mm,
         shape=source.shape,
         target=source.target,
+        subject=source.subject or "spool",
         elements=list(source.elements or []),
         builtin_key=None,
         created_by=user.id if user else None,
@@ -491,13 +506,13 @@ async def preview_template(
         checked_picture(spec, body.dots_per_mm)
 
     deeplink_base = f"{request.url.scheme}://{request.url.netloc}"
-    if body.spool_id is not None:
+    if body.spool_id is not None and spec.subject == "spool":
         spool = await db.get(Spool, body.spool_id)
         if spool is None:
             raise HTTPException(404, f"Spool {body.spool_id} not found")
         context = spool_context(spool, deeplink_base=deeplink_base)
     else:
-        context = example_context(deeplink_base=deeplink_base)
+        context = example_context(deeplink_base=deeplink_base, subject=spec.subject)
 
     if body.colour:
         pictures, warnings = await label_picture.label_pictures(spec, [context], dpi=dpi)
@@ -549,7 +564,7 @@ async def test_print(
     assert_fits(spec, device)
 
     deeplink_base = f"{request.url.scheme}://{request.url.netloc}"
-    context = example_context(deeplink_base=deeplink_base)
+    context = example_context(deeplink_base=deeplink_base, subject=spec.subject)
 
     jobs, warnings = await enqueue_jobs(
         db,

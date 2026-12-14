@@ -48,6 +48,9 @@ GATES = {
         Permission.STOCK_READ,
         Permission.STOCK_MOVE,
         Permission.STOCK_ADJUST,
+        # An order label sent to a label printer (G04 · N30): the order's right at the route,
+        # the queue's asked here.
+        Permission.LABEL_JOBS_CREATE,
     )
 }
 

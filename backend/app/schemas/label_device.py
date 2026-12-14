@@ -40,6 +40,8 @@ class LabelJobOut(BaseModel):
     id: int
     device_id: int
     spool_id: int | None
+    #: The order an order label was drawn for (G04 · N30).
+    project_id: int | None = None
     template_id: int | None
     width_mm: float
     height_mm: float

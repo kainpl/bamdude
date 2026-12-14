@@ -70,6 +70,10 @@ class LabelJob(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     device_id: Mapped[int] = mapped_column(Integer, ForeignKey("label_devices.id", ondelete="CASCADE"), index=True)
     spool_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: The order an order label was drawn for (m306, G04 · N30). ⚠️ No foreign key,
+    #: like ``spool_id``: the picture is already drawn, and deleting the order must
+    #: neither take the queued label away nor change it.
+    project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     #: Which design drew it. ⚠️ Informational: the PNG below is what prints, and
     #: a template edited after the job was queued must not change it. Nullable
     #: because the row survives the template being deleted.

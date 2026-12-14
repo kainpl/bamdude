@@ -26,7 +26,7 @@ from backend.app.models.spool import Spool
 from backend.app.schemas.label_device import LabelDeviceReport, LabelSpoolEntry
 from backend.app.services import label_network
 from backend.app.services.label_context import spool_context
-from backend.app.services.label_gate import design_of, draw
+from backend.app.services.label_gate import checked_subject, design_of, draw
 from backend.app.services.label_printers.brother_ql_media import MAX_JOB_LABELS, MAX_JOB_LENGTH_MM
 from backend.app.services.label_raster import render_template_png
 from backend.app.services.label_template import FIT_TOLERANCE_MM, LabelTemplateSpec, fits_within, resolve
@@ -149,6 +149,8 @@ async def resolve_template(
     db: AsyncSession,
     device: LabelDevice,
     template_id: int | None,
+    *,
+    subject: str = "spool",
 ) -> LabelTemplateSpec:
     """Which design to draw, checked against the paper that is actually loaded.
 
@@ -162,6 +164,9 @@ async def resolve_template(
     message, and a request that names no design gets one that matches the
     cassette. If nothing matches, that is also a refusal — printing a guess onto
     somebody's stock is worse than asking.
+
+    Only ``subject``'s designs are candidates, and a named design of another
+    subject is refused (G04 · N30): an order design on a spool fills nothing.
     """
     cassette = (
         (device.cassette_width_mm, device.cassette_height_mm)
@@ -173,13 +178,14 @@ async def resolve_template(
         row = await db.get(LabelTemplate, template_id)
         if row is None:
             raise HTTPException(404, f"Label template {template_id} not found")
-        spec = _spec_of(row)
+        spec = checked_subject(_spec_of(row), subject)
         assert_fits(spec, device)
         return spec
 
+    candidates = list((await db.execute(select(LabelTemplate).where(LabelTemplate.subject == subject))).scalars().all())
     if label_network.is_network(device):
         space = _network_medium(device)
-        picked = _pick_for_medium(list((await db.execute(select(LabelTemplate))).scalars().all()), space)
+        picked = _pick_for_medium(candidates, space)
         if picked is None:
             raise HTTPException(
                 422,
@@ -196,10 +202,9 @@ async def resolve_template(
         )
 
     width, height = cassette
-    rows = (await db.execute(select(LabelTemplate))).scalars().all()
     fitting = [
         row
-        for row in rows
+        for row in candidates
         if abs(row.width_mm - width) <= FIT_TOLERANCE_MM and abs(row.height_mm - height) <= FIT_TOLERANCE_MM
     ]
     if not fitting:
@@ -294,12 +299,14 @@ async def enqueue_jobs(
     device: LabelDevice,
     spec: LabelTemplateSpec,
     contexts: list[dict[str, str]],
-    spool_ids: list[int],
+    spool_ids: list[int | None],
     template_id: int | None,
     copies: int,
     user_id: int | None,
+    project_ids: list[int | None] | None = None,
 ) -> tuple[list[LabelJob], list[str]]:
-    """One queued job per spool, each carrying its finished picture.
+    """One queued job per spool – or per order (``project_ids``, G04 · N30) –
+    each carrying its finished picture.
 
     ⚠️ Drawn here, not when the device comes for it. The queue can sit for hours
     on a desktop that is switched off, and the label that comes out has to be
@@ -311,7 +318,8 @@ async def enqueue_jobs(
     options = render_options(device)
     jobs: list[LabelJob] = []
     warnings: list[str] = []
-    for spool_id, context in zip(spool_ids, contexts, strict=True):
+    orders = project_ids if project_ids is not None else [None] * len(contexts)
+    for spool_id, project_id, context in zip(spool_ids, orders, contexts, strict=True):
         png, found = await draw(render_job_png, spec, context, **options)
         for warning in found:
             if warning not in warnings:
@@ -319,6 +327,7 @@ async def enqueue_jobs(
         job = LabelJob(
             device_id=device.id,
             spool_id=spool_id,
+            project_id=project_id,
             template_id=template_id,
             width_mm=spec.width_mm,
             height_mm=spec.height_mm,

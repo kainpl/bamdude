@@ -37,6 +37,10 @@ class LabelTemplate(Base):
     #: ``thermal`` goes to a one-bit label printer, where colour cannot survive
     #: and is therefore refused at edit time rather than dropped at print time.
     target: Mapped[str] = mapped_column(String(16), default="driver", server_default="driver")
+    #: What the label is about – ``spool`` or ``order`` (m306, G04 · N30). Its text
+    #: resolves in that subject's vocabulary, and only that subject's print dialog
+    #: offers it.
+    subject: Mapped[str] = mapped_column(String(16), default="spool", server_default="spool")
     #: The design itself — a list of boxes, validated by ``LabelTemplateSpec``.
     elements: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     #: ⚠️ The name the label API has always accepted, for the four that had one.

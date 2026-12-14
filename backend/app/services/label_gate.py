@@ -108,9 +108,28 @@ def design_of(row: Any) -> LabelTemplateSpec:
             "width_mm": row.width_mm,
             "height_mm": row.height_mm,
             "shape": row.shape,
+            # What the label is about: the vocabulary its text resolves in (G04 · N30).
+            "subject": getattr(row, "subject", None) or "spool",
             "elements": row.elements or [],
         }
     )
+
+
+def checked_subject(spec: LabelTemplateSpec, subject: str) -> LabelTemplateSpec:
+    """Refuse a design drawn for another subject (G04 · N30).
+
+    ⚠️ Refused, not drawn: a spool design on an order prints every field as the
+    braces it was written with – a label that looks like a fault in the data.
+    """
+    if spec.subject != subject:
+        raise HTTPException(
+            422,
+            {
+                "error": "wrong_label_subject",
+                "message": f"'{spec.name}' is a design for another kind of label – choose one drawn for this kind",
+            },
+        )
+    return spec
 
 
 def sheet_of(row: Any) -> LabelSheetSpec:

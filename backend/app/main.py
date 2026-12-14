@@ -76,6 +76,7 @@ from backend.app.api.routes import (
     obico,
     octoeverywhere,
     orca_cloud,
+    order_labels,
     overlay_branding,
     part_images as part_images_routes,
     print_options_preferences,
@@ -15691,6 +15692,7 @@ app.include_router(threedfp.links_router, prefix=app_settings.api_prefix)
 app.include_router(labels.router, prefix=app_settings.api_prefix)
 app.include_router(label_templates.router, prefix=app_settings.api_prefix)
 app.include_router(label_devices.router, prefix=app_settings.api_prefix)
+app.include_router(order_labels.router, prefix=app_settings.api_prefix)
 app.include_router(settings_routes.router, prefix=app_settings.api_prefix)
 app.include_router(cloud.router, prefix=app_settings.api_prefix)
 app.include_router(cloud_link.router, prefix=app_settings.api_prefix)

@@ -156,8 +156,99 @@ PLACEHOLDERS: tuple[Placeholder, ...] = (
     ),
 )
 
+#: What a label is about (upstream #3655). A design names one subject, and only
+#: that subject's vocabulary resolves on it.
+Subject = Literal["spool", "order"]
+SUBJECTS: tuple[str, ...] = ("spool", "order")
+
+#: The vocabulary of an ORDER label – the bag or box an order's finished parts go
+#: in (G04 · N30). ⚠️ No key is shared with a spool's: each key means one thing,
+#: so a spool key on an order design survives verbatim, as any unknown key does,
+#: and shows in the preview. ``quantity`` and ``order_note`` are what the person
+#: typed for this bag, not stored on the order.
+ORDER_PLACEHOLDERS: tuple[Placeholder, ...] = (
+    Placeholder(key="order_id", label="Order ID", description="Internal database row ID of the order", example="12"),
+    Placeholder(
+        key="order_code",
+        label="Order code",
+        description="The order's code, as the order page shows it",
+        example="OR-0012",
+    ),
+    Placeholder(key="order_name", label="Order name", description="The order's name", example="Desk organisers"),
+    Placeholder(
+        key="customer",
+        label="Customer",
+        description="The customer's name – a company or a person, as the order page shows it",
+        example="Acme Ltd",
+    ),
+    Placeholder(
+        key="due_date",
+        label="Due date",
+        description="The order's due date, in the time zone of whoever prints (YYYY-MM-DD)",
+        example="2026-12-20",
+    ),
+    Placeholder(
+        key="quantity",
+        label="Quantity",
+        description="How many parts are in this bag – typed when printing",
+        example="24",
+    ),
+    Placeholder(
+        key="order_note",
+        label="Note",
+        description="A line typed when printing, such as «Bag 2 of 3»",
+        example="Bag 2 of 3",
+    ),
+    Placeholder(
+        key="parts_printed",
+        label="Units printed",
+        description="Units of the order printed so far, as the order page counts them",
+        example="40",
+    ),
+    Placeholder(
+        key="parts_ordered",
+        label="Units ordered",
+        description="Units the order asks for",
+        example="60",
+    ),
+    Placeholder(
+        key="last_print_date",
+        label="Last print",
+        description="The day the order's last completed print ended, among the prints you may see (YYYY-MM-DD)",
+        example="2026-12-14",
+    ),
+    Placeholder(
+        key="order_link",
+        label="Order link",
+        description="URL a phone scan should open – this order in BamDude",
+        example="https://bamdude.example/projects/12",
+    ),
+    Placeholder(
+        key="order_color",
+        # The swatch of an order design is poured in this one, as a spool's is in
+        # ``color_hex_all``.
+        label="Order colour",
+        description="The order's colour, no leading hash – for a colour swatch",
+        example="3B82F6",
+    ),
+)
+
+VOCABULARY: dict[str, tuple[Placeholder, ...]] = {"spool": PLACEHOLDERS, "order": ORDER_PLACEHOLDERS}
+
+#: The key a subject's colour swatch is poured in.
+SWATCH_KEY: dict[str, str] = {"spool": "color_hex_all", "order": "order_color"}
+
 _TOKEN = re.compile(r"\{([a-z_0-9]+)\}")
 _KNOWN = frozenset(p.key for p in PLACEHOLDERS)
+_KNOWN_BY_SUBJECT: dict[str, frozenset[str]] = {
+    subject: frozenset(p.key for p in vocabulary) for subject, vocabulary in VOCABULARY.items()
+}
+
+
+def placeholders_for(subject: str) -> tuple[Placeholder, ...]:
+    """The vocabulary of one subject; an unknown subject has none."""
+    return VOCABULARY.get(subject, ())
+
 
 #: The keys that only mean something on a LABEL. A spool's *name* has no use for
 #: a URL, a barcode payload, or its own resolved self — the registry already
@@ -200,8 +291,8 @@ def _drop_orphan_separators(words: list[str]) -> list[str]:
     return kept
 
 
-def resolve(text: str, context: dict[str, str]) -> str:
-    """Substitute ``{key}`` tokens against ``context``.
+def resolve(text: str, context: dict[str, str], *, subject: str = "spool") -> str:
+    """Substitute ``{key}`` tokens against ``context``, in ``subject``'s vocabulary.
 
     ⚠️ **An unknown key survives verbatim.** That is the same choice the spool
     display-name setting already makes, and for the same reason: a typo then
@@ -219,9 +310,11 @@ def resolve(text: str, context: dict[str, str]) -> str:
     reads as a bug in the data.
     """
 
+    known = _KNOWN_BY_SUBJECT.get(subject, frozenset())
+
     def swap(match: re.Match[str]) -> str:
         key = match.group(1)
-        if key not in _KNOWN:
+        if key not in known:
             return match.group(0)
         return context.get(key, "")
 
@@ -311,6 +404,8 @@ class LabelTemplateSpec(BaseModel):
     #: goes out as PDF and could be landing on an inkjet or a laser; ``thermal``
     #: goes to a one-bit head where colour cannot survive.
     target: Literal["driver", "thermal"] = "driver"
+    #: What the label is about – which vocabulary its text resolves in (G04 · N30).
+    subject: Subject = "spool"
     elements: list[LabelElement] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -485,6 +580,7 @@ LABEL_GEOMETRY_MESSAGES = {
     "picture_budget": (
         "At {} dpi these {} labels come to more than {} megapixels – select fewer or choose a lower resolution."
     ),
+    "swatch_subject": "Element {} takes its colour from a field this design's labels do not have – use {}.",
 }
 
 
@@ -514,9 +610,20 @@ def design_problems(spec: LabelTemplateSpec) -> list[str]:
             problems.append(say["element_offset"].format(index, f"{MAX_ELEMENT_OFFSET_MM:g}"))
         if element.type == "text" and element.size_mm > MAX_FONT_SIZE_MM:
             problems.append(say["element_font"].format(index, f"{MAX_FONT_SIZE_MM:g}"))
+        if element.type == "swatch" and not _swatch_speaks(element.content, spec.subject):
+            # ⚠️ A swatch's field that is not its subject's survives verbatim and is
+            # then drawn as a colour – a spool's default swatch on an order design
+            # would pour "{color_hex_all}" into a block. Said here, not drawn.
+            problems.append(say["swatch_subject"].format(index, "{" + SWATCH_KEY[spec.subject] + "}"))
     if not problems and _type_total(spec) > MAX_TYPE_TOTAL_MM:
         problems.append(say["type_total"].format(f"{MAX_TYPE_TOTAL_MM:g}"))
     return problems
+
+
+def _swatch_speaks(content: str, subject: str) -> bool:
+    """Every field a swatch names is one of its subject's."""
+    known = _KNOWN_BY_SUBJECT.get(subject, frozenset())
+    return all(key in known for key in _TOKEN.findall(content))
 
 
 def _type_total(spec: LabelTemplateSpec) -> float:
@@ -673,7 +780,11 @@ def orientation(width_mm: float, height_mm: float, head_mm: float) -> Literal["a
 
 __all__ = [
     "LABEL_GEOMETRY_MESSAGES",
+    "ORDER_PLACEHOLDERS",
     "PLACEHOLDERS",
+    "SUBJECTS",
+    "SWATCH_KEY",
+    "VOCABULARY",
     "BarcodeElement",
     "LabelElement",
     "LabelSheetSpec",
@@ -689,6 +800,7 @@ __all__ = [
     "orientation",
     "colour_picture_problems",
     "picture_problems",
+    "placeholders_for",
     "resolve",
     "sheet_problems",
 ]
