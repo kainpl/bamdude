@@ -550,3 +550,33 @@ describe('isMachinePreset / isProvenPrinterPreset (R4)', () => {
       isProvenPrinterPreset('Bambu Lab X1 Carbon 0.4 nozzle', null, { model: 'X1C', nozzle: 0.4 }, PRINTER_MODELS),
     ).toBe(true));
 });
+
+// Upstream #3731: third-party profiles write the nozzle size as "0.2mm
+// nozzle", "0.2mm" or a bare "0.2". Read as part of the model, the preset
+// matched no printer and was hidden.
+describe('presetCompatibility – nozzle size forms (upstream #3731)', () => {
+  const A1_02 = 'Bambu Lab A1 0.2 nozzle';
+  const A1_04 = 'Bambu Lab A1 0.4 nozzle';
+  const index = buildCompatibilityIndex(PRINTER_MODELS);
+
+  it.each([
+    'PLA Fine @BBL A1 0.2 nozzle',
+    'PLA Fine @BBL A1 0.2mm nozzle',
+    'PLA Fine @BBL A1 0.2mm',
+    'PLA Fine @BBL A1 0.2',
+    'PLA Fine @Bambu Lab A1 0.2mm nozzle',
+    'PLA Fine @BBL A1 0.2mm nozzle (Custom)',
+  ])('reads %s as the A1 with a 0.2 nozzle', (name) => {
+    expect(presetCompatibility({ name }, 'filament', A1_02, index)).toBe('match');
+    expect(presetCompatibility({ name }, 'filament', A1_04, index)).toBe('mismatch');
+  });
+
+  it('does not cut a model whose name ends in a whole number', () => {
+    // No decimal point, no "mm", no "nozzle": the 2 is not a nozzle size.
+    expect(presetCompatibility({ name: 'PLA @BBL A1 2' }, 'filament', A1_04, index)).not.toBe('match');
+  });
+
+  it('does not read an implausible size as a nozzle', () => {
+    expect(presetCompatibility({ name: 'PLA @BBL A1 5.0mm' }, 'filament', A1_04, index)).not.toBe('match');
+  });
+});
