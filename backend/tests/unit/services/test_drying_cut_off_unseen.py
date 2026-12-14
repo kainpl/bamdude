@@ -148,6 +148,39 @@ def test_a_frame_sent_before_the_cut_keeps_the_cycle_cut_off(client, monkeypatch
     assert [(cycle.ams_id, cycle.interrupted) for cycle in client._ended] == [(128, True)]
 
 
+def test_a_frame_handled_between_the_two_marks_of_the_cut_keeps_the_cycle_cut_off(client, monkeypatch):
+    # The offline mark notes the power cut in two steps; a frame on paho's
+    # thread can be handled between them. Whichever step runs first, such a
+    # frame must neither close the gap the cut opens nor make it a mere drop.
+    from backend.app.services.printer_manager import printer_manager
+
+    monkeypatch.setitem(printer_manager._clients, 4242, client)
+    _report(client, 20)
+    between = {"done": False}
+
+    def frame_after(step):
+        def run():
+            step()
+            if not between["done"]:
+                between["done"] = True
+                _report(client, 20)
+
+        return run
+
+    monkeypatch.setattr(client, "note_power_off", frame_after(client.note_power_off))
+    monkeypatch.setattr(client, "note_power_cut_by_bamdude", frame_after(client.note_power_cut_by_bamdude))
+    printer_manager.mark_printer_offline(4242)
+    assert between["done"]
+    _drop(client)
+    _minutes(client, 600)
+    client._request_topic_supported = False
+    client._on_connect(MagicMock(), None, None, 0)
+    _report(client, 0)
+
+    assert client._completed == []
+    assert [(cycle.ams_id, cycle.interrupted) for cycle in client._ended] == [(128, True)]
+
+
 def test_a_plug_off_while_the_printer_is_out_of_sight_notes_no_power_cut(client, monkeypatch):
     # A Wi-Fi drop already hid the printer: the plug switched off may not feed
     # it at all (an accessory left marked as the printer's), so the drying
