@@ -78,7 +78,7 @@ const OPTIONS = {
   models: ['QL-600', 'QL-800', 'QL-810W', 'QL-820NWB'],
   media: [
     { id: '62', die_cut: false, tape_mm: 62, length_mm: null, printable_width_mm: 58.9, printable_length_mm: null },
-    { id: '62x29', die_cut: true, tape_mm: 62, length_mm: 29, printable_width_mm: 58.9, printable_length_mm: 27.3 },
+    { id: '62x29', die_cut: true, tape_mm: 62, length_mm: 29, printable_width_mm: 58.9, printable_length_mm: 22.9 },
   ],
   default_port: 9100,
 };
