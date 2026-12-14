@@ -21,10 +21,10 @@ logger = logging.getLogger(__name__)
 ZERO_TAG_UID = "0000000000000000"
 ZERO_TRAY_UUID = "00000000000000000000000000000000"
 
-# Every tag write -- the manual doors (Link, Move, Add from a slot) and the AMS
-# pass's own link or create -- is serialized across PostgreSQL worker processes
-# by this advisory key: namespace 217, beside 182 (archive writes), 215
-# (settings), 216 (admin membership) and 1625 (queue lanes).
+# Every tag write -- the manual doors (Link, Move, Add from a slot), the AMS
+# pass's own link or create, and the CSV import -- is serialized across
+# PostgreSQL worker processes by this advisory key: namespace 217, beside 182
+# (archive writes), 215 (settings), 216 (admin membership) and 1625 (queue lanes).
 TAG_WRITE_ADVISORY_KEY = (217, 1)
 
 

@@ -893,13 +893,19 @@ async def hold_spool_numbers(db: AsyncSession) -> None:
     before anything is read (a WAL read snapshot cannot become the writer once another
     connection has written). PostgreSQL: a lock that holds every other insert into the
     table until this transaction ends. Both end with the import's commit.
+
+    The file's tags are written too, so the import is one of the tag writes
+    (``spool_tag_matcher.begin_tag_write``): on SQLite that is the same writer; on
+    PostgreSQL its advisory key comes first, before the table lock -- a tag door
+    holding the key and then updating a spool would otherwise wait on the table
+    while the import waited on the key -- and the tags ``persist_import`` reads
+    again are read under it (G04 review r2, L1).
     """
+    from backend.app.services.spool_tag_matcher import begin_tag_write
+
+    await begin_tag_write(db, Spool.__table__, 0)
     if _is_postgres(db):
         await db.execute(text("LOCK TABLE spool IN SHARE ROW EXCLUSIVE MODE"))
-        return
-    from backend.app.core.database import take_write_lock
-
-    await take_write_lock(db, Spool.__table__, 0)
 
 
 async def persist_import(db: AsyncSession, rows: list[ImportRowResult]) -> int:
