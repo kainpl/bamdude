@@ -4468,7 +4468,7 @@ export default {
     forOrder: 'order #{{id}}',
     network: {
       heading: 'Network label printers',
-      hint: 'A Brother QL on your network: a QL-810W or QL-820NWB, or a USB QL-600 / QL-800 behind something that serves it on TCP 9100. BamDude sends each label to it itself and reads the printer’s status first.',
+      hint: 'A Brother QL on your network: a QL-810W or QL-820NWB, or a USB QL-600 / QL-800 behind something that serves it on TCP 9100. BamDude sends each label to it itself and asks the printer for its status first.',
       add: 'Add network printer',
       name: 'Name',
       namePlaceholder: 'Shelf printer',
