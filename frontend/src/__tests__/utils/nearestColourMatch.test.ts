@@ -8,17 +8,23 @@
  * dialog already pinned. A badge that disagrees with the scheduler is not a
  * cosmetic bug — it is a promise about which spool will be used.
  *
- * ⚠️ The CIEDE2000 implementation this drives is now the ONLY one: the backend
- * copy it was written to mirror went with its last caller, so nothing on the
- * server ranks colours perceptually any more. That makes the published
- * reference values below the whole guarantee — there is no second
- * implementation left to disagree with, only the CIE's own numbers.
+ * ⚠️ The server has the twin again: the routing ranks the trays without an
+ * exact colour match by `utils/color_utils.perceptual_color_distance` (C28,
+ * #3917), and `test_perceptual_color_distance.py` holds it to the figures
+ * below. Change one side, change both.
  */
 
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 
-import { colorDistance, nearerColour, autoMatchFilament, filamentTypesCompatible } from '../../utils/amsHelpers';
+import {
+  COLOR_QUALITY_MAX,
+  colorDistance,
+  colorQuality,
+  nearerColour,
+  autoMatchFilament,
+  filamentTypesCompatible,
+} from '../../utils/amsHelpers';
 
 describe('colorDistance', () => {
   // Sharma, Wu & Dalal reference pairs, expressed as the sRGB hexes that
@@ -53,6 +59,14 @@ describe('colorDistance', () => {
     // scheduler would not pick.
     expect(colorDistance('1E4821', '007040')).toBeCloseTo(13.421021813237324, 6);
     expect(colorDistance('1E4821', '301020')).toBeCloseTo(44.193208251361014, 6);
+  });
+
+  it('quantises to the whole number the server ranks by (C28)', () => {
+    // `filament_routing.color_quality` – test_nearest_colour_routing_3917.py pins the same 8658.
+    expect(colorQuality('1E4821', '007040')).toBe(8658);
+    expect(colorQuality('FF0000', 'FF0000')).toBe(COLOR_QUALITY_MAX);
+    expect(colorQuality(undefined, 'FF0000')).toBe(0);
+    expect(colorQuality('000000', 'FFFFFF')).toBe(0);
   });
 
   it('disagrees with RGB where RGB is wrong', () => {

@@ -951,10 +951,11 @@ export function resolveBackupGroups(
 // is all this ever sees, since candidates are already inside a narrow tolerance
 // — are exactly the regime its predecessors handle worst.
 //
-// ⚠️ The frontend is the only consumer of this metric: nothing on the server
-// ranks colours perceptually any more, and the backend copy it was once
-// written to mirror has been deleted along with its last caller. There is no
-// second answer left to disagree with, so this file is the definition.
+// ⚠️ The server's twin is `backend/app/utils/color_utils.perceptual_color_distance`:
+// the routing ranks the trays without an exact colour match by it (C28, #3917),
+// and the provisional mapping here must reach the same tray. Change both, and
+// keep `nearestColourMatch.test.ts` and `test_perceptual_color_distance.py` on
+// the same figures.
 
 const D65_WHITE: readonly [number, number, number] = [0.95047, 1.0, 1.08883];
 const LAB_DELTA = 6 / 29;
@@ -1062,6 +1063,22 @@ export function colorDistance(color1: string | undefined, color2: string | undef
   const lab2 = hexToLab(color2);
   if (lab1 === null || lab2 === null) return null;
   return ciede2000(lab1, lab2);
+}
+
+/** The cap on the colour distance the routing ranks by: past it a colour is as
+ * far as an unknown one. `filament_routing.COLOR_DISTANCE_CAP`. */
+export const COLOR_DISTANCE_CAP = 100;
+export const COLOR_QUALITY_MAX = 100 * COLOR_DISTANCE_CAP;
+
+/**
+ * How close `offered` looks to `wanted`, 0..COLOR_QUALITY_MAX; an unknown colour
+ * is 0. ΔE quantised to 0.01 so the server's `filament_routing.color_quality`
+ * reaches the same whole number.
+ */
+export function colorQuality(wanted: string | undefined, offered: string | undefined): number {
+  const distance = wanted && offered ? colorDistance(wanted, offered) : null;
+  if (distance === null) return 0;
+  return COLOR_QUALITY_MAX - Math.min(Math.floor(distance * 100 + 0.5), COLOR_QUALITY_MAX);
 }
 
 /**
