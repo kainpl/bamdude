@@ -88,6 +88,7 @@ async def test_policy_off_publishes_todays_payload_byte_for_byte(db_session):
         "setting_id": plan.setting_id,
         "cols": [],
         "ctype": 0,
+        "weight_follows": True,  # not in the payload: an H3C / P3C gets the remaining weight after it
     }
     client.register_assignment_verification.assert_called_once()
     assert client.register_assignment_verification.call_args.kwargs["tray_info_idx"] == plan.tray_info_idx

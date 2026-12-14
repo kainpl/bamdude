@@ -1522,6 +1522,14 @@ class PrinterManager:
             if self._on_spool_inserted:
                 self._schedule_for_client(printer_id, session_life, self._on_spool_inserted(printer_id, event))
 
+        def on_setting_accepted(ams_id: int, tray_id: int):
+            # The slot's weight follows its accepted filament setting (G03 §W4): the one sender.
+            from backend.app.services import slot_filament_weight
+
+            self._schedule_for_client(
+                printer_id, session_life, slot_filament_weight.setting_accepted(printer_id, ams_id, tray_id)
+            )
+
         def on_layer_change(layer_num: int, previous_layer: int):
             if self._on_layer_change:
                 self._schedule_for_client(
@@ -1654,6 +1662,7 @@ class PrinterManager:
             on_kprofile_tables_due=on_kprofile_tables_due,
             request_topic_refused_firmware=getattr(printer, "request_topic_refused_firmware", None),
             on_request_topic_verdict=on_request_topic_verdict,
+            on_setting_accepted=on_setting_accepted,
         )
 
         # Carry print-tracking state across the client recreation so a

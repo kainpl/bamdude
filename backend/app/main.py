@@ -3794,6 +3794,10 @@ async def on_ams_change(printer_id: int, ams_data: list):
     from backend.app.services import spool_single_slot
 
     await spool_single_slot.release_elsewhere(printer_id)
+    # A slot seen empty that filled again, a tray at remain -1: their spools' weights (G03 §W4, input 3).
+    from backend.app.services import slot_filament_weight
+
+    await slot_filament_weight.ams_changed(printer_id)
 
 
 async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: bool = True):
@@ -4521,6 +4525,8 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 and not _weight_sync_held
                                 and existing_assignment.spool
                                 and not existing_assignment.spool.weight_locked
+                                # A tray that takes our weight shows our own figure (G03 §W7).
+                                and _remain_is_a_reading(printer_id, ams_id, tray_id, existing_assignment.spool, tray)
                             ):
                                 try:
                                     remain_val = int(remain_raw)
@@ -5042,6 +5048,22 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
         logging.getLogger(__name__).warning(f"Spoolman AMS sync failed: {e}")
 
 
+def _remain_is_a_reading(printer_id: int, ams_id: int, tray_id: int, spool, tray: dict) -> bool:
+    """``slot_filament_weight.remain_is_a_reading`` for a built-in inventory spool (G03 §W7)."""
+    from backend.app.services import slot_filament_weight as weights
+
+    label = spool.label_weight
+    return weights.remain_is_a_reading(
+        printer_manager.get_model(printer_id),
+        (printer_id, ams_id, tray_id),
+        (weights.INVENTORY, spool.id),
+        tray,
+        spool_tags=weights.inventory_spool_tags(spool),
+        total=label,
+        remaining=(label - (spool.weight_used or 0)) if isinstance(label, int | float) else None,
+    )
+
+
 async def _spoolman_bidirectional_weight_sync(client, db, printer_id: int, ams_id: int, tray, tray_data, spool):
     """AMS-driven weight for a Bambu-tagged Spoolman spool, both directions.
 
@@ -5071,6 +5093,19 @@ async def _spoolman_bidirectional_weight_sync(client, db, printer_id: int, ams_i
 
     ref_weight = spool_net_weight(spool)
     if ref_weight is None:
+        return
+    # A tray that takes our weight shows our own figure (G03 §W7).
+    from backend.app.services import slot_filament_weight as weights
+
+    if not weights.remain_is_a_reading(
+        printer_manager.get_model(printer_id),
+        (printer_id, ams_id, tray.tray_id),
+        (weights.SPOOLMAN, spool["id"]),
+        tray_data,
+        spool_tags=weights.spoolman_spool_tags(spool),
+        total=ref_weight,
+        remaining=spool.get("remaining_weight"),
+    ):
         return
 
     remain_raw = tray_data.get("remain")
@@ -12571,38 +12606,45 @@ async def _on_print_complete_windowed(printer_id: int, data: dict) -> None:
     # print's filament is not booked yet, so the remain% weight sync stays off for this printer.
     from backend.app.services.usage_tracker import completion_in_progress
 
-    with defer_queue_repair_during_completion(printer_id), completion_in_progress(printer_id):
-        try:
-            await _on_print_complete_impl(printer_id, data, analysis_completion)
-        finally:
-            archive_id = analysis_completion["archive_id"]
+    try:
+        with defer_queue_repair_during_completion(printer_id), completion_in_progress(printer_id):
+            try:
+                await _on_print_complete_impl(printer_id, data, analysis_completion)
+            finally:
+                archive_id = analysis_completion["archive_id"]
 
-            def release_completion():
-                if archive_id is None:
-                    return
-                from backend.app.services.print_file_analysis import discard_print_file_analysis
-                from backend.app.services.print_run_binding import discard_print_run
+                def release_completion():
+                    if archive_id is None:
+                        return
+                    from backend.app.services.print_file_analysis import discard_print_file_analysis
+                    from backend.app.services.print_run_binding import discard_print_run
 
-                discard_print_file_analysis(
-                    printer_manager,
-                    printer_id,
-                    archive_id,
-                    expected_identity=analysis_completion.get("archive_identity"),
-                )
-                discard_print_run(
-                    printer_manager,
-                    printer_id,
-                    archive_id,
-                    sequence=analysis_completion.get("run_sequence"),
-                    expected_identity=analysis_completion.get("archive_identity"),
-                )
-                # Aliases are recovery aids, never a second lifecycle owner.
-                # A failure after bound acceptance used to leave A's names in
-                # RAM until a later callback happened to remove them; exact
-                # archive cleanup cannot touch a same-named B.
-                _forget_active_print(archive_id, analysis_completion.get("archive_identity"))
+                    discard_print_file_analysis(
+                        printer_manager,
+                        printer_id,
+                        archive_id,
+                        expected_identity=analysis_completion.get("archive_identity"),
+                    )
+                    discard_print_run(
+                        printer_manager,
+                        printer_id,
+                        archive_id,
+                        sequence=analysis_completion.get("run_sequence"),
+                        expected_identity=analysis_completion.get("archive_identity"),
+                    )
+                    # Aliases are recovery aids, never a second lifecycle owner.
+                    # A failure after bound acceptance used to leave A's names in
+                    # RAM until a later callback happened to remove them; exact
+                    # archive cleanup cannot touch a same-named B.
+                    _forget_active_print(archive_id, analysis_completion.get("archive_identity"))
 
-            scope.close(release_completion)
+                scope.close(release_completion)
+    finally:
+        # Out of the completion block, the print is booked (or its booking failed): its slots get the new
+        # remaining weights, as upstream's print_over (G03 §W5, N9). Never raises.
+        from backend.app.services import slot_filament_weight
+
+        await slot_filament_weight.print_booked(printer_id)
 
     # This print started after the printer's earlier finished rows ended, so a row a held swap kept (and its
     # router row) can never settle now. Retired after the completion, in its own sessions, awaited rather than
@@ -14425,6 +14467,10 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services.label_sender import label_sender
 
     label_sender.start()
+    # The slot weight sender (G03 §W) may own its Spoolman retry task and passes from now on.
+    from backend.app.services import slot_filament_weight
+
+    slot_filament_weight.start()
 
     # ⚠️ A scan the previous process was running is gone with it, and the row it
     # left says `running` — which reads on screen as progress AND makes the
@@ -14851,6 +14897,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services.label_sender import label_sender
 
     await label_sender.stop()
+    from backend.app.services import slot_filament_weight
+
+    await slot_filament_weight.stop()  # its Spoolman retry task and passes, cancelled
     await stop_queue_source_collector()
     await stop_library_objects_backfill()
 

@@ -51,6 +51,8 @@ def publish_slot_plan(
         setting_id=plan.setting_id,
         cols=plan.cols,
         ctype=plan.ctype,
+        # The assigned spool's weight follows the accepted setting (G03 §W4, services/slot_filament_weight).
+        weight_follows=True,
     )
     if sent and verify:
         # Read-back verification (upstream #2582): the printer echoes the

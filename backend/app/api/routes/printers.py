@@ -4007,6 +4007,8 @@ async def _write_slot_filament(
         setting_id=effective_setting_id,
         cols=plan.cols,
         ctype=plan.ctype,
+        # The assigned spool's weight follows the accepted setting (G03 §W4, services/slot_filament_weight).
+        weight_follows=True,
     )
 
     if not success:

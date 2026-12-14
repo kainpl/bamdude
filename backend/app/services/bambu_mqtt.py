@@ -28,6 +28,7 @@ import paho.mqtt.client as mqtt
 
 from backend.app.services.hms_actions import HMSAction, get_actions_for_error_code
 from backend.app.services.printer_feed_snapshot import FeedTelemetry, snapshot_from_state
+from backend.app.services.slot_filament_weight import FilamentWeight, model_takes_weight, slot_takes_weight
 from backend.app.utils.ams_drying import ACTIVE_DRY_STATUSES, DRY_COUNTDOWN_STALL_SECONDS
 from backend.app.utils.ams_slot_colors import CTYPE_SINGLE
 from backend.app.utils.direct_rack import (
@@ -2737,6 +2738,7 @@ class BambuMQTTClient:
         on_spool_inserted: Callable[[dict], None] | None = None,
         request_topic_refused_firmware: str | None = None,
         on_request_topic_verdict: Callable[[str | None], None] | None = None,
+        on_setting_accepted: Callable[[int, int], None] | None = None,
     ):
         self.ip_address = ip_address
         self.serial_number = serial_number
@@ -2749,6 +2751,8 @@ class BambuMQTTClient:
         self.on_print_complete = on_print_complete
         self.on_ams_change = on_ams_change
         self.on_spool_inserted = on_spool_inserted
+        # A slot's filament setting the weight follows was accepted (or the slot held it): (ams, tray).
+        self.on_setting_accepted = on_setting_accepted
         self._stock_presence_generation = None
         self._stock_presence: dict[tuple[int, int], bool] = {}
         self._stock_presence_bits: str | int | None = None
@@ -3158,6 +3162,8 @@ class BambuMQTTClient:
         # Phase 2: wait 5s after connect before sending the probe request.
         self._dev_mode_probed: bool = False
         self._dev_mode_needs_probe: bool = False
+        # ams_filament_setting answers a slot weight waits for (G03 §W4): sequence id -> (ams, tray, deadline).
+        self._settings_awaiting_answer: dict[str, tuple[int, int, float]] = {}
         self._dev_mode_probe_seq: str | None = None
         self._dev_mode_probe_time: float = 0.0
         self._dev_mode_probe_failures: int = 0
@@ -4444,6 +4450,8 @@ class BambuMQTTClient:
                 elif cmd in ("extrusion_cali_set", "extrusion_cali_del"):
                     self._route_ack(print_data)
                 elif cmd in ("extrusion_cali_sel", "ams_filament_setting"):
+                    if cmd == "ams_filament_setting":
+                        self._weight_after_setting(print_data)
                     # ⚠️ A REFUSED ams_filament_setting is the printer's verdict
                     # on a write the user just made, and at DEBUG it never
                     # reached a support bundle: six manual Configure Slot
@@ -4478,6 +4486,9 @@ class BambuMQTTClient:
                         _log_command_verdict(self.serial_number, print_data, "refused")
                 elif cmd == "ams_filament_drying":
                     # Drying replies are infrequent and useful in an INFO-level bundle.
+                    _log_command_verdict(self.serial_number, print_data)
+                elif cmd == "set_filament_weight":
+                    # One per fill at most: the printer's verdict on the slot weight it was sent.
                     _log_command_verdict(self.serial_number, print_data)
                 elif cmd == "ams_get_rfid":
                     self._route_rfid_ack(print_data)
@@ -14119,6 +14130,7 @@ class BambuMQTTClient:
         setting_id: str = "",
         cols: list[str] | None = None,
         ctype: int = 0,
+        weight_follows: bool = False,
     ) -> bool:
         """Set AMS tray filament settings (type, color, temperature).
 
@@ -14140,6 +14152,10 @@ class BambuMQTTClient:
             cols: The colours of a spool of several (RRGGBBAA each); empty for
                 one colour (``utils/ams_slot_colors.spool_stops``).
             ctype: Their kind: 0 gradient, 1 multi-colour.
+            weight_follows: The slot's weight follows this setting (G03 §W4): on a model that takes
+                it, the command gets a sequence id of its own and the slot weight's sender is called
+                (``on_setting_accepted``) on an explicit ``success`` within 10 s — at once when the slot
+                already held this preset, as Bambu Studio (``AMSMaterialsSetting``).
 
         ``cols`` / ``ctype`` go only to a printer with manual multi-colour
         editing (``fun2`` bit 23), and always there: one colour as
@@ -14204,6 +14220,24 @@ class BambuMQTTClient:
             mqtt_tray_id = tray_id
             slot_id = 0
 
+        sequence_id = "0"
+        held_preset = False
+        if weight_follows and ams_id != 255 and model_takes_weight(self.model):
+            held_preset = self._slot_holds_preset(ams_id, tray_id, tray_info_idx)
+            if not held_preset:
+                # Studio sends the weight only once the printer has accepted the setting
+                # (CtrlSetFilamentWeightAfter); the answer is matched by its own sequence id.
+                self._sequence_id += 1
+                sequence_id = str(self._sequence_id)
+                now = time.monotonic()
+                for seq in [s for s, (_a, _t, until) in self._settings_awaiting_answer.items() if until <= now]:
+                    self._settings_awaiting_answer.pop(seq, None)
+                self._settings_awaiting_answer[sequence_id] = (
+                    ams_id,
+                    tray_id,
+                    now + self._weight_after_setting_timeout,
+                )
+
         command = {
             "print": {
                 "command": "ams_filament_setting",
@@ -14217,7 +14251,7 @@ class BambuMQTTClient:
                 "tray_color": wire_tray_color(tray_color),
                 "nozzle_temp_min": nozzle_temp_min,
                 "nozzle_temp_max": nozzle_temp_max,
-                "sequence_id": "0",
+                "sequence_id": sequence_id,
             }
         }
 
@@ -14241,6 +14275,115 @@ class BambuMQTTClient:
         logger.debug("[%s] ams_filament_setting command: %s", self.serial_number, command_json)
         self._last_ams_cmd_time = time.monotonic()  # zombie detection (#887)
         self._client.publish(self.topic_publish, command_json, qos=1)
+        if held_preset and self.on_setting_accepted is not None:
+            self.on_setting_accepted(ams_id, tray_id)
+        return True
+
+    # How long a slot weight waits for the printer to accept the setting before it: the same 10 s
+    # after which an unanswered setting counts against the session (#887).
+    _weight_after_setting_timeout: float = 10.0
+
+    def _slot_holds_preset(self, ams_id: int, tray_id: int, tray_info_idx: str) -> bool:
+        """Whether the live tray already holds the filament this setting names."""
+        if not tray_info_idx:
+            return False
+        units = (self.state.raw_data or {}).get("ams") if self.state.raw_data else None
+        if isinstance(units, dict):
+            units = units.get("ams", [])
+        for unit in units if isinstance(units, list) else []:
+            if not isinstance(unit, dict) or str(unit.get("id")) != str(ams_id):
+                continue
+            for tray in unit.get("tray", []) or []:
+                if isinstance(tray, dict) and str(tray.get("id")) == str(tray_id):
+                    return str(tray.get("tray_info_idx") or "") == tray_info_idx
+        return False
+
+    def setting_awaits_answer(self, ams_id: int, tray_id: int) -> bool:
+        """A setting the slot's weight follows was sent and its answer is still due."""
+        now = time.monotonic()
+        return any(
+            a == ams_id and t == tray_id and until > now for a, t, until in self._settings_awaiting_answer.values()
+        )
+
+    def _weight_after_setting(self, answer: dict) -> None:
+        """The answer to a setting a slot weight waits for: the weight's sender on an explicit success in time.
+
+        A refusal, an answer without a result or a late one drops it, with a log line; the next trigger tries
+        again (G03 §W4).
+        """
+        pending = self._settings_awaiting_answer.pop(str(answer.get("sequence_id", "")), None)
+        if pending is None:
+            return
+        ams_id, tray_id, deadline = pending
+        result = answer.get("result")
+        late = time.monotonic() > deadline
+        if late or not isinstance(result, str) or result.lower() != "success":
+            logger.info(
+                "[%s] Not sending the filament weight for AMS %s tray %s: ams_filament_setting answered result=%s%s",
+                self.serial_number,
+                ams_id,
+                tray_id,
+                result,
+                " (late)" if late else "",
+            )
+            return
+        if self.on_setting_accepted is not None:
+            self.on_setting_accepted(ams_id, tray_id)
+
+    def ams_set_filament_weight(self, ams_id: int, tray_id: int, weight: FilamentWeight) -> bool:
+        """Set an AMS slot's total and remaining filament weight, in grams (G03 §W2).
+
+        Bambu Studio's ``set_filament_weight`` (``DevFilaSystem::CtrlSetFilamentWeight``); the printer
+        reports it back as the tray's ``remain`` percentage. Only ``services/slot_filament_weight`` calls
+        it. A direct rack's slot goes in its rack form (``direct_rack.filament_setting_ids``).
+
+        Returns:
+            True if the command was sent; False when not connected, the slot is not the rack's, or the
+            printer does not take this weight for this slot
+        """
+        if not self._client or not self.state.connected:
+            logger.warning("[%s] Cannot set filament weight: not connected", self.serial_number)
+            return False
+        if self._refuse_slot_outside_rack("set_filament_weight", ams_id, tray_id):
+            return False
+        if not slot_takes_weight(self.model, ams_id, weight):
+            logger.debug(
+                "[%s] Not setting filament weight %s on AMS %s tray %s: not taken here (model %s)",
+                self.serial_number,
+                weight,
+                ams_id,
+                tray_id,
+                self.model,
+            )
+            return False
+        rack_ids = filament_setting_ids(ams_id, tray_id, self.tray_layout())
+        if rack_ids is not None:
+            mqtt_ams_id, _mqtt_tray, slot_id = rack_ids
+        elif ams_id <= 3:
+            mqtt_ams_id, slot_id = ams_id, tray_id
+        else:
+            mqtt_ams_id, slot_id = ams_id, 0  # AMS-HT: a single tray per unit
+        self._sequence_id += 1
+        command = {
+            "print": {
+                "command": "set_filament_weight",
+                "sequence_id": str(self._sequence_id),
+                "ams_id": mqtt_ams_id,
+                "slot_id": slot_id,
+                "total": weight.total,
+                "remain": weight.remain,
+                "src_id": 1,
+            }
+        }
+        logger.info(
+            "[%s] Publishing set_filament_weight: AMS %s, tray %s, %d of %d g",
+            self.serial_number,
+            ams_id,
+            tray_id,
+            weight.remain,
+            weight.total,
+        )
+        self._client.publish(self.topic_publish, json.dumps(command), qos=1)
         return True
 
     def reset_ams_slot(self, ams_id: int, tray_id: int) -> bool:

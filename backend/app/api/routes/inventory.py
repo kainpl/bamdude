@@ -4038,6 +4038,10 @@ async def _link_tag_in_slot(spool_id: int, data: LinkTagRequest, db: AsyncSessio
     if slot is not None:
         await spool_single_slot.announce(released.vacated)
         await spool_single_slot.release_elsewhere(slot[0])
+        # The tag door's slot gets its spool's weight once committed (G03 §W4, input 2).
+        from backend.app.services import slot_filament_weight
+
+        slot_filament_weight.request_pass(slot[0])
         await ws_manager.broadcast(
             {"type": "spool_assignment_changed", "printer_id": slot[0], "ams_id": slot[1], "tray_id": slot[2]}
         )
@@ -4477,6 +4481,23 @@ async def sync_weights_from_ams(
 
         if remain_val < 0 or remain_val > 100:
             logger.debug("AMS weight sync: invalid remain=%s for spool %d", remain_raw, spool.id)
+            skipped += 1
+            continue
+
+        # A tray that takes our weight shows our own figure (G03 §W7).
+        from backend.app.services import slot_filament_weight as weights
+
+        label = spool.label_weight
+        if not weights.remain_is_a_reading(
+            printer_manager.get_model(assignment.printer_id),
+            (assignment.printer_id, assignment.ams_id, assignment.tray_id),
+            (weights.INVENTORY, spool.id),
+            tray,
+            spool_tags=weights.inventory_spool_tags(spool),
+            total=label,
+            remaining=(label - (spool.weight_used or 0)) if isinstance(label, int | float) else None,
+        ):
+            logger.info("AMS weight sync: spool %d's tray shows BamDude's own weight, skipping", spool.id)
             skipped += 1
             continue
 
@@ -5291,6 +5312,10 @@ async def create_spool_from_slot(
                 await db.rollback()
                 raise
     await spool_single_slot.release_elsewhere(req.printer_id)
+    # The tag door's slot gets its spool's weight once committed (G03 §W4, input 2).
+    from backend.app.services import slot_filament_weight
+
+    slot_filament_weight.request_pass(req.printer_id)
     await ws_manager.broadcast({"type": "inventory_changed"})
     await ws_manager.broadcast(
         {

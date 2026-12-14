@@ -639,6 +639,10 @@ async def auto_assign_spool(
     )
     db.add(assignment)
     await db.flush()
+    # A tag door sends no setting: the slot's next pass gives it its spool's weight (G03 §W4, input 2).
+    from backend.app.services import slot_filament_weight
+
+    slot_filament_weight.mark_pending((printer_id, ams_id, tray_id))
     from backend.app.services.usage_tracker import warn_if_low_stock_in_slot
 
     await warn_if_low_stock_in_slot(db, spool)

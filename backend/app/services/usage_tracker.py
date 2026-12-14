@@ -1797,6 +1797,8 @@ async def on_print_start(
     # the runout machinery. The old "no AMS -> skip" gate silently killed all
     # of that (2026-08-24: four minis printed with no start events at all).
 
+    from backend.app.services.slot_filament_weight import weight_pending
+
     tray_remain_start: dict[tuple[int, int], int] = {}
     tray_uuid_start: dict[tuple[int, int], str] = {}
     for ams_unit in ams_data:
@@ -1804,7 +1806,8 @@ async def on_print_start(
         for tray in ams_unit.get("tray", []):
             tray_id = int(tray.get("id", 0))
             remain = usable_remain_percent(tray.get("remain"))
-            if remain is not None:
+            # A tray whose weight is still to go, or has not shown yet, reports no start figure (G03 §W5).
+            if remain is not None and not weight_pending(printer_id, ams_id, tray_id, tray):
                 tray_remain_start[(ams_id, tray_id)] = remain
                 uuid = str(tray.get("tray_uuid", "") or "")
                 if uuid and set(uuid) != {"0"}:

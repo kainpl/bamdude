@@ -411,6 +411,18 @@ async def _store_print_data(
     if state and state.raw_data:
         ams_trays = build_ams_tray_lookup(state.raw_data)
         tray_remain_start = _snapshot_tray_remain(state.raw_data)
+        # A tray whose weight is still to go, or has not shown yet, reports no start figure (G03 §W5).
+        from backend.app.services.slot_filament_weight import weight_pending
+
+        tray_remain_start = {
+            key: entry
+            for key, entry in tray_remain_start.items()
+            if not (
+                key.count("-") == 1
+                and all(part.isdigit() for part in key.split("-"))
+                and weight_pending(printer_id, *(int(part) for part in key.split("-")))
+            )
+        }
 
     # Try to read per-slot filament estimates from the 3MF. Two paths can leave
     # ``filament_usage`` empty: (1) fallback archive (no .gcode.3mf was

@@ -1788,6 +1788,23 @@ async def sync_spoolman_ams_weights(
         # ``grams_remaining``, not ``grams_used`` — Spoolman is told what is
         # LEFT. The firmware's own grams win where offered, which also means
         # this path no longer needs the label weight at all in that case.
+        # A tray that takes our weight shows our own figure (G03 §W7).
+        from backend.app.services import slot_filament_weight as weights
+
+        if not weights.remain_is_a_reading(
+            printer_manager.get_model(assignment.printer_id),
+            (assignment.printer_id, assignment.ams_id, assignment.tray_id),
+            (weights.SPOOLMAN, assignment.spoolman_spool_id),
+            tray,
+            spool_tags=weights.spoolman_spool_tags(spool_dict),
+            total=label_weight,
+            remaining=spool_dict.get("remaining_weight"),
+        ):
+            logger.info(
+                "Spoolman AMS sync: spool %d's tray shows BamDude's own weight, skipping", assignment.spoolman_spool_id
+            )
+            skipped += 1
+            continue
         _remaining = grams_remaining(tray.get("remain_g"), remain_val, label_weight)
         if _remaining is None:
             skipped += 1
