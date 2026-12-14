@@ -20,6 +20,9 @@ from backend.app.services.smart_plug_manager import SmartPlugManager
 DRYING = {"dry_time": 600, "dry_status": 2}
 COOLING = {"dry_time": 0, "dry_status": 3}
 IDLE = {"dry_time": 0, "dry_status": 0}
+# A look after BamDude switched the printer's mains plug off: out of sight,
+# and its client says so until the printer is heard again.
+CUT = object()
 
 
 class _Printer:
@@ -33,12 +36,20 @@ class _Printer:
         self.reports = list(reports)
         self.offs: list[float] = []
         self.held = held
+        self.cut = False
 
     def status(self, _printer_id):
         report = self.reports.pop(0) if len(self.reports) > 1 else self.reports[0]
+        if report is CUT:
+            self.cut = True
+            return None
         if report is None:
             return None
+        self.cut = False
         return SimpleNamespace(connected=True, raw_data={"ams": report}, temperatures={"nozzle": 20}, state="IDLE")
+
+    def power_cut(self, _printer_id):
+        return self.cut
 
     def peek(self, _printer_id):
         if self.held is None:
@@ -75,6 +86,7 @@ def run():
         ):
             pm.get_status.side_effect = printer.status
             pm.peek_status.side_effect = printer.peek
+            pm.power_cut_by_bamdude.side_effect = printer.power_cut
             pm.is_print_active.return_value = False
             await coro_factory(manager)
         return slept
@@ -183,6 +195,34 @@ async def test_out_of_sight_past_the_held_countdown_goes_off_as_before(run):
     printer = _Printer(None, held=([{"dry_time": 20, "dry_status": 2}], 25 * 60 + 0.5))
     await run(printer, _delayed(after_drying_seconds=300))
     assert printer.offs == [300 + spm._DRYING_UNKNOWN_WAIT_SECONDS]
+
+
+@pytest.mark.asyncio
+async def test_a_printer_bamdude_switched_off_is_not_waited_for(run):
+    # A person (or the schedule) switched the mains plug off in the off delay,
+    # eight hours of a cycle left, and on again an hour later: the pending
+    # off used to hold for the cut cycle and switch the printer off once more
+    # after the On. An air-filter plug of the same printer stayed on as long.
+    printer = _Printer(*([CUT] * 120), [IDLE], held=([{"dry_time": 480, "dry_status": 2}], 60.5))
+    await run(printer, _delayed(after_drying_seconds=300))
+    assert printer.offs == [300 + spm._DRYING_UNKNOWN_WAIT_SECONDS]
+
+
+@pytest.mark.asyncio
+async def test_a_cycle_the_wait_saw_and_bamdude_then_cut_is_not_waited_for(run):
+    # The wait saw the cycle; BamDude switched the printer off under it. As
+    # for any silent printer: the not-reported allowance, the drying delay, off.
+    printer = _Printer([DRYING], [DRYING], CUT)
+    await run(printer, _delayed(after_drying_seconds=300))
+    assert printer.offs == [300 + 2 * 30 + spm._DRYING_UNKNOWN_WAIT_SECONDS + 300]
+
+
+@pytest.mark.asyncio
+async def test_a_printer_heard_again_after_the_cut_is_waited_for_as_before(run):
+    # Back on and drying again (a person started a cycle): seen, so waited out.
+    printer = _Printer(CUT, [DRYING], None, [IDLE])
+    await run(printer, _delayed(after_drying_seconds=0))
+    assert printer.offs == [300 + 3 * 30]
 
 
 def test_the_seconds_an_out_of_sight_printer_may_still_dry():

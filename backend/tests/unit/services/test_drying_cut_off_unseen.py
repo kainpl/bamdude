@@ -87,6 +87,32 @@ def test_the_offline_mark_of_a_plug_off_notes_the_power_cut(client, monkeypatch)
     assert client._completed == []
 
 
+def test_a_power_cut_by_bamdude_lasts_until_the_printer_is_heard(client, monkeypatch):
+    # What a plug's pending auto-off asks before it waits for an out-of-sight
+    # printer: a cycle BamDude cut with the power is not waited for.
+    from types import SimpleNamespace
+
+    from backend.app.services.printer_manager import printer_manager
+
+    monkeypatch.setitem(printer_manager._clients, 4242, client)
+    assert printer_manager.power_cut_by_bamdude(4242) is False
+    # Already out of sight (a Wi-Fi drop), then BamDude switches the plug off.
+    _drop(client)
+    printer_manager.mark_printer_offline(4242)
+    assert printer_manager.power_cut_by_bamdude(4242) is True
+    # A client rebuilt while the printer is still off keeps it.
+    rebuilt = mod.BambuMQTTClient(ip_address="192.168.1.100", serial_number="TEST-3662", access_code="12345678")
+    rebuilt.carry_print_lifecycle_from(client)
+    assert rebuilt.power_cut_by_bamdude is True
+    # Heard again: over, by a message or by its broker taking the connection.
+    client._on_message(None, None, SimpleNamespace(topic="", payload=b'{"print": {"command": "push_status"}}'))
+    assert printer_manager.power_cut_by_bamdude(4242) is False
+    rebuilt._request_topic_supported = False
+    rebuilt._on_connect(MagicMock(), None, None, 0)
+    assert rebuilt.power_cut_by_bamdude is False
+    assert printer_manager.power_cut_by_bamdude(4243) is False
+
+
 def test_a_cycle_that_could_have_finished_unseen_counts_as_finished(client):
     # A network drop near the end of a cycle: it ran out while unseen.
     _report(client, 3)

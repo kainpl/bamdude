@@ -71,7 +71,7 @@ def _cooled_down(temps: dict, temp_source: str, nozzle_threshold: int, bed_thres
 # restart) before switching off without knowing, and how long past the
 # countdown it last showed a cycle (seen by the wait, or by the printer's last
 # report when the wait begins out of sight) is still waited for while the
-# printer is out of sight.
+# printer is out of sight – unless BamDude switched it off.
 _DRYING_POLL_SECONDS = 30
 _DRYING_UNKNOWN_WAIT_SECONDS = 120
 _DRYING_UNSEEN_SLACK_SECONDS = 300
@@ -960,7 +960,10 @@ class SmartPlugManager:
         a printer that has not reported, and only after that time does it count.
         A printer already out of sight at the wait's first look is given the
         same by the last report its client holds, counted from its arrival
-        (``_unseen_drying_seconds``).
+        (``_unseen_drying_seconds``). A printer BamDude itself switched off
+        (its mains plug: a person, the schedule, another auto-off) is given
+        neither: the cycle went with the power, and only the not-reported
+        allowance is left, as upstream gives every silent printer.
         """
         waited_unknown = 0
         # Seconds the cycle last seen may still run while the printer is out of sight.
@@ -970,7 +973,10 @@ class SmartPlugManager:
             postponed = False
             while True:
                 drying = _printer_drying(printer_id)
-                if drying is None and first_look:
+                if drying is None and printer_manager.power_cut_by_bamdude(printer_id):
+                    # BamDude switched the printer off: the cycle it showed went with the power.
+                    unseen_left = 0
+                elif drying is None and first_look:
                     unseen_left = _unseen_drying_seconds(printer_id)
                 first_look = False
                 if drying is None and unseen_left > 0:

@@ -1755,6 +1755,11 @@ class PrinterManager:
             return None, None, False
         return client.state, client.status_received_at, client.is_stale()
 
+    def power_cut_by_bamdude(self, printer_id: int) -> bool:
+        """BamDude switched this printer's mains plug off and has not heard the printer since."""
+        client = self._clients.get(printer_id)
+        return client is not None and client.power_cut_by_bamdude is True
+
     # Gcode states in which a job is loaded / in progress and cutting power
     # would ruin the print. PAUSE is included on purpose — a paused print is
     # still loaded on the bed. Used by the smart-plug auto-off guard (#1890) so
@@ -1910,6 +1915,9 @@ class PrinterManager:
 
         if printer_id in self._clients:
             client = self._clients[printer_id]
+            # Out of sight because the power went, until the printer is heard
+            # again — also when a Wi-Fi drop had already hidden it.
+            client.power_cut_by_bamdude = True
             if client.state.connected:
                 logger.info("Marking printer %s as offline (smart plug power off)", printer_id)
                 # A drying cycle under the plug ends with the power, not at its

@@ -2892,6 +2892,11 @@ class BambuMQTTClient:
         # the connection dropped after that: the power really went (#3662).
         self._dry_power_cut = False
         self._dry_power_cut_disconnected = False
+        # BamDude switched the printer's mains plug off and has not heard the
+        # printer since (``printer_manager.mark_printer_offline``): whatever it
+        # last showed went with the power. A plug's pending auto-off asks it,
+        # so a cycle cut that way is never waited for (``_wait_out_drying``).
+        self.power_cut_by_bamdude = False
         # How a cycle ended, for its record (``_observe_dry_cycles``), which
         # reads the end after the drying-complete edge has decided it: units
         # whose countdown the edge found cut off while out of sight, and units
@@ -3279,6 +3284,9 @@ class BambuMQTTClient:
             self._replay_batches = list(prior._replay_batches)
             self._journal_lost_from = prior._journal_lost_from
         self._journal_after_gap = True
+        # A client rebuilt while the printer is still off: it is still a
+        # printer BamDude switched off, until it is heard.
+        self.power_cut_by_bamdude = prior.power_cut_by_bamdude
 
     @property
     def _sequence_id(self) -> int:
@@ -3602,6 +3610,7 @@ class BambuMQTTClient:
             self.state.ipcam_dev = None  # this connection has not said yet whether there is a camera
             self.builtin_camera_skip_logged = False
             self.state.connected = True
+            self.power_cut_by_bamdude = False  # its broker answered: the printer has power
 
             # ⚠️ Anything paho is still retrying was published BEFORE this link
             # dropped, and a command is not state: "change the plate" was right
@@ -3876,6 +3885,7 @@ class BambuMQTTClient:
                 self.state.ipcam_dev = None  # as on connect: this connection's camera is not known yet
                 self.builtin_camera_skip_logged = False
             self.state.connected = True
+            self.power_cut_by_bamdude = False  # heard again: the printer has power
 
             # Intercept request-topic messages (print commands from slicer/BamDude)
             if msg.topic == self.topic_publish:
