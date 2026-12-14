@@ -2020,6 +2020,27 @@ def _single_slot_tray_from_state(state, tray_changes: list) -> int | None:
     return None
 
 
+async def _emptied_start_backup(
+    db, printer_id: int, archive_id: int, raw_tray_log, fed_slot, slot_to_tray, journal_events
+):
+    """``usage_tracker.emptied_start_backup_of`` with this execution's start snapshot (G03 §H5)."""
+    from backend.app.models.archive import PrintArchive
+    from backend.app.services.usage_tracker import emptied_start_backup_of, start_snapshot_of
+
+    identity = (
+        await db.execute(select(PrintArchive.recovery_identity).where(PrintArchive.id == archive_id))
+    ).scalar_one_or_none()
+    snapshot = await start_snapshot_of(db, printer_id, identity)
+    return emptied_start_backup_of(
+        raw_tray_log,
+        fed_slot,
+        slot_to_tray,
+        start_mapping=True,
+        start_snapshot=snapshot,
+        journal_events=journal_events,
+    )
+
+
 def _completion_slot_to_tray(
     slot_to_tray: list | None,
     filament_usage: list[dict],
@@ -2197,6 +2218,17 @@ async def _report_usage(printer_id: int, archive_id: int, completion: Completion
             raw_tray_log = chronology_with_journal(memory, journal_events)
             tray_changes = normalize_tray_changes(raw_tray_log)
             sole_tray = sole_feeding_tray(raw_tray_log)
+            if sole_tray is None and len(raw_tray_log) == 1 and slot_to_tray:
+                # #3840 (G03 §H5): the mapped reel empty at the start, its backup fed the print. The
+                # stored mapping is the start's (command, then queue); none means no H5.
+                backup = await _emptied_start_backup(
+                    db, printer_id, archive_id, raw_tray_log, fed[0], slot_to_tray, journal_events
+                )
+                if backup is not None:
+                    logger.info(
+                        "[SPOOLMAN] Archive %s: mapped reel empty at the start; tray %d fed it", archive_id, backup
+                    )
+                    sole_tray, tray_changes = backup, []
         # The boundary every split divides up to, from the completion event: the plate's layer
         # count, else — P1S firmware resets it at print end — the terminal or captured layer.
         # The printer is not asked: by now it may be running the next print.

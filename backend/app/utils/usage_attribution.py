@@ -28,7 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from backend.app.utils.direct_rack import hotend_of_tray
-from backend.app.utils.tray_ids import EXTERNAL_DEPUTY_ID, EXTERNAL_MAIN_ID, as_int
+from backend.app.utils.tray_ids import EXTERNAL_DEPUTY_ID, EXTERNAL_MAIN_ID, as_int, is_external_id
 
 #: A tray chronology entry for a stretch nobody observed (post-rebuild F-R4): tray reports
 #: lost while a joined print's journal waited for its seed, or a seed that never came. From
@@ -757,3 +757,96 @@ def trays_hold_same_filament(
         return same_filament(declared_a, filament_of_slicer(slicer[b]))
     reels = reels or {}
     return same_filament(reels.get(a), reels.get(b))
+
+
+# ── The observation gap and the reel empty at the start (G03 §H7, §H5) ───────
+
+
+def first_observation_gap(journal_events: list | None):
+    """The print's first observation gap (``EVENT_OBSERVATION_GAP``), or None."""
+    from backend.app.models.print_usage_event import EVENT_OBSERVATION_GAP
+
+    gaps = [e for e in journal_events or [] if e.event == EVENT_OBSERVATION_GAP]
+    return min(gaps, key=lambda e: e.id) if gaps else None
+
+
+def after_observation_gap(entry: tuple[int, int], journal_events: list | None) -> bool:
+    """Whether a chronology entry ``(tray, layer)`` may have been seen after the first gap (G03 §H7).
+
+    The memory's entries carry no journal id, so the order is conservative: an entry on a layer
+    at or past the gap's is after it, unless the journal holds that very feed before the gap.
+    """
+    from backend.app.models.print_usage_event import EVENT_START, EVENT_TRAY_CHANGE
+
+    gap = first_observation_gap(journal_events)
+    if gap is None:
+        return False
+    tray, layer = entry
+    if layer < gap.layer_num:
+        return False
+    return not any(
+        e.event in (EVENT_START, EVENT_TRAY_CHANGE)
+        and e.global_tray_id == tray
+        and e.layer_num == layer
+        and e.id < gap.id
+        for e in journal_events or []
+    )
+
+
+def emptied_start_backup(
+    raw_chronology: list[tuple[int, int]] | None,
+    *,
+    fed_slot: dict,
+    slot_to_tray: list | None,
+    start_mapping: bool,
+    snapshot: dict | None,
+    journal_events: list | None,
+    journal_answered: bool,
+) -> int | None:
+    """The backup that fed a single-filament print from its start, the mapped reel empty (#3840, G03 §H5).
+
+    A chronology of one entry ``(B, L)`` of an unmapped AMS tray: the mapped reel was empty and the
+    firmware loaded its backup before the first report. ``[(A, 0), (B, L)]`` would hand the empty
+    reel the layers 0..L, so the print is B's from 0 (N7), charged as a ``sole_feeding_tray`` is.
+    Only on proof, else None and the ladder stands:
+
+    * the start mapping (``start_mapping``; never the live one, never a print from the screen);
+    * a start seen (H0) and the entry before every observation gap (H7) — a seed and an adoption
+      make up a "start" of their own;
+    * L > 0, or L = 0 with the mapped tray's own presence bit empty at the start (F6: our boundary
+      always seeds ``(tray_now, 0)``, and without proof that is the last print's remnant);
+    * the same filament, as the start declared it (``trays_hold_same_filament``: the firmware backs
+      up nothing else; the emptied tray is its slot's slicer material, its colour never compared);
+    * neither tray an external input, the backup no other slot's mapped tray, both on one feed
+      path when both are known;
+    * the journal has not already answered for the mapped tray (``journal_answered``: its runout
+      rescue, ``usage_tracker.journal_boundaries_for_tray``).
+
+    Both writers call it with what they hold — the mapping stored at the start, the fed slot.
+    """
+    if not start_mapping or journal_answered:
+        return None
+    index = int(fed_slot.get("slot_id") or 0) - 1
+    trays = list(slot_to_tray or [])
+    mapped = trays[index] if 0 <= index < len(trays) else None
+    if not isinstance(mapped, int) or isinstance(mapped, bool) or mapped < 0:
+        return None
+    others = {t for i, t in enumerate(trays) if i != index and isinstance(t, int) and t >= 0}
+    entries = [tuple(entry) for entry in raw_chronology or []]
+    if len(entries) != 1:
+        return None
+    tray, layer = entries[0]
+    if not isinstance(tray, int) or tray < 0 or tray in (mapped, UNKNOWN_FEED):
+        return None
+    if is_external_id(tray) or is_external_id(mapped) or tray in others:
+        return None
+    if not start_seen_of(snapshot) or after_observation_gap((tray, layer), journal_events):
+        return None
+    if layer <= 0 and not empty_at_start(snapshot, mapped):
+        return None
+    path_a, path_b = path_at_start(snapshot, mapped), path_at_start(snapshot, tray)
+    if path_a is not None and path_b is not None and path_a != path_b:
+        return None
+    if trays_hold_same_filament(mapped, tray, snapshot=snapshot, slicer={mapped: fed_slot}) is not True:
+        return None
+    return tray

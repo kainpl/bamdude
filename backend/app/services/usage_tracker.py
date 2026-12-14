@@ -2130,6 +2130,7 @@ async def _on_print_complete(
             archive_snapshot=archive_snapshot,
             uncharged=uncharged,
             expected_identity=expected_identity,
+            start_snapshot=session.tray_snapshot_start if session else None,
         )
         results.extend(threemf_results)
 
@@ -2389,6 +2390,33 @@ def _every_ams_tray_key(state) -> set[tuple[int, int]]:
     return keys
 
 
+# The mapping sources of the print's start (G03 §H0); ``mqtt`` and ``color_match`` are read late.
+_START_MAPPING_SOURCES = frozenset({"print_cmd", "queue", "print_cmd+queue_external"})
+
+
+def emptied_start_backup_of(
+    raw_tray_log: list, fed_slot: dict, slot_to_tray, *, start_mapping: bool, start_snapshot, journal_events
+) -> int | None:
+    """``usage_attribution.emptied_start_backup`` (G03 §H5) as both writers ask it."""
+    from backend.app.utils.usage_attribution import emptied_start_backup
+
+    index = int(fed_slot.get("slot_id") or 0) - 1
+    trays = list(slot_to_tray or [])
+    mapped = trays[index] if 0 <= index < len(trays) else None
+    answered = (
+        isinstance(mapped, int) and mapped >= 0 and bool(journal_boundaries_for_tray(journal_events or [], mapped))
+    )
+    return emptied_start_backup(
+        raw_tray_log,
+        fed_slot=fed_slot,
+        slot_to_tray=slot_to_tray,
+        start_mapping=start_mapping,
+        snapshot=start_snapshot,
+        journal_events=journal_events,
+        journal_answered=answered,
+    )
+
+
 async def _track_from_3mf(
     printer_id: int,
     archive_id: int,
@@ -2412,6 +2440,7 @@ async def _track_from_3mf(
     uncharged: list[tuple[int, float]] | None = None,
     completion: CompletionSnapshot | None = None,
     expected_identity: str | None = None,
+    start_snapshot: dict | None = None,
 ) -> list[dict]:
     """Track usage from 3MF per-filament slicer data (primary path).
 
@@ -2609,6 +2638,19 @@ async def _track_from_3mf(
         raw_tray_log = chronology_with_journal(memory, journal_events)
         tray_changes = normalize_tray_changes(raw_tray_log)
         sole_tray = sole_feeding_tray(raw_tray_log)
+        if sole_tray is None and len(raw_tray_log) == 1:
+            backup = emptied_start_backup_of(
+                raw_tray_log,
+                fed[0],
+                slot_to_tray,
+                start_mapping=mapping_source in _START_MAPPING_SOURCES,
+                start_snapshot=start_snapshot,
+                journal_events=journal_events,
+            )
+            if backup is not None:
+                # #3840 (G03 §H5): the mapped reel was empty and its backup fed from the start.
+                logger.info("[UsageTracker] 3MF: mapped reel empty at the start; tray %d fed the print", backup)
+                sole_tray, tray_changes = backup, []
     elif len(fed) > 1:
         # Multi-material print: every filament change moves tray_now, so the log
         # can't be read as "this slot moved to that tray" and splitting would
