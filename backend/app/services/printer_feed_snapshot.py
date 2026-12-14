@@ -12,7 +12,12 @@ from backend.app.services.ams_advertised_overlay import matches_live, slot_key
 from backend.app.utils.direct_rack import NO_RACK, PRELOAD, RackState, candidate_print_tools, feed_block
 from backend.app.utils.filament_types import routing_filament_type
 from backend.app.utils.model_compatibility import effective_model_for_state
-from backend.app.utils.printer_models import is_dual_nozzle_model, is_nozzle_rack_model, normalize_model_name
+from backend.app.utils.printer_models import (
+    NOZZLE_RACK_EXTRUDER_INDEX,
+    is_dual_nozzle_model,
+    is_nozzle_rack_model,
+    normalize_model_name,
+)
 from backend.app.utils.tray_ids import (
     NO_LAYOUT,
     TrayLayout,
@@ -124,7 +129,9 @@ def _hotend_states_empty(entry: dict) -> bool:
     sign of presence. Emptiness has to be stated: the serial must be the
     firmware's "N/A" AND the rating absent; a firmware that reports neither has
     said nothing, and reading that as empty would switch the nozzle check off.
-    Rack docks (ids 16+) are not asked — an empty dock is absent altogether.
+    Asked only of the H2C's carriage (id 0): a fixed hotend has no chip and
+    reads exactly this with a nozzle fitted (upstream #3803). Rack docks
+    (ids 16+) are not asked — an empty dock is absent altogether.
     """
     serial = str(entry.get("serial_number") or entry.get("sn") or "").strip().upper()
     if serial != _EMPTY_NOZZLE_SERIAL:
@@ -316,18 +323,21 @@ class FeedTelemetry:
                     nid = _integer(entry.get("id"))
                     if nid is None:
                         continue
-                    # Only an H2C-style rack can leave a real hotend empty.
-                    # Fixed H2D hotends report ``sn=N/A`` and ``tm=0`` even
-                    # while their nozzles are installed, so the rack-specific
-                    # absence marker must not hide them from routing.
-                    if nid < 16 and is_nozzle_rack_model(model) and _hotend_states_empty(entry):
+                    # Only the H2C's tool-changer carriage can hand its nozzle
+                    # back to the rack and stand empty. Every fixed hotend (both
+                    # on an H2D, the left one on an H2C) has no chip and reports
+                    # ``sn=N/A`` and ``tm=0`` with a nozzle fitted, so the
+                    # absence marker must not hide it from routing (upstream #3803).
+                    if (
+                        nid == NOZZLE_RACK_EXTRUDER_INDEX
+                        and is_nozzle_rack_model(model)
+                        and _hotend_states_empty(entry)
+                    ):
                         continue
                     # ids 0/1 are the hotends on MQTT extruders 0/1 on every H2,
                     # the H2C included; only a dock needs placing — on the
                     # carriage that fetches from it (upstream 45dc139c).
                     if nid >= 16 and is_nozzle_rack_model(model):
-                        from backend.app.utils.printer_models import NOZZLE_RACK_EXTRUDER_INDEX
-
                         nid = NOZZLE_RACK_EXTRUDER_INDEX
                     self._diameter(nid, entry.get("diameter"))
         for key, nid in (
