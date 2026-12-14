@@ -345,6 +345,11 @@ def canonical_check_cases():
         "ck_spoolman_slot_tray_id_range": ({"ams_id": 0, "tray_id": 4}, {"ams_id": 0, "tray_id": 0}),
         "ck_stock_issue_lines_quantity": ({"quantity": 0}, {"quantity": 1}),
         "ck_stock_write_off_lines_quantity": ({"quantity": 0}, {"quantity": 1}),
+        # m304: a 3D Filament Profiles link names exactly one inventory's spool.
+        "ck_threedfp_spool_links_one_inventory": (
+            {"spool_id": None, "spoolman_spool_id": None},
+            {"spool_id": 1, "spoolman_spool_id": None},
+        ),
     }
     checks = [
         c
