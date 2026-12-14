@@ -66,6 +66,39 @@ def _cooled_down(temps: dict, temp_source: str, nozzle_threshold: int, bed_thres
     return nozzle_temp < nozzle_threshold, f"{reading} (threshold {nozzle_threshold}°C)"
 
 
+# How often a postponed auto-off looks whether drying is over (upstream #3660),
+# and how long it waits for a printer that has not reported yet (just after a
+# restart) before switching off without knowing.
+_DRYING_POLL_SECONDS = 30
+_DRYING_UNKNOWN_WAIT_SECONDS = 120
+
+
+def _printer_drying(printer_id: int) -> bool | None:
+    """Is an AMS on this printer drying (upstream #3660)? None while the printer has not reported.
+
+    From the printer's own report, so a cycle started on the printer or in
+    Bambu Handy counts as much as one BamDude started. A parked timer is not
+    drying (``utils/ams_drying.is_drying_active``).
+    """
+    from backend.app.utils.ams_drying import is_drying_active
+
+    status = printer_manager.get_status(printer_id)
+    if status is None or not status.connected or not status.raw_data:
+        return None
+    units = status.raw_data.get("ams")
+    return isinstance(units, list) and any(is_drying_active(unit) for unit in units)
+
+
+def _after_drying_seconds(plug) -> int:
+    """How long a postponed auto-off waits once drying is over (upstream #3660).
+
+    The drying delay when the plug switches off after drying anyway (which then
+    takes over, see ``on_drying_complete``), else the plug's own off delay.
+    """
+    minutes = plug.off_delay_after_drying_minutes if plug.auto_off_after_drying else plug.off_delay_minutes
+    return max(0, int(minutes or 0)) * 60
+
+
 def is_script_plug(plug) -> bool:
     """A Home Assistant script entity: it can be run, not switched."""
     entity = getattr(plug, "ha_entity_id", None)
@@ -770,6 +803,7 @@ class SmartPlugManager:
                 plug.plug_type,
                 printer_id,
                 delay_seconds,
+                after_drying_seconds=_after_drying_seconds(plug),
                 may_run=may_run,
             )
         )
@@ -810,6 +844,7 @@ class SmartPlugManager:
         printer_id: int,
         delay_seconds: int,
         *,
+        after_drying_seconds: int = 0,
         may_run: Callable[[], bool] | None = None,
     ):
         """Wait and turn off."""
@@ -831,6 +866,11 @@ class SmartPlugManager:
                     getattr(printer_manager.get_status(printer_id), "state", "unknown"),
                 )
                 await self._mark_auto_off_pending(plug_id, False)
+                return
+
+            # Never cut power under a drying cycle either (upstream #3660).
+            await self._wait_out_drying(plug_id, printer_id, after_drying_seconds)
+            if may_run is not None and not may_run():
                 return
 
             plug_info = await self._off_target(plug_id, plug_type, printer_id)
@@ -861,6 +901,50 @@ class SmartPlugManager:
                 self._pending_off.pop(plug_id, None)
                 self._pending_off_printers.pop(plug_id, None)
 
+    async def _wait_out_drying(self, plug_id: int, printer_id: int, after_drying_seconds: int) -> None:
+        """Hold a pending auto-off while an AMS on the printer dries (upstream #3660).
+
+        Switching the printer off stops the cycle. A print that finished
+        during drying, a queue job's auto-off, or one unit's drying finishing
+        while another still dries: all wait here, then the off runs
+        ``after_drying_seconds`` after the last cycle ended. The task stays
+        pending meanwhile, so a print start still cancels it, and so does
+        ``on_drying_complete`` when it schedules the drying auto-off.
+
+        A printer that has not reported yet (just after a restart) is given
+        ``_DRYING_UNKNOWN_WAIT_SECONDS``; one still silent then is switched
+        off as before.
+        """
+        waited_unknown = 0
+        while True:
+            postponed = False
+            while True:
+                drying = _printer_drying(printer_id)
+                if drying is None and waited_unknown < _DRYING_UNKNOWN_WAIT_SECONDS:
+                    await asyncio.sleep(_DRYING_POLL_SECONDS)
+                    waited_unknown += _DRYING_POLL_SECONDS
+                    continue
+                if not drying:
+                    break
+                if not postponed:
+                    logger.info(
+                        "Postponing auto-off for plug %s: an AMS on printer %s is drying",
+                        plug_id,
+                        printer_id,
+                    )
+                    postponed = True
+                await asyncio.sleep(_DRYING_POLL_SECONDS)
+            if not postponed or after_drying_seconds <= 0:
+                return
+            logger.info(
+                "Drying on printer %s is over, turning off plug %s in %s seconds",
+                printer_id,
+                plug_id,
+                after_drying_seconds,
+            )
+            await asyncio.sleep(after_drying_seconds)
+            # Look once more: a cycle started meanwhile is waited out the same way.
+
     def _schedule_temp_based_off(self, plug: "SmartPlug", printer_id: int, temp_threshold: int, *, may_run=None):
         """Monitor temperature and turn off when below threshold."""
         # Cancel any existing task for this plug
@@ -884,6 +968,7 @@ class SmartPlugManager:
                 temp_threshold,
                 temp_source=plug.off_temp_source,
                 bed_temp_threshold=plug.off_bed_temp_threshold,
+                after_drying_seconds=_after_drying_seconds(plug),
                 may_run=may_run,
             )
         )
@@ -908,6 +993,7 @@ class SmartPlugManager:
         *,
         temp_source: str = "nozzle",
         bed_temp_threshold: int = 35,
+        after_drying_seconds: int = 0,
         may_run: Callable[[], bool] | None = None,
     ):
         """Poll temperature until below threshold, then turn off.
@@ -948,6 +1034,11 @@ class SmartPlugManager:
                             await asyncio.sleep(check_interval)
                             elapsed += check_interval
                             continue
+
+                        # Never cut power under a drying cycle either (upstream #3660).
+                        await self._wait_out_drying(plug_id, printer_id, after_drying_seconds)
+                        if may_run is not None and not may_run():
+                            return
 
                         plug_info = await self._off_target(plug_id, plug_type, printer_id)
                         if plug_info is None:
@@ -1144,16 +1235,11 @@ class SmartPlugManager:
                     if plug.off_delay_mode == "temperature":
                         self._schedule_temp_based_off(plug, plug.printer_id, plug.off_temp_threshold)
                     else:
-                        # For time mode, just turn off immediately since delay already passed
+                        # The delay already passed, so the off runs now, through
+                        # the same path as a live one: it waits for the printer's
+                        # first report and for a drying cycle to end (upstream #3660).
                         logger.info("Time-based auto-off was pending, turning off plug '%s' now", plug.name)
-
-                        service = await self.get_service_for_plug(plug, db)
-                        success = await service.turn_off(plug)
-                        if success:
-                            await self._mark_auto_off_executed(plug.id)
-                            if plug.controls_printer_power:
-                                printer_manager.mark_printer_offline(plug.printer_id)
-                            await plug_switched(plug, False, scripts="automatic")
+                        self._schedule_delayed_off(plug, plug.printer_id, 0)
 
                 if pending_plugs:
                     logger.info("Resumed %s pending auto-off(s)", len(pending_plugs))

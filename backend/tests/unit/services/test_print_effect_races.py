@@ -151,7 +151,10 @@ async def test_plug_service_lookup_rechecks_before_turn_off(mode, monkeypatch):
     monkeypatch.setattr(plugs, "get_service_for_plug", lookup)
     monkeypatch.setattr("backend.app.services.smart_plug_manager.printer_manager", manager)
     monkeypatch.setattr(
-        manager, "get_status", lambda _: SimpleNamespace(state="IDLE", connected=True, temperatures={"nozzle": 20})
+        manager,
+        "get_status",
+        # Nothing dries, so the off does not wait out a cycle (#3660).
+        lambda _: SimpleNamespace(state="IDLE", connected=True, temperatures={"nozzle": 20}, raw_data={"ams": []}),
     )
     func = plugs._delayed_off if mode == "time" else plugs._temp_based_off
     task = asyncio.create_task(

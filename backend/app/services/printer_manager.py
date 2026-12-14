@@ -1912,6 +1912,9 @@ class PrinterManager:
             client = self._clients[printer_id]
             if client.state.connected:
                 logger.info("Marking printer %s as offline (smart plug power off)", printer_id)
+                # A drying cycle under the plug ends with the power, not at its
+                # time: the first report after it must not read as finished (#3662).
+                client.note_power_off()
                 client.state.connected = False
                 client.state.state = "unknown"
                 # Trigger the status change callback to broadcast via WebSocket
