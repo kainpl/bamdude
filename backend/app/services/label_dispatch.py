@@ -1,9 +1,14 @@
-"""Turning spools into queued pictures for a bridge-attached printer.
+"""Turning spools into queued pictures for a label device.
 
 The rendering itself belongs to ``label_raster``; the placeholder values belong
 to ``label_context``. What lives here is the part neither of them can answer:
 which design, at what size, and whether the paper currently in the printer can
 take it.
+
+A device is a bridge-attached printer (the bridge reports its cassette and polls
+for work) or a network printer (``services/label_network``: a person sets its
+medium, ``services/label_sender`` delivers). Both go through these functions; the
+medium and the resolution are the device's.
 """
 
 from __future__ import annotations
@@ -19,16 +24,27 @@ from backend.app.models.label_device import LabelCassette, LabelDevice, LabelJob
 from backend.app.models.label_template import LabelTemplate
 from backend.app.models.spool import Spool
 from backend.app.schemas.label_device import LabelDeviceReport, LabelSpoolEntry
+from backend.app.services import label_network
 from backend.app.services.label_context import spool_context
 from backend.app.services.label_gate import design_of, draw
+from backend.app.services.label_printers.brother_ql_media import MAX_JOB_LABELS, MAX_JOB_LENGTH_MM
 from backend.app.services.label_raster import render_template_png
 from backend.app.services.label_template import FIT_TOLERANCE_MM, LabelTemplateSpec, fits_within, resolve
 
 logger = logging.getLogger(__name__)
 
-#: 203 dpi. Every Niimbot the bridge speaks to is 8 dots per millimetre; when a
-#: 300 dpi model appears this becomes a device column, not a constant.
+#: 203 dpi: every Niimbot a bridge speaks to. The resolution is the device's own
+#: (``LabelDevice.dots_per_mm``, m305); this is the value a bridge row carries.
 DOTS_PER_MM = 8.0
+
+
+def device_dots_per_mm(device: LabelDevice) -> float:
+    """The resolution this device prints at."""
+    return float(device.dots_per_mm or DOTS_PER_MM)
+
+
+#: A bridge naming a network printer, or a network printer's own mark.
+BRIDGE_REFUSED = "A network label printer is not reached through a bridge"
 
 #: How stale ``last_seen_at`` may get before a poll bothers to write it.
 #: ⚠️ Polling every few seconds must not mean a database write every few seconds
@@ -72,7 +88,31 @@ def assert_fits(spec: LabelTemplateSpec, device: LabelDevice) -> None:
     A device that has reported no cassette is not judged: the gate cannot rule
     on what it has not been told, and refusing there would let one un-taught
     barcode block printing entirely.
+
+    A network printer is judged against its medium's printable area, as drawn or
+    turned (``label_network.placement``), with the medium's own slack.
     """
+    if label_network.is_network(device):
+        space = _network_medium(device)
+        if label_network.placement(spec.width_mm, spec.height_mm, space) is not None:
+            return
+        if space.length_mm is None:
+            raise HTTPException(
+                422,
+                {
+                    "error": "design_does_not_fit",
+                    "message": f"'{spec.name}' is {spec.width_mm:g} x {spec.height_mm:g} mm and fits neither way "
+                    f"across the {space.width_mm:.1f} mm the {space.tape} tape prints",
+                },
+            )
+        raise HTTPException(
+            422,
+            {
+                "error": "design_does_not_fit",
+                "message": f"'{spec.name}' is {spec.width_mm:g} x {spec.height_mm:g} mm and does not fit the "
+                f"{space.width_mm:.1f} x {space.length_mm:.1f} mm the {space.tape} labels print",
+            },
+        )
     if not (device.cassette_width_mm and device.cassette_height_mm):
         return
     width, height = device.cassette_width_mm, device.cassette_height_mm
@@ -82,6 +122,27 @@ def assert_fits(spec: LabelTemplateSpec, device: LabelDevice) -> None:
             f"'{spec.name}' is {spec.width_mm:g} x {spec.height_mm:g} mm and does not fit the "
             f"{width:g} x {height:g} mm stock loaded in this printer",
         )
+
+
+def _network_medium(device: LabelDevice) -> label_network.Medium:
+    space = label_network.medium_of(device)
+    if space is None:
+        raise HTTPException(409, "This label printer has no media set – choose its tape in Settings")
+    return space
+
+
+def _pick_for_medium(rows: list[LabelTemplate], space: label_network.Medium) -> LabelTemplate | None:
+    """A design for a request that names none, on a network printer's medium.
+
+    The designs that fit, as drawn or turned; one somebody made before a built-in,
+    then the largest (it is the one drawn for this medium; a smaller one would leave
+    the rest blank), then the name.
+    """
+    fitting = [row for row in rows if label_network.placement(row.width_mm, row.height_mm, space) is not None]
+    if not fitting:
+        return None
+    fitting.sort(key=lambda row: (row.builtin_key is not None, -(row.width_mm * row.height_mm), row.name))
+    return fitting[0]
 
 
 async def resolve_template(
@@ -115,6 +176,17 @@ async def resolve_template(
         spec = _spec_of(row)
         assert_fits(spec, device)
         return spec
+
+    if label_network.is_network(device):
+        space = _network_medium(device)
+        picked = _pick_for_medium(list((await db.execute(select(LabelTemplate))).scalars().all()), space)
+        if picked is None:
+            raise HTTPException(
+                422,
+                f"No label design fits the {space.tape} media of this printer – make one that size, "
+                "or name a template_id that fits",
+            )
+        return _spec_of(picked)
 
     if cassette is None:
         raise HTTPException(
@@ -175,8 +247,45 @@ async def build_contexts(
     return contexts
 
 
-def render_job_png(spec: LabelTemplateSpec, context: dict[str, str]) -> tuple[bytes, list[str]]:
-    return render_template_png(spec, context, dots_per_mm=DOTS_PER_MM)
+def render_job_png(
+    spec: LabelTemplateSpec,
+    context: dict[str, str],
+    *,
+    dots_per_mm: float = DOTS_PER_MM,
+    media: str | None = None,
+) -> tuple[bytes, list[str]]:
+    """The picture a device is sent: at the device's resolution, and for a network
+    printer placed on its medium (turned if that is how it fits, centred)."""
+    if media is not None:
+        return label_network.render_for_medium(spec, context, tape=media)
+    return render_template_png(spec, context, dots_per_mm=dots_per_mm)
+
+
+def render_options(device: LabelDevice) -> dict[str, object]:
+    """``render_job_png``'s keywords for this device, as plain values for the draw thread."""
+    if label_network.is_network(device):
+        return {"media": _network_medium(device).tape}
+    return {"dots_per_mm": device_dots_per_mm(device)}
+
+
+def assert_job_size(spec: LabelTemplateSpec, device: LabelDevice, labels: int) -> None:
+    """A network printer takes at most 100 labels and 4 m of tape per request (upstream).
+
+    A bridge drains its queue one label at a time and keeps its own pace; a network
+    printer is fed a whole request by the server, so a request is bounded.
+    """
+    if not label_network.is_network(device):
+        return
+    space = _network_medium(device)
+    turn = label_network.placement(spec.width_mm, spec.height_mm, space) or "as_drawn"
+    length = labels * label_network.label_length_mm(spec.width_mm, spec.height_mm, space, turn)
+    if labels > MAX_JOB_LABELS:
+        raise HTTPException(422, f"At most {MAX_JOB_LABELS} labels per request – {labels} were asked")
+    if length > MAX_JOB_LENGTH_MM:
+        raise HTTPException(
+            422,
+            f"At most {MAX_JOB_LENGTH_MM / 1000:g} m of tape per request – this one needs {length / 1000:.1f} m",
+        )
 
 
 async def enqueue_jobs(
@@ -195,11 +304,15 @@ async def enqueue_jobs(
     ⚠️ Drawn here, not when the device comes for it. The queue can sit for hours
     on a desktop that is switched off, and the label that comes out has to be
     the one the operator looked at.
+
+    A network printer's queue is woken once the jobs are committed.
     """
+    assert_job_size(spec, device, len(contexts) * copies)
+    options = render_options(device)
     jobs: list[LabelJob] = []
     warnings: list[str] = []
     for spool_id, context in zip(spool_ids, contexts, strict=True):
-        png, found = await draw(render_job_png, spec, context)
+        png, found = await draw(render_job_png, spec, context, **options)
         for warning in found:
             if warning not in warnings:
                 warnings.append(warning)
@@ -220,16 +333,23 @@ async def enqueue_jobs(
     await db.commit()
     for job in jobs:
         await db.refresh(job)
+    if label_network.is_network(device):
+        from backend.app.services.label_sender import label_sender
+
+        label_sender.wake()
     return jobs, warnings
 
 
 __all__ = [
     "DOTS_PER_MM",
     "assert_fits",
+    "assert_job_size",
     "build_contexts",
     "claim_next_job",
+    "device_dots_per_mm",
     "enqueue_jobs",
     "render_job_png",
+    "render_options",
     "resolve_cassette",
     "resolve_template",
     "upsert_device",
@@ -256,6 +376,10 @@ async def upsert_device(
     device = (
         await db.execute(select(LabelDevice).where(LabelDevice.installation_id == report.installation_id))
     ).scalar_one_or_none()
+    # ⚠️ A bridge never speaks for a network printer: what it reports is never
+    # written into one (the poll refuses first; this is the second fence).
+    if label_network.is_network_report(report) or (device is not None and label_network.is_network(device)):
+        raise HTTPException(403, BRIDGE_REFUSED)
 
     barcode = report.cassette.barcode if report.cassette else None
     width, height = cassette if cassette else (None, None)

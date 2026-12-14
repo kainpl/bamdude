@@ -1890,6 +1890,7 @@ async def _restore_backup(
                 from backend.app.services.cloud_credentials import close_admission as close_cloud_admission
                 from backend.app.services.credential_rollout import credential_rollout
                 from backend.app.services.git_backup import git_backup_service
+                from backend.app.services.label_sender import label_sender
                 from backend.app.services.notification_service import notification_service
                 from backend.app.services.print_scheduler import scheduler as print_scheduler
                 from backend.app.services.slice_dispatch import slice_dispatch
@@ -1911,6 +1912,7 @@ async def _restore_backup(
 
                 spoolman_delete_runtime.close_admission()
                 git_backup_service.close_admission()
+                label_sender.close_admission()
                 farm_startup_guard.hold("restore")
                 from backend.app.services.farm_startup_guard import notify_change
 
@@ -1931,6 +1933,8 @@ async def _restore_backup(
                     raise HTTPException(409, "AutoQueue return work has not stopped; restart before restoring")
                 if not await git_backup_service.quiesce_for_restore():
                     raise HTTPException(409, "Git backup work has not stopped; restart before restoring")
+                if not await label_sender.quiesce_for_restore():
+                    raise HTTPException(409, "Label printing has not stopped; restart before restoring")
                 if not await slice_dispatch.quiesce_for_restore():
                     raise HTTPException(409, "Slicing work has not stopped; restart before restoring")
                 from backend.app.services.assembly.runtime import assembly_quiesced

@@ -14309,6 +14309,10 @@ async def _application_lifespan(app: FastAPI):
     # registered but on_print_start never fires)
     start_expected_prints_cleanup()
     start_label_reclaim()
+    # Network label printers (upstream #3612): the server delivers their queue itself.
+    from backend.app.services.label_sender import label_sender
+
+    label_sender.start()
 
     # ⚠️ A scan the previous process was running is gone with it, and the row it
     # left says `running` — which reads on screen as progress AND makes the
@@ -14732,6 +14736,9 @@ async def _application_lifespan(app: FastAPI):
     stop_telemetry()
     stop_expected_prints_cleanup()
     stop_label_reclaim()
+    from backend.app.services.label_sender import label_sender
+
+    await label_sender.stop()
     await stop_queue_source_collector()
     await stop_library_objects_backfill()
 

@@ -343,14 +343,24 @@ class LabelTemplateSpec(BaseModel):
 #: Paper is cut to a tolerance and so is the stock on it; a tenth of a
 #: millimetre over is a rounding artefact, not an overflow.
 #:
-#: ⚠️ **The one slack for every "does it fit"** — a grid on its page, a design
-#: in a cell, a design on the stock loaded in a desk printer. There used to be
-#: three for the cell alone (the dialog's half millimetre, the print's
+#: ⚠️ **The slack of paper and of the stock a bridge reports** — a grid on its
+#: page, a design in a cell, a design on a desk printer's cassette. There used to
+#: be three for the cell alone (the dialog's half millimetre, the print's
 #: millionth, the preview's none), so the dialog offered what the print refused.
+#: A medium measured in its own dots (a network label printer's tape) passes its
+#: own slack to :func:`fits_within` instead – still one function, the slack is
+#: the medium's.
 FIT_TOLERANCE_MM = 0.5
 
 
-def fits_within(width_mm: float, height_mm: float, space_width_mm: float, space_height_mm: float) -> bool:
+def fits_within(
+    width_mm: float,
+    height_mm: float,
+    space_width_mm: float,
+    space_height_mm: float | None,
+    *,
+    tolerance_mm: float = FIT_TOLERANCE_MM,
+) -> bool:
     """Whether a design of this size goes into a space of that size.
 
     ⚠️ The ONLY place this is decided. The print dialog does not repeat the
@@ -358,9 +368,13 @@ def fits_within(width_mm: float, height_mm: float, space_width_mm: float, space_
     it offers and what a print accepts cannot drift apart again.
 
     Only LARGER is refused: a design smaller than its space prints with a
-    margin, which is fine.
+    margin, which is fine. ``space_height_mm=None`` is a space with no length
+    (continuous tape): only the width is asked. ``tolerance_mm`` is the medium's
+    slack; paper and a bridge's cassette take the default.
     """
-    return width_mm <= space_width_mm + FIT_TOLERANCE_MM and height_mm <= space_height_mm + FIT_TOLERANCE_MM
+    if width_mm > space_width_mm + tolerance_mm:
+        return False
+    return space_height_mm is None or height_mm <= space_height_mm + tolerance_mm
 
 
 def fitting_ids(

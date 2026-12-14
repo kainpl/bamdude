@@ -344,8 +344,32 @@ STARTER_TEMPLATES: list[dict[str, Any]] = [
     },
 ]
 
+#: A spool label for a network Brother QL with 62 mm tape (m305, upstream #3612).
+#:
+#: ⚠️ 58 × 22, not the built-in 62 × 29: 62 mm tape prints 696 dots = 58.9 mm across,
+#: and the die-cut DK-11209 prints 58.9 × 22.9 mm. The 62 × 29 design only goes along
+#: continuous tape, turned, and onto DK-11209 not at all; this one fits both as drawn,
+#: and is never scaled. No ``builtin_key``, like the starters: deletable, matched by name.
+NETWORK_STARTER_TEMPLATE: dict[str, Any] = {
+    "builtin_key": None,
+    "name": "Spool label 58 × 22",
+    "description": "For a Brother QL with 62 mm tape, continuous or DK-11209.",
+    "width_mm": 58.0,
+    "height_mm": 22.0,
+    "shape": "rect",
+    # Drawn for the one-bit head; a colour swatch is refused here (m146).
+    "target": "thermal",
+    "elements": _device_elements(58.0, 22.0, barcode=False),
+}
 
-__all__ = ["BUILTIN_SHEETS", "BUILTIN_TEMPLATES", "STARTER_TEMPLATES", "sheet_cell_template"]
+
+__all__ = [
+    "BUILTIN_SHEETS",
+    "BUILTIN_TEMPLATES",
+    "NETWORK_STARTER_TEMPLATE",
+    "STARTER_TEMPLATES",
+    "sheet_cell_template",
+]
 
 
 def sheet_cell_template(sheet: dict[str, Any] | Any, name: str | None = None) -> dict[str, Any]:
