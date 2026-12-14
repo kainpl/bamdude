@@ -256,7 +256,8 @@ async def apply_spool_to_slot_via_mqtt(
     Shared by `assign_spool` (initial assign for a loaded slot) and
     `on_ams_change` (replay when an empty pre-assigned slot transitions to
     loaded). Returns True when MQTT commands were published, False if no
-    client was available.
+    client was available or the printer refused the publish because it is not
+    connected (upstream #3771) -- then nothing after it is sent either.
 
     `current_tray_info_idx` / `current_tray_type` are live-tray hints used as
     fallback when the spool's slicer_filament can't be resolved. Adapted from
@@ -324,6 +325,18 @@ async def apply_spool_to_slot_via_mqtt(
         tray_type_fallback=tray_type,
         source="internal",
     )
+    # A switched-off printer still has a client, which refuses the publish.
+    # Reported as configured, the slot read as set and the replay never tried
+    # again once the printer was back (upstream #3771).
+    if not sent:
+        logger.warning(
+            "AMS slot ams=%d tray=%d not configured for spool %d: printer %d refused the publish (not connected)",
+            ams_id,
+            tray_id,
+            spool.id,
+            printer_id,
+        )
+        return False
 
     # b. Push extrusion calibration via the unified helper. The helper
     # re-resolves cali_idx live (stable-identity match) and fires
@@ -3004,6 +3017,10 @@ async def assign_spool(
     from backend.app.main import _get_ams_assignment_lock
 
     await _refuse_in_spoolman_mode(db)
+    # The printer scope passes any number for an unrestricted caller, and SQLite does not
+    # enforce the foreign key: without this the row was stored with no printer (upstream #3770).
+    if await db.scalar(select(Printer.id).where(Printer.id == data.printer_id)) is None:
+        raise HTTPException(404, "Printer not found")
 
     preset_owner = current_user
     if preset_owner is None and api_key_cloud_owner is not None:
@@ -3297,7 +3314,7 @@ async def _assign_spool(
     # (a wrong bit position would silently stop a slot configuring).
     slot_is_definitely_empty = firmware_says_empty(tray_has_spool, tray_state)
     configured = False
-    pending_config = slot_is_definitely_empty
+    printer_offline = False
     # A rack AMS slot / a rack's external input (H3C, P3C) is configured like any
     # slot since N01 stage B (Studio's form, ``direct_rack.filament_setting_ids``).
 
@@ -3326,6 +3343,8 @@ async def _assign_spool(
         except Exception as e:
             logger.warning("MQTT auto-configure failed for spool %d: %s", spool.id, e)
         else:
+            # Not raised and not sent: no client, or a printer not connected (upstream #3771).
+            printer_offline = not configured
             # Nudge a fresh pushall so the read-back verification registered in
             # apply_spool_to_slot_via_mqtt (upstream #2582) has current tray
             # telemetry to compare against within its window, instead of waiting
@@ -3338,6 +3357,26 @@ async def _assign_spool(
                         client.request_status_update()
                 except Exception:
                     pass
+
+    # The "config not landed yet" marker: the firmware said empty, or nothing could be
+    # published (printer offline, no client, a failure). The on_ams_change replay sends the
+    # config once the AMS reports the slot loaded.
+    pending_config = slot_is_definitely_empty or not configured
+    # Nothing reached an offline printer. The fingerprint was read from its last known
+    # state; left in place it reads as "configured" to the replay, which only picks up an
+    # assignment without one, so the slot never got its settings once the printer was back.
+    if printer_offline:
+        logger.info(
+            "Pre-configured assignment: spool %d → printer %d AMS%d-T%d (printer offline, will configure when it is back)",
+            spool.id,
+            data.printer_id,
+            data.ams_id,
+            data.tray_id,
+        )
+        if assignment.fingerprint_color is not None or assignment.fingerprint_type is not None:
+            assignment.fingerprint_color = None
+            assignment.fingerprint_type = None
+            await db.commit()
 
     # Return assignment with spool data
     result = await db.execute(
@@ -3352,6 +3391,7 @@ async def _assign_spool(
     response = SpoolAssignmentResponse.model_validate(resp)
     response.configured = configured
     response.pending_config = pending_config
+    response.printer_offline = printer_offline
     if configured:
         # The same computation the publish above read (spool_slot_plan), asked
         # for one thing only: was a generic sent in place of the named filament.

@@ -4079,12 +4079,18 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                         )
                         continue
                     if not fp_type.strip() and loaded and assignment.spool:
+                        # The fingerprint ends this replay. Not recorded when nothing could be
+                        # sent (no client, or a printer not connected), so the next AMS change
+                        # tries again (upstream #3771). An attempt that raised is recorded as
+                        # before: it may have sent part of the commands and would raise again
+                        # on every change, remain% steps included.
+                        configured: bool | None
                         try:
                             from backend.app.api.routes.inventory import (
                                 apply_spool_to_slot_via_mqtt,
                             )
 
-                            await apply_spool_to_slot_via_mqtt(
+                            configured = await apply_spool_to_slot_via_mqtt(
                                 db=db,
                                 current_user=None,
                                 spool=assignment.spool,
@@ -4095,16 +4101,28 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 current_tray_type=cur_type,
                                 preset_owner_identity=assignment.preset_owner_identity,
                             )
-                            logger.info(
-                                "Pre-config applied on insert: spool %d → printer %d AMS%d-T%d",
+                        except Exception:
+                            logger.exception(
+                                "Pre-config apply failed for spool %d on printer %d AMS%d-T%d",
                                 assignment.spool_id,
                                 printer_id,
                                 assignment.ams_id,
                                 assignment.tray_id,
                             )
-                        except Exception:
-                            logger.exception(
-                                "Pre-config apply failed for spool %d on printer %d AMS%d-T%d",
+                            configured = None
+                        if configured is False:
+                            logger.warning(
+                                "Pre-config not sent for spool %d on printer %d AMS%d-T%d (printer not connected); "
+                                "retrying on the next AMS change",
+                                assignment.spool_id,
+                                printer_id,
+                                assignment.ams_id,
+                                assignment.tray_id,
+                            )
+                            continue
+                        if configured:
+                            logger.info(
+                                "Pre-config applied on insert: spool %d → printer %d AMS%d-T%d",
                                 assignment.spool_id,
                                 printer_id,
                                 assignment.ams_id,

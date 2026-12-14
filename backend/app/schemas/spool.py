@@ -459,6 +459,10 @@ class SpoolAssignmentResponse(BaseModel):
     # for unloaded slots (no filament context for cali_idx to attach to), so
     # pre-load assignment must skip the publish and arm a replay.
     pending_config: bool = False
+    # The printer was not connected: nothing was sent, and the slot is configured
+    # on its first AMS report once it is back (upstream #3771). pending_config is
+    # True with it.
+    printer_offline: bool = False
     # A code when the slot was told a generic profile INSTEAD of the filament
     # the spool names (``family_unresolved`` / ``user_preset_unsupported``);
     # None when it was configured as itself. The UI words it — the fallback

@@ -254,6 +254,18 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
       });
       queryClient.invalidateQueries({ queryKey: ['spool-assignments'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-spools', 'assign-modal'] });
+      // An offline printer got nothing either: its slot is configured once it
+      // is back online (upstream #3771), which is not "insert the filament".
+      const replaceKey = newAssignment.printer_offline
+        ? 'inventory.replacePendingOnline'
+        : newAssignment.pending_config
+          ? 'inventory.replacePendingInsert'
+          : 'inventory.replaceSuccess';
+      const assignKey = newAssignment.printer_offline
+        ? 'inventory.assignPendingOnline'
+        : newAssignment.pending_config
+          ? 'inventory.assignPendingInsert'
+          : 'inventory.assignSuccess';
       showToast(
         currentSpool
           ? // A replace over a slot whose filament is not loaded is still a
@@ -261,11 +273,11 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
             // string, not `replaceSuccess` + `assignPendingInsert`, which opens
             // with "Spool assigned." and would contradict the sentence before
             // it.
-            t(newAssignment.pending_config ? 'inventory.replacePendingInsert' : 'inventory.replaceSuccess', {
+            t(replaceKey, {
               old: currentSpool.displayName,
               new: pickedDisplayName(variables.spoolId, spools),
             })
-          : t(newAssignment.pending_config ? 'inventory.assignPendingInsert' : 'inventory.assignSuccess'),
+          : t(assignKey),
         'success',
       );
       // The slot was told a generic profile instead of the spool's own filament

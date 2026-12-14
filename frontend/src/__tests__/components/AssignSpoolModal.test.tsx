@@ -446,6 +446,37 @@ describe('AssignSpoolModal', () => {
       );
     });
 
+    it('says the slot waits for the printer when it was offline (upstream #3771)', async () => {
+      // An offline printer got nothing either; "insert the filament" would be
+      // wrong advice — the slot is configured once the printer is back.
+      const { fireEvent } = await import('@testing-library/react');
+      (api.assignSpool as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: 2,
+        spool_id: 8,
+        printer_id: 1,
+        ams_id: 0,
+        tray_id: 0,
+        replaced_spool_id: 7,
+        configured: false,
+        pending_config: true,
+        printer_offline: true,
+      });
+
+      render(<AssignSpoolModal {...defaultProps} currentSpool={currentSpool} />);
+
+      await waitFor(() => expect(screen.getByText(/Overture/)).toBeInTheDocument());
+      fireEvent.click(screen.getByText(/Overture/));
+      fireEvent.click(screen.getByRole('button', { name: /Replace spool/ }));
+
+      await waitFor(() =>
+        expect(
+          screen.getByText(
+            'PLA Red #7 replaced with Overture PLA Basic Black. The slot will be configured when the printer is back online.'
+          )
+        ).toBeInTheDocument()
+      );
+    });
+
     it('excludes the current Spoolman spool from the Spoolman list', async () => {
       (api.getSpoolmanInventorySpools as ReturnType<typeof vi.fn>).mockResolvedValue([onSlotSpool, freeSpool]);
       (api.getSpoolmanSlotAssignments as ReturnType<typeof vi.fn>).mockResolvedValue([]);

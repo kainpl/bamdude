@@ -10116,6 +10116,9 @@ export interface SpoolAssignment {
   spool?: InventorySpool | null;
   configured: boolean;
   pending_config?: boolean;  // Slot was empty at assign time; will configure on insert
+  // The printer was not connected: nothing was sent, the slot is configured
+  // once it is back (upstream #3771). pending_config is true with it.
+  printer_offline?: boolean;
   // A code when the slot was told a generic profile instead of the spool's own
   // filament ('family_unresolved' | 'user_preset_unsupported'); worded by the UI.
   slot_degraded?: string | null;
