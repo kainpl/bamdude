@@ -15,7 +15,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 
-import { resolveDryingPresetKey, type DryingPreset } from '../../utils/dryingPresets';
+import { dryingPresetColumn, resolveDryingPresetKey, type DryingPreset } from '../../utils/dryingPresets';
+import { AmsType } from '../../utils/trayIds';
 
 const p = (n3f: number, n3s: number): DryingPreset => ({ n3f, n3s, n3f_hours: 12, n3s_hours: 12 });
 
@@ -90,12 +91,50 @@ describe('wiring', () => {
     // One opener for the AMS 2 Pro and the AMS-HT flame alike; it seeds through the resolver.
     const uses = PAGE.split('resolveDryingPresetKey(firstTray?.tray_type, dryingPresets)').length - 1;
     expect(uses).toBe(1);
-    expect(PAGE).toContain('const openDryingPopover = (ams: AMSUnit, trigger: HTMLElement) => {');
-    const opens = PAGE.split('openDryingPopover(ams, e.currentTarget as HTMLElement)').length - 1;
+    expect(PAGE).toContain(
+      "const openDryingPopover = (ams: AMSUnit, trigger: HTMLElement, view: 'start' | 'status' = 'start', byKeyboard = false) => {",
+    );
+    const opens = PAGE.split(
+      "openDryingPopover(ams, e.currentTarget as HTMLElement, isDryingRunning(ams) ? 'status' : 'start', e.detail === 0)",
+    ).length - 1;
     expect(opens).toBe(2);
+  });
+
+  it('the popover seeds its column through the plan\'s rule', () => {
+    expect(PAGE).toContain('const moduleType = dryingPresetColumn(ams.id, ams.ams_type, ams.module_type);');
   });
 
   it('no popover still upper-cases the raw tray type by hand', () => {
     expect(PAGE).not.toContain("(firstTray?.tray_type || 'PLA').split(' ')[0].toUpperCase()");
+  });
+});
+
+describe('the preset column a unit dries by', () => {
+  it('an AMS 3H reads the AMS-HT column, an AMS 3P the AMS 2 Pro one, every other unit its module', () => {
+    expect(dryingPresetColumn(32, AmsType.ZMULTI_A, 'n10a')).toBe('n3s');
+    expect(dryingPresetColumn(33, AmsType.ZMULTI_B, 'n11a')).toBe('n3f');
+    // Told from the id while the unit's info is unseen.
+    expect(dryingPresetColumn(33, null, null)).toBe('n3f');
+    expect(dryingPresetColumn(128, AmsType.N3S, 'n3s')).toBe('n3s');
+    expect(dryingPresetColumn(0, AmsType.N3F, 'n3f')).toBe('n3f');
+    expect(dryingPresetColumn(1, AmsType.AMS, 'ams')).toBe('n3f');
+  });
+
+  it('is the drying plan\'s MATERIAL_COLUMNS', () => {
+    const source = readFileSync('../backend/app/services/drying_plan.py', 'utf8');
+    const literal = source.match(/^MATERIAL_COLUMNS = (\{[^}]*\})/m);
+    expect(literal).not.toBeNull();
+    const columns = JSON.parse(literal![1]) as Record<string, string>;
+    const unitOf: Record<string, [number, number]> = {
+      n3f: [0, AmsType.N3F],
+      n3s: [128, AmsType.N3S],
+      n10a: [32, AmsType.ZMULTI_A],
+      n11a: [33, AmsType.ZMULTI_B],
+    };
+    expect(Object.keys(columns).sort()).toEqual(Object.keys(unitOf).sort());
+    for (const [dryer, column] of Object.entries(columns)) {
+      const [id, type] = unitOf[dryer];
+      expect(dryingPresetColumn(id, type, dryer)).toBe(column);
+    }
   });
 });

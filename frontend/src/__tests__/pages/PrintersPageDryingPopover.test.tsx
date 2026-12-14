@@ -2,8 +2,8 @@
  * The AMS drying popover's dryer slots, plan and running-cycle view (upstream
  * #3892): a row per dryer slot, settings prefilled from the drying plan (an
  * edit kept), the status view with Change | Stop, Restart with new settings,
- * Escape, assigning a spool from a row, and a spool put in a dryer slot
- * without feeding its filament.
+ * a Stop that cancels a waiting restart, Escape, assigning a spool from a
+ * row, and a spool put in a dryer slot without feeding its filament.
  */
 import { describe, it, expect } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -56,9 +56,11 @@ interface Mount {
   /** Hold the plan's answer until this resolves. */
   planGate?: Promise<void>;
   assignments?: unknown[];
+  /** What the AMS reports after each stop, in turn (the last repeats); idle by default. */
+  stopStates?: Record<string, unknown>[];
 }
 
-function mount({ ams = {}, plan, planGate, assignments = [] }: Mount = {}) {
+function mount({ ams = {}, plan, planGate, assignments = [], stopStates = [{ dry_time: 0, dry_status: 0 }] }: Mount = {}) {
   const posted: string[] = [];
   const statusOf = (over: Record<string, unknown>) => ({
     connected: true, state: 'IDLE', progress: 0, layer_num: 0, total_layers: 0,
@@ -90,8 +92,9 @@ function mount({ ams = {}, plan, planGate, assignments = [] }: Mount = {}) {
     }),
     http.post('/api/v1/printers/1/drying/stop', () => {
       posted.push('stop');
-      // The AMS reports the cycle over.
-      current = statusOf({ ...ams, dry_time: 0, dry_status: 0 });
+      // The AMS reports the cycle over (unless the test says it is slow to).
+      const after = stopStates.length > 1 ? stopStates.shift()! : stopStates[0];
+      current = statusOf({ ...ams, ...after });
       return HttpResponse.json({ status: 'drying_stopped', ams_id: 0 });
     }),
   );
@@ -176,6 +179,33 @@ describe('PrintersPage – the drying popover', () => {
     await waitFor(() => expect(restart).toBeEnabled());
     fireEvent.click(restart);
     await waitFor(() => expect(posted).toEqual(['stop', 'start 55 8']));
+  });
+
+  it('a Stop sent while a restart waits for the AMS cancels the restart', async () => {
+    // The printer is slow to take the restart's own stop; the person then stops
+    // the cycle from a reopened status view.
+    const posted = mount({
+      ams: RUNNING,
+      plan: PLAN,
+      stopStates: [{ dry_time: 119, dry_status: 2 }, { dry_time: 0, dry_status: 0 }],
+    });
+    let popover = await openStatus();
+    fireEvent.click(popover.getByTestId('drying-status-change'));
+    const restart = popover.getByTestId('drying-start-confirm');
+    await waitFor(() => expect(restart).toBeEnabled());
+    fireEvent.click(restart);
+    await waitFor(() => expect(posted).toEqual(['stop']));
+    fireEvent.click(popover.getByTestId('drying-popover-close'));
+    await waitFor(() => expect(screen.queryByTestId('ams-drying-popover')).toBeNull());
+
+    popover = await openStatus();
+    const stop = popover.getByTestId('drying-status-stop');
+    fireEvent.click(stop);
+    fireEvent.click(stop);
+    await waitFor(() => expect(posted).toEqual(['stop', 'stop']));
+    // The restart's next look finds the unit idle, and starts nothing.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(posted).toEqual(['stop', 'stop']);
   });
 
   it('Escape goes back from Change to the running cycle, then closes', async () => {

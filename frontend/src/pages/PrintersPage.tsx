@@ -232,7 +232,7 @@ import {
   isExternalSpoolHidden,
   setExternalSpoolHidden as persistExternalSpoolHidden,
 } from '../utils/printerCardPrefs';
-import { resolveDryingPresetKey, type DryingPreset } from '../utils/dryingPresets';
+import { dryingPresetColumn, resolveDryingPresetKey, type DryingPreset } from '../utils/dryingPresets';
 import { dryStartVerdict, isDryingParked, isDryingRunning } from '../utils/amsDrying';
 import { dryingBlockedKey } from '../utils/dryingBlockers';
 import { ALL_WEEKDAYS, DRYING_SCHEDULES_KEY, SCHEDULED_DRYINGS_KEY, WEEKDAY_BITS, WEEKDAY_NAMES, computeStartAfter, farmZoneDiffers, type DryingStartMode } from '../utils/scheduledDrying';
@@ -261,6 +261,9 @@ const DRYING_RESTART_POLLS = 15;
 // whether the unit is still drying, and the old cycle's cooling state would
 // then pass for the new cycle having started.
 class DryingRestartNotIdleError extends Error {}
+// A person's Stop of the unit came while the restart waited: the Stop wins and
+// nothing is started.
+class DryingRestartCancelledError extends Error {}
 // How long to wait after a drying command is acked before declaring that the AMS
 // never actually started (#2533). Generous: a unit runs its own pre-checks first.
 const DRY_START_CONFIRM_MS = 30_000;
@@ -2353,8 +2356,8 @@ const PrinterCard = memo(function PrinterCard({
     const filType = resolveDryingPresetKey(firstTray?.tray_type, dryingPresets);
     // Only reachable if a custom preset set dropped PLA itself.
     const preset = dryingPresets[filType] ?? DRYING_PRESETS['PLA'];
-    // A rack AMS's dryer heats like an AMS-HT (45-85, the P3C module 45-75): its presets start there.
-    const moduleType = (isZmulti(ams.ams_type) ? 'n3s' : ams.module_type) as 'n3f' | 'n3s';
+    // The plan's column (an AMS 3H the AMS-HT presets, an AMS 3P the AMS 2 Pro ones), under the dryer's ceiling.
+    const moduleType = dryingPresetColumn(ams.id, ams.ams_type, ams.module_type);
     const ceiling = dryingCeiling(ams.id, ams.ams_type, ams.module_type);
     setDryingFilament(filType);
     setDryingTemp(Math.min(ceiling, preset[moduleType] || preset.n3f));
@@ -3045,8 +3048,14 @@ const PrinterCard = memo(function PrinterCard({
     onError: (error: Error) => showToast(error.message || t('printers.drying.scheduleFailed'), 'error'),
   });
 
+  // Each Stop a person sends, counted per unit: a restart still waiting for its
+  // unit to go idle sees one that came after it began and starts nothing.
+  const dryingStopsRef = useRef<Record<number, number>>({});
   const stopDryingMutation = useMutation({
     mutationFn: (amsId: number) => api.stopDrying(printer.id, amsId),
+    onMutate: (amsId) => {
+      dryingStopsRef.current[amsId] = (dryingStopsRef.current[amsId] ?? 0) + 1;
+    },
     onSuccess: (_data, amsId) => {
       showToast(t('printers.drying.toastStopSent'), 'success');
       // A stop cancels any pending start verdict for that unit.
@@ -3066,15 +3075,20 @@ const PrinterCard = memo(function PrinterCard({
   // stops the running one, waits for the AMS to report it over (not drying,
   // cooling or stopping), then starts the new one. Until then the cycle keeps
   // running: "Change" alone only opens the settings.
-  // Which AMS the popover shows now, for the restart's error: inline when the
-  // popover is still on that unit, a toast when it was closed meanwhile.
+  // Which AMS and view the popover shows now, for the restart's error: inline
+  // when the popover is still on that unit's settings, a toast otherwise (it
+  // was closed, or reopened on the running cycle's status).
   const dryingPopoverAmsIdRef = useRef(dryingPopoverAmsId);
   dryingPopoverAmsIdRef.current = dryingPopoverAmsId;
+  const dryingPopoverViewRef = useRef(dryingPopoverView);
+  dryingPopoverViewRef.current = dryingPopoverView;
   const restartDryingMutation = useMutation({
     mutationFn: async ({ amsId, temp, duration, filament, rotateTray }: { amsId: number; temp: number; duration: number; filament: string; rotateTray: boolean }) => {
+      const stopsBefore = dryingStopsRef.current[amsId] ?? 0;
+      const stoppedMeanwhile = () => (dryingStopsRef.current[amsId] ?? 0) !== stopsBefore;
       await api.stopDrying(printer.id, amsId);
       let idle = false;
-      for (let poll = 0; poll < DRYING_RESTART_POLLS; poll++) {
+      for (let poll = 0; poll < DRYING_RESTART_POLLS && !stoppedMeanwhile(); poll++) {
         const fresh = await queryClient.fetchQuery({
           queryKey: ['printerStatus', printer.id],
           queryFn: () => api.getPrinterStatus(printer.id),
@@ -3090,6 +3104,7 @@ const PrinterCard = memo(function PrinterCard({
       // Still drying, cooling or stopping after the wait: send nothing. The
       // start endpoint would take it, and the old cycle's cooling would then
       // read as the new one having started.
+      if (stoppedMeanwhile()) throw new DryingRestartCancelledError();
       if (!idle) throw new DryingRestartNotIdleError(t('printers.drying.restartNotIdle'));
       return api.startDrying(printer.id, amsId, temp, duration, filament, rotateTray);
     },
@@ -3101,7 +3116,13 @@ const PrinterCard = memo(function PrinterCard({
       queryClient.invalidateQueries({ queryKey: ['printerStatus', printer.id] });
     },
     onError: (error: Error, { amsId }) => {
-      if (error instanceof DryingRestartNotIdleError && dryingPopoverAmsIdRef.current === amsId) {
+      if (error instanceof DryingRestartCancelledError) {
+        // The Stop said its own word.
+      } else if (
+        error instanceof DryingRestartNotIdleError
+        && dryingPopoverAmsIdRef.current === amsId
+        && dryingPopoverViewRef.current === 'start'
+      ) {
         setDryingRestartError(error.message);
       } else {
         showToast(error.message || t('printers.toast.failedToSendCommand'), 'error');
@@ -3156,8 +3177,9 @@ const PrinterCard = memo(function PrinterCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refill only on a new open or a changed answer, not on every edit
   }, [dryingOpenSeq, dryingPlan?.ams_id, dryingPlan?.temp, dryingPlan?.inlet_safe_temp, dryingPlan?.hours, dryingPlan?.filament]);
 
-  // While a restart of the popover's unit runs, Back and Escape do nothing: a
-  // Stop from the status view would be overridden by the restart's start.
+  // While a restart of the popover's unit runs, Back and Escape do nothing: the
+  // settings stay up until it ends. A Stop sent meanwhile (the card, a reopened
+  // status view) cancels the restart's start.
   const dryingRestartRunning = restartDryingMutation.isPending && restartDryingMutation.variables?.amsId === dryingPopoverAmsId;
   // The settings of a running cycle, opened with "Change" from its status
   // view. It stays that view while its restart runs and after one that found

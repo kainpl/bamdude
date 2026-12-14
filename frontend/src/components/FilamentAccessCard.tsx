@@ -5,6 +5,7 @@ import type { FilamentRule, FilamentRuleMode } from '../api/client';
 import { withFilamentRule } from '../utils/filamentRules';
 import { Button } from './Button';
 import { Card } from './Card';
+import { Select } from './Select';
 
 /**
  * Group editor → Filament access (N52, upstream Bambuddy #3522).
@@ -149,7 +150,8 @@ export function FilamentAccessCard({
                 )}
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
+                  <Select
+                    tone="raised"
                     value={match}
                     aria-label={t('groups.editor.filamentRuleKind')}
                     onChange={(e) => {
@@ -157,11 +159,10 @@ export function FilamentAccessCard({
                       setMatch(e.target.value as FilamentRule['match']);
                       setValue('');
                     }}
-                    className="px-3 py-2 text-sm bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg text-white"
                   >
                     <option value="material">{t('groups.editor.filamentMatchMaterial')}</option>
                     <option value="filament_id">{t('groups.editor.filamentMatchId')}</option>
-                  </select>
+                  </Select>
                   <input
                     type="text"
                     aria-label={t('groups.editor.filamentRuleValue')}
