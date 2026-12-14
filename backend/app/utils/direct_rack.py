@@ -954,6 +954,13 @@ def lift_rack_drying(unit: dict, ams_type: AmsType | None, ht_dryer: Mapping | N
             unit["dry_zone_humidity"] = humidity
 
 
+def dry_zone_slots(unit: Mapping) -> tuple[int, ...]:
+    """The slots a rack AMS's dryer dries, as ``lift_rack_drying`` put them on the unit; empty when not reported."""
+    raw = unit.get("dry_zone_slots")
+    slots = {as_int(slot) for slot in raw} if isinstance(raw, list) else set()
+    return tuple(sorted(slot for slot in slots if slot is not None and slot >= 0))
+
+
 def drying_fields(ams_type: AmsType | None, unit: Mapping | None, *, start: bool) -> dict:
     """The extra ``ams_filament_drying`` fields of a rack AMS's dryer (BS ``CtrlAmsStartDryingHour`` / ``…Stop…``).
 

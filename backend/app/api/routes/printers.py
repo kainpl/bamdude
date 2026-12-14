@@ -6,6 +6,7 @@ import re
 import time
 import zipfile
 import zlib
+from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -46,6 +47,8 @@ from backend.app.schemas.printer import (
     AmsLabelBody,
     BackupCompatibilityApplyRequest,
     DiagnosticRequest,
+    DryingPlanResponse,
+    DryingPlanTray,
     FilaSwitchResponse,
     HmsActionBody,
     HmsMuteBody,
@@ -3488,6 +3491,63 @@ async def stop_drying(
 
     print_scheduler.forget_auto_dry_cycle(printer_id, ams_id)
     return {"status": "drying_stopped", "ams_id": ams_id}
+
+
+@router.get("/{printer_id}/ams/{ams_id}/drying-plan", response_model=DryingPlanResponse)
+async def get_drying_plan(
+    printer_id: int,
+    ams_id: int,
+    printing: bool | None = None,
+    _=RequirePermission(Permission.PRINTERS_READ),
+    db: AsyncSession = Depends(get_db),
+):
+    """What this AMS dryer should dry at, with each tray's setting and the spool that limits it (upstream #3892).
+
+    The plan auto-drying starts cycles from (``services/drying_plan``), so the
+    drying popover and the scheduler cannot disagree. ``printing`` picks the
+    values for drying while printing; left out, it follows whether the printer
+    is printing now.
+    """
+    from backend.app.services.drying_plan import blank_slot_trays, load_material_table, plan_drying
+
+    result = await db.execute(select(Printer).where(Printer.id == printer_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(404, "Printer not found")
+    state = printer_manager.get_status(printer_id)
+    unit = find_ams_unit(state.raw_data if state is not None else None, ams_id)
+    # No status at all (never connected) has no unit either.
+    if state is None or unit is None:
+        raise HTTPException(404, "AMS unit not found")
+    # The start's own rule: an AMS 3P without its P3C module, or an AMS 3H
+    # reporting no drying zone, has no dryer to plan for.
+    if not drying_preflight.has_dryer(unit):
+        raise HTTPException(409, "This AMS has no dryer")
+    if printing is None:
+        printing = printer_manager.is_print_active(printer_id)
+    plan = plan_drying(
+        unit,
+        await load_material_table(db),
+        printing=printing,
+        # A rack AMS slot's spool may be fed through its hotend's bypass inlet.
+        assigned=await blank_slot_trays(db, printer_id, unit, state.raw_data.get("vt_tray")),
+    )
+    if plan is None:
+        raise HTTPException(409, "This AMS has no dryer")
+    return DryingPlanResponse(
+        printer_id=printer_id,
+        ams_id=plan.ams_id,
+        dryer=plan.dryer,
+        printing=plan.printing,
+        dryer_slots=list(plan.dryer_slots) if plan.dryer_slots is not None else None,
+        temp=plan.temp,
+        hours=plan.hours,
+        filament=plan.filament,
+        inlet_safe_temp=plan.inlet_safe_temp,
+        pull_out_slots=list(plan.pull_out_slots),
+        limiting_slots=list(plan.limiting_slots),
+        longest_slots=list(plan.longest_slots),
+        trays=[DryingPlanTray(**asdict(tray)) for tray in plan.trays],
+    )
 
 
 # ============================================

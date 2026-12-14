@@ -60,6 +60,8 @@ ALL_NOTIFY_EVENTS = [
     # Reports that auto-drying has STOPPED acting, so it joins the defaults —
     # a chat that has never been configured still needs to hear this one.
     "ams_drying_suspended",
+    # A drying cycle that ran to term (upstream #3714). Not in DEFAULT_NOTIFY_EVENTS: a chat asks for it.
+    "ams_drying_complete",
     # Scheduled drying (only the failure joins the defaults above).
     "scheduled_drying_started",
     "scheduled_drying_completed",

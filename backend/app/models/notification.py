@@ -68,6 +68,8 @@ PROVIDER_EVENT_DEFAULTS: dict[str, bool] = {
     "on_ams_humidity_high": False,
     "on_ams_temperature_high": False,
     "on_ams_drying_suspended": True,
+    # A drying cycle that ran to term (upstream #3714): one per cycle per AMS, opt-in.
+    "on_ams_drying_complete": False,
     # A nightly schedule would send two a night per AMS: off by default. The
     # failure reports a drying the operator asked for that did not happen.
     "on_scheduled_drying_started": False,

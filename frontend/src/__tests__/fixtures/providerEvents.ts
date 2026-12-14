@@ -37,6 +37,7 @@ export const PROVIDER_EVENTS: ProviderEventInfo[] = [
   { flag: 'on_ams_temperature_high', event_types: ['ams_temperature_high'], group: 'ams', severity: 'error', default: false, photo: false },
   { flag: 'on_ams_drying_suspended', event_types: ['ams_drying_suspended'], group: 'ams', severity: 'warning', default: true, photo: false },
   { flag: 'on_scheduled_drying_failed', event_types: ['scheduled_drying_failed'], group: 'ams', severity: 'warning', default: true, photo: false },
+  { flag: 'on_ams_drying_complete', event_types: ['ams_drying_complete'], group: 'ams', severity: 'info', default: false, photo: false },
   { flag: 'on_scheduled_drying_completed', event_types: ['scheduled_drying_completed'], group: 'ams', severity: 'info', default: false, photo: false },
   { flag: 'on_scheduled_drying_started', event_types: ['scheduled_drying_started'], group: 'ams', severity: 'info', default: false, photo: false },
   { flag: 'on_queue_job_failed', event_types: ['queue_job_failed'], group: 'queue', severity: 'error', default: true, photo: false },

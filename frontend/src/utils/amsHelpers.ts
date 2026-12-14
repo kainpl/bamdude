@@ -1084,3 +1084,29 @@ export function nearerColour<T extends { color?: string }>(
   if (incumbentDistance === null) return candidate;
   return candidateDistance < incumbentDistance ? candidate : incumbent;
 }
+
+/**
+ * Whether the unit's dryer heats `slot`, as the drying plan reads it (upstream
+ * #3892): a rack AMS's dryer slots (an AMS 3H's drying zone, the P3C module's
+ * slots on an AMS 3P), every slot of an AMS 2 Pro or AMS HT.
+ */
+export function isDryerSlot(
+  unit: { module_type?: string | null; is_rack_ams?: boolean; dryer_slots?: number[] | null },
+  slot: number,
+): boolean {
+  if (unit.is_rack_ams) return (unit.dryer_slots ?? []).includes(slot);
+  return unit.module_type === 'n3f' || unit.module_type === 'n3s';
+}
+
+/**
+ * The loaded external input feeding rack slot `slot`'s hotend on a direct rack:
+ * slot k feeds PrintTool k + 1, and so does input 256 - (k + 1). Filament fed
+ * through the hotend's bypass inlet (soft TPU) shows there while the slot
+ * reports empty.
+ */
+export function rackExternalForSlot<T extends { id?: number | null; tray_type?: string | null }>(
+  vtTrays: ReadonlyArray<T> | null | undefined,
+  slot: number,
+): T | undefined {
+  return vtTrays?.find((vt) => !!vt.tray_type && vt.id != null && externalPrintTool(vt.id) === slot + 1);
+}

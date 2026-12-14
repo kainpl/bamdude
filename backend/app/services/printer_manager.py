@@ -1755,6 +1755,11 @@ class PrinterManager:
             return None, None, False
         return client.state, client.status_received_at, client.is_stale()
 
+    def power_cut_by_bamdude(self, printer_id: int) -> bool:
+        """BamDude switched this printer's mains plug off and has not heard the printer since."""
+        client = self._clients.get(printer_id)
+        return client is not None and client.power_cut_by_bamdude is True
+
     # Gcode states in which a job is loaded / in progress and cutting power
     # would ruin the print. PAUSE is included on purpose — a paused print is
     # still loaded on the bed. Used by the smart-plug auto-off guard (#1890) so
@@ -1912,6 +1917,16 @@ class PrinterManager:
             client = self._clients[printer_id]
             if client.state.connected:
                 logger.info("Marking printer %s as offline (smart plug power off)", printer_id)
+                # Out of sight because the power went, until the printer is heard
+                # again. Only a printer in sight: one a Wi-Fi drop already hid
+                # may not be fed by this plug at all (an accessory left marked
+                # as the printer's), and the drying wait then keeps the power.
+                # Noted first: a frame on paho's thread before the next line
+                # then finds the grace running and no gap yet to close.
+                client.note_power_cut_by_bamdude()
+                # A drying cycle under the plug ends with the power, not at its
+                # time: the first report after it must not read as finished (#3662).
+                client.note_power_off()
                 client.state.connected = False
                 client.state.state = "unknown"
                 # Trigger the status change callback to broadcast via WebSocket
@@ -2867,6 +2882,14 @@ def ams_units_for(
         target = (drying_targets or {}).get(ams_id_int) or {}
         dry_target_temp: int | None = None
         dry_filament: str | None = None
+        # The cycle's length as sent, for the drying popover's progress bar
+        # (upstream #3892). Unknown, like the temperature, for a cycle started
+        # at the printer or before BamDude restarted.
+        dry_duration_hours: int | None = None
+        try:
+            dry_duration_hours = int(target["duration_hours"]) if target.get("duration_hours") else None
+        except (TypeError, ValueError):
+            dry_duration_hours = None
         temp_val = target.get("temp")
         fil_val = target.get("filament") or ""
         if temp_val is not None:
@@ -2907,6 +2930,7 @@ def ams_units_for(
                 dry_sf_reason=list(ams_data.get("dry_sf_reason") or []),
                 dry_target_temp=dry_target_temp,
                 dry_filament=dry_filament,
+                dry_duration_hours=dry_duration_hours,
                 # Module type: "ams", "n3f", "n3s" (from get_version)
                 module_type=str(ams_data.get("module_type") or ""),
                 ams_type=ams_type,
@@ -2921,12 +2945,36 @@ def ams_units_for(
                     if ams_type == int(AmsType.ZMULTI_B)
                     else False
                 ),
+                **_rack_dryer_fields(ams_data, zones, is_rack_ams),
             )
         )
         if is_rack_ams and units[-1].temp is None and zones:
             ambient = next((z for z in zones if not z.can_dry), zones[0])
             units[-1].temp = ambient.temp
     return units
+
+
+def _rack_dryer_fields(ams_data: dict, zones: list[AMSDryingZone], is_rack_ams: bool) -> dict:
+    """``dryer_slots`` / ``dryer_humidity`` / ``dryer_temp`` of a rack AMS's dryer, for the drying popover (#3892).
+
+    The slots ``direct_rack.lift_rack_drying`` put on the unit (an AMS 3H's
+    drying zone, the P3C module's slots on an AMS 3P); the temperature of the
+    unit's zone of those slots, where it reports one.
+    """
+    if not is_rack_ams:
+        return {}
+    from backend.app.utils.direct_rack import dry_zone_slots
+
+    slots = list(dry_zone_slots(ams_data))
+    zone = next((z for z in zones if z.can_dry and sorted(z.slots) == slots), None)
+    humidity = ams_data.get("dry_zone_humidity")
+    return {
+        "dryer_slots": slots,
+        "dryer_humidity": int(round(humidity))
+        if isinstance(humidity, (int, float)) and not isinstance(humidity, bool)
+        else None,
+        "dryer_temp": zone.temp if zone is not None else None,
+    }
 
 
 def _drying_zones(ams_data: dict) -> list[AMSDryingZone]:

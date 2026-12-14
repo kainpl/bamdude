@@ -78,6 +78,7 @@ async def test_mqtt_delayed_off_uses_current_command_topic(
     with (
         patch("backend.app.core.database.async_session", session),
         patch("backend.app.services.smart_plug_manager.printer_manager.is_print_active", return_value=False),
+        patch("backend.app.services.smart_plug_manager._printer_drying", return_value=False),
         patch.object(manager, "get_service_for_plug", AsyncMock(return_value=driver)),
         patch.object(manager, "_mark_auto_off_pending", new_callable=AsyncMock) as mark_pending,
         patch.object(manager, "_mark_auto_off_executed", new_callable=AsyncMock) as mark_executed,
@@ -894,7 +895,7 @@ class TestPendingAutoOffPersistence:
 
     @pytest.mark.asyncio
     async def test_resume_pending_auto_offs_time_mode_immediate_off(self, manager):
-        """Verify time-based pending auto-offs turn off immediately on resume."""
+        """Verify time-based pending auto-offs turn off at once on resume, through the live path (#3660)."""
         mock_plug = MagicMock()
         mock_plug.plug_type = "tasmota"
         mock_plug.id = 1
@@ -903,9 +904,12 @@ class TestPendingAutoOffPersistence:
         mock_plug.username = None
         mock_plug.password = None
         mock_plug.printer_id = 1
+        mock_plug.enabled = True
         mock_plug.auto_off_pending = True
         mock_plug.auto_off_pending_since = datetime.now(timezone.utc)
         mock_plug.off_delay_mode = "time"
+        mock_plug.auto_off_after_drying = False
+        mock_plug.off_delay_minutes = 0
 
         with (
             patch("backend.app.core.database.async_session") as mock_session_ctx,
@@ -917,14 +921,18 @@ class TestPendingAutoOffPersistence:
             mock_result = MagicMock()
             mock_result.scalars.return_value.all.return_value = [mock_plug]
             mock_db.execute = AsyncMock(return_value=mock_result)
+            mock_db.get = AsyncMock(return_value=mock_plug)
 
             mock_session_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
             mock_session_ctx.return_value.__aexit__ = AsyncMock()
 
             mock_tasmota.turn_off = AsyncMock(return_value=True)
             mock_pm.is_print_active.return_value = False  # printer idle on restart
+            mock_pm.get_status.return_value = MagicMock(connected=True, raw_data={"ams": []})
 
             await manager.resume_pending_auto_offs()
+            # Runs as a pending off, which first waits out drying (#3660).
+            await manager._pending_off[1]
 
             mock_tasmota.turn_off.assert_called_once()
             mock_mark.assert_called_once_with(1)

@@ -1966,6 +1966,298 @@
       "preset": "Overture Matte PLA @base",
       "temperature_vitrification": 45
     },
+    "GFL06": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "0",
+        "2",
+        "3"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        75,
+        75,
+        70,
+        70
+      ],
+      "filament_dev_ams_drying_temperature": [
+        65,
+        65,
+        55,
+        55,
+        65,
+        65,
+        65,
+        65
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        60,
+        60,
+        75,
+        75
+      ],
+      "filament_type": "PETG",
+      "preset": "Fiberon PETG-ESD @base",
+      "temperature_vitrification": 76
+    },
+    "GFL50": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "2"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        165,
+        165,
+        165,
+        165
+      ],
+      "filament_dev_ams_drying_temperature": [
+        65,
+        85,
+        65,
+        85,
+        85,
+        85,
+        75,
+        75
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        150,
+        150,
+        150,
+        150
+      ],
+      "filament_type": "PA6-CF",
+      "preset": "Fiberon PA6-CF @base",
+      "temperature_vitrification": 215
+    },
+    "GFL51": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "2"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        165,
+        165,
+        165,
+        165
+      ],
+      "filament_dev_ams_drying_temperature": [
+        65,
+        85,
+        65,
+        85,
+        85,
+        85,
+        75,
+        75
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        150,
+        150,
+        150,
+        150
+      ],
+      "filament_type": "PA-GF",
+      "preset": "Fiberon PA6-GF @base",
+      "temperature_vitrification": 191
+    },
+    "GFL52": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "2"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        165,
+        165,
+        165,
+        165
+      ],
+      "filament_dev_ams_drying_temperature": [
+        65,
+        85,
+        65,
+        85,
+        85,
+        85,
+        75,
+        75
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        150,
+        150,
+        150,
+        150
+      ],
+      "filament_type": "PA-CF",
+      "preset": "Fiberon PA12-CF @base",
+      "temperature_vitrification": 131
+    },
+    "GFL53": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "2"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        165,
+        165,
+        165,
+        165
+      ],
+      "filament_dev_ams_drying_temperature": [
+        65,
+        85,
+        65,
+        85,
+        85,
+        85,
+        75,
+        75
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        150,
+        150,
+        150,
+        150
+      ],
+      "filament_type": "PA",
+      "preset": "Fiberon PA612-CF @base",
+      "temperature_vitrification": 180
+    },
+    "GFL54": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "2",
+        "3"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        165,
+        165,
+        165,
+        165
+      ],
+      "filament_dev_ams_drying_temperature": [
+        65,
+        80,
+        65,
+        80,
+        80,
+        80,
+        75,
+        75
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        150,
+        150,
+        150,
+        150
+      ],
+      "filament_type": "PET-CF",
+      "preset": "Fiberon PET-CF @base",
+      "temperature_vitrification": 147
+    },
+    "GFL55": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "0",
+        "2",
+        "3"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        75,
+        75,
+        70,
+        70
+      ],
+      "filament_dev_ams_drying_temperature": [
+        65,
+        65,
+        55,
+        55,
+        65,
+        65,
+        65,
+        65
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        60,
+        60,
+        75,
+        75
+      ],
+      "filament_type": "PETG-CF",
+      "preset": "Fiberon PETG-rCF @base",
+      "temperature_vitrification": 60
+    },
     "GFL95": {
       "filament_dev_ams_drying_ams_limitations": [
         "1",
@@ -3224,6 +3516,307 @@
       "filament_type": "PVA",
       "preset": "Generic PVA @base",
       "temperature_vitrification": 45
+    },
+    "GFSNL02": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "0",
+        "2",
+        "3"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        45,
+        45,
+        60,
+        60
+      ],
+      "filament_dev_ams_drying_temperature": [
+        45,
+        45,
+        45,
+        45,
+        55,
+        55,
+        55,
+        55
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        50,
+        50,
+        65,
+        65
+      ],
+      "filament_type": "PLA",
+      "preset": "SUNLU PLA Matte @base",
+      "temperature_vitrification": 54
+    },
+    "GFSNL03": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "0",
+        "2",
+        "3"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        45,
+        45,
+        60,
+        60
+      ],
+      "filament_dev_ams_drying_temperature": [
+        45,
+        45,
+        45,
+        45,
+        55,
+        55,
+        55,
+        55
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        50,
+        50,
+        65,
+        65
+      ],
+      "filament_type": "PLA",
+      "preset": "SUNLU PLA+ @base",
+      "temperature_vitrification": 54
+    },
+    "GFSNL04": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "0",
+        "2",
+        "3"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        45,
+        45,
+        60,
+        60
+      ],
+      "filament_dev_ams_drying_temperature": [
+        45,
+        45,
+        45,
+        45,
+        55,
+        55,
+        55,
+        55
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        50,
+        50,
+        65,
+        65
+      ],
+      "filament_type": "PLA",
+      "preset": "SUNLU PLA+ 2.0 @base",
+      "temperature_vitrification": 54
+    },
+    "GFSNL05": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "0",
+        "2",
+        "3"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        45,
+        45,
+        60,
+        60
+      ],
+      "filament_dev_ams_drying_temperature": [
+        45,
+        45,
+        45,
+        45,
+        55,
+        55,
+        55,
+        55
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        50,
+        50,
+        65,
+        65
+      ],
+      "filament_type": "PLA",
+      "preset": "SUNLU Silk PLA+ @base",
+      "temperature_vitrification": 54
+    },
+    "GFSNL06": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "0",
+        "2",
+        "3"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        45,
+        45,
+        60,
+        60
+      ],
+      "filament_dev_ams_drying_temperature": [
+        45,
+        45,
+        45,
+        45,
+        55,
+        55,
+        55,
+        55
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        50,
+        50,
+        65,
+        65
+      ],
+      "filament_type": "PLA",
+      "preset": "SUNLU Marble PLA @base",
+      "temperature_vitrification": 45
+    },
+    "GFSNL07": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "0",
+        "2",
+        "3"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        45,
+        45,
+        60,
+        60
+      ],
+      "filament_dev_ams_drying_temperature": [
+        45,
+        45,
+        45,
+        45,
+        55,
+        55,
+        55,
+        55
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        50,
+        50,
+        65,
+        65
+      ],
+      "filament_type": "PLA",
+      "preset": "SUNLU Wood PLA @base",
+      "temperature_vitrification": 54
+    },
+    "GFSNL08": {
+      "filament_dev_ams_drying_ams_limitations": [
+        "1",
+        "0",
+        "2",
+        "3"
+      ],
+      "filament_dev_ams_drying_heat_distortion_temperature": [
+        75,
+        75,
+        70,
+        70
+      ],
+      "filament_dev_ams_drying_temperature": [
+        65,
+        65,
+        55,
+        55,
+        65,
+        65,
+        65,
+        65
+      ],
+      "filament_dev_ams_drying_time": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "filament_dev_drying_softening_temperature": [
+        60,
+        60,
+        75,
+        75
+      ],
+      "filament_type": "PETG",
+      "preset": "SUNLU PETG @base",
+      "temperature_vitrification": 60
     },
     "GFT01": {
       "filament_dev_ams_drying_ams_limitations": [

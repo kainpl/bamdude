@@ -151,6 +151,7 @@ export function FilamentAccessCard({
 
                 <div className="flex flex-wrap items-center gap-2">
                   <Select
+                    tone="raised"
                     value={match}
                     aria-label={t('groups.editor.filamentRuleKind')}
                     onChange={(e) => {

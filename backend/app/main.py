@@ -13822,19 +13822,7 @@ async def _application_lifespan(app: FastAPI):
 
     printer_manager.set_drying_complete_callback(on_drying_complete)
 
-    async def on_drying_cycle_end(printer_id: int, cycle):
-        """Mark the spools of an AMS unit whose drying cycle just ended as dried (upstream 84f320b85)."""
-        from backend.app.services.spool_drying import record_drying_cycle
-
-        try:
-            async with async_session() as db:
-                await record_drying_cycle(db, printer_id, cycle)
-        except Exception as e:
-            logging.getLogger(__name__).warning(
-                "Failed to record drying for printer %s (AMS %s): %s", printer_id, cycle.ams_id, e
-            )
-
-    printer_manager.set_drying_cycle_end_callback(on_drying_cycle_end)
+    printer_manager.set_drying_cycle_end_callback(handle_drying_cycle_end)
 
     async def on_assignment_verified(printer_id: int, ams_id: int, tray_id: int, verified: bool, detail: dict):
         """Surface the read-back result of a spool assignment to the UI (upstream #2582).
@@ -14855,6 +14843,30 @@ async def _application_lifespan(app: FastAPI):
 
 from backend.app.core.schema_repair_state import SchemaRepairPending
 from backend.app.services.farm_startup_guard import FarmReadyMiddleware, FarmStartupRefused, farm_startup_guard
+
+
+async def handle_drying_cycle_end(printer_id: int, cycle) -> None:
+    """An AMS drying cycle ended: mark its spools dried (upstream 84f320b85), then
+    announce a cycle that ran to term (upstream #3714). Each step on its own
+    session, so a failed record still lets the notification go, and the reverse."""
+    from backend.app.services.spool_drying import record_drying_cycle
+
+    try:
+        async with async_session() as db:
+            await record_drying_cycle(db, printer_id, cycle)
+    except Exception as e:
+        logging.getLogger(__name__).warning(
+            "Failed to record drying for printer %s (AMS %s): %s", printer_id, cycle.ams_id, e
+        )
+    try:
+        async with async_session() as db:
+            printer_info = printer_manager.get_printer(printer_id)
+            printer_name = printer_info.name if printer_info else f"Printer {printer_id}"
+            await notification_service.on_ams_drying_complete(printer_id, printer_name, cycle, db)
+    except Exception as e:
+        logging.getLogger(__name__).warning(
+            "Failed to notify drying completion for printer %s (AMS %s): %s", printer_id, cycle.ams_id, e
+        )
 
 
 @asynccontextmanager

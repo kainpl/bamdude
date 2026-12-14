@@ -97,7 +97,12 @@ describe('PrintersPage – a parked drying timer', () => {
     fireEvent.click(await findByHint('Start Drying'));
     const popover = await screen.findByTestId('ams-drying-popover');
     expect(within(popover).getByRole('button', { name: 'Now' })).not.toBeDisabled();
-    fireEvent.click(within(popover).getByTestId('drying-start-confirm'));
+    // A parked timer opens the start form, not a running cycle's status.
+    expect(within(popover).queryByTestId('drying-status-view')).toBeNull();
+    const start = within(popover).getByTestId('drying-start-confirm');
+    expect(start).toHaveTextContent('Start Drying');
+    await waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
     await waitFor(() => expect(posted).toEqual(['now']));
   });
 });

@@ -116,7 +116,7 @@ import { BulkPrinterActionDialog } from '../components/BulkPrinterActionDialog';
 import { BulkPrinterPlacementDialog } from '../components/BulkPrinterPlacementDialog';
 import { PauseChip } from '../components/PauseChip';
 import { formatDateOnly, formatETA, formatDuration, formatTimeOnly, parseUTCDate } from '../utils/date';
-import type { Printer, PrinterCreate, PrinterStatus, AirductFan, AMSUnit, DiscoveredPrinter, FirmwareBatchItem, FirmwareUpdateInfo, FirmwareUploadStatus, LinkedSpoolInfo, SpoolAssignment, HMSError, Macro, InventorySpool, SmartPlug, PrinterDiagnosticResult, HeaterSensorKind, ScheduledDryingInput, DryingScheduleInput } from '../api/client';
+import type { Printer, PrinterCreate, PrinterStatus, AirductFan, AMSUnit, DiscoveredPrinter, FirmwareBatchItem, FirmwareUpdateInfo, FirmwareUploadStatus, LinkedSpoolInfo, SpoolAssignment, HMSError, Macro, InventorySpool, SmartPlug, PrinterDiagnosticResult, HeaterSensorKind, ScheduledDryingInput, DryingScheduleInput, DryingPlan } from '../api/client';
 import { backupCompatibilityPatch } from './printersEditPayload';
 
 // Source of truth for Spoolman ↔ AMS slot binding (upstream PR #1241).
@@ -197,9 +197,12 @@ import type { SequencedFile } from '../components/QueueSequencer';
 import { PrintModal } from '../components/PrintModal';
 import { PrinterInfoModal } from '../components/PrinterInfoModal';
 import { ConnectionDiagnosticModal, DiagnosticChecklist } from '../components/ConnectionDiagnostic';
-import { getGlobalTrayId, getFillBarColor, getSpoolmanFillLevel, getFallbackSpoolTag, isBambuLabSpool, getEmptySlotKind, resolveSlotNozzleDiameter, resolveSlotNozzleFlow, amsSideBadge, formatSlotLabel, isAmsHtUnit, trayForSlot, amsHasLoadedTray } from '../utils/amsHelpers';
+import { getGlobalTrayId, getFillBarColor, getSpoolmanFillLevel, getFallbackSpoolTag, isBambuLabSpool, getEmptySlotKind, resolveSlotNozzleDiameter, resolveSlotNozzleFlow, amsSideBadge, formatSlotLabel, isAmsHtUnit, trayForSlot, amsHasLoadedTray, isDryerSlot, rackExternalForSlot } from '../utils/amsHelpers';
+import { DRYING_FOCUS_RING, DRYING_TOUCH_HEIGHT, DryerSlotTiles, DryerSlotsHeader, DryingPlanSummary, DryingStatusView, type DryerTile } from '../components/DryingPopoverParts';
+import { Toggle } from '../components/Toggle';
 import {
   AmsType,
+  EXTERNAL_AMS_ID,
   EXTERNAL_DEPUTY_ID,
   externalLabel,
   externalPrintTool,
@@ -231,18 +234,38 @@ import {
   isExternalSpoolHidden,
   setExternalSpoolHidden as persistExternalSpoolHidden,
 } from '../utils/printerCardPrefs';
-import { resolveDryingPresetKey, type DryingPreset } from '../utils/dryingPresets';
+import { dryingPresetColumn, resolveDryingPresetKey, type DryingPreset } from '../utils/dryingPresets';
 import { dryStartVerdict, isDryingParked, isDryingRunning } from '../utils/amsDrying';
 import { dryingBlockedKey } from '../utils/dryingBlockers';
 import { ALL_WEEKDAYS, DRYING_SCHEDULES_KEY, SCHEDULED_DRYINGS_KEY, WEEKDAY_BITS, WEEKDAY_NAMES, computeStartAfter, farmZoneDiffers, type DryingStartMode } from '../utils/scheduledDrying';
 import { ScheduledDryingStrip } from '../components/ScheduledDryingStrip';
 
-// AMS drying popover dimensions — w-[240px] on the popover, estimated height
-// covers header + filament select + temp slider + duration + rotate-tray
-// toggle + buttons. Over-estimating is fine (flip-above kicks in slightly
-// earlier); under-estimating leaves the popover clipped off the bottom (#1447).
-const DRYING_POPOVER_WIDTH = 240;
-const DRYING_POPOVER_ESTIMATED_HEIGHT = 460;
+// AMS drying popover dimensions — w-[280px] on the popover (its dryer slot
+// rows), estimated height covers header + slot rows + the plan's notes +
+// filament select + temp slider + duration + start modes + rotate-tray toggle
+// + buttons. Over-estimating is fine (flip-above kicks in slightly earlier);
+// under-estimating leaves the popover clipped off the bottom (#1447).
+const DRYING_POPOVER_WIDTH = 280;
+const DRYING_POPOVER_ESTIMATED_HEIGHT = 560;
+// The lowest temperature every AMS dryer takes, and the longest cycle the
+// popover sends.
+const DRYING_MIN_TEMP = 45;
+const DRYING_MAX_HOURS = 72;
+// How long Stop in the drying status view waits for its confirming second click.
+const DRYING_STOP_CONFIRM_MS = 4000;
+// "Restart with these settings" (upstream #3892): how long to wait for the AMS
+// to report the stopped cycle over before sending the new one, polling once a
+// second.
+const DRYING_RESTART_POLL_MS = 1000;
+const DRYING_RESTART_POLLS = 15;
+// The stopped cycle was still not over after that wait (still drying, cooling
+// or stopping): the new one is not sent. The start endpoint does not check
+// whether the unit is still drying, and the old cycle's cooling state would
+// then pass for the new cycle having started.
+class DryingRestartNotIdleError extends Error {}
+// A person's Stop of the unit came while the restart waited: the Stop wins and
+// nothing is started.
+class DryingRestartCancelledError extends Error {}
 // How long to wait after a drying command is acked before declaring that the AMS
 // never actually started (#2533). Generous: a unit runs its own pre-checks first.
 const DRY_START_CONFIRM_MS = 30_000;
@@ -2284,6 +2307,40 @@ const PrinterCard = memo(function PrinterCard({
   // only on resize, when the card itself reflows.
   const [dryingPopoverPos, setDryingPopoverPos] = useState<{ top: number; left: number; viewportTop: number } | null>(null);
   const dryingTriggerRef = useRef<HTMLElement | null>(null);
+  // 'start' sets up a cycle; 'status' shows the running one with Change and
+  // Stop (upstream #3892), so the flame button while drying opens the cycle.
+  const [dryingPopoverView, setDryingPopoverView] = useState<'start' | 'status'>('start');
+  // Bumped on every open, so the drying plan prefills the controls again even
+  // when it comes back unchanged from the cache.
+  const [dryingOpenSeq, setDryingOpenSeq] = useState(0);
+  // Stop in the status view takes a second click within a few seconds.
+  const [dryingStopArmed, setDryingStopArmed] = useState(false);
+  // "Restart with these settings" gave up waiting for the stopped cycle to be
+  // over: said in the Change view, which stays open.
+  const [dryingRestartError, setDryingRestartError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!dryingStopArmed) return;
+    const timer = setTimeout(() => setDryingStopArmed(false), DRYING_STOP_CONFIRM_MS);
+    return () => clearTimeout(timer);
+  }, [dryingStopArmed]);
+  // The popover's box, for moving focus into it when it opens.
+  const dryingPopoverRef = useRef<HTMLDivElement | null>(null);
+  // Whether the popover was opened, or its view switched, from the keyboard:
+  // then focus goes to its first field; from a pointer, to the popover itself,
+  // as a text field always shows its focus ring.
+  const dryingKeyboardFocusRef = useRef(false);
+  // The controls the user changed in this open: a plan that arrives (or
+  // changes) afterwards leaves those alone and fills in the rest.
+  const dryingUserEditedRef = useRef(new Set<'temp' | 'hours' | 'filament'>());
+  const editDryingTemp = (temp: number) => {
+    dryingUserEditedRef.current.add('temp');
+    setDryingTemp(temp);
+  };
+  const editDryingDuration = (hours: number) => {
+    dryingUserEditedRef.current.add('hours');
+    setDryingDuration(hours);
+  };
+  const clampDryingTemp = (temp: number) => Math.min(dryingPopoverCeiling, Math.max(DRYING_MIN_TEMP, temp));
   const placeDryingPopover = useCallback((trigger: HTMLElement) => {
     const pos = computePopoverPosition({
       triggerRect: trigger.getBoundingClientRect(),
@@ -2293,24 +2350,34 @@ const PrinterCard = memo(function PrinterCard({
     setDryingPopoverPos({ top: pos.top + window.scrollY, left: pos.left + window.scrollX, viewportTop: pos.top });
   }, []);
   // The flame opens the popover in every state but screen-only: a unit that is
-  // drying or blocked right now can still be scheduled — only "Now" is off then.
-  const openDryingPopover = (ams: AMSUnit, trigger: HTMLElement) => {
+  // drying opens its running cycle (`view` 'status'), whose Change still
+  // schedules the next one; a blocked unit can be scheduled, only "Now" is off.
+  // The temperature, time and filament come from the drying plan once it loads
+  // (upstream #3892); the first spool's material preset below is only what
+  // shows until then, and what stays if the plan cannot be fetched.
+  const openDryingPopover = (ams: AMSUnit, trigger: HTMLElement, view: 'start' | 'status' = 'start', byKeyboard = false) => {
+    dryingKeyboardFocusRef.current = byKeyboard;
     const firstTray = ams.tray.find(tr => tr.tray_type);
     const filType = resolveDryingPresetKey(firstTray?.tray_type, dryingPresets);
     // Only reachable if a custom preset set dropped PLA itself.
     const preset = dryingPresets[filType] ?? DRYING_PRESETS['PLA'];
-    // A rack AMS's dryer heats like an AMS-HT (45-85, the P3C module 45-75): its presets start there.
-    const moduleType = (isZmulti(ams.ams_type) ? 'n3s' : ams.module_type) as 'n3f' | 'n3s';
+    // The plan's column (an AMS 3H the AMS-HT presets, an AMS 3P the AMS 2 Pro ones), under the dryer's ceiling.
+    const moduleType = dryingPresetColumn(ams.id, ams.ams_type, ams.module_type);
     const ceiling = dryingCeiling(ams.id, ams.ams_type, ams.module_type);
     setDryingFilament(filType);
     setDryingTemp(Math.min(ceiling, preset[moduleType] || preset.n3f));
     setDryingDuration(moduleType === 'n3s' ? preset.n3s_hours : preset.n3f_hours);
     setDryingRotateTray(false);
-    // Drying now: plan the next cycle on a schedule. Blocked now: go as soon as it can.
-    // A parked timer is not drying: a start replaces it.
-    setDryingMode(isDryingRunning(ams) ? 'repeat' : ams.dry_sf_reason?.length ? 'when_free' : 'now');
+    // Blocked now: go as soon as it can. A parked timer is not drying: a start
+    // replaces it.
+    setDryingMode(ams.dry_sf_reason?.length ? 'when_free' : 'now');
     setDryingPopoverModuleType(moduleType);
     setDryingPopoverCeiling(ceiling);
+    setDryingPopoverView(view);
+    setDryingStopArmed(false);
+    setDryingRestartError(null);
+    dryingUserEditedRef.current.clear();
+    setDryingOpenSeq(seq => seq + 1);
     setDryingPopoverAmsId(ams.id);
     dryingTriggerRef.current = trigger;
     placeDryingPopover(trigger);
@@ -2319,7 +2386,7 @@ const PrinterCard = memo(function PrinterCard({
     status?.drying_screen_only
       ? t('printers.drying.screenOnly')
       : isDryingRunning(ams)
-        ? t('printers.drying.scheduleNext')
+        ? t('printers.drying.statusTitle')
         : ams.dry_sf_reason?.length
           ? t(dryingBlockedKey(ams.dry_sf_reason))
           : t('printers.drying.start');
@@ -2432,7 +2499,10 @@ const PrinterCard = memo(function PrinterCard({
   // The blank-slot card names it and offers Replace / Unassign through the same
   // dialog and handlers as a filled slot; a blank slot with no spool offers
   // Assign only where the caller says a reel is there (`offerAssign`).
-  const blankSlotSpool = (amsId: number, trayId: number, location: string, offerAssign: boolean) => {
+  // `notLoaded`: the slot is a dryer slot the printer reports physically empty,
+  // where the drying plan counts the held spool as put in without feeding its
+  // filament (upstream #3892); the card says so.
+  const blankSlotSpool = (amsId: number, trayId: number, location: string, offerAssign: boolean, notLoaded = false) => {
     if (inventoryModeUnknown || spoolmanUnreachable || (spoolmanEnabled && spoolmanLoading)) return {};
     const open = (currentSpool?: { id: number; displayName: string; source: 'inventory' | 'spoolman' }) =>
       setAssignSpoolModal({ printerId: printer.id, amsId, trayId, trayInfo: { type: '', profile: '', color: '', location }, currentSpool });
@@ -2442,7 +2512,7 @@ const PrinterCard = memo(function PrinterCard({
       if (!held) return { onAssignSpool: offerAssign ? () => open() : undefined };
       const displayName = formatSpoolDisplayName(held, effectiveSpoolTemplate);
       return {
-        assigned: { label: displayName, colorHex: held.rgba ?? null, onUnassign: () => onUnassignSpoolmanSpool?.(held.id) },
+        assigned: { label: displayName, colorHex: held.rgba ?? null, notLoaded, onUnassign: () => onUnassignSpoolmanSpool?.(held.id) },
         onAssignSpool: () => open({ id: held.id, displayName, source: 'spoolman' }),
       };
     }
@@ -2450,7 +2520,7 @@ const PrinterCard = memo(function PrinterCard({
     if (!held) return { onAssignSpool: offerAssign ? () => open() : undefined };
     const displayName = formatSpoolDisplayName(held, effectiveSpoolTemplate);
     return {
-      assigned: { label: displayName, colorHex: held.rgba ?? null, onUnassign: () => onUnassignSpool?.(printer.id, amsId, trayId) },
+      assigned: { label: displayName, colorHex: held.rgba ?? null, notLoaded, onUnassign: () => onUnassignSpool?.(printer.id, amsId, trayId) },
       onAssignSpool: () => open({ id: held.id, displayName, source: 'inventory' }),
     };
   };
@@ -2979,7 +3049,8 @@ const PrinterCard = memo(function PrinterCard({
     mutationFn: ({ amsId, temp, duration, filament, rotateTray }: { amsId: number; temp: number; duration: number; filament: string; rotateTray: boolean; standing: number }) =>
       api.startDrying(printer.id, amsId, temp, duration, filament, rotateTray),
     onSuccess: (_data, { amsId, standing }) => {
-      setDryingPopoverAmsId(null);
+      // Closed only while it still shows this unit.
+      setDryingPopoverAmsId(current => (current === amsId ? null : current));
       // "Command sent", not "drying started" — the ack proves only that the
       // printer took it. The watch below reports whether it actually began.
       showToast(t('printers.drying.toastCommandSent'), 'success');
@@ -2993,25 +3064,31 @@ const PrinterCard = memo(function PrinterCard({
     queryKey: DRYING_SCHEDULES_KEY,
     queryFn: () => api.listDryingSchedules(),
   });
-  const onDryingScheduled = () => {
+  const onDryingScheduled = (amsId: number) => {
     queryClient.invalidateQueries({ queryKey: SCHEDULED_DRYINGS_KEY });
     queryClient.invalidateQueries({ queryKey: DRYING_SCHEDULES_KEY });
-    setDryingPopoverAmsId(null);
+    setDryingPopoverAmsId(current => (current === amsId ? null : current));
     showToast(t('printers.drying.scheduled'), 'success');
   };
   const scheduleDryingMutation = useMutation({
     mutationFn: (body: ScheduledDryingInput) => api.createScheduledDrying(body),
-    onSuccess: onDryingScheduled,
+    onSuccess: (_data, body) => onDryingScheduled(body.ams_id),
     onError: (error: Error) => showToast(error.message || t('printers.drying.scheduleFailed'), 'error'),
   });
   const createDryingRuleMutation = useMutation({
     mutationFn: (body: DryingScheduleInput) => api.createDryingSchedule(body),
-    onSuccess: onDryingScheduled,
+    onSuccess: (_data, body) => onDryingScheduled(body.ams_id),
     onError: (error: Error) => showToast(error.message || t('printers.drying.scheduleFailed'), 'error'),
   });
 
+  // Each Stop a person sends, counted per unit: a restart still waiting for its
+  // unit to go idle sees one that came after it began and starts nothing.
+  const dryingStopsRef = useRef<Record<number, number>>({});
   const stopDryingMutation = useMutation({
     mutationFn: (amsId: number) => api.stopDrying(printer.id, amsId),
+    onMutate: (amsId) => {
+      dryingStopsRef.current[amsId] = (dryingStopsRef.current[amsId] ?? 0) + 1;
+    },
     onSuccess: (_data, amsId) => {
       showToast(t('printers.drying.toastStopSent'), 'success');
       // A stop cancels any pending start verdict for that unit.
@@ -3025,6 +3102,215 @@ const PrinterCard = memo(function PrinterCard({
     },
     onError: (error: Error) => showToast(error.message || t('printers.toast.failedToSendCommand'), 'error'),
   });
+
+  // "Restart with these settings" from the settings of a running cycle
+  // (upstream #3892). The firmware takes no new settings mid-cycle, so this
+  // stops the running one, waits for the AMS to report it over (not drying,
+  // cooling or stopping), then starts the new one. Until then the cycle keeps
+  // running: "Change" alone only opens the settings.
+  // Which AMS and view the popover shows now, for the restart's error: inline
+  // when the popover is still on that unit's settings, a toast otherwise (it
+  // was closed, or reopened on the running cycle's status).
+  const dryingPopoverAmsIdRef = useRef(dryingPopoverAmsId);
+  dryingPopoverAmsIdRef.current = dryingPopoverAmsId;
+  const dryingPopoverViewRef = useRef(dryingPopoverView);
+  dryingPopoverViewRef.current = dryingPopoverView;
+  const restartDryingMutation = useMutation({
+    mutationFn: async ({ amsId, temp, duration, filament, rotateTray }: { amsId: number; temp: number; duration: number; filament: string; rotateTray: boolean }) => {
+      const stopsBefore = dryingStopsRef.current[amsId] ?? 0;
+      const stoppedMeanwhile = () => (dryingStopsRef.current[amsId] ?? 0) !== stopsBefore;
+      await api.stopDrying(printer.id, amsId);
+      let idle = false;
+      for (let poll = 0; poll < DRYING_RESTART_POLLS && !stoppedMeanwhile(); poll++) {
+        const fresh = await queryClient.fetchQuery({
+          queryKey: ['printerStatus', printer.id],
+          queryFn: () => api.getPrinterStatus(printer.id),
+          staleTime: 0,
+        });
+        const unit = fresh?.ams?.find(a => a.id === amsId);
+        if (unit && unit.dry_time === 0 && !unit.dry_status) {
+          idle = true;
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, DRYING_RESTART_POLL_MS));
+      }
+      // Still drying, cooling or stopping after the wait: send nothing. The
+      // start endpoint would take it, and the old cycle's cooling would then
+      // read as the new one having started.
+      if (stoppedMeanwhile()) throw new DryingRestartCancelledError();
+      if (!idle) throw new DryingRestartNotIdleError(t('printers.drying.restartNotIdle'));
+      return api.startDrying(printer.id, amsId, temp, duration, filament, rotateTray);
+    },
+    onSuccess: (_data, { amsId }) => {
+      setDryingPopoverAmsId(current => (current === amsId ? null : current));
+      showToast(t('printers.drying.toastCommandSent'), 'success');
+      // The unit was idle when the start went out: no timer stands.
+      setDryStartWatch(prev => ({ ...prev, [amsId]: 0 }));
+      queryClient.invalidateQueries({ queryKey: ['printerStatus', printer.id] });
+    },
+    onError: (error: Error, { amsId }) => {
+      if (error instanceof DryingRestartCancelledError) {
+        // The Stop said its own word.
+      } else if (
+        error instanceof DryingRestartNotIdleError
+        && dryingPopoverAmsIdRef.current === amsId
+        && dryingPopoverViewRef.current === 'start'
+      ) {
+        setDryingRestartError(error.message);
+      } else {
+        showToast(error.message || t('printers.toast.failedToSendCommand'), 'error');
+      }
+      // The stop may have gone through before the start failed.
+      queryClient.invalidateQueries({ queryKey: ['printerStatus', printer.id] });
+    },
+  });
+
+  // The drying plan for the AMS whose popover is open (upstream #3892): the
+  // backend's temperature, time and limiting spool, the same plan auto-drying
+  // runs on. Keyed on what the plan reads from the unit and the printer, so a
+  // spool swapped in a dryer slot (or assigned from the popover), or filament
+  // fed through a hotend's bypass inlet (the slot's presence and the external
+  // inputs), fetches a new one.
+  const dryingPlanAms = dryingPopoverAmsId !== null ? amsData.find(a => a.id === dryingPopoverAmsId) : undefined;
+  const dryingPlanTrayKey = (tray: { tray_type?: string | null; tray_info_idx?: string | null; drying_temp?: number | null; drying_time?: number | null }) =>
+    `${tray.tray_type ?? ''}:${tray.tray_info_idx ?? ''}:${tray.drying_temp ?? ''}:${tray.drying_time ?? ''}`;
+  const dryingPlanKey = dryingPlanAms
+    ? [
+        (dryingPlanAms.dryer_slots ?? []).join(','),
+        ...dryingPlanAms.tray.map(tray => `${tray.id}:${dryingPlanTrayKey(tray)}:${tray.exists ?? ''}:${tray.state ?? ''}`),
+        ...(status?.vt_tray ?? []).map(vt => `vt${vt.id}:${dryingPlanTrayKey(vt)}`),
+        status?.state ?? '',
+      ].join('|')
+    : '';
+  const dryingPlanQuery = useQuery({
+    queryKey: ['drying-plan', printer.id, dryingPopoverAmsId, dryingPlanKey],
+    queryFn: () => api.getDryingPlan(printer.id, dryingPopoverAmsId as number),
+    enabled: dryingPopoverAmsId !== null && dryingPopoverView === 'start',
+    // Fetched again on every open (the presets table can change too); Start
+    // waits for it, so a cycle never starts from an earlier answer.
+    retry: false,
+    staleTime: 0,
+  });
+  const dryingPlan = dryingPlanQuery.data && dryingPlanQuery.data.ams_id === dryingPopoverAmsId ? dryingPlanQuery.data : undefined;
+  // Prefill the controls from the plan when the popover opens and whenever the
+  // plan's answer changes, until the user changes one of them in this open.
+  // The temperature is the inlet-safe one, as auto-drying uses: Studio's
+  // recommendation above it needs a filament end pulled out of the AMS inlet
+  // first, which the popover offers as an opt-in.
+  useEffect(() => {
+    if (!dryingPlan) return;
+    const edited = dryingUserEditedRef.current;
+    const temp = dryingPlan.inlet_safe_temp ?? dryingPlan.temp;
+    if (temp != null && !edited.has('temp')) setDryingTemp(clampDryingTemp(temp));
+    if (dryingPlan.hours != null && !edited.has('hours')) setDryingDuration(Math.min(DRYING_MAX_HOURS, Math.max(1, Math.round(dryingPlan.hours))));
+    // The material the start command names, as auto-drying would name it: the
+    // presets table's key, or the material itself when the table has no row
+    // for it (the select then offers it too).
+    if (dryingPlan.filament && !edited.has('filament')) setDryingFilament(dryingPlan.filament);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refill only on a new open or a changed answer, not on every edit
+  }, [dryingOpenSeq, dryingPlan?.ams_id, dryingPlan?.temp, dryingPlan?.inlet_safe_temp, dryingPlan?.hours, dryingPlan?.filament]);
+
+  // While a restart of the popover's unit runs, Back and Escape do nothing: the
+  // settings stay up until it ends. A Stop sent meanwhile (the card, a reopened
+  // status view) cancels the restart's start.
+  const dryingRestartRunning = restartDryingMutation.isPending && restartDryingMutation.variables?.amsId === dryingPopoverAmsId;
+  // The settings of a running cycle, opened with "Change" from its status
+  // view. It stays that view while its restart runs and after one that found
+  // the AMS not done stopping, though the stopped cycle is gone by then. A
+  // parked timer is no running cycle: Now replaces it as before.
+  const dryingInChangeView = dryingPopoverView === 'start' && !!dryingPlanAms
+    && (isDryingRunning(dryingPlanAms) || dryingRestartRunning || !!dryingRestartError);
+  const backToDryingStatus = (byKeyboard: boolean) => {
+    dryingKeyboardFocusRef.current = byKeyboard;
+    setDryingPopoverView('status');
+    setDryingStopArmed(false);
+    setDryingRestartError(null);
+  };
+
+  // Escape closes the popover (not while the assign dialog opened from it is
+  // up); from the settings of a running cycle it goes back to its status first.
+  useEffect(() => {
+    if (dryingPopoverAmsId === null || assignSpoolModal || dryingRestartRunning) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (dryingInChangeView) {
+        backToDryingStatus(true);
+      } else {
+        setDryingPopoverAmsId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dryingPopoverAmsId, assignSpoolModal, dryingInChangeView, dryingRestartRunning]);
+
+  // A cycle that starts while the start form is open (at the printer, from a
+  // schedule, from another tab) turns that form into a running cycle's
+  // settings: show the running cycle instead.
+  const dryingPopoverCycleRunning = !!dryingPlanAms && isDryingRunning(dryingPlanAms);
+  const dryingPrevCycleRunningRef = useRef(dryingPopoverCycleRunning);
+  useEffect(() => {
+    const was = dryingPrevCycleRunningRef.current;
+    dryingPrevCycleRunningRef.current = dryingPopoverCycleRunning;
+    if (was || !dryingPopoverCycleRunning || dryingPopoverView !== 'start' || dryingRestartRunning) return;
+    setDryingMode('now');
+    setDryingPopoverView('status');
+    setDryingStopArmed(false);
+    setDryingRestartError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only on the change from not running to running
+  }, [dryingPopoverCycleRunning]);
+
+  // The status view is for a running cycle: close it once the cycle is over
+  // (it finished, or was stopped at the printer or from the card's bar).
+  useEffect(() => {
+    if (dryingPopoverView !== 'status' || dryingPopoverAmsId === null || stopDryingMutation.isPending) return;
+    const unit = amsData.find(a => a.id === dryingPopoverAmsId);
+    if (unit && !isDryingRunning(unit)) setDryingPopoverAmsId(null);
+  }, [dryingPopoverView, dryingPopoverAmsId, amsData, stopDryingMutation.isPending]);
+
+  // "Change" on a running cycle opens the settings for a new one and leaves the
+  // cycle running: only "Restart with these settings" (Now) stops it, and the
+  // other start modes schedule the next cycle; closing the popover keeps it
+  // going.
+  const changeDryingCycle = (byKeyboard: boolean) => {
+    dryingKeyboardFocusRef.current = byKeyboard;
+    setDryingPopoverView('start');
+    setDryingMode('now');
+    setDryingStopArmed(false);
+    setDryingRestartError(null);
+    dryingUserEditedRef.current.clear();
+    setDryingOpenSeq(seq => seq + 1);
+  };
+
+  // Keyboard focus: into the popover when it opens or switches view. From the
+  // keyboard, its first field (the temperature, or Change in the status view;
+  // else the first control that is not the close button); from a pointer, the
+  // popover itself, so Tab starts there with no ring on show. Back to the
+  // flame button when it closes.
+  const dryingPopoverShown = dryingPopoverAmsId !== null && dryingPopoverPos !== null && !assignSpoolModal;
+  useEffect(() => {
+    if (!dryingPopoverShown) return;
+    if (!dryingKeyboardFocusRef.current) {
+      dryingPopoverRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const initial = dryingPopoverRef.current?.querySelector<HTMLElement>('[data-drying-initial]:not(:disabled)');
+    if (initial) {
+      initial.focus({ preventScroll: true });
+      return;
+    }
+    const controls = dryingPopoverRef.current?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
+    );
+    const list = controls ? Array.from(controls) : [];
+    (list.find(el => !el.hasAttribute('data-drying-close')) ?? list[0])?.focus({ preventScroll: true });
+  }, [dryingPopoverShown, dryingPopoverView, dryingOpenSeq]);
+  useEffect(() => {
+    if (dryingPopoverAmsId === null) return;
+    const anchor = dryingTriggerRef.current;
+    return () => {
+      if (anchor?.isConnected) anchor.focus({ preventScroll: true });
+    };
+  }, [dryingPopoverAmsId]);
 
   // Resolve a pending drying watch off the live AMS state: silently when the unit
   // really started, with a warning when it reports Error (#2533).
@@ -3743,6 +4029,94 @@ const PrinterCard = memo(function PrinterCard({
       </div>
     </>
   ) : null;
+
+  // The drying popover's slot rows (upstream #3892): the slots the unit's dryer
+  // heats (a rack AMS's dryer slots, every slot of an AMS 2 Pro or AMS HT),
+  // each with the spool assigned to it and that spool's last drying. With
+  // `assignable`, a row opens the same assign dialog as the slot on the card.
+  const buildDryerTiles = (ams: AMSUnit, plan: DryingPlan | undefined, assignable: boolean): DryerTile[] => {
+    const isHt = isAmsHtUnit(ams.id);
+    const rack = isZmulti(ams.ams_type);
+    const slots = isHt
+      ? [ams.tray[0]?.id ?? 0]
+      : rack
+        ? (ams.dryer_slots ?? [])
+        : [0, 1, 2, 3];
+    // Inventory is offered as on the card's blank slots: not while the mode is
+    // unknown, Spoolman is unreachable or its spools are still loading.
+    const inventoryReady = !(inventoryModeUnknown || spoolmanUnreachable || (spoolmanEnabled && spoolmanLoading));
+    return [...slots].sort((a, b) => a - b).map((slot) => {
+      const slotTray = isHt ? ams.tray[0] : trayForSlot(ams.tray, slot);
+      // Filament fed through the hotend's bypass inlet: the slot reports empty
+      // and the filament is on the hotend's external input. The drying plan
+      // dries it as this slot's spool, so the row shows it, and acts on the
+      // input.
+      const bypassTray = rack && getEmptySlotKind(slotTray) === 'physical' ? rackExternalForSlot(status?.vt_tray, slot) : undefined;
+      const tray = bypassTray ?? slotTray;
+      const assignAmsId = bypassTray ? EXTERNAL_AMS_ID : ams.id;
+      const assignTrayId = bypassTray ? externalSlotIndex(bypassTray.id) : slot;
+      const material = tray?.tray_type || null;
+      // The slot's assigned spool, found as the card finds it.
+      const spoolmanAssignment = spoolmanEnabled
+        ? spoolmanSlotAssignments?.find(a => a.printer_id === printer.id && a.ams_id === assignAmsId && a.tray_id === assignTrayId)
+        : undefined;
+      const inventoryAssignment = spoolmanEnabled ? undefined : onGetAssignment?.(printer.id, assignAmsId, assignTrayId);
+      const assigned = !!(spoolmanAssignment ?? inventoryAssignment);
+      const spool = spoolmanEnabled
+        ? (spoolmanAssignment ? spoolmanSpools?.find(s => s.id === spoolmanAssignment.spoolman_spool_id) : undefined)
+        : inventoryAssignment?.spool ?? undefined;
+      // A spool put in without feeding its filament: the printer reports the
+      // slot blank, the inventory says which spool is there, and the drying
+      // plan counts it.
+      const notLoaded = !material && !!spool?.material;
+      const colorName = material && tray?.tray_color ? getColorName(tray.tray_color, tray.tray_sub_brands, tray.tray_info_idx) : null;
+      const spoolColorName = spool && !spool.color_name_is_synthesized ? spool.color_name ?? null : null;
+      const planRow = plan?.trays.find(row => row.slot === slot);
+      const label = spool && (material || notLoaded)
+        ? [spool.material, spool.subtype, spoolColorName].filter(Boolean).join(' ')
+        : [tray?.tray_sub_brands || planRow?.name || material, colorName].filter(Boolean).join(' ');
+      const cloudInfo = tray?.tray_info_idx ? filamentInfo?.[tray.tray_info_idx] : null;
+      const profile = material
+        ? spool?.slicer_filament_name || cloudInfo?.name || tray?.tray_sub_brands || material
+        : '';
+      const location = bypassTray
+        ? externalLabel(bypassTray.id)
+        : isHt
+          ? getAmsLabel(ams.id, ams.tray.length)
+          : t('configureAmsSlot.slotLabel', { ams: getAmsLabel(ams.id, ams.tray.length), slot: slot + 1 });
+      // Assign where the card's slot offers it: on a loaded slot only while no
+      // spool is assigned and the spool has no RFID tag (whose tag decides
+      // which spool it is); on a blank slot only while it holds no assigned
+      // spool. Elsewhere the card offers Replace / Unassign instead.
+      const canAssign = assignable && inventoryReady && hasPermission('inventory:update')
+        && (material ? !assigned && !isBambuLabSpool(tray) : !spool);
+      return {
+        slot,
+        material: notLoaded ? spool!.material : material,
+        colorHex: material ? tray?.tray_color || null : notLoaded ? spool!.rgba || null : null,
+        colorName: notLoaded ? spoolColorName : colorName,
+        label: label || material || '',
+        emptyKind: material || notLoaded ? null : getEmptySlotKind(tray),
+        notLoaded,
+        bypass: !!bypassTray,
+        lastDried: spool?.last_dried_at
+          ? { at: spool.last_dried_at, temp: spool.last_dried_temp ?? null, hours: spool.last_dried_hours ?? null }
+          : null,
+        // The temperature this spool alone would get; undefined without a plan.
+        planTemp: plan && plan.temp != null ? planRow?.temp ?? null : undefined,
+        onAssign: canAssign
+          ? () => setAssignSpoolModal({
+              printerId: printer.id,
+              amsId: assignAmsId,
+              trayId: assignTrayId,
+              trayInfo: material
+                ? { type: material, material, profile, color: tray?.tray_color || '', location }
+                : { type: '', profile: '', color: '', location },
+            })
+          : undefined,
+      };
+    });
+  };
 
   return (
     <Card
@@ -5557,7 +5931,9 @@ const PrinterCard = memo(function PrinterCard({
                                         if (dryingPopoverAmsId === ams.id) {
                                           setDryingPopoverAmsId(null);
                                         } else {
-                                          openDryingPopover(ams, e.currentTarget as HTMLElement);
+                                          // While drying it opens the running cycle (upstream #3892);
+                                          // a click from Enter or Space has no pointer press.
+                                          openDryingPopover(ams, e.currentTarget as HTMLElement, isDryingRunning(ams) ? 'status' : 'start', e.detail === 0);
                                         }
                                       }}
                                       className={`flex items-center gap-0.5 px-1 py-0.5 rounded text-[length:var(--pc-t9,9px)] transition-colors ${
@@ -5756,7 +6132,7 @@ const PrinterCard = memo(function PrinterCard({
 
                                 // The spool held for this slot while the printer reports it blank.
                                 const blankSpool = isEmpty
-                                  ? blankSlotSpool(ams.id, slotIdx, t('configureAmsSlot.slotLabel', { ams: getAmsLabel(ams.id, ams.tray.length), slot: slotIdx + 1 }), emptyKind === 'reset')
+                                  ? blankSlotSpool(ams.id, slotIdx, t('configureAmsSlot.slotLabel', { ams: getAmsLabel(ams.id, ams.tray.length), slot: slotIdx + 1 }), emptyKind === 'reset', emptyKind === 'physical' && isDryerSlot(ams, slotIdx))
                                   : {};
 
                                 // Slot visual content (goes inside hover card)
@@ -6158,7 +6534,7 @@ const PrinterCard = memo(function PrinterCard({
 
                         // Slot visual content (goes inside hover card)
                         const blankSpool = isEmpty
-                          ? blankSlotSpool(ams.id, htSlotId, getAmsLabel(ams.id, ams.tray.length), emptyKind === 'reset')
+                          ? blankSlotSpool(ams.id, htSlotId, getAmsLabel(ams.id, ams.tray.length), emptyKind === 'reset', emptyKind === 'physical' && isDryerSlot(ams, htSlotId))
                           : {};
                         const slotVisual = (
                           <div
@@ -6258,7 +6634,7 @@ const PrinterCard = memo(function PrinterCard({
                                       if (dryingPopoverAmsId === ams.id) {
                                         setDryingPopoverAmsId(null);
                                       } else {
-                                        openDryingPopover(ams, e.currentTarget as HTMLElement);
+                                        openDryingPopover(ams, e.currentTarget as HTMLElement, isDryingRunning(ams) ? 'status' : 'start', e.detail === 0);
                                       }
                                     }}
                                     className={`flex items-center gap-0.5 px-1 py-0.5 rounded text-[length:var(--pc-t9,9px)] transition-colors ${
@@ -7995,7 +8371,11 @@ const PrinterCard = memo(function PrinterCard({
       {assignSpoolModal && (
         <AssignSpoolModal
           isOpen={!!assignSpoolModal}
-          onClose={() => setAssignSpoolModal(null)}
+          onClose={() => {
+            setAssignSpoolModal(null);
+            // Opened from the drying popover, which shows again with the new spool.
+            queryClient.invalidateQueries({ queryKey: ['drying-plan', printer.id] });
+          }}
           printerId={assignSpoolModal.printerId}
           amsId={assignSpoolModal.amsId}
           trayId={assignSpoolModal.trayId}
@@ -8065,37 +8445,58 @@ const PrinterCard = memo(function PrinterCard({
         />
       )}
 
-      {/* AMS Drying Popover - fixed position to avoid overflow/z-index issues */}
-      {dryingPopoverAmsId !== null && dryingPopoverPos && (() => {
+      {/* AMS Drying Popover - portalled, placed in document coordinates. Hidden,
+          not closed, while the assign dialog opened from one of its slot rows
+          is up; it shows again with the new spool afterwards (upstream #3892). */}
+      {dryingPopoverAmsId !== null && dryingPopoverPos && !assignSpoolModal && (() => {
         const maxTemp = dryingPopoverCeiling;
-        const sliderMin = 35;
-        const sliderMax = maxTemp + 10;
         // Firmware locks the whole AMS (and rejects rotate with dry_sf_reason=[3])
         // when any tray in it is threaded/loaded (state 11). Disable the rotate
         // option in that case so we don't send a command the printer will refuse.
         const targetAms = amsData.find(a => a.id === dryingPopoverAmsId);
         const anyTrayLoaded = amsHasLoadedTray(targetAms, status?.tray_now, status?.extruder_slots);
+        const showStatus = dryingPopoverView === 'status' && !!targetAms;
+        const cycleRunning = !!targetAms && isDryingRunning(targetAms);
+        const dryerTiles = targetAms ? buildDryerTiles(targetAms, dryingPlan, !showStatus) : [];
+        const popoverAmsLabel = targetAms ? (amsLabels?.[targetAms.id] || getAmsLabel(targetAms.id, targetAms.tray.length)) : '';
+        // Start waits for the plan's answer for this open, never an earlier one.
+        const planLoading = dryingPlanQuery.isFetching;
+        const planFailed = !dryingPlan && dryingPlanQuery.isError;
+        // A rack AMS dries in a zone of its own: the status reads the zone.
+        const rackDryer = !!targetAms && isZmulti(targetAms.ams_type);
+        // The settings of a running cycle ("Change"): Now restarts it with them.
+        const restarting = !showStatus && dryingInChangeView;
+        const startPending = startDryingMutation.isPending || restartDryingMutation.isPending;
         // Why "Now" cannot run on this unit right now; the other modes wait for it.
+        // A running cycle is no reason in its own settings: Now restarts it.
         const nowBlocked = !targetAms
           ? null
-          : isDryingRunning(targetAms)
+          : isDryingRunning(targetAms) && !restarting
             ? t('printers.drying.dryingNow')
             : targetAms.dry_sf_reason?.length
               ? t(dryingBlockedKey(targetAms.dry_sf_reason))
               : null;
+        const closePopover = () => setDryingPopoverAmsId(null);
+        const fieldId = (name: string) => `drying-${printer.id}-${name}`;
+        // The secondary buttons beside a wide one (Change | Stop, Back | Restart).
+        const sideButton = `shrink-0 px-3 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary hover:bg-bambu-dark-tertiary text-white text-xs font-medium rounded-lg transition-colors disabled:opacity-50 ${DRYING_TOUCH_HEIGHT} ${DRYING_FOCUS_RING}`;
         // Portalled into body: the coordinates are document-relative, outside
         // the card's content-visibility clipping. Inside the card, the popover
         // opened off its edge and was invisible.
         return createPortal(
           <>
             {/* not-a-modal: popover */}
-            <div className="fixed inset-0 z-[48]" onClick={() => setDryingPopoverAmsId(null)} />
+            <div className="fixed inset-0 z-[48]" onClick={closePopover} />
             {/* Popover — below the modal layer (z = 50 + stack position): it lives
                 inside #root, which the modal stack marks inert, so anything of
                 ours painting over a dialog would be visible but dead. */}
             <div
+              ref={dryingPopoverRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-label={`${cycleRunning ? t('printers.drying.active') : t('printers.drying.start')}${popoverAmsLabel ? ` · ${popoverAmsLabel}` : ''}`}
               data-testid="ams-drying-popover"
-              className="absolute z-[49] flex flex-col w-[240px] bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-xl shadow-2xl overflow-hidden"
+              className="absolute z-[49] flex flex-col w-[280px] outline-none bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-xl shadow-2xl overflow-hidden"
               style={{
                 top: dryingPopoverPos.top,
                 left: dryingPopoverPos.left,
@@ -8111,22 +8512,147 @@ const PrinterCard = memo(function PrinterCard({
               }}
               onClick={e => e.stopPropagation()}
             >
-              {/* Header */}
-              <div className="shrink-0 flex items-center gap-2 px-3 py-2.5 border-b border-bambu-dark-tertiary">
-                <Flame className="w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)] text-amber-600 dark:text-amber-400" />
-                <span className="text-xs text-white font-medium">
-                  {dryingMode === 'now' ? t('printers.drying.start') : t('printers.drying.scheduleTitle')}
+              {/* Header: what it is, which unit, and a close button. */}
+              <div className="shrink-0 flex items-center gap-2 pl-3 pr-1.5 py-1.5 border-b border-bambu-dark-tertiary">
+                <Flame className="shrink-0 w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)] text-amber-600 dark:text-amber-400" aria-hidden />
+                <span className="min-w-0 truncate text-xs text-white font-medium">
+                  {cycleRunning
+                    ? t('printers.drying.active')
+                    : dryingMode === 'now' ? t('printers.drying.start') : t('printers.drying.scheduleTitle')}
                 </span>
+                {popoverAmsLabel && (
+                  <span className="shrink-0 text-[length:var(--pc-t11,11px)] text-bambu-gray">{popoverAmsLabel}</span>
+                )}
+                <button
+                  type="button"
+                  onClick={closePopover}
+                  aria-label={t('common.close')}
+                  data-hint={t('common.close')}
+                  data-drying-close
+                  data-testid="drying-popover-close"
+                  className={`ml-auto shrink-0 p-1.5 rounded-md text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-colors ${DRYING_FOCUS_RING}`}
+                >
+                  <X className="w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)]" aria-hidden />
+                </button>
               </div>
+              {showStatus && targetAms ? (
+                <>
+                  <div className="px-3 py-2.5 overflow-y-auto min-h-0">
+                    <DryingStatusView
+                      minutesLeft={targetAms.dry_time}
+                      stalled={!!targetAms.dry_countdown_stalled}
+                      targetTemp={targetAms.dry_target_temp}
+                      totalHours={targetAms.dry_duration_hours ?? null}
+                      filament={targetAms.dry_filament}
+                      currentTemp={rackDryer ? targetAms.dryer_temp ?? null : targetAms.temp}
+                      humidity={rackDryer ? targetAms.dryer_humidity ?? null : targetAms.humidity}
+                      tiles={dryerTiles}
+                    />
+                  </div>
+                  {!status?.drying_screen_only && (
+                    <div className="shrink-0 flex gap-2 px-3 pt-2.5 pb-3">
+                      <button
+                        type="button"
+                        onClick={e => changeDryingCycle(e.detail === 0)}
+                        disabled={stopDryingMutation.isPending}
+                        data-testid="drying-status-change"
+                        data-drying-initial
+                        className={sideButton}
+                      >
+                        {t('printers.drying.change')}
+                      </button>
+                      {/* Two clicks: the first turns it into "Confirm stop" for a
+                          few seconds (the line under it runs out with them), the
+                          second stops the cycle. */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!dryingStopArmed) {
+                            setDryingStopArmed(true);
+                            return;
+                          }
+                          setDryingStopArmed(false);
+                          const amsId = targetAms.id;
+                          stopDryingMutation.mutate(amsId, {
+                            onSuccess: () => setDryingPopoverAmsId(current => (current === amsId ? null : current)),
+                          });
+                        }}
+                        disabled={stopDryingMutation.isPending}
+                        data-testid="drying-status-stop"
+                        data-armed={dryingStopArmed || undefined}
+                        className={`relative overflow-hidden flex-1 min-w-0 px-2 py-1.5 border text-xs font-medium rounded-lg truncate transition-colors disabled:opacity-50 ${DRYING_TOUCH_HEIGHT} ${DRYING_FOCUS_RING} ${
+                          dryingStopArmed
+                            ? 'bg-red-500 border-red-500 hover:bg-red-600 text-white'
+                            : 'bg-red-500/15 border-red-500/50 hover:bg-red-500/25 text-red-600 dark:text-red-300'
+                        }`}
+                      >
+                        {stopDryingMutation.isPending
+                          ? t('printers.drying.stoppingDrying')
+                          : dryingStopArmed ? t('printers.drying.confirmStop') : t('printers.drying.stop')}
+                        {dryingStopArmed && (
+                          <span
+                            aria-hidden
+                            className="absolute left-0 bottom-0 h-0.5 w-full bg-white/70 origin-left animate-drying-stop-countdown motion-reduce:hidden"
+                            style={{ animationDuration: `${DRYING_STOP_CONFIRM_MS}ms` }}
+                          />
+                        )}
+                      </button>
+                      {/* The label change, said aloud. */}
+                      <span className="sr-only" aria-live="polite" data-testid="drying-status-stop-live">
+                        {dryingStopArmed ? t('printers.drying.confirmStop') : ''}
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (<>
               {/* Body */}
               <div className="px-3 py-2.5 space-y-2.5 overflow-y-auto min-h-0">
+                {/* The dryer's slots with their spools and last drying; each
+                    row's hint says whether it opens the assign dialog. The
+                    header's value is what Start will run. */}
+                <div>
+                  <DryerSlotsHeader settings={{ temp: dryingTemp, hours: dryingDuration }} />
+                  <DryerSlotTiles tiles={dryerTiles} runTemp={dryingTemp} flagOver />
+                  {/* The caption and warnings belong to the rows above. */}
+                  {dryingPlan && (
+                    <div className="mt-1 empty:hidden">
+                      <DryingPlanSummary
+                        plan={dryingPlan}
+                        tiles={dryerTiles}
+                        currentTemp={dryingTemp}
+                        onUseTemp={temp => editDryingTemp(clampDryingTemp(temp))}
+                      />
+                    </div>
+                  )}
+                </div>
+                {planLoading && (
+                  <p className="flex items-center gap-1.5 text-[length:var(--pc-t10,10px)] text-bambu-gray" data-testid="drying-plan-loading">
+                    <Loader2 className="w-3 h-3 animate-spin" aria-hidden />
+                    {t('printers.drying.planLoading')}
+                  </p>
+                )}
+                {planFailed && (
+                  <p className="text-[length:var(--pc-t10,10px)] text-amber-600 dark:text-amber-300" data-testid="drying-plan-failed">
+                    {t('printers.drying.planFailed')}
+                  </p>
+                )}
+                {dryingRestartError && (
+                  <p role="alert" className="text-[length:var(--pc-t10,10px)] text-red-600 dark:text-red-300" data-testid="drying-restart-error">
+                    {dryingRestartError}
+                  </p>
+                )}
                 {/* Filament type select */}
                 <div>
-                  <label className="text-[length:var(--pc-t10,10px)] text-bambu-gray mb-1 block">{t('printers.filaments')}</label>
+                  <label htmlFor={fieldId('filament')} className="text-[length:var(--pc-t10,10px)] text-bambu-gray mb-1 block">{t('printers.drying.filament')}</label>
                   <select
+                    id={fieldId('filament')}
                     value={dryingFilament}
                     onChange={e => {
                       const fil = e.target.value;
+                      // Picking a filament also sets its preset's temperature and time.
+                      dryingUserEditedRef.current.add('filament');
+                      dryingUserEditedRef.current.add('temp');
+                      dryingUserEditedRef.current.add('hours');
                       setDryingFilament(fil);
                       const preset = dryingPresets[fil];
                       if (preset) {
@@ -8135,24 +8661,30 @@ const PrinterCard = memo(function PrinterCard({
                         setDryingDuration(dryingPopoverModuleType === 'n3s' ? preset.n3s_hours : preset.n3f_hours);
                       }
                     }}
-                    className="w-full px-2 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-xs focus:outline-none focus:border-amber-500/50"
+                    className={`w-full px-2 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-xs focus:border-amber-500/50 ${DRYING_FOCUS_RING}`}
                   >
-                    {Object.keys(dryingPresets).map(fil => (
+                    {[
+                      ...Object.keys(dryingPresets),
+                      // The plan's filament when the presets table has no row for it.
+                      ...(dryingPresets[dryingFilament] ? [] : [dryingFilament]),
+                    ].map(fil => (
                       <option key={fil} value={fil}>{fil}</option>
                     ))}
                   </select>
                 </div>
-                {/* Temperature */}
+                {/* Temperature: the slider spans exactly the dryer's range. */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-[length:var(--pc-t10,10px)] text-bambu-gray">{t('printers.drying.temperature')}</label>
+                    <label htmlFor={fieldId('temp')} className="text-[length:var(--pc-t10,10px)] text-bambu-gray">{t('printers.drying.temperature')}</label>
                     <div className="flex items-center gap-1">
                       <NumberInput
-                        min={45}
+                        id={fieldId('temp')}
+                        min={DRYING_MIN_TEMP}
                         max={maxTemp}
                         value={dryingTemp}
-                        onChange={(v) => setDryingTemp(v)}
-                        fallback={45}
+                        onChange={editDryingTemp}
+                        fallback={DRYING_MIN_TEMP}
+                        data-drying-initial
                         className="w-12 px-1 py-0.5 bg-bambu-dark border border-bambu-dark-tertiary rounded text-white text-[length:var(--pc-t11,11px)] text-center focus:outline-none focus:border-amber-500/50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                       <span className="text-[length:var(--pc-t10,10px)] text-bambu-gray">°C</span>
@@ -8160,27 +8692,30 @@ const PrinterCard = memo(function PrinterCard({
                   </div>
                   <input
                     type="range"
-                    min={sliderMin}
-                    max={sliderMax}
+                    min={DRYING_MIN_TEMP}
+                    max={maxTemp}
                     value={dryingTemp}
-                    onChange={e => setDryingTemp(Math.min(maxTemp, Math.max(45, Number(e.target.value))))}
-                    className="w-full h-1 accent-amber-500 cursor-pointer"
+                    onChange={e => editDryingTemp(Number(e.target.value))}
+                    aria-label={t('printers.drying.temperature')}
+                    aria-valuetext={`${dryingTemp}°C`}
+                    className={`w-full h-1 accent-amber-500 cursor-pointer rounded-full ${DRYING_FOCUS_RING}`}
                   />
                   <div className="flex justify-between text-[length:var(--pc-t9,9px)] text-bambu-gray/50 mt-0.5">
-                    <span>45°C</span>
+                    <span>{DRYING_MIN_TEMP}°C</span>
                     <span>{maxTemp}°C</span>
                   </div>
                 </div>
                 {/* Duration */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-[length:var(--pc-t10,10px)] text-bambu-gray">{t('printers.drying.duration')}</label>
+                    <label htmlFor={fieldId('hours')} className="text-[length:var(--pc-t10,10px)] text-bambu-gray">{t('printers.drying.duration')}</label>
                     <div className="flex items-center gap-1">
                       <NumberInput
+                        id={fieldId('hours')}
                         min={1}
-                        max={72}
+                        max={DRYING_MAX_HOURS}
                         value={dryingDuration}
-                        onChange={(v) => setDryingDuration(v)}
+                        onChange={editDryingDuration}
                         fallback={1}
                         className="w-10 px-1 py-0.5 bg-bambu-dark border border-bambu-dark-tertiary rounded text-white text-[length:var(--pc-t11,11px)] text-center focus:outline-none focus:border-amber-500/50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
@@ -8190,14 +8725,16 @@ const PrinterCard = memo(function PrinterCard({
                   <input
                     type="range"
                     min={1}
-                    max={72}
+                    max={DRYING_MAX_HOURS}
                     value={dryingDuration}
-                    onChange={e => setDryingDuration(Number(e.target.value))}
-                    className="w-full h-1 accent-amber-500 cursor-pointer"
+                    onChange={e => editDryingDuration(Number(e.target.value))}
+                    aria-label={t('printers.drying.duration')}
+                    aria-valuetext={`${dryingDuration}h`}
+                    className={`w-full h-1 accent-amber-500 cursor-pointer rounded-full ${DRYING_FOCUS_RING}`}
                   />
                   <div className="flex justify-between text-[length:var(--pc-t9,9px)] text-bambu-gray/50 mt-0.5">
                     <span>1h</span>
-                    <span>72h</span>
+                    <span>{DRYING_MAX_HOURS}h</span>
                   </div>
                 </div>
                 {/* When — now, or a scheduled run / rule the backend starts later */}
@@ -8299,29 +8836,55 @@ const PrinterCard = memo(function PrinterCard({
                     );
                   })()}
                 </div>
-                {/* Rotate tray — unavailable while a tray in this AMS is loaded */}
-                <label
-                  className={`flex items-center gap-2 ${anyTrayLoaded ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
-                  data-hint={anyTrayLoaded ? t('printers.drying.rotateDisabledLoaded') : undefined}
-                >
-                  <input
-                    type="checkbox"
-                    checked={dryingRotateTray && !anyTrayLoaded}
-                    disabled={anyTrayLoaded}
-                    onChange={e => setDryingRotateTray(e.target.checked)}
-                    className="w-[var(--pc-i35,0.875rem)] h-[var(--pc-i35,0.875rem)] accent-amber-500 rounded cursor-pointer disabled:cursor-not-allowed"
-                  />
-                  <span className="text-[length:var(--pc-t11,11px)] text-bambu-gray">{t('printers.drying.rotateTray')}</span>
-                </label>
+                {/* Rotate tray — unavailable while a tray in this AMS is loaded;
+                    why is said under the switch, where it is read out with it. */}
+                <div>
+                  <div className={`flex items-center justify-between gap-2 ${DRYING_TOUCH_HEIGHT}`}>
+                    <label htmlFor={fieldId('rotate')} className={`text-[length:var(--pc-t11,11px)] text-bambu-gray ${anyTrayLoaded ? 'opacity-50' : 'cursor-pointer'}`}>
+                      {t('printers.drying.rotateTray')}
+                    </label>
+                    <Toggle
+                      id={fieldId('rotate')}
+                      checked={dryingRotateTray && !anyTrayLoaded}
+                      onChange={setDryingRotateTray}
+                      disabled={anyTrayLoaded}
+                      describedBy={anyTrayLoaded ? fieldId('rotate-reason') : undefined}
+                    />
+                  </div>
+                  {anyTrayLoaded && (
+                    <p id={fieldId('rotate-reason')} className="mt-1 text-[length:var(--pc-t10,10px)] text-bambu-gray" data-testid="drying-rotate-reason">
+                      {t('printers.drying.rotateDisabledLoaded')}
+                    </p>
+                  )}
+                </div>
               </div>
-              {/* Footer */}
-              <div className="shrink-0 px-3 pt-2.5 pb-3">
+              {/* Footer; a running cycle's settings get Back to its status, laid
+                  out as its Change | Stop. */}
+              <div className="shrink-0 flex gap-2 px-3 pt-2.5 pb-3">
+                {restarting && (
+                  <button
+                    type="button"
+                    onClick={e => backToDryingStatus(e.detail === 0)}
+                    disabled={dryingRestartRunning}
+                    data-testid="drying-change-back"
+                    className={sideButton}
+                  >
+                    {t('common.back')}
+                  </button>
+                )}
                 <button
+                  type="button"
                   onClick={() => {
                     if (dryingPopoverAmsId === null) return;
                     const rotateTray = dryingRotateTray && !anyTrayLoaded;
                     if (dryingMode === 'now') {
-                      startDryingMutation.mutate({ amsId: dryingPopoverAmsId, temp: dryingTemp, duration: dryingDuration, filament: dryingFilament, rotateTray, standing: targetAms?.dry_time ?? 0 });
+                      const params = { amsId: dryingPopoverAmsId, temp: dryingTemp, duration: dryingDuration, filament: dryingFilament, rotateTray };
+                      if (restarting) {
+                        setDryingRestartError(null);
+                        restartDryingMutation.mutate(params);
+                      } else {
+                        startDryingMutation.mutate({ ...params, standing: targetAms?.dry_time ?? 0 });
+                      }
                       return;
                     }
                     const target = {
@@ -8348,7 +8911,8 @@ const PrinterCard = memo(function PrinterCard({
                     });
                   }}
                   disabled={
-                    startDryingMutation.isPending
+                    planLoading
+                    || startPending
                     || scheduleDryingMutation.isPending
                     || createDryingRuleMutation.isPending
                     || (dryingMode === 'now' && !!nowBlocked)
@@ -8357,15 +8921,18 @@ const PrinterCard = memo(function PrinterCard({
                     || (dryingMode === 'repeat' && (!dryingRepeatTime || dryingWeekdays === 0))
                   }
                   data-testid="drying-start-confirm"
-                  className="w-full py-1.5 bg-amber-500 hover:bg-amber-400 text-white text-xs font-medium rounded-lg transition-colors disabled:opacity-50"
+                  className={`flex-1 min-w-0 px-2 py-1.5 truncate bg-amber-500 hover:bg-amber-400 text-white text-xs font-medium rounded-lg transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${DRYING_TOUCH_HEIGHT}`}
                 >
                   {dryingMode === 'now'
-                    ? (startDryingMutation.isPending ? t('printers.drying.startingDrying') : t('printers.drying.start'))
+                    ? (startPending
+                        ? t('printers.drying.startingDrying')
+                        : restarting ? t('printers.drying.restartWithSettings') : t('printers.drying.start'))
                     : dryingMode === 'repeat'
                       ? t('printers.drying.createSchedule')
                       : t('printers.drying.schedule')}
                 </button>
               </div>
+              </>)}
             </div>
           </>,
           document.body,

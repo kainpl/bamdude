@@ -123,6 +123,10 @@ export const handlers = [
   http.get('/api/v1/scheduled-dryings', () => HttpResponse.json([])),
   http.get('/api/v1/firmware/batch', () => HttpResponse.json([])),
   http.get('/api/v1/drying-schedules', () => HttpResponse.json({ server_timezone: 'UTC', schedules: [] })),
+  // The drying popover's plan (upstream #3892): answered at once so a popover
+  // test that does not stub it falls back to the material preset without a
+  // network wait.
+  http.get('/api/v1/printers/:id/ams/:amsId/drying-plan', () => HttpResponse.json({ detail: 'Not stubbed' }, { status: 404 })),
   // Default successful routing fixture. Behaviour tests override this endpoint
   // with explicit backend verdicts; the mock does not implement a second solver.
   http.post('/api/v1/auto-queue/printer-routing-preview', async ({ request }) => {

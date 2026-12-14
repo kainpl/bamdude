@@ -33,6 +33,8 @@ from backend.app.utils.direct_rack import (
     NO_RACK,
     RackState,
     build_rack_state,
+    dry_zone_slots,
+    dryable_zone,
     filament_setting_ids,
     project_file_entry,
 )
@@ -735,6 +737,12 @@ def decode_filam_bak_groups(
 # of a cycle — shared with the AMS temperature alarm, so it lives in the leaf
 # ``utils/ams_drying`` (why it is not BS's ``AmsIsDrying()`` is written there).
 _ACTIVE_DRY_STATUSES = ACTIVE_DRY_STATUSES
+
+# A cycle whose countdown reads 0 on the first report after the printer was out
+# of sight ended while nobody watched (upstream #3662). It finished when its
+# countdown could have run out in that time, with this many minutes of slack for
+# the report interval; otherwise it was cut off, by a power loss most likely.
+_UNSEEN_DRY_END_SLACK_MINUTES = 2
 
 _RACK_NOZZLE_IDS = frozenset(range(16, 22))
 
@@ -1531,6 +1539,15 @@ class DryingCycleEnd:
     when it was not (the cycle was met already counting) the peak is only a
     lower bound on the length. ``target_temp`` / ``target_hours`` are known
     only for a cycle BamDude started — the printer never reports them.
+    ``interrupted`` says the cycle did not end on its own (upstream #3714): it
+    was cut off while the printer was out of sight (a power loss, #3662), or
+    BamDude sent its stop. A countdown that was all but run out when the stop
+    went is still a stopped cycle, never a finished one.
+
+    ``slots`` are the slots the cycle dried (upstream #3891). None is the whole
+    unit, as on every AMS but a rack AMS: an AMS 3H dries only the two slots of
+    its drying zone, an AMS 3P only those of the P3C's dryer. An empty tuple is
+    a rack AMS whose dryer never reported its slots: no slot is known dried.
     """
 
     ams_id: int
@@ -1539,6 +1556,8 @@ class DryingCycleEnd:
     start_seen: bool
     target_temp: int | None = None
     target_hours: int | None = None
+    interrupted: bool = False
+    slots: tuple[int, ...] | None = None
 
 
 @dataclass
@@ -2855,6 +2874,37 @@ class BambuMQTTClient:
         # Units a status frame's unit mask said are gone. Their merged entry is
         # what we remembered, so one is read again only from a frame of its own.
         self._dry_cycle_gone: set[int] = set()
+        # Per-AMS monotonic stamp of the last frame of its own that carried
+        # ``dry_time``, and the units that were drying when the printer went out
+        # of sight (MQTT dropped or went stale, or BamDude switched its plug
+        # off), with their countdown and that stamp: the first report of its own
+        # after the gap decides how their cycle ended (upstream #3662). The
+        # cycle state is kept through the gap, so a network drop mid-cycle loses
+        # nothing.
+        self._dry_seen_at: dict[int, float] = {}
+        self._dry_unseen: dict[int, tuple[int, float]] = {}
+        # A P3C's ``device.ht`` named its dryer's countdown (``remain_time``)
+        # since the AMS block last read it: an AMS 3P's countdown is that
+        # module's, kept between frames, so only this says it was just reported
+        # (``_units_carrying_dry_time``).
+        self._ht_dry_time_fresh = False
+        # BamDude switched the printer's plug off while one of them dried, and
+        # the connection dropped after that: the power really went (#3662).
+        self._dry_power_cut = False
+        self._dry_power_cut_disconnected = False
+        # BamDude switched the printer's mains plug off and has not heard the
+        # printer since (``printer_manager.mark_printer_offline``): whatever it
+        # last showed went with the power. A plug's pending auto-off asks it,
+        # so a cycle cut that way is never waited for (``_wait_out_drying``).
+        # Set by ``note_power_cut_by_bamdude``; cleared by ``_heard_after_power_cut``.
+        self.power_cut_by_bamdude = False
+        self._power_cut_marked_at = 0.0  # monotonic
+        # How a cycle ended, for its record (``_observe_dry_cycles``), which
+        # reads the end after the drying-complete edge has decided it: units
+        # whose countdown the edge found cut off while out of sight, and units
+        # BamDude sent a stop for that have not been seen to end (upstream #3714).
+        self._dry_cut_off: set[int] = set()
+        self._drying_stops_sent: set[int] = set()
         # Fires when the printer's K-profile push contains content that
         # differs from the last seen hash — covers MQTT (re)connect (first
         # push fills empty hash), set/edit/delete from extrusion_cali_*
@@ -3236,6 +3286,10 @@ class BambuMQTTClient:
             self._replay_batches = list(prior._replay_batches)
             self._journal_lost_from = prior._journal_lost_from
         self._journal_after_gap = True
+        # A client rebuilt while the printer is still off: it is still a
+        # printer BamDude switched off, until it is heard.
+        self.power_cut_by_bamdude = prior.power_cut_by_bamdude
+        self._power_cut_marked_at = prior._power_cut_marked_at
 
     @property
     def _sequence_id(self) -> int:
@@ -3414,6 +3468,7 @@ class BambuMQTTClient:
                     self.serial_number,
                 )
             self._last_stale_reconnect = now
+            self._note_drying_out_of_sight()
             self.state.connected = False
             if self.on_state_change:
                 self.on_state_change(self.state)
@@ -3558,6 +3613,7 @@ class BambuMQTTClient:
             self.state.ipcam_dev = None  # this connection has not said yet whether there is a camera
             self.builtin_camera_skip_logged = False
             self.state.connected = True
+            self._heard_after_power_cut()  # its broker answered
 
             # ⚠️ Anything paho is still retrying was published BEFORE this link
             # dropped, and a command is not state: "change the plate" was right
@@ -3737,6 +3793,7 @@ class BambuMQTTClient:
                 self.serial_number,
                 rc,
             )
+            self._note_drying_out_of_sight(disconnected=True)
             return
 
         # Ignore spurious disconnect callbacks if we've received a message recently
@@ -3750,6 +3807,8 @@ class BambuMQTTClient:
                 f"[{self.serial_number}] Ignoring spurious disconnect (last message {time_since_last_message:.1f}s ago)"
             )
             return
+
+        self._note_drying_out_of_sight(disconnected=True)
 
         logger.warning("[%s] MQTT disconnected: rc=%s, flags=%s", self.serial_number, rc, disconnect_flags)
 
@@ -3833,6 +3892,7 @@ class BambuMQTTClient:
                 self.state.ipcam_dev = None  # as on connect: this connection's camera is not known yet
                 self.builtin_camera_skip_logged = False
             self.state.connected = True
+            self._heard_after_power_cut()
 
             # Intercept request-topic messages (print commands from slicer/BamDude)
             if msg.topic == self.topic_publish:
@@ -5367,6 +5427,8 @@ class BambuMQTTClient:
         ht = device.get("ht")
         if isinstance(ht, dict):
             self.state.ht_dryer = {**(self.state.ht_dryer or {}), **ht}
+            if as_int(ht.get("remain_time")) is not None:
+                self._ht_dry_time_fresh = True
         nozzle = device.get("nozzle")
         if isinstance(nozzle, dict):
             if "state" in nozzle and (nozzle_state := as_int(nozzle.get("state"))) is not None:
@@ -5471,7 +5533,115 @@ class BambuMQTTClient:
         logger.debug("[%s] External spool identity changed, triggering sync callback", self.serial_number)
         self.on_ams_change(self.state.raw_data.get("ams") or [])
 
-    def _observe_dry_countdowns(self, merged_ams: list, reported: object) -> None:
+    def _units_carrying_dry_time(self, reported: object, merged_ams: list) -> set[int]:
+        """The AMS ids whose countdown the printer reported itself since it was last read.
+
+        The merged state keeps a unit's last countdown through a frame that does
+        not name it, so only these say what the printer just reported. A regular
+        unit's is its own entry's ``dry_time``. A rack AMS's countdown is its
+        dryer's, lifted onto the unit (``direct_rack.lift_rack_drying``), so the
+        lifted value is no report: an AMS 3H's counts when its own entry's
+        drying zone named ``dry_time``, an AMS 3P's when the P3C's ``device.ht``
+        named ``remain_time`` (``_ht_dry_time_fresh``) - that module is kept
+        between frames.
+        """
+        own: dict[int, dict] = {}
+        for entry in reported if isinstance(reported, list) else []:
+            if isinstance(entry, dict) and (entry_id := as_int(entry.get("id"))) is not None:
+                own[entry_id] = entry
+        ht_countdown = as_int((self.state.ht_dryer or {}).get("remain_time")) is not None
+        carried: set[int] = set()
+        for unit in merged_ams:
+            ams_id = as_int(unit.get("id")) if isinstance(unit, dict) else None
+            if ams_id is None:
+                continue
+            typed = unit_type(unit)
+            entry = own.get(ams_id)
+            if typed is not None and typed[1] == AmsType.ZMULTI_A and entry is not None:
+                found = dryable_zone(entry)
+                if found is not None and as_int(found[2].get("dry_time")) is not None:
+                    carried.add(ams_id)
+                    continue
+            if typed is not None and typed[1] == AmsType.ZMULTI_B and unit.get("ht_dryer") and ht_countdown:
+                if self._ht_dry_time_fresh:
+                    carried.add(ams_id)
+                continue
+            if entry is not None and entry.get("dry_time") is not None:
+                carried.add(ams_id)
+        return carried
+
+    def _note_drying_out_of_sight(self, *, power_cut: bool = False, disconnected: bool = False) -> None:
+        """Remember which AMS units were drying when the printer went out of sight (upstream #3662).
+
+        Called when the MQTT connection drops or goes stale, and when BamDude
+        presumes the power gone because it switched the printer's plug off
+        (``note_power_off``). The first of these in a gap wins: it holds the
+        last report before it. A P3C module's report not yet read by an AMS
+        block is from before the gap, so it can never answer for it.
+        """
+        self._ht_dry_time_fresh = False
+        now = time.monotonic()
+        for ams_id, remaining in self._previous_dry_times.items():
+            if remaining > 0 and ams_id not in self._dry_unseen:
+                self._dry_unseen[ams_id] = (remaining, self._dry_seen_at.get(ams_id, now))
+        if power_cut and self._dry_unseen:
+            self._dry_power_cut = True
+        if disconnected and self._dry_power_cut:
+            self._dry_power_cut_disconnected = True
+
+    def note_power_off(self) -> None:
+        """BamDude switched the printer's plug off: a drying cycle under it is cut, not finished (#3662)."""
+        self._note_drying_out_of_sight(power_cut=True)
+
+    # How long after BamDude switched the printer's plug off a message may
+    # still be one the printer sent before the power went: a relay that opens
+    # after ``turn_off`` returned (an MQTT plug with no state topic), the
+    # printer's PSU holding it up for a moment, a frame already in the socket.
+    POWER_CUT_GRACE_SECONDS = 15.0
+
+    def note_power_cut_by_bamdude(self) -> None:
+        """BamDude switched the printer's mains plug off: out of sight from now on because the power went."""
+        # The time first: a message on paho's thread between the two lines
+        # then finds the grace already running, never an old stamp.
+        self._power_cut_marked_at = time.monotonic()
+        self.power_cut_by_bamdude = True
+
+    def _heard_after_power_cut(self) -> None:
+        """The printer answered: the power cut is over, unless the answer may have left it before the power went."""
+        if self.power_cut_by_bamdude and time.monotonic() - self._power_cut_marked_at > self.POWER_CUT_GRACE_SECONDS:
+            self.power_cut_by_bamdude = False
+
+    def _dry_end_was_cut_off(self, ams_id: int, previous: int, current: int) -> bool:
+        """Did this unit's cycle end while the printer was out of sight, short of its time (upstream #3662)?
+
+        Asked on every frame whose own entry for the unit carries ``dry_time``;
+        only the first one after a gap for a unit that was drying then can
+        answer True. That report reading 0 is a cut-off cycle when its countdown
+        could not have run out in the gap, or when BamDude switched the plug off
+        under it and the connection then dropped. Otherwise the cycle may have
+        finished while unseen (a network drop near its end) and counts as finished.
+
+        A running countdown heard within the grace after BamDude switched the
+        plug off (``power_cut_by_bamdude`` still up) may have left the printer
+        before the power went: it closes nothing, so the gap the cut opened,
+        and that it was a cut, stand until the printer is heard after it.
+        """
+        now = time.monotonic()
+        self._dry_seen_at[ams_id] = now
+        if self.power_cut_by_bamdude and current != 0 and ams_id in self._dry_unseen:
+            return False
+        unseen = self._dry_unseen.pop(ams_id, None)
+        power_cut = self._dry_power_cut and self._dry_power_cut_disconnected
+        if not self._dry_unseen:
+            self._dry_power_cut = False
+            self._dry_power_cut_disconnected = False
+        if unseen is None or current != 0 or previous <= 0:
+            return False
+        remaining, seen_at = unseen
+        minutes_unseen = (now - seen_at) / 60
+        return power_cut or remaining - minutes_unseen > _UNSEEN_DRY_END_SLACK_MINUTES
+
+    def _observe_dry_countdowns(self, merged_ams: list, carried: set[int]) -> None:
         """Stamp ``dry_countdown_stalled`` on each unit of a status frame.
 
         A printer can take a drying command, keep its countdown and not heat
@@ -5480,18 +5650,12 @@ class BambuMQTTClient:
         ``DRY_COUNTDOWN_STALL_SECONDS``, in no live phase, is such a timer -
         read through ``utils/ams_drying.is_countdown_parked``.
 
-        Only a unit whose own entry in THIS frame carried ``dry_time`` is
-        judged: the merged value of a tray-only partial is what we remembered,
-        not what the printer just said, and may neither raise the flag nor
-        restart the wait. A live phase clears it on any frame.
+        Only a unit whose countdown the printer just reported (``carried``, from
+        ``_units_carrying_dry_time``) is judged: the merged value of a tray-only
+        partial is what we remembered, not what the printer just said, and may
+        neither raise the flag nor restart the wait. A live phase clears it on
+        any frame.
         """
-        carried: set[int] = set()
-        for unit in reported if isinstance(reported, list) else []:
-            if isinstance(unit, dict) and unit.get("dry_time") is not None:
-                try:
-                    carried.add(int(unit.get("id", -1)))
-                except (TypeError, ValueError):
-                    continue
         now = time.monotonic()
         for unit in merged_ams:
             try:
@@ -6170,67 +6334,92 @@ class BambuMQTTClient:
 
                 lift_rack_drying(ams_unit, _typed[1], self.state.ht_dryer)
 
+        # The units whose countdown the printer reported itself, read once for
+        # the three readers below; the P3C module's report is then used up.
+        own_dry_times = self._units_carrying_dry_time(ams_list, merged_ams)
+        self._ht_dry_time_fresh = False
+
         # A command's echo is not the printer's status: only a status frame
         # may say a countdown is - or is no longer - parked.
         if presence_is_status:
-            self._observe_dry_countdowns(merged_ams, ams_list)
+            self._observe_dry_countdowns(merged_ams, own_dry_times)
 
         # Detect AMS drying-complete falling edge per-unit (#1349). When an
         # AMS's ``dry_time`` transitions from >0 to 0 the cycle just
         # finished — fire the callback so smart-plug auto-off-after-drying
         # can run. Works identically for queue-triggered, ambient, and
         # manual drying because we observe the firmware-reported state,
-        # not our own intent.
-        if self.on_drying_complete:
-            for ams_unit in merged_ams:
-                try:
-                    ams_id = int(ams_unit.get("id", -1))
-                except (TypeError, ValueError):
-                    continue
-                if ams_id < 0:
-                    continue
-                # Only evaluate the edge when this update carries an explicit
-                # dry_time. An absent / unparseable value is NOT zero — treating
-                # it as 0 lets a tray-only partial fake a drying-complete edge
-                # (#1462). Skip without touching the remembered value so the
-                # next update that DOES carry dry_time sees the true previous.
-                raw_dry_time = ams_unit.get("dry_time")
-                if raw_dry_time is None:
-                    continue
-                try:
-                    current = int(raw_dry_time)
-                except (TypeError, ValueError):
-                    continue
-                # ⚠️ A ``dry_time`` of 0 means "finished" only when the unit
-                # is not also reporting a live phase. Between accepting the
-                # command and settling its countdown the firmware publishes one
-                # transient zero while the AMS is still Checking — upstream
-                # #2759 caught a 720 → 0 → 719 sequence one minute into a
-                # 12-hour cycle. Taken at face value that dropped the cached
-                # target (so the badge fell back to guessing, and a PLA cycle
-                # read "PETG @ 65°C") and fired on_drying_complete, which is
-                # what schedules smart-plug auto-off — power cut one minute
-                # into a twelve-hour dry.
-                if current == 0 and ams_unit.get("dry_status") in _ACTIVE_DRY_STATUSES:
-                    # Leave the remembered value alone, exactly as the absent-
-                    # dry_time skip above does: whichever push ends the cycle
-                    # for real must still see a non-zero previous.
-                    logger.debug(
-                        "[%s] AMS %d reported dry_time 0 in phase %s - cycle still live, ignoring",
-                        self.serial_number,
-                        ams_id,
-                        ams_unit.get("dry_status"),
-                    )
-                    continue
-                previous = self._previous_dry_times.get(ams_id, 0)
-                self._previous_dry_times[ams_id] = current
-                if previous > 0 and current == 0:
+        # not our own intent. The countdown is remembered with or without a
+        # callback: what a unit read when the printer went out of sight is
+        # what decides how its cycle ended (upstream #3662).
+        for ams_unit in merged_ams:
+            try:
+                ams_id = int(ams_unit.get("id", -1))
+            except (TypeError, ValueError):
+                continue
+            if ams_id < 0:
+                continue
+            # Only evaluate the edge when this update carries an explicit
+            # dry_time. An absent / unparseable value is NOT zero — treating
+            # it as 0 lets a tray-only partial fake a drying-complete edge
+            # (#1462). Skip without touching the remembered value so the
+            # next update that DOES carry dry_time sees the true previous.
+            raw_dry_time = ams_unit.get("dry_time")
+            if raw_dry_time is None:
+                continue
+            try:
+                current = int(raw_dry_time)
+            except (TypeError, ValueError):
+                continue
+            # ⚠️ A ``dry_time`` of 0 means "finished" only when the unit
+            # is not also reporting a live phase. Between accepting the
+            # command and settling its countdown the firmware publishes one
+            # transient zero while the AMS is still Checking — upstream
+            # #2759 caught a 720 → 0 → 719 sequence one minute into a
+            # 12-hour cycle. Taken at face value that dropped the cached
+            # target (so the badge fell back to guessing, and a PLA cycle
+            # read "PETG @ 65°C") and fired on_drying_complete, which is
+            # what schedules smart-plug auto-off — power cut one minute
+            # into a twelve-hour dry.
+            if current == 0 and ams_unit.get("dry_status") in _ACTIVE_DRY_STATUSES:
+                # Leave the remembered value alone, exactly as the absent-
+                # dry_time skip above does: whichever push ends the cycle
+                # for real must still see a non-zero previous.
+                logger.debug(
+                    "[%s] AMS %d reported dry_time 0 in phase %s - cycle still live, ignoring",
+                    self.serial_number,
+                    ams_id,
+                    ams_unit.get("dry_status"),
+                )
+                continue
+            previous = self._previous_dry_times.get(ams_id, 0)
+            self._previous_dry_times[ams_id] = current
+            # Only a frame naming the unit's countdown itself answers for the
+            # gap: a merged value is what we remembered from before it.
+            cut_off = ams_id in own_dry_times and self._dry_end_was_cut_off(ams_id, previous, current)
+            if previous > 0 and current == 0:
+                if cut_off:
+                    # Not a finished cycle: nothing may act on it as one, as the
+                    # drying auto-off did by switching the plug off again a few
+                    # minutes after the power came back (#3662). Its end is still
+                    # recorded (``_observe_dry_cycles``): the cycle is over.
+                    self._drying_targets.pop(ams_id, None)
+                    self._dry_cut_off.add(ams_id)
                     logger.info(
-                        "[%s] AMS %d drying complete (dry_time %d → 0)",
+                        "[%s] AMS %d drying was cut off while the printer was out of sight, with %d minutes "
+                        "still on the clock (power loss?); not treated as a finished cycle",
                         self.serial_number,
                         ams_id,
                         previous,
                     )
+                    continue
+                logger.info(
+                    "[%s] AMS %d drying complete (dry_time %d → 0)",
+                    self.serial_number,
+                    ams_id,
+                    previous,
+                )
+                if self.on_drying_complete:
                     self.on_drying_complete(ams_id)
 
         # The drying-cycle record behind "last dried" on a spool. A command's
@@ -6239,7 +6428,7 @@ class BambuMQTTClient:
         # cycle's record copies its target when the countdown starts.
         if presence_is_status:
             self._observe_dry_cycles(
-                merged_ams, ams_list, ams_data.get("ams_exist_bits") if isinstance(ams_data, dict) else None
+                merged_ams, own_dry_times, ams_data.get("ams_exist_bits") if isinstance(ams_data, dict) else None
             )
 
         # Drop cached drying-target params for any AMS that has stopped drying
@@ -11174,10 +11363,13 @@ class BambuMQTTClient:
             logger.exception("[%s] publish_raw failed for topic=%s", self.serial_number, topic)
             return False
 
-    def _observe_dry_cycles(self, ams_units: list, reported: object = None, ams_exist_bits: object = None) -> None:
+    def _observe_dry_cycles(
+        self, ams_units: list, carried: set[int] | frozenset[int] = frozenset(), ams_exist_bits: object = None
+    ) -> None:
         """Keep the per-unit drying-cycle record and report a cycle that ended.
 
-        Called for status frames only. A frame without ``dry_time`` says
+        Called for status frames only, with the units whose countdown the
+        printer just reported (``carried``). A frame without ``dry_time`` says
         nothing, and a 0 inside a live phase is the firmware's transient zero —
         the same two readings the drying-complete edge refuses. The report is
         what the printer showed of the cycle, whoever started it: BamDude, the
@@ -11207,14 +11399,9 @@ class BambuMQTTClient:
         for ams_id in [known for known in self._dry_cycles if gone(known)]:
             del self._dry_cycles[ams_id]
             self._drying_targets.pop(ams_id, None)
+            self._dry_cut_off.discard(ams_id)
+            self._drying_stops_sent.discard(ams_id)
             self._dry_cycle_gone.add(ams_id)
-        carried: set[int] = set()
-        for unit in reported if isinstance(reported, list) else []:
-            if isinstance(unit, dict) and unit.get("dry_time") is not None:
-                try:
-                    carried.add(int(unit.get("id", -1)))
-                except (TypeError, ValueError):
-                    continue
         for ams_unit in ams_units:
             try:
                 ams_id = int(ams_unit.get("id", -1))
@@ -11239,6 +11426,11 @@ class BambuMQTTClient:
             cycle = self._dry_cycles.get(ams_id)
             if current > 0:
                 if cycle is None:
+                    if seen_before:
+                        # Rising from an observed 0: whatever stop was sent
+                        # belonged to a cycle that is over (upstream #3714).
+                        self._drying_stops_sent.discard(ams_id)
+                        self._dry_cut_off.discard(ams_id)
                     self._dry_cycles[ams_id] = {
                         "peak": current,
                         "last": current,
@@ -11246,13 +11438,21 @@ class BambuMQTTClient:
                         # a first sighting already counting down is not.
                         "start_seen": seen_before,
                         "target": self._drying_targets.get(ams_id),
+                        # On a rack AMS, the slots its dryer holds while the
+                        # cycle runs (upstream #3891).
+                        "slots": dry_zone_slots(ams_unit),
                     }
                 else:
                     cycle["last"] = current
                     if current > int(cycle["peak"]):
                         cycle["peak"] = current
+                    if not cycle.get("slots"):
+                        cycle["slots"] = dry_zone_slots(ams_unit)
                 continue
             self._dry_cycles[ams_id] = None
+            interrupted = ams_id in self._dry_cut_off or ams_id in self._drying_stops_sent
+            self._dry_cut_off.discard(ams_id)
+            self._drying_stops_sent.discard(ams_id)
             if cycle is None or not self.on_drying_cycle_end:
                 continue
             target = cycle.get("target")
@@ -11271,8 +11471,24 @@ class BambuMQTTClient:
                     start_seen=bool(cycle["start_seen"]),
                     target_temp=target_temp,
                     target_hours=target_hours,
+                    interrupted=interrupted,
+                    slots=self._drying_cycle_slots(ams_id, ams_unit, cycle),
                 )
             )
+
+    def _drying_cycle_slots(self, ams_id: int, ams_unit: dict, cycle: dict) -> tuple[int, ...] | None:
+        """The slots an ended cycle dried: None for a unit that dries whole (upstream #3891).
+
+        A rack AMS dries only its dryer's slots: the ones seen while the cycle
+        ran, else the ones reported at its end; with neither, the empty tuple
+        says no slot is known to have been dried.
+        """
+        if not is_zmulti(self.tray_layout().ams_type(ams_id)):
+            return None
+        seen = cycle.get("slots")
+        if isinstance(seen, tuple) and seen:
+            return seen
+        return dry_zone_slots(ams_unit)
 
     @staticmethod
     def _drying_cooling_temp(unit: dict | None, ams_type: AmsType, filament: str) -> int:
@@ -11382,8 +11598,12 @@ class BambuMQTTClient:
             # record, so the new target and length are the ones reported.
             if self._dry_cycles.get(ams_id) is not None:
                 self._dry_cycles[ams_id] = None
+            self._drying_stops_sent.discard(ams_id)
         else:
             self._drying_targets.pop(ams_id, None)
+            # The cycle's end is ours: its record says interrupted, so a stop
+            # near the end is never announced as a finished drying (upstream #3714).
+            self._drying_stops_sent.add(ams_id)
         self._restart_dry_countdown_watch(ams_id)
         return True
 

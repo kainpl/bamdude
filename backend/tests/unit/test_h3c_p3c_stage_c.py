@@ -273,7 +273,7 @@ def test_the_filament_table_lookup_is_studio_s():
     assert filament_dev_params.vitrification("GFA00") == 45
     assert filament_dev_params.vitrification("not-a-preset") == 43
     assert filament_dev_params.chamber_limit(None) == 38
-    assert filament_dev_params.drying_defaults("not-a-preset", AmsType.ZMULTI_A) == filament_dev_params.drying_defaults(
+    assert filament_dev_params.softening("not-a-preset", AmsType.ZMULTI_A) == filament_dev_params.softening(
         "GFA00", AmsType.ZMULTI_A
     )
     assert filament_dev_params.preset_type("GFG02") == "PETG"

@@ -146,6 +146,7 @@ EVENT_VARIABLES: dict[str, list[str]] = {
     "filament_deficit": ["printer", "print_name", "needed", "slot", "available", "missing", "timestamp", "app_name"],
     "ams_drying_suspended": ["printer", "ams_label", "cycles", "humidity", "threshold", "timestamp", "app_name"],
     "ams_drying_not_heating": ["printer", "ams_label", "cycles", "humidity", "threshold", "timestamp", "app_name"],
+    "ams_drying_complete": ["printer", "ams_label", "duration", "temperature", "timestamp", "app_name"],
     "scheduled_drying_started": [
         "printer",
         "ams_label",
@@ -234,6 +235,14 @@ SAMPLE_DATA: dict[str, dict[str, str]] = {
         "cycles": "2",
         "humidity": "75",
         "threshold": "60",
+        "timestamp": "2024-01-15 14:30",
+        "app_name": "BamDude",
+    },
+    "ams_drying_complete": {
+        "printer": "Bambu X1C",
+        "ams_label": "AMS 1",
+        "duration": "8.0",
+        "temperature": "55",
         "timestamp": "2024-01-15 14:30",
         "app_name": "BamDude",
     },

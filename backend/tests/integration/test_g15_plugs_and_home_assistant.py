@@ -156,9 +156,11 @@ class TestARowThatNeedsCorrecting:
 
 @pytest.fixture
 def quiet_printers(monkeypatch):
-    """No printer is connected in these tests: nothing prints, and the offline mark is a no-op."""
+    """No printer is connected in these tests: nothing prints or dries, and the offline mark is a no-op."""
     monkeypatch.setattr(plug_module.printer_manager, "is_print_active", lambda printer_id: False)
     monkeypatch.setattr(plug_module.printer_manager, "mark_printer_offline", lambda printer_id: None)
+    # An auto-off waits out drying, and for a printer's first report (#3660).
+    monkeypatch.setattr(plug_module, "_printer_drying", lambda printer_id: False)
     plug_module._recent_automatic_script_runs.clear()
     yield
     plug_module._recent_automatic_script_runs.clear()
@@ -373,6 +375,8 @@ class TestLinkedScriptsOnAutomaticSwitch:
         await db_session.commit()
 
         await smart_plug_manager.resume_pending_auto_offs()
+        # Runs as a pending off, which first waits out drying (#3660).
+        await smart_plug_manager._pending_off[farm.mains.id]
 
         farm.tasmota.turn_off.assert_awaited_once()
         assert farm.ran() == ["script.shutdown"]

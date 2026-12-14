@@ -109,6 +109,11 @@
     "title_template": "Сушку розпочато",
     "body_template": "{printer} {ams_label}: сушку за розкладом розпочато – {filament}, {temp}°C, {hours} год. {schedule}"
   },
+  "ams_drying_complete": {
+    "name": "Сушіння AMS завершено",
+    "title_template": "Сушіння AMS завершено",
+    "body_template": "{printer} {ams_label}: сушіння завершено (тривалість: {duration} год, температура: {temperature}°C)"
+  },
   "scheduled_drying_completed": {
     "name": "Сушку за розкладом завершено",
     "title_template": "Сушку завершено",

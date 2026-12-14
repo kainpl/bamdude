@@ -1304,6 +1304,7 @@ export interface AMSUnit {
   dry_sf_reason: number[]; // Cannot-dry reasons (1=InsufficientPower, 8=NeedPluginPower)
   dry_target_temp: number | null; // Active-cycle target °C (Bambu doesn't echo this)
   dry_filament: string | null;    // Active-cycle filament name we sent
+  dry_duration_hours?: number | null; // Active-cycle length we sent; null when unknown (started at the printer, or before a restart)
   module_type: string;    // "ams", "n3f", "n3s"
   // Studio's DevAmsType (utils/trayIds.AmsType): 1 AMS, 2 Lite, 3 AMS 2 Pro,
   // 4 AMS-HT, 5 A2L Lite, 6 AMS 3H, 7 AMS 3P. Null when never reported.
@@ -1313,6 +1314,52 @@ export interface AMSUnit {
   drying_zones?: AMSDryingZone[]; // rack AMS only
   /** A rack AMS with its dryer — an AMS 3H's two-slot zone, an AMS 3P's P3C "ht" module. */
   rack_dryer?: boolean;
+  /** A rack AMS's dryer: the slots it heats (empty until reported), its humidity (%) and
+   *  its zone's temperature. Null for a unit that dries as a whole or cannot dry. */
+  dryer_slots?: number[] | null;
+  dryer_humidity?: number | null;
+  dryer_temp?: number | null;
+}
+
+/** One tray of an AMS dryer and what it should be dried at (upstream #3892). */
+export interface DryingPlanTray {
+  slot: number;  // 0-based slot in the unit
+  material: string | null;  // null for an empty slot
+  filament_id: string | null;
+  name: string | null;  // Bambu Studio's preset name, else the tray's own
+  filament: string | null;
+  source: 'studio' | 'tag' | 'material' | null;  // null: no settings, not counted
+  temp: number | null;
+  hours: number | null;
+  fully_dryable: boolean | null;  // null when unknown
+  heat_distortion_temp: number | null;
+  opted_out: boolean;
+  limiting: boolean;  // set the plan's temperature
+  longest: boolean;  // set the plan's time
+  /** The printer reports the slot empty; the inventory spool assigned to it
+   *  (put in without feeding the filament) was planned instead. */
+  assigned_not_loaded: boolean;
+  /** A rack AMS slot the printer reports empty whose filament is fed to the
+   *  same hotend through its bypass inlet: planned from that external input. */
+  bypass: boolean;
+}
+
+/** What an AMS dryer should dry at, from GET .../ams/{ams_id}/drying-plan:
+ *  the plan auto-drying also starts from; the popover only shows it. */
+export interface DryingPlan {
+  printer_id: number;
+  ams_id: number;
+  dryer: string;  // "n3f", "n3s", "n10a", "n11a"
+  printing: boolean;
+  dryer_slots: number[] | null;  // null: the dryer heats the whole unit
+  temp: number | null;
+  hours: number | null;
+  filament: string | null;
+  inlet_safe_temp: number | null;
+  pull_out_slots: number[];
+  limiting_slots: number[];
+  longest_slots: number[];
+  trays: DryingPlanTray[];
 }
 
 /** One tray's slot commands on a direct rack (`services/direct_rack_actions`): what it takes now, and why not. */
@@ -8910,6 +8957,7 @@ export interface NotificationProvider {
   on_ams_humidity_high: boolean;
   on_ams_temperature_high: boolean;
   on_ams_drying_suspended: boolean;
+  on_ams_drying_complete: boolean;
   // Scheduled drying
   on_scheduled_drying_started: boolean;
   on_scheduled_drying_completed: boolean;
@@ -8999,6 +9047,7 @@ export interface NotificationProviderCreate {
   on_ams_humidity_high?: boolean;
   on_ams_temperature_high?: boolean;
   on_ams_drying_suspended?: boolean;
+  on_ams_drying_complete?: boolean;
   // Scheduled drying
   on_scheduled_drying_started?: boolean;
   on_scheduled_drying_completed?: boolean;
@@ -9076,6 +9125,7 @@ export interface NotificationProviderUpdate {
   on_ams_humidity_high?: boolean;
   on_ams_temperature_high?: boolean;
   on_ams_drying_suspended?: boolean;
+  on_ams_drying_complete?: boolean;
   // Scheduled drying
   on_scheduled_drying_started?: boolean;
   on_scheduled_drying_completed?: boolean;
@@ -13033,6 +13083,8 @@ export const api = {
       `/printers/${printerId}/drying/stop?ams_id=${amsId}`,
       { method: 'POST' }
     ),
+  getDryingPlan: (printerId: number, amsId: number) =>
+    request<DryingPlan>(`/printers/${printerId}/ams/${amsId}/drying-plan`),
   listScheduledDryings: (printerId?: number) =>
     request<ScheduledDryingRun[]>(`/scheduled-dryings${printerId !== undefined ? `?printer_id=${printerId}` : ''}`),
   createScheduledDrying: (body: ScheduledDryingInput) =>

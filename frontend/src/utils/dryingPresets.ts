@@ -3,7 +3,24 @@
 // The table itself lives with the UI that renders it; only the lookup is here,
 // so it can be exercised without dragging a page module into the test.
 
+import { AmsType, amsTypeOf } from './trayIds';
+
 export type DryingPreset = { n3f: number; n3s: number; n3f_hours: number; n3s_hours: number };
+
+/**
+ * The preset column a unit dries by: `n3s` (AMS-HT) or `n3f` (AMS 2 Pro).
+ *
+ * The drying plan's rule (`MATERIAL_COLUMNS` in backend/app/services/drying_plan.py,
+ * a test pins the two together): a rack AMS by its type – an AMS 3H reads the
+ * AMS-HT column, an AMS 3P the AMS 2 Pro one – every other unit by its own
+ * module. The dryer's ceiling still caps the temperature.
+ */
+export function dryingPresetColumn(amsId: number, amsType?: number | null, moduleType?: string | null): 'n3f' | 'n3s' {
+  const kind = amsTypeOf(amsId, amsType);
+  if (kind === AmsType.ZMULTI_A) return 'n3s';
+  if (kind === AmsType.ZMULTI_B) return 'n3f';
+  return moduleType === 'n3s' ? 'n3s' : 'n3f';
+}
 
 // Materials whose AMS spelling differs from the preset table's key. Bambu
 // labels nylon "PA" while its own composites spell the family out, so PA6 and

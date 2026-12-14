@@ -154,6 +154,7 @@
   "All items must be in the same printer queue": "Усі елементи мають бути в черзі одного принтера",
   "AMS data format not supported. Keys: {}": "Формат даних AMS не підтримується. Ключі: {}",
   "AMS reorder not supported on this printer": "Зміна порядку AMS не підтримується на цьому принтері",
+  "AMS unit not found": "Блок AMS не знайдено",
   "An active administrator must approve Git backup configuration": "Конфігурацію Git-бекапу має погодити активний адміністратор",
   "An active print still needs this original file. Wait for it to finish, then retry.": "Активному друку ще потрібен цей оригінальний файл. Дочекайтеся завершення й повторіть спробу.",
   "An alias is too long": "Псевдонім задовгий",

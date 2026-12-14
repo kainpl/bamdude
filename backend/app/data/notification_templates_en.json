@@ -109,6 +109,11 @@
     "title_template": "Drying started",
     "body_template": "{printer} {ams_label}: scheduled drying started – {filament}, {temp}°C for {hours} h. {schedule}"
   },
+  "ams_drying_complete": {
+    "name": "AMS Drying Complete",
+    "title_template": "AMS Drying Complete",
+    "body_template": "{printer} {ams_label}: drying complete (duration: {duration} h, temperature: {temperature}°C)"
+  },
   "scheduled_drying_completed": {
     "name": "Scheduled Drying Finished",
     "title_template": "Drying finished",
