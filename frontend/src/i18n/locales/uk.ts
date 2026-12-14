@@ -2803,6 +2803,8 @@ export default {
     // Timeline view
     timeline: {
       rangeLabel: 'Діапазон',
+      range2h: '2г',
+      range6h: '6г',
       range12h: '12г',
       range24h: '24г',
       range3d: '3д',

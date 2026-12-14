@@ -39,6 +39,7 @@ describe('the queue timeline draws the server forecast', () => {
 
   beforeEach(() => {
     asked = [];
+    localStorage.removeItem('queueTimelineRangeHours');
     server.use(
       http.get('/api/v1/queue/timeline', ({ request }) => {
         asked.push(new URL(request.url).search);
@@ -75,6 +76,26 @@ describe('the queue timeline draws the server forecast', () => {
     await user.click(screen.getByRole('button', { name: '3d' }));
     await screen.findByTestId('timeline-row-11');
     expect(asked).toContain('?hours=72');
+  });
+
+  it('zooms into two hours with a tick every quarter hour, and keeps the window for the next visit', async () => {
+    // upstream #3796: a whole day of short prints is a row of slivers.
+    const user = userEvent.setup();
+    const { unmount } = render(<Harness />);
+    await screen.findByTestId('timeline-row-11');
+    await user.click(screen.getByRole('button', { name: '2h' }));
+    await screen.findByTestId('timeline-row-11');
+    expect(asked).toContain('?hours=2');
+    // 2 h from a little before now, a tick every 15 min: eight or nine of them.
+    const ticks = screen.getAllByTestId('timeline-tick');
+    expect(ticks.length).toBeGreaterThanOrEqual(8);
+    expect(ticks.length).toBeLessThanOrEqual(9);
+    unmount();
+
+    asked = [];
+    render(<Harness />);
+    await screen.findByTestId('timeline-row-11');
+    expect(asked).toEqual(['?hours=2']);
   });
 });
 

@@ -2754,6 +2754,8 @@ export default {
     // Timeline view
     timeline: {
       rangeLabel: 'Range',
+      range2h: '2h',
+      range6h: '6h',
       range12h: '12h',
       range24h: '24h',
       range3d: '3d',

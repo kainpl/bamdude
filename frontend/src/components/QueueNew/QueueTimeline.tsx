@@ -21,7 +21,10 @@ const LANE_HEIGHT = 48;
 const MIN_TRACK_WIDTH = 1200;
 /** Where «now» sits in the window: a little of the past stays visible, the running prints' start. */
 const NOW_OFFSET = 0.08;
+/** The windows: 2 h and 6 h bring a short print up to where it can be told apart (upstream #3796). */
 const RANGES = [
+  { hours: 2, labelKey: 'queue.timeline.range2h' },
+  { hours: 6, labelKey: 'queue.timeline.range6h' },
   { hours: 12, labelKey: 'queue.timeline.range12h' },
   { hours: 24, labelKey: 'queue.timeline.range24h' },
   { hours: 72, labelKey: 'queue.timeline.range3d' },
@@ -32,6 +35,8 @@ const UNDRAWN_SHOWN = 12;
 
 function tickInterval(hours: number): number {
   const hour = 3600_000;
+  if (hours <= 2) return hour / 4;
+  if (hours <= 6) return hour / 2;
   if (hours <= 12) return hour;
   if (hours <= 24) return 2 * hour;
   return 6 * hour;
