@@ -48,7 +48,11 @@ from defusedxml.common import DefusedXmlException
 from backend.app.services.archive import ThreeMFParser
 from backend.app.services.source_io import SOURCE_FAILURES, SOURCE_WAITS, SourceUnavailable, source_probe
 from backend.app.utils.printer_models import is_dual_nozzle_model, normalize_model_name
-from backend.app.utils.threemf_tools import extract_nozzle_mapping_from_3mf, extract_rack_plan_from_3mf
+from backend.app.utils.threemf_tools import (
+    extract_nozzle_mapping_from_3mf,
+    extract_rack_plan_from_3mf,
+    slice_filament_is_used,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -355,7 +359,10 @@ def _used_filaments(
         if slot_id <= 0 or slot_id in seen or not math.isfinite(usage) or usage < 0:
             raise _Unavailable("filament_usage_unavailable")
         seen.add(slot_id)
-        if usage == 0:
+        if not slice_filament_is_used(filament, usage):
+            # Weighed at 0 g and not marked used by the slicer: not a channel of this plate. A
+            # support filament weighed at 0.00 g that the slicer marks used is (upstream #3939):
+            # the G-code switches to it, and routing must give it a tray as Bambu Studio does.
             continue
         material = (filament.get("type") or "").strip()
         if not material:
@@ -548,7 +555,9 @@ def extract_filament_requirements(file_path: Path | str, plate_id: int | None = 
     Returns:
         List of per-slot filament dicts, sorted by ``slot_id``. Empty list
         when the 3MF is unreadable, has no slice_info, or no filaments
-        consumed any material on the chosen plate.
+        consumed any material on the chosen plate. A support filament the
+        slicer weighs at 0.00 g and marks used is listed (upstream #3939): the
+        G-code switches to it, and a mapping without it fails on the printer.
     """
     path = Path(file_path)
     if not path.exists():
@@ -573,10 +582,11 @@ def extract_filament_requirements(file_path: Path | str, plate_id: int | None = 
             used_grams = float(used_g)
         except (TypeError, ValueError):
             continue
-        if used_grams <= 0:
+        if used_grams <= 0 and not slot.get("slicer_used"):
             # Slot present in the slicer config but not consumed by this plate
             # — irrelevant to routing, skip so the override list doesn't carry
-            # phantom requirements.
+            # phantom requirements. A 0.00 g support filament the slicer marks
+            # used is consumed (upstream #3939).
             continue
         entry: dict = {
             "slot_id": int(slot_id),

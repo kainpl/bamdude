@@ -23,7 +23,7 @@ from backend.app.migrations.helpers import add_column
 
 logger = logging.getLogger(__name__)
 
-version = 309
+version = 310
 name = "plate_changer"
 
 _EVENT = "plate_changer_empty"
@@ -57,4 +57,4 @@ async def seed(session_factory):
             {"e": _EVENT, "n": data["name"], "t": data["title_template"], "b": data["body_template"], "d": True},
         )
         await db.commit()
-        logger.info("m309: seeded the %s notification template (%s)", _EVENT, lang or "en")
+        logger.info("m310: seeded the %s notification template (%s)", _EVENT, lang or "en")

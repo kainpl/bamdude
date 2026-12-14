@@ -201,6 +201,8 @@ import type { SequencedFile } from '../components/QueueSequencer';
 import { PrintModal } from '../components/PrintModal';
 import { PrinterInfoModal } from '../components/PrinterInfoModal';
 import { ConnectionDiagnosticModal, DiagnosticChecklist } from '../components/ConnectionDiagnostic';
+import { ExternalInputSettingsModal } from '../components/ExternalInputSettingsModal';
+import { externalInputLink, externalInputName, useExternalInputs } from '../utils/externalInput';
 import { getGlobalTrayId, getFillBarColor, getSpoolmanFillLevel, getFallbackSpoolTag, isBambuLabSpool, getEmptySlotKind, resolveSlotNozzleDiameter, resolveSlotNozzleFlow, amsSideBadge, formatSlotLabel, isAmsHtUnit, trayForSlot, amsHasLoadedTray, isDryerSlot, rackExternalForSlot } from '../utils/amsHelpers';
 import { DRYING_FOCUS_RING, DRYING_TOUCH_HEIGHT, DryerSlotTiles, DryerSlotsHeader, DryingPlanSummary, DryingStatusView, type DryerTile } from '../components/DryingPopoverParts';
 import { Toggle } from '../components/Toggle';
@@ -218,6 +220,7 @@ import {
   layoutAmsType,
   dryingCeiling,
   namesLoadedSource,
+  printTool,
   slotKey,
   trayLayoutOf,
   unitName,
@@ -2644,6 +2647,9 @@ const PrinterCard = memo(function PrinterCard({
     queryFn: () => api.getAmsLabels(printer.id),
     staleTime: 5 * 60 * 1000, // 5 minutes
   });
+  // A person's names and links of the external spool inputs (upstream #3874)
+  const { data: externalInputs } = useExternalInputs(printer.id);
+  const [externalInputEditorOpen, setExternalInputEditorOpen] = useState(false);
 
   // Cache WiFi signal to prevent it disappearing on updates
   const [cachedWifiSignal, setCachedWifiSignal] = useState<number | null>(null);
@@ -2754,8 +2760,12 @@ const PrinterCard = memo(function PrinterCard({
     if (globalId === null) return null;
     const runoutLayout = trayLayoutOf(status);
     if (isExternal(runoutLayout, globalId)) {
-      // A direct rack names its inputs by PrintTool (Ext-n); elsewhere one external.
-      return runoutLayout.directRack ? externalLabel(globalId) : t('printers.expectedSlot.external');
+      // A direct rack names its inputs by PrintTool (Ext-n); elsewhere one external. A person's
+      // name of the input first (#3874) – on a dual-nozzle printer only the rack's ids say which
+      // input, so there the generic label stays.
+      if (runoutLayout.directRack) return externalInputName(externalInputs, globalId) ?? externalLabel(globalId);
+      const single = status?.vt_tray?.length === 1 ? status.vt_tray[0].id ?? EXTERNAL_DEPUTY_ID : null;
+      return (single !== null && externalInputName(externalInputs, single)) || t('printers.expectedSlot.external');
     }
     if (isAmsHtId(globalId)) {
       return amsLabels?.[globalId] || getAmsLabel(globalId, 1);
@@ -3745,6 +3755,14 @@ const PrinterCard = memo(function PrinterCard({
     onSuccess: () => showToast(t('printers.ams.unloadSuccess')),
     onError: (error: Error) => showToast(error.message || t('printers.ams.unloadFailed'), 'error'),
   });
+  // A direct rack's Unload all: every hotend the slot verdicts let unload, in one command
+  // (Bambu Studio's batch Unload). Asked to confirm first; the printer then wants a hand pull.
+  const [unloadAllConfirm, setUnloadAllConfirm] = useState(false);
+  const amsUnloadAllMutation = useMutation({
+    mutationFn: () => api.amsUnloadAll(printer.id),
+    onSuccess: () => showToast(t('printers.rackAms.unloadAllSent')),
+    onError: (error: Error) => showToast(error.message || t('printers.ams.unloadFailed'), 'error'),
+  });
 
   // The pending "which hotend?" question, set only while its dialog is open.
   // A Filament Track Switch makes both hotends reachable from every AMS slot,
@@ -3931,7 +3949,8 @@ const PrinterCard = memo(function PrinterCard({
   }, [status?.ams_status_main, refreshingSlot]);
 
   // State for AMS slot menu
-  const [amsSlotMenu, setAmsSlotMenu] = useState<{ amsId: number; slotId: number } | null>(null);
+  // `place: 'rack'`: an external input's menu opened on the rack slot showing it, not in the External card.
+  const [amsSlotMenu, setAmsSlotMenu] = useState<{ amsId: number; slotId: number; place?: 'rack' } | null>(null);
 
   if (shouldHide) {
     return null;
@@ -5868,6 +5887,8 @@ const PrinterCard = memo(function PrinterCard({
               // A direct rack: each tray's load / unload / RFID verdict — Bambu Studio's
               // per-tray rule, the same answer the backend refuses by (services/direct_rack_actions).
               const rackActions = new Map((status?.rack_slot_actions ?? []).map(a => [a.tray, a] as const));
+              // What an Unload all takes now, or why nothing (the same verdict the route refuses by).
+              const rackUnloadAll = status?.rack_unload_all ?? null;
               // ⚠️ The external spool can only be hidden while some AMS remains
               // to fill the row. On an A1 mini or a bare P1P it IS the whole
               // filament section, so the toggle is not offered there — and a
@@ -5876,6 +5897,357 @@ const PrinterCard = memo(function PrinterCard({
               const canHideExternalSpool = amsData.length > 0 && status.vt_tray.length > 0;
               const showExternalSpool = !(canHideExternalSpool && externalSpoolHidden);
               const isDualNozzle = printer.nozzle_count === 2 || status?.temperatures?.nozzle_2 !== undefined;
+
+              // One external input's tile: in the External card, and on a rack AMS slot that is
+              // physically empty while its hotend's external input holds a spool – Bambu Studio
+              // shows it there (upstream #3927). Either way every action is the input's.
+              const renderExternalTile = (
+                extTray: PrinterStatus['vt_tray'][number],
+                onRackSlot?: { slotNumber: number; inDryZone: boolean },
+              ) => {
+                              const extTrayId = extTray.id ?? 254;
+                              // The slot menu of this tile: the External card's, or the rack slot's.
+                              const extMenuPlace = onRackSlot ? 'rack' as const : undefined;
+                              const extMenuOpen = amsSlotMenu?.amsId === 255 && amsSlotMenu?.slotId === externalSlotIndex(extTrayId)
+                                && amsSlotMenu?.place === extMenuPlace;
+                              // A direct rack's input: its commands follow the tray's verdict.
+                              const extRackAction = rackActions.get(extTrayId);
+                              // On dual-nozzle (H2C/H2D), tray_now=254 means "external spool"
+                              // generically - use active_extruder to determine L vs R:
+                              // extruder 1=left → Ext-L (id=254), extruder 0=right → Ext-R (id=255)
+                              const isExtActive = isDualNozzle && effectiveTrayNow === 254
+                                ? (extTrayId === 254 && status.active_extruder === 1) ||
+                                  (extTrayId === 255 && status.active_extruder === 0)
+                                : effectiveTrayNow === extTrayId;
+                              // The stored index: 0 / 1, a direct rack's 247-253 -> 2-8 (utils/trayIds)
+                              const slotTrayId = externalSlotIndex(extTrayId);
+                              // A person's name of the input (#3874) replaces its default label.
+                              const extName = externalInputName(externalInputs, extTrayId);
+                              const extLabel = extName ?? (trayLayout.directRack
+                                ? externalLabel(extTrayId)
+                                : isDualNozzle
+                                  ? (extTrayId === 254 ? t('printers.extL') : t('printers.extR'))
+                                  : '');
+                              // "Open <name>": the input's own page (a dryer, a feeder) in a new tab.
+                              const extLink = externalInputLink(externalInputs, extTrayId);
+                              const extOpenLink = extLink
+                                ? { href: extLink, label: t('printers.externalInputSettings.open', { name: extLabel || t('printers.external') }) }
+                                : undefined;
+                              const extCloudInfo = extTray.tray_info_idx ? filamentInfo?.[extTray.tray_info_idx] : null;
+
+                              const extTrayTag = (extTray.tray_uuid || extTray.tag_uid || getFallbackSpoolTag(printer.serial_number, 255, slotTrayId))?.toUpperCase();
+                              const extLinkedSpool = extTrayTag ? linkedSpools?.[extTrayTag] : undefined;
+                              const extSpoolmanFill = getSpoolmanFillLevel(extLinkedSpool);
+                              // Slot-assigned-only spool for the External Spool slot (upstream PR #1241).
+                              // External feed AMS id is 255 (firmware convention).
+                              const extSlotAssignmentForFill = spoolmanEnabled && !spoolmanLoading
+                                ? spoolmanSlotAssignments?.find((a) => a.printer_id === printer.id && a.ams_id === 255 && a.tray_id === slotTrayId)
+                                : undefined;
+                              const extSlotSpoolForFill = extSlotAssignmentForFill
+                                ? spoolmanSpools?.find((s) => s.id === extSlotAssignmentForFill.spoolman_spool_id)
+                                : undefined;
+                              const extSlotSpoolFill = (extSlotSpoolForFill && (extSlotSpoolForFill.label_weight ?? 0) > 0)
+                                ? Math.round(Math.max(0, (extSlotSpoolForFill.label_weight ?? 0) - extSlotSpoolForFill.weight_used) / (extSlotSpoolForFill.label_weight ?? 1) * 100)
+                                : null;
+                              const extInventoryAssignment = onGetAssignment?.(printer.id, 255, slotTrayId);
+                              const extInventoryFill = (() => {
+                                const sp = extInventoryAssignment?.spool;
+                                if (sp && sp.label_weight > 0 && sp.weight_used != null) {
+                                  return Math.round(Math.max(0, sp.label_weight - sp.weight_used) / sp.label_weight * 100);
+                                }
+                                return null;
+                              })();
+                              const extHasFillLevel = extTray.tray_type && extTray.remain >= 0;
+                              // The assigned spool's own figure, 0 % included (no #676 override).
+                              const extEffectiveFill = extSpoolmanFill ?? extSlotSpoolFill ?? extInventoryFill ?? (extHasFillLevel ? extTray.remain : null);
+                              const extFillSource = (extSpoolmanFill !== null || extSlotSpoolFill !== null) ? 'spoolman' as const
+                                : extInventoryFill !== null ? 'inventory' as const
+                                : extHasFillLevel ? 'ams' as const
+                                : undefined;
+
+                              const extFilamentData = {
+                                vendor: (isBambuLabSpool(extTray) ? 'Bambu Lab' : 'Generic') as 'Bambu Lab' | 'Generic',
+                                profile: (extSlotSpoolForFill ? [extSlotSpoolForFill.brand, extSlotSpoolForFill.slicer_filament_name?.split('@')[0].trim() || extSlotSpoolForFill.material].filter(Boolean).join(' ').trim() : null)
+                                  || extInventoryAssignment?.spool?.slicer_filament_name
+                                  || extCloudInfo?.name
+                                  || extTray.tray_sub_brands
+                                  || extTray.tray_type
+                                  || 'Unknown',
+                                colorName: resolveMultiColorName(extTray.cols) ?? getColorName(extTray.tray_color || '', extTray.tray_sub_brands, extTray.tray_info_idx),
+                                colorHex: extTray.tray_color || null,
+                                kFactor: formatKValue(extTray.k),
+                                fillLevel: extEffectiveFill,
+                                trayUuid: extTray.tray_uuid || null,
+                                tagUid: extTray.tag_uid || null,
+                                fillSource: extFillSource,
+                              };
+
+                              const isEmpty = !extTray.tray_type;
+                              const blankSpool = isEmpty
+                                ? blankSlotSpool(255, slotTrayId, extLabel || t('printers.external'), false)
+                                : {};
+                              const extSlotContent = (
+                                <div className={`relative bg-bambu-dark-tertiary rounded p-1 text-center ${isEmpty ? 'opacity-50' : ''} ${isExtActive ? 'ring-2 ring-bambu-green ring-offset-1 ring-offset-bambu-dark' : onRackSlot?.inDryZone ? 'ring-1 ring-amber-500/60' : ''}`}>
+                                  {/* On a rack slot: the spool is fed through the hotend's external input (Studio's mark). */}
+                                  {onRackSlot && (
+                                    <span
+                                      data-testid="rack-slot-external-marker"
+                                      data-hint={t('printers.rackSlotExternal', { label: extLabel })}
+                                      className="absolute top-0.5 left-0.5 px-1 py-px text-[length:var(--pc-t8,8px)] font-bold text-white bg-sky-600 rounded leading-none"
+                                    >
+                                      {t('printers.external')}
+                                    </span>
+                                  )}
+                                  {/* Filament color circle with 1-based slot number centered inside */}
+                                  <FilamentSlotCircle
+                                    trayColor={extTray.tray_color}
+                                    trayColors={extTray.cols}
+                                    ctype={extTray.ctype}
+                                    trayType={extTray.tray_type}
+                                    isEmpty={isEmpty}
+                                    slotNumber={onRackSlot ? onRackSlot.slotNumber : trayLayout.directRack ? externalPrintTool(extTrayId) : isDualNozzle ? (extTrayId === 254 ? 'L' : 'R') : slotTrayId + 1}
+                                    pendingColor={blankSpool.assigned?.colorHex}
+                                  />
+                                  <div className={`text-[length:var(--pc-t9,9px)] font-bold truncate ${isEmpty ? 'text-white/40' : 'text-white'}`}>
+                                    {extTray.tray_type || '-'}
+                                  </div>
+                                  <KValueLine k={isEmpty ? null : extTray.k} reserve={anySlotHasKValue} />
+                                  <div className="mt-1 h-1.5 bg-black/30 rounded-full overflow-hidden">
+                                    {extEffectiveFill !== null && extEffectiveFill >= 0 && !isEmpty && (
+                                      <div
+                                        className="h-full rounded-full transition-all"
+                                        style={{
+                                          width: `${extEffectiveFill}%`,
+                                          backgroundColor: getFillBarColor(extEffectiveFill),
+                                        }}
+                                      />
+                                    )}
+                                  </div>
+                                </div>
+                              );
+
+                              return (
+                                <div key={onRackSlot ? `rack-${extTrayId}` : extTrayId} className="relative group" data-testid={onRackSlot ? 'rack-slot-external' : undefined}>
+                                  {/* Slot-options menu (#891 — Load/Unload from the printer card).
+                                   * For external spools the global tray_id IS extTrayId (254=Ext-L
+                                   * single-extruder/H2D-left, 255=Ext-R H2D-right) — different from
+                                   * the inline AMS slots where the tray_id is computed from the
+                                   * unit's numbering (utils/trayIds). Hidden while RUNNING, mirroring the
+                                   * AMS-slot popover gating above. */}
+                                  {status?.state !== 'RUNNING' && (
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setAmsSlotMenu(extMenuOpen ? null : { amsId: 255, slotId: slotTrayId, place: extMenuPlace });
+                                      }}
+                                      className="absolute -top-1 -right-1 w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)] bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-full flex items-center justify-center can-hover:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity z-10 hover:bg-bambu-dark-tertiary"
+                                      aria-label={t('printers.slotOptions')} data-hint={t('printers.slotOptions')}
+                                    >
+                                      <MoreVertical className="w-[var(--pc-i25,0.625rem)] h-[var(--pc-i25,0.625rem)] text-bambu-gray" />
+                                    </button>
+                                  )}
+                                  {status?.state !== 'RUNNING' && extMenuOpen && (
+                                    <div className="absolute top-full left-0 mt-1 z-50 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg shadow-xl py-1 min-w-[140px]">
+                                      <button
+                                        className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 ${
+                                          hasPermission('printers:control')
+                                            ? 'text-white hover:bg-bambu-dark-tertiary'
+                                            : 'text-bambu-gray/50 cursor-not-allowed'
+                                        }`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (!hasPermission('printers:control')) return;
+                                          amsLoadMutation.mutate({ trayId: extTrayId });
+                                          setAmsSlotMenu(null);
+                                        }}
+                                        disabled={amsLoadMutation.isPending || !hasPermission('printers:control') || extRackAction?.can_load === false}
+                                        data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(extRackAction?.load_refusal)}
+                                      >
+                                        <ArrowDownToLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
+                                        {amsLoadMutation.isPending ? t('printers.ams.loading') : t('printers.ams.load')}
+                                      </button>
+                                      <button
+                                        className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 ${
+                                          hasPermission('printers:control')
+                                            ? 'text-white hover:bg-bambu-dark-tertiary'
+                                            : 'text-bambu-gray/50 cursor-not-allowed'
+                                        }`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (!hasPermission('printers:control')) return;
+                                          amsUnloadMutation.mutate(extTrayId);
+                                          setAmsSlotMenu(null);
+                                        }}
+                                        disabled={amsUnloadMutation.isPending || !hasPermission('printers:control') || extRackAction?.can_unload === false}
+                                        data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(extRackAction?.unload_refusal)}
+                                      >
+                                        <ArrowUpFromLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
+                                        {amsUnloadMutation.isPending ? t('printers.ams.unloading') : t('printers.ams.unload')}
+                                      </button>
+                                      {/* A direct rack: a TPU285 hotend's input is read through its rack slot (Studio). */}
+                                      {extRackAction && (
+                                        <button
+                                          className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 ${
+                                            hasPermission('printers:ams_rfid') && extRackAction.can_read
+                                              ? 'text-white hover:bg-bambu-dark-tertiary'
+                                              : 'text-bambu-gray/50 cursor-not-allowed'
+                                          }`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (!hasPermission('printers:ams_rfid') || !extRackAction.can_read) return;
+                                            refreshAmsSlotMutation.mutate({ amsId: 255, slotId: slotTrayId });
+                                            setAmsSlotMenu(null);
+                                          }}
+                                          disabled={!hasPermission('printers:ams_rfid') || !extRackAction.can_read}
+                                          data-hint={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : rackRefusalText(extRackAction.read_refusal)}
+                                        >
+                                          <RefreshCw className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
+                                          {t('printers.rfid.reread')}
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                  {!isEmpty ? (
+                                    <FilamentHoverCard
+                                      data={extFilamentData}
+                                      externalLink={extOpenLink}
+                                      spoolman={{
+                                        enabled: spoolmanEnabled,
+                                        // #1457: slot assignment outranks tag-link (see top-level slot block).
+                                        linkedSpoolId: extSlotAssignmentForFill?.spoolman_spool_id
+                                          ?? (extTrayTag ? linkedSpools?.[extTrayTag]?.id : undefined),
+                                        spoolmanUrl,
+                                        syncMode: spoolmanSyncMode,
+                                        onLinkSpool: (spoolmanEnabled && !extSlotAssignmentForFill && !extInventoryAssignment) ? () => {
+                                          const linkTag = (extFilamentData.trayUuid || extFilamentData.tagUid || getFallbackSpoolTag(printer.serial_number, 255, slotTrayId)).toUpperCase();
+                                          setLinkSpoolModal({
+                                            tagUid: extFilamentData.tagUid || linkTag,
+                                            trayUuid: extFilamentData.trayUuid || '',
+                                            printerId: printer.id,
+                                            amsId: 255,
+                                            trayId: slotTrayId,
+                                          });
+                                        } : undefined,
+                                        onUnlinkSpool: extLinkedSpool?.id ? () => unlinkSpoolMutation.mutate(extLinkedSpool.id) : undefined,
+                                      }}
+                                      inventory={(() => {
+                                        // Spoolman-mode inventory branch (upstream PR #1241).
+                                        if (spoolmanEnabled) {
+                                          if (spoolmanLoading) return undefined;
+                                          const spoolmanSpool = extSlotSpoolForFill;
+                                          return {
+                                            assignedSpool: spoolmanSpool ? {
+                                              id: spoolmanSpool.id,
+                                              material: spoolmanSpool.material,
+                                              brand: spoolmanSpool.brand ?? null,
+                                                // A synthesized name is the spool's subtype, not a colour: it must
+                                                // not outrank the catalogue answer on the card.
+                                                color_name: spoolmanSpool.color_name_is_synthesized ? null : (spoolmanSpool.color_name ?? null),
+                                                // The spool's own swatch (upstream #2967). Spoolman carries the
+                                                // extra stops but no effect field, so those rolls gradient and never shimmer.
+                                                subtype: spoolmanSpool.subtype ?? null,
+                                                rgba: spoolmanSpool.rgba ?? null,
+                                                extra_colors: spoolmanSpool.extra_colors ?? null,
+                                                effect_type: spoolmanSpool.effect_type ?? null,
+                                              remainingWeightGrams: spoolmanSpool.label_weight
+                                                ? Math.max(0, Math.round(spoolmanSpool.label_weight - spoolmanSpool.weight_used))
+                                                : undefined,
+                                              displayName: formatSpoolDisplayName(spoolmanSpool, effectiveSpoolTemplate),
+                                            } : null,
+                                            onAssignSpool: () => setAssignSpoolModal({
+                                              printerId: printer.id,
+                                              amsId: 255,
+                                              trayId: slotTrayId,
+                                              trayInfo: {
+                                                type: extTray.tray_type || extFilamentData.profile,
+                                                material: extTray.tray_type ?? undefined,
+                                                profile: extFilamentData.profile,
+                                                color: extFilamentData.colorHex || '',
+                                                location: extLabel || t('printers.external'),
+                                              },
+                                              currentSpool: spoolmanSpool ? {
+                                                id: spoolmanSpool.id,
+                                                displayName: formatSpoolDisplayName(spoolmanSpool, effectiveSpoolTemplate),
+                                                source: 'spoolman',
+                                              } : undefined,
+                                            }),
+                                            onUnassignSpool: spoolmanSpool ? () => onUnassignSpoolmanSpool?.(spoolmanSpool.id) : undefined,
+                                          };
+                                        }
+                                        if (inventoryModeUnknown) return { assignedSpool: null, unavailableReason: t('inventory.inventoryModeUnknownAssign') };
+                                        if (spoolmanUnreachable) return { assignedSpool: null, unavailableReason: t('inventory.spoolmanUnreachableAssign') };
+                                        const assignment = onGetAssignment?.(printer.id, 255, slotTrayId);
+                                        return {
+                                          assignedSpool: assignment?.spool ? {
+                                            id: assignment.spool.id,
+                                            material: assignment.spool.material,
+                                            brand: assignment.spool.brand,
+                                            color_name: assignment.spool.color_name,
+                                            // The spool's own swatch (upstream #2967).
+                                            subtype: assignment.spool.subtype ?? null,
+                                            rgba: assignment.spool.rgba ?? null,
+                                            extra_colors: assignment.spool.extra_colors ?? null,
+                                            effect_type: assignment.spool.effect_type ?? null,
+                                            remainingWeightGrams: Math.max(0, Math.round(assignment.spool.label_weight - assignment.spool.weight_used)),
+                                            displayName: formatSpoolDisplayName(assignment.spool, effectiveSpoolTemplate),
+                                          } : null,
+                                          onAssignSpool: () => setAssignSpoolModal({
+                                            printerId: printer.id,
+                                            amsId: 255,
+                                            trayId: slotTrayId,
+                                            trayInfo: {
+                                              type: extTray.tray_type || extFilamentData.profile,
+                                              material: extTray.tray_type ?? undefined,
+                                              profile: extFilamentData.profile,
+                                              color: extFilamentData.colorHex || '',
+                                              location: extLabel || t('printers.external'),
+                                            },
+                                            currentSpool: assignment?.spool ? {
+                                              id: assignment.spool.id,
+                                              displayName: formatSpoolDisplayName(assignment.spool, effectiveSpoolTemplate),
+                                              source: 'inventory',
+                                            } : undefined,
+                                          }),
+                                          onUnassignSpool: assignment ? () => onUnassignSpool?.(printer.id, 255, slotTrayId) : undefined,
+                                        };
+                                      })()}
+                                      configureSlot={{
+                                        enabled: hasPermission('printers:control'),
+                                        onConfigure: () => setConfigureSlotModal({
+                                          amsId: 255,
+                                          trayId: slotTrayId,
+                                          trayCount: 1,
+                                          trayType: extTray.tray_type || undefined,
+                                          trayColor: extTray.tray_color || undefined,
+                                          traySubBrands: extTray.tray_sub_brands || undefined,
+                                          trayInfoIdx: extTray.tray_info_idx || undefined,
+                                          extruderId: isDualNozzle ? (extTrayId === 254 ? 1 : 0) : undefined,
+                                          caliIdx: extTray.cali_idx,
+                                        }),
+                                      }}
+                                    >
+                                      {extSlotContent}
+                                    </FilamentHoverCard>
+                                  ) : (
+                                    <EmptySlotHoverCard
+                                      {...blankSpool}
+                                      externalLink={extOpenLink}
+                                      configureSlot={{
+                                        enabled: hasPermission('printers:control'),
+                                        onConfigure: () => setConfigureSlotModal({
+                                          amsId: 255,
+                                          trayId: slotTrayId,
+                                          trayCount: 1,
+                                          extruderId: isDualNozzle ? (extTrayId === 254 ? 1 : 0) : undefined,
+                                        }),
+                                      }}
+                                    >
+                                      {extSlotContent}
+                                    </EmptySlotHoverCard>
+                                  )}
+                                </div>
+                              );
+              };
 
               return (
                 <div className="mt-3">
@@ -6019,7 +6391,7 @@ const PrinterCard = memo(function PrinterCard({
                                   <NozzleBadge side={sideBadge.side} />
                                 ) : null}
                               </div>
-                              {(ams.humidity != null || ams.temp != null) && (
+                              {(ams.humidity != null || ams.temp != null || (isRackAms && !!rackUnloadAll && hasPermission('printers:control'))) && (
                                 <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                                   {ams.humidity != null && (
                                     <HumidityIndicator
@@ -6046,6 +6418,18 @@ const PrinterCard = memo(function PrinterCard({
                                       })}
                                       compact
                                     />
+                                  )}
+                                  {/* A direct rack's "Unload all" (Bambu Studio's batch Unload, upstream #3531 / #3737). */}
+                                  {isRackAms && !!rackUnloadAll && hasPermission('printers:control') && (
+                                    <button
+                                      data-testid="rack-unload-all"
+                                      onClick={() => setUnloadAllConfirm(true)}
+                                      disabled={amsUnloadAllMutation.isPending || rackUnloadAll.trays.length === 0}
+                                      className="px-1.5 py-0.5 rounded text-[length:var(--pc-t9,9px)] bg-bambu-dark-tertiary/50 text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary disabled:opacity-50"
+                                      data-hint={rackUnloadAll.trays.length > 0 ? t('printers.rackAms.unloadAllHint') : rackRefusalText(rackUnloadAll.refusal)}
+                                    >
+                                      {amsUnloadAllMutation.isPending ? t('printers.ams.unloading') : t('printers.rackAms.unloadAll')}
+                                    </button>
                                   )}
                                   {/* P3C "Read all": every AMS 3P slot's tag (BS62). */}
                                   {isAms3P && hasPermission('printers:ams_rfid') && (
@@ -6179,6 +6563,16 @@ const PrinterCard = memo(function PrinterCard({
                                 // 28 + slot / 37 + slot for a rack AMS
                                 const globalTrayId = getGlobalTrayId(ams.id, slotIdx, false, ams.ams_type);
                                 const inDryZone = isRackAms && !!dryZone?.slots.includes(slotIdx);
+                                // A direct rack: a physically empty slot whose hotend's external input holds a
+                                // spool shows that spool, marked Ext (a spool drying in the slot, not fed in, is
+                                // reported on the input). A slot holding a spool it cannot read stays "?".
+                                if (isRackAms && trayLayout.directRack && emptyKind === 'physical') {
+                                  const tool = printTool(trayLayout, globalTrayId);
+                                  const fedInput = tool === null ? undefined : status.vt_tray.find(
+                                    (vt) => !!vt.tray_type && printTool(trayLayout, vt.id ?? EXTERNAL_DEPUTY_ID) === tool,
+                                  );
+                                  if (fedInput) return renderExternalTile(fedInput, { slotNumber: slotIdx + 1, inDryZone });
+                                }
                                 const rackAction = rackActions.get(globalTrayId);
                                 const isActive = effectiveTrayNow === globalTrayId;
                                 // Runout guidance (upstream #2587): the slot the paused
@@ -6217,13 +6611,11 @@ const PrinterCard = memo(function PrinterCard({
                                   }
                                   return null;
                                 })();
-                                // If inventory says 0% but AMS reports positive remain, prefer AMS
-                                // (inventory weight_used may be stale or over-counted - #676)
-                                const resolvedInventoryFill = (inventoryFill === 0 && hasFillLevel && tray.remain > 0)
-                                  ? null : inventoryFill;
-                                const effectiveFill = spoolmanFill ?? slotSpoolFill ?? resolvedInventoryFill ?? (hasFillLevel ? tray.remain : null);
+                                // The assigned spool's own figure, 0 % included: the tray's
+                                // remain never overrides it (upstream's #676 rule is not ours).
+                                const effectiveFill = spoolmanFill ?? slotSpoolFill ?? inventoryFill ?? (hasFillLevel ? tray.remain : null);
                                 const fillSource = (spoolmanFill !== null || slotSpoolFill !== null) ? 'spoolman' as const
-                                  : resolvedInventoryFill !== null ? 'inventory' as const
+                                  : inventoryFill !== null ? 'inventory' as const
                                   : hasFillLevel ? 'ams' as const
                                   : undefined;
 
@@ -6629,12 +7021,10 @@ const PrinterCard = memo(function PrinterCard({
                           }
                           return null;
                         })();
-                        // If inventory says 0% but AMS reports positive remain, prefer AMS (#676)
-                        const htResolvedInventoryFill = (htInventoryFill === 0 && hasFillLevel && tray.remain > 0)
-                          ? null : htInventoryFill;
-                        const htEffectiveFill = htSpoolmanFill ?? htSlotSpoolFill ?? htResolvedInventoryFill ?? (hasFillLevel ? tray.remain : null);
+                        // The assigned spool's own figure, 0 % included (no #676 override).
+                        const htEffectiveFill = htSpoolmanFill ?? htSlotSpoolFill ?? htInventoryFill ?? (hasFillLevel ? tray.remain : null);
                         const htFillSource = (htSpoolmanFill !== null || htSlotSpoolFill !== null) ? 'spoolman' as const
-                          : htResolvedInventoryFill !== null ? 'inventory' as const
+                          : htInventoryFill !== null ? 'inventory' as const
                           : hasFillLevel ? 'ams' as const
                           : undefined;
 
@@ -7100,346 +7490,66 @@ const PrinterCard = memo(function PrinterCard({
                     )}
 
                     {/* External spool(s): a row of their own, one compact tile */}
-                      {status.vt_tray.length > 0 && showExternalSpool && (
+                      {status.vt_tray.length > 0 && showExternalSpool && (() => {
+                        // A direct rack: one input per PrintTool, Ext-1..Ext-N in PrintTool order.
+                        const shownExternals = trayLayout.directRack
+                          ? externalsByPrintTool(status.vt_tray.map(tray => ({ ...tray, id: tray.id ?? EXTERNAL_DEPUTY_ID })))
+                          : [...status.vt_tray].sort((a, b) => (a.id ?? EXTERNAL_DEPUTY_ID) - (b.id ?? EXTERNAL_DEPUTY_ID));
+                        // The label an input has without a person's name (#3874).
+                        const defaultExternalLabel = (trayId: number) => trayLayout.directRack
+                          ? externalLabel(trayId)
+                          : isDualNozzle
+                            ? (trayId === 254 ? t('printers.extL') : t('printers.extR'))
+                            : t('printers.external');
+                        // The header names the named inputs: one tile – its name; several –
+                        // "Ext · Ext-R: Dryer", the full text as the hint when it is cut.
+                        const namedExternals = shownExternals.flatMap((vt) => {
+                          const trayId = vt.id ?? EXTERNAL_DEPUTY_ID;
+                          const name = externalInputName(externalInputs, trayId);
+                          if (!name) return [];
+                          return [shownExternals.length === 1 ? name : t('printers.externalInputSettings.namedSlot', { label: defaultExternalLabel(trayId), name })];
+                        });
+                        const externalHeader = shownExternals.length === 1 && namedExternals.length === 1
+                          ? namedExternals[0]
+                          : [t('printers.external'), ...namedExternals].join(' · ');
+                        const canEditExternalInputs = hasPermission('printers:update');
+                        return (
                         <div className={`max-w-full min-w-0 p-2.5 bg-bambu-dark rounded-lg border border-bambu-dark-tertiary/30 ${trayLayout.directRack ? 'w-full' : status.vt_tray.length === 1 ? 'w-[calc(var(--pc-i4,1rem)*6)]' : 'w-[calc(var(--pc-i4,1rem)*10)]'}`}>
-                          <div className="flex items-center justify-center gap-1 mb-2">
-                            <span className="text-[length:var(--pc-t10,10px)] text-white font-medium">{t('printers.external')}</span>
+                          <div className="flex items-center justify-center gap-1 mb-2 min-w-0">
+                            <span
+                              className="min-w-0 truncate text-[length:var(--pc-t10,10px)] text-white font-medium"
+                              data-testid="external-header"
+                              data-hint={namedExternals.length > 0 ? externalHeader : undefined}
+                            >
+                              {externalHeader}
+                            </span>
+                            {canEditExternalInputs && (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setExternalInputEditorOpen(true); }}
+                                className="shrink-0 p-0.5 text-bambu-gray hover:text-white rounded"
+                                aria-label={t('printers.externalInputSettings.edit')}
+                                data-hint={t('printers.externalInputSettings.edit')}
+                                data-testid="external-input-settings-edit"
+                              >
+                                <Pencil className="w-[var(--pc-i25,0.625rem)] h-[var(--pc-i25,0.625rem)]" />
+                              </button>
+                            )}
                           </div>
-                          {/* A direct rack: one input per PrintTool, Ext-1..Ext-N in PrintTool order. */}
+                          {externalInputEditorOpen && canEditExternalInputs && (
+                            <ExternalInputSettingsModal
+                              printerId={printer.id}
+                              inputs={shownExternals.map((vt) => ({ trayId: vt.id ?? EXTERNAL_DEPUTY_ID, defaultLabel: defaultExternalLabel(vt.id ?? EXTERNAL_DEPUTY_ID) }))}
+                              settings={externalInputs}
+                              onClose={() => setExternalInputEditorOpen(false)}
+                            />
+                          )}
                           <div className={`grid ${trayLayout.directRack ? 'grid-cols-[repeat(auto-fill,minmax(calc(var(--pc-i4,1rem)*3),1fr))]' : status.vt_tray.length > 1 ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5`}>
-                            {(trayLayout.directRack
-                              ? externalsByPrintTool(status.vt_tray.map(tray => ({ ...tray, id: tray.id ?? EXTERNAL_DEPUTY_ID })))
-                              : [...status.vt_tray].sort((a, b) => (a.id ?? 254) - (b.id ?? 254))
-                            ).map((extTray) => {
-                              const extTrayId = extTray.id ?? 254;
-                              // A direct rack's input: its commands follow the tray's verdict.
-                              const extRackAction = rackActions.get(extTrayId);
-                              // On dual-nozzle (H2C/H2D), tray_now=254 means "external spool"
-                              // generically - use active_extruder to determine L vs R:
-                              // extruder 1=left → Ext-L (id=254), extruder 0=right → Ext-R (id=255)
-                              const isExtActive = isDualNozzle && effectiveTrayNow === 254
-                                ? (extTrayId === 254 && status.active_extruder === 1) ||
-                                  (extTrayId === 255 && status.active_extruder === 0)
-                                : effectiveTrayNow === extTrayId;
-                              // The stored index: 0 / 1, a direct rack's 247-253 -> 2-8 (utils/trayIds)
-                              const slotTrayId = externalSlotIndex(extTrayId);
-                              const extLabel = trayLayout.directRack
-                                ? externalLabel(extTrayId)
-                                : isDualNozzle
-                                  ? (extTrayId === 254 ? t('printers.extL') : t('printers.extR'))
-                                  : '';
-                              const extCloudInfo = extTray.tray_info_idx ? filamentInfo?.[extTray.tray_info_idx] : null;
-
-                              const extTrayTag = (extTray.tray_uuid || extTray.tag_uid || getFallbackSpoolTag(printer.serial_number, 255, slotTrayId))?.toUpperCase();
-                              const extLinkedSpool = extTrayTag ? linkedSpools?.[extTrayTag] : undefined;
-                              const extSpoolmanFill = getSpoolmanFillLevel(extLinkedSpool);
-                              // Slot-assigned-only spool for the External Spool slot (upstream PR #1241).
-                              // External feed AMS id is 255 (firmware convention).
-                              const extSlotAssignmentForFill = spoolmanEnabled && !spoolmanLoading
-                                ? spoolmanSlotAssignments?.find((a) => a.printer_id === printer.id && a.ams_id === 255 && a.tray_id === slotTrayId)
-                                : undefined;
-                              const extSlotSpoolForFill = extSlotAssignmentForFill
-                                ? spoolmanSpools?.find((s) => s.id === extSlotAssignmentForFill.spoolman_spool_id)
-                                : undefined;
-                              const extSlotSpoolFill = (extSlotSpoolForFill && (extSlotSpoolForFill.label_weight ?? 0) > 0)
-                                ? Math.round(Math.max(0, (extSlotSpoolForFill.label_weight ?? 0) - extSlotSpoolForFill.weight_used) / (extSlotSpoolForFill.label_weight ?? 1) * 100)
-                                : null;
-                              const extInventoryAssignment = onGetAssignment?.(printer.id, 255, slotTrayId);
-                              const extInventoryFill = (() => {
-                                const sp = extInventoryAssignment?.spool;
-                                if (sp && sp.label_weight > 0 && sp.weight_used != null) {
-                                  return Math.round(Math.max(0, sp.label_weight - sp.weight_used) / sp.label_weight * 100);
-                                }
-                                return null;
-                              })();
-                              const extHasFillLevel = extTray.tray_type && extTray.remain >= 0;
-                              // If inventory says 0% but AMS reports positive remain, prefer AMS (#676)
-                              const extResolvedInventoryFill = (extInventoryFill === 0 && extHasFillLevel && extTray.remain > 0)
-                                ? null : extInventoryFill;
-                              const extEffectiveFill = extSpoolmanFill ?? extSlotSpoolFill ?? extResolvedInventoryFill ?? (extHasFillLevel ? extTray.remain : null);
-                              const extFillSource = (extSpoolmanFill !== null || extSlotSpoolFill !== null) ? 'spoolman' as const
-                                : extResolvedInventoryFill !== null ? 'inventory' as const
-                                : extHasFillLevel ? 'ams' as const
-                                : undefined;
-
-                              const extFilamentData = {
-                                vendor: (isBambuLabSpool(extTray) ? 'Bambu Lab' : 'Generic') as 'Bambu Lab' | 'Generic',
-                                profile: (extSlotSpoolForFill ? [extSlotSpoolForFill.brand, extSlotSpoolForFill.slicer_filament_name?.split('@')[0].trim() || extSlotSpoolForFill.material].filter(Boolean).join(' ').trim() : null)
-                                  || extInventoryAssignment?.spool?.slicer_filament_name
-                                  || extCloudInfo?.name
-                                  || extTray.tray_sub_brands
-                                  || extTray.tray_type
-                                  || 'Unknown',
-                                colorName: resolveMultiColorName(extTray.cols) ?? getColorName(extTray.tray_color || '', extTray.tray_sub_brands, extTray.tray_info_idx),
-                                colorHex: extTray.tray_color || null,
-                                kFactor: formatKValue(extTray.k),
-                                fillLevel: extEffectiveFill,
-                                trayUuid: extTray.tray_uuid || null,
-                                tagUid: extTray.tag_uid || null,
-                                fillSource: extFillSource,
-                              };
-
-                              const isEmpty = !extTray.tray_type;
-                              const blankSpool = isEmpty
-                                ? blankSlotSpool(255, slotTrayId, extLabel || t('printers.external'), false)
-                                : {};
-                              const extSlotContent = (
-                                <div className={`bg-bambu-dark-tertiary rounded p-1 text-center ${isEmpty ? 'opacity-50' : ''} ${isExtActive ? 'ring-2 ring-bambu-green ring-offset-1 ring-offset-bambu-dark' : ''}`}>
-                                  {/* Filament color circle with 1-based slot number centered inside */}
-                                  <FilamentSlotCircle
-                                    trayColor={extTray.tray_color}
-                                    trayColors={extTray.cols}
-                                    ctype={extTray.ctype}
-                                    trayType={extTray.tray_type}
-                                    isEmpty={isEmpty}
-                                    slotNumber={trayLayout.directRack ? externalPrintTool(extTrayId) : isDualNozzle ? (extTrayId === 254 ? 'L' : 'R') : slotTrayId + 1}
-                                    pendingColor={blankSpool.assigned?.colorHex}
-                                  />
-                                  <div className={`text-[length:var(--pc-t9,9px)] font-bold truncate ${isEmpty ? 'text-white/40' : 'text-white'}`}>
-                                    {extTray.tray_type || '-'}
-                                  </div>
-                                  <KValueLine k={isEmpty ? null : extTray.k} reserve={anySlotHasKValue} />
-                                  <div className="mt-1 h-1.5 bg-black/30 rounded-full overflow-hidden">
-                                    {extEffectiveFill !== null && extEffectiveFill >= 0 && !isEmpty && (
-                                      <div
-                                        className="h-full rounded-full transition-all"
-                                        style={{
-                                          width: `${extEffectiveFill}%`,
-                                          backgroundColor: getFillBarColor(extEffectiveFill),
-                                        }}
-                                      />
-                                    )}
-                                  </div>
-                                </div>
-                              );
-
-                              return (
-                                <div key={extTrayId} className="relative group">
-                                  {/* Slot-options menu (#891 — Load/Unload from the printer card).
-                                   * For external spools the global tray_id IS extTrayId (254=Ext-L
-                                   * single-extruder/H2D-left, 255=Ext-R H2D-right) — different from
-                                   * the inline AMS slots where the tray_id is computed from the
-                                   * unit's numbering (utils/trayIds). Hidden while RUNNING, mirroring the
-                                   * AMS-slot popover gating above. */}
-                                  {status?.state !== 'RUNNING' && (
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setAmsSlotMenu(
-                                          amsSlotMenu?.amsId === 255 && amsSlotMenu?.slotId === slotTrayId
-                                            ? null
-                                            : { amsId: 255, slotId: slotTrayId }
-                                        );
-                                      }}
-                                      className="absolute -top-1 -right-1 w-[var(--pc-i4,1rem)] h-[var(--pc-i4,1rem)] bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-full flex items-center justify-center can-hover:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity z-10 hover:bg-bambu-dark-tertiary"
-                                      aria-label={t('printers.slotOptions')} data-hint={t('printers.slotOptions')}
-                                    >
-                                      <MoreVertical className="w-[var(--pc-i25,0.625rem)] h-[var(--pc-i25,0.625rem)] text-bambu-gray" />
-                                    </button>
-                                  )}
-                                  {status?.state !== 'RUNNING' && amsSlotMenu?.amsId === 255 && amsSlotMenu?.slotId === slotTrayId && (
-                                    <div className="absolute top-full left-0 mt-1 z-50 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg shadow-xl py-1 min-w-[140px]">
-                                      <button
-                                        className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 ${
-                                          hasPermission('printers:control')
-                                            ? 'text-white hover:bg-bambu-dark-tertiary'
-                                            : 'text-bambu-gray/50 cursor-not-allowed'
-                                        }`}
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          if (!hasPermission('printers:control')) return;
-                                          amsLoadMutation.mutate({ trayId: extTrayId });
-                                          setAmsSlotMenu(null);
-                                        }}
-                                        disabled={amsLoadMutation.isPending || !hasPermission('printers:control') || extRackAction?.can_load === false}
-                                        data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(extRackAction?.load_refusal)}
-                                      >
-                                        <ArrowDownToLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
-                                        {amsLoadMutation.isPending ? t('printers.ams.loading') : t('printers.ams.load')}
-                                      </button>
-                                      <button
-                                        className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 ${
-                                          hasPermission('printers:control')
-                                            ? 'text-white hover:bg-bambu-dark-tertiary'
-                                            : 'text-bambu-gray/50 cursor-not-allowed'
-                                        }`}
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          if (!hasPermission('printers:control')) return;
-                                          amsUnloadMutation.mutate(extTrayId);
-                                          setAmsSlotMenu(null);
-                                        }}
-                                        disabled={amsUnloadMutation.isPending || !hasPermission('printers:control') || extRackAction?.can_unload === false}
-                                        data-hint={!hasPermission('printers:control') ? t('printers.permission.noControl') : rackRefusalText(extRackAction?.unload_refusal)}
-                                      >
-                                        <ArrowUpFromLine className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
-                                        {amsUnloadMutation.isPending ? t('printers.ams.unloading') : t('printers.ams.unload')}
-                                      </button>
-                                      {/* A direct rack: a TPU285 hotend's input is read through its rack slot (Studio). */}
-                                      {extRackAction && (
-                                        <button
-                                          className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 ${
-                                            hasPermission('printers:ams_rfid') && extRackAction.can_read
-                                              ? 'text-white hover:bg-bambu-dark-tertiary'
-                                              : 'text-bambu-gray/50 cursor-not-allowed'
-                                          }`}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (!hasPermission('printers:ams_rfid') || !extRackAction.can_read) return;
-                                            refreshAmsSlotMutation.mutate({ amsId: 255, slotId: slotTrayId });
-                                            setAmsSlotMenu(null);
-                                          }}
-                                          disabled={!hasPermission('printers:ams_rfid') || !extRackAction.can_read}
-                                          data-hint={!hasPermission('printers:ams_rfid') ? t('printers.permission.noAmsRfid') : rackRefusalText(extRackAction.read_refusal)}
-                                        >
-                                          <RefreshCw className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
-                                          {t('printers.rfid.reread')}
-                                        </button>
-                                      )}
-                                    </div>
-                                  )}
-                                  {!isEmpty ? (
-                                    <FilamentHoverCard
-                                      data={extFilamentData}
-                                      spoolman={{
-                                        enabled: spoolmanEnabled,
-                                        // #1457: slot assignment outranks tag-link (see top-level slot block).
-                                        linkedSpoolId: extSlotAssignmentForFill?.spoolman_spool_id
-                                          ?? (extTrayTag ? linkedSpools?.[extTrayTag]?.id : undefined),
-                                        spoolmanUrl,
-                                        syncMode: spoolmanSyncMode,
-                                        onLinkSpool: (spoolmanEnabled && !extSlotAssignmentForFill && !extInventoryAssignment) ? () => {
-                                          const linkTag = (extFilamentData.trayUuid || extFilamentData.tagUid || getFallbackSpoolTag(printer.serial_number, 255, slotTrayId)).toUpperCase();
-                                          setLinkSpoolModal({
-                                            tagUid: extFilamentData.tagUid || linkTag,
-                                            trayUuid: extFilamentData.trayUuid || '',
-                                            printerId: printer.id,
-                                            amsId: 255,
-                                            trayId: slotTrayId,
-                                          });
-                                        } : undefined,
-                                        onUnlinkSpool: extLinkedSpool?.id ? () => unlinkSpoolMutation.mutate(extLinkedSpool.id) : undefined,
-                                      }}
-                                      inventory={(() => {
-                                        // Spoolman-mode inventory branch (upstream PR #1241).
-                                        if (spoolmanEnabled) {
-                                          if (spoolmanLoading) return undefined;
-                                          const spoolmanSpool = extSlotSpoolForFill;
-                                          return {
-                                            assignedSpool: spoolmanSpool ? {
-                                              id: spoolmanSpool.id,
-                                              material: spoolmanSpool.material,
-                                              brand: spoolmanSpool.brand ?? null,
-                                                // A synthesized name is the spool's subtype, not a colour: it must
-                                                // not outrank the catalogue answer on the card.
-                                                color_name: spoolmanSpool.color_name_is_synthesized ? null : (spoolmanSpool.color_name ?? null),
-                                                // The spool's own swatch (upstream #2967). Spoolman carries the
-                                                // extra stops but no effect field, so those rolls gradient and never shimmer.
-                                                subtype: spoolmanSpool.subtype ?? null,
-                                                rgba: spoolmanSpool.rgba ?? null,
-                                                extra_colors: spoolmanSpool.extra_colors ?? null,
-                                                effect_type: spoolmanSpool.effect_type ?? null,
-                                              remainingWeightGrams: spoolmanSpool.label_weight
-                                                ? Math.max(0, Math.round(spoolmanSpool.label_weight - spoolmanSpool.weight_used))
-                                                : undefined,
-                                              displayName: formatSpoolDisplayName(spoolmanSpool, effectiveSpoolTemplate),
-                                            } : null,
-                                            onAssignSpool: () => setAssignSpoolModal({
-                                              printerId: printer.id,
-                                              amsId: 255,
-                                              trayId: slotTrayId,
-                                              trayInfo: {
-                                                type: extTray.tray_type || extFilamentData.profile,
-                                                material: extTray.tray_type ?? undefined,
-                                                profile: extFilamentData.profile,
-                                                color: extFilamentData.colorHex || '',
-                                                location: extLabel || t('printers.external'),
-                                              },
-                                              currentSpool: spoolmanSpool ? {
-                                                id: spoolmanSpool.id,
-                                                displayName: formatSpoolDisplayName(spoolmanSpool, effectiveSpoolTemplate),
-                                                source: 'spoolman',
-                                              } : undefined,
-                                            }),
-                                            onUnassignSpool: spoolmanSpool ? () => onUnassignSpoolmanSpool?.(spoolmanSpool.id) : undefined,
-                                          };
-                                        }
-                                        if (inventoryModeUnknown) return { assignedSpool: null, unavailableReason: t('inventory.inventoryModeUnknownAssign') };
-                                        if (spoolmanUnreachable) return { assignedSpool: null, unavailableReason: t('inventory.spoolmanUnreachableAssign') };
-                                        const assignment = onGetAssignment?.(printer.id, 255, slotTrayId);
-                                        return {
-                                          assignedSpool: assignment?.spool ? {
-                                            id: assignment.spool.id,
-                                            material: assignment.spool.material,
-                                            brand: assignment.spool.brand,
-                                            color_name: assignment.spool.color_name,
-                                            // The spool's own swatch (upstream #2967).
-                                            subtype: assignment.spool.subtype ?? null,
-                                            rgba: assignment.spool.rgba ?? null,
-                                            extra_colors: assignment.spool.extra_colors ?? null,
-                                            effect_type: assignment.spool.effect_type ?? null,
-                                            remainingWeightGrams: Math.max(0, Math.round(assignment.spool.label_weight - assignment.spool.weight_used)),
-                                            displayName: formatSpoolDisplayName(assignment.spool, effectiveSpoolTemplate),
-                                          } : null,
-                                          onAssignSpool: () => setAssignSpoolModal({
-                                            printerId: printer.id,
-                                            amsId: 255,
-                                            trayId: slotTrayId,
-                                            trayInfo: {
-                                              type: extTray.tray_type || extFilamentData.profile,
-                                              material: extTray.tray_type ?? undefined,
-                                              profile: extFilamentData.profile,
-                                              color: extFilamentData.colorHex || '',
-                                              location: extLabel || t('printers.external'),
-                                            },
-                                            currentSpool: assignment?.spool ? {
-                                              id: assignment.spool.id,
-                                              displayName: formatSpoolDisplayName(assignment.spool, effectiveSpoolTemplate),
-                                              source: 'inventory',
-                                            } : undefined,
-                                          }),
-                                          onUnassignSpool: assignment ? () => onUnassignSpool?.(printer.id, 255, slotTrayId) : undefined,
-                                        };
-                                      })()}
-                                      configureSlot={{
-                                        enabled: hasPermission('printers:control'),
-                                        onConfigure: () => setConfigureSlotModal({
-                                          amsId: 255,
-                                          trayId: slotTrayId,
-                                          trayCount: 1,
-                                          trayType: extTray.tray_type || undefined,
-                                          trayColor: extTray.tray_color || undefined,
-                                          traySubBrands: extTray.tray_sub_brands || undefined,
-                                          trayInfoIdx: extTray.tray_info_idx || undefined,
-                                          extruderId: isDualNozzle ? (extTrayId === 254 ? 1 : 0) : undefined,
-                                          caliIdx: extTray.cali_idx,
-                                        }),
-                                      }}
-                                    >
-                                      {extSlotContent}
-                                    </FilamentHoverCard>
-                                  ) : (
-                                    <EmptySlotHoverCard
-                                      {...blankSpool}
-                                      configureSlot={{
-                                        enabled: hasPermission('printers:control'),
-                                        onConfigure: () => setConfigureSlotModal({
-                                          amsId: 255,
-                                          trayId: slotTrayId,
-                                          trayCount: 1,
-                                          extruderId: isDualNozzle ? (extTrayId === 254 ? 1 : 0) : undefined,
-                                        }),
-                                      }}
-                                    >
-                                      {extSlotContent}
-                                    </EmptySlotHoverCard>
-                                  )}
-                                </div>
-                              );
-                            })}
+                            {shownExternals.map((extTray) => renderExternalTile(extTray))}
                           </div>
                         </div>
-                      )}
+                        );
+                      })()}
                   </div>
                 </div>
               );
@@ -8116,6 +8226,21 @@ const PrinterCard = memo(function PrinterCard({
             setShowRefillConfirm(false);
           }}
           onCancel={() => setShowRefillConfirm(false)}
+        />
+      )}
+
+      {/* A direct rack's Unload all: confirm, and say the printer will ask for a hand pull. */}
+      {unloadAllConfirm && (
+        <ConfirmModal
+          title={t('printers.rackAms.unloadAllTitle')}
+          message={t('printers.rackAms.unloadAllMessage')}
+          confirmText={t('printers.rackAms.unloadAll')}
+          variant="default"
+          onConfirm={() => {
+            amsUnloadAllMutation.mutate();
+            setUnloadAllConfirm(false);
+          }}
+          onCancel={() => setUnloadAllConfirm(false)}
         />
       )}
 

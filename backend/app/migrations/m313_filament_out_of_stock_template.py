@@ -18,7 +18,7 @@ from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
 
-version = 312
+version = 313
 name = "filament_out_of_stock_template"
 
 _EVENT = "filament_out_of_stock"
@@ -50,4 +50,4 @@ async def seed(session_factory):
             {"e": _EVENT, "n": data["name"], "t": data["title_template"], "b": data["body_template"], "d": True},
         )
         await db.commit()
-        logger.info("m312: seeded the %s notification template (%s)", _EVENT, lang or "en")
+        logger.info("m313: seeded the %s notification template (%s)", _EVENT, lang or "en")

@@ -2205,6 +2205,16 @@
   "r3": "n/a",
   "rule": "slice job (candidate)"
  },
+ "backend/app/services/spool_csv.py::persist_import": {
+  "candidates": {
+   "orm-attr:AutoQueueItem|PrintQueueItem|PrinterQueue[status]@row": "other: a CSV import row result (ImportRowResult)"
+  },
+  "class": "n/a",
+  "lock": "n/a",
+  "owner": "-",
+  "r3": "n/a",
+  "rule": "import row result, not a row (candidate)"
+ },
  "backend/app/services/swap_job_refresh.py::refresh": {
   "candidates": {
    "orm-attr:AutoQueueItem|PrintQueueItem[source_snapshot]@row": "target"
@@ -2469,16 +2479,6 @@
   "owner": "caller",
   "r3": "missing",
   "rule": "constructor of the copy; the link is rewritten by queue_source_link.apply_link before the insert"
- },
- "backend/app/services/spool_csv.py::persist_import": {
-  "candidates": {
-   "orm-attr:AutoQueueItem|PrintQueueItem|PrinterQueue[status]@row": "other: a CSV import row"
-  },
-  "class": "n/a",
-  "lock": "n/a",
-  "owner": "-",
-  "r3": "n/a",
-  "rule": "a spool CSV import row, not a queue row (candidate)"
  },
  "backend/app/services/assembly/job.py::_prepare_rows": {
   "candidates": {

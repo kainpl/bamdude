@@ -1,4 +1,5 @@
 import { EXTERNAL_DEPUTY_ID, externalSlotIndex, externalsByPrintTool } from '../utils/trayIds';
+import { externalInputNameAt, useExternalInputs } from '../utils/externalInput';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -65,6 +66,8 @@ export function AssignToSlotModal({ spool, spoolmanMode, onClose, onAssigned }: 
     enabled: printerId !== null,
   });
   const { data: settings } = useQuery({ queryKey: ['ui-preferences'], queryFn: () => api.getUiPreferences() });
+  // A person's names of the printer's external inputs (#3874), for the slot labels.
+  const { data: externalInputs } = useExternalInputs(printerId);
   // Who sits where now — to name a slot's current spool (replace mode).
   const { data: assignments } = useQuery({
     queryKey: ['spool-assignments'],
@@ -139,7 +142,8 @@ export function AssignToSlotModal({ spool, spoolmanMode, onClose, onAssigned }: 
     };
   };
 
-  const slotLabel = (u: Unit, trayId: number) => formatSlotLabel(u.amsId, trayId, u.isHt, u.external);
+  const slotLabel = (u: Unit, trayId: number) =>
+    (u.external ? externalInputNameAt(externalInputs, trayId) : undefined) ?? formatSlotLabel(u.amsId, trayId, u.isHt, u.external);
 
   const choose = (u: Unit, trayId: number, tray: AMSTray) => {
     const profile = tray.tray_sub_brands || tray.tray_type || '';
@@ -151,7 +155,9 @@ export function AssignToSlotModal({ spool, spoolmanMode, onClose, onAssigned }: 
         material: tray.tray_type ?? undefined,
         profile,
         color: tray.tray_color || '',
-        location: u.external ? u.label : t('configureAmsSlot.slotLabel', { ams: u.label, slot: trayId + 1 }),
+        location: u.external
+          ? externalInputNameAt(externalInputs, trayId) ?? u.label
+          : t('configureAmsSlot.slotLabel', { ams: u.label, slot: trayId + 1 }),
       },
       currentSpool: currentSpoolOf(u.amsId, trayId),
     });

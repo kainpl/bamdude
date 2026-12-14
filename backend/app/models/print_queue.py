@@ -118,7 +118,7 @@ class PrintQueueItem(Base):
     # failure does not keep skipping everything queued behind it after the
     # operator has dealt with it. Reached through ``unskip``.
     gate_acknowledged: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
-    # «Print anyway» (G02 N12, m311): a person let this job go past a short spool «Loaded filament first»
+    # «Print anyway» (G02 N12, m312): a person let this job go past a short spool «Loaded filament first»
     # held it for. Written only by its door (``POST /queue/{id}/print-anyway``).
     skip_filament_check: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
@@ -233,7 +233,7 @@ class PrintQueueItem(Base):
     # Nullable: single-copy adds (quantity=1) leave this unset.
     batch_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
-    # The person's own label, such as an order number (m308, upstream #3847): every copy of the job keeps
+    # The person's own label, such as an order number (m309, upstream #3847): every copy of the job keeps
     # it, and the print it starts takes it as its note (job_lineage.stamp_execution).
     label: Mapped[str | None] = mapped_column(String(100), nullable=True)
 

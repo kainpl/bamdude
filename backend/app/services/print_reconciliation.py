@@ -632,6 +632,11 @@ async def _reconcile_complete_archive(
         # by now (spec gh109-o1 r2 R6, Codex recheck R1-2). Never a process mutex under SQLite's writer.
         if record_lives is not None and not record_lives():
             return None
+        if archive.printer_id is not None:
+            # The print is booked and committed: its slots get the new remaining weights (G03 §W5, N9).
+            from backend.app.services import slot_filament_weight
+
+            await slot_filament_weight.print_booked(archive.printer_id)
         if archive.printer_id is not None and not swap_owed:
             armed = await printer_manager.arm_awaiting_plate_clear(archive.printer_id, archive.id)
             if armed and status == "completed" and archive.started_at is not None and archive.print_time_seconds:

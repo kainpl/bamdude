@@ -228,7 +228,7 @@ export function ScheduleOptionsPanel({
         </div>
       )}
 
-      {/* The person's own label, such as an order number (m308, upstream #3847) */}
+      {/* The person's own label, such as an order number (m309, upstream #3847) */}
       <div>
         <label htmlFor="queueLabel" className="mb-1 flex items-center gap-1 text-sm text-bambu-gray">
           <Tag className="w-3.5 h-3.5" />

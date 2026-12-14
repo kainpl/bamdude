@@ -233,6 +233,20 @@ async def test_a_different_filament_in_the_slot_still_unlinks(db_session, printe
 
 @pytest.mark.asyncio
 @pytest.mark.integration
+@pytest.mark.parametrize(("reads_cols", "kept"), [(True, True), (False, False)])
+async def test_a_slot_showing_a_stop_of_a_multicolour_spool(db_session, printer_factory, main_db, reads_cols, kept):
+    """A printer that reads cols (fun2 bit 23) was sent all of a multi-colour spool's colours, and its
+    slot may show any of them; elsewhere only rgba went out, so a stop is another spool (upstream #3767)."""
+    printer, spool = await _assign(db_session, printer_factory, material="PLA", extra_colors="00FF00FF,0000FFFF")
+    status = SimpleNamespace(state="IDLE", raw_data={}, manual_multi_color=reads_cols)
+
+    await _push(printer.id, _slot("PLA", tray_color="00FF00FF"), status=status)
+
+    assert await _links(db_session, printer.id) == ([(spool.id, "PLA")] if kept else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
 async def test_support_echo_keeps_the_binding_but_plain_pla_releases_it(db_session, printer_factory, main_db):
     printer, spool = await _assign(db_session, printer_factory, material="PLA", filament_family_id="GFS05")
     support = _slot("PLA")

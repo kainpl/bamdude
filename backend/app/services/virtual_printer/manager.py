@@ -320,6 +320,7 @@ def _captured_ams_mapping(slicer_opts: dict | None, *, dual_nozzle: bool, vp_nam
     import json
 
     from backend.app.services.bambu_mqtt import resolve_external_spools_in_mapping, resolve_lite_trays_in_mapping
+    from backend.app.utils.tray_ids import ams_ht_from_flat_mapping
 
     if slicer_opts is None:
         return None
@@ -339,7 +340,7 @@ def _captured_ams_mapping(slicer_opts: dict | None, *, dual_nozzle: bool, vp_nam
         except json.JSONDecodeError:
             detail = None
     resolved = resolve_external_spools_in_mapping(
-        resolve_lite_trays_in_mapping(raw, detail), detail, dual_nozzle, layout
+        resolve_lite_trays_in_mapping(ams_ht_from_flat_mapping(raw), detail), detail, dual_nozzle, layout
     )
     # Still all -1: the slicer resolved nothing. Stored, it would read as an explicit pick.
     if not any(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in resolved):

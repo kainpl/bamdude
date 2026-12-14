@@ -605,6 +605,14 @@ class ChargeCheck:
         )
         return False
 
+    async def bound_spool(self, number: int) -> dict | None:
+        """The spool a journal number names, when it is the one the binding meant — read once per print,
+        and never judged for a charge (nothing adopted, nothing refuted): None when refuted or unreadable."""
+        spool = await self._spool(number)
+        if not isinstance(spool, dict):
+            return None
+        return spool if await self._row_verdict(number, spool) in (None, SAME, UNKNOWN) else None
+
     async def admits(self, number: int, *, slot_stamp=FROM_ROWS, tray: int, grams: float) -> Admission:
         """Read the number's spool (once per print) and judge it; refused grams are noted."""
         spool = await self._spool(number)

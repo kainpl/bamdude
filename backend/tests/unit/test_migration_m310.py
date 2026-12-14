@@ -1,4 +1,4 @@
-"""m309 adds the plate changer's columns and seeds its template (upstream #3575, G02 N14)."""
+"""m310 adds the plate changer's columns and seeds its template (upstream #3575, G02 N14)."""
 
 import json
 from pathlib import Path
@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from backend.app.migrations import m309_plate_changer as migration
+from backend.app.migrations import m310_plate_changer as migration
 from backend.app.models.notification_template import DEFAULT_TEMPLATES
 
 _EVENT = "plate_changer_empty"

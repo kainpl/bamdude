@@ -26,7 +26,7 @@ from backend.app.services.usage_tracker import (
     PrintSession,
     _active_sessions,
     clear_persisted_session,
-    discard_session,
+    forget_finished_session,
     get_persisted_print_name,
     on_print_start,
     persist_session,
@@ -174,14 +174,15 @@ class TestTheTrayChangeLog:
 
 class TestClosingOut:
     @pytest.mark.asyncio
-    async def test_discard_clears_memory_and_disk(self, db_session, printer_factory):
+    async def test_forgetting_clears_memory_and_disk(self, db_session, printer_factory):
         printer = await printer_factory()
-        _active_sessions[printer.id] = _session(printer.id)
-        await persist_session(db_session, _active_sessions[printer.id], [(0, 0)])
+        pid = printer.id
+        _active_sessions[pid] = _session(pid, archive_identity="arch-a")
+        await persist_session(db_session, _active_sessions[pid], [(0, 0)])
 
-        await discard_session(db_session, printer.id)
+        await forget_finished_session(db_session, pid, "arch-a", still_current=lambda: False)
 
-        assert printer.id not in _active_sessions
+        assert pid not in _active_sessions
         assert (await db_session.execute(select(ActivePrintSession))).scalars().all() == []
 
     @pytest.mark.asyncio

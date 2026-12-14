@@ -1788,6 +1788,23 @@ async def sync_spoolman_ams_weights(
         # ``grams_remaining``, not ``grams_used`` — Spoolman is told what is
         # LEFT. The firmware's own grams win where offered, which also means
         # this path no longer needs the label weight at all in that case.
+        # A tray that takes our weight shows our own figure (G03 §W7).
+        from backend.app.services import slot_filament_weight as weights
+
+        if not weights.remain_is_a_reading(
+            printer_manager.get_model(assignment.printer_id),
+            (assignment.printer_id, assignment.ams_id, assignment.tray_id),
+            (weights.SPOOLMAN, assignment.spoolman_spool_id),
+            tray,
+            spool_tags=weights.spoolman_spool_tags(spool_dict),
+            total=label_weight,
+            remaining=spool_dict.get("remaining_weight"),
+        ):
+            logger.info(
+                "Spoolman AMS sync: spool %d's tray shows BamDude's own weight, skipping", assignment.spoolman_spool_id
+            )
+            skipped += 1
+            continue
         _remaining = grams_remaining(tray.get("remain_g"), remain_val, label_weight)
         if _remaining is None:
             skipped += 1
@@ -1853,6 +1870,61 @@ def spoolman_slot_unreachable(printer_id: int) -> bool:
     return not getattr(getattr(client, "state", None), "connected", False)
 
 
+async def spoolman_slot_plan(
+    db: AsyncSession,
+    *,
+    mapped: dict,
+    spoolman_spool_id: int,
+    spool_registered: str | None,
+    printer_id: int,
+    ams_id: int,
+    tray_id: int,
+):
+    """What :func:`apply_spoolman_spool_to_slot` publishes for a Spoolman spool on this slot.
+
+    Returns ``(plan, matching_fc)``: the slot plan before the printer's backup-compatibility
+    projection, and the K link it binds (None without one). One computation for the publish
+    and for the check whether the spool's own preset differs from a tag's profile
+    (``services/tag_preset``). The family comes from the linked calibration when one exists,
+    else the preset stored on the spool, else a stand-in for the material; the precedence
+    lives inside the builder.
+    """
+    from backend.app.services.slot_assignment import build_slot_assignment  # noqa: PLC0415
+    from backend.app.utils.slot_nozzle import slot_nozzle  # noqa: PLC0415
+
+    state = printer_manager.get_status(printer_id)
+    # The nozzle THIS slot feeds — diameter, hotend and flow type.
+    nozzle = slot_nozzle(state, ams_id, tray_id)
+    # Pick link by matching nozzle on the joined filament_calibration.
+    matching_fc = await resolve_spoolman_slot_kprofile(
+        db,
+        printer_id=printer_id,
+        spoolman_spool_id=spoolman_spool_id,
+        spool_registered=spool_registered,
+        nozzle_diameter=nozzle.diameter_float,
+        slot_extruder=nozzle.extruder,
+        nozzle_flow=nozzle.flow,
+    )
+    tray_color = (mapped.get("rgba") or "808080FF").upper()
+    if len(tray_color) == 6:
+        tray_color = tray_color + "FF"
+    plan = await build_slot_assignment(
+        db,
+        family_id=matching_fc.filament_id if matching_fc else None,
+        stored_preset=mapped.get("slicer_filament"),
+        material_override=mapped.get("material") or "",
+        color_rgba=tray_color,
+        extra_colors=mapped.get("extra_colors"),
+        multi_color_direction=mapped.get("multi_color_direction"),
+        temp_overrides=(mapped.get("nozzle_temp_min"), None),
+        # Model cache, not PrinterInfo — see configure_ams_slot.
+        printer_model=printer_manager.get_model(printer_id),
+        nozzle_diameter=nozzle.diameter,
+        supports_user_preset=bool(getattr(state, "support_user_preset", False)),
+    )
+    return plan, matching_fc
+
+
 async def apply_spoolman_spool_to_slot(
     db: AsyncSession,
     *,
@@ -1887,10 +1959,6 @@ async def apply_spoolman_spool_to_slot(
     else:
         tray_sub_brands = tray_type
 
-    tray_color = (mapped.get("rgba") or "808080FF").upper()
-    if len(tray_color) == 6:
-        tray_color = tray_color + "FF"
-
     # Pull printer state from printer_manager. The previous
     # `mqtt_client.printer_state` access via hasattr always returned
     # None (the attribute is `state`, not `printer_state`), so the
@@ -1902,44 +1970,27 @@ async def apply_spoolman_spool_to_slot(
 
     nozzle = slot_nozzle(state, ams_id, tray_id)
     nozzle_diameter = nozzle.diameter
-    slot_extruder = nozzle.extruder
     nozzle_dia_float = nozzle.diameter_float
 
-    # Pick link by matching nozzle on the joined filament_calibration.
-    matching_fc = await resolve_spoolman_slot_kprofile(
-        db,
-        printer_id=printer_id,
-        spoolman_spool_id=spoolman_spool_id,
-        spool_registered=spool_registered,
-        nozzle_diameter=nozzle_dia_float,
-        slot_extruder=slot_extruder,
-        nozzle_flow=nozzle.flow,
-    )
-
     # ONE identity path (spec A §5.2): the family catalog builds the
-    # payload — family from the linked calibration when one exists,
-    # else the preset stored on the spool, else a stand-in for the
-    # material; the precedence lives inside the builder.
+    # payload (:func:`spoolman_slot_plan`).
     from backend.app.services.ams_backup_compatibility import (  # noqa: PLC0415
         kprofile_allowed,
         live_tray_for,
     )
-    from backend.app.services.slot_assignment import build_slot_assignment  # noqa: PLC0415
     from backend.app.services.slot_assignment_publish import publish_projected_slot  # noqa: PLC0415
 
     supports_user_preset = bool(getattr(state, "support_user_preset", False))
     # Model cache, not PrinterInfo — see configure_ams_slot.
     printer_model = printer_manager.get_model(printer_id)
-    plan = await build_slot_assignment(
+    plan, matching_fc = await spoolman_slot_plan(
         db,
-        family_id=matching_fc.filament_id if matching_fc else None,
-        stored_preset=mapped.get("slicer_filament"),
-        material_override=tray_type,
-        color_rgba=tray_color,
-        temp_overrides=(mapped.get("nozzle_temp_min"), None),
-        printer_model=printer_model,
-        nozzle_diameter=nozzle_diameter,
-        supports_user_preset=supports_user_preset,
+        mapped=mapped,
+        spoolman_spool_id=spoolman_spool_id,
+        spool_registered=spool_registered,
+        printer_id=printer_id,
+        ams_id=ams_id,
+        tray_id=tray_id,
     )
     for note in plan.warnings:
         logger.info("Spoolman %s: %s", source, note)
@@ -1967,7 +2018,7 @@ async def apply_spoolman_spool_to_slot(
         spool_tag_uid=mapped.get("tag_uid"),
         spool_tray_uuid=mapped.get("tray_uuid"),
         material=tray_type,
-        extra_colors=None,
+        extra_colors=mapped.get("extra_colors"),
         printer_model=printer_model,
         nozzle_diameter=nozzle_diameter,
         supports_user_preset=supports_user_preset,

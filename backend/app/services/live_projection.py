@@ -110,6 +110,7 @@ STATUS_FIELDS = frozenset(
         # A direct rack's per-tray slot verdicts and its running filament change:
         # tray numbers, refusal codes and a step code — no names.
         "rack_slot_actions",
+        "rack_unload_all",
         "filament_change",
         "ams_auto_switch_filament",
         "ams_backup_groups",

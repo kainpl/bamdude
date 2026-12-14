@@ -239,6 +239,11 @@
     "column": "tray_change_log",
     "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
   },
+  "active_print_sessions.tray_snapshot_start": {
+    "table": "active_print_sessions",
+    "column": "tray_snapshot_start",
+    "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
+  },
   "active_print_spoolman.filament_usage": {
     "table": "active_print_spoolman",
     "column": "filament_usage",

@@ -172,7 +172,7 @@ describe('PrintModal – saving an edited queue item', () => {
   });
 });
 
-describe('PrintModal – the job\'s label (m308, upstream #3847)', () => {
+describe('PrintModal – the job\'s label (m309, upstream #3847)', () => {
   let saved: Record<string, unknown>[];
   beforeEach(() => {
     saved = [];

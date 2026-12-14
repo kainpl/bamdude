@@ -647,7 +647,7 @@ describe('cloning jobs (#3441, #3440)', () => {
   });
 });
 
-describe('job labels (m308, upstream #3847)', () => {
+describe('job labels (m309, upstream #3847)', () => {
   let bulk: Record<string, unknown>[];
   let autoEdits: { id: string; body: Record<string, unknown> }[];
   beforeEach(() => {

@@ -15,6 +15,7 @@ three assignment routes each used to carry a copy of.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 from backend.app.services import ams_advertised_overlay as overlay
 from backend.app.services.ams_backup_compatibility import (
@@ -23,6 +24,7 @@ from backend.app.services.ams_backup_compatibility import (
     project_slot_assignment,
 )
 from backend.app.services.slot_assignment import SlotAssignmentPlan
+from backend.app.utils.ams_slot_colors import tag_tray_colors
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +51,8 @@ def publish_slot_plan(
         setting_id=plan.setting_id,
         cols=plan.cols,
         ctype=plan.ctype,
+        # The assigned spool's weight follows the accepted setting (G03 §W4, services/slot_filament_weight).
+        weight_follows=True,
     )
     if sent and verify:
         # Read-back verification (upstream #2582): the printer echoes the
@@ -124,11 +128,17 @@ async def publish_projected_slot(
             tray_id,
             projection.reasons,
         )
+    plan = projection.advertised
+    # A slot holding the spool's own RFID tag keeps the colours the tag gave it:
+    # a spool row made from the tag may know only one (upstream #3767). Such a
+    # slot is never projected (``slot_is_rfid``), so this is the spool's plan.
+    if tag_colors := tag_tray_colors(live_tray, spool_tray_uuid, spool_tag_uid):
+        plan = replace(plan, cols=tag_colors[0], ctype=tag_colors[1])
     sent = publish_slot_plan(
         client,
         ams_id=ams_id,
         tray_id=tray_id,
-        plan=projection.advertised,
+        plan=plan,
         tray_sub_brands=tray_sub_brands,
         tray_type_fallback=tray_type_fallback,
         verify=verify,

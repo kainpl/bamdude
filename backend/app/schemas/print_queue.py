@@ -35,7 +35,7 @@ def _blank_label_is_none(value: object) -> object:
     return value
 
 
-# A job's own label, such as an order number (m308, upstream #3847): trimmed, blank clears it, at most 100.
+# A job's own label, such as an order number (m309, upstream #3847): trimmed, blank clears it, at most 100.
 QueueLabel = Annotated[Annotated[str, Field(max_length=100)] | None, BeforeValidator(_blank_label_is_none)]
 
 

@@ -60,8 +60,9 @@ async def test_multicolour_spool_gets_cols_and_ctype(db_session):
         color_rgba="FF0000FF",
         extra_colors="00FF00FF,0000FFFF",
     )
-    assert plan.cols == ["FF0000FF", "00FF00FF", "0000FFFF"]
-    assert plan.ctype == 1
+    # The swatch's stops, not rgba before them; no subtype names a multi-colour filament: a gradient.
+    assert plan.cols == ["00FF00FF", "0000FFFF"]
+    assert plan.ctype == 0
 
 
 @pytest.mark.asyncio

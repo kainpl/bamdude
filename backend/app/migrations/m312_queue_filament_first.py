@@ -18,7 +18,7 @@ from backend.app.migrations.helpers import add_column
 
 logger = logging.getLogger(__name__)
 
-version = 311
+version = 312
 name = "queue_filament_first"
 
 _EVENT = "queue_job_waiting"
@@ -47,4 +47,4 @@ async def seed(session_factory):
             changed += result.rowcount or 0
         await db.commit()
         if changed:
-            logger.info("m311: the %s template no longer says AutoQueue (%d field(s))", _EVENT, changed)
+            logger.info("m312: the %s template no longer says AutoQueue (%d field(s))", _EVENT, changed)

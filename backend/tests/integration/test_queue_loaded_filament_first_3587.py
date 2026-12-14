@@ -1,7 +1,7 @@
 """«Loaded filament first» over HTTP (upstream #3587 / #3659, G02 N12).
 
 «Print anyway» has the rights of starting a job and only prints past a short spool; the two settings round-trip, a
-null limit included; m311 adds the column and renames only the untouched template.
+null limit included; m312 adds the column and renames only the untouched template.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from sqlalchemy import text, update
 
 from backend.app.core import database
 from backend.app.core.permissions import Permission
-from backend.app.migrations import m311_queue_filament_first as migration
+from backend.app.migrations import m312_queue_filament_first as migration
 from backend.app.models.print_queue import PrintQueueItem
 from backend.tests.integration.test_dispatch_attempt_outcome import a_queued_job
 from backend.tests.integration.test_dispatch_without_original import clean_spool_state, sessions  # noqa: F401
@@ -120,7 +120,7 @@ class TestTheSettings:
         assert response.status_code == 422
 
 
-async def test_m311_adds_the_column_once_and_renames_only_the_untouched_template(test_engine):
+async def test_m312_adds_the_column_once_and_renames_only_the_untouched_template(test_engine):
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     async with test_engine.begin() as conn:
@@ -147,4 +147,4 @@ async def test_m311_adds_the_column_once_and_renames_only_the_untouched_template
             )
         ).one()
     assert tuple(row) == ("Черга потребує уваги", "My own title")
-    assert migration.version == 311
+    assert migration.version == 312

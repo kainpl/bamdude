@@ -1871,6 +1871,8 @@ export interface PrinterStatus {
    * rule, `services/direct_rack_actions`) — the backend refuses by the same answer.
    */
   rack_slot_actions?: RackSlotAction[];
+  /** A direct rack: the trays an Unload all takes now, or its refusal code (`direct_rack_actions.unload_all`). */
+  rack_unload_all?: { trays: number[]; refusal: string | null } | null;
   /** A direct rack's running filament change: its trays, the hand step it waits for, its two buttons. */
   filament_change?: FilamentChangeStatus | null;
   // Runout / filament-replacement guidance. Populated only while PAUSED.
@@ -8108,7 +8110,7 @@ export interface PrintQueueItem {
   auto_off_after: boolean;
   manual_start: boolean;
   require_previous_success: boolean;
-  /** The person's own label, such as an order number (m308). */
+  /** The person's own label, such as an order number (m309). */
   label?: string | null;
   ams_mapping: number[] | null;
   /** Which rack position each filament group prints from, on a nozzle-rack
@@ -8869,7 +8871,7 @@ export interface AutoQueueItem {
   manual_start: boolean;
   auto_off_after: boolean;
   require_previous_success: boolean;
-  /** The person's own label, such as an order number (m308). */
+  /** The person's own label, such as an order number (m309). */
   label?: string | null;
   bed_levelling: CalibrationMode;
   flow_cali: CalibrationMode;
@@ -12640,12 +12642,29 @@ interface PrinterCardPlugs {
   scripts: SmartPlug[];
 }
 
+/** A person's name and link for one external spool input (upstream #3874); either may be null. */
+export interface ExternalInputSetting {
+  name: string | null;
+  link: string | null;
+}
+
+/**
+ * A printer's named external inputs, keyed by the input's stored index (255, 0..8) –
+ * `externalSlotIndex` of its tray (utils/trayIds), never the global tray id. Only inputs
+ * that have a name or a link are listed.
+ */
+export type ExternalInputSettings = Record<number, ExternalInputSetting>;
+
 const lastPrintReads = createIdBatcher<LastPrint | null>(
   ids => request<Record<string, LastPrint>>(`/archives/last-by-printer?${idsQuery(ids)}`),
   () => null,
 );
 const amsLabelReads = createIdBatcher<Record<number, string>>(
   ids => request<Record<string, Record<number, string>>>(`/printers/ams-labels/batch?${idsQuery(ids)}`),
+  () => ({}),
+);
+const externalInputReads = createIdBatcher<ExternalInputSettings>(
+  ids => request<Record<string, ExternalInputSettings>>(`/printers/external-inputs/batch?${idsQuery(ids)}`),
   () => ({}),
 );
 const cardPlugReads = createIdBatcher<PrinterCardPlugs>(
@@ -13351,6 +13370,8 @@ export const api = {
     request<{ success: boolean }>(`/printers/${printerId}/ams/filament-change/${action}`, { method: 'POST' }),
   // trayId names the slot to unload — what tells a dual-nozzle printer which
   // hotend to act on. Omitted: whatever the printer-wide tray_now names.
+  amsUnloadAll: (printerId: number) =>
+    request<{ success: boolean; trays: number[] }>(`/printers/${printerId}/ams/unload-all`, { method: 'POST' }),
   amsUnloadFilament: (printerId: number, trayId?: number) =>
     request<{ success: boolean }>(
       `/printers/${printerId}/ams/unload` + (trayId !== undefined ? `?tray_id=${trayId}` : ''),
@@ -15259,6 +15280,15 @@ export const api = {
   deleteAmsLabel: (printerId: number, amsId: number, amsSerial = '') =>
     request<{ success: boolean }>(`/printers/${printerId}/ams-labels/${amsId}?ams_serial=${encodeURIComponent(amsSerial)}`, {
       method: 'DELETE',
+    }),
+
+  // External input names and links (upstream #3874), keyed by the stored index 0..8
+  getExternalInputs: (printerId: number) => externalInputReads(printerId),
+  /** An empty name and link clear the input back to its default label. */
+  saveExternalInput: (printerId: number, extIndex: number, body: ExternalInputSetting) =>
+    request<ExternalInputSetting>(`/printers/${printerId}/external-inputs/${extIndex}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
     }),
 
   configureAmsSlot: (

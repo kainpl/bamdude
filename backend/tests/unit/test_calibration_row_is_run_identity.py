@@ -207,6 +207,7 @@ ALLOWED: dict[str, str] = {
     "services/spoolman_tracking.py::_apply_spool_charges_to_archive": ACCOUNTING,
     "services/spoolman_tracking.py::_apply_spool_colors_to_archive": ACCOUNTING,
     "services/spoolman_tracking.py::_apply_spool_types_to_archive": ACCOUNTING,
+    "services/spoolman_tracking.py::_start_snapshot": ACCOUNTING,
     "services/spoolman_usage_history.py::record_print": ACCOUNTING,
     "services/statistics/aggregate.py::_by_printer": GATED,
     "services/usage_reprice.py::reprice": ACCOUNTING,

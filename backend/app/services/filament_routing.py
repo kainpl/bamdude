@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
@@ -15,6 +16,7 @@ from backend.app.core.filament_scope import (
     source_allowed,
 )
 from backend.app.services.printer_feed_snapshot import FeedSource, PrinterFeedSnapshot
+from backend.app.utils.color_utils import perceptual_color_distance
 from backend.app.utils.direct_rack import MANUAL_FEED, PRELOAD, hotend_matches, hotend_spec_matches, retracts_itself
 from backend.app.utils.filament_types import (
     SUPPORT_SLOT_TYPES,
@@ -57,6 +59,25 @@ class RoutingDeferred(Exception):
         #: The execution archive of the run that held the printer, when that is what refused.
         self.blocker_archive_id = blocker_archive_id
         super().__init__(reason)
+
+
+# C28 (upstream #3917): among the trays without an exact colour match the nearest colour wins.
+# Distance is CIEDE2000 ΔE (`utils/color_utils.perceptual_color_distance`, the frontend's
+# `colorDistance`), quantised to 0.01 ΔE so both sides compare whole numbers, and capped at
+# COLOR_DISTANCE_CAP: past it a colour is as far as an unknown one.
+COLOR_DISTANCE_CAP = 100
+COLOR_QUALITY_MAX = 100 * COLOR_DISTANCE_CAP
+
+
+def color_quality(wanted: str | None, offered: str | None) -> int:
+    """How close ``offered`` looks to ``wanted``, 0..COLOR_QUALITY_MAX; an unknown colour is 0.
+
+    Half-up rounding (``floor(x + 0.5)``), as the frontend's ``Math.round``.
+    """
+    distance = perceptual_color_distance(wanted, offered) if wanted and offered else None
+    if distance is None:
+        return 0
+    return COLOR_QUALITY_MAX - min(math.floor(distance * 100 + 0.5), COLOR_QUALITY_MAX)
 
 
 def normalized_color(value: str | None) -> str | None:
@@ -903,12 +924,22 @@ def resolve_filament_routing(
     order = sorted(options, key=lambda sid: (len(options[sid]), sid))
     prefer_lowest = prefer_lowest and snapshot.backup_enabled is not False
 
-    ranks = (
-        {source_id: rank for rank, source_id in enumerate(sorted(source_priority or {}, key=source_priority.get))}
-        if source_priority
-        else {}
-    )
+    # A dense rank: trays whose preference keys are equal share a rank, so the colour (C28)
+    # decides between them, then the tray number. ``ranked_feed`` leaves the slot position out
+    # of the key for that reason.
+    preference_levels = sorted(set(source_priority.values())) if source_priority else []
+    ranks = {source_id: preference_levels.index(key) for source_id, key in (source_priority or {}).items()}
     max_penalty = max(102, len(ranks) + 1)
+    # C28: the colour's part, a whole number below one unit of the rest – the sum over every
+    # slot stays under the multiplier, so exact matches and «lowest remain first» decide
+    # first and colour only among equals, ahead of the tray number. Measured to the same
+    # declared colour as the exact test (В1). Worked out once per slot and tray.
+    color_unit = COLOR_QUALITY_MAX * len(order) + 1
+    quality = {
+        (sid, source.id): color_quality(colors[sid], normalized_color(source.rule_color))
+        for sid in order
+        for source in options[sid]
+    }
 
     def score(sid, source):
         # В1 (owner, 2026-09-30): a colour the operator DECLARED for backup is
@@ -916,7 +947,8 @@ def resolve_filament_routing(
         exact = int(colors[sid] is not None and colors[sid] == normalized_color(source.rule_color))
         remain = source.remain if 0 <= source.remain <= 100 else 101
         penalty = ranks.get(source.id, len(ranks)) if ranks else remain
-        return exact * (max_penalty * len(order) + 1) - (penalty if prefer_lowest else 0)
+        rest = exact * (max_penalty * len(order) + 1) - (penalty if prefer_lowest else 0)
+        return rest * color_unit + quality[(sid, source.id)]
 
     for sid in order:
         options[sid].sort(key=lambda source: (-score(sid, source), source.id))

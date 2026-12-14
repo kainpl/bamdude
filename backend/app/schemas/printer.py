@@ -1,3 +1,6 @@
+import ipaddress
+import re
+import unicodedata
 from datetime import datetime
 from typing import Literal
 from urllib.parse import urlparse
@@ -736,6 +739,109 @@ class AmsLabelBody(BaseModel):
     ams_serial: str = Field(default="", max_length=50)
 
 
+# The stored indexes of a printer's external inputs, (255, 0..8): 0 / 1 everywhere (254 / 255),
+# 2..8 a direct rack's further inputs (utils/tray_ids.external_slot_index).
+EXTERNAL_INPUT_INDEXES = range(0, 9)
+
+# Characters refused in a link's host name: the URL Standard's forbidden host code points,
+# and "%" (a browser decodes it, so the host opened would not be the one stored).
+_FORBIDDEN_HOST_CHARS = frozenset(" #%/:<>?@[\\]^|")
+# A host a browser reads as an IPv4 address: its last label is a number, decimal or 0x hex
+# (the URL Standard's "ends in a number" rule).
+_ENDS_IN_A_NUMBER = re.compile(r"(?:\d+|0[xX][0-9a-fA-F]*)", re.ASCII)
+_IPV4_PART = re.compile(r"(?:0|[1-9]\d{0,2})", re.ASCII)
+_PORT = re.compile(r"\d{0,5}", re.ASCII)
+
+
+def _validate_external_input_link(value: str | None) -> str | None:
+    """An external input's link: empty means none, anything else an absolute http(s) URL (upstream #3874).
+
+    Only http and https: the link is opened from the slot's menu, and another scheme
+    (javascript:, data:, file:) would run or read something there. Written as a browser must
+    read it, so the page opened is the one stored: ``scheme://``, no whitespace, control,
+    invisible or backslash characters, a host without characters a browser rewrites, an IPv4
+    address only as four decimal parts, an IPv6 address without a zone, a port from 1 to 65535.
+    LAN addresses and plain http are accepted on purpose. The frontend applies the same rules
+    (``utils/externalInput.ts``) and says why in the person's language; these messages are the
+    backstop.
+    """
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if any(
+        ch.isspace() or ch == "\\" or ord(ch) < 32 or 127 <= ord(ch) < 160 or unicodedata.category(ch) == "Cf"
+        for ch in stripped
+    ):
+        raise ValueError("Link must not contain spaces, backslashes, control or invisible characters")
+    scheme, sep, rest = stripped.partition("://")
+    if not sep or scheme.lower() not in ("http", "https"):
+        raise ValueError("Link must start with http:// or https://")
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    host_port = authority.rpartition("@")[2]
+    if host_port.startswith("["):
+        literal, bracket, after = host_port[1:].partition("]")
+        if not bracket or "%" in literal:
+            raise ValueError("Link must name a valid host")
+        try:
+            ipaddress.IPv6Address(literal)
+        except ValueError as exc:
+            raise ValueError("Link must name a valid host") from exc
+        if after and not after.startswith(":"):
+            raise ValueError("Link must name a valid host")
+        port = after.removeprefix(":") if after else None
+    else:
+        host, colon, port_text = host_port.partition(":")
+        port = port_text if colon else None
+        if not host or any(c in _FORBIDDEN_HOST_CHARS for c in host):
+            raise ValueError("Link must name a valid host")
+        labels = host.split(".")
+        last = labels[-1] if labels[-1] or len(labels) == 1 else labels[-2]
+        if _ENDS_IN_A_NUMBER.fullmatch(last) and (
+            len(labels) != 4 or not all(_IPV4_PART.fullmatch(part) and int(part) <= 255 for part in labels)
+        ):
+            raise ValueError("Link must name a valid IPv4 address (four numbers from 0 to 255)")
+    if port and (not _PORT.fullmatch(port) or not 1 <= int(port) <= 65535):
+        raise ValueError("Link must have a port from 1 to 65535")
+    try:
+        urlparse(stripped).port  # noqa: B018 -- the same URL as Python reads it
+    except ValueError as exc:
+        raise ValueError("Link is not a valid URL") from exc
+    return stripped
+
+
+class ExternalInputBody(IgnoresNullForRequiredColumns):
+    """``PUT /printers/{id}/external-inputs/{ext_index}``: one external input's name and link.
+
+    Both empty (or null) clear the input back to its default label. Both columns are nullable,
+    so a null here is a clear, never a write into a NOT NULL column.
+    """
+
+    __orm_table__ = "external_input_settings"
+
+    name: str | None = Field(default=None, max_length=50)
+    link: str | None = Field(default=None, max_length=500)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str | None) -> str | None:
+        stripped = value.strip() if value else ""
+        return stripped or None
+
+    @field_validator("link")
+    @classmethod
+    def _check_link(cls, value: str | None) -> str | None:
+        return _validate_external_input_link(value)
+
+
+class ExternalInputSetting(BaseModel):
+    """One external input's name and link; either may be None."""
+
+    name: str | None = None
+    link: str | None = None
+
+
 class PrintOptionsResponse(BaseModel):
     """AI detection and print options from xcam data."""
 
@@ -936,6 +1042,8 @@ class PrinterStatus(BaseModel):
     # (``services/direct_rack_actions`` — Bambu Studio's per-tray rule, the routes
     # refuse by it) and the running filament change with its hand-step prompt.
     rack_slot_actions: list[dict] = []
+    # ``{"trays": [...], "refusal": code | None}``: what an Unload all takes now (one command).
+    rack_unload_all: dict | None = None
     filament_change: dict | None = None
     # Runout / filament-replacement guidance (upstream #2587). Populated only while
     # the print is PAUSED. Both are global tray IDs (utils/tray_ids) so the

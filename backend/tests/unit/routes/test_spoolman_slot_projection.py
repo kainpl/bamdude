@@ -109,6 +109,7 @@ async def _expected(db_session, mqtt: MagicMock) -> dict:
         "setting_id": plan.setting_id,
         "cols": plan.cols,
         "ctype": plan.ctype,
+        "weight_follows": True,  # not in the payload: an H3C / P3C gets the remaining weight after it
     }
 
 

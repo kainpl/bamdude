@@ -16,13 +16,15 @@ def test_every_printer_queue_column_is_classified():
         "origin",
         "is_calibration",
         "calibration_session_id",
+        # «Print anyway» (m312): a person's answer to this printer's short spool, not the job's intent.
+        "skip_filament_check",
         # Claim echoes and navigational links that the dispatcher can rewrite.
         "ams_mapping",
         "use_ams",
         "plate_id",
         "archive_id",
         "library_file_id",
-        # Queue order, grouping and the person's own label (m308) do not change print intent.
+        # Queue order, grouping and the person's own label (m309) do not change print intent.
         "position",
         "batch_id",
         "label",

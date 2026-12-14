@@ -124,7 +124,7 @@ A printer queue runs its jobs in order: the first runnable job is the one its pa
 - **Told once.** The printer queue sends `queue_job_waiting` (now *Queue needs attention*, to the printer's providers) once per waiting job: with a limit when it gains priority, with no limit when it starts waiting. What was announced is kept in memory, and the wait the pass loaded is asked too, so a restart does not announce what the row already showed.
 - **AutoQueue is unchanged.**
 
-Rejected: a per-queue or per-printer switch (owner: one farm-wide setting); a short spool that blocks with the setting off (upstream warns only there, and so do we); moving the waiting row down the queue (it keeps its place; only the claim's choice changes); a persisted passed-over set (a restart must judge every head first). Guard: `test_queue_loaded_filament_first_pass_3587.py` (the pass and the claim), `test_queue_loaded_filament_first_3587.py` (*Print anyway*, the settings, m311), `test_filament_first_rules.py`. Vault: `40-invariants/inv-loaded-filament-first-by-the-setting.md`.
+Rejected: a per-queue or per-printer switch (owner: one farm-wide setting); a short spool that blocks with the setting off (upstream warns only there, and so do we); moving the waiting row down the queue (it keeps its place; only the claim's choice changes); a persisted passed-over set (a restart must judge every head first). Guard: `test_queue_loaded_filament_first_pass_3587.py` (the pass and the claim), `test_queue_loaded_filament_first_3587.py` (*Print anyway*, the settings, m312), `test_filament_first_rules.py`. Vault: `40-invariants/inv-loaded-filament-first-by-the-setting.md`.
 
 ## A slicer-connector entry is published once, and its receipt is the proof (OrcaBamDude)
 

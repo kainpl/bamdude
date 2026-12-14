@@ -2,7 +2,7 @@
 
 Start now has the rights of starting a job and answers 409 when the job is not heating; the printer's REST
 status carries the stage the push carries; the dispatch hands the stage its job and owner, and the print's
-archive keeps the note of a wait that ran out (m310), which the archive API reads back.
+archive keeps the note of a wait that ran out (m311), which the archive API reads back.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from sqlalchemy import text, update
 
 from backend.app.core import database
 from backend.app.core.permissions import Permission
-from backend.app.migrations import m310_archive_preheat_note as migration
+from backend.app.migrations import m311_archive_preheat_note as migration
 from backend.app.models.archive import PrintArchive
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.services import preheat
@@ -201,7 +201,7 @@ class TestTheNote:
         assert (await committing_client.get(f"/api/v1/archives/{plain.id}")).json()["preheat_note"] is None
 
 
-async def test_m310_adds_the_column_once(test_engine):
+async def test_m311_adds_the_column_once(test_engine):
     async with test_engine.begin() as conn:
         await conn.execute(text("ALTER TABLE print_archives DROP COLUMN preheat_note"))
     async with test_engine.begin() as conn:
@@ -209,4 +209,4 @@ async def test_m310_adds_the_column_once(test_engine):
         await migration.upgrade(conn)  # a rerun adds nothing
         await conn.execute(text("SELECT preheat_note FROM print_archives"))
 
-    assert migration.version == 310
+    assert migration.version == 311

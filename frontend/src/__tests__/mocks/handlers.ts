@@ -123,6 +123,10 @@ export const handlers = [
   http.get('/api/v1/octoeverywhere/printer-status', () => HttpResponse.json({
     enabled: false, monitored_printers: null, per_printer: {}, last_error: null, last_error_code: null,
   })),
+  // Every printer card, the print dialog and the slot picker read the external input names (#3874);
+  // a test that does not care sees none named.
+  http.get('/api/v1/printers/external-inputs/batch', ({ request }) =>
+    HttpResponse.json(Object.fromEntries(new URL(request.url).searchParams.getAll('ids').map((id) => [id, {}])))),
   // Scheduled drying: every printer card reads these two fleet-wide lists.
   http.get('/api/v1/scheduled-dryings', () => HttpResponse.json([])),
   http.get('/api/v1/firmware/batch', () => HttpResponse.json([])),

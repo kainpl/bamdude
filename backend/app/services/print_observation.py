@@ -17,6 +17,11 @@ class PrintObservation:
     generation: int
     lineage: str | None = None
     layer_identity_revision: int | None = None
+    #: The boundary saw its print start before any layer was printed (G03 §H0): an observed new start
+    #: whose own frame reported layer <= 1 (after the stale-layer guard), or no layer at all right after a
+    #: PREPARE / SLICING status on the same connection. Decided by the MQTT thread on the boundary frame;
+    #: the usage tracker never reads the live layer for it.
+    start_seen: bool = False
 
     @property
     def new_run(self) -> bool:

@@ -176,7 +176,7 @@ class AutoQueueItem(Base):
     # Batch grouping — UUID v4 shared across N copies; mirrors print_queue.batch_id
     batch_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
-    # The person's own label (m308, upstream #3847); the printer job it becomes takes it.
+    # The person's own label (m309, upstream #3847); the printer job it becomes takes it.
     label: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     # Stamped by ``services/queue_rebalance.py`` when the auto-queue moved this

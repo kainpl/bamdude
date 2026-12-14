@@ -12,7 +12,7 @@ Nullable, no default -- the rows that exist have none.
 
 from backend.app.migrations.helpers import add_column
 
-version = 310
+version = 311
 name = "archive_preheat_note"
 
 

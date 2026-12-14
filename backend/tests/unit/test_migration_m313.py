@@ -1,4 +1,4 @@
-"""m312 seeds the out-of-stock template for databases that predate it (G02 N16, upstream #3590)."""
+"""m313 seeds the out-of-stock template for databases that predate it (G02 N16, upstream #3590)."""
 
 import json
 from pathlib import Path
@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from backend.app.migrations import m312_filament_out_of_stock_template as migration
+from backend.app.migrations import m313_filament_out_of_stock_template as migration
 from backend.app.models.notification_template import DEFAULT_TEMPLATES
 
 _EVENT = "filament_out_of_stock"

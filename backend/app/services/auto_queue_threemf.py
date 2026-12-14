@@ -29,8 +29,9 @@ class AutoQueueRequirements:
             "K1C", "A1MINI"). None when slice_info is absent or printer
             model is not recognised.
         required_filament_types: De-duplicated list of filament types
-            actually consumed by the print (used_g > 0). Empty list if
-            no filament info found.
+            the print uses (used_g > 0, or a support filament weighed at
+            0.00 g that the slicer marks used, upstream #3939). Empty list
+            if no filament info found.
         print_time_seconds: Cached print-time estimate from slice_info
             ``prediction`` metadata. Used for SJF + been_jumped sorting.
         filament_slots: Raw per-slot filament info from

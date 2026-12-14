@@ -75,4 +75,6 @@ def test_a_project_written_without_a_record_is_not_marked(tmp_path):
 
 
 def test_the_extraction_version_did_not_move():
-    assert library_file_preparation.EXTRACTION_VERSION == 1
+    # A move re-reads every library file and queued job once. The assembled marker needed none; 2 is G03 §H1
+    # (upstream #3939): a filament the slicer weighs at 0 g but marks used is one of the plate's filaments.
+    assert library_file_preparation.EXTRACTION_VERSION == 2

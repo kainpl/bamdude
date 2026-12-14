@@ -163,6 +163,7 @@ from backend.app.services.spoolman import (
     init_spoolman_client,
 )
 from backend.app.services.spoolman_tracking import (
+    ClosingMemory as _SpoolmanClosingMemory,
     cleanup_tracking as _cleanup_spoolman_tracking,
     report_usage as _report_spoolman_usage,
     store_print_data as _store_spoolman_print_data,
@@ -3720,23 +3721,14 @@ def _unit_reported(ams_data: list, ams_id: int) -> bool:
     return False
 
 
-def _slot_feeds_print(status, ams_id: int, tray_id: int) -> bool:
-    """Whether this slot is one the printer is feeding from right now.
+def _slot_feeds_print(status, ams_id: int, tray_id: int, *, printer_id: int | None) -> bool:
+    """Whether this slot is one the printer is feeding from right now (``services/slot_feeding``).
 
-    ``tray_now`` names one slot for the whole printer, so on a dual-nozzle
-    machine each hotend's own fed slot is asked as well. Meaningful only while
-    a print runs; the caller checks that.
+    Meaningful only while a print runs; the caller checks that.
     """
-    if status is None:
-        return False
-    global_id = tray_ids.global_tray_id(ams_id, tray_id)
-    if getattr(status, "tray_now", None) == global_id:
-        return True
-    slots = getattr(status, "extruder_slots", None) or {}
-    return any(
-        getattr(slot, "has_filament", False) and slot.holds(ams_id, tray_id)
-        for slot in (slots.values() if isinstance(slots, dict) else [])
-    )
+    from backend.app.services.slot_feeding import slot_feeds_print
+
+    return slot_feeds_print(status, ams_id, tray_id, printer_id=printer_id)
 
 
 async def _recheck_held_unlinks(printer_id: int) -> None:
@@ -3803,6 +3795,10 @@ async def on_ams_change(printer_id: int, ams_data: list):
     from backend.app.services import spool_single_slot
 
     await spool_single_slot.release_elsewhere(printer_id)
+    # A slot seen empty that filled again, a tray at remain -1: their spools' weights (G03 §W4, input 3).
+    from backend.app.services import slot_filament_weight
+
+    await slot_filament_weight.ams_changed(printer_id)
 
 
 async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: bool = True):
@@ -3853,6 +3849,14 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
     # writes the print's filament once from the AMS reading and the tracker adds it a second time.
     _weight_sync_held = print_is_unbooked(printer_id, _unlink_state)
 
+    # A slot that reports empty starts a new load for the preset-over-tag check (C33,
+    # upstream #3514); the slots whose spool got its own preset in this pass (its K went
+    # with it) skip the K re-bind below.
+    from backend.app.services.tag_preset import forget_empty_slots as _forget_empty_tag_slots
+
+    _forget_empty_tag_slots(printer_id, ams_data)
+    _tag_preset_sent: set[tuple[int, int]] = set()
+
     # MQTT relay - publish AMS change
     try:
         printer_info = printer_manager.get_printer(printer_id)
@@ -3890,6 +3894,7 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
     except Exception as e:  # noqa: BLE001
         logger.debug("filament_low check skipped for printer %s: %s", printer_id, e)
 
+    from backend.app.utils.ams_slot_colors import spool_stops
     from backend.app.utils.color_utils import colors_similar as _colors_similar
 
     # Auto-unlink spool assignments with stale fingerprints
@@ -4033,6 +4038,24 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 assignment.ams_id,
                                 assignment.tray_id,
                             )
+                        # Reloaded, or the tag read again: the tag set its own profile
+                        # again. A spool with a preset of its own gets that back (C33,
+                        # upstream #3514) -- never into the slot a running print feeds
+                        # from, which the service asks itself.
+                        if built_in_owned:
+                            from backend.app.services.tag_preset import apply_internal_spool_preset
+
+                            if await apply_internal_spool_preset(
+                                db,
+                                printer_id=printer_id,
+                                ams_id=assignment.ams_id,
+                                tray_id=assignment.tray_id,
+                                spool=spool,
+                                current_tray=current_tray,
+                                new_load=False,
+                                owner_identity=assignment.preset_owner_identity,
+                            ):
+                                _tag_preset_sent.add((assignment.ams_id, assignment.tray_id))
                         continue
                     # Different BL spool or unrecognized - unlink so auto-assign can match
                     logger.info(
@@ -4081,7 +4104,9 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                         and loaded
                         and assignment.spool
                         and printing_now
-                        and _slot_feeds_print(_unlink_state, assignment.ams_id, assignment.tray_id)
+                        and _slot_feeds_print(
+                            _unlink_state, assignment.ams_id, assignment.tray_id, printer_id=printer_id
+                        )
                     ):
                         logger.debug(
                             "Pre-config held for spool %d AMS%d-T%d: the slot is feeding the print",
@@ -4310,8 +4335,16 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 assignment.tray_id,
                                 preset_owner_identity=assignment.preset_owner_identity,
                             )
+                            # A printer that reads cols got all of a multi-colour
+                            # spool's colours, and its slot may show any of them;
+                            # elsewhere only rgba was sent (upstream #3767).
+                            spool_colors = [spool_color]
+                            if getattr(printer_manager.get_status(printer_id), "manual_multi_color", False) is True:
+                                spool_colors += spool_stops(
+                                    spool.extra_colors, subtype=spool.subtype, effect_type=spool.effect_type
+                                )[0]
                             if cur_type.upper() in spool_types and (
-                                not cur_color or _colors_similar(cur_color, spool_color)
+                                not cur_color or any(_colors_similar(cur_color, c) for c in spool_colors)
                             ):
                                 # Tray was reconfigured to match the spool - update fingerprint
                                 logger.info(
@@ -4493,6 +4526,8 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 and not _weight_sync_held
                                 and existing_assignment.spool
                                 and not existing_assignment.spool.weight_locked
+                                # A tray that takes our weight shows our own figure (G03 §W7).
+                                and _remain_is_a_reading(printer_id, ams_id, tray_id, existing_assignment.spool, tray)
                             ):
                                 try:
                                     remain_val = int(remain_raw)
@@ -4573,6 +4608,7 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 spool = existing_assignment.spool
                                 if (
                                     spool is not None
+                                    and (ams_id, tray_id) not in _tag_preset_sent
                                     and is_bambu_tag(tag_uid, tray_uuid, tray_info_idx)
                                     and spool.k_profiles
                                 ):
@@ -4723,6 +4759,19 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 tray_info_idx=tray_info_idx,
                             )
                             await db.commit()
+                            # The tag set its own profile; a spool with a preset of its own
+                            # gets that one, as on a manual assign (C33, upstream #3514).
+                            from backend.app.services.tag_preset import apply_internal_spool_preset
+
+                            await apply_internal_spool_preset(
+                                db,
+                                printer_id=printer_id,
+                                ams_id=ams_id,
+                                tray_id=tray_id,
+                                spool=spool,
+                                current_tray=tray,
+                                new_load=True,
+                            )
                             await ws_manager.broadcast(
                                 {
                                     "type": "spool_auto_assigned",
@@ -4928,6 +4977,24 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                         printer_id,
                                         result["id"],
                                     )
+                                # A tag read: the spool's own preset over the tag's
+                                # profile, once per load (C33, upstream #3514). A load is
+                                # seen as the slot's empty report before it
+                                # (``tag_preset.forget_empty_slots``), not by the Spoolman
+                                # ledger as upstream: this pass writes no ledger row, so a
+                                # row naming another spool would make every restart a load.
+                                if spool_tag:
+                                    from backend.app.services.tag_preset import apply_spoolman_spool_preset
+
+                                    await apply_spoolman_spool_preset(
+                                        db,
+                                        printer_id=printer_id,
+                                        ams_id=ams_id,
+                                        tray_id=tray.tray_id,
+                                        spoolman_spool=result,
+                                        current_tray_info_idx=tray.tray_info_idx or "",
+                                        new_load=False,
+                                    )
                         # Bidirectional weight leg for Bambu-tagged spools —
                         # never while a print runs (the per-print tracker owns
                         # weight then; #1119's no-weight rule stays for
@@ -4982,6 +5049,22 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
         logging.getLogger(__name__).warning(f"Spoolman AMS sync failed: {e}")
 
 
+def _remain_is_a_reading(printer_id: int, ams_id: int, tray_id: int, spool, tray: dict) -> bool:
+    """``slot_filament_weight.remain_is_a_reading`` for a built-in inventory spool (G03 §W7)."""
+    from backend.app.services import slot_filament_weight as weights
+
+    label = spool.label_weight
+    return weights.remain_is_a_reading(
+        printer_manager.get_model(printer_id),
+        (printer_id, ams_id, tray_id),
+        (weights.INVENTORY, spool.id),
+        tray,
+        spool_tags=weights.inventory_spool_tags(spool),
+        total=label,
+        remaining=(label - (spool.weight_used or 0)) if isinstance(label, int | float) else None,
+    )
+
+
 async def _spoolman_bidirectional_weight_sync(client, db, printer_id: int, ams_id: int, tray, tray_data, spool):
     """AMS-driven weight for a Bambu-tagged Spoolman spool, both directions.
 
@@ -5011,6 +5094,19 @@ async def _spoolman_bidirectional_weight_sync(client, db, printer_id: int, ams_i
 
     ref_weight = spool_net_weight(spool)
     if ref_weight is None:
+        return
+    # A tray that takes our weight shows our own figure (G03 §W7).
+    from backend.app.services import slot_filament_weight as weights
+
+    if not weights.remain_is_a_reading(
+        printer_manager.get_model(printer_id),
+        (printer_id, ams_id, tray.tray_id),
+        (weights.SPOOLMAN, spool["id"]),
+        tray_data,
+        spool_tags=weights.spoolman_spool_tags(spool),
+        total=ref_weight,
+        remaining=spool.get("remaining_weight"),
+    ):
         return
 
     remain_raw = tray_data.get("remain")
@@ -5999,6 +6095,8 @@ async def _on_print_start_impl(printer_id: int, data: dict):
                 printer_manager,
                 db=db,
                 spoolman_owns_usage=bool(_spoolman_on) and _spoolman_on.lower() == "true",
+                # The boundary's own answer, decided on its frame (G03 §H0): never the live layer now.
+                start_seen=getattr(data.get("_print_observation"), "start_seen", False) is True,
             )
     except Exception as e:
         logger.warning("Usage tracker on_print_start failed: %s", e)
@@ -7917,6 +8015,11 @@ async def _restore_usage_tracking_session_locked(
                     restored.append(tuple(entry))
             log = restored
 
+        # The pushall's tray_now was read before the print's mapping was known: an
+        # external-only print may still show the idle AMS slot (#3832).
+        joined_client = printer_manager.get_client(printer_id)
+        if joined_client is not None:
+            joined_client.apply_external_feed()
         tray_now = state.tray_now
         # A loaded source: 0-254, or 255 on a direct rack whose snow said PrintTool 1's input.
         from backend.app.utils.tray_ids import names_loaded_source
@@ -11516,6 +11619,9 @@ async def _on_print_complete_impl(
     from backend.app.utils.tray_split import CompletionSnapshot
 
     completion = CompletionSnapshot.from_event(data)
+    # The client's tray chronology and live state of this print, taken now: the Spoolman report reads
+    # them after the queue has freed the printer and after its own network waits (G03 §H6).
+    spoolman_closing = _SpoolmanClosingMemory.of(printer_manager.get_status(printer_id))
 
     # A stopped print's weight is its own, from its file and where it stopped -- whether or not any
     # spool is charged for it (owner 2026-12-12). Before the booking, so the inventory writers price
@@ -11571,41 +11677,49 @@ async def _on_print_complete_impl(
     except Exception as e:
         logger.warning("Usage tracker on_print_complete failed: %s", e)
 
-    # Drop the print-start context unconditionally — the Spoolman branch above
-    # skips the internal tracker entirely, so nothing else would clear what print
-    # start captured, and a row surviving its print would be restored onto the
-    # next one after a restart.
-    try:
-        from backend.app.services.usage_tracker import discard_session
-
-        async with async_session() as db:
-            await discard_session(db, printer_id)
-    except Exception as e:
-        logger.warning("Failed to clear persisted print session for printer %s: %s", printer_id, e)
-
     # Report filament usage to Spoolman if print completed successfully. Both writers divide by
     # the event's own figures (``completion`` above), never the printer's state now.
-    if data.get("status") == "completed":
+    try:
+        if data.get("status") == "completed":
+            try:
+                await _report_spoolman_usage(printer_id, archive_id, completion=completion, closing=spoolman_closing)
+                log_timing("Spoolman usage report")
+            except Exception as e:
+                logger.warning("Spoolman usage reporting failed: %s", e)
+        else:
+            # Report partial usage if tracking data exists (only stored when weight sync is disabled)
+            try:
+                async with async_session() as db:
+                    await _cleanup_spoolman_tracking(
+                        printer_id,
+                        archive_id,
+                        db,
+                        last_layer_num=data.get("last_layer_num"),
+                        last_progress=data.get("last_progress"),
+                        completion=completion,
+                        status=data.get("status") or "failed",
+                        closing=spoolman_closing,
+                    )
+            except Exception as e:
+                logger.debug("[SPOOLMAN] Cleanup failed: %s", e)
+    finally:
+        # The print-start context goes once BOTH writers have read it: the Spoolman writer reads the start
+        # tray snapshot from its row (G03 §H8), and nothing else would clear what the start captured -- a
+        # row surviving its print would be restored onto the next one after a restart. By this print's
+        # identity: the Spoolman report above does network I/O after the queue freed the printer, and a
+        # newer start may have written its own row by now.
         try:
-            await _report_spoolman_usage(printer_id, archive_id, completion=completion)
-            log_timing("Spoolman usage report")
-        except Exception as e:
-            logger.warning("Spoolman usage reporting failed: %s", e)
-    else:
-        # Report partial usage if tracking data exists (only stored when weight sync is disabled)
-        try:
+            from backend.app.services.usage_tracker import forget_finished_session
+
             async with async_session() as db:
-                await _cleanup_spoolman_tracking(
-                    printer_id,
-                    archive_id,
+                await forget_finished_session(
                     db,
-                    last_layer_num=data.get("last_layer_num"),
-                    last_progress=data.get("last_progress"),
-                    completion=completion,
-                    status=data.get("status") or "failed",
+                    printer_id,
+                    terminal_archive_identity,
+                    still_current=lambda: print_effect_is_current(printer_manager, effect_token),
                 )
         except Exception as e:
-            logger.debug("[SPOOLMAN] Cleanup failed: %s", e)
+            logger.warning("Failed to clear persisted print session for printer %s: %s", printer_id, e)
 
     if silent_run:
         # A calibration print's filament is charged now: its 3MF goes once its session is over too
@@ -12509,38 +12623,45 @@ async def _on_print_complete_windowed(printer_id: int, data: dict) -> None:
     # print's filament is not booked yet, so the remain% weight sync stays off for this printer.
     from backend.app.services.usage_tracker import completion_in_progress
 
-    with defer_queue_repair_during_completion(printer_id), completion_in_progress(printer_id):
-        try:
-            await _on_print_complete_impl(printer_id, data, analysis_completion)
-        finally:
-            archive_id = analysis_completion["archive_id"]
+    try:
+        with defer_queue_repair_during_completion(printer_id), completion_in_progress(printer_id):
+            try:
+                await _on_print_complete_impl(printer_id, data, analysis_completion)
+            finally:
+                archive_id = analysis_completion["archive_id"]
 
-            def release_completion():
-                if archive_id is None:
-                    return
-                from backend.app.services.print_file_analysis import discard_print_file_analysis
-                from backend.app.services.print_run_binding import discard_print_run
+                def release_completion():
+                    if archive_id is None:
+                        return
+                    from backend.app.services.print_file_analysis import discard_print_file_analysis
+                    from backend.app.services.print_run_binding import discard_print_run
 
-                discard_print_file_analysis(
-                    printer_manager,
-                    printer_id,
-                    archive_id,
-                    expected_identity=analysis_completion.get("archive_identity"),
-                )
-                discard_print_run(
-                    printer_manager,
-                    printer_id,
-                    archive_id,
-                    sequence=analysis_completion.get("run_sequence"),
-                    expected_identity=analysis_completion.get("archive_identity"),
-                )
-                # Aliases are recovery aids, never a second lifecycle owner.
-                # A failure after bound acceptance used to leave A's names in
-                # RAM until a later callback happened to remove them; exact
-                # archive cleanup cannot touch a same-named B.
-                _forget_active_print(archive_id, analysis_completion.get("archive_identity"))
+                    discard_print_file_analysis(
+                        printer_manager,
+                        printer_id,
+                        archive_id,
+                        expected_identity=analysis_completion.get("archive_identity"),
+                    )
+                    discard_print_run(
+                        printer_manager,
+                        printer_id,
+                        archive_id,
+                        sequence=analysis_completion.get("run_sequence"),
+                        expected_identity=analysis_completion.get("archive_identity"),
+                    )
+                    # Aliases are recovery aids, never a second lifecycle owner.
+                    # A failure after bound acceptance used to leave A's names in
+                    # RAM until a later callback happened to remove them; exact
+                    # archive cleanup cannot touch a same-named B.
+                    _forget_active_print(archive_id, analysis_completion.get("archive_identity"))
 
-            scope.close(release_completion)
+                scope.close(release_completion)
+    finally:
+        # Out of the completion block, the print is booked (or its booking failed): its slots get the new
+        # remaining weights, as upstream's print_over (G03 §W5, N9). Never raises.
+        from backend.app.services import slot_filament_weight
+
+        await slot_filament_weight.print_booked(printer_id)
 
     # This print started after the printer's earlier finished rows ended, so a row a held swap kept (and its
     # router row) can never settle now. Retired after the completion, in its own sessions, awaited rather than
@@ -14034,6 +14155,22 @@ async def _application_lifespan(app: FastAPI):
 
     printer_manager.set_feed_event_callback(on_feed_event)
 
+    async def on_observation_gap(printer_id: int, generation: int, subtask_id: str | None, layer_num: int):
+        """Journal a gap in the watch of a running print (G03 §H7): a new client or a reconnect."""
+        try:
+            from backend.app.services.print_usage_journal import handle_observation_gap, journal_lock
+
+            async with journal_lock(printer_id), async_session() as db:
+                await handle_observation_gap(
+                    db, printer_id=printer_id, layer_num=layer_num, generation=generation, subtask_id=subtask_id
+                )
+        except Exception as e:
+            logging.getLogger(__name__).warning(
+                "Failed to journal an observation gap for printer %d (layer=%d): %s", printer_id, layer_num, e
+            )
+
+    printer_manager.set_observation_gap_callback(on_observation_gap)
+
     # Initialize MQTT relay from settings
     async with async_session() as db:
         from backend.app.api.routes.settings import get_setting
@@ -14335,6 +14472,10 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services.label_sender import label_sender
 
     label_sender.start()
+    # The slot weight sender (G03 §W) may own its Spoolman retry task and passes from now on.
+    from backend.app.services import slot_filament_weight
+
+    slot_filament_weight.start()
 
     # ⚠️ A scan the previous process was running is gone with it, and the row it
     # left says `running` — which reads on screen as progress AND makes the
@@ -14761,6 +14902,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services.label_sender import label_sender
 
     await label_sender.stop()
+    from backend.app.services import slot_filament_weight
+
+    await slot_filament_weight.stop()  # its Spoolman retry task and passes, cancelled
     await stop_queue_source_collector()
     await stop_library_objects_backfill()
 

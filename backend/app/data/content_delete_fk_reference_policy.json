@@ -1006,5 +1006,13 @@
     "target": "library_files.id",
     "ondelete": "CASCADE",
     "policy": "Import metadata sole writer forget_files runs inside guarded library_rows before parent deletion, including user bulk and scanner/transient doors; rollback restores metadata."
+  },
+  "external_input_settings.printer_id": {
+    "table": "external_input_settings",
+    "column": "printer_id",
+    "nullable": false,
+    "target": "printers.id",
+    "ondelete": "CASCADE",
+    "policy": "Existing printer deletion owner after owned runtime shutdown: explicit per-table policy and assignments/history/VP cleanup; archives use the shared guarded archive path, never ORM cascade. Named edge: external_input_settings.printer_id (a printer's external input names and links, PRINTER_CASCADE_MODELS)"
   }
 }

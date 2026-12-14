@@ -149,7 +149,7 @@ export function PAProfileSection({
     return sum + calibrations.filter(cal => isMatchingCalibration(cal, formData, targetFilamentId)).length;
   }, 0);
 
-  const renderProfile = (printer: { id: number }, cal: CalibrationProfile) => {
+  const renderProfile = (printer: { id: number }, cal: CalibrationProfile, otherFilament = false) => {
     const key = calibrationSelectionKey(printer.id, cal);
     const isSelected = selectedProfiles.has(key);
     const flowLabel = cal.nozzle_flow && cal.nozzle_flow !== 'standard'
@@ -191,6 +191,16 @@ export function PAProfileSection({
               {flowLabel}
             </span>
           )}
+          {/* A stored link made for another filament: shown so it can be
+              unchecked, never hidden and saved back unseen (upstream #3857). */}
+          {otherFilament && (
+            <span
+              className="text-xs px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-400"
+              data-hint={t('inventory.kProfileOtherFilamentHint')}
+            >
+              {t('inventory.kProfileOtherFilament')}
+            </span>
+          )}
           <span className="text-xs font-mono px-2 py-0.5 rounded bg-bambu-dark text-bambu-gray">
             K={cal.k_value.toFixed(3)}
           </span>
@@ -224,13 +234,20 @@ export function PAProfileSection({
           const isExpanded = expandedPrinters.has(String(printer.id));
           const matchingCals = calibrations.filter(cal => isMatchingCalibration(cal, formData, targetFilamentId));
           const matchingCount = matchingCals.length;
+          // Stored for this spool but made for another filament: listed after
+          // the matching ones, marked, so unchecking removes the link.
+          const otherFilamentCals = calibrations.filter(cal =>
+            !matchingCals.includes(cal) && selectedProfiles.has(calibrationSelectionKey(printer.id, cal)),
+          );
+          const listedCals = [...matchingCals, ...otherFilamentCals];
+          const isOtherFilament = (cal: CalibrationProfile) => otherFilamentCals.includes(cal);
 
           // Multi-nozzle grouping
-          const isMultiNozzle = matchingCals.some(cal =>
+          const isMultiNozzle = listedCals.some(cal =>
             cal.extruder_id !== undefined && cal.extruder_id !== null && cal.extruder_id > 0,
           );
-          const leftNozzleCals = matchingCals.filter(cal => cal.extruder_id === 1);
-          const rightNozzleCals = matchingCals.filter(cal =>
+          const leftNozzleCals = listedCals.filter(cal => cal.extruder_id === 1);
+          const rightNozzleCals = listedCals.filter(cal =>
             cal.extruder_id === 0 || cal.extruder_id === undefined || cal.extruder_id === null,
           );
 
@@ -280,7 +297,7 @@ export function PAProfileSection({
                     <p className="text-sm text-bambu-gray italic py-2">
                       {t('inventory.printerOffline')}
                     </p>
-                  ) : matchingCount === 0 ? (
+                  ) : listedCals.length === 0 ? (
                     <p className="text-sm text-bambu-gray italic py-2">
                       {t('inventory.noKProfilesMatch')}
                     </p>
@@ -292,7 +309,7 @@ export function PAProfileSection({
                             {t('inventory.leftNozzle')}
                           </p>
                           <div className="space-y-2">
-                            {leftNozzleCals.map(cal => renderProfile(printer, cal))}
+                            {leftNozzleCals.map(cal => renderProfile(printer, cal, isOtherFilament(cal)))}
                           </div>
                         </div>
                       )}
@@ -302,14 +319,14 @@ export function PAProfileSection({
                             {t('inventory.rightNozzle')}
                           </p>
                           <div className="space-y-2">
-                            {rightNozzleCals.map(cal => renderProfile(printer, cal))}
+                            {rightNozzleCals.map(cal => renderProfile(printer, cal, isOtherFilament(cal)))}
                           </div>
                         </div>
                       )}
                     </>
                   ) : (
                     <div className="space-y-2">
-                      {matchingCals.map(cal => renderProfile(printer, cal))}
+                      {listedCals.map(cal => renderProfile(printer, cal, isOtherFilament(cal)))}
                     </div>
                   )}
                 </div>

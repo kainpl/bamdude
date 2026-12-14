@@ -128,9 +128,10 @@ describe('the profile id once a base-material match is allowed', () => {
     const loaded = [tray(0, NEARLY_RED, MATTE), tray(1, RED, BASIC)];
 
     expect(asked({ tray_info_idx: MATTE, ignore_profile: true }, loaded).loaded?.globalTrayId).toBe(1);
-    // Without the option the profile still decides selection first (#2650:
-    // Basic is not Matte), which is the opposite order.
-    expect(asked({ tray_info_idx: MATTE }, loaded).loaded?.globalTrayId).toBe(0);
+    // Without the option too: the profile decides only between trays of the exact
+    // colour (#2650: Basic is not Matte). A merely near colour ranks below an exact
+    // one whatever its profile, as the server's routing ranks it (G03 R6-L1).
+    expect(asked({ tray_info_idx: MATTE }, loaded).loaded?.globalTrayId).toBe(1);
   });
 
   it('refuses a different known profile when the option is off, whatever the family', () => {

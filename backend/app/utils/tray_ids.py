@@ -225,6 +225,26 @@ def is_ams_ht_id(ams_id: object) -> bool:
     return isinstance(ams_id, int) and not isinstance(ams_id, bool) and ams_id in AMS_HT_IDS
 
 
+def ams_ht_from_flat_mapping(mapping: object) -> object:
+    """A flat ``ams_mapping`` with each AMS-HT tray given as its unit id (upstream #3947).
+
+    The printer's reply to a print started on its screen names an AMS-HT tray
+    ``ams_id * 4`` (512 for unit 128); its global id is the unit id. Read as it
+    came, 512 named no tray, and the AMS-HT's usage was left to its remain%
+    reading. No other global id is 512 or above, so the fold is unambiguous.
+    A captured mapping goes through here, and so does one stored before the
+    fold. Anything that is not a list is returned as it is.
+    """
+    if not isinstance(mapping, list):
+        return mapping
+    return [
+        value // 4
+        if isinstance(value, int) and not isinstance(value, bool) and value % 4 == 0 and is_ams_ht_id(value // 4)
+        else value
+        for value in mapping
+    ]
+
+
 # --- numbers ----------------------------------------------------------------
 
 

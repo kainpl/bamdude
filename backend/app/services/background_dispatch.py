@@ -379,7 +379,7 @@ STAGE_PREPARING = "preparing"
 
 
 async def _keep_preheat_note(db, archive_id: int, note: dict | None) -> None:
-    """The print's archive keeps a preheat that ran out of time (upstream #3839, m310), in the dispatch's
+    """The print's archive keeps a preheat that ran out of time (upstream #3839, m311), in the dispatch's
     transaction, which commits it. Upstream keeps it on the queue job, whose row goes with its success here."""
     if not isinstance(note, dict) or not note:
         return

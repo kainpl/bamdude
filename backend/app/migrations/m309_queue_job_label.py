@@ -12,7 +12,7 @@ files by it. Nullable, no default -- the rows that exist have none.
 
 from backend.app.migrations.helpers import add_column
 
-version = 308
+version = 309
 name = "queue_job_label"
 
 

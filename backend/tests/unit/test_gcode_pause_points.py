@@ -75,10 +75,10 @@ def test_a_pause_before_the_first_layer_is_not_a_layer_pause():
     assert _pauses(gcode) == ()
 
 
-def test_absolute_extrusion_loses_the_usage_but_not_the_pauses():
-    gcode = "M82\nM73 P0 R20\nM73 L1\nG1 E1\nM73 L2\nM400 U1\nG1 E2\n"
+def test_absolute_extrusion_keeps_the_usage_and_the_pauses():
+    gcode = "M82\nM620 S0\nM73 P0 R20\nM73 L1\nG1 E1\nM73 L2\nM400 U1\nG1 E2\n"
     scan = parse_gcode_layer_filament_usage(gcode)
-    assert scan == {}
+    assert scan == {1: {0: 1.0}, 2: {0: 2.0}}
     assert scan.pause_points == ((2, 20),)
 
 
