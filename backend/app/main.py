@@ -108,6 +108,7 @@ from backend.app.api.routes import (
     support,
     system,
     telegram,
+    threedfp,
     updates,
     user_notifications,
     users,
@@ -13703,6 +13704,10 @@ async def _application_lifespan(app: FastAPI):
 
     _shared_cloud_http_client = _httpx.AsyncClient(timeout=30.0)
     set_shared_http_client(_shared_cloud_http_client)
+    # 3D Filament Profiles (upstream #2981) shares the pool: no state is stored on it.
+    from backend.app.services.threedfp import set_shared_http_client as _set_shared_threedfp_http_client
+
+    _set_shared_threedfp_http_client(_shared_cloud_http_client)
 
     # Slicer-API sidecar HTTP pool (Phase 1 of 0.5.x slicer cycle). Separate
     # pool because slice_with_profiles can block for several minutes on
@@ -14777,6 +14782,7 @@ async def _application_lifespan(app: FastAPI):
 
     # Drop the shared Bambu Cloud HTTP client we registered at startup.
     set_shared_http_client(None)
+    _set_shared_threedfp_http_client(None)
     await _shared_cloud_http_client.aclose()
 
     # Cancel any in-flight slice jobs + drop the shared slicer HTTP client.
@@ -15673,6 +15679,8 @@ app.include_router(statistics.router, prefix=app_settings.api_prefix)
 app.include_router(inventory.router, prefix=app_settings.api_prefix)
 app.include_router(filament_families_routes.router, prefix=app_settings.api_prefix)
 app.include_router(orca_cloud.router, prefix=app_settings.api_prefix)
+app.include_router(threedfp.router, prefix=app_settings.api_prefix)
+app.include_router(threedfp.links_router, prefix=app_settings.api_prefix)
 app.include_router(labels.router, prefix=app_settings.api_prefix)
 app.include_router(label_templates.router, prefix=app_settings.api_prefix)
 app.include_router(label_devices.router, prefix=app_settings.api_prefix)

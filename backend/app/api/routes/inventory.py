@@ -2424,6 +2424,9 @@ async def bulk_delete_spools(
 
     blockers = await spool_delete_blockers(db, sorted(found_ids))
     deletable = [spool for spool in spools if spool.id not in blockers]
+    from backend.app.services import threedfp_links
+
+    await threedfp_links.delete_for_spools(db, [spool.id for spool in deletable])
     for spool in deletable:
         await db.delete(spool)
     await db.commit()
@@ -2582,6 +2585,9 @@ async def delete_spool(
             },
         )
 
+    from backend.app.services import threedfp_links
+
+    await threedfp_links.delete_for_spools(db, [spool_id])
     await db.delete(spool)
     await db.commit()
     # The single delete announced nothing: other tabs kept the spool in their lists.

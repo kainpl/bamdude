@@ -1265,7 +1265,7 @@ async def spoolman_address_change_preview(
     """What saving this Spoolman address would take away (spec ``spoolman-binding-identity`` §9).
 
     A new non-empty address is another Spoolman database to BamDude — the API names no
-    database — so the save removes every Spoolman slot binding and K link
+    database — so the save removes every Spoolman slot binding, K link and 3DFP link
     (``SourceChange.decide`` → ``spoolman_spool_identity.clear_all``). The settings page
     asks first with this. ``blocked`` — a print is accounted in Spoolman, so the save will
     be refused (409 ``spoolman_print_in_progress``); ``printing`` names the printers
@@ -1282,8 +1282,15 @@ async def spoolman_address_change_preview(
     new_url = normalize_url(url)
     base_change = bool(new_url) and new_url != normalize_url(await get_setting(db, "spoolman_url"))
     if not base_change:
-        return {"base_change": False, "slot_bindings": 0, "k_links": 0, "blocked": False, "printing": []}
-    slot_bindings, k_links = await spoolman_spool_identity.binding_counts(db)
+        return {
+            "base_change": False,
+            "slot_bindings": 0,
+            "k_links": 0,
+            "threedfp_links": 0,
+            "blocked": False,
+            "printing": [],
+        }
+    slot_bindings, k_links, threedfp_links = await spoolman_spool_identity.binding_counts(db)
     printers = (
         await db.execute(select(Printer.id, Printer.name).where(Printer.archived.is_(False)).order_by(Printer.name))
     ).all()
@@ -1291,6 +1298,7 @@ async def spoolman_address_change_preview(
         "base_change": True,
         "slot_bindings": slot_bindings,
         "k_links": k_links,
+        "threedfp_links": threedfp_links,
         "blocked": await protected_print_exists(db),
         "printing": [name for printer_id, name in printers if printer_manager.is_print_active(printer_id)],
     }

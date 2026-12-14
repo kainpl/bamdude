@@ -458,7 +458,7 @@ def _is_timeout(exc: BaseException) -> bool:
 async def _clean_up(spool_id: int, source: _Source) -> DeleteOutcome:
     """After a 2xx: one local transaction under the source guard, or a named outcome (spec §C5)."""
     from backend.app.models.spoolman_k_profile import SpoolmanKProfile  # noqa: PLC0415
-    from backend.app.services import spool_single_slot  # noqa: PLC0415
+    from backend.app.services import spool_single_slot, threedfp_links  # noqa: PLC0415
 
     try:
         async with spoolman_source.guard():
@@ -473,6 +473,7 @@ async def _clean_up(spool_id: int, source: _Source) -> DeleteOutcome:
                     db, spoolman_spool_id=spool_id, refuse=False
                 )
                 await db.execute(delete(SpoolmanKProfile).where(SpoolmanKProfile.spoolman_spool_id == spool_id))
+                await threedfp_links.delete_for_spoolman(db, spool_id)
                 await db.commit()
     except Exception:
         logger.exception("[SPOOLMAN] Spool %s deleted in Spoolman, but its local links could not be removed", spool_id)

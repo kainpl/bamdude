@@ -199,6 +199,14 @@
     "policy": "outside C parent set: hardware/protocol, spool/catalog, label, preset, provider, location, variant option or remote model identifier; existing owner unchanged",
     "nullable": false
   },
+  "threedfp_spool_links.spoolman_spool_id": {
+    "policy": "outside C parent set: hardware/protocol, spool/catalog, label, preset, provider, location, variant option or remote model identifier; existing owner unchanged",
+    "nullable": true
+  },
+  "threedfp_spool_links.filament_id": {
+    "policy": "outside C parent set: hardware/protocol, spool/catalog, label, preset, provider, location, variant option or remote model identifier; existing owner unchanged",
+    "nullable": false
+  },
   "swap_source_declaration_audit.source_id": {
     "policy": "preserve audit hint with its existing immutable identity/scope; never re-authorize or relink a reused numeric id",
     "nullable": false
