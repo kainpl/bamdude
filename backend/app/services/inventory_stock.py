@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.spool import Spool
+from backend.app.utils.color_utils import forced_colors_match
 from backend.app.utils.filament_catalog import generic_family_ids, get_family
 from backend.app.utils.filament_types import canonical_filament_type, routing_filament_type
 
@@ -70,11 +71,11 @@ def identity_matches(
     b_color: str | None,
     b_idx: str | None,
 ) -> bool:
-    """A forced channel's match: type as routing compares it, the colour, and the variant when both name one."""
+    """A forced channel's match: type as routing compares it, the colour (``forced_colors_match``: one no eye
+    tells apart counts, #3763), and the variant when both name one."""
     if canonical_filament_type(a_type) != canonical_filament_type(b_type):
         return False
-    a_colour, b_colour = colour_key(a_color), colour_key(b_color)
-    if a_colour is None or a_colour != b_colour:
+    if not forced_colors_match(a_color, b_color):
         return False
     return not (a_idx and b_idx and a_idx != b_idx)
 

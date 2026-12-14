@@ -164,3 +164,35 @@ def perceptual_color_distance(hex_a: str | None, hex_b: str | None) -> float | N
     if lab_a is None or lab_b is None:
         return None
     return _ciede2000(lab_a, lab_b)
+
+
+#: Below a just-noticeable difference (CIEDE2000 1.0): no eye tells the two colours apart (upstream #3763).
+FORCED_COLOR_MAX_DELTA_E = 1.0
+
+
+def _six_hex(value: str | None) -> str | None:
+    value = (value or "").strip().lstrip("#").upper()
+    if len(value) not in (6, 8) or any(c not in "0123456789ABCDEF" for c in value):
+        return None
+    return value[:6]
+
+
+def forced_colors_match(color1: str | None, color2: str | None) -> bool:
+    """Whether two colours are the same colour for a forced colour match (upstream #3763).
+
+    The same six hex digits (alpha ignored), or a perceptual difference below a
+    just-noticeable one: a catalogue colour and a slicer preset's often differ by
+    a shade of rounding (``55B688`` against ``55B687``). Anything that is not a
+    colour matches nothing. The one rule for every forced-colour check – the
+    routing's strict refusal and its pin, the offline list, the inventory's stock
+    – while the routing still ranks the very same hex first. The twin of the
+    frontend's ``forcedColorsMatch`` (``utils/amsHelpers.ts``); not the looser
+    :func:`colors_similar`.
+    """
+    key1, key2 = _six_hex(color1), _six_hex(color2)
+    if key1 is None or key2 is None:
+        return False
+    if key1 == key2:
+        return True
+    distance = perceptual_color_distance(key1, key2)
+    return distance is not None and distance < FORCED_COLOR_MAX_DELTA_E

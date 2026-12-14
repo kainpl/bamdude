@@ -16,7 +16,7 @@ from backend.app.core.filament_scope import (
     source_allowed,
 )
 from backend.app.services.printer_feed_snapshot import FeedSource, PrinterFeedSnapshot
-from backend.app.utils.color_utils import perceptual_color_distance
+from backend.app.utils.color_utils import forced_colors_match, perceptual_color_distance
 from backend.app.utils.direct_rack import MANUAL_FEED, PRELOAD, hotend_matches, hotend_spec_matches, retracts_itself
 from backend.app.utils.filament_types import (
     SUPPORT_SLOT_TYPES,
@@ -667,9 +667,9 @@ def _pin_holds(pin: dict, slot: dict, source: FeedSource, policy: RoutingPolicy)
     if source.id != pin.get("source_id"):
         return True
     if slot["strict"]:
+        # A colour no eye tells apart is the same colour (``forced_colors_match``, #3763).
         expected = normalized_color(pin.get("color")) or normalized_color(slot.get("color"))
-        seen = {normalized_color(source.color), normalized_color(source.declared_color)} - {None}
-        if not expected or expected not in seen:
+        if not any(forced_colors_match(expected, seen) for seen in (source.color, source.declared_color)):
             return False
     # A pin is a PHYSICAL slot, not a profile, so the option governs this
     # comparison exactly as it governs the channel's own gate. With it on, a tray
@@ -771,7 +771,8 @@ def source_fits(
     if source.kind == "external" and nozzle_counts[nozzle] > 1 and not snapshot.direct_rack:
         return False, "feed_topology_mismatch", False
     color = normalized_color(source.rule_color)
-    if slot["strict"] and color != normalized_color(slot.get("color")):
+    # A forced colour takes one no eye tells apart (#3763); the score below still ranks the very same hex first.
+    if slot["strict"] and not forced_colors_match(color, slot.get("color")):
         return False, ("color_mismatch" if color else "color_unavailable"), color is None
     if pin and not _pin_holds(pin, slot, source, policy):
         return False, "mapping_review_required", False

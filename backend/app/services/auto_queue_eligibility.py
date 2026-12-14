@@ -13,8 +13,8 @@ current scheduler tick, pick the printer whose queue the item should join:
    material or the exact profile, exact colour or not — is the question the
    item was queued with, and the same one dispatch asks again.
 6. Satisfies ``filament_overrides``: when an override has
-   ``force_color_match=True``, the printer must have an exact type+color
-   match in some loaded slot — and the same ``tray_info_idx`` when both
+   ``force_color_match=True``, the printer must have the type and the colour
+   (one no eye tells apart counts, ``forced_colors_match``, #3763) in some loaded slot — and the same ``tray_info_idx`` when both
    sides carry one, so PLA Basic/Matte/Silk are not interchangeable.
    Without the flag, color matches are counted as a preference and the
    highest-scoring printer wins.

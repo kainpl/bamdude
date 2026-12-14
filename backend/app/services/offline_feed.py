@@ -45,6 +45,7 @@ from backend.app.services.filament_routing import (
     filament_refusal,
     normalized_color,
 )
+from backend.app.utils.color_utils import forced_colors_match
 from backend.app.utils.filament_types import SUPPORT_SLOT_TYPES, filament_types_compatible, routing_filament_type
 from backend.app.utils.tray_ids import external_slot_index, is_external_id
 
@@ -202,7 +203,7 @@ def offline_shortfall(requirements, policy: RoutingPolicy, feed: OfflineFeed, *,
             and filament_scope.may_allow_material(source.material)
             and (
                 not slot["strict"]
-                or target_color in {normalized_color(source.color), normalized_color(source.declared_color)}
+                or any(forced_colors_match(target_color, c) for c in (source.color, source.declared_color))
             )
             for source in usable
         ):

@@ -246,9 +246,10 @@ export function declaredTrayInfoIdx(
 }
 
 /**
- * Compare the requested colour with a loaded slot. Strict colour policy is
- * exact after normalisation, against the declared colour; the ordinary
- * matcher reads the spool and may still use its visual similarity fallback.
+ * Compare the requested colour with a loaded slot. Strict colour policy takes
+ * the declared colour when no eye tells it from the requested one
+ * (`forcedColorsMatch`, #3763); the ordinary matcher reads the spool and may
+ * still use its visual similarity fallback.
  */
 export function filamentColorMatches(
   req: Pick<FilamentMatchRequirement, 'color' | 'strict_color_match'>,
@@ -256,7 +257,7 @@ export function filamentColorMatches(
 ): boolean {
   const required = normalizeColorForCompare(req.color);
   if (!required) return true;
-  if (req.strict_color_match) return normalizeColorForCompare(declaredColor(loaded)) === required;
+  if (req.strict_color_match) return forcedColorsMatch(declaredColor(loaded), required);
   const actual = normalizeColorForCompare(loaded.color);
   return actual === required || colorsAreSimilar(actual, required);
 }
@@ -989,6 +990,26 @@ export function colorDistance(color1: string | undefined, color2: string | undef
   const lab2 = hexToLab(color2);
   if (lab1 === null || lab2 === null) return null;
   return ciede2000(lab1, lab2);
+}
+
+// Below a just-noticeable difference (CIEDE2000 1.0): no eye tells the two apart (upstream #3763).
+const FORCED_COLOR_MAX_DELTA_E = 1.0;
+
+/**
+ * Whether two colours are the same colour for a forced colour match (upstream #3763):
+ * the same six hex digits, or a perceptual difference below a just-noticeable one
+ * (a catalogue colour and a slicer preset's often differ by a shade of rounding,
+ * 55B688 against 55B687). An empty colour matches nothing. The twin of
+ * `forced_colors_match` in backend/app/utils/color_utils.py; not the looser
+ * `colorsAreSimilar`.
+ */
+export function forcedColorsMatch(color1: string | undefined, color2: string | undefined): boolean {
+  const a = normalizeColorForCompare(color1);
+  const b = normalizeColorForCompare(color2);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const distance = colorDistance(a, b);
+  return distance !== null && distance < FORCED_COLOR_MAX_DELTA_E;
 }
 
 /** The cap on the colour distance the routing ranks by: past it a colour is as

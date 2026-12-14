@@ -1,5 +1,5 @@
 import type { AutoQueueFilamentOverride, FilamentStockEntry } from '../api/client';
-import { canonicalFilamentType, normalizeColorForCompare } from './amsHelpers';
+import { canonicalFilamentType, forcedColorsMatch, normalizeColorForCompare } from './amsHelpers';
 
 /**
  * The inventory's stock as AutoQueue's filament override reads it (G02 N16, upstream #3590): which
@@ -12,12 +12,12 @@ export const hex6 = (color: string) => normalizeColorForCompare(color).toUpperCa
 /** A channel's variant (`tray_info_idx`) matches an entry's when either side names none. */
 export const variantMatches = (a: string | null | undefined, b: string | null | undefined) => !a || !b || a === b;
 
-/** The inventory entries a type + colour + variant names, as the backend's `stock_in` reads them. */
+/** The inventory entries a type + colour + variant names, as the backend's `stock_in` reads them
+ * (a colour no eye tells apart counts, `forcedColorsMatch`, #3763). */
 export function stockMatching(entries: FilamentStockEntry[], type: string, color: string, idx: string | null | undefined) {
   const canonical = canonicalFilamentType(type);
-  const colour = normalizeColorForCompare(color);
   return entries.filter(entry => canonicalFilamentType(entry.type) === canonical
-    && normalizeColorForCompare(entry.color) === colour && variantMatches(idx, entry.tray_info_idx));
+    && forcedColorsMatch(entry.color, color) && variantMatches(idx, entry.tray_info_idx));
 }
 
 /** Spools, grams and unknown weights of the entries; `null` when the inventory never knew the filament. */
