@@ -12129,6 +12129,12 @@ export default {
     commonColors: 'Common colors',
     showLess: 'Show less',
     showAll: 'Show all',
+    lastUsed: {
+      hint: 'Started with your last spool ({{name}})',
+      hintPlain: 'Started with your last spool',
+      clear: 'Clear',
+      clearLabel: 'Clear the form',
+    },
     catalogColors: {
       showAll: 'Show all colors',
       showMatching: 'Show matching only',

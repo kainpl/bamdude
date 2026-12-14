@@ -12449,6 +12449,12 @@ export default {
     commonColors: 'Поширені кольори',
     showLess: 'Показати менше',
     showAll: 'Показати все',
+    lastUsed: {
+      hint: 'Заповнено як вашу останню котушку ({{name}})',
+      hintPlain: 'Заповнено як вашу останню котушку',
+      clear: 'Очистити',
+      clearLabel: 'Очистити форму',
+    },
     catalogColors: {
       showAll: 'Показати всі кольори',
       showMatching: 'Лише відповідні',

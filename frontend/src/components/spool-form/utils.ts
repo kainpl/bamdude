@@ -3,7 +3,7 @@ import type { SlicerSetting, LocalPreset, BuiltinFilament } from '../../api/clie
 import { installedNozzleDiameters } from '../../utils/amsHelpers';
 import type { CalibrationProfile, ColorPreset, FilamentOption, NozzleTemps } from './types';
 import type { CatalogColorOrder } from './catalogColors';
-import { KNOWN_VARIANTS, DEFAULT_BRANDS, RECENT_COLORS_KEY, CATALOG_COLOR_ORDER_KEY, MAX_RECENT_COLORS } from './constants';
+import { KNOWN_VARIANTS, DEFAULT_BRANDS, RECENT_COLORS_KEY, CATALOG_COLOR_ORDER_KEY, LAST_SPOOL_KEY, LAST_SPOOL_SPOOLMAN_KEY, MAX_RECENT_COLORS } from './constants';
 
 /**
  * Fetch a printer's K-profiles across every nozzle it actually has installed
@@ -403,6 +403,86 @@ export function loadRecentColors(): ColorPreset[] {
     // Ignore errors
   }
   return [];
+}
+
+// The last created spool (upstream #3619). Only what describes the product
+// and where it lives is carried: the filament family and its name, brand,
+// material, subtype, label and empty-spool weight, location, price and
+// category. Colour, note, usage, tag data, drying date, lot, material number
+// and threshold are the spool's own.
+export interface LastSpool {
+  brand?: string;
+  material?: string;
+  subtype?: string;
+  filament_family_id?: string;
+  slicer_filament?: string;
+  slicer_filament_name?: string;
+  label_weight?: number;
+  core_weight?: number;
+  core_weight_catalog_id?: number | null;
+  location_id?: number | null;
+  cost_per_kg?: number | null;
+  category?: string;
+}
+
+export type LastSpoolMode = 'builtin' | 'spoolman';
+
+const lastSpoolKey = (mode: LastSpoolMode) => (mode === 'spoolman' ? LAST_SPOOL_SPOOLMAN_KEY : LAST_SPOOL_KEY);
+
+const isRecordId = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0;
+
+/** Reads the remembered spool; every field is type-checked, anything else is ignored. */
+export function loadLastSpool(mode: LastSpoolMode): LastSpool | null {
+  try {
+    const raw = localStorage.getItem(lastSpoolKey(mode));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const o = parsed as Record<string, unknown>;
+    if (o.v !== 1) return null;
+    const out: LastSpool = {};
+    for (const key of ['brand', 'material', 'subtype', 'filament_family_id', 'slicer_filament', 'slicer_filament_name', 'category'] as const) {
+      const value = o[key];
+      if (typeof value === 'string' && value.trim()) out[key] = value;
+    }
+    if (typeof o.label_weight === 'number' && Number.isFinite(o.label_weight) && o.label_weight > 0) {
+      out.label_weight = o.label_weight;
+    }
+    if (typeof o.core_weight === 'number' && Number.isFinite(o.core_weight) && o.core_weight >= 0) {
+      out.core_weight = o.core_weight;
+    }
+    if (typeof o.cost_per_kg === 'number' && Number.isFinite(o.cost_per_kg) && o.cost_per_kg >= 0) {
+      out.cost_per_kg = o.cost_per_kg;
+    }
+    if (isRecordId(o.core_weight_catalog_id)) out.core_weight_catalog_id = o.core_weight_catalog_id;
+    if (isRecordId(o.location_id)) out.location_id = o.location_id;
+    return Object.keys(out).length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Remembers a just-created spool for the next Add Spool. Never throws. */
+export function saveLastSpool(mode: LastSpoolMode, data: LastSpool): void {
+  try {
+    localStorage.setItem(lastSpoolKey(mode), JSON.stringify({
+      v: 1,
+      brand: data.brand ?? '',
+      material: data.material ?? '',
+      subtype: data.subtype ?? '',
+      filament_family_id: data.filament_family_id ?? '',
+      slicer_filament: data.slicer_filament ?? '',
+      slicer_filament_name: data.slicer_filament_name ?? '',
+      label_weight: data.label_weight ?? null,
+      core_weight: data.core_weight ?? null,
+      core_weight_catalog_id: data.core_weight_catalog_id ?? null,
+      location_id: data.location_id ?? null,
+      cost_per_kg: data.cost_per_kg ?? null,
+      category: data.category ?? '',
+    }));
+  } catch {
+    // Storage unavailable: the next form just starts empty.
+  }
 }
 
 // Catalog colour order (upstream #3633): anything but 'color' means 'name'.
