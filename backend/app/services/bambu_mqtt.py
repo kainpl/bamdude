@@ -3086,6 +3086,9 @@ class BambuMQTTClient:
         self._captured_ams_mapping: list[int] | None = None
         # Nozzles whose ``snow`` the frame being processed carried itself (``_parse_extruder_position``).
         self._snow_in_frame: frozenset[int] = frozenset()
+        # The tray a direct rack's toolhead ``snow`` named last (``_store_direct_rack_snow``); a frame
+        # without one places a bare slot of an AMS on a rack input by it (``_direct_rack_fed_ams_tray``).
+        self._direct_rack_snow_tray: int | None = None
         # Why the last connection attempt did not produce a connection. Read by
         # ``connection_watchdog`` when a session rebuild fails; None means the
         # attempt has not failed (yet), never "we did not look".
@@ -5293,6 +5296,7 @@ class BambuMQTTClient:
         if tray != self.state.tray_now:
             logger.debug("[%s] direct rack snow=%s -> tray %s", self.serial_number, entry.get("snow"), tray)
         self.state.tray_now = tray
+        self._direct_rack_snow_tray = tray
         # 255 from a real slot (0xFF00) is PrintTool 1's input; from a low byte 0xFF it is
         # nothing. Only this parse decides it — a bare ``tray_now`` 255 is both.
         self.state.direct_rack_input_loaded = split[1] != 0xFF and tray == EXTERNAL_MAIN_ID
@@ -5604,7 +5608,7 @@ class BambuMQTTClient:
                     else:
                         _val = _raw if _raw is not None else 255
                     if self.direct_rack:
-                        _val = self._direct_rack_tray(_val, getattr(self.state, _tray_key))
+                        _val = self._direct_rack_runout_tray(_val, getattr(self.state, _tray_key))
                     _prev = getattr(self.state, _tray_key)
                     setattr(self.state, _tray_key, _val)
                     # Log changes only while paused — the moment the operator cares —
@@ -5643,7 +5647,14 @@ class BambuMQTTClient:
                     # the tray (``_parse_extruder_position``, Studio's source); a frame
                     # without it carries the rack's bare slot (upstream's capture).
                     if not self._snow_in_frame:
-                        self.state.tray_now = self._direct_rack_tray(parsed_tray_now, self.state.tray_now)
+                        # An AMS on a rack input reports the same bare slot as the rack:
+                        # the toolhead's last snow names its unit (upstream #3906).
+                        fed_tray = self._direct_rack_fed_ams_tray(parsed_tray_now)
+                        self.state.tray_now = (
+                            fed_tray
+                            if fed_tray is not None
+                            else self._direct_rack_tray(parsed_tray_now, self.state.tray_now)
+                        )
                         # A bare 255 says nothing about PrintTool 1's input; another
                         # tray now does: the input is no longer what is loaded.
                         if self.state.tray_now != EXTERNAL_MAIN_ID:
@@ -9371,6 +9382,48 @@ class BambuMQTTClient:
             return 255
         resolved = self.tray_layout().raw_slot_to_global(raw)
         return current if resolved is None else resolved
+
+    def _direct_rack_fed_ams_tray(self, raw: int) -> int | None:
+        """The regular AMS / AMS-HT tray a direct rack's bare ``tray_now`` slot names, else None (upstream #3906).
+
+        An AMS plugged into one of the AMS 3H's inputs reports its slot as the same
+        bare number as the rack's own. The toolhead's ``snow`` names the unit; one
+        from an earlier frame counts only while its slot is this one. None leaves
+        the slot on the rack.
+        """
+        snow = self._direct_rack_snow_tray
+        layout = self.tray_layout()
+        if snow is None or snow == 255 or layout.rack_slot(snow) is not None or layout.is_external(snow):
+            return None
+        return snow if layout.slot_key(snow)[1] == raw else None
+
+    def _direct_rack_runout_tray(self, raw: int, current: int) -> int:
+        """A direct rack's bare ``tray_tar`` / ``tray_pre`` as a global id (``_direct_rack_tray``).
+
+        With a regular AMS on a rack input, its slots 0-3 are bare numbers of the
+        rack's too: the print's live ``mapping`` names the one it uses, else the
+        slot is not placed (-1, which the runout guidance reads as "check the
+        printer") rather than put on the rack (upstream #3906).
+        """
+        layout = self.tray_layout()
+        rack_tray = layout.raw_slot_to_global(raw)
+        regular_beside = any(not is_zmulti(kind) and not is_ams_ht_id(uid) for uid, kind in layout.units)
+        if rack_tray is None or not regular_beside or not 0 <= raw <= 3:
+            return self._direct_rack_tray(raw, current)
+        mapping = self.state.raw_data.get("mapping")
+        mapped = {layout.decode_wire_slot(value) for value in mapping} if isinstance(mapping, list) else set()
+        candidates = {
+            tray
+            for tray in mapped
+            if tray is not None
+            and tray != 255
+            and layout.rack_slot(tray) is None
+            and not layout.is_external(tray)
+            and layout.slot_key(tray)[1] == raw
+        }
+        if rack_tray in mapped:
+            candidates.add(rack_tray)
+        return candidates.pop() if len(candidates) == 1 else -1
 
     def _empty_ams_trays(self) -> frozenset[int]:
         """Global ids of the AMS slots the merged state shows with no filament right now.

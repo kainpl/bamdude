@@ -57,6 +57,7 @@
 
 ### Fixed
 
+- **An AMS on an AMS 3H input is shown and logged on the right slot (H3C).** Both report a bare slot number; a report without the toolhead's position put it on the AMS 3H, so the wrong slot was highlighted and written into the print's tray log. The last position the toolhead named now decides while it agrees, and a runout's expected and previous slot is taken from the print's mapping, or shown as unknown, never guessed onto the AMS 3H.
 - **A print started on the printer's screen charges the AMS-HT's spool.** The printer names an AMS-HT tray in such a print's mapping as its unit number times four (512 for the first AMS-HT), which named no tray: the AMS-HT's spool was charged nothing and left to its remain reading. The mapping now names it as BamDude does, for the built-in inventory and Spoolman, a print running across an update included.
 - **A stopped print sliced with absolute extrusion is weighed layer by layer.** G-code that sets positions instead of steps (M82, as some slicers write it) was not read for what each filament fed, so a stopped print of such a file was charged by its progress alone; it is now read like the relative G-code Bambu's slicers write.
 - **A used-up spool shows empty on the printer card.** A spool the inventory had at 0 % showed the AMS slot's own figure instead – full, for a spool without an RFID tag, whose figure the AMS only makes up. The card now shows the assigned spool's figure whatever the slot reports.
