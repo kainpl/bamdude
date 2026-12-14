@@ -25,6 +25,13 @@ IDLE = {"dry_time": 0, "dry_status": 0}
 CUT = object()
 
 
+class _Late:
+    """A frame the printer sent before BamDude's cut, handled after it: seen, and the cut stands."""
+
+    def __init__(self, report):
+        self.report = report
+
+
 class _Printer:
     """The printer's AMS reports, one per look at its status; the last repeats.
 
@@ -45,7 +52,10 @@ class _Printer:
             return None
         if report is None:
             return None
-        self.cut = False
+        if isinstance(report, _Late):
+            report = report.report
+        else:
+            self.cut = False
         return SimpleNamespace(connected=True, raw_data={"ams": report}, temperatures={"nozzle": 20}, state="IDLE")
 
     def power_cut(self, _printer_id):
@@ -215,6 +225,18 @@ async def test_a_cycle_the_wait_saw_and_bamdude_then_cut_is_not_waited_for(run):
     printer = _Printer([DRYING], [DRYING], CUT)
     await run(printer, _delayed(after_drying_seconds=300))
     assert printer.offs == [300 + 2 * 30 + spm._DRYING_UNKNOWN_WAIT_SECONDS + 300]
+
+
+@pytest.mark.asyncio
+async def test_a_frame_sent_before_the_cut_does_not_bring_the_wait_back(run):
+    # A frame the printer sent before the power went shows the cycle once
+    # more; then the dead link times out. The cut still stands, so the wait
+    # goes on as for any silent printer instead of holding the cycle again.
+    printer = _Printer([DRYING], CUT, _Late([DRYING]), None)
+    await run(printer, _delayed(after_drying_seconds=300))
+    # The look that saw the cycle, the late frame's look, the not-reported
+    # allowance (spent at the cut and after the timeout), the drying delay.
+    assert printer.offs == [300 + 30 + 30 + spm._DRYING_UNKNOWN_WAIT_SECONDS + 300]
 
 
 @pytest.mark.asyncio

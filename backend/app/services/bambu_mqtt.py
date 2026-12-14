@@ -2896,7 +2896,9 @@ class BambuMQTTClient:
         # printer since (``printer_manager.mark_printer_offline``): whatever it
         # last showed went with the power. A plug's pending auto-off asks it,
         # so a cycle cut that way is never waited for (``_wait_out_drying``).
+        # Set by ``note_power_cut_by_bamdude``; cleared by ``_heard_after_power_cut``.
         self.power_cut_by_bamdude = False
+        self._power_cut_marked_at = 0.0  # monotonic
         # How a cycle ended, for its record (``_observe_dry_cycles``), which
         # reads the end after the drying-complete edge has decided it: units
         # whose countdown the edge found cut off while out of sight, and units
@@ -3287,6 +3289,7 @@ class BambuMQTTClient:
         # A client rebuilt while the printer is still off: it is still a
         # printer BamDude switched off, until it is heard.
         self.power_cut_by_bamdude = prior.power_cut_by_bamdude
+        self._power_cut_marked_at = prior._power_cut_marked_at
 
     @property
     def _sequence_id(self) -> int:
@@ -3610,7 +3613,7 @@ class BambuMQTTClient:
             self.state.ipcam_dev = None  # this connection has not said yet whether there is a camera
             self.builtin_camera_skip_logged = False
             self.state.connected = True
-            self.power_cut_by_bamdude = False  # its broker answered: the printer has power
+            self._heard_after_power_cut()  # its broker answered
 
             # ⚠️ Anything paho is still retrying was published BEFORE this link
             # dropped, and a command is not state: "change the plate" was right
@@ -3885,7 +3888,7 @@ class BambuMQTTClient:
                 self.state.ipcam_dev = None  # as on connect: this connection's camera is not known yet
                 self.builtin_camera_skip_logged = False
             self.state.connected = True
-            self.power_cut_by_bamdude = False  # heard again: the printer has power
+            self._heard_after_power_cut()
 
             # Intercept request-topic messages (print commands from slicer/BamDude)
             if msg.topic == self.topic_publish:
@@ -5585,6 +5588,22 @@ class BambuMQTTClient:
     def note_power_off(self) -> None:
         """BamDude switched the printer's plug off: a drying cycle under it is cut, not finished (#3662)."""
         self._note_drying_out_of_sight(power_cut=True)
+
+    # How long after BamDude switched the printer's plug off a message may
+    # still be one the printer sent before the power went: a relay that opens
+    # after ``turn_off`` returned (an MQTT plug with no state topic), the
+    # printer's PSU holding it up for a moment, a frame already in the socket.
+    POWER_CUT_GRACE_SECONDS = 15.0
+
+    def note_power_cut_by_bamdude(self) -> None:
+        """BamDude switched the printer's mains plug off: out of sight from now on because the power went."""
+        self.power_cut_by_bamdude = True
+        self._power_cut_marked_at = time.monotonic()
+
+    def _heard_after_power_cut(self) -> None:
+        """The printer answered: the power cut is over, unless the answer may have left it before the power went."""
+        if self.power_cut_by_bamdude and time.monotonic() - self._power_cut_marked_at > self.POWER_CUT_GRACE_SECONDS:
+            self.power_cut_by_bamdude = False
 
     def _dry_end_was_cut_off(self, ams_id: int, previous: int, current: int) -> bool:
         """Did this unit's cycle end while the printer was out of sight, short of its time (upstream #3662)?

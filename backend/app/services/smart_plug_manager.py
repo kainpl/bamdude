@@ -961,9 +961,11 @@ class SmartPlugManager:
         A printer already out of sight at the wait's first look is given the
         same by the last report its client holds, counted from its arrival
         (``_unseen_drying_seconds``). A printer BamDude itself switched off
-        (its mains plug: a person, the schedule, another auto-off) is given
-        neither: the cycle went with the power, and only the not-reported
-        allowance is left, as upstream gives every silent printer.
+        while it was in sight (its mains plug: a person, the schedule, another
+        auto-off; ``printer_manager.power_cut_by_bamdude``) is given neither:
+        the cycle went with the power, and it is treated as upstream treats
+        every silent printer – the not-reported allowance, then the drying
+        delay when the wait had seen a cycle.
         """
         waited_unknown = 0
         # Seconds the cycle last seen may still run while the printer is out of sight.
