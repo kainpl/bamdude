@@ -175,6 +175,11 @@ async def test_not_into_the_slot_a_running_print_feeds_from(db_session, main_db,
 
     await card.push([_tagged("GFG00")], state="RUNNING", tray_now=0)
     assert card.sent() == []
+    await card.push([_tagged("GFG00")], state="RUNNING", tray_now=0)
+    assert card.sent() == []
+    # The load waits for the print: the first report after it sends (R8-L2).
+    await card.push([_tagged("GFG00")], state="FINISH")
+    assert card.sent() == [(0, 0)]
 
 
 async def test_a_slot_emptied_and_loaded_again_is_a_load(db_session, main_db, printer_factory):  # noqa: F811

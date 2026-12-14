@@ -3720,14 +3720,14 @@ def _unit_reported(ams_data: list, ams_id: int) -> bool:
     return False
 
 
-def _slot_feeds_print(status, ams_id: int, tray_id: int) -> bool:
+def _slot_feeds_print(status, ams_id: int, tray_id: int, *, printer_id: int | None) -> bool:
     """Whether this slot is one the printer is feeding from right now (``services/slot_feeding``).
 
     Meaningful only while a print runs; the caller checks that.
     """
     from backend.app.services.slot_feeding import slot_feeds_print
 
-    return slot_feeds_print(status, ams_id, tray_id)
+    return slot_feeds_print(status, ams_id, tray_id, printer_id=printer_id)
 
 
 async def _recheck_held_unlinks(printer_id: int) -> None:
@@ -4099,7 +4099,9 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                         and loaded
                         and assignment.spool
                         and printing_now
-                        and _slot_feeds_print(_unlink_state, assignment.ams_id, assignment.tray_id)
+                        and _slot_feeds_print(
+                            _unlink_state, assignment.ams_id, assignment.tray_id, printer_id=printer_id
+                        )
                     ):
                         logger.debug(
                             "Pre-config held for spool %d AMS%d-T%d: the slot is feeding the print",

@@ -238,8 +238,7 @@ async def test_another_filament_goes_out_as_a_manual_assign_would_send_it(db_ses
 @pytest.mark.parametrize("printing", ["RUNNING", "PAUSE"])
 async def test_never_into_the_slot_a_running_print_feeds_from(db_session, printing):
     """Asked by the service itself, so every door has it: the tag link and Re-read RFID as
-    well as the AMS pass (consilium r7, R7-M2). The read is not recorded: a read after the
-    print decides instead."""
+    well as the AMS pass (consilium r7, R7-M2). The load waits for the print (r8, R8-L2)."""
     printer, spool, state, client = await _fixture(db_session, filament_family_id="GFG99")
     state.state, state.tray_now = printing, 1  # AMS 0, tray 1
     sent, cali, broadcast = await _apply(db_session, printer, spool, state, client)
@@ -247,6 +246,35 @@ async def test_never_into_the_slot_a_running_print_feeds_from(db_session, printi
     client.ams_set_filament_setting.assert_not_called()
     cali.assert_not_awaited()
     broadcast.assert_not_awaited()
+
+    # Every report of the print holds it, as an ordinary report, ...
+    await _apply(db_session, printer, spool, state, client, new_load=False)
+    client.ams_set_filament_setting.assert_not_called()
+    # ... and the first report after the print sends it.
+    state.state = "FINISH"
+    sent, _, _ = await _apply(db_session, printer, spool, state, client, new_load=False)
+    assert sent is True
+    assert client.ams_set_filament_setting.call_args.kwargs["tray_info_idx"] == "GFG99"
+
+
+@pytest.mark.asyncio
+async def test_a_load_held_by_the_print_is_forgotten_by_a_restart(db_session):
+    """The first report after a restart decides nothing (P1), a held load included."""
+    printer, spool, state, client = await _fixture(db_session, filament_family_id="GFG99")
+    state.state, state.tray_now = "RUNNING", 1
+    await _apply(db_session, printer, spool, state, client)
+    tag_preset._seen.clear()  # BamDude restarted
+    state.state = "FINISH"
+    sent, _, _ = await _apply(db_session, printer, spool, state, client, new_load=False)
+    assert sent is False
+    client.ams_set_filament_setting.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_report_of_a_fed_slot_is_not_recorded(db_session):
+    printer, spool, state, client = await _fixture(db_session, filament_family_id="GFG99")
+    state.state, state.tray_now = "RUNNING", 1
+    await _apply(db_session, printer, spool, state, client, new_load=False)
     assert (printer.id, 0, 1) not in tag_preset._seen
 
 
@@ -500,4 +528,7 @@ async def test_spoolman_never_into_the_slot_a_running_print_feeds_from(db_sessio
     sent, configure = await _apply_spoolman(db_session, _spoolman_spool("GFG99"), state="RUNNING", tray_now=1)
     assert sent is False
     configure.assert_not_awaited()
-    assert (3, 0, 1) not in tag_preset._seen
+    # The load waits for the print (R8-L2).
+    sent, configure = await _apply_spoolman(db_session, _spoolman_spool("GFG99"), new_load=False, state="IDLE")
+    assert sent is True
+    configure.assert_awaited_once()

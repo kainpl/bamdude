@@ -141,7 +141,7 @@ async def _replay_slot(db, client, state, ams_data, slot, number: int, stamp: st
     tray = _live_tray(state, ams_data, ams_id, tray_id)
     if tray is None or not tray_holds_filament(tray):
         return
-    if printing_now and _slot_feeds_print(state, ams_id, tray_id):
+    if printing_now and _slot_feeds_print(state, ams_id, tray_id, printer_id=printer_id):
         # As the built-in replay (upstream 1cc7f4f18): not into the slot a print feeds
         # from; the first report after the print sends it.
         return

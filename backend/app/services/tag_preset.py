@@ -33,11 +33,18 @@ BamDude's own Re-read RFID decides too when the id stays the same
 (``tag_read``): the spool may have been given its preset while the slot was
 already on the tag's profile. (Upstream's queue read before a job does not exist
 here.) Never into the slot a running print feeds from, whichever door asks
-(:func:`backend.app.services.slot_feeding.running_print_feeds`): such a read is not
-recorded, and the next tag read, or a re-read after the print, decides instead. A
-Spoolman slot's load is seen as its empty report before it, never by the Spoolman
-ledger as upstream: the AMS pass writes no ledger row, so a row naming another
-spool would make every restart a load.
+(:func:`backend.app.services.slot_feeding.running_print_feeds`; on a direct rack a
+tray loaded into a docked hotend too). An ordinary report of such a slot is not
+recorded; a load or a tag read there (a tag linked in a fed slot, a reel put in
+after a runout, a re-read mid-print) leaves the slot awaiting a load, the mark an
+empty report leaves, so the first report after the print decides it -- as the
+pending pre-config waits for the print (G03 consilium r8, R8-L2). A restart in
+between forgets it: the first report after a restart decides nothing. A Spoolman
+slot's load is seen as its empty report before it, never by the Spoolman ledger as
+upstream: the AMS pass writes no ledger row, so a row naming another spool would
+make every restart a load. Narrower than the inventory's, which has the tag
+auto-assign as well: a Spoolman reel swapped while the printer was out of sight,
+its empty report unseen, is no load until a re-read or a reload.
 
 Accepted residuals of the port, as upstream: the tag's id lives in memory only, so
 after a restart a Bambu id picked for the slot in the slicer or on the printer
@@ -254,12 +261,21 @@ async def preset_owner(db: AsyncSession, spool) -> tuple[bool, str | None]:
     return True, next(iter(owners), None)
 
 
-def _feeds_running_print(printer_id: int, ams_id: int, tray_id: int) -> bool:
-    """A running print feeds from this slot now, by the printer's live status."""
+def _held_while_fed(key: tuple[int, int, int], spool_key: str, new_load: bool, tag_read: bool) -> bool:
+    """Whether a running print feeds from this slot now, by the printer's live status.
+
+    A load or a tag read held so is kept as a load awaited: the first report after
+    the print decides it (R8-L2). An ordinary report is not recorded.
+    """
     from backend.app.services.printer_manager import printer_manager
     from backend.app.services.slot_feeding import running_print_feeds
 
-    return running_print_feeds(printer_manager.get_status(printer_id), ams_id, tray_id)
+    printer_id, ams_id, tray_id = key
+    if not running_print_feeds(printer_manager.get_status(printer_id), ams_id, tray_id, printer_id=printer_id):
+        return False
+    if new_load or tag_read:
+        _seen[key] = _Seen(spool_key, "")
+    return True
 
 
 async def _announce(db: AsyncSession, printer_id: int, ams_id: int, tray_id: int) -> None:
@@ -299,7 +315,7 @@ async def apply_internal_spool_preset(
     if (
         spool is None
         or not current_idx
-        or _feeds_running_print(printer_id, ams_id, tray_id)
+        or _held_while_fed(key, f"inventory:{spool.id}", new_load, tag_read)
         or not _should_decide(key, f"inventory:{spool.id}", current_idx, new_load, tag_read)
     ):
         return False
@@ -391,8 +407,9 @@ async def apply_spoolman_spool_preset(
     if spool_id is None or not current_tray_info_idx:
         return False
     key = (printer_id, ams_id, tray_id)
-    if _feeds_running_print(printer_id, ams_id, tray_id) or not _should_decide(
-        key, f"spoolman:{spool_id}", current_tray_info_idx, new_load, tag_read
+    spool_key = f"spoolman:{spool_id}"
+    if _held_while_fed(key, spool_key, new_load, tag_read) or not _should_decide(
+        key, spool_key, current_tray_info_idx, new_load, tag_read
     ):
         return False
     try:

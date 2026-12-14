@@ -320,6 +320,37 @@ describe('who chose the trays', () => {
       await waitFor(() => expect(posted).toBeDefined());
       expect(posted).toMatchObject({ manual_mapping: true, ams_mapping: [0, 1] });
     });
+
+    it('on one plate of several: the plate keeps its plan, and undoing it is automatic again', async () => {
+      const user = userEvent.setup();
+      serverPlans([1, 0]);
+      const plate = (index: number) => ({ index, name: `Plate ${index}`, has_thumbnail: false, thumbnail_url: null,
+        objects: ['Part'], filaments: [], print_time_seconds: 600, filament_used_grams: 24 });
+      const posts: Record<string, unknown>[] = [];
+      server.use(
+        http.get('/api/v1/archives/:id/plates', () => HttpResponse.json({ is_multi_plate: true, plates: [plate(1), plate(2)] })),
+        http.post('/api/v1/queue/', async ({ request }) => {
+          posts.push(await request.json() as Record<string, unknown>);
+          return HttpResponse.json({ id: posts.length, status: 'pending', created_item_ids: [posts.length] });
+        }),
+      );
+      openAdd();
+      await user.click(await screen.findByText('Select All 2 Plates'));
+      await user.click(await screen.findByRole('button', { name: /filament mapping – plate 2/i }));
+
+      chooseSlot(await secondSlot('Auto-matched'), 1);
+      await waitFor(() => expect(previewed.some(target => target.manual_mapping && target.plate_id === 2)).toBe(true));
+      // Slot 1 of plate 2 keeps the server's tray 1; plate 1 is untouched.
+      expect(previewed.find(target => target.manual_mapping && target.plate_id === 2)?.ams_mapping).toEqual([1, 1]);
+      expect(previewed.some(target => target.manual_mapping && target.plate_id === 1)).toBe(false);
+
+      chooseSlot((await findAllByHint('Manually selected'))[0], '');
+      await waitFor(async () => expect(await findAllByHint('Auto-matched')).toHaveLength(2));
+      await user.click(document.querySelector('button[type="submit"]') as HTMLElement);
+
+      await waitFor(() => expect(posts).toHaveLength(2));
+      for (const post of posts) expect(post).toMatchObject({ manual_mapping: false, ams_mapping: [1, 0] });
+    });
   });
 
   it('a printer whose hand-set slot is undone is automatic again (G03 R7-L2, R7-I3)', async () => {

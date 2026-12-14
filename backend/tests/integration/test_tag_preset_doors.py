@@ -8,11 +8,14 @@
   before m266 adopts the stamp.
 
 Neither sends into the slot a running print feeds from (consilium r7, R7-M2): on a
-direct rack a re-read is not refused mid-print, and the link door admits such a slot.
+direct rack a re-read is not refused mid-print -- a tray loaded into a docked hotend
+is fed as well (r8, R8-L1) -- and the link door admits such a slot. A load held so
+is sent by the first report after the print (R8-L2).
 """
 
 from __future__ import annotations
 
+import copy
 from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -26,6 +29,8 @@ from backend.app.models.spool import Spool
 from backend.app.models.spool_assignment import SpoolAssignment
 from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
 from backend.app.services import spoolman_spool_identity, tag_preset
+from backend.app.services.printer_manager import printer_manager
+from backend.tests.unit.test_h3c_p3c_telemetry import H3C_FRAME
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
@@ -140,6 +145,29 @@ class TestLinkTagInSlot:
         assert list(rows) == [spool.id]
         client.ams_set_filament_setting.assert_not_called()
 
+    async def test_a_link_held_by_the_print_goes_out_after_it(self, async_client, db_session, printer_factory):
+        """The AMS pass's first report after the print -- a kept slot's call -- sends it (R8-L2)."""
+        printer = await printer_factory()
+        spool = await _spool(db_session, filament_family_id="GFG99")
+        with _printer(_status("RUNNING", tray_now=0)) as client:
+            resp = await self._link(async_client, spool, printer.id)
+        assert resp.status_code == 200, resp.text
+        client.ams_set_filament_setting.assert_not_called()
+
+        await db_session.refresh(spool)
+        with _printer(_status("FINISH")) as client:
+            sent = await tag_preset.apply_internal_spool_preset(
+                db_session,
+                printer_id=printer.id,
+                ams_id=0,
+                tray_id=0,
+                spool=spool,
+                current_tray=_tray(),
+                new_load=False,
+            )
+        assert sent is True
+        assert _sent_presets(client) == ["GFG99"]
+
 
 # ── Re-read RFID ─────────────────────────────────────────────────────────────
 
@@ -154,10 +182,24 @@ def _own_sessions(db_session):
         yield
 
 
-async def _reread(printer_id: int) -> bool:
+async def _reread(printer_id: int, ams_id: int = 0, slot: int = 0) -> bool:
     from backend.app.api.routes.printers import _apply_tag_preset_after_refresh
 
-    return await _apply_tag_preset_after_refresh(printer_id, 0, 0)
+    return await _apply_tag_preset_after_refresh(printer_id, ams_id, slot)
+
+
+def _h3c_mid_print(tagged_slot: int):
+    """An H3C printing on the hotend of dock 6 (rack slot 6); dock 2 holds rack slot 2 at its inlet."""
+    from backend.app.services.bambu_mqtt import BambuMQTTClient
+
+    frame = copy.deepcopy(H3C_FRAME)
+    frame["device"]["nozzle"]["info"][2]["snow"] = (32 << 8) | 2
+    tray = frame["ams"]["ams"][0]["tray"][tagged_slot]
+    tray.update(tray_type="PETG", tray_info_idx="GFG00", tag_uid=TAG_UID, tray_uuid=TRAY_UUID)
+    client = BambuMQTTClient(ip_address="192.0.2.1", serial_number="H3C0001", access_code="x", model="H3C")
+    client._process_message({"print": frame})
+    client.state.state = "RUNNING"
+    return client
 
 
 @pytest.mark.usefixtures("_own_sessions")
@@ -176,11 +218,27 @@ class TestReReadBuiltIn:
         assert _sent_presets(client) == ["GFG99"]
 
     async def test_not_mid_print_into_the_fed_slot(self, db_session, printer_factory):
-        """A direct rack reads a slot mid-print; the preset waits for a read after the print."""
         printer = await self._assigned(db_session, printer_factory, filament_family_id="GFG99")
         with _printer(_status("RUNNING", tray_now=0)) as client:
             assert await _reread(printer.id) is False
         client.ams_set_filament_setting.assert_not_called()
+
+    @pytest.mark.parametrize("slot", [6, 2], ids=["the-mounted-hotends-tray", "a-docked-hotends-tray"])
+    async def test_not_mid_print_on_a_direct_rack(self, db_session, printer_factory, slot):
+        """A direct rack reads a slot mid-print (R8-L1): neither the tray the toolhead prints from
+        nor one loaded into a docked hotend, which a multi-tool print switches to without a reload."""
+        printer = await printer_factory()
+        spool = await _spool(db_session, tag_uid=TAG_UID, tray_uuid=TRAY_UUID, filament_family_id="GFG99")
+        db_session.add(SpoolAssignment(spool_id=spool.id, printer_id=printer.id, ams_id=32, tray_id=slot))
+        await db_session.commit()
+        rack = _h3c_mid_print(slot)
+        with patch.dict(printer_manager._clients, {printer.id: rack}), _printer(rack.state) as client:
+            reached = AsyncMock(wraps=tag_preset.apply_internal_spool_preset)
+            with patch.object(tag_preset, "apply_internal_spool_preset", new=reached):
+                assert await _reread(printer.id, 32, slot) is False
+        reached.assert_awaited_once()  # the read reached the guard: the tray and its spool were found
+        client.ams_set_filament_setting.assert_not_called()
+        assert (printer.id, 32, slot) in tag_preset._seen  # held as a load awaited (R8-L2)
 
     async def test_a_slot_without_its_spool_sends_nothing(self, db_session, printer_factory):
         printer = await printer_factory()
