@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
@@ -41,6 +41,13 @@ export function VersionMigrationModal({
 }) {
   const { t } = useTranslation();
   const { showToast } = useToast();
+  // «Move jobs to another file» opens with the file ID box focused. In an
+  // effect of this component, after the Modal shell has focused its panel;
+  // `autoFocus` lost that race and also became the place focus returns to.
+  const replacementRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focusReplacement) replacementRef.current?.focus();
+  }, [focusReplacement]);
   const queryClient = useQueryClient();
   const [decide, setDecide] = useState<Record<string, MigrationDecision>>({});
   const [replacementInput, setReplacementInput] = useState(initialReplacementId ? String(initialReplacementId) : '');
@@ -135,7 +142,7 @@ export function VersionMigrationModal({
             <input
               id="version-migration-replacement"
               inputMode="numeric"
-              autoFocus={focusReplacement}
+              ref={replacementRef}
               value={replacementInput}
               onChange={(e) => setReplacementInput(e.target.value.replace(/\D/g, ''))}
               className="bg-bambu-dark border border-bambu-dark-tertiary rounded px-2 py-1 text-white w-32"
