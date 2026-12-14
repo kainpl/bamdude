@@ -615,6 +615,21 @@ class TestTheMigration:
             with pytest.raises(IntegrityError):
                 async with engine.begin() as conn:
                     await conn.exec_driver_sql("INSERT INTO threedfp_spool_links (filament_id) VALUES (1)")
+            # The model's shape: unique indexes of its names, no extra column constraint.
+            async with engine.begin() as conn:
+                indexes = {
+                    row[1]: row[2]
+                    for row in (await conn.exec_driver_sql("PRAGMA index_list(threedfp_spool_links)")).all()
+                }
+                assert indexes == {
+                    "ix_threedfp_spool_links_spool_id": 1,
+                    "ix_threedfp_spool_links_spoolman_spool_id": 1,
+                }
+                await conn.exec_driver_sql("INSERT INTO spool (id) VALUES (7)")
+                await conn.exec_driver_sql("INSERT INTO threedfp_spool_links (spool_id, filament_id) VALUES (7, 1)")
+            with pytest.raises(IntegrityError):
+                async with engine.begin() as conn:
+                    await conn.exec_driver_sql("INSERT INTO threedfp_spool_links (spool_id, filament_id) VALUES (7, 2)")
         finally:
             await engine.dispose()
 

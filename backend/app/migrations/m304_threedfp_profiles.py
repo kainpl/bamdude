@@ -53,8 +53,8 @@ async def upgrade(conn):
         await conn.exec_driver_sql(
             f"""CREATE TABLE threedfp_spool_links (
             id {pk},
-            spool_id INTEGER UNIQUE REFERENCES spool(id) ON DELETE CASCADE,
-            spoolman_spool_id INTEGER UNIQUE,
+            spool_id INTEGER REFERENCES spool(id) ON DELETE CASCADE,
+            spoolman_spool_id INTEGER,
             spoolman_registered VARCHAR(40),
             filament_id INTEGER NOT NULL,
             created_at {ts} DEFAULT CURRENT_TIMESTAMP,
@@ -62,9 +62,12 @@ async def upgrade(conn):
             CONSTRAINT ck_threedfp_spool_links_one_inventory CHECK ((spool_id IS NULL) <> (spoolman_spool_id IS NULL))
             )"""
         )
+    # Unique indexes of the model's names (``unique=True, index=True``), so a database
+    # this migration builds -- the PostgreSQL import of an older file -- has the shape
+    # ``create_all`` gives.
     for ddl in (
-        "CREATE INDEX IF NOT EXISTS ix_threedfp_spool_links_spool_id ON threedfp_spool_links (spool_id)",
-        "CREATE INDEX IF NOT EXISTS ix_threedfp_spool_links_spoolman_spool_id"
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_threedfp_spool_links_spool_id ON threedfp_spool_links (spool_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_threedfp_spool_links_spoolman_spool_id"
         " ON threedfp_spool_links (spoolman_spool_id)",
     ):
         await conn.exec_driver_sql(ddl)
