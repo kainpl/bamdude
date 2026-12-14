@@ -11,6 +11,7 @@ import {
   Package,
   Pencil,
   Play,
+  Printer,
   Shuffle,
   Sparkles,
   Timer,
@@ -352,6 +353,12 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
           <IconButton title={`${t('queueCard.actions.clone')}${keepOrder ? '' : t('orderFiling.copySuffix')}`} disabled={actions.busy}
             onClick={() => actions.clone.mutate({ id: item.id, keepOrder })}>
             <Copy className="h-4 w-4" />
+          </IconButton>
+        )}
+        {item.waiting_reason_code === 'filament_short' && canUpdate && (
+          <IconButton title={t('queueCard.printAnywayHint')} tone="green" disabled={actions.busy}
+            onClick={() => actions.printAnyway.mutate(item.id)}>
+            <Printer className="h-4 w-4" />
           </IconButton>
         )}
         {item.manual_start && canUpdate && (

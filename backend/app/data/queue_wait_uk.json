@@ -1,0 +1,8 @@
+{
+  "filament_wait": "Чекає на філамент: {what}",
+  "priority_in": " · пріоритет через {hours} год",
+  "has_priority": " · має пріоритет",
+  "filament": "Філамент",
+  "short_slot": "{material} в {slot} (лишилось {left} г, треба {needed} г)",
+  "short_notice": "Бракує філаменту на {printer}: {slots}"
+}

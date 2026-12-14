@@ -225,6 +225,9 @@ export function useSettingsDraftController() {
       (baseline.usage_events_retention_hours ?? 72) !== (localSettings.usage_events_retention_hours ?? 72) ||
       (baseline.queue_drying_enabled ?? false) !== (localSettings.queue_drying_enabled ?? false) ||
       (baseline.queue_shortest_first ?? false) !== (localSettings.queue_shortest_first ?? false) ||
+      (baseline.queue_loaded_filament_first ?? false) !== (localSettings.queue_loaded_filament_first ?? false) ||
+      (baseline.queue_max_wait_hours === undefined ? 48 : baseline.queue_max_wait_hours) !==
+        (localSettings.queue_max_wait_hours === undefined ? 48 : localSettings.queue_max_wait_hours) ||
       (baseline.queue_group_batches ?? true) !== (localSettings.queue_group_batches ?? true) ||
       (baseline.auto_queue_rebalance_models ?? false) !== (localSettings.auto_queue_rebalance_models ?? false) ||
       (baseline.auto_queue_compatible_models ?? false) !== (localSettings.auto_queue_compatible_models ?? false) ||
@@ -358,6 +361,8 @@ export function useSettingsDraftController() {
         usage_events_retention_hours: localSettings.usage_events_retention_hours,
         queue_drying_enabled: localSettings.queue_drying_enabled,
         queue_shortest_first: localSettings.queue_shortest_first,
+        queue_loaded_filament_first: localSettings.queue_loaded_filament_first,
+        queue_max_wait_hours: localSettings.queue_max_wait_hours,
         queue_group_batches: localSettings.queue_group_batches,
         auto_queue_rebalance_models: localSettings.auto_queue_rebalance_models,
         auto_queue_compatible_models: localSettings.auto_queue_compatible_models,

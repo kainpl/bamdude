@@ -3907,14 +3907,24 @@ class NotificationService:
         target_model: str,
         waiting_reason: str,
         db: AsyncSession,
+        printer_id: int | None = None,
+        printer_name: str | None = None,
     ):
-        """Handle a committed digest of actionable AutoQueue obstacles.
+        """Handle a queued job that waits for something only a person can do.
 
-        The digest is the whole farm's («Any X1C: …») and names no printer, so
-        a provider or a chat somebody bound to one printer does not get it
+        Without a printer it is AutoQueue's committed digest of actionable
+        obstacles: the whole farm's («Any X1C: …»), naming no printer, so a
+        provider or a chat somebody bound to one printer does not get it
         (upstream e05a91744). Unscoped recipients and the inbox do.
+
+        With one it is a printer queue's job waiting for filament under
+        «Loaded filament first» (G02 N12): that printer's news, for whoever
+        follows it, as a skipped job is.
         """
-        providers = await self._get_providers_for_event(db, "on_queue_job_waiting", unscoped_only=True)
+        if printer_id is None:
+            providers = await self._get_providers_for_event(db, "on_queue_job_waiting", unscoped_only=True)
+        else:
+            providers = await self._get_providers_for_event(db, "on_queue_job_waiting", printer_id)
         if not providers:
             return
 
@@ -3925,6 +3935,11 @@ class NotificationService:
         }
 
         title, message = await self._build_message_from_template(db, "queue_job_waiting", variables)
+        if printer_id is not None:
+            await self._send_to_providers(
+                providers, title, message, db, "queue_job_waiting", printer_id, printer_name, variables=variables
+            )
+            return
         await self._send_to_providers(
             providers,
             title,

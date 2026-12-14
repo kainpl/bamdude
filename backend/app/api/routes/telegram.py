@@ -219,7 +219,7 @@ EVENT_LABELS = {
     "spare_parts_low": "Spare part below minimum",
     "queue_job_added": "Queue job added",
     "queue_job_started": "Queue job started",
-    "queue_job_waiting": "Auto Queue needs attention",
+    "queue_job_waiting": "Queue needs attention",
     "queue_job_skipped": "Queue job skipped",
     "queue_job_failed": "Queue job failed",
     "queue_completed": "Queue completed",

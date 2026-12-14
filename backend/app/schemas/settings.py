@@ -376,6 +376,18 @@ class AppSettings(BaseModel):
         default=False,
         description="Auto-queue: prefer shorter print jobs first (with been_jumped starvation guard)",
     )
+    queue_loaded_filament_first: bool = Field(
+        default=False,
+        description="Printer queues: a job whose filament is not loaded, or whose spool is too short, waits and the "
+        "jobs behind it that fit run first (upstream #3587)",
+    )
+    queue_max_wait_hours: int | None = Field(
+        default=48,
+        ge=1,
+        le=8760,
+        description="Loaded filament first: after this many hours a waiting job has priority and its queue holds "
+        "for it again; null = no limit",
+    )
     queue_group_batches: bool = Field(
         default=True,
         description="Queues: show a batch's copies standing together as one group that moves whole; "
@@ -1084,6 +1096,9 @@ class AppSettingsUpdate(BaseModel):
     printer_sensor_history_retention_days: int | None = Field(default=None, ge=1)
     prefer_lowest_filament: bool | None = None
     queue_shortest_first: bool | None = None
+    queue_loaded_filament_first: bool | None = None
+    # A null is sent on purpose here: it is "no limit", stored as "None" and read back as null.
+    queue_max_wait_hours: int | None = Field(default=None, ge=1, le=8760)
     queue_group_batches: bool | None = None
     auto_queue_rebalance_models: bool | None = None
     auto_queue_return_failed: StrictBool | None = None

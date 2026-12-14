@@ -1506,6 +1506,7 @@
   "This job changed or started while it was being edited. Nothing was saved; refresh and try again.": "Це завдання змінилося або почало друкуватися, поки його редагували. Нічого не збережено; оновіть і спробуйте ще раз.",
   "This job is no longer the one that was being sent: it was sent again, moved or finished before the stop was recorded. Nothing was changed; check the queue.": "Це вже не те завдання, яке надсилалося: його надіслали знову, перемістили або воно завершилося до того, як зупинку записано. Нічого не змінено; перевірте чергу.",
   "This job is not preheating": "Це завдання зараз не прогрівається",
+  "This job is not waiting for a short spool": "Це завдання не чекає через замало філаменту на котушці",
   "This label no longer matches an active spool.": "Ця етикетка більше не відповідає активній котушці.",
   "This label printer has no media set – choose its tape in Settings": "Для цього принтера етикеток не задано носій – виберіть стрічку в Налаштуваннях",
   "This library file has no verified content hash yet. Scan its folder, or upload it again as a new copy, then inspect it.": "Для цього файлу бібліотеки ще немає перевіреного хешу вмісту. Проскануйте його теку або завантажте його знову як нову копію, а потім перевірте.",

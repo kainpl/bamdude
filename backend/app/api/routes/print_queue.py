@@ -305,6 +305,7 @@ def _enrich_response(item: PrintQueueItem, fresh_shares: frozenset[int] = frozen
         "project_line_id": item.project_line_id,
         "waiting_reason": item.waiting_reason,
         "waiting_reason_code": item.waiting_reason_code,
+        "skip_filament_check": bool(item.skip_filament_check),
         "archive_id": item.archive_id,
         "library_file_id": item.library_file_id,
         "position": item.position,
@@ -1898,6 +1899,64 @@ async def start_queue_item_now(
         raise HTTPException(409, "This job is not preheating")
     logger.info("Queue item %s: Start now -- ending its preheat", item_id)
     return {"message": "Starting now"}
+
+
+_NOT_SHORT = "This job is not waiting for a short spool"
+
+
+@router.post("/{item_id}/print-anyway")
+async def print_queue_item_anyway(
+    item_id: int,
+    db: AsyncSession = Depends(get_db),
+    auth_result: tuple[User | None, bool] = Depends(
+        require_ownership_permission(
+            Permission.QUEUE_UPDATE_ALL,
+            Permission.QUEUE_UPDATE_OWN,
+        )
+    ),
+):
+    """«Print anyway» for a job «Loaded filament first» holds for a short spool (G02 N12, upstream #3659).
+
+    The rights of starting a job; an _OWN holder only for their own. Only while the row waits for a short
+    spool (``filament_short``) -- a filament that is not loaded at all is nothing to print past. Written under
+    the row's lane (A7) as it was read: the mark set and the wait cleared together; the next pass judges the
+    job without the spool check, and the dispatch's warning still speaks.
+    """
+    from backend.app.services.queue_ops import lane_session, lock_named_rows
+
+    user, can_modify_all = auth_result
+    item = (await db.execute(select(PrintQueueItem).where(PrintQueueItem.id == item_id))).scalar_one_or_none()
+    if not item:
+        raise HTTPException(404, "Queue item not found")
+    if not can_modify_all and user is not None and item.created_by_id != user.id:
+        raise HTTPException(403, "You can only start your own queue items")
+    if item.status != "pending" or item.waiting_reason_code != "filament_short":
+        raise HTTPException(409, _NOT_SHORT)
+    queue, incarnation = item.queue_id, item.recovery_identity
+    await db.rollback()  # the read ends before the lane (A7)
+    async with lane_session([queue]) as wdb:
+        row = (await lock_named_rows(wdb, {item_id: queue})).get(item_id)
+        if (
+            row is None
+            or row.status != "pending"
+            or row.recovery_identity != incarnation
+            or row.waiting_reason_code != "filament_short"
+        ):
+            raise HTTPException(409, _NOT_SHORT)
+        await wdb.execute(
+            update(PrintQueueItem)
+            .where(PrintQueueItem.id == item_id, PrintQueueItem.queue_id == queue, PrintQueueItem.status == "pending")
+            .values(
+                skip_filament_check=True,
+                waiting_reason=None,
+                waiting_reason_code=None,
+                waiting_reason_checked_at=None,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        await wdb.commit()
+    logger.info("Queue item %s: Print anyway -- past its short spool", item_id)
+    return {"message": "Printing anyway", "item_id": item_id}
 
 
 @router.post("/{item_id}/start")

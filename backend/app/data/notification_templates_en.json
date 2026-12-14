@@ -170,8 +170,8 @@
     "body_template": "{printer}: {job_name}\nEstimated: {estimated_time}"
   },
   "queue_job_waiting": {
-    "name": "AutoQueue needs attention",
-    "title_template": "Some AutoQueue jobs need attention",
+    "name": "Queue needs attention",
+    "title_template": "Some queued jobs need attention",
     "body_template": "{job_name} · {target_model}\n{waiting_reason}"
   },
   "queue_job_skipped": {

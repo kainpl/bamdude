@@ -696,41 +696,10 @@ async def _warn_on_filament_deficit(db, job, archive) -> None:
     ordinary reasons, and none of them is a reason to stop a print.
     """
     try:
-        from backend.app.services.filament_deficit import compute_shortfalls
-        from backend.app.services.print_scheduler import scheduler as _sched
-        from backend.app.services.printer_manager import tray_layout_of as _tray_layout_of
+        from backend.app.services.filament_deficit import shortfalls_for
 
-        mapping = job.options.get("ams_mapping")
-        if not mapping:
-            return
-
-        status = printer_manager.get_status(job.printer_id)
-        if status is None:
-            return
-
-        item = getattr(job, "queue_item", None)
-        requirements = await _sched._get_filament_requirements(db, item) if item is not None else None
-        if not requirements:
-            return
-
-        loaded = _sched._build_loaded_filaments(status, job.printer_id)
-        if not loaded:
-            return
-
-        remaining = await _sched._build_inventory_remain_overrides(db, job.printer_id, loaded)
-        # ⚠️ Only slots whose remaining we actually track are judged; see the
-        # module docstring on why silence must not read as empty.
-        shortfalls = compute_shortfalls(
-            requirements,
-            loaded,
-            mapping,
-            remaining or {},
-            # ⚠️ ``ams_auto_switch_filament`` is what the state actually calls it
-            # (home_flag bit 10, BS AutoRefill). Guessing the name here would
-            # have silently disabled the backup pooling — getattr returns the
-            # default and nothing complains.
-            auto_refill=bool(getattr(status, "ams_auto_switch_filament", False)),
-            layout=_tray_layout_of(job.printer_id, printer_manager),
+        shortfalls, _loaded = await shortfalls_for(
+            db, getattr(job, "queue_item", None), job.printer_id, job.options.get("ams_mapping")
         )
         if not shortfalls:
             return

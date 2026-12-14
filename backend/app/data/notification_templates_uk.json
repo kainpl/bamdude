@@ -170,8 +170,8 @@
     "body_template": "{printer}: {job_name}\nОрієнтовний час: {estimated_time}"
   },
   "queue_job_waiting": {
-    "name": "Авточерга потребує уваги",
-    "title_template": "Частина завдань авточерги потребує уваги",
+    "name": "Черга потребує уваги",
+    "title_template": "Частина завдань черги потребує уваги",
     "body_template": "{job_name} · {target_model}\n{waiting_reason}"
   },
   "queue_job_skipped": {

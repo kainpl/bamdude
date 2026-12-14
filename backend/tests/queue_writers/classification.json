@@ -302,6 +302,13 @@
    "queue_auto_transfer.apply"
   ]
  },
+ "backend/app/api/routes/print_queue.py::print_queue_item_anyway": {
+  "class": "lane:lane_session (A7 print anyway, G02 N12)",
+  "lock": "lane",
+  "owner": "fresh session",
+  "r3": "n/a",
+  "rule": "A7: the row re-read under its lane (same incarnation, still pending, still waiting for a short spool); skip_filament_check set and the wait cleared in one Core CAS on pending + the lane"
+ },
  "backend/app/api/routes/print_queue.py::queue_summary": {
   "candidates": {
    "setattr:?[f'{status}_count']@group": "other: a summary group"

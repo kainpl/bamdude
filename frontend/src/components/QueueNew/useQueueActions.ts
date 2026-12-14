@@ -15,6 +15,8 @@ export type LabelChange = { printerIds: number[]; autoIds: number[]; label: stri
 /** The page's commands. */
 export interface QueueActions {
   start: Act<number>;
+  /** «Print anyway» past a short spool «Loaded filament first» holds the job for (G02 N12). */
+  printAnyway: Act<number>;
   cancel: Act<number>;
   move: Act<{ id: number; direction: 'up' | 'down' }>;
   bump: Act<number>;
@@ -64,6 +66,14 @@ export function useQueueActions(): QueueActions {
   };
 
   const start = useMutation({ mutationFn: (id: number) => api.startQueueItem(id), onSuccess: done('queueCard.toast.itemStarted'), onError: fail });
+  const printAnyway = useMutation({
+    mutationFn: (id: number) => api.printQueueItemAnyway(id),
+    onSuccess: done('queueCard.toast.printingAnyway'),
+    onError: (err: Error) => {
+      refreshQueues();
+      fail(err);
+    },
+  });
   const cancel = useMutation({ mutationFn: (id: number) => api.cancelQueueItem(id), onSuccess: done('queue.toast.cancelled'), onError: fail });
   const move = useMutation({
     mutationFn: ({ id, direction }: { id: number; direction: 'up' | 'down' }) => api.reorderQueueItem(id, direction),
@@ -268,12 +278,12 @@ export function useQueueActions(): QueueActions {
     onError: fail,
   });
 
-  const busy = [start, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch,
+  const busy = [start, printAnyway, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch,
     ungroup, group, cloneSelected, labelSelected, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoClone, autoAssign, autoRebalance,
     reorderAuto].some((m) => m.isPending);
 
   return {
-    start, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch, ungroup, group,
+    start, printAnyway, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch, ungroup, group,
     cloneSelected, labelSelected, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoClone, autoAssign, autoRebalance, reorderAuto, busy,
   };
 }

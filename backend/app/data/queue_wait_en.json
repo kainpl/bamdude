@@ -1,0 +1,8 @@
+{
+  "filament_wait": "Waiting for filament: {what}",
+  "priority_in": " · priority in {hours} h",
+  "has_priority": " · has priority",
+  "filament": "Filament",
+  "short_slot": "{material} in {slot} ({left} g left, needs {needed} g)",
+  "short_notice": "Not enough filament on {printer}: {slots}"
+}

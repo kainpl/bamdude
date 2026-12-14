@@ -5795,6 +5795,8 @@ export interface AppSettings {
   ams_humidity_thresholds: string;  // JSON blob of per-filament humidity thresholds (#1605)
   // Auto-queue routing
   queue_shortest_first: boolean;  // SJF + been_jumped guard for the auto-queue scheduler
+  queue_loaded_filament_first: boolean;  // Printer queues: a job waiting for filament lets the jobs behind it run (upstream #3587)
+  queue_max_wait_hours: number | null;  // ...until it has waited this long and its queue holds for it again; null = no limit
   queue_group_batches: boolean;  // Queues: a batch's copies standing together are one group that moves whole (default on)
   auto_queue_rebalance_models: boolean;  // Move an order line's pending prints to idle printers of another model when that finishes sooner (spec 2026-09-10)
   auto_queue_compatible_models: boolean;
@@ -8088,6 +8090,8 @@ export interface PrintQueueItem {
   project_status?: string | null;
   waiting_reason: string | null;
   waiting_reason_code?: string | null;
+  /** «Print anyway» was said past a short spool (G02 N12). */
+  skip_filament_check?: boolean;
   archive_id: number | null;
   library_file_id: number | null;
   position: number;
@@ -14982,6 +14986,9 @@ export const api = {
   /** End a job's preheat or heat soak and send it now (upstream #3839). 409 when it is not heating. */
   startQueueItemNow: (id: number) =>
     request<{ message: string }>(`/queue/${id}/start-now`, { method: 'POST' }),
+  /** «Print anyway» past a short spool «Loaded filament first» holds the job for (G02 N12). 409 when it no longer waits for one. */
+  printQueueItemAnyway: (id: number) =>
+    request<{ message: string; item_id: number }>(`/queue/${id}/print-anyway`, { method: 'POST' }),
   bulkUpdateQueue: (data: PrintQueueBulkUpdate) =>
     request<PrintQueueBulkUpdateResponse>('/queue/bulk', {
       method: 'PATCH',

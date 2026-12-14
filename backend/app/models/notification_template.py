@@ -257,8 +257,8 @@ DEFAULT_TEMPLATES = [
     },
     {
         "event_type": "queue_job_waiting",
-        "name": "AutoQueue needs attention",
-        "title_template": "Some AutoQueue jobs need attention",
+        "name": "Queue needs attention",
+        "title_template": "Some queued jobs need attention",
         "body_template": "{job_name} · {target_model}\n{waiting_reason}",
     },
     {

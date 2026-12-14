@@ -232,6 +232,8 @@ class PrintQueueItemResponse(BaseModel):
     project_status: str | None = None
     waiting_reason: str | None = None
     waiting_reason_code: str | None = None
+    # «Print anyway» was said past a short spool (G02 N12).
+    skip_filament_check: bool = False
     archive_id: int | None
     library_file_id: int | None
     position: int
