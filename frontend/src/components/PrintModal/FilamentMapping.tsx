@@ -15,7 +15,6 @@ import { SlotPicker, type SlotOption } from './SlotPicker';
 import { useFilamentLabels } from './useFilamentLabels';
 import { RoutingChannelDetails } from './RoutingChannelDetails';
 import { checkedSlotStatus } from './feasibility';
-import { handSetStart } from './mappingIntent';
 import type { FilamentMappingProps, RackGroupInfo } from './types';
 
 /**
@@ -246,13 +245,14 @@ export function FilamentMapping({
         // Clear manual override
         const next = { ...manualMappings };
         delete next[slotId];
-        onManualMappingChange(next);
+        onManualMappingChange(next, resolvedMapping);
       } else {
-        // The slots nobody touched keep the server's plan the panel showed (G03 R6-M1).
+        // The slots nobody touched keep the server's plan the panel showed: the
+        // parent keeps it beside the choice (`mappingIntent.handSetSeed`, G03 R6-M1).
         onManualMappingChange({
-          ...handSetStart(manualMappings, resolvedMapping),
+          ...manualMappings,
           [slotId]: parseInt(value, 10),
-        });
+        }, resolvedMapping);
       }
     }
   };

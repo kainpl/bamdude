@@ -27,6 +27,9 @@ export interface PerPrinterConfig {
   manualMappings: Record<number, number>;
   /** Whether this mapping was auto-configured */
   autoConfigured: boolean;
+  /** The plan the printer's card showed when its first slot was set by hand: the slots
+   *  nobody touched keep it (`mappingIntent.handSetSeed`, G03 R6-M1 / R7-L2). */
+  seedMapping?: number[];
 }
 
 /**
@@ -251,6 +254,7 @@ export function useMultiPrinterFilamentMapping(
     updatePrinterConfig(printerId, {
       useDefault: false,
       manualMappings,
+      seedMapping: undefined,
       autoConfigured: true,
     });
   };

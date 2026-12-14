@@ -47,7 +47,7 @@ import {
 } from './feasibility';
 import { groupTraysForBackup, privateBackupGroup, type BackupGroup } from './filamentBackupGroups';
 import { FilamentMapping } from './FilamentMapping';
-import { mappingWithManualChoices, targetHasManualMapping } from './mappingIntent';
+import { handSetSeed, mappingWithManualChoices, targetHasManualMapping } from './mappingIntent';
 import { PlateSelector } from './PlateSelector';
 import { PrinterSelector } from './PrinterSelector';
 import { PrintOptionsPanel } from './PrintOptions';
@@ -336,6 +336,11 @@ export function PrintModal({
     }
     return {};
   });
+
+  // The plan the slots nobody touched keep once a slot is set by hand (`handSetSeed`):
+  // one printer, and per plate.
+  const [seedMapping, setSeedMapping] = useState<number[] | undefined>(undefined);
+  const [seedMappingsByPlate, setSeedMappingsByPlate] = useState<Record<number, number[] | undefined>>({});
 
   // Per-printer override configs (for multi-printer selection)
   const [perPrinterConfigs, setPerPrinterConfigs] = useState<Record<number, PerPrinterConfig>>({});
@@ -1445,12 +1450,16 @@ export function PrintModal({
       if (printersChanged || selectedPlate !== initialPlateId) {
         setManualMappings({});
         setManualMappingsByPlate({});
+        setSeedMapping(undefined);
+        setSeedMappingsByPlate({});
         setPerPrinterConfigs({});
         setInitialExpandApplied(new Set());
       }
     } else {
       setManualMappings({});
       setManualMappingsByPlate({});
+      setSeedMapping(undefined);
+      setSeedMappingsByPlate({});
       setPerPrinterConfigs({});
       setInitialExpandApplied(new Set());
     }
@@ -1609,17 +1618,18 @@ export function PrintModal({
       // plate *per printer*; those items go out without one and the scheduler
       // maps each plate against the printer it actually picks.
       if (plateId === null || selectedPrinters.length !== 1) return undefined;
-      return mappingWithManualChoices(perPlateAmsMappings.get(plateId), manualMappingsByPlate[plateId] ?? {});
+      return mappingWithManualChoices(seedMappingsByPlate[plateId] ?? perPlateAmsMappings.get(plateId),
+        manualMappingsByPlate[plateId] ?? {});
     }
     // For multi-printer selection, check if this printer has an override
     if (selectedPrinters.length > 1) {
       const printerConfig = perPrinterConfigs[printerId];
       if (printerConfig && !printerConfig.useDefault) {
-        return mappingWithManualChoices(multiPrinterMapping.getFinalMapping(printerId),
+        return mappingWithManualChoices(printerConfig.seedMapping ?? multiPrinterMapping.getFinalMapping(printerId),
           printerConfig.autoConfigured ? {} : printerConfig.manualMappings);
       }
     }
-    return mappingWithManualChoices(amsMapping, manualMappings);
+    return mappingWithManualChoices(seedMapping ?? amsMapping, manualMappings);
   };
 
   /** A job that already carries a hand pin, so an edit about something else keeps it.
@@ -3225,7 +3235,11 @@ export function PrintModal({
                 routingDualNozzle={targetPreview(effectivePrinterId!, selectedPlate)?.dual_nozzle}
                 routingBlockedSources={targetPreview(effectivePrinterId!, selectedPlate)?.blocked_sources}
                 routingNotices={targetPreview(effectivePrinterId!, selectedPlate)?.notices}
-                onManualMappingChange={(mappings) => { setMappingReviewed(true); setManualMappings(mappings); }}
+                onManualMappingChange={(mappings, shown) => {
+                  setMappingReviewed(true);
+                  setSeedMapping(handSetSeed(manualMappings, seedMapping, mappings, shown));
+                  setManualMappings(mappings);
+                }}
                 requireExactColor={autoModeOptions.force_color_match}
                 defaultExpanded={!!initialSelectedPrinterIds?.length || (settings?.per_printer_mapping_expanded ?? false)}
                 currencySymbol={currencySymbol}
@@ -3254,8 +3268,10 @@ export function PrintModal({
                   routingDualNozzle={targetPreview(effectivePrinterId!, plateId)?.dual_nozzle}
                   routingBlockedSources={targetPreview(effectivePrinterId!, plateId)?.blocked_sources}
                   routingNotices={targetPreview(effectivePrinterId!, plateId)?.notices}
-                  onManualMappingChange={(mappings) => {
+                  onManualMappingChange={(mappings, shown) => {
                     setMappingReviewed(true);
+                    setSeedMappingsByPlate((prev) => ({ ...prev, [plateId]: handSetSeed(
+                      manualMappingsByPlate[plateId] ?? {}, prev[plateId], mappings, shown) }));
                     setManualMappingsByPlate((prev) => ({ ...prev, [plateId]: mappings }));
                   }}
                   defaultExpanded={false}
