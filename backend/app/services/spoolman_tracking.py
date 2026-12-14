@@ -1895,8 +1895,9 @@ async def _report_partial_usage(
     # print to its backup, a multi-filament slot is split by its own chronology, and a stretch nobody
     # saw fed is reported as not recorded — never charged to the mapped reel (post-rebuild F2-R1).
     # One slot or several is asked of the slots the print feeds (upstream #3939, C26).
-    # The start snapshot first, in a session of its own closed before Spoolman is asked for the reels:
-    # read early, before a next print's start can replace it, and no transaction waits on Spoolman.
+    # The start snapshot before the reels, in a session of its own closed before Spoolman is asked for
+    # them: no transaction waits on Spoolman. Read as early as the report can; a next print's start that
+    # replaced the row before this read leaves it None, and §H2 / §H5 refuse (G03 §H8).
     partial_fed = fed_slots(filament_usage)
     partial_snapshot = None
     if partial_fed:
@@ -2222,7 +2223,9 @@ async def _attribution(
     if not fed:
         return [], None, None
     memory, live_raw = _closing_memory(printer_id, closing)
-    # ``snapshot`` was read before this, by the caller: no session of the report waits on Spoolman here.
+    # ``snapshot`` was read by the caller, before the reels. The stopped report's snapshot session is
+    # closed by now; the completed report's ``db`` keeps its transaction through the reels, as it does
+    # through every charge after them.
     reels = await _spoolman_reels(identity, journal_events)
     chronology = chronology_with_journal(memory, journal_events)
     if len(fed) > 1:
@@ -2517,8 +2520,9 @@ async def _report_usage(
         identity = ChargeCheck(client, printer_id, async_session) if client else None
         # The chronology as the completion event left it (G03 §H6), split per slot or collapsed to the
         # tray that fed the print (§H2-§H5) — as for a stopped print.
-        # The start snapshot before Spoolman is asked for the reels: read before a next print's start can
-        # replace it (G03 §H8).
+        # The start snapshot before Spoolman is asked for the reels, as early as the report can read it; a
+        # next print's start that replaced the row before this read leaves it None, and §H2 / §H5 refuse
+        # (G03 §H8).
         start_snapshot = await _start_snapshot(db, printer_id, archive_id) if fed else None
         tray_changes, sole_tray, plan = await _attribution(
             start_snapshot,
