@@ -113,7 +113,9 @@ class TestWhatReachesThePrinter:
         assert _set(_client(), "")["tray_color"] == ""
 
     def test_every_colour_stop_is_uppercased_too(self):
-        """A multi-colour spool sends ``cols``; BambuStudio formats each stop
-        with ``%02X``, and the same firmware parses them the same way."""
-        sent = _set(_client(), "09ff00ff", cols=["09ff00ff", "ff5100ff"], ctype=1)
+        """A printer that reads ``cols`` (fun2 bit 23) gets every stop; BambuStudio
+        formats each with ``%02X``, and the same firmware parses them the same way."""
+        client = _client()
+        client.state.manual_multi_color = True
+        sent = _set(client, "09ff00ff", cols=["09ff00ff", "ff5100ff"], ctype=1)
         assert sent["cols"] == ["09FF00FF", "FF5100FF"]

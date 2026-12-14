@@ -33,6 +33,7 @@ from backend.app.services.filament_identity import (
     resolve_tray,
 )
 from backend.app.utils import filament_catalog as catalog
+from backend.app.utils.ams_slot_colors import spool_stops
 from backend.app.utils.filament_types import (
     SUPPORT_SLOT_TYPES,
     filament_types_compatible,
@@ -249,6 +250,7 @@ async def build_slot_assignment(
     temp_overrides: tuple[int | None, int | None] = (None, None),
     scope_cloud_presets: bool = False,
     preset_owner_identity: str | None = None,
+    multi_color_direction: str | None = None,
 ) -> SlotAssignmentPlan:
     owner_user_id = None
     owner_identity = None
@@ -417,12 +419,16 @@ async def build_slot_assignment(
         or 240
     )
 
-    cols: list[str] = []
-    ctype = 0
-    stops = [c.strip() for c in (extra_colors or "").split(",") if c.strip()]
-    if stops:
-        cols = [color_rgba] + [c if len(c) == 8 else c + "FF" for c in stops]
-        ctype = 1
+    # The spool's colours when it has several (its swatch's stops) and their
+    # kind; one colour is ``tray_color`` alone (``utils/ams_slot_colors``).
+    cols, ctype = spool_stops(
+        extra_colors,
+        subtype=getattr(spool, "subtype", None),
+        effect_type=getattr(spool, "effect_type", None),
+        multi_color_direction=multi_color_direction,
+    )
+    if not cols:
+        ctype = 0  # no stops: the wire sends tray_color alone, as one colour (ctype 2)
 
     for note in warnings:
         logger.info("slot assignment: %s", note)

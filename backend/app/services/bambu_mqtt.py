@@ -29,6 +29,7 @@ import paho.mqtt.client as mqtt
 from backend.app.services.hms_actions import HMSAction, get_actions_for_error_code
 from backend.app.services.printer_feed_snapshot import FeedTelemetry, snapshot_from_state
 from backend.app.utils.ams_drying import ACTIVE_DRY_STATUSES, DRY_COUNTDOWN_STALL_SECONDS
+from backend.app.utils.ams_slot_colors import CTYPE_SINGLE
 from backend.app.utils.direct_rack import (
     NO_RACK,
     RackState,
@@ -2243,6 +2244,11 @@ class PrinterState:
     # makes a split across the two inlets faster (print dialog's inlet
     # recommendation, ``utils/ftsArrangement.ts``).
     ams_preload_version: int | None = None
+    # BS ``is_support_filament_manual_multi_color`` (``fun2`` bit 23): the printer
+    # takes a configured slot's colour from ``cols`` / ``ctype`` in
+    # ``ams_filament_setting`` (the H3C among them, upstream #3767). Only full
+    # reports carry ``fun2``, so it keeps its value between them.
+    manual_multi_color: bool = False
     # Plate dispatched by BamDude for the current print (#1166). Some firmware
     # versions (P1S 01.10.00.00) only put the .3mf filename in
     # ``print.gcode_file``, so the regex used to derive the plate number from
@@ -4875,6 +4881,8 @@ class BambuMQTTClient:
             # Not a print option, but ``fun2`` is decoded only here. BS
             # ``get_flag_bits_no_border(fun2, 21, 2)`` (DeviceManager.cpp).
             self.state.ams_preload_version = (fun2 >> 21) & 0b11
+            # BS ``get_flag_bits_no_border(fun2, 23)``: ``cols`` / ``ctype`` set a slot's colour.
+            self.state.manual_multi_color = bool((fun2 >> 23) & 1)
 
     def _parse_xcam_data(self, xcam_data):
         """Parse xcam data for camera settings and AI detection options."""
@@ -14013,10 +14021,14 @@ class BambuMQTTClient:
             nozzle_temp_min: Minimum nozzle temperature
             nozzle_temp_max: Maximum nozzle temperature
             setting_id: Full setting ID with version (e.g., "GFSL05_07") - optional
-            cols: All colours of a multi-colour spool (RRGGBBAA each,
-                first = tray_color); sent with ``ctype`` only when non-empty —
-                BS payload parity.
-            ctype: Colour type for ``cols`` (1 = gradient/multi).
+            cols: The colours of a spool of several (RRGGBBAA each); empty for
+                one colour (``utils/ams_slot_colors.spool_stops``).
+            ctype: Their kind: 0 gradient, 1 multi-colour.
+
+        ``cols`` / ``ctype`` go only to a printer with manual multi-colour
+        editing (``fun2`` bit 23), and always there: one colour as
+        ``[tray_color]`` with ``ctype`` 2 — Bambu Studio's
+        ``AMSMaterialsSetting`` parity (upstream #3767).
 
         Returns:
             True if command was sent, False otherwise
@@ -14097,11 +14109,14 @@ class BambuMQTTClient:
         if setting_id:
             command["print"]["setting_id"] = setting_id
 
-        # Multi-colour spools: BS sends every stop plus the colour type.
-        # Every stop is a colour on the same firmware, so it gets the same case.
-        if cols:
-            command["print"]["cols"] = [wire_tray_color(c) for c in cols]
-            command["print"]["ctype"] = ctype
+        # A printer with manual multi-colour editing takes a configured slot's
+        # colour from cols / ctype and keeps its old one otherwise; Bambu Studio
+        # sends them only there (fun2 bit 23), one colour as [tray_color] with
+        # ctype 2. Every colour gets the same case as tray_color.
+        if self.state.manual_multi_color:
+            sent_cols = [wire_tray_color(c) for c in (cols or [tray_color])]
+            command["print"]["cols"] = sent_cols
+            command["print"]["ctype"] = ctype if len(sent_cols) > 1 else CTYPE_SINGLE
 
         command_json = json.dumps(command)
         logger.info(

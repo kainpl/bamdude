@@ -1,5 +1,7 @@
 """The advertised AMS profile is a projection of the actual plan — never a mutation of it."""
 
+from dataclasses import replace
+
 import pytest
 
 from backend.app.services import ams_backup_compatibility as compat
@@ -43,7 +45,8 @@ async def test_color_mode_replaces_tray_color_and_every_col(db_session):
     )
     assert p.applied == ("color",)
     assert (p.advertised.tray_color, p.advertised.cols, p.advertised.ctype) == ("000000FF", [], 0)
-    assert (actual.tray_color, actual.ctype) == ("FF0000FF", 1)  # the actual plan is untouched
+    # The actual plan is untouched: its stops, a gradient (no subtype names a multi-colour filament).
+    assert (actual.tray_color, actual.cols, actual.ctype) == ("FF0000FF", ["00FF00FF", "0000FFFF"], 0)
     assert p.advertised.tray_info_idx == actual.tray_info_idx
 
 
@@ -69,7 +72,18 @@ async def test_generic_only_keeps_a_gradient_spools_cols(db_session):
     actual = await _actual(db_session, extra_colors="00FF00FF,0000FFFF")
     p = await _project(db_session, actual, compat.BackupCompatibilityPolicy(generic_base_material=True))
     assert p.applied == ("generic",)
-    assert p.advertised.cols == actual.cols and p.advertised.ctype == 1
+    assert p.advertised.cols == actual.cols == ["00FF00FF", "0000FFFF"]
+    assert p.advertised.ctype == actual.ctype == 0  # a gradient stays a gradient
+
+
+@pytest.mark.asyncio
+async def test_generic_only_keeps_a_multicolour_spools_kind(db_session):
+    """The rebuild knows the stops but not their kind: a multi-colour spool stays multi-colour."""
+    actual = await _actual(db_session, extra_colors="00FF00FF,0000FFFF")
+    actual = replace(actual, ctype=1)
+    p = await _project(db_session, actual, compat.BackupCompatibilityPolicy(generic_base_material=True))
+    assert p.applied == ("generic",)
+    assert (p.advertised.cols, p.advertised.ctype) == (["00FF00FF", "0000FFFF"], 1)
 
 
 @pytest.mark.asyncio

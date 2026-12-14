@@ -3890,6 +3890,7 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
     except Exception as e:  # noqa: BLE001
         logger.debug("filament_low check skipped for printer %s: %s", printer_id, e)
 
+    from backend.app.utils.ams_slot_colors import spool_stops
     from backend.app.utils.color_utils import colors_similar as _colors_similar
 
     # Auto-unlink spool assignments with stale fingerprints
@@ -4310,8 +4311,16 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 assignment.tray_id,
                                 preset_owner_identity=assignment.preset_owner_identity,
                             )
+                            # A printer that reads cols got all of a multi-colour
+                            # spool's colours, and its slot may show any of them;
+                            # elsewhere only rgba was sent (upstream #3767).
+                            spool_colors = [spool_color]
+                            if getattr(printer_manager.get_status(printer_id), "manual_multi_color", False) is True:
+                                spool_colors += spool_stops(
+                                    spool.extra_colors, subtype=spool.subtype, effect_type=spool.effect_type
+                                )[0]
                             if cur_type.upper() in spool_types and (
-                                not cur_color or _colors_similar(cur_color, spool_color)
+                                not cur_color or any(_colors_similar(cur_color, c) for c in spool_colors)
                             ):
                                 # Tray was reconfigured to match the spool - update fingerprint
                                 logger.info(
