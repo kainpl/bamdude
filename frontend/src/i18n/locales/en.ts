@@ -12300,6 +12300,8 @@ export default {
     offline: 'Offline',
     printerOffline: 'Printer is offline. Connect to view calibration profiles.',
     noKProfilesMatch: 'No K-profiles match the selected filament.',
+    kProfileOtherFilament: 'Other filament',
+    kProfileOtherFilamentHint: 'Stored for this spool, but made for another filament. Uncheck it to remove the link.',
     leftNozzle: 'Left Nozzle',
     rightNozzle: 'Right Nozzle',
     profilesSelected: 'calibration profile(s) selected',

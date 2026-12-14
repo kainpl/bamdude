@@ -866,7 +866,7 @@ export function EmptySlotHoverCard({ children, className = '', configureSlot, on
                 <div className="flex items-center gap-1.5 text-white">
                   <span
                     className="w-2.5 h-2.5 rounded-full border border-dashed border-amber-500 flex-shrink-0"
-                    style={{ backgroundColor: assigned.colorHex ? `#${assigned.colorHex.slice(0, 6)}` : 'transparent' }}
+                    style={{ backgroundColor: assigned.colorHex ? `#${assigned.colorHex.replace('#', '')}` : 'transparent' }}
                   />
                   <span className="min-w-0 break-words">{assigned.label}</span>
                 </div>

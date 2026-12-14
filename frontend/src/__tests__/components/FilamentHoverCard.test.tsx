@@ -391,6 +391,19 @@ describe('FilamentHoverCard', () => {
     expect(onAssignSpool).toHaveBeenCalledTimes(1);
   });
 
+  it("a clear spool's dot keeps its alpha, not a black dot (#3434)", async () => {
+    const result = render(
+      <EmptySlotHoverCard assigned={{ label: 'Clear PETG', colorHex: '00000000', onUnassign: vi.fn() }}>
+        <div>trigger</div>
+      </EmptySlotHoverCard>
+    );
+    mouseEnter(result.container.firstElementChild as HTMLElement);
+    vi.advanceTimersByTime(100);
+    const name = await screen.findByText('Clear PETG');
+    const dot = name.previousElementSibling as HTMLElement;
+    expect(dot.style.backgroundColor).toBe('rgba(0, 0, 0, 0)');
+  });
+
   it('Unassign on a blank slot calls its handler', async () => {
     const onUnassign = vi.fn();
     const result = render(
