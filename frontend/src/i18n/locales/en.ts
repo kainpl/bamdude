@@ -11897,6 +11897,7 @@ export default {
       autoTooltip: 'Auto-linked from calibration',
     },
     copySpool: 'Copy Spool',
+    createCopies: 'Create {{count}} copies',
     material: 'Material',
     selectMaterial: 'Select material...',
     subtype: 'Subtype',

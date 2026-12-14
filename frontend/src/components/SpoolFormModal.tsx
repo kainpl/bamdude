@@ -109,6 +109,10 @@ export function SpoolFormModal({
   const [lastDriedTouched, setLastDriedTouched] = useState(false);
   const [quickAdd, setQuickAdd] = useState(false);
   const [quantity, setQuantity] = useState(1);
+  // Quantity is offered in quick-add mode and when copying a spool (upstream
+  // #3748). Only a Quantity the user can see counts: turning Quick Add back off
+  // hides the field, and must not leave a hidden N behind "Add Spool".
+  const showQuantity = quickAdd || isCopying;
   // Optional nozzle range (upstream #3769). Not part of SpoolFormData: where it
   // came from decides whether it is sent. See NozzleTemps.
   const [nozzleTemps, setNozzleTemps] = useState<NozzleTemps>(emptyNozzleTemps);
@@ -447,9 +451,11 @@ export function SpoolFormModal({
         setNozzleTemps(emptyNozzleTemps);
         rangeSeed.current = { expected: defaultFormData.filament_family_id || defaultFormData.slicer_filament, lookup: true };
         setSelectedProfiles(new Set());
-        setQuickAdd(false);
-        setQuantity(1);
       }
+      // Every open starts with one spool: a copy opened after a quick add must
+      // not inherit its count.
+      setQuickAdd(false);
+      setQuantity(1);
       setErrors({});
       setNozzleTempsError(null);
       setActiveTab('filament');
@@ -619,12 +625,17 @@ export function SpoolFormModal({
         : (result as InventorySpool[]);
 
 
+      // A failed write keeps the modal open, as on a single create: every copy
+      // gets the profiles the user saw on screen, and a silent failure would
+      // leave one without them.
+      let allSaved = true;
       if (selectedProfiles.size > 0) {
         for (const s of createdSpools) {
-          await saveKProfiles(s.id);
+          if (!(await saveKProfiles(s.id))) allSaved = false;
         }
       }
       await refreshSpoolQueries();
+      if (!allSaved) return;
       if (onSpoolsCreated) onSpoolsCreated(createdSpools);
       if (spoolmanResult && spoolmanResult.failed_count > 0) {
         showToast(
@@ -961,7 +972,7 @@ export function SpoolFormModal({
 
     if (isEditing) {
       updateMutation.mutate(data);
-    } else if (quantity > 1) {
+    } else if (showQuantity && quantity > 1) {
       bulkCreateMutation.mutate({ data, qty: quantity, autoIncLot: formData.auto_increment_lot });
     } else {
       createMutation.mutate(data);
@@ -988,23 +999,29 @@ export function SpoolFormModal({
         </h2>
       }
     >
-      {/* Quick Add toggle — in create AND copy modes (not edit). Copy can now
-          batch: it clones the spool's filament/colour into N fresh spools while
-          usage fields stay cleared (weight_used is forced to 0 for copies — see
-          the form-init above — and bulkCreate makes brand-new rows with no tag
-          or usage history). Edit stays single-spool. */}
-      {!isEditing && (
-        <div className="flex items-center justify-between px-4 py-2 border-b border-bambu-dark-tertiary flex-shrink-0">
-          <div className="flex items-center gap-2">
+      {/* Quick Add toggle — only when adding (not edit, not copy). Copy has its
+          own Quantity field instead and names the count on the submit button,
+          so N copies are never hidden behind the singular "Copy Spool" (upstream
+          #3748); a copy keeps the source's details, so stock mode has nothing
+          to drop there. The whole row is the switch: the label is far from the
+          knob on a wide dialog, and clicking it should work. */}
+      {!isEditing && !isCopying && (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={quickAdd}
+          onClick={() => {
+            setQuickAdd(!quickAdd);
+            if (!quickAdd) setActiveTab('filament');
+          }}
+          className="flex w-full items-center justify-between px-4 py-2 border-b border-bambu-dark-tertiary flex-shrink-0 text-left hover:bg-bambu-dark-tertiary/40 transition-colors"
+        >
+          <span className="flex items-center gap-2">
             <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400" />
             <span className="text-sm text-white">{t('inventory.quickAdd')}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setQuickAdd(!quickAdd);
-              if (!quickAdd) setActiveTab('filament');
-            }}
+          </span>
+          <span
+            aria-hidden="true"
             className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
               quickAdd ? 'bg-bambu-green' : 'bg-bambu-dark-tertiary'
             }`}
@@ -1014,8 +1031,8 @@ export function SpoolFormModal({
                 quickAdd ? 'translate-x-4' : 'translate-x-0.5'
               }`}
             />
-          </button>
-        </div>
+          </span>
+        </button>
       )}
 
       {/* Tabs */}
@@ -1137,6 +1154,7 @@ export function SpoolFormModal({
                 suggestedMaterials={suggestedMaterials}
                 detailsRequired={detailsRequired}
                 quickAdd={quickAdd}
+                showQuantity={showQuantity}
                 quantity={quantity}
                 onQuantityChange={setQuantity}
                 errors={errors}
@@ -1268,7 +1286,11 @@ export function SpoolFormModal({
           ) : (
             <>
               <Save className="w-4 h-4" />
-              {isEditing ? t('common.save') : isCopying ? t('inventory.copySpool') : t('inventory.addSpool')}
+              {isEditing
+                ? t('common.save')
+                : isCopying
+                  ? (quantity > 1 ? t('inventory.createCopies', { count: quantity }) : t('inventory.copySpool'))
+                  : t('inventory.addSpool')}
             </>
           )}
         </Button>

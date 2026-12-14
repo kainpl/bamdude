@@ -504,16 +504,18 @@ describe('SpoolFormModal copy mode', () => {
     });
   });
 
-  it('exposes the Quick Add (batch) toggle in copy mode', async () => {
-    // Copy can now batch-clone N fresh spools (usage fields stay cleared). The
-    // toggle is create+copy only — never in edit.
+  it('offers its own Quantity in copy mode instead of the Quick Add toggle', async () => {
+    // Copy batch-clones N fresh spools (usage fields stay cleared) through its
+    // own Quantity, and the button names the count (upstream #3748); the Quick
+    // Add toggle is for adding only.
     render(
       <SpoolFormModal isOpen={true} onClose={vi.fn()} spool={existingSpool} mode="copy" currencySymbol="$" />
     );
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Copy Spool' })).toBeInTheDocument();
     });
-    expect(screen.getByText('Quick Add (Stock)')).toBeInTheDocument();
+    expect(screen.queryByText('Quick Add (Stock)')).not.toBeInTheDocument();
+    expect(screen.getByText('Quantity')).toBeInTheDocument();
   });
 
   it('hides the Quick Add (batch) toggle in edit mode', async () => {
@@ -792,13 +794,11 @@ describe('SpoolFormModal preset identity', () => {
     fireEvent.click(await screen.findByRole('button', { name: /spoolman filament catalog/i }));
     fireEvent.click(await screen.findByText('Bambu Lab – PLA Basic'));
     if (quantity > 1) {
-      const toggle = screen.getByText('Quick Add (Stock)').parentElement!.parentElement!.querySelector('button')!;
-      fireEvent.click(toggle);
       const quantityInput = screen.getByText('Quantity').parentElement!.querySelector('input')!;
       fireEvent.change(quantityInput, { target: { value: String(quantity) } });
       fireEvent.blur(quantityInput);
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Copy Spool' }));
+    fireEvent.click(screen.getByRole('button', { name: quantity > 1 ? `Create ${quantity} copies` : 'Copy Spool' }));
     const expected = expect.objectContaining({
       spoolman_filament_id: 7, filament_family_id: null, slicer_filament: null, slicer_filament_name: expectedName,
     });

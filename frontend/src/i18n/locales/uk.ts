@@ -12211,6 +12211,7 @@ export default {
       autoTooltip: 'Привʼязано автоматично з калібрування',
     },
     copySpool: 'Копіювати котушку',
+    createCopies: 'Створити копій: {{count}}',
     material: 'Матеріал',
     selectMaterial: 'Виберіть матеріал...',
     subtype: 'Підтип',

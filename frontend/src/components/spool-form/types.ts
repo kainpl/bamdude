@@ -178,6 +178,8 @@ export interface FilamentSectionProps extends SectionProps {
   // a requirement it will not enforce (#1905).
   detailsRequired: boolean;
   quickAdd: boolean;
+  // Show the Quantity field: quick-add mode and copy mode (upstream #3748).
+  showQuantity: boolean;
   quantity: number;
   onQuantityChange: (value: number) => void;
   errors?: Partial<Record<keyof SpoolFormData, string>>;

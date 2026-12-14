@@ -199,13 +199,8 @@ describe('SpoolFormModal quick-add toggle', () => {
     // PA Profile tab should be visible initially
     expect(screen.getByText('PA Profile')).toBeInTheDocument();
 
-    // Toggle quick-add on - the toggle is a button[role="switch"] sibling of the label
-    const toggleButtons = screen.getAllByRole('button');
-    const quickAddToggle = toggleButtons.find(btn =>
-      btn.getAttribute('type') === 'button' &&
-      btn.className.includes('rounded-full') &&
-      btn.closest('div')?.textContent?.includes('Quick Add')
-    );
+    // Toggle quick-add on - the whole row is the switch (upstream #3748)
+    const quickAddToggle = screen.getByRole('switch', { name: /Quick Add/ });
     expect(quickAddToggle).toBeTruthy();
     fireEvent.click(quickAddToggle!);
 
@@ -245,13 +240,8 @@ describe('SpoolFormModal quick-add toggle', () => {
       expect(screen.getByRole('heading', { name: 'Add Spool' })).toBeInTheDocument();
     });
 
-    // Toggle quick-add on
-    const toggleButtons = screen.getAllByRole('button');
-    const quickAddToggle = toggleButtons.find(btn =>
-      btn.getAttribute('type') === 'button' &&
-      btn.className.includes('rounded-full') &&
-      btn.closest('div')?.textContent?.includes('Quick Add')
-    );
+    // Toggle quick-add on - the whole row is the switch (upstream #3748)
+    const quickAddToggle = screen.getByRole('switch', { name: /Quick Add/ });
     expect(quickAddToggle).toBeTruthy();
     fireEvent.click(quickAddToggle!);
 
@@ -292,13 +282,8 @@ describe('SpoolFormModal quick-add toggle', () => {
       expect(screen.getByRole('heading', { name: 'Add Spool' })).toBeInTheDocument();
     });
 
-    // Toggle quick-add on
-    const toggleButtons = screen.getAllByRole('button');
-    const quickAddToggle = toggleButtons.find(btn =>
-      btn.getAttribute('type') === 'button' &&
-      btn.className.includes('rounded-full') &&
-      btn.closest('div')?.textContent?.includes('Quick Add')
-    );
+    // Toggle quick-add on - the whole row is the switch (upstream #3748)
+    const quickAddToggle = screen.getByRole('switch', { name: /Quick Add/ });
     fireEvent.click(quickAddToggle!);
 
     // Brand and Subtype should be visible (without asterisk = optional)
