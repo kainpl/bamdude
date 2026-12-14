@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- **Auto-off no longer cuts power under the next queued job.** When a print finished, its plug's delayed auto-off kept counting down even after the queue handed the printer its next job, and only a started print cancelled it. Preheat (up to 15 minutes), the stagger wait and the upload all come first, so the plug could switch the printer off mid-preheat and leave the job stuck. A queued job that claims the printer now cancels the pending auto-off.
+
 ## [0.7.5] - 2026-12-06
 
 Images: `ghcr.io/kainpl/bamdude:0.7.5` / `kainpl/bamdude:0.7.5` (`:latest` tracks this release).

@@ -3866,6 +3866,8 @@ class PrintScheduler:
                     )
                 await self._power_off_if_needed(db, item)
             return False
+        # The printer is this job's now: the last print's delayed auto-off must not fire during preheat or upload.
+        smart_plug_manager.cancel_pending_off_for_printer(printer.id)
         # The tick's copy follows the claim without becoming a write of its own.
         set_committed_value(item, "status", "printing")
         set_committed_value(item, "started_at", claim.started_at)

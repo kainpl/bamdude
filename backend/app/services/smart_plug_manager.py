@@ -187,6 +187,19 @@ class SmartPlugManager:
                 return True
         return False
 
+    def cancel_pending_off_for_printer(self, printer_id: int) -> None:
+        """Cancel the delayed turn-offs this printer's last completion scheduled.
+
+        For a queued job that has claimed the printer: preheat, the stagger wait and
+        the upload all run before the print starts, so ``on_print_start`` cancels too
+        late and the delay could cut power mid-dispatch."""
+        for plug_id, owner in list(self._pending_off_printers.items()):
+            if owner == printer_id:
+                logger.info(
+                    "Cancelling pending auto-off for plug %s: a queued job claimed printer %s", plug_id, printer_id
+                )
+                self._cancel_pending_off(plug_id)
+
     async def get_service_for_plug(self, plug: "SmartPlug", db: AsyncSession | None = None):
         """The single place a plug type becomes a driver.
 
