@@ -32,7 +32,18 @@ forgets its id (:func:`forget_empty_slots`), so loading it again is a change.
 BamDude's own Re-read RFID decides too when the id stays the same
 (``tag_read``): the spool may have been given its preset while the slot was
 already on the tag's profile. (Upstream's queue read before a job does not exist
-here.)
+here.) Never into the slot a running print feeds from, whichever door asks
+(:func:`backend.app.services.slot_feeding.running_print_feeds`): such a read is not
+recorded, and the next tag read, or a re-read after the print, decides instead. A
+Spoolman slot's load is seen as its empty report before it, never by the Spoolman
+ledger as upstream: the AMS pass writes no ledger row, so a row naming another
+spool would make every restart a load.
+
+Accepted residuals of the port, as upstream: the tag's id lives in memory only, so
+after a restart a Bambu id picked for the slot in the slicer or on the printer
+counts as the tag read again; an exception inside a send records nothing more, so
+that report is not decided again until the slot's id changes (a lasting error
+would otherwise repeat on every AMS report), while a send the printer refused is.
 
 Whose presets (spec §P3). The plan is resolved by our local identity, as the
 manual assign resolves it; nothing asks the network. A slot assignment that a
@@ -243,6 +254,14 @@ async def preset_owner(db: AsyncSession, spool) -> tuple[bool, str | None]:
     return True, next(iter(owners), None)
 
 
+def _feeds_running_print(printer_id: int, ams_id: int, tray_id: int) -> bool:
+    """A running print feeds from this slot now, by the printer's live status."""
+    from backend.app.services.printer_manager import printer_manager
+    from backend.app.services.slot_feeding import running_print_feeds
+
+    return running_print_feeds(printer_manager.get_status(printer_id), ams_id, tray_id)
+
+
 async def _announce(db: AsyncSession, printer_id: int, ams_id: int, tray_id: int) -> None:
     """Commit the slot's change and tell the pages to read the slot again. Never raises."""
     try:
@@ -280,6 +299,7 @@ async def apply_internal_spool_preset(
     if (
         spool is None
         or not current_idx
+        or _feeds_running_print(printer_id, ams_id, tray_id)
         or not _should_decide(key, f"inventory:{spool.id}", current_idx, new_load, tag_read)
     ):
         return False
@@ -371,7 +391,9 @@ async def apply_spoolman_spool_preset(
     if spool_id is None or not current_tray_info_idx:
         return False
     key = (printer_id, ams_id, tray_id)
-    if not _should_decide(key, f"spoolman:{spool_id}", current_tray_info_idx, new_load, tag_read):
+    if _feeds_running_print(printer_id, ams_id, tray_id) or not _should_decide(
+        key, f"spoolman:{spool_id}", current_tray_info_idx, new_load, tag_read
+    ):
         return False
     try:
         from backend.app.api.routes._spoolman_helpers import _map_spoolman_spool

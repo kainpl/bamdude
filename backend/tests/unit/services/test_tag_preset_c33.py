@@ -235,6 +235,30 @@ async def test_another_filament_goes_out_as_a_manual_assign_would_send_it(db_ses
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("printing", ["RUNNING", "PAUSE"])
+async def test_never_into_the_slot_a_running_print_feeds_from(db_session, printing):
+    """Asked by the service itself, so every door has it: the tag link and Re-read RFID as
+    well as the AMS pass (consilium r7, R7-M2). The read is not recorded: a read after the
+    print decides instead."""
+    printer, spool, state, client = await _fixture(db_session, filament_family_id="GFG99")
+    state.state, state.tray_now = printing, 1  # AMS 0, tray 1
+    sent, cali, broadcast = await _apply(db_session, printer, spool, state, client)
+    assert sent is False
+    client.ams_set_filament_setting.assert_not_called()
+    cali.assert_not_awaited()
+    broadcast.assert_not_awaited()
+    assert (printer.id, 0, 1) not in tag_preset._seen
+
+
+@pytest.mark.asyncio
+async def test_a_slot_a_running_print_does_not_feed_from_still_gets_it(db_session):
+    printer, spool, state, client = await _fixture(db_session, filament_family_id="GFG99")
+    state.state, state.tray_now = "RUNNING", 0
+    sent, _, _ = await _apply(db_session, printer, spool, state, client)
+    assert sent is True
+
+
+@pytest.mark.asyncio
 async def test_the_tags_own_filament_sends_nothing(db_session):
     printer, spool, state, client = await _fixture(db_session, filament_family_id="GFG00")
     sent, _, _ = await _apply(db_session, printer, spool, state, client)
@@ -405,9 +429,14 @@ def _spoolman_spool(stored_preset: str | None) -> dict:
     }
 
 
-async def _apply_spoolman(db_session, spoolman_spool, *, new_load=True):
+async def _apply_spoolman(db_session, spoolman_spool, *, new_load=True, **state_fields):
     state = SimpleNamespace(
-        nozzles=[], ams_extruder_map={}, support_user_preset=True, nozzle_volume_type="standard", raw_data={}
+        nozzles=[],
+        ams_extruder_map={},
+        support_user_preset=True,
+        nozzle_volume_type="standard",
+        raw_data={},
+        **state_fields,
     )
     configure = AsyncMock(return_value=True)
     with (
@@ -464,3 +493,11 @@ async def test_spoolman_a_restart_sends_nothing(db_session):
     sent, configure = await _apply_spoolman(db_session, _spoolman_spool("GFG99"), new_load=False)
     assert sent is False
     configure.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_spoolman_never_into_the_slot_a_running_print_feeds_from(db_session):
+    sent, configure = await _apply_spoolman(db_session, _spoolman_spool("GFG99"), state="RUNNING", tray_now=1)
+    assert sent is False
+    configure.assert_not_awaited()
+    assert (3, 0, 1) not in tag_preset._seen
