@@ -44,7 +44,9 @@ slot's load is seen as its empty report before it, never by the Spoolman ledger 
 upstream: the AMS pass writes no ledger row, so a row naming another spool would
 make every restart a load. Narrower than the inventory's, which has the tag
 auto-assign as well: a Spoolman reel swapped while the printer was out of sight,
-its empty report unseen, is no load until a re-read or a reload.
+its empty report unseen, is no load until a re-read or a reload. A load or a tag
+read decided here also makes the slot's weight due on an H3C / P3C, whether a
+preset goes out or not: the tray shows the tag's own weight again (G03 §W4).
 
 Accepted residuals of the port, as upstream: the tag's id lives in memory only, so
 after a restart a Bambu id picked for the slot in the slicer or on the printer
@@ -174,6 +176,15 @@ def _should_decide(
     # Only the tag's profile back is the tag read again: another filament was
     # picked for the slot on purpose and stays.
     return _is_tag_read(seen, tray_info_idx)
+
+
+def _weight_follows_the_read(key: tuple[int, int, int]) -> None:
+    """A load or a tag read decided here: the tray shows the tag's own weight again, so the slot's weight from
+    the inventory is due (G03 §W4, input 2). The AMS push's own pass sends it; a preset sent now is
+    followed by its weight once the printer accepts it."""
+    from backend.app.services import slot_filament_weight
+
+    slot_filament_weight.mark_pending(key)
 
 
 def _sent(key: tuple[int, int, int], ok: bool, sent_idx: str = "") -> None:
@@ -319,6 +330,7 @@ async def apply_internal_spool_preset(
         or not _should_decide(key, f"inventory:{spool.id}", current_idx, new_load, tag_read)
     ):
         return False
+    _weight_follows_the_read(key)
     if not (spool.filament_family_id or spool.slicer_filament):
         return False  # no preset of its own: the tag's profile stays
     try:
@@ -412,6 +424,7 @@ async def apply_spoolman_spool_preset(
         key, spool_key, current_tray_info_idx, new_load, tag_read
     ):
         return False
+    _weight_follows_the_read(key)
     try:
         from backend.app.api.routes._spoolman_helpers import _map_spoolman_spool
         from backend.app.api.routes.spoolman_inventory import apply_spoolman_spool_to_slot, spoolman_slot_plan

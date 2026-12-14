@@ -13,7 +13,9 @@ Everything that sends the weight goes through :func:`send_weights`; four things 
    with ``weight_follows``, and the answer calls :func:`setting_accepted`) — at once when the slot
    already held that preset, as Studio;
 2. a tag door that sends no setting (``spool_tag_matcher.auto_assign_spool``): :func:`mark_pending`,
-   and the route's :func:`request_pass` after its commit;
+   and the route's :func:`request_pass` after its commit; and a tag read ``tag_preset`` decides on (a
+   reload, Re-read RFID, a power cycle — the tray shows the tag's own weight again): it marks the slot,
+   and the AMS push's own pass sends it;
 3. an AMS push (``main.on_ams_change``): a slot seen empty that filled again, a tray reporting
    ``remain`` -1;
 4. a print's booking (:func:`print_booked`): the live end once its completion block is over, the
@@ -21,9 +23,11 @@ Everything that sends the weight goes through :func:`send_weights`; four things 
    reads as the inventory's.
 
 Holds: no weight while the printer has a print not booked yet (``usage_tracker.print_is_unbooked``) —
-the pass is noted and the booking runs it; none while a restore wants a restart, none for a printer
-whose record changed life; a Spoolman that does not answer is asked again by this service's own task
-(lifespan :func:`stop` cancels it). A tray with an RFID tag gets a weight only when the tag is the
+the slot stays pending and the booking's pass sends it; none while a restore wants a restart, none for
+a printer whose record changed life — each asked again right before the publish, after the reads; a
+Spoolman that does not answer is asked again by this service's own task, and the passes it replays
+(each with its own ``refresh``) are this service's tasks too (lifespan :func:`stop` cancels them). No
+database transaction stays open while Spoolman is asked. A tray with an RFID tag gets a weight only when the tag is the
 assigned spool's. Each fill gets each weight once, so a printer that refuses is not asked on every
 push. After a restart nothing is remembered, so the first pass sends only to a tray at ``remain`` -1
 or one whose percentage does not read as the inventory's — never to every tray.
@@ -215,10 +219,8 @@ _handled: dict[Slot, tuple[SpoolKey, FilamentWeight | None]] = {}
 _showing: dict[Slot, tuple[SpoolKey, int, float]] = {}
 # Printers whose first pass since this process started has run (the restart rule).
 _seen: set[int] = set()
-# Printers whose pass was held by a print not booked yet.
-_held: set[int] = set()
-# Printers whose pass waits for Spoolman to answer.
-_waiting_for_spoolman: set[int] = set()
+# Printers whose pass waits for Spoolman to answer, and whether that pass was a refresh (the booking's).
+_waiting_for_spoolman: dict[int, bool] = {}
 _spoolman_down = False
 _retry_task: asyncio.Task | None = None
 _tasks: set[asyncio.Task] = set()
@@ -432,14 +434,19 @@ async def _inventory_weights(db, printer_id: int, trays: dict[tuple[int, int], d
     return out
 
 
-async def _spoolman_weights(db, printer_id: int, trays: dict[tuple[int, int], dict], refresh: bool):
-    """``[(slot, spool key, weight or None, why)]`` of Spoolman's due slots; raises ``_SpoolmanDown``."""
+class _SpoolmanSlot(NamedTuple):
+    ams_id: int
+    tray_id: int
+    number: int
+    registered: str | None
+
+
+async def _spoolman_due(db, printer_id: int, trays: dict[tuple[int, int], dict], refresh: bool):
+    """The Spoolman bindings of the due slots, as plain values, and the client to ask — read in the
+    session, so the transaction ends before Spoolman is asked (W6)."""
     from sqlalchemy import select
 
     from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
-    from backend.app.services import spoolman_spool_identity as identity
-    from backend.app.services.spoolman import SpoolmanNotFoundError, SpoolmanUnavailableError
-    from backend.app.services.spoolman_weights import spool_net_weight
 
     rows = (
         (await db.execute(select(SpoolmanSlotAssignment).where(SpoolmanSlotAssignment.printer_id == printer_id)))
@@ -447,7 +454,7 @@ async def _spoolman_weights(db, printer_id: int, trays: dict[tuple[int, int], di
         .all()
     )
     due = [
-        row
+        _SpoolmanSlot(row.ams_id, row.tray_id, row.spoolman_spool_id, row.spool_registered)
         for row in rows
         if (row.ams_id, row.tray_id) in trays
         and _due(
@@ -457,29 +464,39 @@ async def _spoolman_weights(db, printer_id: int, trays: dict[tuple[int, int], di
             refresh=refresh,
         )
     ]
-    if not due:
-        return []
-    client = await _spoolman_client(db)
+    return due, (await _spoolman_client(db) if due else None)
+
+
+async def _spoolman_weights(client, printer_id: int, trays: dict[tuple[int, int], dict], due: list[_SpoolmanSlot]):
+    """``[(slot, spool key, weight or None, why)]`` of Spoolman's due slots; raises ``_SpoolmanDown``."""
+    from backend.app.services import spoolman_spool_identity as identity
+    from backend.app.services.spoolman import SpoolmanNotFoundError, SpoolmanUnavailableError
+    from backend.app.services.spoolman_weights import spool_net_weight
+
     if client is None:
         return []
     out = []
     for row in due:
         slot = (printer_id, row.ams_id, row.tray_id)
-        key = (SPOOLMAN, row.spoolman_spool_id)
+        key = (SPOOLMAN, row.number)
         tray = trays[(row.ams_id, row.tray_id)]
         try:
-            spool = await client.get_spool(row.spoolman_spool_id)
+            spool = await client.get_spool(row.number)
         except SpoolmanUnavailableError as exc:
             raise _SpoolmanDown(str(exc)) from exc
         except SpoolmanNotFoundError:
             spool = None
         except Exception as exc:  # noqa: BLE001 - not noted: the next pass asks again
-            logger.warning("Could not read Spoolman spool %s for its slot weight: %s", row.spoolman_spool_id, exc)
+            logger.warning("Could not read Spoolman spool %s for its slot weight: %s", row.number, exc)
             continue
-        # The binding is confirmed first (m266): a number that names another spool now writes nothing.
-        if identity.verdict(row.spool_registered, spool) in (identity.GONE, identity.OTHER):
+        # The binding is confirmed first (m266): a number that names another spool now writes nothing,
+        # and one with no stamp yet is adopted, as every writer from a binding does.
+        judged = identity.verdict(row.registered, spool)
+        if judged in (identity.GONE, identity.OTHER):
             out.append((slot, key, None, "the binding does not name this spool in Spoolman"))
             continue
+        if judged == identity.UNKNOWN:
+            await identity.adopt_now(row.number, identity.stamp_of(spool))
         tags = tray_tags(tray)
         if tags and not tags & spoolman_spool_tags(spool):
             out.append((slot, key, None, "the tag in the tray is not this spool's"))
@@ -535,27 +552,30 @@ async def _send_weights(printer_id: int, *, refresh: bool, only: set[tuple[int, 
     ):
         return  # nothing pending and no tray without a weight: no read at all (most pushes)
     if print_is_unbooked(printer_id, state):
-        _held.add(printer_id)
-        return
+        return  # the slots stay pending: the booking's pass sends them
     awaiting = getattr(client, "setting_awaits_answer", None)
     if callable(awaiting):
         # A setting the weight follows has not been answered yet: the answer runs the pass.
         filled = {key: tray for key, tray in filled.items() if not awaiting(*key)}
 
+    spoolman_due: list[_SpoolmanSlot] = []
     async with async_session() as db:
-        if await _spoolman_on(db):
-            try:
-                weights = await _spoolman_weights(db, printer_id, filled, refresh)
-            except _SpoolmanDown as exc:
-                if _spoolman_failed(printer_id):
-                    logger.warning("Spoolman is unreachable, slot weights wait until it answers: %s", exc)
-                return
-            if _spoolman_answered(printer_id):
-                logger.info("Spoolman answers again, sending the slot weights that waited")
-            label = "Spoolman spool"
+        spoolman = await _spoolman_on(db)
+        if spoolman:
+            spoolman_due, spoolman_client = await _spoolman_due(db, printer_id, filled, refresh)
         else:
             weights = await _inventory_weights(db, printer_id, filled, refresh)
             label = "Spool"
+    if spoolman:
+        try:
+            weights = await _spoolman_weights(spoolman_client, printer_id, filled, spoolman_due)
+        except _SpoolmanDown as exc:
+            if _spoolman_failed(printer_id, refresh=refresh):
+                logger.warning("Spoolman is unreachable, slot weights wait until it answers: %s", exc)
+            return
+        if _spoolman_answered(printer_id):
+            logger.info("Spoolman answers again, sending the slot weights that waited")
+        label = "Spoolman spool"
 
     for slot, key, weight, why in weights:
         _printer, ams_id, tray_id = slot
@@ -577,8 +597,12 @@ async def _send_weights(printer_id: int, *, refresh: bool, only: set[tuple[int, 
             if slot in _pending:
                 _note(slot, key, weight, sent=False)
             continue
+        # Asked again after the reads, with no await before the publish: a print that started, a
+        # restore that began, or a record that changed life while the weights were read sends nothing.
         if not printer_manager.printer_life_is_current(printer_id, life):
             return  # the printer's record changed life while the weights were read
+        if farm_startup_guard.restart_required or print_is_unbooked(printer_id, printer_manager.get_status(printer_id)):
+            return  # the slots stay as they are: the booking's pass (or the restart) sends them
         logger.info(
             "%s %d in printer %d AMS%d-T%d: sending its weight, %d of %d g",
             label,
@@ -613,7 +637,6 @@ async def ams_changed(printer_id: int) -> None:
 
 async def print_booked(printer_id: int) -> None:
     """Input 4: a print on the printer is booked (the live end, the reconcile): its new remaining weights."""
-    _held.discard(printer_id)
     await send_weights(printer_id, refresh=True)
 
 
@@ -639,11 +662,13 @@ def _spawn(coro) -> None:
 # ── Spoolman outages ─────────────────────────────────────────────────────────
 
 
-def _spoolman_failed(printer_id: int) -> bool:
-    """Spoolman could not be read for a printer's weights. True the first time, until it answers."""
+def _spoolman_failed(printer_id: int, *, refresh: bool) -> bool:
+    """Spoolman could not be read for a printer's weights. True the first time, until it answers.
+
+    The printer waits with its pass's ``refresh``: a booking's refresh that waited is replayed as one."""
     global _spoolman_down
     first, _spoolman_down = not _spoolman_down, True
-    _waiting_for_spoolman.add(printer_id)
+    _waiting_for_spoolman[printer_id] = _waiting_for_spoolman.get(printer_id, False) or refresh
     _schedule_retry()
     return first
 
@@ -651,7 +676,7 @@ def _spoolman_failed(printer_id: int) -> bool:
 def _spoolman_answered(printer_id: int) -> bool:
     global _spoolman_down
     was_down, _spoolman_down = _spoolman_down, False
-    _waiting_for_spoolman.discard(printer_id)
+    _waiting_for_spoolman.pop(printer_id, None)
     return was_down
 
 
@@ -688,10 +713,10 @@ async def _retry_when_spoolman_answers() -> None:
         except Exception:  # noqa: BLE001 - asked again after the next delay
             logger.debug("Spoolman probe for the slot weights failed", exc_info=True)
     _retry_task = None  # dropped first: a pass that finds Spoolman gone again schedules the next one
-    waiting = sorted(_waiting_for_spoolman)
+    waiting = sorted(_waiting_for_spoolman.items())
     _waiting_for_spoolman.clear()
-    for printer_id in waiting:
-        await send_weights(printer_id)
+    for printer_id, refresh in waiting:
+        _spawn(send_weights(printer_id, refresh=refresh))  # owned: stop() cancels them
 
 
 # ── lifespan ─────────────────────────────────────────────────────────────────
@@ -716,7 +741,7 @@ async def stop() -> None:
 
 
 def reset() -> None:
-    """Forget every slot, any Spoolman outage and held passes (shutdown, tests)."""
+    """Forget every slot, any Spoolman outage and the passes waiting for it (shutdown, tests)."""
     global _spoolman_down, _retry_task
     _retry_task = None
     _tasks.clear()
@@ -724,6 +749,5 @@ def reset() -> None:
     _handled.clear()
     _showing.clear()
     _seen.clear()
-    _held.clear()
     _waiting_for_spoolman.clear()
     _spoolman_down = False

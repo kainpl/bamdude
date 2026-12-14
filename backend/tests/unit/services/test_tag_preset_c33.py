@@ -457,7 +457,7 @@ def _spoolman_spool(stored_preset: str | None) -> dict:
     }
 
 
-async def _apply_spoolman(db_session, spoolman_spool, *, new_load=True, **state_fields):
+async def _apply_spoolman(db_session, spoolman_spool, *, new_load=True, model="P1S", **state_fields):
     state = SimpleNamespace(
         nozzles=[],
         ams_extruder_map={},
@@ -469,7 +469,7 @@ async def _apply_spoolman(db_session, spoolman_spool, *, new_load=True, **state_
     configure = AsyncMock(return_value=True)
     with (
         patch.object(printer_manager, "get_status", return_value=state),
-        patch.object(printer_manager, "get_model", return_value="P1S"),
+        patch.object(printer_manager, "get_model", return_value=model),
         patch(
             "backend.app.api.routes.spoolman_inventory.resolve_spoolman_slot_kprofile",
             new=AsyncMock(return_value=None),
@@ -532,3 +532,44 @@ async def test_spoolman_never_into_the_slot_a_running_print_feeds_from(db_sessio
     sent, configure = await _apply_spoolman(db_session, _spoolman_spool("GFG99"), new_load=False, state="IDLE")
     assert sent is True
     configure.assert_awaited_once()
+
+
+# ── the weight follows a tag read P2 decides on (G03 §W4 input 2, review r1 W-5) ──
+
+
+@pytest.mark.asyncio
+async def test_a_tag_read_marks_the_slots_weight_due_on_a_model_that_takes_it(db_session):
+    """Re-read RFID with the tag's own filament: no preset goes out, the tray shows the tag's weight again."""
+    from backend.app.services import slot_filament_weight
+
+    printer, spool, state, client = await _fixture(db_session)
+    client.model = "H3C"
+
+    async def read(**kwargs):
+        return await tag_preset.apply_internal_spool_preset(
+            db_session, printer_id=printer.id, ams_id=0, tray_id=1, spool=spool, current_tray=TAG_TRAY, **kwargs
+        )
+
+    with (
+        patch.object(printer_manager, "get_client", return_value=client),
+        patch.object(printer_manager, "get_status", return_value=state),
+        patch.object(printer_manager, "get_model", return_value="H3C"),
+    ):
+        assert await read(new_load=False) is False  # the first report after a restart decides nothing
+        assert not slot_filament_weight.weight_pending(printer.id, 0, 1)
+
+        assert await read(new_load=False, tag_read=True) is False
+
+    assert slot_filament_weight.weight_pending(printer.id, 0, 1)
+    client.ams_set_filament_setting.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_spoolman_load_marks_the_slots_weight_due_too(db_session):
+    from backend.app.services import slot_filament_weight
+
+    with patch.object(printer_manager, "get_client", return_value=None):
+        sent, _configure = await _apply_spoolman(db_session, _spoolman_spool(None), model="H3C")
+
+    assert sent is False
+    assert slot_filament_weight.weight_pending(3, 0, 1)

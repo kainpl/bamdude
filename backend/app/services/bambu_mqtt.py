@@ -3163,6 +3163,9 @@ class BambuMQTTClient:
         self._dev_mode_probed: bool = False
         self._dev_mode_needs_probe: bool = False
         # ams_filament_setting answers a slot weight waits for (G03 §W4): sequence id -> (ams, tray, deadline).
+        # Written on the event loop, popped on paho's thread: every walk takes a copy first. Per client: a
+        # replaced client's unanswered settings go with it (``carry_print_lifecycle_from`` does not carry
+        # them), and the slot's next trigger sends its weight.
         self._settings_awaiting_answer: dict[str, tuple[int, int, float]] = {}
         self._dev_mode_probe_seq: str | None = None
         self._dev_mode_probe_time: float = 0.0
@@ -4469,9 +4472,10 @@ class BambuMQTTClient:
                     # be refused on P1 firmware, so its failure is a reading,
                     # not a fault, and promoting it would put an alarming line
                     # in every P1 bundle on every reconnect. Matched by sequence
-                    # id, which a user command cannot collide with — those
-                    # publish a hardcoded "0". This runs before the probe
-                    # handler below clears the seq.
+                    # id, which a user command cannot collide with: those publish
+                    # "0", or — a setting a slot weight follows (G03 §W4) — the
+                    # next number of the same counter the probe takes its own
+                    # from. This runs before the probe handler below clears the seq.
                     result = print_data.get("result")
                     is_dev_mode_probe = (
                         self._dev_mode_probe_seq is not None
@@ -14230,8 +14234,7 @@ class BambuMQTTClient:
                 self._sequence_id += 1
                 sequence_id = str(self._sequence_id)
                 now = time.monotonic()
-                for seq in [s for s, (_a, _t, until) in self._settings_awaiting_answer.items() if until <= now]:
-                    self._settings_awaiting_answer.pop(seq, None)
+                self._expire_unanswered_settings(now)
                 self._settings_awaiting_answer[sequence_id] = (
                     ams_id,
                     tray_id,
@@ -14301,9 +14304,25 @@ class BambuMQTTClient:
     def setting_awaits_answer(self, ams_id: int, tray_id: int) -> bool:
         """A setting the slot's weight follows was sent and its answer is still due."""
         now = time.monotonic()
+        self._expire_unanswered_settings(now)
         return any(
-            a == ams_id and t == tray_id and until > now for a, t, until in self._settings_awaiting_answer.values()
+            a == ams_id and t == tray_id and until > now
+            for a, t, until in list(self._settings_awaiting_answer.values())
         )
+
+    def _expire_unanswered_settings(self, now: float) -> None:
+        """Drop the settings whose answer did not come in time, each with a log line, as Studio logs its
+        TimedOut: the slot's weight is not sent for them, and its next trigger tries again."""
+        for seq, (ams_id, tray_id, until) in list(self._settings_awaiting_answer.items()):
+            if until <= now and self._settings_awaiting_answer.pop(seq, None) is not None:
+                logger.info(
+                    "[%s] Not sending the filament weight for AMS %s tray %s: ams_filament_setting got no answer "
+                    "within %.0f s",
+                    self.serial_number,
+                    ams_id,
+                    tray_id,
+                    self._weight_after_setting_timeout,
+                )
 
     def _weight_after_setting(self, answer: dict) -> None:
         """The answer to a setting a slot weight waits for: the weight's sender on an explicit success in time.
