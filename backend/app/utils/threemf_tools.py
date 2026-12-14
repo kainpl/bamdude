@@ -211,6 +211,8 @@ def parse_gcode_layer_filament_usage(gcode_content: str | Iterable[str]) -> Gcod
     G-code commands parsed:
         - M73 L<layer>: Layer change marker
         - M620 S<filament>: Filament/tool change (S255 = unload)
+        - M82/M83: Absolute or relative E coordinates (default: relative)
+        - G92 E<position>: Set the E coordinate without feeding filament
         - G0/G1/G2/G3 E<amount>: Extrusion moves
         - M400 U1 / M73 R<minutes>: slicer pauses (see ``GcodeLayerScan``)
     """
@@ -223,6 +225,7 @@ def parse_gcode_layer_filament_usage(gcode_content: str | Iterable[str]) -> Gcod
     comparable_layers = True  # False once the numbers restart or the file says "by object"
     slicer_minutes_left: int | None = None
     absolute_extrusion = False
+    e_position = 0.0  # the E coordinate, for absolute extrusion (M82)
     current_layer = 0
     active_filament: int | None = None
     cumulative_extrusion: dict[int, float] = {}  # filament_id -> total mm
@@ -266,7 +269,7 @@ def parse_gcode_layer_filament_usage(gcode_content: str | Iterable[str]) -> Gcod
                     try:
                         new_layer = int(part[1:])
                         # Save current state before layer change
-                        if cumulative_extrusion and not absolute_extrusion:
+                        if cumulative_extrusion:
                             layer_filaments[current_layer] = cumulative_extrusion.copy()
                         if seen_layer and new_layer < current_layer:
                             comparable_layers = False
@@ -294,13 +297,19 @@ def parse_gcode_layer_filament_usage(gcode_content: str | Iterable[str]) -> Gcod
                 paused_layers.add(current_layer)
                 pauses.append((current_layer, slicer_minutes_left))
 
-        # Absolute extrusion (M82): cumulative E-sums would be garbage — every
-        # move's E is a position, not a delta. Bambu-sliced G-code is always
-        # relative (M83); anything else falls back to the linear estimate.
-        # The pass goes on only for the pauses.
-        elif cmd == "M82":
-            absolute_extrusion = True
-            layer_filaments.clear()
+        # Absolute extrusion (M82): a move's E is a position, so what it feeds is
+        # the step from the last position (G92 sets it without feeding). Bambu
+        # G-code is relative (M83); other slicers' absolute files used to fall
+        # back to the linear estimate (upstream #3716).
+        elif cmd in ("M82", "M83"):
+            absolute_extrusion = cmd == "M82"
+        elif cmd == "G92":
+            for part in parts[1:]:
+                if part.upper().startswith("E"):
+                    try:
+                        e_position = float(part[1:])
+                    except ValueError:
+                        pass  # An unparseable reset keeps the last position
 
         # Filament change: M620 S<filament>
         # Bambu uses M620 for AMS filament switching
@@ -325,22 +334,23 @@ def parse_gcode_layer_filament_usage(gcode_content: str | Iterable[str]) -> Gcod
         # Extrusion moves: G0/G1/G2/G3 with E parameter
         # Only G1 typically has extrusion, but check all for safety
         elif cmd in ("G0", "G1", "G2", "G3"):
-            if active_filament is None or absolute_extrusion:
-                continue
             for part in parts[1:]:
                 part_upper = part.upper()
                 if part_upper.startswith("E"):
                     try:
-                        extrusion = float(part[1:])
-                        # Only count positive extrusion (not retractions)
-                        if extrusion > 0:
-                            current = cumulative_extrusion.get(active_filament, 0)
-                            cumulative_extrusion[active_filament] = current + extrusion
+                        value = float(part[1:])
                     except ValueError:
-                        pass  # Skip G-code lines with unparseable extrusion values
+                        continue  # Skip G-code lines with unparseable extrusion values
+                    # The E coordinate advances whether or not a filament is selected.
+                    extrusion = value - e_position if absolute_extrusion else value
+                    e_position = value if absolute_extrusion else e_position + value
+                    # Only count positive extrusion (not retractions)
+                    if active_filament is not None and extrusion > 0:
+                        current = cumulative_extrusion.get(active_filament, 0)
+                        cumulative_extrusion[active_filament] = current + extrusion
 
     # Save final layer state
-    if cumulative_extrusion and not absolute_extrusion:
+    if cumulative_extrusion:
         layer_filaments[current_layer] = cumulative_extrusion.copy()
 
     if comparable_layers:
