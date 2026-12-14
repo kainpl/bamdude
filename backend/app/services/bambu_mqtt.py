@@ -5597,8 +5597,10 @@ class BambuMQTTClient:
 
     def note_power_cut_by_bamdude(self) -> None:
         """BamDude switched the printer's mains plug off: out of sight from now on because the power went."""
-        self.power_cut_by_bamdude = True
+        # The time first: a message on paho's thread between the two lines
+        # then finds the grace already running, never an old stamp.
         self._power_cut_marked_at = time.monotonic()
+        self.power_cut_by_bamdude = True
 
     def _heard_after_power_cut(self) -> None:
         """The printer answered: the power cut is over, unless the answer may have left it before the power went."""
@@ -5614,9 +5616,16 @@ class BambuMQTTClient:
         could not have run out in the gap, or when BamDude switched the plug off
         under it and the connection then dropped. Otherwise the cycle may have
         finished while unseen (a network drop near its end) and counts as finished.
+
+        A running countdown heard within the grace after BamDude switched the
+        plug off (``power_cut_by_bamdude`` still up) may have left the printer
+        before the power went: it closes nothing, so the gap the cut opened,
+        and that it was a cut, stand until the printer is heard after it.
         """
         now = time.monotonic()
         self._dry_seen_at[ams_id] = now
+        if self.power_cut_by_bamdude and current != 0 and ams_id in self._dry_unseen:
+            return False
         unseen = self._dry_unseen.pop(ams_id, None)
         power_cut = self._dry_power_cut and self._dry_power_cut_disconnected
         if not self._dry_unseen:

@@ -124,6 +124,30 @@ def test_a_power_cut_by_bamdude_lasts_until_the_printer_is_heard(client, monkeyp
     assert printer_manager.power_cut_by_bamdude(4243) is False
 
 
+def test_a_frame_sent_before_the_cut_keeps_the_cycle_cut_off(client, monkeypatch):
+    # 20 minutes left; BamDude switches the plug off; a frame the printer sent
+    # before the power went is handled five seconds later, then the link dies.
+    # Ten hours on, the power is back and the countdown reads 0: that frame
+    # used to close the gap the cut opened, and the cycle read as finished
+    # (the drying auto-off then switched the plug off again, #3662).
+    from backend.app.services.printer_manager import printer_manager
+
+    monkeypatch.setitem(printer_manager._clients, 4242, client)
+    _report(client, 20)
+    printer_manager.mark_printer_offline(4242)
+    _minutes(client, 5 / 60)
+    client.state.connected = True
+    _report(client, 20)
+    _drop(client)
+    _minutes(client, 600)
+    client._request_topic_supported = False
+    client._on_connect(MagicMock(), None, None, 0)
+    _report(client, 0)
+
+    assert client._completed == []
+    assert [(cycle.ams_id, cycle.interrupted) for cycle in client._ended] == [(128, True)]
+
+
 def test_a_plug_off_while_the_printer_is_out_of_sight_notes_no_power_cut(client, monkeypatch):
     # A Wi-Fi drop already hid the printer: the plug switched off may not feed
     # it at all (an accessory left marked as the printer's), so the drying
