@@ -568,10 +568,13 @@ async def auto_assign_spool(
 ) -> SpoolAssignment:
     """Create a SpoolAssignment and auto-configure the AMS slot via MQTT.
 
-    For BL spools (RFID-detected), only K-profile commands are sent.
-    ams_set_filament_setting is NOT sent because the firmware already has
-    filament configuration from the RFID tag, and sending it would destroy
-    the RFID-detected state (eye → pen icon in BambuStudio).
+    For BL spools (RFID-detected), only K-profile commands are sent here.
+    ams_set_filament_setting is NOT sent by this function: the firmware already
+    has the filament configuration from the RFID tag, and sending it turns the
+    RFID-detected state into a user-configured one (eye → pen icon in
+    BambuStudio). The one exception is deliberate and lives elsewhere: a spool
+    whose own preset differs from the tag's profile gets that preset afterwards
+    (``services/tag_preset``, C33, upstream #3514) -- what #3514 asks for.
 
     ``live_tray`` is the tray a caller already read and checked for this slot
     (the link-tag and from-slot routes, upstream #3658); without it the tray is
@@ -672,6 +675,8 @@ async def auto_assign_spool(
     # called for BL spools (RFID-detected). The firmware already has the filament
     # configuration from the RFID tag. Sending ams_set_filament_setting would
     # destroy the RFID-detected state (eye → pen icon in BambuStudio/OrcaSlicer).
+    # A spool with a preset of its own gets it from its callers, through
+    # ``services/tag_preset`` (C33) -- never from here.
     try:
         client = printer_manager.get_client(printer_id)
         if client:

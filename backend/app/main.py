@@ -3853,6 +3853,14 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
     # writes the print's filament once from the AMS reading and the tracker adds it a second time.
     _weight_sync_held = print_is_unbooked(printer_id, _unlink_state)
 
+    # A slot that reports empty starts a new load for the preset-over-tag check (C33,
+    # upstream #3514); the slots whose spool got its own preset in this pass (its K went
+    # with it) skip the K re-bind below.
+    from backend.app.services.tag_preset import forget_empty_slots as _forget_empty_tag_slots
+
+    _forget_empty_tag_slots(printer_id, ams_data)
+    _tag_preset_sent: set[tuple[int, int]] = set()
+
     # MQTT relay - publish AMS change
     try:
         printer_info = printer_manager.get_printer(printer_id)
@@ -4034,6 +4042,25 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 assignment.ams_id,
                                 assignment.tray_id,
                             )
+                        # Reloaded, or the tag read again: the tag set its own profile
+                        # again. A spool with a preset of its own gets that back (C33,
+                        # upstream #3514) -- not into the slot a running print feeds from.
+                        if built_in_owned and not (
+                            printing_now and _slot_feeds_print(_unlink_state, assignment.ams_id, assignment.tray_id)
+                        ):
+                            from backend.app.services.tag_preset import apply_internal_spool_preset
+
+                            if await apply_internal_spool_preset(
+                                db,
+                                printer_id=printer_id,
+                                ams_id=assignment.ams_id,
+                                tray_id=assignment.tray_id,
+                                spool=spool,
+                                current_tray=current_tray,
+                                new_load=False,
+                                owner_identity=assignment.preset_owner_identity,
+                            ):
+                                _tag_preset_sent.add((assignment.ams_id, assignment.tray_id))
                         continue
                     # Different BL spool or unrecognized - unlink so auto-assign can match
                     logger.info(
@@ -4582,6 +4609,7 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 spool = existing_assignment.spool
                                 if (
                                     spool is not None
+                                    and (ams_id, tray_id) not in _tag_preset_sent
                                     and is_bambu_tag(tag_uid, tray_uuid, tray_info_idx)
                                     and spool.k_profiles
                                 ):
@@ -4732,6 +4760,20 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 tray_info_idx=tray_info_idx,
                             )
                             await db.commit()
+                            # The tag set its own profile; a spool with a preset of its own
+                            # gets that one, as on a manual assign (C33, upstream #3514).
+                            if not (printing_now and _slot_feeds_print(_unlink_state, ams_id, tray_id)):
+                                from backend.app.services.tag_preset import apply_internal_spool_preset
+
+                                await apply_internal_spool_preset(
+                                    db,
+                                    printer_id=printer_id,
+                                    ams_id=ams_id,
+                                    tray_id=tray_id,
+                                    spool=spool,
+                                    current_tray=tray,
+                                    new_load=True,
+                                )
                             await ws_manager.broadcast(
                                 {
                                     "type": "spool_auto_assigned",
@@ -4852,6 +4894,24 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
             except Exception as e:
                 logger.debug("Could not load inventory weights for printer %s: %s", printer_id, e)
 
+            # Which Spoolman spool each slot holds by the ledger: a tag read of another spool
+            # there is a new load for the preset-over-tag check (C33, upstream #3514). This
+            # pass writes no ledger row (upstream's does), so a slot without one is no sign of
+            # a new load -- else every tagged slot would be decided on after a restart; the
+            # empty report before a load is (``tag_preset.forget_empty_slots``).
+            _spoolman_slot_map: dict[tuple[int, int], int] = {}
+            try:
+                from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment as _SSA
+
+                for _row in (
+                    await db.execute(
+                        select(_SSA.ams_id, _SSA.tray_id, _SSA.spoolman_spool_id).where(_SSA.printer_id == printer_id)
+                    )
+                ).all():
+                    _spoolman_slot_map[(_row.ams_id, _row.tray_id)] = _row.spoolman_spool_id
+            except Exception as e:  # noqa: BLE001 — then every spool counts as already in its slot
+                logger.debug("[Printer %s] Spoolman slot ledger not read: %s", printer_id, e)
+
             # Sync each AMS tray, tracking UUIDs and spool IDs for stale-location cleanup (upstream #921)
             synced = 0
             current_tray_uuids: set[str] = set()
@@ -4936,6 +4996,23 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                         "[Printer %s] Added newly created spool %s to cache",
                                         printer_id,
                                         result["id"],
+                                    )
+                                # A tag read: the spool's own preset over the tag's
+                                # profile, once per load (C33, upstream #3514).
+                                if spool_tag and not (
+                                    printing_now and _slot_feeds_print(_unlink_state, ams_id, tray.tray_id)
+                                ):
+                                    from backend.app.services.tag_preset import apply_spoolman_spool_preset
+
+                                    await apply_spoolman_spool_preset(
+                                        db,
+                                        printer_id=printer_id,
+                                        ams_id=ams_id,
+                                        tray_id=tray.tray_id,
+                                        spoolman_spool=result,
+                                        current_tray_info_idx=tray.tray_info_idx or "",
+                                        new_load=_spoolman_slot_map.get((ams_id, tray.tray_id), result["id"])
+                                        != result["id"],
                                     )
                         # Bidirectional weight leg for Bambu-tagged spools —
                         # never while a print runs (the per-print tracker owns

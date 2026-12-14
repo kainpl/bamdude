@@ -4013,6 +4013,21 @@ async def _link_tag_in_slot(spool_id: int, data: LinkTagRequest, db: AsyncSessio
                 if released.deferred:
                     spool_single_slot.defer_elsewhere(slot[0], spool_id, slot)
             await db.commit()
+            if slot is not None and tray is not None:
+                # The tag set its own profile; a spool with a preset of its own gets that
+                # one, as on an RFID match (C33, upstream #3514). Under the slot's lock;
+                # never raises.
+                from backend.app.services.tag_preset import apply_internal_spool_preset
+
+                await apply_internal_spool_preset(
+                    db,
+                    printer_id=slot[0],
+                    ams_id=slot[1],
+                    tray_id=slot[2],
+                    spool=spool,
+                    current_tray=tray,
+                    new_load=True,
+                )
         except Exception:
             # The write lock is the transaction's: released here, under the locks.
             await db.rollback()

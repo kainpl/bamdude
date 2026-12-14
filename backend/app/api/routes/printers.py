@@ -5790,7 +5790,8 @@ async def refresh_ams_slot(
             raise HTTPException(400, f"The printer refused to re-read the RFID tag: {reason}")
         raise HTTPException(400, "The printer refused to re-read the RFID tag")
 
-    # Apply PA profile after delay (RFID re-read takes a few seconds)
+    # After a delay (the RFID re-read takes a few seconds): the spool's own preset over the
+    # tag's profile (C33, upstream #3514), else the PA profile alone.
     spawn_background_task(
         _apply_pa_after_refresh(printer_id, ams_id, slot_id),
         name=f"apply-pa-refresh-{printer_id}",
@@ -6152,16 +6153,122 @@ async def control_filament_change(
     return {"success": True}
 
 
-async def _apply_pa_after_refresh(printer_id: int, ams_id: int, slot_id: int):
-    """Apply active calibration after RFID re-read completes.
+async def _apply_tag_preset_after_refresh(printer_id: int, ams_id: int, slot_id: int) -> bool:
+    """The spool's own preset over the tag's profile after a Re-read RFID (C33, upstream #3514).
 
-    Sleeps 5 s for the printer to finish processing the RFID data, then defers
-    to :func:`apply_active_calibration_to_slot` which resolves the spool link
-    → cache row → live ``cali_idx``. Does NOT re-send
-    ``ams_set_filament_setting`` (that would overwrite RFID-provided
-    filament state, flipping the slicer's eye icon to a pen).
+    Decided although the slot's filament id may not have changed: the spool can have been
+    given its preset while the slot was already on the tag's profile. A re-read still running
+    when this looks is decided by the AMS report that brings the tag's profile back
+    (``services/tag_preset``). Under the printer's assignment lock, as every AMS-report caller
+    of the check. A Spoolman binding is confirmed first, as every writer from a binding does
+    (m266): another spool or a gone one sends nothing, a row from before m266 adopts the stamp.
+    Returns True when the preset went out (its K-profile with it). Never raises.
+    """
+    try:
+        from backend.app.api.routes.inventory import _find_tray_in_ams_data
+        from backend.app.api.routes.settings import get_setting
+        from backend.app.core.database import async_session
+        from backend.app.main import _get_ams_assignment_lock
+        from backend.app.models.spool import Spool
+        from backend.app.models.spool_assignment import SpoolAssignment as SA
+        from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
+        from backend.app.services import spoolman_spool_identity, tag_preset
+        from backend.app.services.spool_tag_matcher import is_bambu_tag
+
+        state = printer_manager.get_status(printer_id)
+        if not state or not state.raw_data:
+            return False
+        ams_data = state.raw_data.get("ams", {})
+        ams_list = (
+            ams_data.get("ams", []) if isinstance(ams_data, dict) else ams_data if isinstance(ams_data, list) else []
+        )
+        tray = _find_tray_in_ams_data(ams_list, ams_id, slot_id)
+        if not tray or not tray.get("tray_type") or not tray.get("tray_info_idx"):
+            return False
+        if not is_bambu_tag(tray.get("tag_uid", ""), tray.get("tray_uuid", ""), tray.get("tray_info_idx", "")):
+            return False
+
+        async with _get_ams_assignment_lock(printer_id), async_session() as db:
+            if (await get_setting(db, "spoolman_enabled") or "").lower() == "true":
+                row = (
+                    await db.execute(
+                        select(SpoolmanSlotAssignment).where(
+                            SpoolmanSlotAssignment.printer_id == printer_id,
+                            SpoolmanSlotAssignment.ams_id == ams_id,
+                            SpoolmanSlotAssignment.tray_id == slot_id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if row is None:
+                    return False
+                number, stored = row.spoolman_spool_id, row.spool_registered
+                await db.commit()  # no read transaction is carried into the network read
+                from backend.app.services.spoolman import SpoolmanNotFoundError, get_spoolman_client
+                from backend.app.services.spoolman_pending_config import reads_another_reel
+
+                client = await get_spoolman_client()
+                if client is None:
+                    return False
+                try:
+                    spoolman_spool = await client.get_spool(number)
+                except SpoolmanNotFoundError:
+                    spoolman_spool = None
+                judged = spoolman_spool_identity.verdict(stored, spoolman_spool)
+                if judged in (spoolman_spool_identity.OTHER, spoolman_spool_identity.GONE):
+                    return False
+                if spoolman_spool.get("archived") or reads_another_reel(tray, spoolman_spool):
+                    return False
+                if judged == spoolman_spool_identity.UNKNOWN:
+                    await spoolman_spool_identity.adopt(db, number, spoolman_spool_identity.stamp_of(spoolman_spool))
+                    await db.commit()
+                return await tag_preset.apply_spoolman_spool_preset(
+                    db,
+                    printer_id=printer_id,
+                    ams_id=ams_id,
+                    tray_id=slot_id,
+                    spoolman_spool=spoolman_spool,
+                    current_tray_info_idx=str(tray.get("tray_info_idx") or ""),
+                    new_load=False,
+                    tag_read=True,
+                )
+            assignment = (
+                await db.execute(
+                    select(SA)
+                    .options(selectinload(SA.spool).selectinload(Spool.k_profiles))
+                    .where(SA.printer_id == printer_id, SA.ams_id == ams_id, SA.tray_id == slot_id)
+                )
+            ).scalar_one_or_none()
+            if assignment is None or assignment.spool is None:
+                return False
+            return await tag_preset.apply_internal_spool_preset(
+                db,
+                printer_id=printer_id,
+                ams_id=ams_id,
+                tray_id=slot_id,
+                spool=assignment.spool,
+                current_tray=tray,
+                new_load=False,
+                owner_identity=assignment.preset_owner_identity,
+                tag_read=True,
+            )
+    except Exception as e:  # noqa: BLE001 — the PA re-apply still runs
+        logger.warning("Spool preset not applied after RFID re-read on AMS%d-T%d: %s", ams_id, slot_id, e)
+        return False
+
+
+async def _apply_pa_after_refresh(printer_id: int, ams_id: int, slot_id: int):
+    """Apply the spool's own preset, else the active calibration, after an RFID re-read.
+
+    Sleeps 5 s for the printer to finish processing the RFID data. A spool whose own
+    preset differs from the tag's profile gets it, its K-profile included
+    (:func:`_apply_tag_preset_after_refresh`, C33). Otherwise only the K-profile goes
+    out: :func:`apply_active_calibration_to_slot` resolves the spool link → cache row →
+    live ``cali_idx``, and the tag's own filament setting is left alone (re-sending it
+    would turn the slicer's eye icon into a pen).
     """
     await asyncio.sleep(5)
+    if await _apply_tag_preset_after_refresh(printer_id, ams_id, slot_id):
+        return
     try:
         from backend.app.api.routes.inventory import _find_tray_in_ams_data
         from backend.app.core.database import async_session
