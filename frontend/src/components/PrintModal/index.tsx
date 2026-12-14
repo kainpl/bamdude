@@ -11,6 +11,7 @@ import type {
   SpoolAssignment,
 } from '../../api/client';
 import { api, ApiError, macrosApi } from '../../api/client';
+import { useExternalInputs } from '../../utils/externalInput';
 import { farmQueryResumeOptions } from '../../api/farmReadBudget';
 import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../Button';
@@ -454,6 +455,8 @@ export function PrintModal({
   const effectivePrinterCount = selectedPrinters.length;
   // For filament mapping, use first selected printer (mapping applies to all)
   const effectivePrinterId = selectedPrinters.length > 0 ? selectedPrinters[0] : null;
+  // A person's names of the single target's external inputs (#3874), for the slot labels.
+  const { data: singleExternalInputs } = useExternalInputs(effectivePrinterId, selectedPrinters.length === 1);
 
   // Queries
   const {
@@ -1978,7 +1981,11 @@ export function PrintModal({
             ? multiPrinterMapping.printerResults.find((result) => result.printerId === printerId)?.status
             : printerStatus;
 
-          const loadedFilaments = buildLoadedFilaments(printerStatusForWarning);
+          // The slot labels name an external input by a person's name (#3874).
+          const externalInputsForWarning = selectedPrinters.length > 1
+            ? multiPrinterMapping.printerResults.find((result) => result.printerId === printerId)?.externalInputs
+            : singleExternalInputs;
+          const loadedFilaments = buildLoadedFilaments(printerStatusForWarning, externalInputsForWarning);
           const slotLabelByTray = new Map(loadedFilaments.map((f) => [f.globalTrayId, f.label]));
           // AMS Filament Backup makes a group of same-preset, same-colour trays
           // interchangeable, so the print draws on their combined filament and

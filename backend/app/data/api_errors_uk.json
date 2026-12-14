@@ -878,6 +878,7 @@
   "Not a Manyfold import": "Це не імпорт із Manyfold",
   "Not a sliced file. Only G-code, or a 3MF with sliced G-code inside, can be printed.": "Це не нарізаний файл. Друкувати можна лише G-code або 3MF, усередині якого є нарізаний G-code.",
   "Not an external folder": "Це не зовнішня тека",
+  "Not an external input": "Це не зовнішній вхід",
   "Not attachments of '{}': {}": "Не є вкладеннями «{}»: {}",
   "Not authenticated": "Не автентифіковано",
   "not authorised to resolve this preset's conflict": "немає прав на розвʼязання конфлікту цього пресета",

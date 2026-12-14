@@ -43,9 +43,12 @@ from backend.app.models.settings import Settings
 from backend.app.models.user import User
 from backend.app.schemas.archive import ArchivePartRow
 from backend.app.schemas.printer import (
+    EXTERNAL_INPUT_INDEXES,
     AmsLabelBody,
     BackupCompatibilityApplyRequest,
     DiagnosticRequest,
+    ExternalInputBody,
+    ExternalInputSetting,
     FilaSwitchResponse,
     HmsActionBody,
     HmsMuteBody,
@@ -1610,6 +1613,7 @@ def _printer_cascade_models() -> tuple[type, ...]:
     from backend.app.models.calibration_audit import CalibrationAudit
     from backend.app.models.calibration_session import CalibrationSession
     from backend.app.models.cloud_link import CloudLinkPrinter
+    from backend.app.models.external_input_setting import ExternalInputSetting
     from backend.app.models.filament_calibration import FilamentCalibration
     from backend.app.models.firmware import FirmwareBatchItem
     from backend.app.models.hms_mute import HMSMutedEntry
@@ -1629,6 +1633,7 @@ def _printer_cascade_models() -> tuple[type, ...]:
         CalibrationAudit,
         CalibrationSession,
         CloudLinkPrinter,
+        ExternalInputSetting,
         FilamentCalibration,
         FirmwareBatchItem,
         HMSMutedEntry,
@@ -1724,6 +1729,23 @@ async def get_ams_labels_batch(
     key's list is left out.
     """
     return {pid: await _ams_labels_for(pid, db) for pid in sorted({p for p in ids if in_request_scope(request, p)})}
+
+
+@router.get("/external-inputs/batch")
+async def get_external_inputs_batch(
+    ids: list[int] = Query(min_length=1, max_length=100),
+    _=RequirePermission(Permission.PRINTERS_READ),
+    db: AsyncSession = Depends(get_db),
+    request: Request = None,
+) -> dict[int, dict[int, ExternalInputSetting]]:
+    """The external input names and links of several printers in one answer, for a page of cards.
+
+    Each value is exactly what the single-printer route answers. A printer outside the caller's
+    printer scope is left out.
+    """
+    return {
+        pid: await _external_inputs_for(pid, db) for pid in sorted({p for p in ids if in_request_scope(request, p)})
+    }
 
 
 @router.get("/status/batch", response_model=dict[int, PrinterStatus])
@@ -4207,6 +4229,64 @@ async def delete_ams_label(
     await db.commit()
 
     return {"success": True}
+
+
+@router.get("/{printer_id}/external-inputs")
+async def get_external_inputs(
+    printer_id: int,
+    _=RequirePermission(Permission.PRINTERS_READ),
+    db: AsyncSession = Depends(get_db),
+) -> dict[int, ExternalInputSetting]:
+    """A person's names and links of this printer's external inputs, keyed by the stored index 0..8.
+
+    Only inputs that have a name or a link are listed; the others keep their default label.
+    """
+    return await _external_inputs_for(printer_id, db)
+
+
+async def _external_inputs_for(printer_id: int, db: AsyncSession) -> dict[int, ExternalInputSetting]:
+    from backend.app.models.external_input_setting import ExternalInputSetting as ExternalInputRow
+
+    rows = (await db.execute(select(ExternalInputRow).where(ExternalInputRow.printer_id == printer_id))).scalars()
+    return {row.ext_index: ExternalInputSetting(name=row.name, link=row.link) for row in rows if row.name or row.link}
+
+
+@router.put("/{printer_id}/external-inputs/{ext_index}")
+async def save_external_input(
+    printer_id: int,
+    ext_index: int,
+    body: ExternalInputBody,
+    _=RequirePermission(Permission.PRINTERS_UPDATE),
+    db: AsyncSession = Depends(get_db),
+) -> ExternalInputSetting:
+    """Set the display name and link of one external input (upstream #3874).
+
+    ``ext_index`` is the input's stored index, 0..8 (``utils/tray_ids``), checked statically: an
+    offline printer reports no layout. An empty name and link clear it back to the default label.
+    """
+    from backend.app.models.external_input_setting import ExternalInputSetting as ExternalInputRow
+
+    if ext_index not in EXTERNAL_INPUT_INDEXES:
+        raise HTTPException(422, "Not an external input")
+    if (await db.execute(select(Printer.id).where(Printer.id == printer_id))).scalar_one_or_none() is None:
+        raise HTTPException(404, "Printer not found")
+    existing = (
+        await db.execute(
+            select(ExternalInputRow).where(
+                ExternalInputRow.printer_id == printer_id, ExternalInputRow.ext_index == ext_index
+            )
+        )
+    ).scalar_one_or_none()
+    if not body.name and not body.link:
+        if existing is not None:
+            await db.delete(existing)
+    elif existing is not None:
+        existing.name = body.name
+        existing.link = body.link
+    else:
+        db.add(ExternalInputRow(printer_id=printer_id, ext_index=ext_index, name=body.name, link=body.link))
+    await db.commit()
+    return ExternalInputSetting(name=body.name, link=body.link)
 
 
 @router.post("/{printer_id}/debug/simulate-print-complete")

@@ -15,7 +15,8 @@ import {
   isAmsHtUnit,
 } from '../utils/amsHelpers';
 import { api } from '../api/client';
-import type { PrinterStatus } from '../api/client';
+import type { ExternalInputSettings, PrinterStatus } from '../api/client';
+import { externalInputName } from '../utils/externalInput';
 import { NO_LAYOUT, externalSlotIndex, layoutGlobalTrayId, rackLabel, trayLayoutOf } from '../utils/trayIds';
 import type { TrayLayout } from '../utils/trayIds';
 import type { RackGroupInfo } from '../components/PrintModal/types';
@@ -24,7 +25,11 @@ import type { RackGroupInfo } from '../components/PrintModal/types';
  * Build loaded filaments list from printer status (non-hook version).
  * Extracts filaments from all AMS units (regular and HT) and external spool.
  */
-export function buildLoadedFilaments(printerStatus: PrinterStatus | undefined): LoadedFilament[] {
+export function buildLoadedFilaments(
+  printerStatus: PrinterStatus | undefined,
+  /** A person's names of the printer's external inputs (#3874): display only, for the slot labels. */
+  externalInputs?: ExternalInputSettings,
+): LoadedFilament[] {
   const filaments: LoadedFilament[] = [];
   const amsExtruderMap = printerStatus?.ams_extruder_map;
   // A direct-connected rack (H3C, P3C): one toolhead, never "two nozzles" — its
@@ -97,7 +102,8 @@ export function buildLoadedFilaments(printerStatus: PrinterStatus | undefined): 
         trayId: externalSlotIndex(trayId),
         isHt: false,
         isExternal: true,
-        label: rackLabel(layout, trayId) ?? (hasDualNozzle ? (trayId === 254 ? 'Ext-L' : 'Ext-R') : 'External'),
+        label: externalInputName(externalInputs, trayId)
+          ?? rackLabel(layout, trayId) ?? (hasDualNozzle ? (trayId === 254 ? 'Ext-L' : 'Ext-R') : 'External'),
         globalTrayId: trayId,
         trayInfoIdx: extTray.tray_info_idx || '',
         traySubBrands: extTray.tray_sub_brands || '',
@@ -258,11 +264,12 @@ interface UseFilamentMappingResult {
  * module needs the bare loaded-list view.
  */
 function useLoadedFilaments(
-  printerStatus: PrinterStatus | undefined
+  printerStatus: PrinterStatus | undefined,
+  externalInputs?: ExternalInputSettings,
 ): LoadedFilament[] {
   return useMemo(() => {
-    return buildLoadedFilaments(printerStatus);
-  }, [printerStatus]);
+    return buildLoadedFilaments(printerStatus, externalInputs);
+  }, [printerStatus, externalInputs]);
 }
 
 /**
@@ -592,9 +599,11 @@ export function buildAmsMapping(comparisons: FilamentComparison[]): number[] | u
 export function useFilamentMapping(
   filamentReqs: FilamentRequirementsResponse | undefined,
   printerStatus: PrinterStatus | undefined,
-  manualMappings: Record<number, number>
+  manualMappings: Record<number, number>,
+  /** A person's names of the printer's external inputs (#3874), from `useExternalInputs`. */
+  externalInputs?: ExternalInputSettings,
 ): UseFilamentMappingResult {
-  const loadedFilaments = useLoadedFilaments(printerStatus);
+  const loadedFilaments = useLoadedFilaments(printerStatus, externalInputs);
   // Provisional display honours the preference too; the server preview adds
   // inventory weights and hardware policy before the dialog grants a verdict.
   const { data: settings } = useQuery({ queryKey: ['ui-preferences'], queryFn: api.getUiPreferences });

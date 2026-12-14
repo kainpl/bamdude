@@ -428,6 +428,7 @@ def import_all_models() -> None:
         customer,
         downtime,
         energy_price_history,
+        external_input_setting,
         external_link,
         filament_calibration,
         filament_sku_settings,

@@ -12432,12 +12432,29 @@ interface PrinterCardPlugs {
   scripts: SmartPlug[];
 }
 
+/** A person's name and link for one external spool input (upstream #3874); either may be null. */
+export interface ExternalInputSetting {
+  name: string | null;
+  link: string | null;
+}
+
+/**
+ * A printer's named external inputs, keyed by the input's stored index (255, 0..8) –
+ * `externalSlotIndex` of its tray (utils/trayIds), never the global tray id. Only inputs
+ * that have a name or a link are listed.
+ */
+export type ExternalInputSettings = Record<number, ExternalInputSetting>;
+
 const lastPrintReads = createIdBatcher<LastPrint | null>(
   ids => request<Record<string, LastPrint>>(`/archives/last-by-printer?${idsQuery(ids)}`),
   () => null,
 );
 const amsLabelReads = createIdBatcher<Record<number, string>>(
   ids => request<Record<string, Record<number, string>>>(`/printers/ams-labels/batch?${idsQuery(ids)}`),
+  () => ({}),
+);
+const externalInputReads = createIdBatcher<ExternalInputSettings>(
+  ids => request<Record<string, ExternalInputSettings>>(`/printers/external-inputs/batch?${idsQuery(ids)}`),
   () => ({}),
 );
 const cardPlugReads = createIdBatcher<PrinterCardPlugs>(
@@ -15036,6 +15053,15 @@ export const api = {
   deleteAmsLabel: (printerId: number, amsId: number, amsSerial = '') =>
     request<{ success: boolean }>(`/printers/${printerId}/ams-labels/${amsId}?ams_serial=${encodeURIComponent(amsSerial)}`, {
       method: 'DELETE',
+    }),
+
+  // External input names and links (upstream #3874), keyed by the stored index 0..8
+  getExternalInputs: (printerId: number) => externalInputReads(printerId),
+  /** An empty name and link clear the input back to its default label. */
+  saveExternalInput: (printerId: number, extIndex: number, body: ExternalInputSetting) =>
+    request<ExternalInputSetting>(`/printers/${printerId}/external-inputs/${extIndex}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
     }),
 
   configureAmsSlot: (

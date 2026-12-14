@@ -197,6 +197,8 @@ import type { SequencedFile } from '../components/QueueSequencer';
 import { PrintModal } from '../components/PrintModal';
 import { PrinterInfoModal } from '../components/PrinterInfoModal';
 import { ConnectionDiagnosticModal, DiagnosticChecklist } from '../components/ConnectionDiagnostic';
+import { ExternalInputSettingsModal } from '../components/ExternalInputSettingsModal';
+import { externalInputLink, externalInputName, useExternalInputs } from '../utils/externalInput';
 import { getGlobalTrayId, getFillBarColor, getSpoolmanFillLevel, getFallbackSpoolTag, isBambuLabSpool, getEmptySlotKind, resolveSlotNozzleDiameter, resolveSlotNozzleFlow, amsSideBadge, formatSlotLabel, isAmsHtUnit, trayForSlot, amsHasLoadedTray } from '../utils/amsHelpers';
 import {
   AmsType,
@@ -2570,6 +2572,9 @@ const PrinterCard = memo(function PrinterCard({
     queryFn: () => api.getAmsLabels(printer.id),
     staleTime: 5 * 60 * 1000, // 5 minutes
   });
+  // A person's names and links of the external spool inputs (upstream #3874)
+  const { data: externalInputs } = useExternalInputs(printer.id);
+  const [externalInputEditorOpen, setExternalInputEditorOpen] = useState(false);
 
   // Cache WiFi signal to prevent it disappearing on updates
   const [cachedWifiSignal, setCachedWifiSignal] = useState<number | null>(null);
@@ -2680,8 +2685,12 @@ const PrinterCard = memo(function PrinterCard({
     if (globalId === null) return null;
     const runoutLayout = trayLayoutOf(status);
     if (isExternal(runoutLayout, globalId)) {
-      // A direct rack names its inputs by PrintTool (Ext-n); elsewhere one external.
-      return runoutLayout.directRack ? externalLabel(globalId) : t('printers.expectedSlot.external');
+      // A direct rack names its inputs by PrintTool (Ext-n); elsewhere one external. A person's
+      // name of the input first (#3874) – on a dual-nozzle printer only the rack's ids say which
+      // input, so there the generic label stays.
+      if (runoutLayout.directRack) return externalInputName(externalInputs, globalId) ?? externalLabel(globalId);
+      const single = status?.vt_tray?.length === 1 ? status.vt_tray[0].id ?? EXTERNAL_DEPUTY_ID : null;
+      return (single !== null && externalInputName(externalInputs, single)) || t('printers.expectedSlot.external');
     }
     if (isAmsHtId(globalId)) {
       return amsLabels?.[globalId] || getAmsLabel(globalId, 1);
@@ -5401,11 +5410,18 @@ const PrinterCard = memo(function PrinterCard({
                                 : effectiveTrayNow === extTrayId;
                               // The stored index: 0 / 1, a direct rack's 247-253 -> 2-8 (utils/trayIds)
                               const slotTrayId = externalSlotIndex(extTrayId);
-                              const extLabel = trayLayout.directRack
+                              // A person's name of the input (#3874) replaces its default label.
+                              const extName = externalInputName(externalInputs, extTrayId);
+                              const extLabel = extName ?? (trayLayout.directRack
                                 ? externalLabel(extTrayId)
                                 : isDualNozzle
                                   ? (extTrayId === 254 ? t('printers.extL') : t('printers.extR'))
-                                  : '';
+                                  : '');
+                              // "Open <name>": the input's own page (a dryer, a feeder) in a new tab.
+                              const extLink = externalInputLink(externalInputs, extTrayId);
+                              const extOpenLink = extLink
+                                ? { href: extLink, label: t('printers.externalInputSettings.open', { name: extLabel || t('printers.external') }) }
+                                : undefined;
                               const extCloudInfo = extTray.tray_info_idx ? filamentInfo?.[extTray.tray_info_idx] : null;
 
                               const extTrayTag = (extTray.tray_uuid || extTray.tag_uid || getFallbackSpoolTag(printer.serial_number, 255, slotTrayId))?.toUpperCase();
@@ -5583,6 +5599,7 @@ const PrinterCard = memo(function PrinterCard({
                                   {!isEmpty ? (
                                     <FilamentHoverCard
                                       data={extFilamentData}
+                                      externalLink={extOpenLink}
                                       spoolman={{
                                         enabled: spoolmanEnabled,
                                         // #1457: slot assignment outranks tag-link (see top-level slot block).
@@ -5703,6 +5720,7 @@ const PrinterCard = memo(function PrinterCard({
                                   ) : (
                                     <EmptySlotHoverCard
                                       {...blankSpool}
+                                      externalLink={extOpenLink}
                                       configureSlot={{
                                         enabled: hasPermission('printers:control'),
                                         onConfigure: () => setConfigureSlotModal({
@@ -6959,20 +6977,66 @@ const PrinterCard = memo(function PrinterCard({
                     )}
 
                     {/* External spool(s): a row of their own, one compact tile */}
-                      {status.vt_tray.length > 0 && showExternalSpool && (
+                      {status.vt_tray.length > 0 && showExternalSpool && (() => {
+                        // A direct rack: one input per PrintTool, Ext-1..Ext-N in PrintTool order.
+                        const shownExternals = trayLayout.directRack
+                          ? externalsByPrintTool(status.vt_tray.map(tray => ({ ...tray, id: tray.id ?? EXTERNAL_DEPUTY_ID })))
+                          : [...status.vt_tray].sort((a, b) => (a.id ?? EXTERNAL_DEPUTY_ID) - (b.id ?? EXTERNAL_DEPUTY_ID));
+                        // The label an input has without a person's name (#3874).
+                        const defaultExternalLabel = (trayId: number) => trayLayout.directRack
+                          ? externalLabel(trayId)
+                          : isDualNozzle
+                            ? (trayId === 254 ? t('printers.extL') : t('printers.extR'))
+                            : t('printers.external');
+                        // The header names the named inputs: one tile – its name; several –
+                        // "Ext · Ext-R: Dryer", the full text as the hint when it is cut.
+                        const namedExternals = shownExternals.flatMap((vt) => {
+                          const trayId = vt.id ?? EXTERNAL_DEPUTY_ID;
+                          const name = externalInputName(externalInputs, trayId);
+                          if (!name) return [];
+                          return [shownExternals.length === 1 ? name : t('printers.externalInputSettings.namedSlot', { label: defaultExternalLabel(trayId), name })];
+                        });
+                        const externalHeader = shownExternals.length === 1 && namedExternals.length === 1
+                          ? namedExternals[0]
+                          : [t('printers.external'), ...namedExternals].join(' · ');
+                        const canEditExternalInputs = hasPermission('printers:update');
+                        return (
                         <div className={`max-w-full min-w-0 p-2.5 bg-bambu-dark rounded-lg border border-bambu-dark-tertiary/30 ${trayLayout.directRack ? 'w-full' : status.vt_tray.length === 1 ? 'w-[calc(var(--pc-i4,1rem)*6)]' : 'w-[calc(var(--pc-i4,1rem)*10)]'}`}>
-                          <div className="flex items-center justify-center gap-1 mb-2">
-                            <span className="text-[length:var(--pc-t10,10px)] text-white font-medium">{t('printers.external')}</span>
+                          <div className="flex items-center justify-center gap-1 mb-2 min-w-0">
+                            <span
+                              className="min-w-0 truncate text-[length:var(--pc-t10,10px)] text-white font-medium"
+                              data-testid="external-header"
+                              data-hint={namedExternals.length > 0 ? externalHeader : undefined}
+                            >
+                              {externalHeader}
+                            </span>
+                            {canEditExternalInputs && (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setExternalInputEditorOpen(true); }}
+                                className="shrink-0 p-0.5 text-bambu-gray hover:text-white rounded"
+                                aria-label={t('printers.externalInputSettings.edit')}
+                                data-hint={t('printers.externalInputSettings.edit')}
+                                data-testid="external-input-settings-edit"
+                              >
+                                <Pencil className="w-[var(--pc-i25,0.625rem)] h-[var(--pc-i25,0.625rem)]" />
+                              </button>
+                            )}
                           </div>
-                          {/* A direct rack: one input per PrintTool, Ext-1..Ext-N in PrintTool order. */}
+                          {externalInputEditorOpen && canEditExternalInputs && (
+                            <ExternalInputSettingsModal
+                              printerId={printer.id}
+                              inputs={shownExternals.map((vt) => ({ trayId: vt.id ?? EXTERNAL_DEPUTY_ID, defaultLabel: defaultExternalLabel(vt.id ?? EXTERNAL_DEPUTY_ID) }))}
+                              settings={externalInputs}
+                              onClose={() => setExternalInputEditorOpen(false)}
+                            />
+                          )}
                           <div className={`grid ${trayLayout.directRack ? 'grid-cols-[repeat(auto-fill,minmax(calc(var(--pc-i4,1rem)*3),1fr))]' : status.vt_tray.length > 1 ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5`}>
-                            {(trayLayout.directRack
-                              ? externalsByPrintTool(status.vt_tray.map(tray => ({ ...tray, id: tray.id ?? EXTERNAL_DEPUTY_ID })))
-                              : [...status.vt_tray].sort((a, b) => (a.id ?? 254) - (b.id ?? 254))
-                            ).map((extTray) => renderExternalTile(extTray))}
+                            {shownExternals.map((extTray) => renderExternalTile(extTray))}
                           </div>
                         </div>
-                      )}
+                        );
+                      })()}
                   </div>
                 </div>
               );
