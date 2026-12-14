@@ -18,7 +18,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.app.api.routes.cloud import resolve_api_key_cloud_owner
 from backend.app.core.auth import RequireAnyPermission, RequirePermission, require_permission
-from backend.app.core.catalog_defaults import DEFAULT_COLOR_CATALOG, DEFAULT_SPOOL_CATALOG
+from backend.app.core.catalog_defaults import DEFAULT_SPOOL_CATALOG, default_colors
 from backend.app.core.config import APP_VERSION
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -852,6 +852,10 @@ async def get_color_name_map(
     knows it as ``tray_sub_brands`` — looks up ``"<material>|<hex>"`` there
     first and falls back to ``colors`` (#2875).
 
+    A row with colour stops (a gradient or multi-colour roll) is left out of
+    all of them: its hex is only its first stop, and a plain red slot must not
+    be named "Solar Breeze" after a gradient that starts there (upstream #3850).
+
     An entry is included only when it recovers a name the *same manufacturer's*
     own range lost. Two conditions, both load-bearing: a name equal to the
     collapsed one is pure weight, and a name from a different manufacturer is
@@ -879,7 +883,7 @@ async def get_color_name_map(
             ColorCatalogEntry.manufacturer,
             ColorCatalogEntry.is_default,
             ColorCatalogEntry.material,
-        )
+        ).where(ColorCatalogEntry.extra_colors.is_(None) | (ColorCatalogEntry.extra_colors == ""))
     )
     # hex → (name, priority, manufacturer); higher priority wins, first on a tie
     mapping: dict[str, tuple[str, int, str]] = {}
@@ -1075,20 +1079,12 @@ async def reset_color_catalog(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_UPDATE),
 ):
-    """Reset color catalog to defaults."""
+    """Reset color catalog to defaults: the hand-kept list and Bambu Studio's colours (upstream #3850)."""
     result = await db.execute(select(ColorCatalogEntry))
     for row in result.scalars().all():
         await db.delete(row)
-    for manufacturer, color_name, hex_color, material in DEFAULT_COLOR_CATALOG:
-        db.add(
-            ColorCatalogEntry(
-                manufacturer=manufacturer,
-                color_name=color_name,
-                hex_color=hex_color,
-                material=material,
-                is_default=True,
-            )
-        )
+    for color in default_colors():
+        db.add(ColorCatalogEntry(**color._asdict(), is_default=True))
     await db.commit()
     return {"status": "reset"}
 

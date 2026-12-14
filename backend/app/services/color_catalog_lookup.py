@@ -44,7 +44,14 @@ async def resolve_bambu_color(db: AsyncSession, rgba: str | None, sub_brand: str
     in PLA Matte and "White" in PLA Silk. The printer reports the product line
     as ``tray_sub_brands`` and the catalogue keeps the same string in its
     ``material`` column, so the two compare directly (upstream #1227). With no
-    sub-brand the lowest id answers, deterministically on both databases.
+    sub-brand the lowest id answers, deterministically on both databases: there
+    #FFFFFF is many colours, and Jade White, seeded first, is the long-standing
+    answer.
+
+    Within one product line, rows with different names at this hex leave it
+    undecided: PLA Silk's Neon City and Midnight Blaze both start at #0047BB
+    (upstream #3850), and the lowest id would hand one roll the other's name
+    and second colour. No name is the answer then.
 
     Alpha 00 is "Clear" before the catalogue is asked (#1545): it stores RGB
     only, so a clear roll's ``00000000`` would come back "Black".
@@ -65,9 +72,12 @@ async def resolve_bambu_color(db: AsyncSession, rgba: str | None, sub_brand: str
     )
     if sub_brand:
         query = query.where(func.upper(ColorCatalogEntry.material) == sub_brand.upper())
-    entry = (await db.execute(query.order_by(ColorCatalogEntry.id).limit(1))).scalar_one_or_none()
-    if entry is None:
+    entries = (await db.execute(query.order_by(ColorCatalogEntry.id))).scalars().all()
+    if not entries:
         return None
+    if sub_brand and len({e.color_name for e in entries}) > 1:
+        return None
+    entry = entries[0]
     return CatalogColor(entry.color_name, entry.extra_colors, entry.effect_type)
 
 
