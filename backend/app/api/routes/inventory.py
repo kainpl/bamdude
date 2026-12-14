@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from fastapi.responses import Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, delete, func, literal, or_, select, text
+from sqlalchemy import and_, case, delete, func, literal, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -3570,11 +3570,6 @@ def _clear_tag(spool: Spool) -> None:
 # ``journal_lock`` is: a lock is bound to the loop it first waited in.
 _manual_tag_locks: dict[int, tuple[asyncio.AbstractEventLoop, asyncio.Lock]] = {}
 
-# The same serialization across PostgreSQL worker processes: advisory key
-# namespace 217, beside 182 (archive writes), 215 (settings), 216 (admin
-# membership) and 1625 (queue lanes).
-_TAG_WRITE_ADVISORY_KEY = (217, 1)
-
 
 def _manual_tag_lock() -> asyncio.Lock:
     loop = asyncio.get_running_loop()
@@ -3585,19 +3580,13 @@ def _manual_tag_lock() -> asyncio.Lock:
 
 
 async def _begin_tag_write(db: AsyncSession, table, row_id: int) -> None:
-    """The first statement of a manual tag write's transaction: the database's write serialization.
+    """The first statement of a manual tag write's transaction: the tag writes' serialization.
 
-    SQLite: its one write lock, taken now (``take_write_lock`` on ``row_id`` of
-    ``table``) so the tag reads below see every committed write. PostgreSQL:
-    the advisory transaction lock of the tag doors.
+    The one rule, shared with the AMS pass, is ``spool_tag_matcher.begin_tag_write``.
     """
-    from backend.app.core.database import take_write_lock
+    from backend.app.services.spool_tag_matcher import begin_tag_write
 
-    if db.get_bind().dialect.name == "postgresql":
-        namespace, key = _TAG_WRITE_ADVISORY_KEY
-        await db.execute(text("SELECT pg_advisory_xact_lock(:namespace, :key)"), {"namespace": namespace, "key": key})
-    else:
-        await take_write_lock(db, table, row_id)
+    await begin_tag_write(db, table, row_id)
 
 
 def _tag_pair(uid: str | None, uuid: str | None) -> tuple[str | None, str | None]:

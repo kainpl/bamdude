@@ -2,7 +2,7 @@
 
 import logging
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import Table, case, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -20,6 +20,32 @@ logger = logging.getLogger(__name__)
 # Zero-value constants for tag validation
 ZERO_TAG_UID = "0000000000000000"
 ZERO_TRAY_UUID = "00000000000000000000000000000000"
+
+# Every tag write -- the manual doors (Link, Move, Add from a slot) and the AMS
+# pass's own link or create -- is serialized across PostgreSQL worker processes
+# by this advisory key: namespace 217, beside 182 (archive writes), 215
+# (settings), 216 (admin membership) and 1625 (queue lanes).
+TAG_WRITE_ADVISORY_KEY = (217, 1)
+
+
+async def begin_tag_write(db: AsyncSession, table: Table, row_id: int) -> None:
+    """Take the database's serialization of tag writes, before the reads a tag write decides on.
+
+    SQLite: its one write lock, taken now (``take_write_lock`` on ``row_id`` of
+    ``table``) so the tag reads after it see every committed write -- pysqlite
+    reads outside a transaction until the first write. PostgreSQL: the advisory
+    transaction lock of the tag writes. Both last until the transaction ends.
+    The manual doors call it as their transaction's first statement; the AMS
+    pass commits what it had first, so neither waits for it holding a row.
+    """
+    from backend.app.core.database import take_write_lock
+
+    if db.get_bind().dialect.name == "postgresql":
+        namespace, key = TAG_WRITE_ADVISORY_KEY
+        await db.execute(text("SELECT pg_advisory_xact_lock(:namespace, :key)"), {"namespace": namespace, "key": key})
+    else:
+        await take_write_lock(db, table, row_id)
+
 
 # The spool-catalogue row for the reusable plastic spool a Bambu RFID roll
 # ships on, and the tare to assume when that row is absent. The shipped

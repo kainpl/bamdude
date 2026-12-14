@@ -4642,10 +4642,29 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 # auto-switch. Not unknown: no create, no tag moved onto
                                 # another spool, no "+ Add" prompt.
                                 continue
+                            tag_lock_taken = False
                             if not spool:
                                 # Try matching an untagged inventory spool (same material/color)
                                 candidates = await find_untagged_candidates(db, tray)
+                                if not untagged_match_is_ambiguous(candidates) and (candidates or _auto_add_unknown):
+                                    # About to write the tag: the manual tag doors' serialization
+                                    # (``begin_tag_write``), then the decision again from what it lets
+                                    # us read -- a person may have just linked this tag, or tagged
+                                    # the candidate. What the pass had is committed first, so it waits
+                                    # holding no row; the lock lasts until this slot's commit.
+                                    from backend.app.models.printer import Printer as _TagLockPrinter
+                                    from backend.app.services.spool_tag_matcher import begin_tag_write
+
+                                    await db.commit()
+                                    await begin_tag_write(db, _TagLockPrinter.__table__, printer_id)
+                                    tag_lock_taken = True
+                                    spool = await get_spool_by_tag(db, tag_uid, tray_uuid)
+                                    if not spool:
+                                        candidates = await find_untagged_candidates(db, tray)
+                            if not spool:
                                 if untagged_match_is_ambiguous(candidates):
+                                    if tag_lock_taken:
+                                        await db.commit()  # nothing written; ends the tag-write lock
                                     # Several spools match and they differ: only a
                                     # person knows which one is in the slot. Ask,
                                     # whatever the auto-add setting says, and leave
@@ -4673,6 +4692,8 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 elif _auto_add_unknown:
                                     spool = await create_spool_from_tray(db, tray)
                                 else:
+                                    if tag_lock_taken:
+                                        await db.commit()  # nothing written; ends the tag-write lock
                                     # Auto-add disabled: surface the slot so the
                                     # user can add it manually via the UI.
                                     await _broadcast_unknown_tag(

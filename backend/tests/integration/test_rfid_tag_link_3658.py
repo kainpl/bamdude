@@ -187,11 +187,123 @@ class TestAmsHandlerAsks:
         assert linked.data_origin == "rfid_linked"
 
 
+class TestAmsPassTakesTheTagWriteLock:
+    """The AMS pass writes a tag under the manual doors' serialization, and decides again under it.
+
+    Without it a person's Link of the same tag, committed between the pass's
+    read and its write, left the tag on two spools (review r1 of G04, I1).
+    """
+
+    @pytest.fixture(autouse=True)
+    def _harness(self, monkeypatch, db_session):
+        @asynccontextmanager
+        async def _session_ctx():
+            yield db_session
+
+        monkeypatch.setattr("backend.app.main.async_session", _session_ctx)
+        main_module._unknown_tag_last_broadcast.clear()
+        yield
+        main_module._unknown_tag_last_broadcast.clear()
+
+    async def _run(self, printer_id: int, person=None):
+        """Runs the pass; ``person`` acts once, between the pass's first read of the candidates and its write."""
+        from backend.app.services import spool_tag_matcher
+
+        real_find = spool_tag_matcher.find_untagged_candidates
+        real_lock = spool_tag_matcher.begin_tag_write
+        acted = []
+        locks = []
+
+        async def find(db, tray):
+            found = await real_find(db, tray)
+            if person is not None and not acted:
+                acted.append(True)
+                await person()
+            return found
+
+        async def lock(db, table, row_id):
+            locks.append((table.name, row_id))
+            await real_lock(db, table, row_id)
+
+        status = SimpleNamespace(state="IDLE", raw_data={})
+        with (
+            patch("backend.app.services.ams_backup_compatibility_apply.rebuild_once", new=AsyncMock()),
+            patch("backend.app.services.spool_tag_matcher.auto_assign_spool", new=AsyncMock()) as auto_assign,
+            patch("backend.app.services.spool_tag_matcher.find_untagged_candidates", new=find),
+            patch("backend.app.services.spool_tag_matcher.begin_tag_write", new=lock),
+            patch.object(main_module.printer_manager, "get_status", return_value=status),
+            patch.object(main_module.ws_manager, "send_printer_status", new=AsyncMock()),
+            patch.object(main_module.ws_manager, "broadcast", new=AsyncMock()) as broadcast,
+            patch.object(main_module.mqtt_relay, "on_ams_change", new=AsyncMock()),
+        ):
+            await main_module.on_ams_change(printer_id, [{"id": 0, "tray": [_tray()]}])
+        return [c.args[0] for c in broadcast.await_args_list], auto_assign, locks
+
+    async def test_a_tag_a_person_linked_meanwhile_is_taken_not_doubled(self, db_session, printer_factory):
+        printer_id = (await printer_factory()).id
+        candidate_id = (await _spool(db_session)).id
+        chosen_id = (await _spool(db_session, brand="Polymaker", note="The person's pick")).id
+
+        async def person_links_it():
+            chosen = await _reload(db_session, chosen_id)
+            chosen.tag_uid, chosen.tray_uuid, chosen.data_origin = TAG_UID, TRAY_UUID, "rfid_linked"
+            await db_session.commit()
+
+        _sent, auto_assign, locks = await self._run(printer_id, person_links_it)
+
+        assert locks == [("printers", printer_id)]
+        auto_assign.assert_awaited_once()
+        assert auto_assign.await_args.args[3].id == chosen_id
+        holders = [s.id for s in await _all_spools(db_session) if s.tray_uuid == TRAY_UUID]
+        assert holders == [chosen_id]
+        assert (await _reload(db_session, candidate_id)).tag_uid is None
+
+    async def test_a_candidate_tagged_meanwhile_is_not_overwritten(self, db_session, printer_factory):
+        printer_id = (await printer_factory()).id
+        candidate_id = (await _spool(db_session)).id
+
+        async def person_tags_the_candidate():
+            candidate = await _reload(db_session, candidate_id)
+            candidate.tag_uid, candidate.tray_uuid = OTHER_SIDE_UID, STALE_UUID
+            await db_session.commit()
+
+        _sent, auto_assign, locks = await self._run(printer_id, person_tags_the_candidate)
+
+        assert locks == [("printers", printer_id)]
+        candidate = await _reload(db_session, candidate_id)
+        assert (candidate.tag_uid, candidate.tray_uuid) == (OTHER_SIDE_UID, STALE_UUID)
+        # Auto-add is on by default: the tag gets a spool of its own.
+        auto_assign.assert_awaited_once()
+        created = auto_assign.await_args.args[3]
+        assert created.id != candidate_id
+        assert created.tray_uuid == TRAY_UUID
+
+    async def test_no_lock_where_nothing_is_written(self, db_session, printer_factory):
+        printer_id = (await printer_factory()).id
+        await _spool(db_session)
+        await _spool(db_session, weight_used=175, note="On the shelf")
+
+        sent, auto_assign, locks = await self._run(printer_id)
+
+        assert locks == []
+        auto_assign.assert_not_awaited()
+        assert any(m.get("type") == "unknown_tag" for m in sent)
+
+    async def test_the_doors_and_the_pass_share_one_rule(self):
+        import inspect
+
+        from backend.app.api.routes import inventory
+
+        source = inspect.getsource(inventory._begin_tag_write)
+        assert "spool_tag_matcher import begin_tag_write" in source
+        assert "pg_advisory" not in inspect.getsource(inventory)
+
+
 def _access(*permissions: str) -> Entitlements:
     return Entitlements(frozenset(permissions), None, 7, "account")
 
 
-def test_the_choice_reaches_an_inventory_reader_only():
+async def test_the_choice_reaches_an_inventory_reader_only():
     message = {
         "type": "unknown_tag",
         "printer_id": 3,
