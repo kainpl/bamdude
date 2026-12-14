@@ -468,8 +468,11 @@ class TestAddFromSlot:
         await lock.acquire()
         task = asyncio.create_task(self._add(async_client, printer.id))
         await asyncio.sleep(0.2)
-        async with other_session() as db:  # the AMS callback's own auto-create, under its lock
-            db.add(Spool(material="PLA", rgba="FF0000FF", label_weight=1000, weight_used=0, tray_uuid=UUID))
+        async with other_session() as db:  # the AMS callback's own auto-create and assignment, under its lock
+            spool = Spool(material="PLA", rgba="FF0000FF", label_weight=1000, weight_used=0, tray_uuid=UUID)
+            db.add(spool)
+            await db.flush()
+            db.add(SpoolAssignment(spool_id=spool.id, printer_id=printer.id, ams_id=0, tray_id=0))
             await db.commit()
         lock.release()
 
@@ -478,3 +481,22 @@ class TestAddFromSlot:
         assert response.status_code == 200
         spools = (await db_session.execute(select(Spool).where(func.upper(Spool.tray_uuid) == UUID))).scalars().all()
         assert [s.id for s in spools] == [response.json()["id"]]
+
+    async def test_a_tag_another_spool_took_meanwhile_is_refused(
+        self, async_client, db_session, printer_factory, other_session
+    ):
+        """The tag went to a spool on the shelf since the prompt: not a second spool, and not that one unasked
+        (upstream #3658) -- 409 naming it, for the dialog to offer."""
+        printer = await printer_factory()
+        async with other_session() as db:
+            shelf = Spool(material="PLA", rgba="FF0000FF", label_weight=1000, weight_used=0, tray_uuid=UUID)
+            db.add(shelf)
+            await db.commit()
+            shelf_id = shelf.id
+
+        response = await self._add(async_client, printer.id)
+
+        assert response.status_code == 409
+        assert response.json()["detail"]["error"] == "tag_already_linked"
+        assert response.json()["detail"]["spool_id"] == shelf_id
+        assert (await db_session.execute(select(SpoolAssignment))).scalars().all() == []

@@ -511,6 +511,10 @@ def shape(event: PreparedEvent, access: Entitlements, *, personal=False, credent
             "tray_sub_brands",
             "tray_count",
             "spool_id",
+            # unknown_tag's choice (upstream #3658): the matching spools' ids and
+            # the slot's preset. Their details come from an ordinary spool read.
+            "candidate_spool_ids",
+            "tray_info_idx",
         }
         out = {k: deepcopy(v) for k, v in message.items() if k in allowed}
         if kind == "spool_usage_logged":

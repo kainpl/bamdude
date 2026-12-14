@@ -450,7 +450,8 @@ async def _rfid_rig(factory, monkeypatch):
         db.add(SpoolmanSlotAssignment(printer_id=printer.id, ams_id=0, tray_id=0, spoolman_spool_id=17))
         await db.commit()
     tray = {"id": 0, "tray_type": "PLA", "tag_uid": "12345678ABCDEF00", "tray_color": "FFFFFFFF"}
-    status = SimpleNamespace(raw_data={"ams": [{"id": 0, "tray": [tray]}]})
+    # Connected: the add from a slot reads the tag live, and refuses an offline printer (upstream #3658).
+    status = SimpleNamespace(raw_data={"ams": [{"id": 0, "tray": [tray]}]}, connected=True)
     tail = SimpleNamespace(journal_held=lambda: False, open_tail=lambda: (0, 10))
     monkeypatch.setattr(journal, "_observed_print", lambda _: (tail, 1, None))
     monkeypatch.setattr(printer_manager, "get_status", lambda *_: status)

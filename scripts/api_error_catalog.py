@@ -75,6 +75,8 @@ FORWARDED_ARG_INDEX = {
     "CatalogRefusal": 2,
     # ``StockRefusal(status, code, message)`` (services/spare_parts_stock), answered the same way.
     "StockRefusal": 2,
+    # ``_tag_refusal(status, code, message)`` (routes/inventory, the manual tag doors), answered the same way.
+    "_tag_refusal": 2,
 }
 
 FORWARDED_EXCEPTIONS = frozenset(
