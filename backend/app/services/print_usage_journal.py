@@ -419,6 +419,19 @@ def bind_tail_owner(printer_id: int, archive_id: int, generation) -> None:
         _tail_owners[printer_id] = (generation, archive_id)
 
 
+def tail_bound_to(printer_id: int, archive_id: int) -> bool:
+    """Whether the print the printer's client is on now is the one bound to ``archive_id`` (G03 §H6).
+
+    True only while the client's journal generation is the one the run lifecycle bound to this
+    archive (``bind_tail_owner``); unknown evidence is False.
+    """
+    owner = _tail_owners.get(printer_id)
+    if owner is None or owner[1] != archive_id:
+        return False
+    _client, generation, _subtask = _observed_print(printer_id)
+    return generation is not None and generation == owner[0]
+
+
 def bind_tail_owner_to_client(printer_id: int, archive_id: int) -> None:
     """``bind_tail_owner`` for the print the printer's client is on now (the run lifecycle's bind)."""
     _client, generation, _subtask = _observed_print(printer_id)

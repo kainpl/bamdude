@@ -617,3 +617,88 @@ class TestASingleFilamentPrintToo:
 
         assert {row["spool_id"]: row["weight_used"] for row in result} == {spools[A]: 6.0, spools[B]: 4.0}
         assert uncharged == []
+
+
+# ── the reconcile (G03 §H6, r5 N-M2): the closing archive's journal, not the client's memory ──
+
+
+def _journal_of(chronology):
+    """The journal rows a watched print writes for ``chronology`` (its start, then each change)."""
+    return [
+        _ev(i + 1, EVENT_START if i == 0 else EVENT_TRAY_CHANGE, tray, layer)
+        for i, (tray, layer) in enumerate(chronology)
+    ]
+
+
+class TestTheReconcile:
+    async def _charge(self, db, printer_id, archive_id, memory, *, bound):
+        from backend.app.services.usage_tracker import _track_from_3mf
+        from backend.app.utils.tray_split import CompletionSnapshot
+
+        state = _state(memory)
+        with (
+            patch("backend.app.services.usage_tracker._warn_if_low_stock", AsyncMock()),
+            patch("backend.app.services.print_usage_journal.tail_bound_to", lambda _p, _a: bound),
+        ):
+            result = await _track_from_3mf(
+                printer_id=printer_id,
+                archive_id=archive_id,
+                status="completed",
+                print_name="plate",
+                handled_trays=set(),
+                printer_manager=SimpleNamespace(get_status=lambda _pid: state),
+                db=db,
+                ams_mapping=[A, C],
+                file_analysis=SimpleNamespace(filament_usage=[dict(u) for u in USAGE], layer_usage=None),
+                analysis_attempted=True,
+                uncharged=[],
+                journal_events=_journal_of(BACKUP_AT_10),
+                completion=CompletionSnapshot(layer_num=20, total_layers=20),
+                start_snapshot=_snap(),
+                owner_only=True,
+            )
+        charged: dict[int, float] = {}
+        for row in result:
+            charged[row["spool_id"]] = round(charged.get(row["spool_id"], 0) + row["weight_used"], 1)
+        return charged
+
+    async def test_after_a_restart_the_seen_switch_keeps_its_share(self, db_session, printer_factory):
+        printer_id, archive_id, spools = await _setup(db_session, printer_factory)
+
+        charged = await self._charge(db_session, printer_id, archive_id, [], bound=False)
+
+        assert charged == {spools[A]: 5.0, spools[B]: 5.0, spools[C]: 6.0}
+
+    async def test_the_next_prints_memory_never_splits_the_closed_archive(self, db_session, printer_factory):
+        printer_id, archive_id, spools = await _setup(db_session, printer_factory)
+        next_print = [(C, 0), (A, 3), (C, 4), (B, 5)]
+
+        charged = await self._charge(db_session, printer_id, archive_id, next_print, bound=False)
+
+        assert charged == {spools[A]: 5.0, spools[B]: 5.0, spools[C]: 6.0}
+
+    async def test_the_memory_is_read_while_the_client_is_on_this_print(self, db_session, printer_factory):
+        printer_id, archive_id, spools = await _setup(db_session, printer_factory)
+
+        charged = await self._charge(db_session, printer_id, archive_id, [(A, 0), (C, 0), (A, 1)], bound=True)
+
+        assert charged == {spools[A]: 10.0, spools[C]: 6.0}  # the memory saw no backup
+
+
+class TestTheTailBinding:
+    def test_only_the_bound_generation_of_this_archive(self):
+        from backend.app.services import print_usage_journal as journal
+
+        journal.forget_tail_state(77)
+        try:
+            with patch.object(journal, "_observed_print", lambda _p: (object(), 4, None)):
+                assert journal.tail_bound_to(77, 143) is False  # nothing bound
+                journal.bind_tail_owner(77, 143, 4)
+                assert journal.tail_bound_to(77, 143) is True
+                assert journal.tail_bound_to(77, 144) is False  # another archive
+            with patch.object(journal, "_observed_print", lambda _p: (object(), 5, None)):
+                assert journal.tail_bound_to(77, 143) is False  # the client moved on
+            with patch.object(journal, "_observed_print", lambda _p: (None, None, None)):
+                assert journal.tail_bound_to(77, 143) is False  # unknown evidence
+        finally:
+            journal.forget_tail_state(77)

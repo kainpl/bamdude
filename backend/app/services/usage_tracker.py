@@ -2155,6 +2155,7 @@ async def _on_print_complete(
             uncharged=uncharged,
             expected_identity=expected_identity,
             start_snapshot=session.tray_snapshot_start if session else None,
+            owner_only=owner_only,
         )
         results.extend(threemf_results)
 
@@ -2456,6 +2457,24 @@ def emptied_start_backup_of(
     )
 
 
+def _closing_print_memory(printer_id: int, archive_id: int, state, *, owner_only: bool):
+    """``(tray chronology memory, live raw state)`` of the print being booked (G03 §H6).
+
+    The live end watched its print end: the client's memory is that print's. A caller that did not
+    (the reconcile, ``owner_only``) takes them only while the client's journal generation is the one
+    the run lifecycle bound to this archive — otherwise the memory is a restart's empty list or the
+    next print's, so the journal is the chronology (memory None) and no live state is this print's.
+    """
+    if state is None:
+        return None, None
+    if owner_only:
+        from backend.app.services.print_usage_journal import tail_bound_to
+
+        if not tail_bound_to(printer_id, archive_id):
+            return None, None
+    return list(getattr(state, "tray_change_log", []) or []), getattr(state, "raw_data", None)
+
+
 async def _track_from_3mf(
     printer_id: int,
     archive_id: int,
@@ -2480,6 +2499,7 @@ async def _track_from_3mf(
     completion: CompletionSnapshot | None = None,
     expected_identity: str | None = None,
     start_snapshot: dict | None = None,
+    owner_only: bool = False,
 ) -> list[dict]:
     """Track usage from 3MF per-filament slicer data (primary path).
 
@@ -2675,15 +2695,15 @@ async def _track_from_3mf(
         )
 
         # The journal's unknown feed governs a memory that never heard of it (post-rebuild F5) —
-        # and with no printer state at all, the journal is the chronology (F6).
-        memory = (getattr(state, "tray_change_log", []) or []) if state is not None else None
+        # and with no memory of this print, the journal is the chronology (F6, G03 §H6).
+        memory, live_raw = _closing_print_memory(printer_id, archive_id, state, owner_only=owner_only)
         # A passing external input is the tail of the tray before it (G03 §H4).
         raw_tray_log = print_chronology(
             chronology_with_journal(memory, journal_events),
             fed=fed,
             slot_to_tray=slot_to_tray,
             snapshot=start_snapshot,
-            live_raw=getattr(state, "raw_data", None),
+            live_raw=live_raw,
             journal_events=journal_events,
         )
         tray_changes = normalize_tray_changes(raw_tray_log)
@@ -2708,8 +2728,9 @@ async def _track_from_3mf(
         # attribution — its journal (§H3), else its mapping — and the log line says why.
         from backend.app.utils.usage_attribution import chronology_with_journal, slot_plan
 
-        _multi_state = printer_manager.get_status(printer_id)
-        memory = list(getattr(_multi_state, "tray_change_log", []) or []) if _multi_state is not None else None
+        memory, live_raw = _closing_print_memory(
+            printer_id, archive_id, printer_manager.get_status(printer_id), owner_only=owner_only
+        )
         plan = slot_plan(
             chronology_with_journal(memory, journal_events),
             fed=fed,
@@ -2717,7 +2738,7 @@ async def _track_from_3mf(
             start_mapping=mapping_source in _START_MAPPING_SOURCES,
             snapshot=start_snapshot,
             journal_events=journal_events or [],
-            live_raw=getattr(_multi_state, "raw_data", None),
+            live_raw=live_raw,
         )
         _log_slot_plan("[UsageTracker]", archive_id, plan)
 
